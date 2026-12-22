@@ -6,11 +6,13 @@ import re
 import sys
 import time
 import unicodedata
+from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 from voxling.skills import browsers, web_links, web_results
 from voxling.skills.web import is_local_address
 
+from ..core.text import N_, fmt, fmt_n
 from .actions import MacActionError
 from .browser import BrowserError, BrowserRequest, MAX_TABS, browser_request_targets
 
@@ -46,7 +48,7 @@ _RESULT_PAGES = (
 )
 _SCAN_SECONDS = 7.0
 _MAX_NODES = 3500
-_NO_PAGE = "Open the page you want to inspect in Safari and try again."
+_NO_PAGE = N_("Open the page you want to inspect in Safari and try again.")
 
 
 def _match(text: str, commands: tuple[str, ...]) -> int | None:
@@ -72,6 +74,32 @@ def match_search_results(text: str) -> int | None:
     return _match(text, _RESULT_COMMANDS)
 
 
+@dataclass(frozen=True)
+class Stories:
+    """The first links of the page in front: news stories, or the results of a search."""
+
+    count: int
+    search: bool = False
+
+    @property
+    def title(self) -> str:
+        if self.search:
+            return fmt_n("Open {n} search result", "Open {n} search results", self.count)
+        return fmt_n("Open {n} story from this page", "Open {n} stories from this page", self.count)
+
+    def read(self) -> tuple[tuple[str, str], ...]:
+        return _read(self.count, search=self.search)
+
+
+def match_links(text: str) -> Stories | None:
+    """An explicit request for stories or search results. Nothing is read yet."""
+    stories = match_stories(text)
+    if stories is not None:
+        return Stories(stories)
+    results = match_search_results(text)
+    return None if results is None else Stories(results, search=True)
+
+
 class _NativeSafari:
     def __init__(self) -> None:
         if sys.platform != "darwin":
@@ -80,7 +108,7 @@ class _NativeSafari:
         import HIServices
 
         if not HIServices.AXIsProcessTrusted():
-            raise MacActionError("Allow Voxling under Privacy & Security > Accessibility to read Safari links.")
+            raise MacActionError(N_("Allow Voxling under Privacy & Security > Accessibility to read Safari links."))
         self.ax = HIServices
         running = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.Safari")
         safari = next((app for app in running if not app.isTerminated() and not app.isHidden()), None)
@@ -110,7 +138,7 @@ def _elements(native, root, deadline: float, *, page_only: bool = False, limit: 
     remaining = limit
     while pending and remaining:
         if time.monotonic() >= deadline:
-            raise MacActionError("Safari did not provide the page links in time. Try again after the page loads.")
+            raise MacActionError(N_("Safari did not provide the page links in time. Try again after the page loads."))
         node = pending.pop()
         remaining -= 1
         role = native.attribute(node, "AXRole")
@@ -202,7 +230,7 @@ def _is_search_page(url: str) -> bool:
 
 def _read(count: int, *, search: bool) -> tuple[tuple[str, str], ...]:
     if type(count) is not int or not 1 <= count <= MAX_TABS:
-        raise MacActionError(f"Choose between 1 and {MAX_TABS} Safari links.")
+        raise MacActionError(fmt("Choose between 1 and {n} Safari links.", n=MAX_TABS))
     try:
         native = _NativeSafari()
         deadline = time.monotonic() + _SCAN_SECONDS
@@ -213,9 +241,9 @@ def _read(count: int, *, search: bool) -> tuple[tuple[str, str], ...]:
             raise MacActionError(_NO_PAGE)
         address = _url(native, page)
         if not _public_web_page(address):
-            raise MacActionError("Safari’s current tab does not show a public web page with readable links.")
+            raise MacActionError(N_("Safari’s current tab does not show a public web page with readable links."))
         if search and not _is_search_page(address):
-            raise MacActionError("Open a Google, Bing, DuckDuckGo, or Yahoo search results page in Safari first.")
+            raise MacActionError(N_("Open a Google, Bing, DuckDuckGo, or Yahoo search results page in Safari first."))
         links = []
         for node, role in _elements(native, page, deadline, page_only=True):
             if role == "AXLink":
@@ -223,11 +251,11 @@ def _read(count: int, *, search: bool) -> tuple[tuple[str, str], ...]:
                 if link is not None:
                     links.append(link)
         if native.front_window() != window or _url(native, page) != address:
-            raise MacActionError("Safari’s current page changed during the read. Review the request again.")
+            raise MacActionError(N_("Safari’s current page changed during the read. Review the request again."))
     except MacActionError:
         raise
     except Exception:
-        raise MacActionError("Voxling could not read the current Safari page through Accessibility.") from None
+        raise MacActionError(N_("Voxling could not read the current Safari page through Accessibility.")) from None
 
     if search:
         results = web_results.results_from_links(links, address)
@@ -235,16 +263,6 @@ def _read(count: int, *, search: bool) -> tuple[tuple[str, str], ...]:
     else:
         choices = [(link.text, link.url) for link in web_links.articles(links, address)]
     if not choices:
-        kind = "search results" if search else "news stories"
-        raise MacActionError(f"Voxling found no readable {kind} on the current Safari page.")
+        raise MacActionError(N_("Voxling found no search results on this Safari page.") if search
+                             else N_("Voxling found no news stories on this Safari page."))
     return tuple(choices[:count])
-
-
-def read_stories(count: int) -> tuple[tuple[str, str], ...]:
-    """Read up to count article titles and their addresses for local review."""
-    return _read(count, search=False)
-
-
-def read_search_results(count: int) -> tuple[tuple[str, str], ...]:
-    """Read up to count titles and addresses from the open search results page."""
-    return _read(count, search=True)

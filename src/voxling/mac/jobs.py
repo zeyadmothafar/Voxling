@@ -1,4 +1,8 @@
-"""Mac job planning. Only reviewed, typed actions reach the native dispatcher."""
+"""Which typed or spoken words are a Mac request, and jobs of several steps.
+
+Every step is one of the commands a person can type, matched here in code. That also holds for a plan the
+planning model writes: a step that does not match is refused, and each one still waits for the user's yes.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -6,168 +10,296 @@ from dataclasses import dataclass
 import json
 import re
 from types import SimpleNamespace
+from typing import Callable
+from urllib.parse import urlsplit
 
-from ..brain.live.job_worker import JobWorker, GeminiWorkerModel
+from ..brain.live.job_worker import JobWorker, GeminiWorkerModel, WorkerError
 from ..brain.providers import close_shared_clients, info
 from ..brain.providers.openai_provider import OpenAIProvider
 from ..core import spending
 from ..core.redact import remember_secret, scrub
-from ..core.types import ChatMessage
-from .actions import MacAction, MacActionError, match_action, perform_action
-from .browser import BrowserRequest, BrowserError, match_browser_request, open_browser_tabs
+from ..core.text import N_, fmt, fmt_n, join
+from ..core.types import ChatMessage, ProviderError
+from ..ui.first_run import GOOGLE_KEY_HINT, KEY_HELP
+from .actions import MacAction, MacActionError, is_open, match_action, perform_action
+from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
+from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
+from .stories import Stories, match_links
 
-MAX_ACTIONS = 8
+MAX_STEPS = 8
+MAX_TABS = 20
+MAX_REQUEST = 2000
+PLAN_S = 65.0
 _SEPARATOR = re.compile(r"\s*(?:[;；\n]|[,،]?\s+(?:and then|then|ثم|بعدها|ensuite|puis|después|luego|daarna|dan)\s+|"
                         r"\s+(?:and|et|y|en)\s+(?=open |new |ouvre |abre |nouveau |nuevo |nieuw )|"
                         r"\s+و(?=افتح|أفتح))\s*", re.I)
-_ACTIONS = {a.name: a for a in MacAction}
-_RULE = ("Only prepare a Mac plan for review. Nothing executes until a user approves the plan. "
-         "Use propose once with ALL ordered app actions, then finish. If any part cannot be represented "
-         "by the supplied action names, call finish with ok false and no plan. No inferred extra steps, "
-         "no repeated steps, no scripts or content. NEW_* creates an empty item only. "
-         "Do not convert a request to write content or send anything into an empty document. "
-         "The only permitted app actions are " + ", ".join(_ACTIONS) + ".")
+
+Step = MacAction | BrowserRequest | EventPlan
 
 
 @dataclass(frozen=True)
 class Plan:
-    actions: tuple[MacAction | BrowserRequest, ...]
+    steps: tuple[Step, ...]
 
     @property
-    def title(self):
-        return f"Review {len(self.actions)} Mac steps"
+    def title(self) -> str:
+        return fmt_n("Review {n} step", "Review {n} steps", len(self.steps))
 
     @property
-    def details(self):
+    def details(self) -> list[str]:
+        """One entry for each step, with every address it opens."""
         lines = []
-        for i, action in enumerate(self.actions, 1):
-            lines.append(f"{i}. {action.title}")
-            if isinstance(action, BrowserRequest):
-                lines.extend(f"    {t}" for t in action.targets if t)
-        return "\n".join(lines)
+        for step in self.steps:
+            targets = [t for t in step.targets if t] if isinstance(step, BrowserRequest) else []
+            lines.append("\n    ".join([str(step.title), *targets]))
+        return lines
 
 
-def split_request(text):
-    return [s.strip(" ,،") for s in _SEPARATOR.split(text.strip(), maxsplit=MAX_ACTIONS)]
+Request = MacAction | BrowserRequest | EventPlan | Stories | Plan
+
+
+@dataclass(frozen=True)
+class StepResult:
+    text: str
+    ok: bool  # it ran: the job may go on
+    verified: bool  # its result was looked at, not only asked for
+    tabs: BrowserResult | None = None
+
+
+def match_step(text: str) -> Step | None:
+    """One command that can stand in a job. Raises the message for one that is nearly right."""
+    step = match_action(text) or match_event(text)
+    if step is not None:
+        return step
+    try:
+        step = match_browser_request(text)
+    except BrowserError as exc:
+        raise MacActionError(str(exc)) from None
+    return None if step is None or step.is_resume else step
+
+
+def match_local(text: str, *, can_resume: bool = False) -> Request | None:
+    """The Mac request in ``text``, or None: then it is a question for the assistant."""
+    found = match_action(text) or match_event(text) or match_links(text)
+    if found is not None:
+        return found
+    try:
+        browser = match_browser_request(text)
+    except BrowserError:
+        plan = local_plan(text)
+        if plan is None:
+            raise
+        return plan
+    if browser is None:
+        return local_plan(text)
+    if browser.is_resume and not can_resume and text.strip().casefold().rstrip(".!?") == "continue":
+        return None  # with no tabs waiting, "continue" is only a word
+    return browser
 
 
 def local_plan(text: str) -> Plan | None:
-    """Recognize complete local chains. Never execute a supported prefix in isolation."""
-    parts = split_request(text)
-    if len(parts) < 2 or not match_action(parts[0]) and not parts[0].lower().startswith("open "):
+    """A chain of typed commands ("open Notes then open Safari"). Never only its first part."""
+    parts = [part.strip(" ,،") for part in _SEPARATOR.split(text.strip(), maxsplit=MAX_STEPS)]
+    if len(parts) < 2 or (match_action(parts[0]) is None and not parts[0].lower().startswith("open ")):
         return None
-    if len(parts) > MAX_ACTIONS:
-        raise MacActionError(f"Choose up to {MAX_ACTIONS} actions.")
-    steps = []
-    tabs = 0
-    for part in parts:
-        action = match_action(part) or match_browser_request(part)
-        if not action or isinstance(action, BrowserRequest) and action.is_resume:
-            raise MacActionError("I could not match every step. Nothing ran. Try separate commands or Plan a job.")
-        if isinstance(action, BrowserRequest):
-            tabs += len(action.targets)
-            if tabs > 20:
-                raise MacActionError("Choose up to 20 tabs across this job.")
-        steps.append(action)
+    if len(parts) > MAX_STEPS:
+        raise MacActionError(fmt("Choose up to {n} steps.", n=MAX_STEPS))
+    steps = [match_step(part) for part in parts]
+    if any(step is None for step in steps):
+        raise MacActionError(N_("Voxling did not recognize every step, so nothing ran. Try separate commands, or "
+                                "Plan a job."))
+    return _plan(steps)
+
+
+def _plan(steps: list[Step]) -> Plan:
+    if sum(len(step.targets) for step in steps if isinstance(step, BrowserRequest)) > MAX_TABS:
+        raise MacActionError(fmt("Choose up to {n} tabs in one job.", n=MAX_TABS))
     return Plan(tuple(steps))
 
 
-def run_plan(plan, cancelled, progress):
-    """Each line is from the local executor, never from a model's finish message."""
-    receipts = []
-    for i, action in enumerate(plan.actions, 1):
-        if cancelled():
-            break
-        progress(f"{i}/{len(plan.actions)}  {action.title}")
-        if cancelled():
-            break
-        try:
-            if isinstance(action, BrowserRequest):
-                result = open_browser_tabs(action)
-                receipts.append(f"{i}. {result.summary}")
-                if not result.verified:
-                    break
-            else:
-                receipts.append(f"{i}. {perform_action(action)}")
-        except (MacActionError, BrowserError) as exc:
-            receipts.append(f"{i}. {exc}")
-            break
-        except Exception:
-            receipts.append(f"{i}. Could not verify this step. Check the destination.")
-            break
-    left = len(plan.actions) - len(receipts)
-    if left:
-        receipts.append(f"{left} remaining step(s) were not started.")
-    return "\n".join(receipts)
+def run_step(step: Step) -> StepResult:
+    """Run one approved step. The words come from what macOS and the app answered, never from a model."""
+    try:
+        if isinstance(step, BrowserRequest):
+            result = open_browser_tabs(step)
+            return StepResult(result.summary, result.verified, result.verified, result)
+        if isinstance(step, EventPlan):
+            return StepResult(perform_event(step), True, False)  # a draft: the user still has to save it
+        text = perform_action(step)
+        if step.uses_automation:
+            return StepResult(text, True, True)  # the app itself answered that it made it
+        if is_open(step):
+            return StepResult(fmt("{name} is open.", name=step.value), True, True)
+        return StepResult(join(text, N_("Voxling could not check that it opened.")), True, False)
+    except (MacActionError, BrowserError) as exc:
+        return StepResult(str(exc), False, False)
+    except Exception:
+        return StepResult(N_("Voxling could not tell whether this step worked. Check the app."), False, False)
+
+
+# --------------------------------------------------------------------------- a plan from the planning model
+
+_APPS = ("Calculator, Notes, Finder, Downloads, Documents, Safari, Mail, Calendar, Reminders, Outlook, Pages, Numbers, "
+         "Keynote, Word, Excel, PowerPoint")
+_RULE = f"""\
+You prepare a plan for Voxling on a Mac. Nothing runs from your answer: the user approves each step.
+Call propose with ALL steps of the request in order, then call finish with ok true. Every step is one command in one \
+of these forms, in English:
+- open X, where X is one of: {_APPS}
+- new X, where X is one of: Word document, Excel workbook, PowerPoint presentation, Pages document, Numbers \
+spreadsheet, Keynote presentation, note (each is created empty)
+- open N new tabs in Safari
+- open https://... (addresses copied exactly from the request, several separated by spaces)
+- schedule an event WHEN in CALENDAR called "TITLE", where WHEN is the user's own words for the day and time, copied \
+in their language and never worked out by you, and CALENDAR is one of: Apple Calendar, Google Calendar, Outlook.com, \
+Outlook on the web, Teams (Apple Calendar when the user named none)
+If any part of the request cannot be written in these forms (writing, sending, changing or reading content, for \
+example), do not leave it out silently: call finish with ok false. Never add a step, an address, a title or a time \
+the user did not give. If propose answers with an error, correct that step once."""
 
 
 class _OpenAIPlan:
-    """Translate the text provider's bounded list into the shared worker's tool format."""
-    def __init__(self, key):
+    """OpenAI's text model in the shape the shared worker calls: one answer, no second try."""
+
+    def __init__(self, key: str) -> None:
         self.model = info("openai").default_model
         self.client = OpenAIProvider(self.model, key=key)
 
     async def next(self, system, tools, contents):
-        messages = [ChatMessage("system", _RULE + ' Return ONLY JSON {"actions":["NOTES","CALCULATOR"]} '
-                                'using the actual requested list. Return {"actions":[]} if unsupported.'),
+        messages = [ChatMessage("system", _RULE + '\nHere there are no tools: return ONLY JSON, {"steps": ["open Notes"]} '
+                                'with the real steps, or {"steps": []} when it cannot be done.'),
                     ChatMessage("user", contents[0]["parts"][0]["text"])]
-        raw = "".join([s async for s in self.client.stream(messages, max_tokens=600)])
-        actions = json.loads(raw).get("actions")
+        raw = "".join([s async for s in self.client.stream(messages, max_tokens=900)])
+        found = re.search(r"\{.*\}", raw, re.S)
+        steps = json.loads(found[0]).get("steps") if found else None
         return {"parts": [
-            {"functionCall": {"name": "propose", "args": {"actions": actions}}},
-            {"functionCall": {"name": "finish", "args": {"ok": True}}},
+            {"functionCall": {"name": "propose", "args": {"steps": steps or []}}},
+            {"functionCall": {"name": "finish", "args": {"ok": bool(steps)}}},
         ]}, self.client.last_usage
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await self.client.aclose()
 
 
-async def prepare_plan(text, provider, key, limits, cancelled):
-    if provider not in ("gemini", "openai") or not key.strip() or not text.strip() or len(text) > 2000:
-        raise MacActionError("Choose a provider and give a short job description.")
+def _checked(names: object, request: str) -> Plan:
+    """The model's steps as a plan, or the reason why they are none."""
+    if not isinstance(names, list) or not 1 <= len(names) <= MAX_STEPS or any(type(n) is not str for n in names):
+        raise MacActionError(f"Give 1 to {MAX_STEPS} steps as text.")
+    if len({n.strip().casefold() for n in names}) != len(names):
+        raise MacActionError("The same step is there twice.")
+    steps = []
+    said = request.casefold()
+    for name in names:
+        try:
+            step = match_step(name)
+        except EventQuestion:
+            raise
+        except MacActionError as exc:
+            raise MacActionError(f"{name!r}: {exc}") from None
+        if step is None:
+            raise MacActionError(f"{name!r} is not one of the forms.")
+        if isinstance(step, BrowserRequest):
+            for target in step.targets:
+                if target and (urlsplit(target).hostname or "").removeprefix("www.") not in said:
+                    raise MacActionError(f"The user did not give the address {target}.")
+        steps.append(step)
+    return _plan(steps)
+
+
+async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Callable[[], bool], *,
+                       make_model=None) -> Plan:
+    """Ask the provider's planning model for the steps of ``text``. It gets the words and nothing else."""
+    if provider not in ("gemini", "openai") or not key.strip():
+        raise MacActionError(N_("Add an API key to plan a job."))
+    if not text.strip() or len(text) > MAX_REQUEST:
+        raise MacActionError(N_("Describe the job in a few sentences."))
     remember_secret(key)
     if scrub(text) != text:
-        raise MacActionError("Remove private keys or numbers before sending.")
-    proposed = []
-    invalid = False
+        raise MacActionError(N_("Remove private keys or numbers before sending."))
+    plans: list[Plan] = []
+    questions: list[EventQuestion] = []
 
     async def step(kind, payload):
-        nonlocal invalid
         args = payload.get("args")
-        names = args.get("actions") if isinstance(args, dict) else None
-        if (kind != "skill" or payload.get("name") != "propose" or proposed or not isinstance(names, list)
-                or not 1 <= len(names) <= MAX_ACTIONS or any(type(n) is not str or n not in _ACTIONS for n in names)
-                or len(set(names)) != len(names) or set(args) != {"actions"}):
-            invalid = True
-            return {"ok": False, "error": "Unsupported plan"}
-        proposed.extend(_ACTIONS[n] for n in names)
-        return {"ok": True, "summary": "Plan queued for review. No actions executed."}
+        if kind != "skill" or payload.get("name") != "propose" or not isinstance(args, dict):
+            return {"ok": False, "error": "Only propose and finish are available."}
+        try:
+            plan = _checked(args.get("steps"), text)
+        except EventQuestion as exc:  # only the user can answer it
+            questions.append(exc)
+            return {"ok": False, "error": "The user must be asked. Call finish with ok false."}
+        except MacActionError as exc:
+            return {"ok": False, "error": str(exc)}
+        plans[:] = [plan]
+        return {"ok": True, "summary": "The plan waits for the user's review. Nothing ran. Call finish."}
 
     def book(model, usage, usd):
-        spending.record("conversation", model, usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
+        spending.record("task", model, usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
 
-    def stopped():
-        return cancelled() or spending.blocked(limits) is not None
-
-    schema = {"type": "object", "required": ["actions"], "properties": {"actions": {
-        "type": "array", "items": {"type": "string", "enum": list(_ACTIONS)}}}}
-    skill = SimpleNamespace(params=schema, summary="Propose the entire ordered list of app actions for review.")
-    model = (GeminiWorkerModel(key, model=info(provider).default_model)
-             if provider == "gemini" else _OpenAIPlan(key))
+    schema = {"type": "object", "required": ["steps"],
+              "properties": {"steps": {"type": "array", "items": {"type": "string"}}}}
+    skill = SimpleNamespace(params=schema, summary="Give the whole ordered list of steps for the user's review.")
+    gemini = provider == "gemini"
+    model = make_model(key) if make_model else (
+        GeminiWorkerModel(key, model=info(provider).default_model) if gemini else _OpenAIPlan(key))
     try:
-        worker = JobWorker(model, system=_RULE, tools=[], skills={"propose": skill}, step=step,
-                           max_steps=3, should_stop=stopped, book=book if provider == "gemini" else None)
-        async with asyncio.timeout(65):
-            outcome = await worker.run(text)
-        if invalid or not proposed or cancelled() or outcome.state != "done":
-            raise MacActionError("No complete supported plan. Check your limits or try simpler app actions.")
-        return Plan(tuple(proposed))
-    except MacActionError:
+        # A provider of ours books its own calls; the worker's model leaves that to its caller.
+        worker = JobWorker(model, system=_RULE, tools=[], skills={"propose": skill}, step=step, max_steps=4,
+                           should_stop=lambda: cancelled() or bool(questions) or spending.blocked(limits) is not None,
+                           book=book if gemini else None)
+        outcome = await _until_stopped(worker.run(text), cancelled)
+    except asyncio.CancelledError:
         raise
+    except TimeoutError:
+        raise MacActionError(N_("Planning took too long. Nothing ran. Please try again.")) from None
+    except (WorkerError, ProviderError) as exc:
+        raise MacActionError(join(_refusal(exc, key), N_("Nothing ran."))) from None
     except Exception:
-        raise MacActionError("Could not prepare a safe plan. No actions ran.") from None
+        raise MacActionError(N_("Voxling could not prepare a plan. Nothing ran.")) from None
     finally:
         try:
             await model.aclose()
         finally:
             await close_shared_clients()
+    if questions:
+        raise questions[0]
+    if outcome is None:
+        raise MacActionError(N_("Stopped. Nothing ran."))
+    if not plans or outcome.state != "done":
+        raise MacActionError(N_("Voxling cannot do every part of this job on a Mac, so nothing ran. It can open apps, "
+                                "folders and web addresses, create empty documents and prepare calendar events."))
+    return plans[0]
+
+
+def _refusal(exc: Exception, key: str) -> str:
+    """Why the provider gave no plan. Google's answer comes as a number only (``GeminiWorkerModel``)."""
+    text = scrub(str(exc)).replace(key.strip(), "[redacted]")
+    if not isinstance(exc, WorkerError):
+        return text
+    status = re.search(r"\((\d{3})\)", text)
+    if status is None:
+        kind = "network"
+    else:
+        kind = {"429": "billing", "400": "key", "401": "key", "403": "key"}.get(status[1], "network")
+    message, hint = KEY_HELP[kind]
+    if kind == "network":
+        hint = N_("Check your internet connection and try again.")
+    elif kind == "key":
+        hint = GOOGLE_KEY_HINT
+    return join(fmt(message, service="Google"), hint)
+
+
+async def _until_stopped(work, cancelled: Callable[[], bool]):
+    """``work``'s result, or None as soon as the user presses Stop, also in the middle of a request."""
+    task = asyncio.ensure_future(work)
+    try:
+        async with asyncio.timeout(PLAN_S):
+            while not task.done():
+                await asyncio.wait({task}, timeout=0.1)
+                if cancelled():
+                    return None
+            return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

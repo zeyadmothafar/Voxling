@@ -36,11 +36,26 @@ names = [m.name for m in pkgutil.iter_modules(voxling.mac.__path__)]
 for name in names:
     importlib.import_module("voxling.mac." + name)
 print(len(names), "modules")
+
+# What these load only when used: the shared date words, documents, key hints and settings.
+import pathlib
+from voxling.core import config
+from voxling.mac import calendar_event, documents, jobs, pages
+from voxling.ui import first_run
+assert calendar_event.match_event("schedule an event tomorrow at 4pm called Review").subject == "Review"
+file = pathlib.Path(sys.argv[1], "source.docx")
+file.write_bytes(pages._document("Title", "https://example.com/", "One line"))
+assert "One line" in documents.read_document(file).text
+assert documents.export_word(documents.read_document(file), file.with_name("copy.docx"), "Another").exists()
+assert len(jobs.match_local("open Notes then open Safari").steps) == 2
+assert first_run.looks_like_key("AIza" + "a" * 35, "gemini")
+config.save_settings(config.Settings(ui_language="fr"))
+assert config.load_settings().ui_language == "fr"
 """
 
 
 def test_mac_modules_load_without_any_windows_module(tmp_path):
     env = {**os.environ, "PYTHONPATH": str(SRC), "QT_QPA_PLATFORM": "offscreen", "VOXLING_HOME": str(tmp_path)}
-    done = subprocess.run([sys.executable, "-c", _CHECK], env=env, capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-c", _CHECK, str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-3000:]
     assert int(done.stdout.split()[0]) >= 28

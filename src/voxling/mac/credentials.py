@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from ..core.redact import remember_secret
+from ..core.text import N_, join
 
 _SERVICE = "Voxling"
 _LEGACY_SERVICE = "Vayke"
 _MAX_NAME = 200
-_ACCESS_HINT = "Check that your Keychain is unlocked and Voxling has access."
+_ACCESS_HINT = N_("Check that your Keychain is unlocked and Voxling has access.")
 
 
 def _check_name(name: str) -> str:
@@ -62,7 +63,7 @@ class KeychainStore:
         except Exception:
             # A bridge or decode error may contain the item contents.
             pass
-        raise OSError(f"Could not read the saved secret from macOS Keychain. {_ACCESS_HINT}")
+        raise OSError(join(N_("Could not read the saved secret from macOS Keychain."), _ACCESS_HINT))
 
     def set(self, name: str, value: str) -> None:
         if not isinstance(value, str):
@@ -86,7 +87,7 @@ class KeychainStore:
                 return
         except Exception:
             pass
-        raise OSError(f"Could not save the secret in macOS Keychain. {_ACCESS_HINT}")
+        raise OSError(join(N_("Could not save the secret in macOS Keychain."), _ACCESS_HINT))
 
     def delete(self, name: str) -> None:
         name = _check_name(name)
@@ -102,4 +103,4 @@ class KeychainStore:
                 return
         except Exception:
             pass
-        raise OSError(f"Could not remove the secret from macOS Keychain. {_ACCESS_HINT}")
+        raise OSError(join(N_("Could not remove the secret from macOS Keychain."), _ACCESS_HINT))

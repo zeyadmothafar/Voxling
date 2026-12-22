@@ -11,6 +11,7 @@ from typing import Literal
 from voxling.core.redact import scrub
 from voxling.core.types import Display, Frame
 
+from ..core.text import N_, join
 from .capture import CaptureError, MacCapture, ScreenPermissionDenied
 
 _AX_TIMEOUT = 0.15
@@ -69,7 +70,7 @@ def _window_stack(display: Display) -> list[_Window]:
     options = cg.kCGWindowListOptionOnScreenOnly | cg.kCGWindowListExcludeDesktopElements
     windows = cg.CGWindowListCopyWindowInfo(options, cg.kCGNullWindowID)
     if windows is None:
-        raise FindError("macOS could not list windows on the screen.")
+        raise FindError(N_("macOS could not list windows on the screen."))
     stack = []
     for window in windows:
         if window.get(cg.kCGWindowLayer) != 0 or not window.get(cg.kCGWindowAlpha, 1):
@@ -154,7 +155,7 @@ def _ax_search(
 ) -> FindResult | None:
     ax, objc, equal = _ax_modules()
     if not ax.AXIsProcessTrusted():
-        raise FindError("Allow Voxling in System Settings under Privacy & Security, then Accessibility.")
+        raise FindError(N_("Allow Voxling in System Settings under Privacy & Security, then Accessibility."))
 
     with objc.autorelease_pool():
         # A system-wide hit test sees Voxling and other apps above the match.
@@ -236,7 +237,7 @@ def _walk_ax(ax, equal, system, display, windows, pattern, pid, exact) -> FindRe
 
     if not hits:
         if not complete:
-            raise FindError("macOS Accessibility could not finish searching the screen.")
+            raise FindError(N_("macOS Accessibility could not finish searching the screen."))
         return None
     _, best = max(hits.values(), key=lambda item: (item[0], item[1].actionable))
     if best.actionable:
@@ -269,7 +270,7 @@ def _ocr_search(
         data = foundation.NSData.dataWithBytes_length_(frame.jpeg, len(frame.jpeg))
         handler = vision.VNImageRequestHandler.alloc().initWithData_options_(data, {})
         if handler is None or not handler.performRequests_error_([request], None)[0]:
-            raise FindError("Apple Vision could not read the screen.")
+            raise FindError(N_("Apple Vision could not read the screen."))
         best = None
         for observation in request.results() or ():
             candidates = observation.topCandidates_(1)
@@ -317,7 +318,7 @@ def find_on_screen(
     except CaptureError as exc:
         raise FindError(str(exc)) from None
     if display is None:
-        raise FindError("macOS did not report a primary display.")
+        raise FindError(N_("macOS could not share the screen. Try again."))
 
     windows = None
     ax_error = None
@@ -329,7 +330,7 @@ def find_on_screen(
     except FindError as exc:
         ax_error = str(exc)
     except Exception:
-        ax_error = "macOS Accessibility could not search the screen."
+        ax_error = N_("macOS Accessibility could not search the screen.")
     if exact:
         raise FindError(ax_error)
     if pid is not None:
@@ -346,7 +347,7 @@ def find_on_screen(
     except FindError as exc:
         error = str(exc)
     except Exception:
-        error = "Apple Vision could not search the screen."
+        error = N_("Apple Vision could not search the screen.")
     if ax_error:
-        raise FindError(f"{error} {ax_error}")
+        raise FindError(join(error, ax_error))
     return None

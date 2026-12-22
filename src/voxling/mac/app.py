@@ -65,7 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     from .theme import prepare_fonts
     app.setApplicationName("Voxling")
     prepare_fonts(app)
-    window = Window()
+    if args.smoke_test:
+        window = Window()
+    else:
+        from ..core.config import load_settings
+
+        window = Window(load_settings())
     window.show()
     if args.smoke_test:
         app.processEvents()
@@ -83,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         window.close()
         app.processEvents()
         return 0 if ok else 1
+    window.tell_saved_files()
     app.aboutToQuit.connect(window.shutdown)
     return app.exec()
 

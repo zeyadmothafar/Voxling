@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from voxling.skills.when import WhenError, parse_when, spoken
+from voxling.core.text import N_, fmt, marked
+from voxling.skills.when import WHICH_TIME, WhenAsk, parse_when, question, shown
 
 from .actions import MacActionError
 
@@ -19,11 +20,6 @@ _REQUEST = re.compile(
     r"^(?:(?:okay|ok|sure),?\s+)?(?:(?:please|can you|could you|i want you to)\s+)?"
     r"(?:create|schedule|add|make|prepare|set up|book|draft)\s+"
     r"(?:(?:a|an|the|new)\s+)*(?:calendar\s+)?(?:event|meeting|appointment)\b",
-    re.I,
-)
-_MUTATION = re.compile(
-    r"^(?:please\s+)?(?:delete|cancel|move|edit|update|reschedule|send|accept|decline)\b.*"
-    r"\b(?:calendar|event|meeting|appointment|invitation)\b",
     re.I,
 )
 _NAME = re.compile(r"\b(?:called|named|titled|name it|title it)\b|\bwith (?:the )?title\b", re.I)
@@ -46,7 +42,7 @@ _UNKNOWN_DESTINATION = re.compile(
 )
 _UNSUPPORTED = re.compile(
     r"\b(?:invite|attendees?|guests?|recurring|repeat(?:ing|s)?|every|weekly|daily|monthly|yearly|"
-    r"all[- ]day|next week|next month|next year|this week|this month|"
+    r"all[- ]day|"
     r"time zone|utc|gmt|[ecmp][sd]t|bst|cest?|jst|ist|aest|est|pst|"
     r"(?:london|new york|pacific|eastern|central|mountain) time)\b|"
     r"[\w.+-]+@[\w.-]+\.\w+|\b(?:at|from|to|until)\s+[^,;]+?(?<!\d)\d{1,2}:\d{2}:\d{2}\b|"
@@ -60,9 +56,9 @@ _LABELS = {
     "apple": "Apple Calendar",
     "google": "Google Calendar",
     "outlook_personal": "Outlook.com Calendar",
-    "outlook_web": "Outlook on the web (work or school)",
+    "outlook_web": N_("Outlook on the web (work or school)"),
     "teams": "Microsoft Teams",
-    "teams_web": "Microsoft Teams via its web link",
+    "teams_web": N_("Microsoft Teams via its web link"),
 }
 _LINK_TARGETS = {
     "google": ("https", "calendar.google.com", "/calendar/r/eventedit"),
@@ -74,20 +70,26 @@ _LINK_TARGETS = {
 _NEW_TEAMS = "com.microsoft.teams2"
 
 
+class EventQuestion(MacActionError):
+    """The words leave the day or the hour open: only the user can say which one is meant."""
+
+
 @dataclass(frozen=True)
 class EventPlan:
     """The reviewed destination and its exact draft payload."""
 
     subject: str
     destination: str
-    schedule: str
+    schedule: tuple[str, ...]  # the exact day and times, then what to check about them
     times_utc: tuple[str, str]
     compose_url: str = ""
 
     @property
     def title(self) -> str:
-        action = "Prepare an import draft for" if self.destination == "apple" else "Open a draft in"
-        return f'{action} {_LABELS[self.destination]} for “{self.subject}”\n{self.schedule}'
+        calendar = marked(_LABELS[self.destination])
+        if self.destination == "apple":
+            return fmt("Prepare a draft of “{title}” for {calendar}", title=self.subject, calendar=calendar)
+        return fmt("Open a draft of “{title}” in {calendar}", title=self.subject, calendar=calendar)
 
 
 def _now() -> datetime:
@@ -109,7 +111,7 @@ def _extract(text: str) -> tuple[str, str, str]:
     if body[:1] in _QUOTE_END:
         subject, close, rest = body[1:].partition(_QUOTE_END[body[0]])
         if not close:
-            raise MacActionError("Close the quotation marks around the event title.")
+            raise MacActionError(N_("Close the quotation marks around the event title."))
         timing = f"{lead} {rest}"
     elif marker:
         # Unquoted names run to the end. A trailing, specifically named app can follow the name.
@@ -119,22 +121,22 @@ def _extract(text: str) -> tuple[str, str, str]:
             subject, timing = body[:last.start()], f"{lead} {body[last.start():]}"
         else:
             subject, timing = body.rstrip(".!? "), lead
-        if re.search(r"\band\s+(?:invite|send|add|set|open|repeat)\b", subject, re.I):
-            raise MacActionError("Use a quoted title and add guests or other details in the calendar draft.")
+        if re.search(r"\b(?:and|then)\s+(?:invite|send|add|set|open|repeat)\b", subject, re.I):
+            raise MacActionError(N_("Use a quoted title and add guests or other details in the calendar draft."))
     else:
-        raise MacActionError('Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.')
+        raise MacActionError(N_('Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.'))
 
     subject = subject.strip()
     if not 1 <= len(subject) <= 255:
-        raise MacActionError("Give the event a title from 1 to 255 characters.")
+        raise MacActionError(N_("Give the event a title from 1 to 255 characters."))
 
     found = {match.lastgroup for match in _DESTINATION.finditer(timing.rstrip(".!? "))}
     timing = _DESTINATION.sub(" ", timing.rstrip(".!? "))
     if len(found) > 1 or _UNKNOWN_DESTINATION.search(timing):
-        raise MacActionError("Choose one calendar by name, such as Apple Calendar or Google Calendar.")
+        raise MacActionError(N_("Choose one calendar by name, such as Apple Calendar or Google Calendar."))
     destination = next(iter(found), "apple")
     if destination == "outlook":
-        raise MacActionError("Name Outlook on the web for a work or school account, or Outlook.com for a personal account.")
+        raise MacActionError(N_("Name Outlook on the web for a work or school account, or Outlook.com for a personal account."))
     return subject, timing, destination
 
 
@@ -142,24 +144,22 @@ def match_event(text: str) -> EventPlan | None:
     """Parse a calendar command without opening a calendar or writing a file."""
     request = _REQUEST.match(text.strip())
     if request is None:
-        if _MUTATION.match(text.strip()):
-            raise MacActionError("Update existing events or send invitations from the calendar app.")
         return None
 
     if len(text) > 600 or any(
         unicodedata.category(char) in {"Cc", "Cs", "Zl", "Zp"} or char in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
         for char in text
     ):
-        raise MacActionError("Enter one calendar request on a single line.")
+        raise MacActionError(N_("Enter one calendar request on a single line."))
 
     subject, timing, destination = _extract(text.strip()[request.end():])
     clocks = list(_CLOCK.finditer(timing))
     if len(clocks) > 2 or (
         len(clocks) == 2 and not _RANGE_JOIN.fullmatch(timing[clocks[0].end():clocks[1].start()])
     ):
-        raise MacActionError("Give one start time or one time range.")
+        raise MacActionError(N_("Give one start time or one time range."))
     if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
-        raise MacActionError("Give a single event in Mac local time. Add guests or other details in the calendar draft.")
+        raise MacActionError(N_("Give a single event in Mac local time. Add guests or other details in the calendar draft."))
 
     # Reuse the Windows skill's pure date/offset and link builders. Its launch, save and UI paths stay unused.
     from voxling.skills.events import _Zoned, google_link, outlook_web_link, teams_link
@@ -168,19 +168,22 @@ def match_event(text: str) -> EventPlan | None:
         when = parse_when(timing, _now())
         zone = _zone()
         if not zone.isValid():
-            raise WhenError("Check the Mac's time zone in System Settings.")
+            raise MacActionError(N_("Check the Mac's time zone in System Settings."))
         zoned = _Zoned(when, zone)
-    except (ValueError, OverflowError) as exc:
-        if isinstance(exc, WhenError):
-            raise MacActionError(str(exc).split(": ask the user")[0].rstrip(".") + ".") from None
-        raise MacActionError("Give a valid calendar date and time.") from None
+    except WhenAsk as exc:
+        raise EventQuestion(question(exc)) from None
+    except (ValueError, OverflowError):  # WhenError too: its words are for a model
+        raise EventQuestion(WHICH_TIME) from None
 
     times_utc = zoned.utc(0), zoned.utc(1)
     if times_utc[0] >= times_utc[1]:
-        raise MacActionError("Choose a start and end time in order across the clock change.")
-    schedule = f"{spoken(when)} ({zoned.zone_name})"
+        raise MacActionError(N_("Choose a start and end time in order across the clock change."))
+    end = f"{when.end:%H:%M}" if when.end.date() == when.start.date() else shown(when.end)
+    schedule = [fmt("{start} to {end} ({zone})", start=shown(when.start), end=end, zone=zoned.zone_name)]
     if when.guessed:
-        schedule += f"\n{when.guessed.rstrip('.')}."
+        schedule.append(N_("You did not say morning or afternoon. Check the time."))
+    if when.interpreted:
+        schedule.append(N_("Voxling worked the day out from your words. Check it."))
     if destination == "google":
         link = google_link(subject, zoned)
     elif destination in {"outlook_web", "outlook_personal"}:
@@ -191,7 +194,7 @@ def match_event(text: str) -> EventPlan | None:
             link = "msteams" + link.removeprefix("https")
     else:
         link = ""
-    return EventPlan(subject, destination, schedule, times_utc, link)
+    return EventPlan(subject, destination, tuple(schedule), times_utc, link)
 
 
 def _fold(line: str) -> bytes:
@@ -245,31 +248,32 @@ def _open_compose(plan: EventPlan) -> bool:
         installed = workspace.URLForApplicationWithBundleIdentifier_(_NEW_TEAMS)
         handler = workspace.URLForApplicationToOpenURL_(url)
         if installed is None or handler is None or not installed.isEqual_(handler):
-            raise MacActionError("The new Teams app is unavailable as the Teams link handler. "
-                                 "To open a web link, request Microsoft Teams on the web.")
+            raise MacActionError(N_("The new Teams app is unavailable as the Teams link handler. "
+                                 "To open a web link, request Microsoft Teams on the web."))
     return bool(workspace.openURL_(url))
 
 
 def perform_event(plan: EventPlan) -> str:
     """Prepare one file or compose dialog once the caller has collected approval."""
     if not isinstance(plan, EventPlan) or plan.destination not in _LABELS:
-        raise MacActionError("Choose a calendar draft to review.")
+        raise MacActionError(N_("Choose a calendar draft to review."))
     if plan.destination == "apple":
         try:
             with tempfile.NamedTemporaryFile(prefix="Voxling-Calendar-", suffix=".ics", delete=False) as draft:
                 path = Path(draft.name)
                 draft.write(_calendar_file(plan))
         except OSError:
-            raise MacActionError("Could not write the calendar draft.") from None
+            raise MacActionError(N_("Could not write the calendar draft.")) from None
         try:
             _reveal(path)
         except (ImportError, OSError):
             pass  # The draft can still be imported by its path.
-        return f"Prepared an Apple Calendar draft at {path}. In Calendar, choose File > Import and pick a calendar."
+        return fmt("Prepared a calendar draft: {path}. Nothing is in your calendar yet. In Calendar, choose File > Import and "
+                   "pick a calendar.", path=path)
 
     link = urlsplit(plan.compose_url)
     if (link.scheme, link.netloc, link.path) != _LINK_TARGETS[plan.destination] or not link.query or link.fragment:
-        raise MacActionError("The calendar link is invalid.")
+        raise MacActionError(N_("The calendar link is invalid."))
     try:
         opened = _open_compose(plan)
     except MacActionError:
@@ -277,6 +281,7 @@ def perform_event(plan: EventPlan) -> str:
     except (ImportError, OSError):
         opened = False
     if not opened:
-        raise MacActionError(f"Could not open the draft link for {_LABELS[plan.destination]}.")
-    return f"Opened the draft link for {_LABELS[plan.destination]}. Check the title and time in the form before saving."
+        raise MacActionError(fmt("Could not open the draft link for {calendar}.", calendar=marked(_LABELS[plan.destination])))
+    return fmt("Opened the draft link for {calendar}. Nothing is saved yet. Check the title and time in the form, then save it "
+               "yourself.", calendar=marked(_LABELS[plan.destination]))
 

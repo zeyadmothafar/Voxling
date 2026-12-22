@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QThread, Signal
 
+from ..core.text import N_
 from .actions import MacActionError
 
 
@@ -31,6 +32,6 @@ class LocalTask(QThread):
         except MacActionError as error:
             self.update.emit("error", str(error))
         except Exception:
-            self.update.emit("error", "The local request failed. Check permissions and try again.")
+            self.update.emit("error", N_("The local request failed. Check permissions and try again."))
         finally:
             self.fn = None

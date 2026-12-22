@@ -8,6 +8,7 @@ from PySide6.QtCore import QThread, Signal
 
 from ..brain.stall import run_blocking
 from ..core.redact import remember_secret, scrub
+from ..core.text import N_, fmt
 from ..core.types import Display, Frame, ProviderError
 from .capture import CaptureError, MacCapture
 from .guide import GUIDANCE_PROVIDERS, ask
@@ -68,10 +69,10 @@ class Request(QThread):
                 message = message.replace(key, "[redacted]")
             self.update.emit("error", message)
         except TimeoutError:
-            self.update.emit("error", f"{self._service} took too long to respond. Please try again.")
+            self.update.emit("error", fmt("{service} took too long to respond. Please try again.", service=self._service))
         except Exception:
             # Never display raw SDK errors, which may include request data.
-            self.update.emit("error", f"The request failed. Check your connection and API key for {self._service}.")
+            self.update.emit("error", fmt("The request failed. Check your connection and API key for {service}.", service=self._service))
         finally:
             with self._lock:
                 self._cancel = None
@@ -83,9 +84,9 @@ class Request(QThread):
     async def _request(self):
         if self._attachment is not None:
             if self._question is None:
-                raise ProviderError("Attach images to a typed question.")
+                raise ProviderError(N_("Attach images to a typed question."))
             if self._display is not None:
-                raise ProviderError("Choose either screen sharing or an attached image for this question.")
+                raise ProviderError(N_("Choose either screen sharing or an attached image for this question."))
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
         capture = None
         if self._display is not None:
@@ -115,7 +116,7 @@ class Request(QThread):
             try:
                 frame = await run_blocking(capture, limit_s=CAPTURE_S, name="mac-guide-screen") if capture else None
             except TimeoutError:
-                raise CaptureError("Capturing the shared screen took too long. Please try again.") from None
+                raise CaptureError(N_("Capturing the shared screen took too long. Please try again.")) from None
             if self.stopped:
                 return
             result = await ask(

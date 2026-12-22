@@ -1,6 +1,7 @@
 """Local and media operations for the Mac window."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import threading
 import unicodedata
@@ -9,18 +10,22 @@ from PySide6.QtCore import QCameraPermission, QIODevice, QSaveFile, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
-from .actions import MacActionError, match_action
+from ..core.text import N_, fmt, fmt_n, join, marked
+from ..ui.i18n import tr
+from .actions import MacActionError
 from .attachments import choose_image, take_photo
-from .browser import BrowserError, browser_request_targets, match_browser_request, open_browser_tabs
+from .browser import BrowserError, BrowserRequest, browser_request_targets, open_browser_tabs
+from .calendar_event import EventPlan
 from .capture import MacCapture, request_screen_access, screen_allowed
 from .control import ControlError, NativeControl
 from .find import FindError, find_on_screen
 from .generate import ImageGenerationError, generate_image
+from .jobs import Plan, match_local, prepare_plan, run_step
 from .options import Options
 from .pages import export_pages, page_urls
-from .labels import translated
 from .orb import VoiceOrbController
 from .shortcuts import GlobalShortcuts
+from .stories import Stories
 from .tasks import LocalTask
 
 NAVIGATION = {
@@ -29,22 +34,37 @@ NAVIGATION = {
     "escape": "escape", "home": "home", "end": "end",
 }
 
+# mode -> (what to type, what it does, the button, the note under it)
 MODES = {
-    "Assistant": ("Type a question or local command", "Ask a question or choose a local command below."),
-    "Practice": ("Type an app command", "Try “new Word document”. Nothing runs in Practice."),
-    "Find on screen": ("Text to locate", "Type a label to locate it on your main display. "
-                       "For text recognition, allow Screen Recording in Settings."),
-    "Control": ("Button label or navigation command",
-                "Type an exact button label to review a click in the previous app. "
-                "Move Voxling away from the target. For navigation, type " + ", ".join(NAVIGATION) + "."),
-    "Local apps": ("Type an app command", "Open a Mac app or create a document. Only recognized "
-                   "app commands run here. Unmatched text stays on your Mac."),
-    "Safari to Word": ("Paste open HTTPS addresses separated by spaces",
-                       "Open the pages in one Safari window. Paste up to 10 exact HTTPS addresses without "
-                       "query strings or fragments. Choose an empty folder and review the request. "
-                       "Each matching page becomes a separate Word file with its title, address and "
-                       "up to 48,000 characters of page text. Existing files are skipped."),
-    "Create image": ("Describe an image", "Choose an aspect ratio and describe your image. Preview it before saving a PNG."),
+    N_("Assistant"): (N_("Type a question or local command"), "", "", ""),
+    N_("Practice"): (N_("Type an app command"), N_("Try “new Word document”. Nothing runs in Practice."), N_("Preview"),
+                     N_("Offline rehearsal. No actions, provider requests or history.")),
+    N_("Plan a job"): (N_("Describe a job of several steps"),
+                       N_("Describe a job in your own words. The provider's planning model writes the steps, and you "
+                          "approve each step before it runs. A plan can open apps, folders and web addresses, create "
+                          "empty documents and prepare calendar drafts."), N_("Plan"),
+                       N_("The words of the job go to {p}. No photo or screen is sent. API charges may apply.")),
+    N_("Find on screen"): (N_("Text to locate"),
+                           N_("Type a label to locate it on your main display. For text recognition, allow Screen "
+                              "Recording in Settings."), N_("Find"),
+                           N_("Local Accessibility and text recognition. No clicks.")),
+    N_("Control"): (N_("Button label or navigation command"),
+                    fmt("Type an exact button label to review a click in the previous app. Move Voxling away from the "
+                        "target. For navigation, type one of these: {commands}.", commands=", ".join(NAVIGATION)),
+                    N_("Review"), N_("Requires Accessibility. Only verified controls can be clicked.")),
+    N_("Local apps"): (N_("Type an app command"),
+                       N_("Open a Mac app or create a document. Only recognized app commands run here. Unmatched text "
+                          "stays on your Mac."), N_("Review"),
+                       N_("App commands only. No AI requests or screen sharing.")),
+    N_("Safari to Word"): (N_("Paste open HTTPS addresses separated by spaces"),
+                           N_("Open the pages in one Safari window. Paste up to 10 exact HTTPS addresses without query "
+                              "strings or fragments. Choose an empty folder and review the request. Each matching page "
+                              "becomes a separate Word file with its title, address and up to 48,000 characters of page "
+                              "text. Existing files are skipped."), N_("Review"),
+                           N_("Reads matching Safari tabs locally. No AI request.")),
+    N_("Create image"): (N_("Describe an image"),
+                         N_("Choose an aspect ratio and describe your image. Preview it before saving a PNG."),
+                         N_("Review"), N_("{p} generates one image. API charges may apply.")),
 }
 
 
@@ -63,6 +83,7 @@ class Features:
         self._local = self._closed = False
         self._next = self._result = self._review_box = None
         self._browser_result = None
+        self._job_plan, self._job_results = None, []
         self._service = "Gemini"
 
     def _cleanup(self):
@@ -90,59 +111,50 @@ class Features:
         self.generated = None
         self.save_image.hide()
         self._busy(False)
-        self.status.setText(translated("Ready", self.language.currentText()))
+        self._say(N_("Ready"))
         if self.mode.currentData() == "Assistant":
-            self._welcome(self.language.currentText())
+            self._welcome()
         else:
-            self.response.setPlainText(MODES[self.mode.currentData()][1])
+            self._say(text=MODES[self.mode.currentData()][1])
 
     def _clear_media(self):
         if self.attachment is not None:
             self.response.clear()
         self.attachment = None
-        self.photo.setText("Attach photo")
         self.share.setChecked(False)
         self.options.clear_once()
         self._update_label()
 
+    def _is_local(self, text):
+        """Whether these words stay on the Mac: a command, or one that is nearly right and gets an explanation."""
+        try:
+            return match_local(text, can_resume=self._browser_result is not None) is not None
+        except (BrowserError, MacActionError):
+            return True
+
     def _update_label(self, *_):
         mode = self.mode.currentData()
-        language = self.language.currentText()
-        local = match_action(self.input.text().strip()) is not None
-        if not local and mode == "Assistant":
-            try:
-                request = match_browser_request(self.input.text().strip())
-                local = request is not None and (
-                    not request.is_resume or self._browser_result is not None
-                    or self.input.text().strip().casefold().rstrip(".!?") != "continue")
-            except BrowserError:
-                local = True
-        self.photo.setText(translated("Remove image" if self.attachment else "Attach photo", language))
         assistant = mode == "Assistant"
+        provider = self.provider.currentText()
+        hint, _, title, note = MODES[mode]
+        title = tr(title) if title else ""
         if assistant:
-            title = "Review" if local else translated("Ask", language) + " " + self.provider.currentText()
-            note = "Typed questions go to {p}. Voice uses {p}. API charges may apply."
+            local = self._is_local(self.input.text().strip())
+            title = tr("Review") if local else tr("Ask {p}", p=provider)
+            note = N_("Typed questions go to {p}. Voice uses {p}. API charges may apply.")
             if local:
-                note = "This typed command stays on your Mac. No photo or screen is sent."
+                note = N_("This typed command stays on your Mac. No photo or screen is sent.")
             elif self.share.isChecked():
-                note = "One screenshot goes to {p} with text. Voice shares repeated frames with {p}."
+                note = N_("One screenshot goes to {p} with text. Voice shares repeated frames with {p}.")
             elif self.attachment:
-                note = "One image will go to {p} with your typed question."
-            note = translated(note, language)
-            if not local and self.options.include.isChecked():
-                note += translated(" Your preferences will be included once with text.", language)
-        else:
-            title, note = {
-                "Local apps": ("Review", "App commands only. No AI requests or screen sharing."),
-                "Practice": ("Preview", "Offline rehearsal. No actions, provider requests or history."),
-                "Find on screen": ("Find", "Local Accessibility and text recognition. No clicks."),
-                "Control": ("Review", "Requires Accessibility. Only verified controls can be clicked."),
-                "Safari to Word": ("Review", "Reads matching Safari tabs locally. No AI request."),
-                "Create image": ("Review", "{p} generates one image. API charges may apply."),
-            }[mode]
-        self.submit.setText(translated(title, language))
-        self.notice.setText(translated(note, language).format(p=self.provider.currentText()))
-        self.input.setPlaceholderText(translated(MODES[mode][0], language))
+                note = N_("One image will go to {p} with your typed question.")
+        note = tr(note, p=provider)
+        if assistant and not local and self.options.include.isChecked():
+            note += " " + tr("Your preferences will be included once with text.")
+        self.submit.setText(title)
+        self.notice.setText(note)
+        self.photo.setText(tr("Remove image") if self.attachment else tr("Attach photo"))
+        self.input.setPlaceholderText(tr(hint))
         if not self.job and not self._pending:
             self.share.setEnabled(assistant and self.attachment is None)
             self.snapshot.setEnabled(assistant and self.attachment is None)
@@ -156,33 +168,208 @@ class Features:
             self.connections = Connections(self, self.store)
         self.connections.exec()
 
+    def _documents(self):
+        from .documents import Documents
+
+        # Local reading and a checked Word copy. There is no AI rewrite: it would send a whole document to a provider,
+        # and nothing here shows its cost first.
+        dialog = Documents(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _confirm(self, title, text, details="", collapsed=""):
+        """The one approval step: No is the default, and Stop is a No. ``collapsed`` is said when the details are too
+        long to show at once."""
+        box = QMessageBox(self)
+        box.setWindowTitle(tr(title))
+        box.setTextFormat(Qt.PlainText)
+        box.setText(tr(text))
+        details = tr(details)
+        if len(details) <= 350 or not collapsed:
+            box.setInformativeText(details)
+        else:
+            box.setInformativeText(tr(collapsed))
+            box.setDetailedText(details)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText(tr("Yes"))
+        box.button(QMessageBox.No).setText(tr("No"))
+        box.setDefaultButton(QMessageBox.No)
+        self._review_box = box
+        approved = box.exec() == QMessageBox.Yes
+        self._review_box = None
+        box.deleteLater()
+        if not approved or self._closing:
+            self._say(N_("Cancelled"))
+            return False
+        return True
+
+    def _review_request(self, request, *, practice=False):
+        """Every local request, typed or spoken, on its way to the approval step. Practice only describes it."""
+        if practice:
+            self._practice(request)
+            return
+        self._clear_media()
+        self.marker.hide()
+        self.usage.clear()
+        if not isinstance(request, BrowserRequest):
+            self._browser_result = None
+        if isinstance(request, BrowserRequest):
+            try:
+                self._review_browser(request)
+            except BrowserError as exc:
+                self._say(N_("Check Safari request"), str(exc))
+        elif isinstance(request, Stories):
+            self._local_task(request.read, lambda found: self._review_links(request, found),
+                             N_("Reading the page in Safari…"))
+        elif isinstance(request, Plan):
+            self._start_plan(request)
+        else:
+            self._approve(request)
+
+    def _practice(self, request):
+        if isinstance(request, BrowserRequest):
+            try:
+                targets = browser_request_targets(request, self._browser_result if request.is_resume else None)
+            except BrowserError as exc:
+                self._say(N_("Check Safari request"), str(exc))
+                return
+            text = join(request.title, _numbered(targets), N_("Nothing opened."), sep="\n\n")
+        elif isinstance(request, EventPlan):
+            text = join(request.title, join(*request.schedule, sep="\n"), N_("Nothing opened or saved."), sep="\n\n")
+        elif isinstance(request, Stories):
+            text = join(request.title, N_("Nothing was read or opened."), sep="\n\n")
+        elif isinstance(request, Plan):
+            text = join(request.title, _numbered(request.details), N_("Nothing ran."), sep="\n\n")
+        else:
+            text = fmt("Would run after approval: {title}.", title=request.title)
+        self._say(N_("Practice"), text)
+
+    def _question(self, step):
+        """(what is asked, what the user has to look at) for one action or calendar draft."""
+        if isinstance(step, EventPlan):
+            return fmt("{title}?", title=step.title), join(*step.schedule, sep="\n")
+        if isinstance(step, BrowserRequest):
+            return fmt("{title}?", title=step.title), _numbered(step.targets)
+        return fmt("{title} on this Mac?", title=step.title), ""
+
+    def _approve(self, step):
+        if self._confirm(N_("Local action"), *self._question(step)):
+            self.input.clear()
+            self._local_task(lambda: run_step(step), self._acted, N_("Waiting for the app…"), partial=True)
+
+    def _acted(self, result):
+        self._say(N_("Done") if result.verified else N_("Check the app"), result.text)
+
+    # ----------------------------------------------------------------------- jobs of several steps
+
+    def _plan(self, text):
+        """Commands Voxling knows need no model. Anything else goes to the provider's planning model."""
+        try:
+            found = match_local(text)
+        except MacActionError:
+            found = None  # nearly a command here, but the planning model may understand it
+        except BrowserError as exc:
+            self._say(N_("Check Safari request"), str(exc))
+            return
+        if found is not None:
+            self._review_request(found)
+            return
+        code = self.provider.currentData()
+        key = self._key(code)
+        if not key:
+            return
+        self._cancel.clear()
+        limits = self.options.limits()
+        self._local_task(lambda: asyncio.run(prepare_plan(text, code, key, limits, self._cancel.is_set)),
+                         self._start_plan, fmt("Asking {service} for a plan…", service=self.provider.currentText()))
+
+    def _start_plan(self, plan):
+        self.input.clear()
+        self._cancel.clear()
+        self._job_plan, self._job_results = plan, []
+        self._next_step()
+
+    def _next_step(self):
+        plan, number = self._job_plan, len(self._job_results) + 1
+        if number > len(plan.steps):
+            self._plan_over()
+            return
+        self._show_steps(N_("Your job"))
+        step = plan.steps[number - 1]
+        if self._cancel.is_set() or not self._confirm(
+                fmt("Step {number} of {n}", number=number, n=len(plan.steps)), *self._question(step)):
+            self._plan_over()
+            return
+        self._local_task(lambda: run_step(step), self._step_done,
+                         fmt("Step {number} of {n}…", number=number, n=len(plan.steps)), partial=True)
+
+    def _step_done(self, result):
+        self._job_results.append(result)
+        if result.tabs is not None and result.tabs.can_resume:
+            self._browser_result = result.tabs
+        if self._closing or not result.ok or self._cancel.is_set():
+            self._plan_over()
+        else:
+            self._next_step()
+
+    def _show_steps(self, heading):
+        lines = []
+        for i, title in enumerate(self._job_plan.details):
+            result = self._job_results[i] if i < len(self._job_results) else None
+            lines.append(title if result is None else join(title, result.text, sep=": "))
+        self._say(text=join(heading, _numbered(lines), sep="\n\n"))
+
+    def _plan_over(self):
+        """Say how far the job came. It is only called done when every step was checked."""
+        results, n = self._job_results, len(self._job_plan.steps)
+        ran = sum(result.ok for result in results)
+        if ran == n and all(result.verified for result in results):
+            self._say(N_("Done"))
+            self._show_steps(fmt_n("The step is done and checked.", "All {n} steps are done and checked.", n))
+        elif ran == n:
+            self._say(N_("Check the app"))
+            self._show_steps(N_("Every step ran, but Voxling could not check all of them. Look at the steps below."))
+        else:
+            self._say(N_("Job stopped"))
+            self._show_steps(fmt("Stopped after {done} of {n} steps. Steps without a result did not run.",
+                                 done=ran, n=n))
+
+    def _review_links(self, stories, found):
+        request = BrowserRequest(tuple(url for _title, url in found))
+        text = fmt("{title}?", title=request.title)
+        if len(found) < stories.count:
+            text = join(fmt("Voxling found {found} of {n} links on this page.", found=len(found), n=stories.count), text)
+        self._review_browser(request, text=text,
+                             lines=[f"{title}\n    {url}" if title else url for title, url in found])
+
     def _window_snapshot(self):
         if not screen_allowed() and not request_screen_access():
-            self.status.setText("Allow Screen Recording and reopen Voxling.")
+            self._say(N_("Allow Screen Recording and reopen Voxling."))
             return
         self.share.setChecked(False)
         capture = MacCapture()
 
         def select(refs):
             if not refs:
-                self.status.setText("No shareable windows")
+                self._say(N_("No shareable windows"))
                 return
             labels = [f"{ref.app} — {ref.title[:85]} ({ref.number})" for ref in refs]
-            choice, ok = QInputDialog.getItem(self, "One window", "Preview a snapshot locally", labels, 0, False)
+            choice, ok = QInputDialog.getItem(self, tr("One window"), tr("Preview a snapshot locally"),
+                                                labels, 0, False)
             if ok and choice in labels:
                 ref = refs[labels.index(choice)]
                 self._local_task(lambda: capture.grab_window(ref),
-                                 lambda frame: self._attach(lambda _: frame), "Capturing one window…")
+                                 lambda frame: self._attach(lambda _: frame), N_("Capturing one window…"))
             else:
-                self.status.setText("Cancelled")
+                self._say(N_("Cancelled"))
 
-        self._local_task(capture.windows, select, "Looking for windows…")
+        self._local_task(capture.windows, select, N_("Looking for windows…"))
 
     def _photo(self):
         if self.attachment:
             self._clear_media()
             self.response.clear()
-            self.status.setText("Image removed")
+            self._say(N_("Image removed"))
         else:
             self._attach(choose_image)
 
@@ -193,7 +380,7 @@ class Features:
             self._generation += 1
             token = self._pending = self._generation
             self._busy(True)
-            self.status.setText("Waiting for camera permission.")
+            self._say(N_("Waiting for camera permission."))
             app.requestPermission(permission, lambda *_: self._camera_ready(token))
             return
         self._camera_ready(0)
@@ -206,20 +393,19 @@ class Features:
         if QApplication.instance().checkPermission(QCameraPermission()) == Qt.PermissionStatus.Granted:
             self._attach(take_photo)
         else:
-            self.status.setText("Allow Camera in Privacy & Security.")
+            self._say(N_("Allow Camera in Privacy & Security."))
 
     def _attach(self, choose):
         try:
             frame = choose(self)
         except Exception:
-            self.status.setText("Cannot load photo. Check access and size.")
+            self._say(N_("Cannot load photo. Check access and size."))
             return
         if frame is not None:
             self.share.setChecked(False)
             self.attachment = frame
-            self.photo.setText("Remove image")
             self._preview(frame.jpeg)
-            self.status.setText("Image attached")
+            self._say(N_("Image attached"))
             self._update_label()
 
     def _preview(self, data):
@@ -242,40 +428,19 @@ class Features:
         self.job.update.connect(self._event)
         self.job.finished.connect(self._finished)
         self._busy(True)
-        self.status.setText(status)
+        self._say(status)
         self.job.start()
 
     def _local_result(self, result):
         if self.job and (self.job.partial or not self.job.stopped):
             self._next = (self._result, result)
 
-    def _review_browser(self, request, *, practice):
+    def _review_browser(self, request, *, text=None, lines=None):
         previous = self._browser_result if request.is_resume else None
         targets = browser_request_targets(request, previous)
-        details = "\n".join(f"{i}. {url or 'Blank tab'}" for i, url in enumerate(targets, 1))
-        if practice:
-            self.status.setText("Practice")
-            self.response.setPlainText(f"{request.title}\n\n{details}\n\nNothing opened.")
-            return
-        self._clear_media()
-        self.marker.hide()
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Review Safari tabs")
-        dialog.setTextFormat(Qt.PlainText)
-        dialog.setText(request.title + "?")
-        if len(details) <= 350:
-            dialog.setInformativeText(details)
-        else:
-            dialog.setInformativeText("Expand details to inspect the full list of destinations.")
-            dialog.setDetailedText(details)
-        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        dialog.setDefaultButton(QMessageBox.No)
-        self._review_box = dialog
-        approved = dialog.exec() == QMessageBox.Yes
-        self._review_box = None
-        dialog.deleteLater()
-        if not approved or self._closing:
-            self.status.setText("Cancelled")
+        if not self._confirm(N_("Review Safari tabs"), text or fmt("{title}?", title=request.title),
+                             _numbered(lines or targets),
+                             N_("Expand details to inspect the full list of destinations.")):
             return
         self._browser_result = None
         self.input.clear()
@@ -288,56 +453,39 @@ class Features:
 
         def finished(result):
             self._browser_result = result
-            self.status.setText("Verified" if result.verified else "Check Safari")
-            self.response.setPlainText(result.summary)
+            self._say(N_("Verified") if result.verified else N_("Check Safari"), result.summary)
 
-        self._local_task(execute, finished, "Opening Safari tabs…")
+        self._local_task(execute, finished, N_("Opening Safari tabs…"))
 
     def _export_pages(self, text):
         try:
             urls = page_urls(text)
         except MacActionError as exc:
-            self.status.setText("Check addresses")
-            self.response.setPlainText(str(exc))
+            self._say(N_("Check addresses"), str(exc))
             return
         self._cancel.clear()
-        folder = QFileDialog.getExistingDirectory(self, "Choose a folder for new Word documents")
+        folder = QFileDialog.getExistingDirectory(self, tr("Choose a folder for new Word documents"))
         if not folder or self._closing or self._cancel.is_set():
-            self.status.setText("Cancelled")
+            self._say(N_("Cancelled"))
             return
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Safari to Word")
-        dialog.setTextFormat(Qt.PlainText)
-        dialog.setText(f"Read text from {len(urls)} matching pages in the front Safari window "
-                       f"and save a Word file for each in {folder}?")
-        details = "\n".join(f"{i}. {url}" for i, url in enumerate(urls, 1))
-        if len(details) > 350:
-            dialog.setInformativeText("Expand details to review the exact addresses.")
-            dialog.setDetailedText(details)
-        else:
-            dialog.setInformativeText(details)
-        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        dialog.setDefaultButton(QMessageBox.No)
-        self._review_box = dialog
-        approved = dialog.exec() == QMessageBox.Yes
-        self._review_box = None
-        dialog.deleteLater()
-        if not approved or self._closing or self._cancel.is_set():
-            self.status.setText("Cancelled")
+        if not self._confirm(N_("Safari to Word"),
+                             fmt_n("Read the text of {n} matching page in the front Safari window and save it as a Word "
+                                   "file in {folder}?", "Read the text of {n} matching pages in the front Safari window "
+                                   "and save a Word file for each in {folder}?", len(urls), folder=folder),
+                             _numbered(urls), N_("Expand details to review the exact addresses.")):
             return
-
-        def finished(report):
-            self.status.setText("Export results")
-            self.response.setPlainText(report)
-
-        self._local_task(lambda: export_pages(urls, Path(folder), self._cancel.is_set), finished,
-                         "Reading Safari pages.", partial=True)
+        if self._cancel.is_set():
+            self._say(N_("Cancelled"))
+            return
+        self._local_task(lambda: export_pages(urls, Path(folder), self._cancel.is_set),
+                         lambda report: self._say(N_("Export results"), report),
+                         N_("Reading Safari pages."), partial=True)
 
     def _generate(self, prompt):
         name, code, ratio = self.provider.currentText(), self.provider.currentData(), self.ratio.currentText()
-        if QMessageBox.question(self, "Generate one image",
-                                f"Send this prompt to {name} for one {ratio} image? API charges may apply.",
-                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        if not self._confirm(N_("Generate one image"),
+                             fmt("Send this prompt to {service} for one {ratio} image? API charges may apply.",
+                                 service=name, ratio=ratio)):
             return
         key = self._key(code)
         if key:
@@ -346,23 +494,23 @@ class Features:
                     return generate_image(key, prompt, provider=code, ratio=ratio)
                 except ImageGenerationError as exc:
                     raise MacActionError(str(exc)) from None
-            self._local_task(generate, self._generated, "Creating image…")
+            self._local_task(generate, self._generated, N_("Creating image…"))
 
     def _generated(self, data):
         self.generated = data
         self.save_image.show()
         self._preview(data)
-        self.status.setText("Image ready")
+        self._say(N_("Image ready"))
 
     def _save_image(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save image", "Voxling.png", "PNG (*.png)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Save image"), "Voxling.png", "PNG (*.png)")
         if path and self.generated:
             dest = QSaveFile(path)
             if (path.lower().endswith(".png") and dest.open(QIODevice.WriteOnly)
                     and dest.write(self.generated) == len(self.generated) and dest.commit()):
-                self.status.setText("Saved")
+                self._say(N_("Saved"))
             else:
-                self.status.setText("Choose a writable .png file.")
+                self._say(N_("Choose a writable .png file."))
 
     def _search(self, query, pid, exact):
         try:
@@ -374,47 +522,38 @@ class Features:
         self.marker.hide()
         target = self.native.previous_app() if control else None
         if control and target is None:
-            self.status.setText("Open the target app first.")
+            self._say(N_("Open the target app first."))
             return
         if control and text.casefold() in NAVIGATION:
             self._review_input(target, text.casefold(), None)
             return
         pid = target.pid if target else None
         self._local_task(lambda: self._search(text, pid, control),
-                         lambda found: self._found(target, found), "Searching locally…")
+                         lambda found: self._found(target, found), N_("Searching locally…"))
 
     def _found(self, target, found):
         if found is None:
-            self.status.setText("No visible match")
+            self._say(N_("No visible match"))
             return
         self.marker.mark(found.point)
         self.response.setPlainText(found.label)
-        self.status.setText("Found on screen")
+        self._say(N_("Found on screen"))
         if target:
             if found.source != "accessibility" or not found.actionable or found.pid != target.pid:
-                self.status.setText("Cannot verify one clickable control.")
+                self._say(N_("Cannot verify one clickable control."))
                 return
             self._review_input(target, found.label, found)
 
     def _review_input(self, target, label_text, found):
         if any(unicodedata.category(c).startswith("C") for c in target.name + label_text):
-            self.status.setText("The label is unsafe to display.")
+            self._say(N_("The label is unsafe to display."))
             return
-        box = QMessageBox(self)
-        box.setWindowTitle("Review one action")
-        box.setTextFormat(Qt.PlainText)
-        box.setText(f"Click “{label_text}” in {target.name}?" if found else
-                    f"Use “{label_text}” in {target.name}?")
-        box.setInformativeText(f"{target.bundle_id}   ·   Process {target.pid}")
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.setDefaultButton(QMessageBox.No)
-        self._review_box = box
-        approved = box.exec() == QMessageBox.Yes
-        self._review_box = None
-        box.deleteLater()
+        text = (fmt("Click “{button}” in {app}?", button=label_text, app=target.name) if found else
+                fmt("Use “{button}” in {app}?", button=label_text, app=target.name))
+        approved = self._confirm(N_("Review one action"), text,
+                                 fmt("{bundle}   ·   Process {pid}", bundle=target.bundle_id, pid=target.pid))
         self.marker.hide()
-        if not approved or self._closing:
-            self.status.setText("Cancelled")
+        if not approved:
             return
         self._cancel.clear()
         if found is None:
@@ -423,16 +562,16 @@ class Features:
 
         def checked(fresh):
             if fresh != found:
-                self.status.setText("The target changed. Nothing clicked.")
+                self._say(N_("The target changed. Nothing clicked."))
             else:
                 self._post(target, None, fresh.point)
 
         self._local_task(lambda: self._search(label_text, target.pid, True),
-                         checked, "Checking the target again…")
+                         checked, N_("Checking the target again…"))
 
     def _post(self, target, navigation, point):
         if self._closing or self._cancel.is_set():
-            self.status.setText("Cancelled")
+            self._say(N_("Cancelled"))
             return
         try:
             if point is not None:
@@ -440,8 +579,12 @@ class Features:
             else:
                 self.native.navigate(target, navigation, restore_focus=True, cancelled=self._cancel.is_set)
         except ControlError as exc:
-            self.status.setText("Action stopped")
-            self.response.setPlainText(str(exc))
+            self._say(N_("Action stopped"), str(exc))
         else:
-            self.status.setText("Input sent")
+            self._say(N_("Input sent"))
             self.input.clear()
+
+
+def _numbered(lines):
+    return join(*(fmt("{number}. {line}", number=i, line=marked(line or N_("Blank tab")))
+                  for i, line in enumerate(lines, 1)), sep="\n")

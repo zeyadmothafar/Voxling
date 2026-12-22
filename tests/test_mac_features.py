@@ -14,10 +14,12 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from voxling.connections.catalog import curated
 from voxling.connections.policy import ToolFacts
 from voxling.core import config, spending
-from voxling.mac import connections, features, guide, window, work
+from voxling.mac import connections, features, guide, jobs, window, work
 from voxling.mac.attachments import prepare_image
 from voxling.mac.control import TargetApp
 from voxling.mac.find import FindResult
+from voxling.ui import i18n
+from voxling.ui.i18n import tr
 
 
 @pytest.fixture
@@ -29,6 +31,7 @@ def panel(monkeypatch):
     w.show()
     app.processEvents()
     yield w
+    i18n.set_language("en")
     w.shutdown()
     w.close()
     app.processEvents()
@@ -51,7 +54,7 @@ def submit(w, mode, text):
 
 def test_practice_does_not_use_keychain_or_launch_apps(panel, monkeypatch):
     panel.store = object()
-    monkeypatch.setattr(window, "perform_action", lambda _: pytest.fail("Execution in Practice"))
+    monkeypatch.setattr(jobs, "perform_action", lambda _: pytest.fail("Execution in Practice"))
     for text in ("new Excel workbook", "open Notes", "anything else"):
         submit(panel, "Practice", text)
         assert panel.status.text() == "Practice"
@@ -61,11 +64,11 @@ def test_practice_does_not_use_keychain_or_launch_apps(panel, monkeypatch):
 
 def test_automation_runs_only_after_review(panel, monkeypatch):
     calls = []
-    monkeypatch.setattr(window, "perform_action", lambda a: calls.append(a.title) or "Created")
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(jobs, "perform_action", lambda a: calls.append(a.title) or "Created")
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
     submit(panel, "Assistant", "new Excel workbook")
     assert not calls
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
     submit(panel, "Assistant", "new Excel workbook")
     assert len(calls) == 1 and panel.response.toPlainText() == "Created"
 
@@ -117,7 +120,7 @@ def test_typed_provider_context_and_image_are_one_shot(panel, monkeypatch):
 
     monkeypatch.setattr(work, "ask", ask)
     panel.provider.setCurrentText("OpenAI")
-    panel.language.setCurrentText("Arabic")
+    panel.language.setCurrentIndex(panel.language.findData("Arabic"))
     assert panel.layoutDirection() == Qt.RightToLeft
     panel.options.context.setText("Keep replies short")
     panel.options.include.setChecked(True)
@@ -140,10 +143,10 @@ def test_generation_requires_approval_and_manual_save(panel, monkeypatch, tmp_pa
     png = io.BytesIO()
     Image.new("RGB", (4, 4)).save(png, "PNG")
     monkeypatch.setattr(features, "generate_image", lambda key, prompt, **kwargs: png.getvalue())
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
     submit(panel, "Create image", "mountain")
     assert panel.generated is None
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
     submit(panel, "Create image", "mountain")
     dest = tmp_path / "result.png"
     assert not dest.exists() and panel.save_image.isVisible()
@@ -202,16 +205,17 @@ def test_mcp_rejects_invalid_arguments(invalid):
 
 @pytest.mark.parametrize("language", ["English", "Arabic", "French", "Spanish", "Dutch"])
 def test_language_switch_preserves_mode_and_local_examples(panel, language):
-    panel.language.setCurrentText(language)
+    panel.language.setCurrentIndex(panel.language.findData(language))
     assert panel.mode.currentData() == "Assistant"
     for sample in panel.examples:
         sample.click()
         assert panel.input.text() == sample.text()
-        assert window.match_action(sample.text()) is not None
+        assert jobs.match_action(sample.text()) is not None
     panel.mode.setCurrentIndex(1)
     panel.input.setText("new note")
     panel.submit.click()
-    assert "Notes" in panel.response.toPlainText()
+    assert tr(jobs.match_action("new note").title) in panel.response.toPlainText()
+    assert (tr("Nothing opened or saved.") == "Nothing opened or saved.") is (language == "English")
 
 
 def test_unknown_local_command_stays_offline(panel, monkeypatch):
@@ -279,7 +283,7 @@ def test_selected_provider_is_used_for_voice(panel, monkeypatch):
 
 def test_scope_and_key_for_image_generation(panel, monkeypatch):
     calls = []
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
     monkeypatch.setattr(features, "generate_image",
                         lambda key, prompt, **kwargs: calls.append((key, kwargs)) or b"image")
     panel.mode.setCurrentText("Create image")

@@ -18,9 +18,11 @@ from dataclasses import dataclass
 
 from voxling.core.types import Display, Frame, Rect
 
+from ..core.text import N_
+
 _CALLBACK_TIMEOUT = 5.0
 _PERMISSION_MESSAGE = (
-    "Allow Voxling in System Settings → Privacy & Security → Screen & System Audio Recording."
+    N_("Allow Voxling in System Settings → Privacy & Security → Screen & System Audio Recording.")
 )
 
 
@@ -50,7 +52,7 @@ def _capture_modules():
     except ImportError as exc:
         raise CaptureError("macOS capture requires PyObjC ScreenCaptureKit bindings.") from exc
     if not hasattr(ScreenCaptureKit, "SCScreenshotManager"):
-        raise CaptureError("Screen capture requires macOS 14 or later.")
+        raise CaptureError(N_("Screen capture requires macOS 14 or later."))
     return CoreFoundation, objc, ScreenCaptureKit
 
 
@@ -85,7 +87,7 @@ def _distance(display: Display, x: int, y: int) -> int:
     return dx * dx + dy * dy
 
 
-def _capture_result(start, operation: str):
+def _capture_result(start):
     completed = threading.Event()
     result = None
     failed = False
@@ -101,9 +103,9 @@ def _capture_result(start, operation: str):
     if not screen_allowed():
         raise ScreenPermissionDenied(_PERMISSION_MESSAGE)
     if not received:
-        raise CaptureError(f"macOS timed out while {operation}.")
+        raise CaptureError(N_("macOS took too long to answer. Try again."))
     if failed or result is None:
-        raise CaptureError(f"macOS reported an error while {operation}.")
+        raise CaptureError(N_("macOS could not share the screen. Try again."))
     return result
 
 
@@ -114,10 +116,10 @@ def _encode_image(native_image, quartz, foundation, *, quality: int):
     data = foundation.CFDataCreateMutable(None, 0)
     dest = quartz.CGImageDestinationCreateWithData(data, "public.png", 1, None)
     if dest is None:
-        raise CaptureError("macOS could not create a screen image encoder.")
+        raise CaptureError(N_("macOS could not share the screen. Try again."))
     quartz.CGImageDestinationAddImage(dest, native_image, None)
     if not quartz.CGImageDestinationFinalize(dest):
-        raise CaptureError("macOS could not encode the captured screen image.")
+        raise CaptureError(N_("macOS could not share the screen. Try again."))
 
     output = io.BytesIO()
     with Image.open(io.BytesIO(bytes(data))) as image:
@@ -140,7 +142,7 @@ def _available_windows(kit):
         raise ScreenPermissionDenied(_PERMISSION_MESSAGE)
     content = _capture_result(
         partial(kit.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_,
-                True, True), "listing visible windows",
+                True, True),
     )
     for window in content.windows():
         owner = window.owningApplication()
@@ -164,7 +166,7 @@ class MacCapture:
         quartz = _quartz()
         status, display_ids, count = quartz.CGGetActiveDisplayList(32, None, None)
         if status:
-            raise CaptureError(f"macOS could not enumerate its displays ({status}).")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
         primary_id = quartz.CGMainDisplayID()
         displays = []
         for display_id in display_ids[:count]:
@@ -187,7 +189,7 @@ class MacCapture:
         quartz = _quartz()
         event = quartz.CGEventCreate(None)
         if event is None:
-            raise CaptureError("macOS could not locate the pointer.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
         x, y = quartz.CGEventGetLocation(event)
         return math.floor(x), math.floor(y)
 
@@ -204,7 +206,7 @@ class MacCapture:
     def _grab(self, quartz, foundation, kit, display, max_edge, quality) -> Frame:
         available = self.displays()
         if not available:
-            raise CaptureError("macOS reported no active displays.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
 
         if display is None:
             x, y = self.cursor_pos()
@@ -212,22 +214,21 @@ class MacCapture:
         else:
             selected = next((candidate for candidate in available if candidate.id == display.id), None)
             if selected is None:
-                raise CaptureError("The selected display is no longer available.")
+                raise CaptureError(N_("The selected display is no longer available."))
 
         content = _capture_result(
             partial(kit.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_,
                     False, False),
-            "looking up available displays",
         )
         screen = next((candidate for candidate in content.displays()
                        if candidate.displayID() == selected.id), None)
         if screen is None:
-            raise CaptureError("ScreenCaptureKit could not access the selected display.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
 
         pid = os.getpid()
         own_apps = [app for app in content.applications() if app.processID() == pid]
         if not own_apps:
-            raise CaptureError("macOS could not exclude the Voxling window from capture.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
         capture_filter = kit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
             screen, own_apps, []
         )
@@ -244,18 +245,18 @@ class MacCapture:
         with self._lock, objc.autorelease_pool():
             window = next((w for key, w in _available_windows(kit) if key == ref), None)
             if window is None:
-                raise CaptureError("The window changed or closed. Select it again.")
+                raise CaptureError(N_("The window changed or closed. Select it again."))
             capture_filter = kit.SCContentFilter.alloc().initWithDesktopIndependentWindow_(window)
             return self._snapshot(_quartz(), foundation, kit, capture_filter, None, 1600, 85)
 
     def _snapshot(self, quartz, foundation, kit, capture_filter, selected, max_edge, quality):
         if capture_filter is None:
-            raise CaptureError("macOS could not create a screen capture filter.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
         width, height = capture_filter.contentRect().size
         scale = capture_filter.pointPixelScale()
         width, height = round(width * scale), round(height * scale)
         if min(width, height) <= 0:
-            raise CaptureError("macOS reported an empty capture area.")
+            raise CaptureError(N_("macOS could not share the screen. Try again."))
         if 0 < max_edge < max(width, height):
             ratio = max_edge / max(width, height)
             width, height = max(1, round(width * ratio)), max(1, round(height * ratio))
@@ -268,11 +269,10 @@ class MacCapture:
         image = _capture_result(
             partial(kit.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_,
                     capture_filter, config),
-            "taking a screenshot",
         )
         captured_at = time.monotonic()
         if selected is not None and _bounds(quartz, selected.id) != selected.rect:
-            raise CaptureError("The display layout changed during capture.")
+            raise CaptureError(N_("The display layout changed during capture."))
         jpeg, width, height, thumb = _encode_image(image, quartz, foundation, quality=quality)
         self._seq += 1
         if selected is None:

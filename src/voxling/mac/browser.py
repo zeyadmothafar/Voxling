@@ -8,6 +8,7 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+from ..core.text import N_, fmt, fmt_n, join
 from .actions import match_action
 
 
@@ -55,8 +56,8 @@ class BrowserRequest:
     @property
     def title(self) -> str:
         if self.is_resume:
-            return "Continue opening Safari tabs"
-        return f"Open {len(self.targets)} {'tab' if len(self.targets) == 1 else 'tabs'} in Safari"
+            return N_("Continue opening Safari tabs")
+        return fmt_n("Open {n} tab in Safari", "Open {n} tabs in Safari", len(self.targets))
 
 
 @dataclass(frozen=True)
@@ -79,12 +80,12 @@ def _bounded_count(raw: str) -> int:
         digits = raw.lstrip("+").lstrip("0")
         count = int(digits or "0") if len(digits) <= 2 else 0
     if not 1 <= count <= MAX_TABS:
-        raise BrowserError(f"Choose between 1 and {MAX_TABS} Safari tabs.")
+        raise BrowserError(fmt("Choose between 1 and {n} Safari tabs.", n=MAX_TABS))
     return count
 
 
 def _web_url(raw: str) -> str:
-    invalid = "Use complete HTTPS web addresses, such as https://example.com."
+    invalid = N_("Use complete HTTPS web addresses, such as https://example.com.")
     if len(raw) > _MAX_URL or not _URL_CHARACTERS.fullmatch(raw):
         raise BrowserError(invalid)
     if re.search(r"%(?![a-fA-F0-9]{2})", raw):
@@ -128,13 +129,13 @@ def match_browser_request(text: str) -> BrowserRequest | None:
                     r"(?:\s+in\s+safari)?[.!]?", text, re.I | re.ASCII):
         return BrowserRequest((None,))
     if _TAB_PREFIX.match(text):
-        raise BrowserError("Type a tab count, such as “Open 5 tabs”.")
+        raise BrowserError(N_("Type a tab count, such as “Open 5 tabs”."))
     list_match = _URL_COMMAND.match(text)
     direct_match = _DIRECT_URL.fullmatch(text)
     if not list_match and not direct_match:
         return None
     if len(text) > _MAX_COMMAND:
-        raise BrowserError(f"Choose up to {MAX_TABS} Safari tabs with shorter addresses.")
+        raise BrowserError(fmt("Choose up to {n} Safari tabs with shorter addresses.", n=MAX_TABS))
     if list_match:
         addresses = text[list_match.end():]
         expected = _bounded_count(list_match["count"]) if list_match["count"] else None
@@ -144,11 +145,11 @@ def match_browser_request(text: str) -> BrowserRequest | None:
     addresses = re.sub(r"(?m)^\s*(?:[-*]|\d+[.)])[ \t]+", "", addresses)
     targets = _SEPARATOR.split(addresses.strip(), maxsplit=MAX_TABS)
     if not addresses.strip():
-        raise BrowserError("Paste the web addresses you want to open in Safari.")
+        raise BrowserError(N_("Paste the web addresses you want to open in Safari."))
     if len(targets) > MAX_TABS:
-        raise BrowserError(f"Choose up to {MAX_TABS} Safari tabs.")
+        raise BrowserError(fmt("Choose up to {n} Safari tabs.", n=MAX_TABS))
     if expected is not None and len(targets) != expected:
-        raise BrowserError(f"Provide {expected} web addresses for this Safari request.")
+        raise BrowserError(fmt("Provide {n} web addresses for this Safari request.", n=expected))
     return BrowserRequest(tuple(_web_url(address) for address in targets))
 
 
@@ -158,12 +159,12 @@ def browser_request_targets(
     """Return the exact tab targets to use both for review and native execution."""
     if request.is_resume:
         if previous is None or not previous.can_resume:
-            raise BrowserError("There are no Safari tabs ready to continue.")
+            raise BrowserError(N_("There are no Safari tabs ready to continue."))
         targets = previous.remaining
     else:
         targets = request.targets
     if not 1 <= len(targets) <= MAX_TABS:
-        raise BrowserError(f"Choose between 1 and {MAX_TABS} Safari tabs.")
+        raise BrowserError(fmt("Choose between 1 and {n} Safari tabs.", n=MAX_TABS))
     return tuple(None if target is None else _web_url(target) for target in targets)
 
 
@@ -274,16 +275,16 @@ def _browser_result(
 ) -> BrowserResult:
     requested = len(targets)
     if state == "ok":
-        tabs = "tab" if requested == 1 else "tabs"
-        return BrowserResult(checked, requested, (), f"Opened and verified {requested} Safari {tabs}.")
+        return BrowserResult(checked, requested, (), fmt_n("Opened and checked {n} Safari tab.",
+                                                           "Opened and checked {n} Safari tabs.", requested))
 
-    summary = f"Verified {checked} of {requested} requested Safari tabs."
+    summary = fmt("Checked {done} of {n} requested Safari tabs.", done=checked, n=requested)
     if state == "uncertain":
-        summary += " Safari may have opened additional tabs. Check its tab bar before trying again."
+        hint = N_("Safari may have opened more tabs. Look at its tab bar before trying again.")
     elif code in {-1743, -1744}:
-        summary += " Allow Automation for Safari in System Settings under Privacy & Security."
+        hint = N_("Allow Automation for Safari in System Settings under Privacy & Security.")
     elif code == 1:
-        summary += " Could not start macOS Automation."
+        hint = N_("Could not start macOS Automation.")
     else:
-        summary += " Type “continue” to review the remaining tabs."
-    return BrowserResult(checked, requested, targets[checked:], summary, state == "ready")
+        hint = N_("Type “continue” to review the remaining tabs.")
+    return BrowserResult(checked, requested, targets[checked:], join(summary, hint), state == "ready")
