@@ -523,6 +523,19 @@ for a yes; `quiet` lets commands the command skill marks read-only run without
 asking, and everything else still asks. The command skill reads it in its
 `risk`. An unknown value is read as `ask`.
 
+## The files the user would miss
+
+`settings.json`, `connections.json` (roaming folder), `workflows.json` and `voxling-memory.json` (data folder) are
+loaded and saved only through `core/safe_file.py`. Beside each one: `<name>.bak`, always equal to the file as last
+read or saved, and `<name>.damaged-<time>`, a file that could not be read (kept, never used again). Rules:
+
+- "Missing" is a first run or the user's own deletion: the copy is not used.
+- Never save over a file that was not read: `save` sets a damaged one aside first and raises `NotRead` for one that
+  was locked when it was loaded and holds something else.
+- What reads, changes and writes back (workflows, memory) must refuse while the file is locked.
+- Deleting personal data means `safe_file.delete` (the file and everything beside it).
+- `app._tell_saved_files` turns what was found into one notice; `listen` hears about anything later.
+
 ## Workflows
 
 A **workflow** is something Voxling did, kept under a name and run again on request
