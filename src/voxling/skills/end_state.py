@@ -509,6 +509,20 @@ def _on_screen(step: Step) -> str:
     return done if not saw or asked and asked[:80] in saw else f"{done} (seen there: {saw})"
 
 
+def _in_office(step: Step) -> str:
+    """What ``office.do`` changed: its own sentence only counts the steps ("Ran all 1 steps in Excel"), and a header made
+    bold with it was taken for not done (22 Dec 2026). "" when it only read."""
+    ran = step.data.get("steps")
+    if isinstance(ran, list):
+        did = [f"{e['set']} = {_clip(e.get('now', e.get('to')), 40)}" if e.get("set") else str(e.get("did") or "")
+               for e in ran if isinstance(e, dict)]
+    else:
+        did = [str(x) for x in step.args.get("steps") or [] if isinstance(x, str)]
+    did = [x for x in did if x]
+    app = {"powerpoint": "PowerPoint"}.get(str(step.args.get("app") or "").lower(), str(step.args.get("app") or "Office").capitalize())
+    return _clip(f"changed in {app}: " + "; ".join(did), 400) if did else ""
+
+
 def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step]) -> list[str]:
     """What the steps made and proved, in short lines."""
     docs: dict[str, str] = {}
@@ -548,6 +562,8 @@ def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step]) ->
             continue
         if s.name == "screen_job":
             line = _on_screen(s)
+        elif s.name == "office.do" and _in_office(s):
+            line = _in_office(s)
         else:
             line = _clip(re.split(r"(?<=[.!?])\s", " ".join(str(s.out.get("summary") or s.words).split()), maxsplit=1)[0], 170)
         if s.there:
