@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from ..core.text import N_, fmt, join, marked
 from .actions import MacActionError
 from .browser import BrowserError, _web_url
 
@@ -48,15 +49,15 @@ class _Stopped(Exception):
 def page_urls(text: str) -> tuple[str, ...]:
     items = text.split()
     if not 1 <= len(items) <= MAX_PAGES:
-        raise MacActionError("Choose 1 to 10 open Safari pages.")
+        raise MacActionError(N_("Choose 1 to 10 open Safari pages."))
     if any(not s.lower().startswith("https://") or "?" in s or "#" in s for s in items):
-        raise MacActionError("Use complete HTTPS addresses without query strings or fragments.")
+        raise MacActionError(N_("Use complete HTTPS addresses without query strings or fragments."))
     try:
         urls = tuple(_web_url(item) for item in items)
     except BrowserError as exc:
         raise MacActionError(str(exc)) from None
     if len(set(urls)) != len(urls):
-        raise MacActionError("Provide each address only once.")
+        raise MacActionError(N_("Provide each address only once."))
     return urls
 
 
@@ -76,13 +77,13 @@ def _ask_safari(url, cancelled) -> str:
                 if cancelled():
                     raise _Stopped from None
                 if time.monotonic() >= deadline:
-                    raise MacActionError("Safari timed out.") from None
+                    raise MacActionError(N_("Safari timed out.")) from None
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.communicate()
     if proc.returncode:
-        raise _NoAccess("Check Safari access under Privacy & Security → Automation.")
+        raise _NoAccess(N_("Check Safari access under Privacy & Security → Automation."))
     return out
 
 
@@ -90,11 +91,11 @@ def _read(url, cancelled=lambda: False):
     try:
         data = json.loads(_ask_safari(url, cancelled))
     except (ValueError, OSError):
-        raise MacActionError("Could not read Safari.") from None
+        raise MacActionError(N_("Could not read Safari.")) from None
     if (not isinstance(data, dict) or data.get("url") != url
             or not isinstance(data.get("text"), str) or not data["text"].strip()
             or not isinstance(data.get("title"), str) or type(data.get("cut")) is not bool):
-        raise MacActionError("Check for one matching, loaded page in the front Safari window.")
+        raise MacActionError(N_("Check for one matching, loaded page in the front Safari window."))
     return data["title"][:240], data["text"][:MAX_CHARS], data["cut"] or len(data["text"]) > MAX_CHARS
 
 
@@ -128,7 +129,7 @@ def _document(title, url, body):
 def _check_urls(urls: tuple[str, ...]) -> None:
     if (not isinstance(urls, tuple) or any(not isinstance(url, str) for url in urls)
             or page_urls(" ".join(urls)) != urls):
-        raise MacActionError("Review the addresses again.")
+        raise MacActionError(N_("Review the addresses again."))
 
 
 def _write_new(path: Path, data: bytes) -> None:
@@ -170,22 +171,22 @@ def export_pages(urls: tuple[str, ...], folder: Path, cancelled) -> str:
                 raise _Stopped
             _write_new(path, data)
             saved += 1
-            results.append(name + (" (shortened)" if cut else ""))
+            results.append(fmt("{name} (shortened)", name=name) if cut else name)
         except _Stopped:
             stopped = True
             break
         except FileExistsError:
-            results.append(f"{number}. Skipped. {name} already exists.")
+            results.append(fmt("{number}. Skipped. {name} already exists.", number=number, name=name))
         except _NoAccess as exc:
-            results.append(f"{number}. {exc}")
+            results.append(fmt("{number}. {line}", number=number, line=marked(str(exc))))
             break
         except MacActionError as exc:
-            results.append(f"{number}. {exc}")
+            results.append(fmt("{number}. {line}", number=number, line=marked(str(exc))))
         except OSError:
-            results.append(f"{number}. Could not save. Check folder access and free space.")
-    heading = f"Saved {saved} of {len(urls)} in {folder}"
+            results.append(fmt("{number}. Could not save. Check folder access and free space.", number=number))
+    heading = fmt("Saved {done} of {n} in {folder}", done=saved, n=len(urls), folder=folder)
     if stopped:
-        heading = "Stopped. " + heading
+        heading = join(N_("Stopped."), heading)
     if number_left := len(urls) - len(results):
-        results.append(f"{number_left} not started or not finished. Nothing was saved for them.")
-    return heading + "\n\n" + "\n".join(results)
+        results.append(fmt("{n} not started or not finished. Nothing was saved for them.", n=number_left))
+    return join(heading, join(*results, sep="\n"), sep="\n\n")

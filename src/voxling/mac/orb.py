@@ -9,7 +9,9 @@ from PySide6.QtCore import QElapsedTimer, QObject, QPoint, QPointF, QRectF, Qt, 
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QSystemTrayIcon, QWidget
 
+from ..core.text import N_
 from ..ui import theme
+from ..ui.i18n import notifier, tr
 from ..ui.overlay_geometry import Monitor
 from ..ui.overlay_glass import capsule, paint_glass, paint_shadow
 from ..ui.overlay_model import OrbModel
@@ -20,16 +22,16 @@ from .theme import system_palette
 _LOCAL = Monitor("macOS orb", 0, 0, 1, 1)
 _MARK = Path(__file__).resolve().parents[1] / "ui" / "assets" / "voxling-mark.png"
 _STATES = {
-    "idle": ("Ready", "off"),
-    "connecting": ("Connecting", "connecting"),
-    "listening": ("Listening", "listening"),
-    "hearing": ("Hearing you", "hearing"),
-    "processing": ("Thinking", "thinking"),
-    "speaking": ("Speaking", "speaking"),
-    "acting": ("Working", "acting"),
-    "reconnecting": ("Reconnecting", "reconnecting"),
-    "stopping": ("Stopping", "reconnecting"),
-    "error": ("Voice unavailable", "error"),
+    "idle": (N_("Ready"), "off"),
+    "connecting": (N_("Connecting"), "connecting"),
+    "listening": (N_("Listening"), "listening"),
+    "hearing": (N_("Hearing you"), "hearing"),
+    "processing": (N_("Thinking"), "thinking"),
+    "speaking": (N_("Speaking"), "speaking"),
+    "acting": (N_("Working"), "acting"),
+    "reconnecting": (N_("Reconnecting"), "reconnecting"),
+    "stopping": (N_("Stopping"), "reconnecting"),
+    "error": (N_("Voice unavailable"), "error"),
 }
 _ALIASES = {
     "off": "idle",
@@ -79,8 +81,8 @@ class _OrbButton(QPushButton):
 
     def __init__(self, panel: _VoicePanel):
         super().__init__(panel)
-        self.setAccessibleName("Open Voxling")
-        self.setToolTip("Open Voxling \u00b7 Drag to move")
+        self.setAccessibleName(tr("Open Voxling"))
+        self.setToolTip(tr("Open Voxling \u00b7 Drag to move"))
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._press: QPoint | None = None
@@ -139,7 +141,7 @@ class _VoiceButton(QPushButton):
 
     def set_mode(self, stopping: bool, available: bool):
         self.stopping = stopping
-        action = "Stop voice" if stopping else "Start voice"
+        action = tr("Stop voice") if stopping else tr("Start voice")
         self.setAccessibleName(action)
         self.setToolTip(action)
         self.setEnabled(available)
@@ -175,7 +177,7 @@ class _CaptionLabel(QLabel):
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
-        self.setAccessibleName("Live captions")
+        self.setAccessibleName(tr("Live captions"))
         self.setTextFormat(Qt.TextFormat.PlainText)
         font = self.font()
         font.setPointSizeF(11)
@@ -201,8 +203,8 @@ class _VoicePanel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
-        self.setAccessibleName("Voxling floating voice controls")
-        self.setWindowTitle("Voxling voice controls")
+        self.setAccessibleName(tr("Voxling floating voice controls"))
+        self.setWindowTitle(tr("Voxling voice controls"))
         self.state = "idle"
         self._palette = system_palette()
         self.orb = _OrbButton(self)
@@ -258,8 +260,8 @@ class _VoicePanel(QWidget):
         if status_visibility_changed and not self._has_caption:
             self._layout_panel(False)
         label, visual = _STATES[state]
-        self.status.setText(label)
-        self.orb.setAccessibleDescription(label)
+        self.status.setText(tr(label))
+        self.orb.setAccessibleDescription(tr(label))
         self.orb.setToolTip(f"{label} · Open Voxling · Drag to move")
         self._model.set_live(visual, label, self._clock.elapsed())
         self._sync_animation()
@@ -346,18 +348,30 @@ class VoiceOrbController(QObject):
 
         self._menu = QMenu()
         window.destroyed.connect(self._menu.deleteLater)
-        self._menu.addAction("Open Voxling", self.restore_window)
+        self._open = self._menu.addAction("", self.restore_window)
         self._menu.addSeparator()
-        self._start = self._menu.addAction("Start voice", self.start_requested.emit)
-        self._stop = self._menu.addAction("Stop voice", self.stop_requested.emit)
+        self._start = self._menu.addAction("", self.start_requested.emit)
+        self._stop = self._menu.addAction("", self.stop_requested.emit)
         self._menu.addSeparator()
-        self._menu.addAction("Quit Voxling", QApplication.quit)
+        self._quit = self._menu.addAction("", QApplication.quit)
+        self._retranslate()
+        notifier.languageChanged.connect(self._retranslate)
         self._tray = QSystemTrayIcon(QIcon(str(_MARK)), self)
         self._tray.setContextMenu(self._menu)
         self._tray.activated.connect(self._tray_activated)
         self.set_voice_state("idle")
         if QSystemTrayIcon.isSystemTrayAvailable():
             self._tray.show()
+
+    def _retranslate(self, *_):
+        if self._closed:
+            return
+        self._open.setText(tr("Open Voxling"))
+        self._start.setText(tr("Start voice"))
+        self._stop.setText(tr("Stop voice"))
+        self._quit.setText(tr("Quit Voxling"))
+        self._panel.set_status(self._panel.state)
+        self._refresh_actions()
 
     def set_enabled(self, enabled: bool):
         if self._closed:

@@ -14,6 +14,7 @@ from ..brain.providers import close_shared_clients, info
 from ..brain.providers.gemini_provider import GeminiProvider
 from ..brain.providers.openai_provider import OpenAIProvider
 from ..core.redact import remember_secret, scrub
+from ..core.text import N_, fmt
 from ..core.types import ChatMessage, Frame, ProviderError
 
 
@@ -41,7 +42,7 @@ def read_answer(raw: str, frame: Frame | None, *, service: str = "Gemini") -> An
             point = frame.to_screen(round(x * (frame.width - 1) / 1000),
                                     round(y * (frame.height - 1) / 1000))
     if not text:
-        raise ProviderError(f"{service} returned an empty answer. Please try again.")
+        raise ProviderError(fmt("{service} returned an empty answer. Please try again.", service=service))
     return Answer(scrub(text), point)
 
 
@@ -57,13 +58,13 @@ async def ask(
 ) -> Answer:
     """One request, with optional user context and one screenshot or attachment."""
     if frame is not None and attachment is not None:
-        raise ProviderError("Choose either screen sharing or an attached image for this question.")
+        raise ProviderError(N_("Choose either screen sharing or an attached image for this question."))
     service = GUIDANCE_PROVIDERS.get(provider)
     if service is None:
-        raise ProviderError("Choose Gemini or OpenAI for typed guidance.")
+        raise ProviderError(N_("Choose Gemini or OpenAI for typed guidance."))
     key = key.strip()
     if not key:
-        raise ProviderError(f"Add an API key for {service} to ask a question.")
+        raise ProviderError(fmt("Add an API key for {service} to ask a question.", service=service))
     remember_secret(key)
 
     choice = language.strip().casefold().replace("_", "-")

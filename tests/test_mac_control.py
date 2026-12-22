@@ -96,7 +96,7 @@ def test_navigation_allowlist_and_modifier():
     control.navigate(_TARGET, "tab_previous")
     assert backend.prepared == [(33, "command"), (48, "shift")]
     assert backend.posted == [(_TARGET.pid, ("key_down", "key_up"))] * 2
-    with pytest.raises(ControlError, match="unavailable"):
+    with pytest.raises(ControlError, match="could not complete"):
         control.navigate(_TARGET, "cmd+q")
     assert len(backend.posted) == 2
 
@@ -104,7 +104,7 @@ def test_navigation_allowlist_and_modifier():
 @pytest.mark.parametrize("point", [(float("nan"), 0), (0, float("inf")), ("1", 5), (True, 12)])
 def test_invalid_click_points_fail_closed(point):
     backend = FakeControl()
-    with pytest.raises(ControlError, match="valid screen point"):
+    with pytest.raises(ControlError, match="could not complete"):
         NativeControl(backend).click(_TARGET, *point)
     assert backend.prepared == backend.posted == []
 

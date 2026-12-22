@@ -11,9 +11,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..core.text import N_
+
 _EVENT_TAG = secrets.randbits(62) + 1
 _FOCUS_TIMEOUT = .45
-_PERMISSION = "Allow Voxling under Privacy & Security > Accessibility to control another app."
+_PERMISSION = N_("Allow Voxling under Privacy & Security > Accessibility to control another app.")
 _SYSTEM_UI = frozenset({
     "com.apple.controlcenter", "com.apple.dock", "com.apple.loginwindow",
     "com.apple.notificationcenterui", "com.apple.SecurityAgent", "com.apple.systemuiserver",
@@ -129,7 +131,7 @@ class NativeControl:
         cancelled: Callable[[], bool] | None = None,
     ) -> None:
         if not all(type(value) in (int, float) and -1e6 <= value <= 1e6 for value in (x, y)):
-            raise ControlError("The reviewed click needs a valid screen point.")
+            raise ControlError(N_("macOS could not complete the reviewed input."))
         point = float(x), float(y)
         self._perform(target, point, None, restore_focus, cancelled)
 
@@ -142,20 +144,20 @@ class NativeControl:
         cancelled: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(action, str) or action not in _NAVIGATION:
-            raise ControlError("That navigation shortcut is unavailable.")
+            raise ControlError(N_("macOS could not complete the reviewed input."))
         self._perform(target, None, _NAVIGATION[action], restore_focus, cancelled)
 
     def _perform(self, target, point, key, restore_focus, cancelled) -> None:
         if not isinstance(target, TargetApp) or target.pid <= 0 or target.pid == os.getpid():
-            raise ControlError("Review an action in an eligible app first.")
+            raise ControlError(N_("Review an action in an eligible app first."))
         if not self._busy.acquire(blocking=False):
-            raise ControlError("Another reviewed action is already in progress.")
+            raise ControlError(N_("Another reviewed action is already in progress."))
         try:
             self._post(target, point, key, restore_focus, cancelled)
         except ControlError:
             raise
         except Exception:
-            raise ControlError("macOS could not complete the reviewed input.") from None
+            raise ControlError(N_("macOS could not complete the reviewed input.")) from None
         finally:
             self._busy.release()
 
@@ -164,27 +166,27 @@ class NativeControl:
         if not native.allowed():
             raise ControlError(_PERMISSION)
         if native.application(target.pid) != target:
-            raise ControlError("The reviewed app has changed. Review the action again.")
+            raise ControlError(N_("The reviewed app has changed. Review the action again."))
 
         original_activity = native.activity()
         self._check_activity(native, original_activity, cancelled)
         front = native.frontmost_pid()
         if front != target.pid:
             if not restore_focus or front != os.getpid():
-                raise ControlError("The reviewed app is no longer in front.")
+                raise ControlError(N_("The reviewed app is no longer in front."))
             if not native.activate(target):
-                raise ControlError("macOS could not return focus to the reviewed app.")
+                raise ControlError(N_("macOS could not return focus to the reviewed app."))
             self._await_focus(native, target.pid, original_activity, cancelled)
 
         if point is not None:
             if not native.point_in_window(point, target.pid):
-                raise ControlError("The reviewed point is no longer visible in that app.")
+                raise ControlError(N_("The reviewed point is no longer visible in that app."))
             events = native.click_events(point)
         else:
             events = native.key_events(*key)
 
         if native.frontmost_pid() != target.pid or native.application(target.pid) != target:
-            raise ControlError("The reviewed app is no longer in front.")
+            raise ControlError(N_("The reviewed app is no longer in front."))
         if not native.allowed():
             raise ControlError(_PERMISSION)
         self._check_activity(native, original_activity, cancelled)
@@ -193,7 +195,7 @@ class NativeControl:
     @staticmethod
     def _check_activity(native, original_activity, cancelled) -> None:
         if (cancelled is not None and cancelled()) or native.activity() != original_activity:
-            raise ControlError("You took over before the reviewed input was sent.")
+            raise ControlError(N_("You took over before the reviewed input was sent."))
 
     def _await_focus(self, native, target_pid, original_activity, cancelled) -> None:
         deadline = time.monotonic() + _FOCUS_TIMEOUT
@@ -203,7 +205,7 @@ class NativeControl:
             if current == target_pid:
                 return
             if current != os.getpid() or time.monotonic() >= deadline:
-                raise ControlError("The reviewed app is no longer in front.")
+                raise ControlError(N_("The reviewed app is no longer in front."))
             native.wait_for_focus()
 
 
@@ -267,7 +269,7 @@ class _QuartzControl:
         options = q.kCGWindowListOptionOnScreenOnly | q.kCGWindowListExcludeDesktopElements
         windows = q.CGWindowListCopyWindowInfo(options, q.kCGNullWindowID)
         if windows is None:
-            raise ControlError("macOS could not list visible windows.")
+            raise ControlError(N_("macOS could not complete the reviewed input."))
         for record in windows:
             if record[q.kCGWindowAlpha] <= 0:
                 continue
@@ -275,7 +277,7 @@ class _QuartzControl:
             x, y = float(bounds["X"]), float(bounds["Y"])
             width, height = float(bounds["Width"]), float(bounds["Height"])
             if not all(map(math.isfinite, (x, y, width, height))):
-                raise ControlError("macOS reported invalid window bounds.")
+                raise ControlError(N_("macOS could not complete the reviewed input."))
             if width > 0 and height > 0:
                 yield int(record[q.kCGWindowOwnerPID]), int(record[q.kCGWindowLayer]), (x, y, width, height)
 
@@ -319,7 +321,7 @@ class _QuartzControl:
 
     def _prepare_events(self, events, flags: int) -> None:
         if any(event is None for event in events):
-            raise ControlError("macOS could not create the reviewed input event.")
+            raise ControlError(N_("macOS could not complete the reviewed input."))
         q = self.quartz
         for event in events:
             q.CGEventSetFlags(event, flags)

@@ -147,7 +147,7 @@ def test_timeout_is_uncertain_and_does_not_echo_targets(monkeypatch):
     outcome = browser.open_browser_tabs(browser.BrowserRequest(("https://example.org/private",)))
     assert not outcome.verified
     assert not outcome.can_resume
-    assert "Check its tab bar" in outcome.summary
+    assert "Look at its tab bar" in outcome.summary
     assert "private" not in outcome.summary
 
 

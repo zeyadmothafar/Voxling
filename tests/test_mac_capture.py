@@ -219,7 +219,7 @@ def test_missing_completion_times_out_and_next_capture_works(fake_mac, monkeypat
     monkeypatch.setattr(capture, "_CALLBACK_TIMEOUT", 0.05)
     backend = capture.MacCapture()
     fake_mac.drop_callback = True
-    with pytest.raises(capture.CaptureError, match="timed out"):
+    with pytest.raises(capture.CaptureError, match="took too long"):
         backend.grab()
     fake_mac.drop_callback = False
     assert backend.grab(max_edge=100).seq == 1

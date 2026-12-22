@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from enum import Enum
+import time
 
+from ..core.text import N_, fmt, marked
 from .productivity import ProductivityError, create_in_app
 
 
@@ -24,19 +26,19 @@ class MacAction(Enum):
     WORD = "Microsoft Word"
     EXCEL = "Microsoft Excel"
     POWERPOINT = "Microsoft PowerPoint"
-    NEW_PAGES_DOCUMENT = "a Pages document"
-    NEW_NUMBERS_SPREADSHEET = "a Numbers spreadsheet"
-    NEW_KEYNOTE_PRESENTATION = "a Keynote presentation"
-    NEW_WORD_DOCUMENT = "a Word document"
-    NEW_EXCEL_WORKBOOK = "an Excel workbook"
-    NEW_POWERPOINT_PRESENTATION = "a PowerPoint presentation"
-    NEW_NOTE = "a local draft note in Notes"
+    NEW_PAGES_DOCUMENT = N_("a Pages document")
+    NEW_NUMBERS_SPREADSHEET = N_("a Numbers spreadsheet")
+    NEW_KEYNOTE_PRESENTATION = N_("a Keynote presentation")
+    NEW_WORD_DOCUMENT = N_("a Word document")
+    NEW_EXCEL_WORKBOOK = N_("an Excel workbook")
+    NEW_POWERPOINT_PRESENTATION = N_("a PowerPoint presentation")
+    NEW_NOTE = N_("a local draft note in Notes")
 
     @property
     def title(self) -> str:
         if self.uses_automation:
-            return f"Create {self.value}"
-        return f"Open {self.value}"
+            return fmt("Create {thing}", thing=marked(self.value))
+        return fmt("Open {name}", name=self.value)
 
     @property
     def uses_automation(self) -> bool:
@@ -205,13 +207,13 @@ def perform_action(action: MacAction) -> str:
     if not isinstance(action, MacAction):
         raise MacActionError("That action is unavailable in the Mac preview.")
 
-    failure = f"Could not open {action.value}."
+    failure = fmt("Could not open {name}.", name=action.value)
     try:
         if action.uses_automation:
-            failure = f"Could not create {action.value}."
+            failure = fmt("Could not create {thing}.", thing=marked(action.value))
             return _create_native(action)
         if _open_native(action):
-            return f"macOS accepted the request to open {action.value}."
+            return fmt("macOS accepted the request to open {name}.", name=action.value)
     except ImportError:
         raise MacActionError("Install PyObjC AppKit to use Mac actions.") from None
     except ProductivityError as exc:
@@ -222,6 +224,27 @@ def perform_action(action: MacAction) -> str:
         raise MacActionError(failure) from None
 
     raise MacActionError(failure)
+
+
+def is_open(action: MacAction, wait_s: float = 6.0) -> bool:
+    """Whether the app is running now: macOS taking the request is no proof that it opened. A folder has no such
+    check. Runs on a worker."""
+    bundle_id = _SYSTEM_APPS[action][0] if action in _SYSTEM_APPS else _REGISTERED_APPS.get(action)
+    if bundle_id is None:
+        return False
+    try:
+        from AppKit import NSRunningApplication
+
+        deadline = time.monotonic() + wait_s
+        while True:
+            running = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle_id)
+            if any(app.isFinishedLaunching() and not app.isTerminated() for app in running):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+    except Exception:
+        return False
 
 
 def _app_url(workspace, action: MacAction):
@@ -244,10 +267,10 @@ def _create_native(action: MacAction) -> str:
     app = _CREATE_IN[action]
     workspace = NSWorkspace.sharedWorkspace()
     if _app_url(workspace, app) is None:
-        raise MacActionError(f"{app.value} is unavailable on this Mac.")
+        raise MacActionError(fmt("{name} is unavailable on this Mac.", name=app.value))
     bundle_id = _SYSTEM_APPS[app][0] if app in _SYSTEM_APPS else _REGISTERED_APPS[app]
     create_in_app(bundle_id, app.value)
-    return f"Created {action.value}."
+    return fmt("Created {thing}.", thing=marked(action.value))
 
 
 def _open_native(action: MacAction) -> bool:

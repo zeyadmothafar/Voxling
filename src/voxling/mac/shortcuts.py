@@ -8,11 +8,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..core.text import N_
 from .control import ControlError, _EVENT_TAG, _quartz
 
 VOICE_SHORTCUT = "Control + Option + Space"
 STOP_SHORTCUT = "Esc twice"
-_PERMISSION = "Allow Voxling under Privacy & Security > Input Monitoring to use global shortcuts."
+_PERMISSION = N_("Allow Voxling under Privacy & Security > Input Monitoring to use global shortcuts.")
+_FAILED = N_("The global shortcuts could not start. Try again.")
 _ESCAPE = 53
 _SPACE = 49
 _STOP_WINDOW = .7
@@ -99,9 +101,9 @@ class GlobalShortcuts:
                 session.worker.start()
         if not session.ready.wait(_START_TIMEOUT):
             session.closing.set()
-            raise ControlError("macOS did not start the global shortcut listener in time.")
+            raise ControlError(_FAILED)
         if not session.active or session.closing.is_set():
-            raise ControlError(session.error or "The global shortcut listener is unavailable.")
+            raise ControlError(session.error or _FAILED)
 
     def stop(self) -> None:
         """Stop the listener on opt-out, window close or shutdown."""
@@ -134,7 +136,7 @@ class GlobalShortcuts:
         except ControlError as error:
             session.error = str(error)
         except Exception:
-            session.error = "macOS could not run the global shortcut listener."
+            session.error = _FAILED
         finally:
             was_running = session.active
             session.active = False
@@ -207,7 +209,7 @@ class GlobalShortcuts:
         source = cf.CFMachPortCreateRunLoopSource(None, tap, 0)
         if source is None:
             cf.CFMachPortInvalidate(tap)
-            raise ControlError("macOS could not create the shortcut run loop source.")
+            raise ControlError(_FAILED)
         run_loop = cf.CFRunLoopGetCurrent()
         mode = cf.kCFRunLoopDefaultMode
         cf.CFRunLoopAddSource(run_loop, source, mode)

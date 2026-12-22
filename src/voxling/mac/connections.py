@@ -18,6 +18,9 @@ from ..connections.manager import (
     BUSY, CONNECTED, OFF, REAUTH, ConnectionManager,
 )
 from ..connections.store import ConnectionsConfig
+from ..core.text import N_, fmt, fmt_n, join
+from ..ui.i18n import notifier, tr
+from .labels import Words
 from .tasks import LocalTask
 
 
@@ -46,8 +49,8 @@ async def reviewed_read(manager, tool, args):
         raise ValueError("The tool changed. Review again.")
     result = await manager.call(tool.server, tool.name, args, expected_tool=tool)
     _, data = policy.model_result(spec.name, spec.id, **result)
-    return ("Service reported an error.\n" if result.get("is_error") else "") + (
-        data["untrusted"] or "No text returned.")
+    return (tr("Service reported an error.") + "\n" if result.get("is_error") else "") + (
+        data["untrusted"] or tr("No text returned."))
 
 
 class Connections(QDialog):
@@ -55,7 +58,9 @@ class Connections(QDialog):
 
     def __init__(self, parent, store):
         super().__init__(parent)
-        self.setWindowTitle("App connections")
+        self.words = Words()
+        put = self.words.put
+        put(self.setWindowTitle, N_("App connections"))
         self.resize(580, 520)
         self.manager = ConnectionManager(store, ConnectionsConfig(), save=None)
         self.task = None
@@ -66,17 +71,20 @@ class Connections(QDialog):
         self.available = sdk_available()
         self.tools = []
         layout = QVBoxLayout(self)
-        note = QLabel("Connect to an app and choose a read-only MCP tool. "
-                      "Results stay in this window. Sign-in details go to macOS Keychain.")
+        note = QLabel()
+        put(note.setText, N_("Connect to an app and choose a read-only MCP tool. "
+                             "Results stay in this window. Sign-in details go to macOS Keychain."))
         note.setWordWrap(True)
         layout.addWidget(note)
         row = QHBoxLayout()
         self.apps = QComboBox()
         self.apps.addItems([s.name for s in CURATED])
-        self.apps.setAccessibleName("App")
-        self.connect_button = QPushButton("Sign in")
-        self.test_button = QPushButton("Test connection")
-        self.forget = QPushButton("Sign out")
+        put(self.apps.setAccessibleName, N_("App"))
+        self.connect_button = QPushButton()
+        self.test_button = QPushButton()
+        put(self.test_button.setText, N_("Test connection"))
+        self.forget = QPushButton()
+        put(self.forget.setText, N_("Sign out"))
         for item in (self.apps, self.connect_button, self.test_button, self.forget):
             row.addWidget(item)
         layout.addLayout(row)
@@ -85,26 +93,27 @@ class Connections(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.search = QLineEdit()
-        self.search.setAccessibleName("Search read-only tools")
-        self.search.setPlaceholderText("Search read-only tools")
+        put(self.search.setAccessibleName, N_("Search read-only tools"))
+        put(self.search.setPlaceholderText, N_("Search read-only tools"))
         layout.addWidget(self.search)
         self.choice = QComboBox()
-        self.choice.setAccessibleName("Read-only tool")
-        self.choice.setPlaceholderText("No read-only tools available")
+        put(self.choice.setAccessibleName, N_("Read-only tool"))
         layout.addWidget(self.choice)
         self.schema = QTextEdit(readOnly=True)
-        self.schema.setAccessibleName("Tool and input schema")
+        put(self.schema.setAccessibleName, N_("Tool and input schema"))
         layout.addWidget(self.schema)
         self.args = QLineEdit("{}")
         self.args.setMaxLength(4096)
-        self.args.setAccessibleName("JSON arguments")
+        put(self.args.setAccessibleName, N_("JSON arguments"))
         layout.addWidget(self.args)
-        self.run_button = QPushButton("Review request")
+        self.run_button = QPushButton()
+        put(self.run_button.setText, N_("Review request"))
         layout.addWidget(self.run_button)
         self.result = QTextEdit(readOnly=True)
-        self.result.setAccessibleName("Service result")
+        put(self.result.setAccessibleName, N_("Service result"))
         layout.addWidget(self.result, 2)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton()
+        put(self.close_button.setText, N_("Close"))
         layout.addWidget(self.close_button)
         for button in (self.connect_button, self.test_button, self.forget, self.run_button, self.close_button):
             button.setAutoDefault(False)
@@ -116,8 +125,13 @@ class Connections(QDialog):
         self.choice.currentIndexChanged.connect(self._schema)
         self.apps.currentIndexChanged.connect(self._changed)
         self.close_button.clicked.connect(self.reject)
+        notifier.languageChanged.connect(self._language)
         self.timer = QTimer(self, interval=500)
         self.timer.timeout.connect(self._refresh)
+        self._refresh()
+
+    def _language(self, *_):
+        self.words.refresh()
         self._refresh()
 
     @property
@@ -162,8 +176,8 @@ class Connections(QDialog):
             try:
                 message = future.result() or ""
             except Exception:
-                message = ("Could not remove the saved sign-in from Keychain." if operation == "sign_out"
-                           else "The connection failed. Check sign-in and Keychain access.")
+                message = (N_("Could not remove the saved sign-in from Keychain.") if operation == "sign_out"
+                           else N_("The connection failed. Check sign-in and Keychain access."))
             self._check_keychain()
         try:
             state = self.manager.status(spec.id)
@@ -181,36 +195,37 @@ class Connections(QDialog):
             tool for tool in tools
             if all(term in f"{tool.name} {tool.title} {tool.description}".casefold() for term in terms)
         ]
-        self.choice.setPlaceholderText("No matching tools" if tools and not matches
-                                       else "No read-only tools available")
+        self.choice.setPlaceholderText(tr("No matching tools") if tools and not matches
+                                       else tr("No read-only tools available"))
         self._update_choices(matches)
-        tool_count = f"{len(tools)} read-only tool" + ("" if len(tools) == 1 else "s")
+        tool_count = fmt_n("{n} read-only tool is available.", "{n} read-only tools are available.", len(tools))
         if operation == "test" and not message:
-            message = (f"Connection verified. {tool_count} available."
-                       if state_name == CONNECTED else "Could not verify the connection. Sign in again.")
+            message = (join(N_("Connection verified."), tool_count)
+                       if state_name == CONNECTED else N_("Could not verify the connection. Sign in again."))
         elif operation == "sign_out" and not message:
-            message = (f"Signed out of {spec.name}." if self.signed_in is False
-                       else "Could not verify that the sign-in was removed from Keychain.")
+            message = (fmt("Signed out of {app}.", app=spec.name) if self.signed_in is False
+                       else N_("Could not verify that the sign-in was removed from Keychain."))
         if message and self.isVisible():
-            self.result.setPlainText(message)
+            self.result.setPlainText(tr(message))
 
         busy = self.task is not None or self.future is not None
         can_connect = self.available and not busy and state_name not in BUSY
         if self.signed_in is None and self.isVisible():
-            status = "Keychain is unavailable."
+            status = N_("Keychain is unavailable.")
         elif not self.available:
             status = "Install voxling[connections] for MCP support."
         elif state_name == OFF:
-            status = "Sign-in saved. Connect to browse read-only tools." if self.signed_in else "Signed out."
+            status = (N_("Sign-in saved. Connect to browse read-only tools.") if self.signed_in
+                      else N_("Signed out."))
         elif state_name == CONNECTED:
-            status = f"Connected. {tool_count} available."
+            status = join(N_("Connected."), tool_count)
         else:
             status = state.message or state_name.replace("_", " ").capitalize()
-        self.status.setText(status)
-        sign_in_label = "Connect" if self.signed_in else "Sign in"
+        self.status.setText(tr(status))
+        sign_in_label = N_("Connect") if self.signed_in else N_("Sign in")
         if state_name == REAUTH:
-            sign_in_label = "Replace key" if spec.auth == "token" else "Sign in again"
-        self.connect_button.setText(sign_in_label)
+            sign_in_label = N_("Replace key") if spec.auth == "token" else N_("Sign in again")
+        self.connect_button.setText(tr(sign_in_label))
         self.connect_button.setEnabled(can_connect and self.signed_in is not None and state_name != CONNECTED)
         self.test_button.setEnabled(can_connect and bool(self.signed_in) and state_name != REAUTH)
         self.forget.setEnabled(not busy and bool(self.signed_in))
@@ -249,7 +264,7 @@ class Connections(QDialog):
             if not needs_sign_in:
                 self._connect_saved("connect")
             elif spec.auth == "token":
-                key, ok = QInputDialog.getText(self, spec.name, "Personal access token", QLineEdit.Password)
+                key, ok = QInputDialog.getText(self, spec.name, tr("Personal access token"), QLineEdit.Password)
                 if ok and key.strip():
                     self.manager.start()
                     self._watch(self.manager.set_token(spec.id, key), "connect")
@@ -257,7 +272,7 @@ class Connections(QDialog):
                 self.manager.start()
                 self._watch(self.manager.sign_in(spec.id), "connect")
         except (OSError, ValueError):
-            self.result.setPlainText("Could not access Keychain.")
+            self.result.setPlainText(tr("Could not access Keychain."))
 
     def _connect_saved(self, operation):
         self.manager.start()
@@ -289,13 +304,15 @@ class Connections(QDialog):
         try:
             args = parse_arguments(self.args.text())
         except (ValueError, RecursionError):
-            self.result.setPlainText("Enter a JSON object with the arguments shown above.")
+            self.result.setPlainText(tr("Enter a JSON object with the arguments shown above."))
             return
         box = QMessageBox(self)
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"Send this request to {self.spec.name} using {tool.name}?")
+        box.setText(tr("Send this request to {app} using {tool}?", app=self.spec.name, tool=tool.name))
         box.setInformativeText(json.dumps(args, ensure_ascii=True))
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText(tr("Yes"))
+        box.button(QMessageBox.No).setText(tr("No"))
         box.setDefaultButton(QMessageBox.No)
         if box.exec() != QMessageBox.Yes:
             return
@@ -311,7 +328,7 @@ class Connections(QDialog):
         self.task.result.connect(self._result)
         self.task.update.connect(self._failure)
         self.task.finished.connect(self._finished)
-        self.result.setPlainText("Waiting for the service…")
+        self.result.setPlainText(tr("Waiting for the service…"))
         self._refresh()
         self.task.start()
 
@@ -320,7 +337,7 @@ class Connections(QDialog):
             self.result.setPlainText(text)
 
     def _failure(self, *_):
-        self._result("Request failed. Check the arguments and reconnect if needed.")
+        self._result(tr("Request failed. Check the arguments and reconnect if needed."))
 
     def _finished(self):
         self.task.deleteLater()

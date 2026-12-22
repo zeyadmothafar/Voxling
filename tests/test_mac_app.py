@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from voxling import __main__ as entry
 from voxling.core.types import Display, Frame, ProviderError
-from voxling.mac import app, guide, window, work
+from voxling.mac import app, guide, jobs, window, work
+from voxling.ui import i18n
 
 
 @pytest.fixture(scope="module")
@@ -25,7 +26,7 @@ def qt():
 @pytest.fixture
 def panel(qt, monkeypatch):
     monkeypatch.setattr(window, "KeychainStore", lambda: SimpleNamespace(get=lambda _: "pretend-key"))
-    monkeypatch.setattr(window, "perform_action", lambda _: pytest.fail("Unexpected local action"))
+    monkeypatch.setattr(jobs, "perform_action", lambda _: pytest.fail("Unexpected local action"))
     monkeypatch.setattr(window, "microphone_status", lambda: "denied")
     monkeypatch.setattr(window, "request_screen_access", lambda: False)
     monkeypatch.setattr(window, "screen_allowed", lambda: False)
@@ -33,6 +34,7 @@ def panel(qt, monkeypatch):
     w.show()
     qt.processEvents()
     yield w
+    i18n.set_language("en")
     w.shutdown()
     w.close()
     qt.processEvents()
@@ -71,19 +73,22 @@ def test_smoke_does_not_require_a_key_or_hardware(qt, monkeypatch):
     assert app.main(["--smoke-test"]) == 0
 
 
-def test_local_only_with_approval(panel, monkeypatch):
+def test_local_only_with_approval(panel, qt, monkeypatch):
     calls = []
+    monkeypatch.setattr(jobs, "is_open", lambda action: True)
     panel.store = object()
     panel.examples[-1].click()
     assert panel.submit.text() == "Review"
     panel.share.setChecked(True)
-    monkeypatch.setattr(window, "perform_action", lambda action: calls.append(action.title) or "Opened.")
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(jobs, "perform_action", lambda action: calls.append(action.title) or "Opened.")
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
     panel.submit.click()
     assert not calls and panel.job is None and not panel.share.isChecked()
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
     panel.submit.click()
-    assert calls == ["Open Calculator"] and panel.response.toPlainText() == "Opened."
+    wait_for(qt, lambda: panel.job is None)
+    assert calls == ["Open Calculator"] and panel.response.toPlainText() == "Calculator is open."
+    assert panel.status.text() == "Done"
 
 
 def test_cancelled_microphone_request_does_not_start_voice(panel, monkeypatch):
@@ -182,7 +187,7 @@ def test_live_conversation_stops_on_close(panel, qt, monkeypatch):
             stopped.set()
     monkeypatch.setattr(live, "LiveGuide", FakeGuide)
     monkeypatch.setattr(window, "microphone_status", lambda: "allowed")
-    panel.language.setCurrentText("Arabic")
+    panel.language.setCurrentIndex(panel.language.findData("Arabic"))
     panel.talk.click()
     wait_for(qt, lambda: started.is_set() and "أهلا" in panel.response.toPlainText())
     panel.close()
@@ -237,8 +242,9 @@ def test_voice_only_offers_final_user_commands_and_waits_for_approval(panel, qt,
                 await asyncio.sleep(.01)
         def stop(self):
             stopped.set()
-    monkeypatch.setattr(window, "perform_action", lambda action: actions.append(action.title) or "OK")
-    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(jobs, "perform_action", lambda action: actions.append(action.title) or "OK")
+    monkeypatch.setattr(jobs, "is_open", lambda action: True)
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
     monkeypatch.setattr(live, "LiveGuide", Guide)
     monkeypatch.setattr(window, "microphone_status", lambda: "allowed")
     panel.talk.click()

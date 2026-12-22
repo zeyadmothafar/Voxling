@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import subprocess
 
+from ..core.text import N_, fmt
+
 
 class ProductivityError(RuntimeError):
     """A native automation error safe to display to the user."""
@@ -46,7 +48,7 @@ def create_in_app(bundle_id: str, app_name: str) -> None:
     if script is None:
         raise ProductivityError("That app does not have a local creation action.")
 
-    timeout_message = f"{app_name} took too long to reply. Check the app before trying again."
+    timeout_message = fmt("{app} took too long to reply. Check the app before trying again.", app=app_name)
     try:
         result = subprocess.run(
             ["/usr/bin/osascript", "-e", script],
@@ -61,7 +63,7 @@ def create_in_app(bundle_id: str, app_name: str) -> None:
     except subprocess.TimeoutExpired:
         raise ProductivityError(timeout_message) from None
     except OSError:
-        raise ProductivityError("Could not start macOS Automation.") from None
+        raise ProductivityError(N_("Could not start macOS Automation.")) from None
 
     if result.returncode == 0:
         return
@@ -70,10 +72,10 @@ def create_in_app(bundle_id: str, app_name: str) -> None:
     number = int(error[1]) if error else None
     if number in {-1743, -1744}:
         raise ProductivityError(
-            f"Allow Automation for {app_name} in System Settings under Privacy & Security."
+            fmt("Allow Automation for {app} in System Settings under Privacy & Security.", app=app_name)
         )
     if number == -1712:
         raise ProductivityError(timeout_message)
     if number == -27001:
-        raise ProductivityError('Enable the "On My Mac" account in Notes Settings to create this draft.')
-    raise ProductivityError(f"{app_name} could not confirm creation. Check the app before trying again.")
+        raise ProductivityError(N_('Enable the "On My Mac" account in Notes Settings to create this draft.'))
+    raise ProductivityError(fmt("{app} could not confirm creation. Check the app before trying again.", app=app_name))

@@ -12,12 +12,14 @@ from pathlib import Path
 from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout)
 
+from ..core.text import N_, fmt
 from ..core.ziplimit import ZipLimitError, iter_member, read_member
 from ..skills import office, xlsx_text
+from ..ui.i18n import tr
 
 _WORD = office._NS["w"]
 _XML = "http://www.w3.org/XML/1998/namespace"
@@ -26,7 +28,7 @@ _DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 _WORD_TYPES = {".docx", ".docm", ".dotx", ".dotm"}
 _EXCEL_TYPES = {".xlsx", ".xlsm"}
 _SLIDE_TYPES = {".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm"}
-_FILE_FILTER = ("Office documents (" + " ".join(
+_FILE_FILTER = (" (" + " ".join(
     "*" + suffix for suffix in sorted(_WORD_TYPES | _EXCEL_TYPES | _SLIDE_TYPES)) + ")")
 _EDIT_LIMIT = office.READ_MAX_CHARS
 _MAX_COPY_BYTES = office._MAX_READ_BYTES
@@ -255,13 +257,13 @@ def read_document(path: Path) -> DocumentPreview:
     path = Path(path).absolute()
     ext = path.suffix.lower()
     if ext not in _WORD_TYPES | _EXCEL_TYPES | _SLIDE_TYPES:
-        raise DocumentError("Choose a Word, Excel or PowerPoint Open XML file.")
+        raise DocumentError(N_("Choose a Word, Excel or PowerPoint Open XML file."))
     word = None
     limited = False
     try:
         info = path.stat()
         if not stat.S_ISREG(info.st_mode):
-            raise DocumentError("Choose a regular document file.")
+            raise DocumentError(N_("Choose a regular document file."))
         version = _version(info)
         if ext in _WORD_TYPES:
             blocks, _, limited = office.cap_blocks(office.docx_blocks(path))
@@ -285,40 +287,40 @@ def read_document(path: Path) -> DocumentPreview:
                 slide.get("title"), slide.get("text"),
                 f"Notes\n{slide['notes']}" if slide.get("notes") else None) if part) for slide in slides)
         if _version(path.stat()) != version:
-            raise DocumentError("The file changed while it was being read. Open it again.")
+            raise DocumentError(N_("The file changed while it was being read. Open it again."))
     except office.OfficeError as error:
         raise DocumentError(error.message) from None
     except (OSError, ZipLimitError, ExpatError, OverflowError, RecursionError):
-        raise DocumentError("Voxling could not read this document.") from None
+        raise DocumentError(N_("Voxling could not read this document.")) from None
     return DocumentPreview(path, text, version, word, limited)
 
 
 def _body_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip() or _ILLEGAL_XML.search(text):
-        raise DocumentError("Enter body text using characters supported by Word.")
+        raise DocumentError(N_("Enter body text using characters supported by Word."))
     if len(text) > _EDIT_LIMIT or text.count("\n") >= office.READ_MAX_BLOCKS:
-        raise DocumentError(f"Use up to {_EDIT_LIMIT:,} characters and {office.READ_MAX_BLOCKS:,} paragraphs.")
+        raise DocumentError(fmt("Use up to {n} characters and {m} paragraphs.", n=f"{_EDIT_LIMIT:,}", m=f"{office.READ_MAX_BLOCKS:,}"))
     return text
 
 
 def export_word(preview: DocumentPreview, destination: Path, text: str) -> Path:
     """Verify a new copy before publishing it. Publishing cannot replace an existing path."""
     if preview.word is None:
-        raise DocumentError("This document is available for reading.")
+        raise DocumentError(N_("This document is available for reading."))
     text = _body_text(text)
     destination = Path(destination).absolute()
     if destination.suffix.lower() != ".docx":
-        raise DocumentError("Choose a name ending in .docx.")
+        raise DocumentError(N_("Choose a name ending in .docx."))
     try:
         package = office._Package(preview.path)
         try:
             source_version = lambda: _version(os.fstat(package.zip.fp.fileno()))
             if source_version() != preview.version or _version(preview.path.stat()) != preview.version:
-                raise DocumentError("The original changed. Open it again before exporting.")
+                raise DocumentError(N_("The original changed. Open it again before exporting."))
             source = _EditableWord(package)
             if source.view != preview.word:
-                raise DocumentError("The original changed. Open it again before exporting.")
+                raise DocumentError(N_("The original changed. Open it again before exporting."))
             with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".voxling-") as folder:
                 staged = Path(folder) / destination.name
                 source.write_package(staged, source.replace(text))
@@ -326,33 +328,31 @@ def export_word(preview: DocumentPreview, destination: Path, text: str) -> Path:
                 try:
                     copy = _EditableWord(verified).view
                     if copy != _WordBody(preview.word.title, text):
-                        raise DocumentError("Voxling could not verify the exported Word document.")
+                        raise DocumentError(N_("Voxling could not verify the exported Word document."))
                 finally:
                     verified.close()
                 if source_version() != preview.version or _version(preview.path.stat()) != preview.version:
-                    raise DocumentError("The original changed. Open it again before exporting.")
+                    raise DocumentError(N_("The original changed. Open it again before exporting."))
                 os.link(staged, destination)
         finally:
             package.close()
     except FileExistsError:
-        raise DocumentError("That file already exists. Choose a new name.") from None
+        raise DocumentError(N_("That file already exists. Choose a new name.")) from None
     except (OSError, office.OfficeError, ZipLimitError, ExpatError, OverflowError, RecursionError):
-        raise DocumentError("Voxling could not save a verified Word copy in that folder.") from None
+        raise DocumentError(N_("Voxling could not save a verified Word copy in that folder.")) from None
     return destination
 
 
 class Documents(QDialog):
-    """Local review and export, with an optional callback for a user-approved rewrite."""
+    """Read a file and edit a new Word copy of it, on this Mac only."""
 
-    rewrite_requested = Signal(str)
-
-    def __init__(self, parent=None, *, allow_ai: bool = False):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.preview: DocumentPreview | None = None
-        self.setWindowTitle("Documents")
+        self.setWindowTitle(tr("Documents"))
         self.resize(690, 510)
         layout = QVBoxLayout(self)
-        self.name = QLabel("Choose a Word, Excel or PowerPoint file.")
+        self.name = QLabel(tr("Choose a Word, Excel or PowerPoint file."))
         self.name.setTextFormat(Qt.TextFormat.PlainText)
         self.name.setWordWrap(True)
         layout.addWidget(self.name)
@@ -366,24 +366,19 @@ class Documents(QDialog):
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         self.editor = QPlainTextEdit(readOnly=True)
-        self.editor.setAccessibleName("Document text")
+        self.editor.setAccessibleName(tr("Document text"))
         self.editor.textChanged.connect(self._update_actions)
         layout.addWidget(self.editor, 1)
         actions = QHBoxLayout()
-        choose = QPushButton("Open file…")
+        choose = QPushButton(tr("Open file…"))
         choose.clicked.connect(self._choose)
         actions.addWidget(choose)
-        self.rewrite = QPushButton("Request AI rewrite…")
-        self.rewrite.setVisible(allow_ai)
-        self.rewrite.setEnabled(False)
-        self.rewrite.clicked.connect(self._request_rewrite)
-        actions.addWidget(self.rewrite)
-        self.save = QPushButton("Export Word copy…")
+        self.save = QPushButton(tr("Export Word copy…"))
         self.save.setEnabled(False)
         self.save.clicked.connect(self._save)
         actions.addWidget(self.save)
         actions.addStretch()
-        close = QPushButton("Close")
+        close = QPushButton(tr("Close"))
         close.clicked.connect(self.reject)
         actions.addWidget(close)
         layout.addLayout(actions)
@@ -391,20 +386,19 @@ class Documents(QDialog):
     def _update_actions(self):
         if self.preview is None or self.preview.word is None:
             self.save.setEnabled(False)
-            self.rewrite.setEnabled(False)
             return
         text = self.editor.toPlainText()
         self.save.setEnabled(bool(text.strip()) and text != self.preview.word.text)
-        self.rewrite.setEnabled(bool(text.strip()))
 
     def _choose(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Open Office file", "", _FILE_FILTER)
+        filename, _ = QFileDialog.getOpenFileName(
+            self, tr("Open Office file"), "", tr("Office documents") + _FILE_FILTER)
         if not filename:
             return
         try:
             preview = read_document(Path(filename))
         except DocumentError as error:
-            QMessageBox.warning(self, "Open Office file", str(error))
+            QMessageBox.warning(self, tr("Open Office file"), tr(str(error)))
             return
         self.preview = preview
         self.name.setText(preview.path.name)
@@ -413,41 +407,19 @@ class Documents(QDialog):
         self.editor.setReadOnly(preview.word is None)
         self.editor.setPlainText(preview.word.text if preview.word else preview.text)
         if preview.word is not None:
-            self.info.setText("Edit the body below. Each line is a Word paragraph.")
+            self.info.setText(tr("Edit the body below. Each line is a Word paragraph."))
         elif preview.limited:
-            self.info.setText("Read-only preview. Some content may be beyond the preview limits.")
+            self.info.setText(tr("Read-only preview. Some content may be beyond the preview limits."))
         else:
-            self.info.setText("Read-only preview.")
+            self.info.setText(tr("Read-only preview."))
         self._update_actions()
-
-    def _request_rewrite(self):
-        if self.preview is None or self.preview.word is None:
-            return
-        try:
-            text = _body_text(self.editor.toPlainText())
-        except DocumentError as error:
-            QMessageBox.warning(self, "Request AI rewrite", str(error))
-            return
-        self.rewrite_requested.emit(text)
-
-    def apply_rewrite(self, body: str) -> bool:
-        if self.preview is None or self.preview.word is None:
-            return False
-        try:
-            text = _body_text(body)
-        except DocumentError as error:
-            QMessageBox.warning(self, "Review AI rewrite", str(error))
-            return False
-        self.editor.setPlainText(text)
-        self.info.setText("Review or edit the proposed rewrite before exporting a Word copy.")
-        return True
 
     def _save(self):
         if self.preview is None or self.preview.word is None:
             return
         source = self.preview.path
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export Word copy", str(source.with_name(f"{source.stem} (edited).docx")), "Word document (*.docx)",
+            self, tr("Export Word copy"), str(source.with_name(f"{source.stem} (edited).docx")), tr("Word document") + " (*.docx)",
             options=QFileDialog.Option.DontConfirmOverwrite)
         if not filename:
             return
@@ -457,6 +429,6 @@ class Documents(QDialog):
         try:
             saved = export_word(self.preview, path, self.editor.toPlainText())
         except DocumentError as error:
-            QMessageBox.warning(self, "Export Word copy", str(error))
+            QMessageBox.warning(self, tr("Export Word copy"), tr(str(error)))
         else:
-            self.info.setText(f"Saved a verified Word copy to {saved.name}.")
+            self.info.setText(tr("Saved a verified Word copy to {name}.", name=saved.name))

@@ -19,6 +19,7 @@ from ..brain.live.prompt import (
 from ..brain.stall import run_blocking, within
 from ..core import spending
 from ..core.redact import remember_secret, scrub
+from ..core.text import N_, fmt
 from ..core.types import Frame, ProviderError
 from ..voice.echo import EchoCanceller, SmartDetector
 from ..voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
@@ -39,18 +40,18 @@ REPLY_S = 8.0
 REPLY_GRACE_S = 12.0
 HOLD_MAX_S = 2.0  # a reply that may start in the wrong language waits this long at most
 REPLY_NUDGE = "[Voxling] Please answer the user's most recent request. If you did not hear it, ask them to repeat it."
-STOPPED = "Conversation stopped."
-NO_ANSWER = "No answer yet. Check your internet connection and try again."
-NOT_HEARD = "I could not hear that. Please say it again."
+STOPPED = N_("Conversation stopped.")
+NO_ANSWER = N_("No answer yet. Check your internet connection and try again.")
+NOT_HEARD = N_("I could not hear that. Please say it again.")
 LIVE_PROVIDERS = {"gemini": "Gemini Live", "openai": "OpenAI Realtime"}
 LANGUAGE_CODES = {name.casefold(): code for code, name in LANGUAGE_NAMES.items()}
 MIC_ERROR = (
-    "The microphone is unavailable. Check System Settings > Sound > Input and "
-    "Privacy & Security > Microphone, then start a new conversation."
+    N_("The microphone is unavailable. Check System Settings > Sound > Input and "
+    "Privacy & Security > Microphone, then start a new conversation.")
 )
 SPEAKER_ERROR = (
-    "The speakers are unavailable. Check System Settings > Sound > Output, "
-    "then start a new conversation."
+    N_("The speakers are unavailable. Check System Settings > Sound > Output, "
+    "then start a new conversation.")
 )
 GUIDE_PROMPT = (
     "You are Voxling, a voice guide on macOS. Give short, practical instructions the user can "
@@ -156,13 +157,13 @@ class LiveGuide:
             self._on_event("status", STOPPED)
             return
         if not self._service:
-            self._on_event("error", "Choose Gemini or OpenAI for voice conversations.")
-            self._on_event("status", "Conversation ended.")
+            self._on_event("error", N_("Choose Gemini or OpenAI for voice conversations."))
+            self._on_event("status", N_("Conversation ended."))
             return
         if not self._key:
             vendor = "OpenAI" if self._provider == "openai" else "Gemini"
-            self._on_event("error", f"Add a {vendor} API key before starting a conversation.")
-            self._on_event("status", "Conversation ended.")
+            self._on_event("error", fmt("Add a {service} API key before starting a conversation.", service=vendor))
+            self._on_event("status", N_("Conversation ended."))
             return
 
         remember_secret(self._key)
@@ -172,7 +173,7 @@ class LiveGuide:
         if self._stop_requested.is_set():
             stop_signal.set()
 
-        self._on_event("status", f"Connecting to {self._service}.")
+        self._on_event("status", fmt("Connecting to {service}.", service=self._service))
         if self._provider == "openai":
             backend = OpenAIRealtimeBackend(api_key=self._key, language=self._language_code)
         else:
@@ -190,16 +191,16 @@ class LiveGuide:
                 reason = session.result()
         except ProviderError as exc:
             self._provider_error(str(exc), exc.hint)
-            reason = "Conversation ended."
+            reason = N_("Conversation ended.")
         except _AudioError as exc:
             self._on_event("error", str(exc))
-            reason = "Conversation ended."
+            reason = N_("Conversation ended.")
         except TimeoutError:
-            self._on_event("error", f"{self._service} stopped responding. Check your connection and try again.")
-            reason = "Conversation ended."
+            self._on_event("error", fmt("{service} stopped responding. Check your connection and try again.", service=self._service))
+            reason = N_("Conversation ended.")
         except Exception:
-            self._on_event("error", "The conversation could not continue. Start a new conversation to try again.")
-            reason = "Conversation ended."
+            self._on_event("error", N_("The conversation could not continue. Start a new conversation to try again."))
+            reason = N_("Conversation ended.")
         finally:
             self.stop()
             self._wake_stop = None
@@ -217,11 +218,11 @@ class LiveGuide:
             self._chunks.clear()
             if self._mic_failed:
                 self._on_event("error", MIC_ERROR)
-                reason = "Conversation ended."
+                reason = N_("Conversation ended.")
             if any(isinstance(result, BaseException) for result in results) or (
                 isinstance(results[0], tuple) and results[0][1]
             ):
-                self._on_event("error", "Some conversation resources could not close promptly.")
+                self._on_event("error", N_("Some conversation resources could not close promptly."))
             self._on_event("status", reason)
 
     def _on_mic_error(self, _message: str) -> None:
@@ -273,8 +274,8 @@ class LiveGuide:
             await within(backend.connect(system, ()), CONNECT_S)
         except TimeoutError as exc:
             raise ProviderError(
-                f"{self._service} took too long to connect.",
-                hint="Check your internet connection and try again.",
+                fmt("{service} took too long to connect.", service=self._service),
+                hint=N_("Check your internet connection and try again."),
             ) from exc
         if self._stop_requested.is_set():
             return STOPPED
@@ -283,7 +284,7 @@ class LiveGuide:
                 self._open_audio, mic, speaker, limit_s=AUDIO_OPEN_S, name="mac-live-audio-start"
             )
         except TimeoutError as exc:
-            raise _AudioError("The audio devices took too long to open. Check System Settings > Sound.") from exc
+            raise _AudioError(N_("The audio devices took too long to open. Check System Settings > Sound.")) from exc
         if self._stop_requested.is_set():
             return STOPPED
 
@@ -344,7 +345,7 @@ class LiveGuide:
     async def _send_screen(self, backend: LiveBackend, capture: Callable[[], Frame | None]) -> None:
         fps = min(1.0, backend.max_fps)
         if fps <= 0:
-            self._on_event("status", "Screen sharing is unavailable. Voice can continue.")
+            self._on_event("status", N_("Screen sharing is unavailable. Voice can continue."))
             return
         previous = None
         interval = 1.0 / fps
@@ -354,7 +355,7 @@ class LiveGuide:
                 try:
                     frame = await run_blocking(capture, limit_s=CAPTURE_S, name="mac-live-screen")
                 except Exception:
-                    self._on_event("status", "Screen sharing stopped. Voice can continue.")
+                    self._on_event("status", N_("Screen sharing stopped. Voice can continue."))
                     return
                 if (
                     frame and frame.jpeg and self._connected
@@ -620,9 +621,9 @@ class LiveGuide:
                 cost = event.usage.cost_usd()
                 self._book_usage(backend, event.usage, cost)
                 self._cost = round(self._cost + cost, 12)
-                self._on_event("usage", f"Estimated cost ${self._cost:.4f}")
+                self._on_event("usage", fmt("Estimated cost ${usd}", usd=f"{self._cost:.4f}"))
                 if self._cost >= COST_LIMIT_USD:
-                    return f"Conversation ended at the ${COST_LIMIT_USD:.2f} estimated cost limit."
+                    return fmt("Conversation ended at the ${usd} estimated cost limit.", usd=f"{COST_LIMIT_USD:.2f}")
             elif kind == "reconnecting":
                 self._connected = False
                 if self._disconnected_at is None:
@@ -631,7 +632,7 @@ class LiveGuide:
                 reply, speaking = "", False
                 self._forget_turn()
                 speaker.flush()
-                self._on_event("status", f"Reconnecting to {self._service}.")
+                self._on_event("status", fmt("Reconnecting to {service}.", service=self._service))
             elif kind == "ready":
                 restoring = self._connection_generation > 0 and not self._connected
                 self._connection_generation += 1
@@ -649,10 +650,10 @@ class LiveGuide:
             elif kind == "error":
                 self._provider_error(event.text, event.hint)
                 if not event.retryable:
-                    return "Conversation ended."
+                    return N_("Conversation ended.")
             elif kind == "closed":
                 break
-        return f"The {self._service} connection closed."
+        return fmt("The {service} connection closed.", service=self._service)
 
     def _forget_turn(self) -> None:
         """The connection dropped: nothing half said or half heard belongs to the next turn."""
@@ -674,13 +675,13 @@ class LiveGuide:
             if busy:
                 self._last_activity = now
             if now - started >= DURATION_S:
-                return "Conversation ended at the time limit."
+                return N_("Conversation ended at the time limit.")
             if self._disconnected_at is not None:
                 if now - self._disconnected_at >= RECONNECT_S:
-                    self._on_event("error", f"{self._service} did not reconnect. Check your connection and try again.")
-                    return "Conversation ended."
+                    self._on_event("error", fmt("{service} did not reconnect. Check your connection and try again.", service=self._service))
+                    return N_("Conversation ended.")
             elif now - self._last_activity >= SILENCE_S:
-                return "Conversation ended after a period of quiet."
+                return N_("Conversation ended after a period of quiet.")
             else:
                 if self._held_at is not None and now - self._held_at >= HOLD_MAX_S:
                     self._release(speaker)
