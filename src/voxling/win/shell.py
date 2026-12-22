@@ -972,11 +972,14 @@ class WindowsShell:
             info.lpParameters = '"' + link + '"'
             info.lpDirectory = os.path.expanduser("~")
             info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
+            follow = self._follow("exe", program) if activate else None
             with _Com():
                 ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
                 err = ctypes.get_last_error()
             if not ok:
                 raise ctypes.WinError(err or 1)
+            if follow is not None:
+                follow.start()
         except OSError as exc:
             reason = (exc.strerror or str(exc)).strip().rstrip(".")
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not start {name}: {reason}")
@@ -1009,11 +1012,14 @@ class WindowsShell:
             info.lpParameters = params
             info.lpDirectory = os.path.expanduser("~")
             info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
+            follow = self._follow("exe", program) if activate else None
             with _Com():
                 ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
                 err = ctypes.get_last_error()
             if not ok:
                 raise ctypes.WinError(err or 1)
+            if follow is not None:
+                follow.start()
         except OSError as exc:
             reason = (exc.strerror or str(exc)).strip().rstrip(".")
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not start {name}: {reason}")
@@ -1097,11 +1103,25 @@ class WindowsShell:
         # started in Downloads could load a planted DLL from there.
         info.lpDirectory = os.path.expanduser("~")
         info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
+        follow = self._follow(kind, value) if activate else None
         with _Com():
             ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
             err = ctypes.get_last_error()
         if not ok:
             raise ctypes.WinError(err or 1)
+        if follow is not None:
+            follow.start()
+
+    def _follow(self, kind: str, value: str) -> Any:
+        """The window of what is started now gets the whole screen when it is one to work in
+        (``voxling.skills.new_window``). Never a reason not to start it."""
+        try:
+            from voxling.skills import new_window
+
+            return new_window.launching(self, kind, value)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("the new window is not followed: %s", type(exc).__name__)
+            return None
 
     def _claim_last_input(self) -> None:
         """Inject one tagged, empty mouse event so Windows counts Voxling as the last input source."""

@@ -121,6 +121,7 @@ _XL_ASCENDING = 1
 _XL_DESCENDING = 2
 _XL_MINIMIZED = -4140
 _XL_NORMAL = -4143
+_MAXIMIZED = {EXCEL: -4137, WORD: 1, POWERPOINT: 3}  # each app's own number for a maximised window
 _MSO_FORCE_DISABLE = 3  # msoAutomationSecurityForceDisable: no macros in files we open
 
 CHART_TYPES = {
@@ -639,6 +640,16 @@ class ComLayer:
     def front(self, hwnd: int) -> None:
         """Bring an app window to the front (not in private mode)."""
 
+    def work_screen(self) -> Any | None:
+        """The screen the user is working on, asked before an app is started (None: not known)."""
+        return None
+
+    def fill(self, progid: str, screen: Any | None) -> None:
+        """The window of an app just started and shown fills ``screen`` (not in private mode)."""
+
+    def note_windows(self, progid: str) -> None:
+        """The windows of an app the user has open, before Voxling works in it: ``front`` gives a new one their size."""
+
     def hresult(self, exc: BaseException) -> int | None:
         return _hresult(exc)
 
@@ -918,6 +929,7 @@ class RealCom(ComLayer):
         self._owned: dict[str, Any] = {}  # private mode only; touched on the COM thread only
         self.pids: list[int] = []  # private Office processes started here (tests wait for them to exit)
         self._tied: Any = None  # private mode: the Job Object that ends them with this process
+        self._theirs: dict[int, str] = {}  # the user's own windows, front first, and how each is or comes back
 
     def call(self, fn: Callable[[], Any], timeout: float) -> Any:
         return self._thread.call(fn, timeout)
@@ -1071,10 +1083,51 @@ class RealCom(ComLayer):
             return
         try:
             from ..win.shell import WindowsShell
+            from . import new_window
 
+            new_window.note_opened(int(hwnd))
+            self._like_theirs(int(hwnd))
             WindowsShell(warm_index=False).activate(int(hwnd))
         except Exception as exc:  # noqa: BLE001 - the window is open either way
             log.debug("could not bring the Office window forward: %s", type(exc).__name__)
+
+    def note_windows(self, progid: str) -> None:
+        self._theirs = {}
+        if self.private or progid not in _APP_WINDOWS:
+            return
+        from . import apps
+
+        try:
+            self._theirs = {hwnd: apps.backend().comes_back_as(hwnd) for hwnd, _pid in _app_windows(progid)[0]}
+        except Exception as exc:  # noqa: BLE001 - then a new window keeps the size the app gives it
+            log.debug("the windows open before are not known: %s", type(exc).__name__)
+
+    def _like_theirs(self, hwnd: int) -> None:
+        """A new document's window is as large as the one the user had in front. Excel and Word do that themselves,
+        except next to a minimised one: a user who works maximised then got a small window."""
+        if not self._theirs or hwnd in self._theirs or next(iter(self._theirs.values())) != "maximized":
+            return
+        from . import apps, new_window
+
+        new_window.fill(apps.backend(), hwnd)
+        self._theirs = {}
+
+    def work_screen(self) -> Any | None:
+        if self.private:
+            return None
+        from . import apps, new_window
+
+        return new_window.work_screen(apps.backend())
+
+    def fill(self, progid: str, screen: Any | None) -> None:
+        if self.private:
+            return
+        from . import apps, new_window
+
+        for hwnd, _pid in _app_windows(progid)[0][:1]:
+            new_window.note_opened(hwnd)
+            if not new_window.fill(apps.backend(), hwnd, screen):
+                log.info("%s did not take the whole screen", _LABELS[progid])
 
     def shutdown(self) -> None:
         if self.private and self._owned:
@@ -1399,18 +1452,34 @@ def _get_app(com: ComLayer, progid: str, *, start: bool) -> tuple[Any, bool]:
     label = _LABELS[progid]
     app = _open_app(com, progid)
     started = app is None
+    if app is not None:
+        com.note_windows(progid)
     if started:
         if not start:
             raise _nothing_open(fmt("{app} is not open.", app=label), progid)
+        screen = com.work_screen()
         app = com.create(progid)
         _ready(com, app, label)
-    if started and not com.private:
-        if progid == EXCEL:
-            app.Visible = True
-            app.UserControl = True  # the user's now: it stays open when Voxling lets go
-        elif progid == WORD:
-            app.Visible = True
+        if not com.private and progid in _MAXIMIZED:
+            _open_up(com, progid, app, screen)
     return app, started
+
+
+def _open_up(com: ComLayer, progid: str, app: Any, screen: Any | None) -> None:
+    """Show an app Voxling just started, the way a person opens one to work in it: maximised, on the screen they
+    are working on. Left alone it opens at the size and place it was last closed at, a small window on the other
+    screen perhaps. It is maximised while still hidden, so it doesn't jump. One the user had open is never sized."""
+    try:
+        app.WindowState = _MAXIMIZED[progid]
+    except Exception as exc:  # noqa: BLE001 - its size is no reason to fail the work; ``fill`` tries again
+        log.debug("%s could not be maximised before it was shown: %s", _LABELS[progid], type(exc).__name__)
+    app.Visible = _MSO_TRUE if progid == POWERPOINT else True
+    if progid == EXCEL:
+        app.UserControl = True  # the user's now: it stays open when Voxling lets go
+    try:
+        com.fill(progid, screen)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("%s was not given the whole screen: %s", _LABELS[progid], type(exc).__name__)
 
 
 def _same_name(actual: str, wanted: str) -> bool:
@@ -1483,14 +1552,12 @@ def _show_excel(com: ComLayer, app: Any, wb: Any) -> None:
         return
     try:
         app.Visible = True
-        if app.WindowState == _XL_MINIMIZED:
-            app.WindowState = _XL_NORMAL
         wb.Activate()
         try:
             hwnd = int(wb.Windows.Item(1).Hwnd)
         except Exception:  # noqa: BLE001 - Excel before 2013
             hwnd = int(app.Hwnd)
-        com.front(hwnd)
+        com.front(hwnd)  # a minimised one comes back at the size it had, maximised too
     except Exception as exc:  # noqa: BLE001 - the workbook is there either way
         log.debug("could not show the workbook: %s", type(exc).__name__)
 
@@ -5383,12 +5450,13 @@ def _show_word(com: ComLayer, app: Any, doc: Any) -> None:
         app.Visible = True
         doc.Activate()
         window = app.ActiveWindow
-        if window.WindowState == 2:  # minimised
-            window.WindowState = 0
         try:
             hwnd = int(window.Hwnd)
         except Exception:  # noqa: BLE001 - Word before 2013
             hwnd = 0
+        # A minimised window comes back in ``front``, at the size it had. "Normal" (0) made a maximised one small.
+        if not hwnd and window.WindowState == 2:
+            window.WindowState = 0
         app.Activate()
         com.front(hwnd)
     except Exception as exc:  # noqa: BLE001
