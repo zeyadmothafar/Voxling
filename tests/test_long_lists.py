@@ -312,11 +312,13 @@ def test_a_short_list_is_as_it_was(make):
 
 def test_closing_a_list_leaves_the_screen_object_alone(app, make):
     """PySide ties what QWidget.screen() returns to the widget: a deleted menu took the screen object with it."""
-    screen = QGuiApplication.primaryScreen()
     combo = make()
-    opened(combo)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # windows of earlier tests go first
+    screen = QGuiApplication.primaryScreen()
+    menu = opened(combo)
     combo.hidePopup()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.sendPostedEvents(menu, QEvent.Type.DeferredDelete)
+    assert not combo.findChildren(SG.GlassMenu), "the menu is gone"
     assert screen.geometry().height() == 800
 
 
