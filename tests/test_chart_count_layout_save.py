@@ -394,7 +394,7 @@ def test_a_yes_still_being_heard_when_the_grace_ends_counts():
         h.backend.push(FakeLiveBackend_call("k", "confirm", id=cid, approved=True))
         await asyncio.sleep(0.4)  # well past the grace
         assert h.backend.result("k") is None, "still waiting: the user's words are being written out"
-        h.backend.push(LiveEvent("transcript_in", text="Yes, save it", final=True))
+        h.backend.push(LiveEvent("transcript_in", text="Yes, send it", final=True))
         await until(lambda: h.backend.result("k") is not None)
         assert h.backend.result("k")["ok"] is True and h.els.acts == [(3, "invoke", "")]
         await h.session.stop()

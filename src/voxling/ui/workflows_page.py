@@ -402,7 +402,11 @@ class WorkflowsPage(QObject):
         if self.editing is None:
             return
         name = self.editing.name
-        self.store.delete(self.editing.id)
+        try:
+            self.store.delete(self.editing.id)
+        except WF.WorkflowError as exc:  # another program holds the file: nothing was deleted
+            self.show_message("warn", tr(str(exc)))
+            return
         self.close_editor()
         self.refresh()
         self.show_message("info", tr("Deleted \"{name}\".", name=name))  # tr: after a workflow was deleted
