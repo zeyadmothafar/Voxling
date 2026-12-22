@@ -339,6 +339,10 @@ Controls are glass on glass. Hover, press and focus are eased values from 0 to 1
 - **Link:** accent ink, underlined on hover.
 - **Busy:** a 14 px spinner beside the label, and clicks are held.
 
+### The Ask panel on a low screen
+
+The panel grows with its content. When the screen has less room, the middle (captions, receipt, notices, task card) scrolls as one part, with a hairline at the edge where it goes on and the glass scroll bar in the pane's margin. The header, the live button with End, Stop or Undo, and the request box never scroll. Tips and examples fold away first. The newest step while a job runs, and the result after it, is in view until the user scrolls. Never add a second scroll bar inside the middle.
+
 ### The live button (signature, Ask panel)
 A 72 px capsule that sums up the conversation in one line. When off, it is glass with a microphone and the words "Start talking". When on, the capsule fills with orange over 200 ms, the drop on its left shows a stop mark, a 7-bar meter on the right follows the voice, and the elapsed time sits beside it. Its words are listed under Copy below.
 
@@ -407,7 +411,7 @@ The orb is vector paint: nothing is blurred per frame, and each bubble is a smal
 ## Copy
 
 - Plain words a non-technical Windows user would say. Never say model, API, token, endpoint or latency in anything a user reads.
-- Each state gets one short line, in sentence case, without exclamation marks. The live button's lines are "Start talking", "Starting", "Listening", "You're speaking", "Thinking", "Speaking", "Working: {what}", "Reconnecting" and "The conversation could not start. Click to try again."
+- Each state gets one short line, in sentence case, without exclamation marks. The live button's lines are "Start talking", "Starting", "Listening" ("Muted" while the microphone is muted), "You're speaking", "Thinking", "Speaking", "Working: {what}", "Reconnecting" and "The conversation could not start. Click to try again."
 - Warnings are calm and specific, for example "Ending in {n} s unless you speak".
 - Buttons are short verbs or answers: "Allow", "Not now", "Use my mouse", "Stop", "Replace".
 - Setting descriptions say what will happen to the user, not what the setting is: "Your desktop shows softly through Voxling's windows. Turn it off on a slow PC; the glass turns frosted."

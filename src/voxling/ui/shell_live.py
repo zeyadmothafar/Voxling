@@ -26,8 +26,9 @@ ON_STATES: tuple[str, ...] = ("connecting", "listening", "hearing", "thinking", 
 SILENCE_WARNING_S = 20  # the calm "Ending in N s" line shows in the last 20 seconds of silence
 
 
-def live_words(state: str, label: str = "") -> str:
+def live_words(state: str, label: str = "", muted: bool = False) -> str:
     """The one plain line the live button says for a state, in the UI's language.
+    ``muted``: the microphone is muted, so Voxling is not listening and never says it is.
 
     ``label`` comes from the controller (the bridge's ``liveState``): a step
     title while acting, a reason on error. It is English for now and is shown
@@ -36,8 +37,12 @@ def live_words(state: str, label: str = "") -> str:
     if state == "listening":
         if label:  # a step waits for the user's yes: the question shows until it is answered
             return tr("Waiting for your OK: {step}", step=tr(label))  # tr: {step} is the step that needs a yes, e.g. Generate 5 images
+        if muted:
+            return tr("Muted")  # tr: the live button: the microphone is muted, Voxling does not hear you; best under ~22 characters
         return tr("Listening")  # tr: the live button, Voxling waits for you to speak; best under ~22 characters
     if state == "hearing":
+        if muted:
+            return tr("Muted")
         return tr("You're speaking")  # tr: the live button while you talk; best under ~22 characters
     if state == "thinking":
         return tr("Thinking")  # tr: the live button; best under ~22 characters
@@ -135,6 +140,7 @@ class LiveButton(QAbstractButton):
 
         self.state = "off"
         self.label = ""
+        self.muted = False
         self.mic = 0.0
         self.speaker = 0.0
         self.elapsed = ""
@@ -163,7 +169,7 @@ class LiveButton(QAbstractButton):
 
     # state ------------------------------------------------------------
     def text_now(self) -> str:
-        return live_words(self.state, self.label)
+        return live_words(self.state, self.label, self.muted)
 
     def is_on(self) -> bool:
         return is_on(self.state)
@@ -174,6 +180,7 @@ class LiveButton(QAbstractButton):
         on = is_on(self.state)
         self._on.to(1.0 if on else 0.0, theme.DUR_STATE)
         if not on:
+            self.muted = False
             self.mic = self.speaker = 0.0
             self.elapsed = ""
         self.orb.set_live(orb_live_state(self.state) if on else "off", "", self._now())  # "off" also unmutes it
@@ -198,8 +205,15 @@ class LiveButton(QAbstractButton):
         self.update()
 
     def set_muted(self, muted: bool) -> None:
-        """The microphone is muted in the conversation: the orb in the button shows it too."""
-        if self.orb.set_muted(bool(muted) and self.is_on(), self._now()):
+        """The microphone is muted in the conversation: the words say so (for screen readers too),
+        and the orb in the button shows it."""
+        muted = bool(muted) and self.is_on()
+        changed = self.orb.set_muted(muted, self._now())
+        if muted != self.muted:
+            self.muted = muted
+            self._sync_names()
+            changed = True
+        if changed:
             self.update()
 
     def set_level(self, mic: float, speaker: float) -> None:

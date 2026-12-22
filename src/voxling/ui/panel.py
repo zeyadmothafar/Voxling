@@ -8,6 +8,12 @@ the same pane; how Voxling works (and the one-time question before it may use
 the mouse) waits lower down, behind "How Voxling works", so nothing needs
 choosing before the first conversation.
 
+The pane grows with its content. On a screen with less room than that (a
+laptop, or 125 % and 150 % scaling) the part in the middle scrolls (``fit_now``):
+the header, the live button with End, Stop or Undo and the request box keep
+their place, tips and examples fold away, and the newest step or the result is
+scrolled into view.
+
 It opens just above the orb, at the bottom centre of the display the pointer is
 on, and grows out of it. Esc, or clicking somewhere else, closes it unless it
 is pinned.
@@ -34,7 +40,16 @@ from PySide6.QtGui import (
     QTextLayout,
     QTextOption,
 )
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..core import allow_all, branding, private
 from . import glass, i18n, motion, theme
@@ -62,6 +77,11 @@ ORB_CLEARANCE = ORB_BOTTOM_GAP + ORB_SIZE + ORB_PANEL_GAP
 MAX_ASK_LINES = 4
 MAX_STEPS_HEIGHT = 208
 MAX_RECEIPT_HEIGHT = MAX_STEPS_HEIGHT  # a finished job's receipt, in the steps' place: the panel never grows for it
+# When the panel is taller than the screen allows:
+MIN_MIDDLE = 200  # with less room than this for a running job, "How Voxling works" folds away until it ends
+MIN_PART = 120  # and with the ways of working open too, neither part gets less than this (if it needs it)
+ROOM_BACK = 16  # this much spare room is needed before the folded parts come back, so nothing flips to and fro
+FOLDED_TIPS = ("typed", "conversation")  # tips that can wait until the job is over (the others are about this job)
 ESC_TIP_TIMES = 3  # how many finished tasks show the "Esc twice" reminder
 
 _SETTINGS_PAGE = re.compile(r"Settings\s*(?:>|›|→|/|:)\s*(Your key|[A-Za-z]+)", re.IGNORECASE)
@@ -376,6 +396,9 @@ class AskEdit(QPlainTextEdit):
         if key == Qt.Key.Key_Escape:
             event.ignore()  # the panel closes
             return
+        if key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown) and self.visual_lines() <= MAX_ASK_LINES:
+            event.ignore()  # the panel scrolls what is above
+            return
         super().keyPressEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -534,6 +557,130 @@ class _ElidingLabel(QLabel):
             self._elide()
 
 
+class _Scroller(QScrollArea):
+    """A part of the panel that scrolls when the screen is too low for it, and otherwise looks
+    like any other part: the cards in it keep their full width, because the scroll bar lies in the
+    pane's margin beside it. A hairline marks the edge where the content goes on."""
+
+    def __init__(self, inner: QWidget, parent: QWidget):
+        super().__init__(parent)
+        self.inner = inner
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        SG.glass_scrollbars(self)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Page Up and Page Down scroll it from the request box
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setWidget(inner)
+        inner.setAutoFillBackground(False)  # setWidget turns it on
+        self.viewport().setAutoFillBackground(False)
+        self.follow = True  # keep the newest step or the result in view, until the user scrolls
+        self._target = 0
+        self.bar = SG.GlassScrollBar(Qt.Orientation.Vertical, parent)
+        self.bar.hide()
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.viewport().installEventFilter(SG._ScrollWaker(self, self.bar))
+        own = self.verticalScrollBar()
+        own.rangeChanged.connect(self._sync)
+        own.valueChanged.connect(self._sync)
+        own.actionTriggered.connect(self._by_hand)  # the wheel
+        self.bar.valueChanged.connect(own.setValue)
+        self.bar.actionTriggered.connect(self._by_hand)  # a drag of the bar
+        self._edges = _Edges(self)
+
+    def _by_hand(self, _action: int) -> None:
+        self.follow = False
+
+    def _sync(self, *_a) -> None:
+        own = self.verticalScrollBar()
+        self.bar.blockSignals(True)
+        self.bar.setRange(own.minimum(), own.maximum())
+        self.bar.setPageStep(own.pageStep())
+        self.bar.setSingleStep(own.singleStep())
+        moved = self.bar.value() != own.value()
+        self.bar.setValue(own.value())
+        self.bar.blockSignals(False)
+        self.bar.setVisible(own.maximum() > own.minimum() and not self.isHidden())
+        if moved:
+            self.bar.wake()
+        self.bar.update()
+        self._edges.update()
+
+    def clipped(self) -> bool:
+        return self.height() < self.inner.height()
+
+    def set_view(self, content: int, view: int, target: int | None = None) -> None:
+        """Show ``view`` px of ``content`` px, from ``target`` down (None: stay where it is)."""
+        self.inner.setFixedHeight(max(0, content))
+        self.setFixedHeight(max(0, view))
+        if target is not None:
+            self._target = max(0, min(target, content - view))
+            self.settle()
+            QTimer.singleShot(0, self, self.settle)  # Qt works its own range out once the sizes land
+
+    def settle(self) -> None:
+        own = self.verticalScrollBar()
+        if self.follow or not self.clipped():
+            most = max(0, self.inner.height() - self.height())
+            if own.maximum() != most:
+                own.setPageStep(self.height())
+                own.setRange(0, most)
+            own.setValue(min(self._target, most))
+
+    def page(self, direction: int) -> bool:
+        """Page Up (-1) or Page Down (+1). False when there is nothing to scroll."""
+        own = self.verticalScrollBar()
+        if own.maximum() <= own.minimum():
+            return False
+        self.follow = False
+        own.setValue(own.value() + direction * max(40, self.height() - 40))
+        return True
+
+    def _place(self) -> None:
+        # In the pane's trailing margin: the right, or the left while right to left.
+        g = self.geometry()
+        x = g.left() - self.bar.WIDTH - 1 if self.isRightToLeft() else g.right() + 2
+        self.bar.setGeometry(x, g.top(), self.bar.WIDTH, g.height())
+        self._edges.setGeometry(self.rect())
+        self._edges.raise_()
+
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        self._place()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place()
+        self._sync()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self.bar.hide()
+
+
+class _Edges(QWidget):
+    """The hairlines at the top and bottom of a ``_Scroller`` where its content goes on."""
+
+    def __init__(self, area: _Scroller):
+        super().__init__(area)
+        self._area = area
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        own = self._area.verticalScrollBar()
+        p = QPainter(self)
+        c = QColor(255, 255, 255, 46) if SG.is_dark() else QColor(20, 30, 60, 46)
+        if own.value() > own.minimum():
+            p.fillRect(0, 0, self.width(), 1, c)
+        if own.value() < own.maximum():
+            p.fillRect(0, self.height() - 1, self.width(), 1, c)
+
+
 # --------------------------------------------------------------------------- the task card
 
 
@@ -549,8 +696,10 @@ class TaskCard(W.GlassCard):
         self._first_seen = 0.0
         self._ended_at = 0.0
         self.show_esc_tip = False
+        self.compact = False  # the panel is short of room (Panel.fit_now): no tip, and one scroll bar for all of it
 
         lay = QVBoxLayout(self)
+        self._lay = lay
         lay.setContentsMargins(*_lr(18, 14, 12, 16))
         lay.setSpacing(6)
 
@@ -663,7 +812,7 @@ class TaskCard(W.GlassCard):
         self.summary.setVisible(bool(summary))
         self.receipt.set_receipt(task.get("receipt") if not active else None)
         self.steps.setVisible(self.receipt.isHidden())
-        self.esc_tip.setVisible(not active and self.show_esc_tip)
+        self.esc_tip.setVisible(not active and self.show_esc_tip and not self.compact)
         self.scroll.setVisible(bool(self.steps.rows) or not self.receipt.isHidden())
         self._update_status()
         if active and self.isVisible():
@@ -754,12 +903,34 @@ class TaskCard(W.GlassCard):
         self.status.setText(line)
         W.set_tone(self.status, tone)
 
+    def set_compact(self, on: bool) -> None:
+        self.compact = bool(on)
+        self.esc_tip.setVisible(bool(self.task) and not self.is_active() and self.show_esc_tip and not on)
+        self.fit_steps()
+
+    def unpin(self) -> None:
+        """Stop and Undo back in their places in the card (a panel short of room keeps them beside it)."""
+        if self._stop_row.parentWidget() is not self:
+            self._lay.insertWidget(self._lay.indexOf(self.esc_tip), self._stop_row)
+            self.stop_hint.setVisible(True)
+        if self.receipt.footer.parentWidget() is not self:
+            self._lay.insertWidget(self._lay.indexOf(self.scroll) + 1, self.receipt.footer)
+
+    def newest(self) -> QWidget:
+        """What must be in sight: the running step, else the last one, else what the task is doing."""
+        if self.receipt.isHidden() and self.steps.rows:
+            return self.steps.running_row() or self.steps.rows[-1]
+        return self.status
+
     def fit_steps(self) -> None:
-        """Size the step area (or the receipt in its place) to its rows, up to a limit; it scrolls beyond that."""
+        """Size the step area (or the receipt in its place) to its rows, up to a limit; it scrolls beyond that.
+        In a panel short of room there is no limit: the card as a whole scrolls with the rest."""
         receipt = not self.receipt.isHidden()
         if not self.steps.rows and not receipt:
             return
         limit = MAX_RECEIPT_HEIGHT if receipt else MAX_STEPS_HEIGHT
+        if self.compact:
+            limit = 1_000_000
         W.settle_layouts(self._holder)
         inner = max(120, self.width() - 30)  # the card's content width
         need = self._holder.heightForWidth(inner)
@@ -787,6 +958,15 @@ class TaskCard(W.GlassCard):
     def hideEvent(self, event) -> None:  # noqa: N802
         self._clock.stop()
         super().hideEvent(event)
+
+
+def _settle_down(root: QWidget) -> None:
+    """Give every widget under ``root`` its final place now, outermost first (Qt does it while showing)."""
+    for w in [root, *root.findChildren(QWidget)]:
+        lay = w.layout()
+        if lay is not None:
+            lay.invalidate()
+            lay.activate()
 
 
 # --------------------------------------------------------------------------- the panel
@@ -835,6 +1015,7 @@ class Panel(SG.GlassWindow):
         self._voice_note = ""
         self.last_hidden = 0.0
         self._fit_pending = False
+        self._tight = False  # the panel needs more height than the screen has: parts of it fold or scroll
 
         self._build()
         self._wire()
@@ -903,15 +1084,23 @@ class Panel(SG.GlassWindow):
         self.usage_line.setVisible(False)
         root.addWidget(self.usage_line)
 
+        # The middle: what was said, what was done, the notices and the task. It scrolls when the screen is too low.
+        self._mid = QWidget()
+        mid = QVBoxLayout(self._mid)
+        mid.setContentsMargins(0, 0, 0, 0)
+        mid.setSpacing(12)
+        self.middle = _Scroller(self._mid, self.body)
+        root.addWidget(self.middle)
+
         # what was said
         self.captions = L.CaptionsView()
         self.captions.setContentsMargins(4, 0, 4, 0)
         self.captions.setVisible(False)
-        root.addWidget(self.captions)
+        mid.addWidget(self.captions)
 
         # the receipt of the latest request in a conversation (a typed job's is in its task card)
         self.live_receipt = ReceiptCard()
-        root.addWidget(self.live_receipt)
+        mid.addWidget(self.live_receipt)
 
         # notices
         self.notice_box = QVBoxLayout()
@@ -920,13 +1109,22 @@ class Panel(SG.GlassWindow):
         self._notice_holder = QWidget()
         self._notice_holder.setLayout(self.notice_box)
         self._notice_holder.setVisible(False)
-        root.addWidget(self._notice_holder)
+        mid.addWidget(self._notice_holder)
 
         # the current task
         self.task_card = TaskCard()
         self.task_card.ctx = self.ctx  # a subscriber's task card names no service (core.branding)
         self.task_card.setVisible(False)
-        root.addWidget(self.task_card)
+        mid.addWidget(self.task_card)
+
+        # Short of room, the task's Stop (or its receipt's Undo) stays here, below the part that scrolls;
+        # in a conversation Stop goes beside the mute button instead.
+        self.pinned = QWidget()
+        pin_lay = QVBoxLayout(self.pinned)
+        pin_lay.setContentsMargins(*_lr(4, 0, 4, 0))
+        pin_lay.setSpacing(4)
+        self.pinned.setVisible(False)
+        root.addWidget(self.pinned)
 
         # typing, smaller, below
         ask_col = QVBoxLayout()
@@ -987,6 +1185,13 @@ class Panel(SG.GlassWindow):
         self.mode_toggle = W.Disclosure(tr("How Voxling works"), W.mode_label(self._mode))
         root.addWidget(self.mode_toggle)
         self.mode_box = QWidget()
+        # The ways of working and the question about the mouse: they scroll on a low screen, like the middle.
+        self._low = QWidget()
+        low = QVBoxLayout(self._low)
+        low.setContentsMargins(0, 0, 0, 0)
+        low.setSpacing(12)
+        self.lower = _Scroller(self._low, self.body)
+        root.addWidget(self.lower)
         mode_col = QVBoxLayout(self.mode_box)
         mode_col.setContentsMargins(0, 0, 0, 0)
         mode_col.setSpacing(6)
@@ -996,7 +1201,7 @@ class Panel(SG.GlassWindow):
         self.mode_help.setVisible(False)  # the chosen card says it; kept for the words it holds
         mode_col.addWidget(self.mode)
         self.mode_box.setVisible(False)
-        root.addWidget(self.mode_box)
+        low.addWidget(self.mode_box)
 
         # the one-time question before Voxling may use the mouse and keyboard
         self.consent, consent_lay = W.card(16, 8)
@@ -1020,7 +1225,7 @@ class Panel(SG.GlassWindow):
             row.setDirection(QHBoxLayout.Direction.TopToBottom)
         consent_lay.addLayout(row)
         self.consent.setVisible(False)
-        root.addWidget(self.consent)
+        low.addWidget(self.consent)
 
         # footer
         root.addWidget(W.separator())
@@ -1478,6 +1683,7 @@ class Panel(SG.GlassWindow):
         if mode == "drive" and not self.ctx.settings.drive_allowed:
             self.mode.set_value(self._mode)  # stay where we are until the user agrees
             self.consent.setVisible(True)
+            self.lower.follow = True
             self.consent_allow.setFocus(Qt.FocusReason.OtherFocusReason)
             self.schedule_fit()
             return False
@@ -1495,6 +1701,7 @@ class Panel(SG.GlassWindow):
 
     def _show_modes(self, on: bool) -> None:
         self.mode_box.setVisible(bool(on))
+        self.lower.follow = True
         self.schedule_fit()
 
     def _allow_drive(self) -> None:
@@ -1539,6 +1746,8 @@ class Panel(SG.GlassWindow):
             self._counted_tasks.add(tid)
             self._esc_tips += 1
             W.save_ui_state(esc_tips=self._esc_tips)
+        if new or state != self.task_card.state():
+            self.middle.follow = True  # a new task, or a new turn in it: show it, wherever the user had scrolled
         self.task_card.setVisible(True)
         self.task_card.set_task(task)
         if state == "done":
@@ -1553,6 +1762,7 @@ class Panel(SG.GlassWindow):
         if not isinstance(receipt, dict):
             return
         self.live_receipt.set_receipt(receipt)
+        self.middle.follow = True
         self.schedule_fit()
 
     def _undo(self) -> None:
@@ -1676,30 +1886,201 @@ class Panel(SG.GlassWindow):
         QTimer.singleShot(0, self.fit_now)
 
     def fit_now(self) -> None:
+        """Size the panel to its content, at most to the room above the orb. With less room than it needs,
+        tips and examples fold away, Stop (or Undo) moves out of the task card to a place of its own, and the
+        middle scrolls, with the newest step or the result in view."""
         self._fit_pending = False
         full_width = PANEL_WIDTH + 2 * SHADOW
         inner = PANEL_WIDTH - 32
         self.edit.resize(inner - 17 - 8 - 34 - 4 - 2 * int(SG.FOCUS_PAD), self.edit.height())
         self.edit.fit()
-        if not self.task_card.isHidden():
-            self.task_card.resize(inner, self.task_card.height())
-            self.task_card.fit_steps()
-        W.settle_layouts(self)  # works while hidden too, so the first show is already the right size
-        lay = self.layout()
-        need = lay.totalHeightForWidth(full_width)
-        if need <= 0:
-            need = lay.totalSizeHint().height()
-        # Not QWidget.screen(): PySide ties that wrapper's life to this widget, and
-        # deleting the panel would then invalidate the screen object for everyone.
-        screen = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
-        limit = (screen.availableGeometry().height() - ORB_CLEARANCE - EDGE_GAP + 2 * SHADOW) if screen else 900
+        limit = self._height_limit()
+        self._unfold()
+        need, mid, low = self._measure()
+        if need <= limit - (ROOM_BACK if self._tight else 0):
+            if self._tight:
+                self._tight = False
+                self.task_card.unpin()
+                self.pinned.setVisible(False)
+                need, mid, low = self._measure()
+            self.middle.set_view(mid, mid, 0)
+            self.lower.set_view(low, low, 0)
+        else:
+            self._tight = True
+            need = self._fit_tight(limit)
         h = max(160, min(need, limit))
         if h != self.height() or self.width() != full_width:
             bottom = self.y() + self.height()
             self.setFixedSize(full_width, h)
+            self.resize(full_width, h)  # setFixedSize does nothing when the size it was given last is asked for again
             if self.isVisible() and self._grow == "up":
                 self.move(self.x(), bottom - h)
         self.update()
+
+    def _height_limit(self) -> int:
+        # Not QWidget.screen(): PySide ties that wrapper's life to this widget, and
+        # deleting the panel would then invalidate the screen object for everyone.
+        screen = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
+        return (screen.availableGeometry().height() - ORB_CLEARANCE - EDGE_GAP + 2 * SHADOW) if screen else 900
+
+    def _measure(self) -> tuple[int, int, int]:
+        """The height the window needs with nothing scrolling, and how much of it the middle and the
+        lower part take. Works while hidden too, so the first show is already the right size."""
+        inner = PANEL_WIDTH - 32
+        shown = [w for w in (self.captions, self.live_receipt, self._notice_holder, self.task_card) if not w.isHidden()]
+        self.middle.setVisible(bool(shown))
+        self.lower.setVisible(not self.mode_box.isHidden() or not self.consent.isHidden())
+        if not self.task_card.isHidden():
+            self.task_card.resize(inner, self.task_card.height())
+            self.task_card.fit_steps()
+        W.settle_layouts(self)
+        heights = []
+        for area in (self.middle, self.lower):
+            lay = area.inner.layout()
+            h = 0
+            if not area.isHidden():
+                h = lay.totalHeightForWidth(inner)
+                h = h if h > 0 else lay.totalSizeHint().height()
+                area.inner.resize(inner, h)
+            area.inner.setFixedHeight(h)
+            area.setFixedHeight(h)
+            heights.append(h)
+        W.settle_layouts(self)
+        lay = self.layout()
+        need = lay.totalHeightForWidth(PANEL_WIDTH + 2 * SHADOW)
+        return (need if need > 0 else lay.totalSizeHint().height()), heights[0], heights[1]
+
+    def _tip_line(self) -> bool:
+        """The line under the box is only the standing tip (not what is heard, or that voice needs setting up)."""
+        return not self._listening and not self._voice_note and not self._heard.isActive()
+
+    def _unfold(self) -> None:
+        """Everything as it is with room for all of it. While a job shows, the tip under the box is folded away."""
+        self.task_card.set_compact(False)
+        self.hint.setVisible(self.task_card.isHidden() or not self._tip_line())
+        self._update_examples()
+        for b in self.example_buttons:
+            b.setVisible(True)
+        self.mode_toggle.setVisible(True)
+        self.mode_box.setVisible(self.mode_toggle.isChecked())
+        if self._help_notice is not None:
+            self._help_notice.setVisible(True)
+            self._notice_holder.setVisible(True)
+
+    def _fit_tight(self, limit: int) -> int:
+        """Fold what can wait, then share the room that is left. Returns the height the panel takes."""
+        busy = not self.task_card.isHidden() and self.task_card.is_active()
+        asking = not self.consent.isHidden()
+        self.task_card.set_compact(True)
+        self._pin_task_buttons()
+        self.hint.setVisible(not self._tip_line())
+        if not self.mode_box.isHidden() or asking:
+            self.examples.setVisible(False)
+        wait = (busy and self._help_kind in FOLDED_TIPS) or (bool(self._notices) and not self.task_card.isHidden())
+        if wait and self._help_notice is not None:
+            self._help_notice.setVisible(False)
+            self._notice_holder.setVisible(bool(self._notices) or self._setup_notice is not None)
+        need, mid, low = self._measure()
+        for b in reversed(self.example_buttons):  # an idle panel: fewer examples, until it fits
+            if need <= limit or self.examples.isHidden():
+                break
+            b.setVisible(False)
+            if b is self.example_buttons[0]:
+                self.examples.setVisible(False)
+            need, mid, low = self._measure()
+        if busy and not asking and mid - (need - limit) < min(mid, MIN_MIDDLE):
+            if self.mode_toggle.hasFocus() or self.mode_box.isAncestorOf(self.focusWidget() or self):
+                self.edit.setFocus()
+            self.mode_toggle.setVisible(False)  # the tray menu still has it; it is back when the job is over
+            self.mode_box.setVisible(False)
+            need, mid, low = self._measure()
+        room = mid + low - max(0, need - limit)
+        low_view = min(low, max(MIN_PART, room - min(mid, MIN_PART)))
+        if asking:
+            low_view = min(low, max(low_view, self.consent.height()))
+        mid_view = min(mid, max(48, room - low_view)) if mid else 0
+        target, mid_view = self._middle_target(mid, mid_view)
+        self.middle.set_view(mid, mid_view, target)
+        self.lower.set_view(low, low_view, self._lower_target(low, low_view))
+        W.settle_layouts(self)
+        return need - (mid - mid_view) - (low - low_view)
+
+    def _pin_task_buttons(self) -> None:
+        """Stop beside the mute button in a conversation, else below the part that scrolls; Undo always there."""
+        card, stop = self.task_card, self.task_card._stop_row
+        focused = stop.isAncestorOf(self.focusWidget() or self)
+        beside = not self.mute_row.isHidden()
+        home = self.mute_row if beside else self.pinned
+        if stop.parentWidget() is not home:
+            home.layout().addWidget(stop)
+        if card.receipt.footer.parentWidget() is not self.pinned:
+            self.pinned.layout().addWidget(card.receipt.footer)
+        card.stop_hint.setVisible(not beside)
+        shown = not card.isHidden()
+        stop.setVisible(shown and card.is_active())
+        self.pinned.setVisible(shown and ((card.is_active() and not beside) or not card.receipt.footer.isHidden()))
+        if focused:
+            card.stop.setFocus()
+
+    def _middle_target(self, content: int, view: int) -> tuple[int, int]:
+        """(where the middle's view starts, its height): the newest step while a job runs, else the result
+        (from the task's title down), else the newest words. The view starts and ends between two lines where
+        it can, so it may come out a little lower than ``view``."""
+        if content <= view:
+            return 0, view
+        if not self.middle.follow:
+            return self.middle.verticalScrollBar().value(), view
+        _settle_down(self._mid)
+
+        def top_of(w: QWidget) -> int:
+            return w.mapTo(self._mid, QPoint(0, 0)).y()
+
+        card = self.task_card
+        first, last = 0, content
+        if not card.isHidden():
+            if card.is_active():
+                newest = card.newest()
+                first = top_of(newest)
+                last = first + newest.height() + 8
+                if card.steps.rows and newest is card.steps.rows[-1]:
+                    last = content
+            else:
+                first = top_of(card)
+                failed = card.state() != "done"  # then the notice says why; the status line is enough beside it
+                result = card.status if failed or card.summary.isHidden() else card.summary
+                if not self._notice_holder.isHidden() and \
+                        top_of(result) + result.height() - top_of(self._notice_holder) <= view:
+                    first = top_of(self._notice_holder)  # the notice and the result, when both fit
+        elif not self.live_receipt.isHidden():
+            first = top_of(self.live_receipt)
+        start = first if last - first > view else last - view
+        starts = [top_of(w) for w in (self.live_receipt, self._notice_holder, card) if not w.isHidden()]
+        if not self.captions.isHidden():
+            at = top_of(self.captions)
+            starts += [at + int(box.y()) for _e, box, _o, line, _n in self.captions.paint_plan() if line == 0]
+        if not card.isHidden():
+            parts = [card.title, card.status, card.summary]
+            parts += card.steps.rows if card.receipt.isHidden() else card.receipt.rows()
+            starts += [top_of(w) - 4 for w in parts if not w.isHidden()]
+        snapped = min((y for y in starts if start <= y <= first), default=max(0, start))
+        snapped = min(snapped, content - 48)
+        end = min(content, snapped + view)
+        if end < content:  # the lower edge between two lines too, unless that would leave much of the room unused
+            end = max((y for y in starts if snapped + 0.75 * view <= y <= end), default=end)
+        return snapped, end - snapped
+
+    def _lower_target(self, content: int, view: int) -> int:
+        """The question about the mouse when it is asked, else the chosen way of working."""
+        if content <= view:
+            return 0
+        if not self.lower.follow:
+            return self.lower.verticalScrollBar().value()
+        _settle_down(self._low)
+        chosen = self.consent if not self.consent.isHidden() else self.mode.cards.get(self._mode)
+        if chosen is None:
+            return 0
+        bottom = chosen.mapTo(self._low, QPoint(0, 0)).y() + chosen.height()
+        return max(0, bottom - view)
 
     def _target_screen(self):
         if self._where in ("pointer", "orb"):
@@ -1804,6 +2185,11 @@ class Panel(SG.GlassWindow):
                 self.dismiss()
             event.accept()
             return
+        if event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            direction = -1 if event.key() == Qt.Key.Key_PageUp else 1
+            if self.middle.page(direction) or self.lower.page(direction):
+                event.accept()
+                return
         super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ a new language
