@@ -291,6 +291,47 @@ def test_a_check_that_saw_it_settles_what_came_before_and_nothing_after():
     assert not _look([Step("confirm", {}, {"ok": True})]).complete, "an approved click is a click"
 
 
+def _not_deleted(title: str = "Team Sync", start: str = "19:00", action: str = "delete") -> Step:
+    """The calendar skill pressed Delete, and read the event as still there: it hands the deletion to a screen job."""
+    out = _out("office.calendar_event", ok=False, verified=False, seen="it is still there",
+               data={"app": "teams", "title": title, "date": "2026-12-25", "start": start, "deleted": False})
+    return Step("office.calendar_event", {"action": action, "title": title.lower()}, out, f'Delete "{title}"')
+
+
+def _screen(settles: dict | None = None, status: str = "done") -> Step:
+    out = {"ok": status == "done", "status": status, "result": "The screen job is done, and Voxling checked the screen: deleted."}
+    return Step("screen_job", {"op": "start", "text": "Delete the event Team Sync"}, out | ({"settles": settles} if settles else {}))
+
+
+SYNC = {"skill": "office.calendar_event", "title": "team sync", "start": "19:00"}
+
+
+def test_a_deletion_that_the_screen_job_did_is_not_told_as_not_taken():
+    """23 Dec 2026: the event was deleted, and the last words were that it could not be."""
+    end = _look([_not_deleted(), _screen(SYNC)])
+    assert end.complete and not end.failed and 'Delete "Team Sync"' in end.settled
+
+
+@pytest.mark.parametrize("step, job", [
+    (_not_deleted(), _screen()),  # a screen job about something else
+    (_not_deleted(), _screen(SYNC, "failed")),  # it did not work there either
+    (_not_deleted("Budget review"), _screen(SYNC)),  # another event
+    (_not_deleted(start="09:00"), _screen(SYNC)),  # one of that name at another time
+    (_not_deleted(action="move"), _screen(SYNC)),  # moving it is not deleting it
+])
+def test_no_other_screen_job_settles_a_deletion(step, job):
+    end = _look([step, job])
+    assert end.failed and not end.complete
+
+
+def test_a_deletion_done_after_the_look_at_the_end_is_taken_off_what_did_not_take():
+    first, other = _not_deleted(), _not_deleted("Budget review")
+    end = _look([first, other])
+    assert len(end.failed) == 2
+    end_state.settle_with(end, [_screen(SYNC)], [first, other])
+    assert [x.split(":")[0] for x in end.failed] == ['Delete "Budget review"'] and 'Delete "Team Sync"' in end.settled
+
+
 def test_an_event_found_in_the_calendar_settles_it_and_another_does_not():
     made = Step("office.calendar_event", {"title": "Dentist", "when": "tomorrow 4 pm"}, _unsure("office.calendar_event"))
     found = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": True, "title": "Dentist"}))

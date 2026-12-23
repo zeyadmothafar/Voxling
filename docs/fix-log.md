@@ -48,8 +48,12 @@ voice action (`live/session.py`) and a quick command (`loop.py`) whose press rai
 with "it may have worked" as the reason. In Paint such a press ends the drawing with "did not respond" (`win/paint.py`), and a
 browser tab whose selection raised is selected a second way, which does no harm, and told as not read when that raised too
 (`web_read.py`, `video.py`). When Outlook raises while it sends a cancellation, that is told as a failure and not looked up.
-In a job of the worker, a deletion the skill read as "still there" and the screen job then did is still listed as "did not take"
-by the check at the end (`end_state._made_good` does not count a screen job for a calendar step). That was so before.
+
+**Added when it was merged.** A deletion the skill read as "still there" and the screen job then did was still listed as "did not
+take" by the check at the end of a job, so the last words could be wrong again. The screen job now says which event it went on
+with (`settles`), and the check counts it for that event only: same skill, same name, same start (`end_state._did_for`,
+`settle_with`). A screen job that failed, or was about something else, settles nothing. Eight tests in `test_end_state.py` and
+`test_unknown_press.py`; the three that cover the fix fail without it.
 
 **Tests.** `test_unknown_press.py`: 80, on the made-up Teams, Outlook and Google pages and made-up UI Automation patterns. Of the
 first 77, 61 failed without the change. With real Gemini on the made-up Google page, with a press that works and raises
