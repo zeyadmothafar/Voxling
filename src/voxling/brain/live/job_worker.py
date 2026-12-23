@@ -27,7 +27,7 @@ from typing import Any, Awaitable, Callable, Sequence
 import httpx
 
 from ...core.types import Usage
-from ...skills import end_state
+from ...skills import counted, end_state
 from .base import ToolSpec
 from .task_record import TaskRecord, is_follow_up, keep
 
@@ -365,6 +365,7 @@ class JobWorker:
         self._log: list[end_state.Step] = []  # every step of this job, with its result
         self._begun: Any = None  # what the session knew when the job started: the user's words, the steps before it
         self._sent_back = False  # told once what is missing after it called finish
+        self._told = ""  # what the request counts, as the worker was told it (``_counts``)
         self.ended = False  # the job has ended (or is ending): nothing more can join it
         # Before the job ends without having done what was asked, or to ask the user something: what they said meanwhile
         # that goes on with it ("" for nothing; ``LiveTools._newer_words``). None: there is nobody to hear.
@@ -388,7 +389,7 @@ class JobWorker:
         self.request = request.strip()
         earlier = [r for r in (self.records or []) if r.files or r.events or r.drafts]
         self._follow_up = bool(earlier) and is_follow_up(self.request)
-        self._log, self._sent_back = [], False
+        self._log, self._sent_back, self._told = [], False, ""
         begin = getattr(self._host, "look_begin", None)
         self._begun = begin() if callable(begin) else None
         if self.earlier and isinstance(self._begun, dict):  # "continue": what the try before made counts as well
@@ -399,6 +400,7 @@ class JobWorker:
         if self.records is not None:
             keep(self.records, self.record)
         first = f"The request: {request.strip()}"
+        first += f"\n\n{told}" if (told := self._counts()) else ""
         if background.strip():
             first = f"{background.strip()}\n\n{first}"
         return await self._go([{"role": "user", "parts": [{"text": first}]}])
@@ -432,9 +434,24 @@ class JobWorker:
             said, had = str(now.get("request") or ""), str(self._begun.get("request") or "")
             if said and said != had:
                 self._begun["request"] = said if had and said.startswith(had) else f"{had} {said}".strip()
-            self._begun["job"] = now.get("job")
+            self._begun.update({k: now[k] for k in ("job", "asked", "how") if k in now})
         self.request = f"{self.request} {text}".strip()
         return True
+
+    def _counts(self) -> str:
+        """What the request counts, in plain words, for the worker before it starts (23 Dec 2026: only the end was compared
+        with it); "" when it counts nothing, or when nothing changed since it was told."""
+        begun = self._begun if isinstance(self._begun, dict) else {}
+        words = str(begun.get("request") or "") or self.request
+        asked, how = begun.get("asked"), begun.get("how")
+        asked, how = counted.items_asked(words) if asked is None else asked, how or counted.spread(words)
+        if not asked and not how:  # "yes, do that": what the job is about stands in its own text
+            words = self.request
+            asked, how = counted.items_asked(words), counted.spread(words)
+        asked = {k: n for k, n in asked.items() if counted.speaks_of(k, self.request)}  # this job may be a part of it
+        line = counted.told(asked, how if counted.speaks_of("documents", self.request) else counted.Spread(), words)
+        line, self._told = "" if line == self._told else line, line
+        return line
 
     def steps_so_far(self) -> list[end_state.Step]:
         """What was done for this work until now, by the jobs before this one and by this one."""
@@ -483,7 +500,8 @@ class JobWorker:
                     return out
                 if out.calls >= self.max_steps:
                     out.state, out.summary = "failed", "The job took too many steps and was stopped before the end."
-                    return out
+                    await self._look_at_end(out)
+                    return await self._make_missing(out, contents) or out
                 if self._more:
                     more, self._more = self._more, []
                     self.request = (self.request + " + " + " / ".join(more))[:2000]
@@ -491,6 +509,7 @@ class JobWorker:
                     last = contents[-1] if contents and contents[-1].get("role") == "user" else None
                     part = {"text": "While you work, the user also asked (do it as part of this job; finish only when "
                                     "this is done too): " + " / ".join(more)}
+                    part["text"] += f"\n{told}" if (told := self._counts()) else ""
                     if last is None:
                         contents.append({"role": "user", "parts": [part]})
                     else:
@@ -517,6 +536,9 @@ class JobWorker:
                     out.state, out.summary = "unconfirmed", text[:600]
                     if not await self._heard_more():
                         await self._look_at_end(out)
+                        if (held := await self._make_missing(out, contents)) is not None:
+                            out.state, out.summary, out.asking = held.state, held.summary, held.asking
+                            return out
                     if self._more:  # the user asked for more during the look: go on
                         out.state, out.summary, out.end = "failed", "", None
                         continue
@@ -536,6 +558,10 @@ class JobWorker:
                             continue
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
                         await self._look_at_end(ended)
+                        held = await self._make_missing(ended, contents, call, responses)
+                        if held is not None:
+                            ended = held
+                            break
                         if self._more:  # ... or during the look
                             responses.append(self._go_on(call))
                             ended = None
@@ -624,6 +650,45 @@ class JobWorker:
             self.record.outcome = out.outcome
             if out.state in ("done", "failed", "unconfirmed") and (out.summary or "").strip():
                 self.record.summary = " ".join(out.summary.split())[:400]
+
+    async def _make_missing(self, out: JobOutcome, contents: list[dict], call: dict | None = None,
+                            responses: Sequence[dict] = ()) -> JobOutcome | None:
+        """The job wants to end and things the request counts are missing: Voxling makes the ones it can by itself
+        (``EndState.todo``), then looks again. 23 Dec 2026: one document was made of six, the worker called finish twice, and
+        the user was told that five are missing; the code had known the number and had all six texts.
+
+        None: ``out`` holds how it ended. Else the job stops here for the user: their answer, or their yes."""
+        todo = [(n, a) for n, a in list(getattr(out.end, "todo", None) or []) if n in self.skill_names]
+        if not todo or self._more or self.should_stop():
+            return None
+        log.info("job worker: %d missing at the end; making them now: %s", len(out.end.missing), ", ".join(n for n, _a in todo))
+        before = len(out.end.missing), out.end.text()
+        for name, args in todo:
+            if self.should_stop():
+                return JobOutcome("stopped")
+            self.progress(self._said(name, args) or _label("skill", {"name": name}))
+            result = await self.step("skill", {"name": name, "args": args})
+            self._record(name, args, result)
+            result = result if isinstance(result, dict) else {}
+            if isinstance(result.get("needs_confirmation"), dict):
+                return JobOutcome("waiting", "", asking=result)
+            if result.get("status") == "asking":  # "Where should I save them?": the job goes on from here with the answer
+                asked = _question(result)
+                parts = list(responses)
+                if call is not None:
+                    parts.append({"functionResponse": {"name": FINISH, "response": {"ok": False, "error": (
+                        f"Not finished. Still missing: {'; '.join(out.end.missing)[:400]}. Voxling was making that and has to ask "
+                        "the user first. After their answer call finish again: Voxling makes it then.")},
+                        **({"id": call["id"]} if call.get("id") else {})}})
+                parts = parts or [{"text": "Voxling has to ask the user something before the rest can be made."}]
+                self.paused = contents + [{"role": "user", "parts": parts}]
+                return JobOutcome("asking", asked, asking=result)
+        state, words = out.state, out.summary
+        await self._look_at_end(out)
+        out.end.rest_made = (len(out.end.missing), out.end.text()) != before
+        if out.state == "done" and state == "done" and words and out.end.rest_made:
+            out.summary = f"Before Voxling made the last ones itself, the worker said (its numbers no longer hold): {words}"[:800]
+        return None
 
     async def _look_at_end(self, out: JobOutcome) -> None:
         """The job is over: what is there now decides how it ended, not the worker's words, and not a doubt that one
@@ -732,7 +797,7 @@ def job_note(out: JobOutcome) -> str:
     there = "; ".join(out.record.there)[:700] if out.record is not None else ""
     outcome = out.outcome
     if out.state == "done" and outcome == "verified":
-        bumpy = out.end is not None and bool(out.end.settled or out.end.stumbles)
+        bumpy = out.end is not None and bool(out.end.settled or out.end.stumbles or out.end.together or out.end.rest_made)
         said = "" if bumpy and there else summary  # the worker's words may still hold a doubt that is settled
         now = f" There now, read back: {there}." if there and (bumpy or not summary) else ""
         return (f"[Voxling] Outcome verified. The job finished and Voxling checked it: {said or 'all of it is done.'}"

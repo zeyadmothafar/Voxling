@@ -359,6 +359,37 @@ def missing(wanted: Wishes, charts: Iterable[dict]) -> list[str]:
     return out
 
 
+def to_add(wanted: Wishes, charts: Iterable[dict]) -> list[dict]:
+    """``office.excel_chart`` calls for the charts that are missing, as far as the charts there say which data they need; []
+    when that is not certain (the data's own names are known only from a chart that shows them)."""
+    charts = [c for c in charts if isinstance(c, dict)]
+    known = list(dict.fromkeys(n for c in charts for n in _series(c) if n))
+    if not charts or not known or any(w.n == MANY for w in wanted.charts):
+        return []
+    place = {k: charts[-1][k] for k in ("workbook", "sheet") if charts[-1].get(k)}
+    out: list[dict] = []
+    for _ in range(12):
+        now = [*charts, *({"type": a["type"], "series": a["series"]} for a in out)]
+        gone = missing(wanted, now)
+        if not gone:
+            return out
+        tries = [{"type": w.kind or str(charts[-1].get("type") or "column"), "series": names} for w in wanted.charts
+                 for names in ([[n] for n in known] if w.holds == ONE else [known] if len(known) > 1 else [])]
+        better = next((t for t in tries if t not in [{k: a[k] for k in t} for a in out]
+                       and _less(missing(wanted, [*now, t]), gone)), None)
+        if better is None:
+            return []
+        out.append({**place, **better})
+    return []
+
+
+def _less(now: list[str], before: list[str]) -> bool:
+    def left(rows: list[str]) -> int:
+        return sum(int(m[1]) if (m := re.match(r"(\d+) ", row)) else 1 for row in rows)
+
+    return left(now) < left(before)
+
+
 def line(chart: dict) -> str:
     """"a pie chart of Income and Costs": one chart, for the end state."""
     label = _SAY.get(str(chart.get("type") or "").removeprefix("stacked_"), "chart")

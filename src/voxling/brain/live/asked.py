@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from ...core.text import N_
+from ...skills.counted import rest_of_sentence
 from ..evidence import READ_ONLY_SKILLS
 from . import job_worker
 from .answers import YES, _words, answer_kind
@@ -715,6 +716,11 @@ _GENERIC = frozenset(fold(w) for w in (
     "wil", "graag", "nouveau", "nouvelle", "nuevo", "nueva", "nieuw", "nieuwe", "اريد", "بدي", "عايز", "اريدك", "جديد", "جديده"))
 
 
+# Where the rest of a sentence puts a thing, and how: no thing of its own.
+_WHERE = content(fold("على سطح المكتب منفصل منفصلة منفصلين لحاله لوحده separado separada separados separadas séparé séparée séparés séparées apart aparte "
+                      "afzonderlijk afzonderlijke propio propre eigen"))
+
+
 def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = False) -> str:
     """Does a line go on with the work ``words`` asked for? "" when it is something else, else how: SAYS_SO, ANSWERS
     Voxling's question, SAID_AGAIN, CHANGES it, or PART_OF_IT. Finished work goes on only when they say so, or answer
@@ -761,6 +767,8 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
         return ""
     if asks:
         return ANSWERS
+    if rest_of_sentence(text) and things(folded) and (cut or state in (NEW, RUNNING) and not _details(folded) - _WHERE):
+        return PART_OF_IT  # "in a Word document on my desktop": the user paused before it (23 Dec 2026)
     if len(folded.split()) > 4 and _said_again(text, words):
         return SAID_AGAIN
     if kind in (GO, META) or cut or len(folded.split()) <= FRAGMENT_WORDS:
@@ -1032,7 +1040,7 @@ class Asked:
         if work is not None:
             save, open_question = work.drafts.save, work.drafts.save.waiting
             if work.state == RUNNING:
-                work.drafts.save.go_on(text)  # the job that runs saves there from now on
+                work.drafts.save.go_on(text, rest=rest_of_sentence(text))  # the job that runs saves there from now on
                 drafts = work.drafts
             else:
                 last = getattr(skills, "last_doc", None) or {}
@@ -1157,6 +1165,20 @@ class Asked:
         self.taken = self.heard_n
         work.drafts.add(text)
         log.info("asked: the user said more while the job was ending (%s): it does that too", on[1])
+        return text
+
+    def rest_for(self, work: Work | None) -> str:
+        """The newest line is the rest of the sentence ``work``'s job was started with ("in a Word document on my desktop"): the
+        job needs it now, not when it ends. "" when it is anything else."""
+        on = self._on_now()
+        text = self.lines[-1].text if self.lines else ""
+        if on is None or on[0] is not work or on[1] != PART_OF_IT or not rest_of_sentence(text):
+            return ""
+        for line in self.lines:
+            line.used = True
+        self.taken = self.heard_n
+        work.drafts.add(text)
+        log.info("asked: the rest of the sentence came after the job began: it hears it now")
         return text
 
     def nothing_since(self, since: float) -> bool:
