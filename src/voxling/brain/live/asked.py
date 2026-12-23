@@ -1015,6 +1015,7 @@ class Asked:
         from ...skills.runner import DraftTracker
 
         skills, now = self.tools.skills, self.tools.h.clock()
+        skills.heard = text  # the newest line, also while a job runs that it is no part of
         self.on = None
         self.works = [w for w in self.works if now - w.at <= WORK_S or w.state == RUNNING][-KEEP_WORKS:]
         said = self.lines[-1].said if self.lines else ""

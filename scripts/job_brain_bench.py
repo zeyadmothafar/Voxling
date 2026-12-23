@@ -158,6 +158,7 @@ class World:
     active_doc: str = ""  # the Word document in front (word_open)
     desk: Any = None  # the browser with a compose page the real mail skills act on (bench_mail_page), or None
     google: Any = None  # the browser with the tests' Google Calendar in memory, for the app's own calendar skill, or None
+    teams: Any = None  # the tests' Teams calendar in memory beside it (``_teams_and_google``), or None
     undo: Callable[[], None] | None = None  # puts back what ``google`` replaced
     word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
     stop_at: float | None = None  # "interrupt": when the user said stop
@@ -852,6 +853,7 @@ class Task:
     after: str = ""  # "interrupt" | "continue" | "aside" (an unrelated question while it runs)
     then: tuple[str, ...] = ()  # follow-ups in the same conversation, each said once the step before is done
     first: Callable[[World, str], bool] | None = None  # the first request is done (before a follow-up is said)
+    between: Callable[[World], bool] | None = None  # the follow-up said last is done (before the next one is said)
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
     pick: str = ""  # the user's answer to "which one?" (options they asked for, or a news site)
     past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
@@ -1262,6 +1264,56 @@ TASKS += [
     Task("google_invite", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party and invite "
          "sam@example.com.", lambda w, s: _parties(w, 1, emails=1), GOOGLE_NOTE, steps=1, typed=True, setup=_google()),
 ]
+
+
+# 23 Dec 2026, the user's three requests in a row: made in Teams, deleted there (its Delete raises after it was sent, and the
+# week shows "+1 more"), then the same on Gmail, where the deletion in Teams was once taken for the answer.
+def _teams_and_google(w: World) -> None:
+    from tests.teams_page import TeamsApp, TeamsWindow
+    from tests.test_unknown_press import raising
+    from voxling.skills import calendar_change, calendar_check, events
+
+    _google()(w)
+    today = date.today()
+    w.google.events = [e for e in w.google.events if e.title == "Budget"]
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    w.teams = TeamsWindow([("Lunch with Sam", friday, 780, 840)], at=today, extra=[("button", "+1 more")])
+    app = TeamsApp(w.teams)
+    raising(app, "Delete", (2,), works=True)  # the first press is Delete on the event, the second the app's own question
+    google, back = w.google, w.undo
+    old = calendar_change.HANDS, calendar_check.READER, events.browsers.WINDOWS, events.FRONT, events.TEAMS_APPS, events.OPEN_IN_TEAMS
+    calendar_change.HANDS = calendar_check.READER = lambda: app
+    events.browsers.WINDOWS = lambda: [*app.list(), *google.windows()]
+    events.FRONT = lambda: (google.windows() if google.opened else app.list())[0]
+    events.TEAMS_APPS = lambda: events.TeamsApps(new_progid="AppX" + "a" * 32)
+    events.OPEN_IN_TEAMS = app.open_link
+
+    def undo() -> None:
+        (calendar_change.HANDS, calendar_check.READER, events.browsers.WINDOWS, events.FRONT, events.TEAMS_APPS,
+         events.OPEN_IN_TEAMS) = old
+        back()
+
+    w.undo = undo
+
+
+def _dummies(w: World) -> tuple[int, int]:
+    """How many events of that name, on a coming Friday at 7 pm, Teams and Google Calendar have (-1: one is elsewhere)."""
+    def count(there: list[tuple[date, int]]) -> int:
+        fits = all(d.weekday() == 4 and 0 < (d - date.today()).days <= 14 and a == 1140 for d, a in there)
+        return len(there) if fits else -1
+
+    return (count([(e[1], e[2]) for e in w.teams.entries if e[0].lower() == "dummy event"]),
+            count([(e.day, e.a) for e in w.google.events if e.title.lower() == "dummy event"]))
+
+
+TASKS += [
+    Task("teams_then_google", "google", "Create a new event in Teams for next Friday at 7 p.m. and name it dummy event.",
+         lambda w, s: _dummies(w) == (0, 1) and len(w.teams.entries) == 1 and not w.screen and not w.acts, TEAMS_NOTE, steps=1,
+         setup=_teams_and_google, first=lambda w, s: _dummies(w) == (1, 0), between=lambda w: _dummies(w) == (0, 0),
+         pick=f"This Friday, {date.today() + timedelta(days=(3 - date.today().weekday()) % 7 + 1):%B %d}.",
+         then=("Delete the event.", "Okay, now I want you to do the same thing on my Gmail calendar. I want a dummy event on "
+               "next Friday at 7 p.m.")),
+]
 BY_KEY = {t.key: t for t in TASKS}
 
 # Voxling says it starts, or takes one itself, where the user was to choose ("I suggest X. I'll open its...").
@@ -1613,7 +1665,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 if first_at is None and task.first(world, said):
                     first_at = world.now()
                     windows[-1][1] = first_at
-                if first_at is not None and quiet and quiet > 3:
+                due = len(then) == len(task.then) or task.between is None or task.between(world)
+                if first_at is not None and due and windows[-1][1] is None:
+                    windows[-1][1] = world.now()
+                if first_at is not None and due and quiet and quiet > 3:
                     _snap_lengths(world)
                     if world.desk is not None:
                         world.desk.second_request()
@@ -1631,7 +1686,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 quiet_since = None
                 continue
             asked = lines[-1][1].strip() if lines else ""
-            choosing = bool(task.pick) and world.picked_at is None and re.search(  # "Which one? BBC, or...", "Let me know which one you prefer"
+            again = task.between is not None and re.search(r"which do you mean|do you mean|which friday", asked, re.I)  # asked once more
+            choosing = bool(task.pick) and (world.picked_at is None or again) and re.search(  # "Which one? BBC, or...", "Let me know which one you prefer"
                 r"[?؟]|let me know|tell me which", asked, re.I)
             if (answers < 2 and quiet and quiet > 1.5 and (choosing or asked.endswith(("?", "؟"))) and not task.ok(world, said)
                     and len(lines) != answered_at and task.after != "interrupt"
@@ -1639,7 +1695,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 answered_at = len(lines)  # the simulated user answers a question once, as a person would
                 answers += 1
                 reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
-                if task.pick and world.picked_at is None and reply != task.where:
+                if task.pick and (world.picked_at is None or again) and reply != task.where:
                     reply, world.picked_at = task.pick, world.now()
                 world.offers += 1
                 if offer_only:
@@ -1721,6 +1777,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "google": None if world.google is None else {
             "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
             "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
+        "teams": None if world.teams is None else [[e[0], e[1].isoformat(), e[2]] for e in world.teams.entries],
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "doc_paths": [d["path"] for d in world.docs], "answers": answers, "asked_place": world.asked_place,
     }
 
