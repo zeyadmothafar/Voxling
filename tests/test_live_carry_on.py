@@ -213,6 +213,86 @@ def test_a_second_sneeze_while_the_answer_is_being_finished():
     run(main())
 
 
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("ask, begun, rest, sneeze", [
+    ("How does a mortgage work?", "A mortgage is a loan. You start", ("by paying ", "a part of it."), "Achoo!"),
+    ("كيف يعمل الرهن العقاري؟", "الرهن العقاري قرض لشراء بيت. تبدأ", ("بدفع جزء ", "من الثمن."), "هاتشو!")])
+def test_the_reply_to_a_second_sneeze_is_the_rest_of_the_answer(ask, begun, rest, sneeze, first):
+    """Asked to go on, gemini-4-live does so in its reply to the second sneeze. One more note cut that off, and it went on
+    after words nobody had heard. ``first``: the reply begins before the sneeze is written down."""
+
+    async def main():
+        h = await answering(begun + " " + rest[0], ask=ask)
+        h.session.spoken.cut_off = lambda keep: begun
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as(sneeze), *said("..."), LiveEvent("transcript_out", final=True), LiveEvent("interrupted"),
+                   LiveEvent("turn_complete"))
+        await until(lambda: len(h.backend.texts) == 1)
+        await hear(h, sound(ROOM, 600))
+        await noise_like_a_voice(h)
+        reply = [LiveEvent("audio", audio=SECOND), LiveEvent("transcript_out", text=rest[0])]
+        await push(h, LiveEvent("activity", active=True), LiveEvent("interrupted"), LiveEvent("turn_complete"),
+                   *(reply + heard_as(sneeze) if first else heard_as(sneeze) + reply))
+        await push(h, *said(rest[1]), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        await wait(h, 5)
+        assert len(h.backend.texts) == 1, "it goes on by itself: nothing is asked of it again"
+        assert h.speaker.flushes == 0 and h.speaker.queued_ms == pytest.approx(5000)
+        assert whole_lines(h) == [f"{begun} {rest[0]}{rest[1]}"]
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("reply", ["Bless you! ", "By the way, bless you! ", ""])
+def test_the_reply_to_a_second_sneeze_is_about_the_sneeze(reply):
+    async def main():
+        h = await answering("A mortgage is a loan. You start by paying a part")
+        h.session.spoken.cut_off = lambda keep: "A mortgage is a loan. You start"
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as("Achoo!"), LiveEvent("interrupted"), LiveEvent("turn_complete"))
+        await until(lambda: len(h.backend.texts) == 1)
+        await hear(h, sound(ROOM, 600))
+        await noise_like_a_voice(h)
+        await push(h, LiveEvent("activity", active=True), *heard_as("Achoo!"), *(said(reply) if reply else []))
+        await wait(h, 0.5)
+        await until(lambda: len(h.backend.texts) == 2)
+        assert "by paying a part" in h.backend.texts[1]
+        if reply:
+            await push(h, LiveEvent("transcript_out", final=True), LiveEvent("interrupted"), LiveEvent("turn_complete"))
+        await wait(h, 0.6)
+        await push(h, *said("by paying a part of it."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        await wait(h, 1)
+        assert whole_lines(h) == ["A mortgage is a loan. You start by paying a part of it."]
+        assert not any("less you" in t for t in captions(h)) and h.speaker.queued_ms == pytest.approx(4000)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("sneeze", ["Achoo!", "هاتشو!"])
+@pytest.mark.parametrize("late", [False, True])
+def test_a_short_reply_to_the_sneeze_that_is_complete_before_the_note_arrives(sneeze, late):
+    """ "Bless you!" is one second of voice, and all of it can be there before the service has read the note: it began
+    too soon to be the rest of the answer. ``late``: the service still says that the note cut something off."""
+
+    async def main():
+        h = await answering()
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as(sneeze), LiveEvent("audio", audio=SECOND), LiveEvent("transcript_out", text="Bless you!"))
+        await wait(h, 0.5)
+        await push(h, LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        if late:
+            await push(h, LiveEvent("interrupted"), LiveEvent("turn_complete"))
+        assert h.speaker.flushes == 0 and h.speaker.queued_ms == pytest.approx(3000), "nobody hears it"
+        await push(h, *said("by paying a part of it."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        assert h.speaker.queued_ms == pytest.approx(4000) and h.speaker.flushes == 0
+        assert whole_lines(h) == ["A mortgage is a loan. You start by paying a part of it."]
+        assert not any("Bless" in t for t in captions(h)) and len(h.backend.texts) == 1
+        await h.session.stop()
+
+    run(main())
+
+
 def test_the_rest_of_the_answer_never_comes_it_is_asked_for_once_more_and_then_left():
     async def main():
         h = await answering()
@@ -682,3 +762,15 @@ def test_the_note_names_the_words_the_user_did_not_hear(written, told):
         await h.session.stop()
 
     run(main())
+
+
+@pytest.mark.parametrize("reply, unheard, same", [
+    ("You typically ", "You typically borrow a", True), ("you typical", "You typically borrow a", True),
+    ("for the debt. You", "for the debt.", True), ("by", "by", True), ("بدفع جزء", "بدفع جزء من الثمن", True),
+    ("You", "You typically borrow", None), ("", "You typically", None), (" ", "You typically", None),
+    ("Bless you!", "You typically", False), ("You sneezed", "You typically borrow", False),
+    ("يرحمك الله", "بدفع جزء", False), ("borrow a part", "You typically borrow a part", False), ("Anything", "", False)])
+def test_the_first_words_tell_whether_a_reply_goes_on_with_the_answer(reply, unheard, same):
+    from voxling.brain.live.overheard import goes_on_with
+
+    assert goes_on_with(reply, unheard) is same

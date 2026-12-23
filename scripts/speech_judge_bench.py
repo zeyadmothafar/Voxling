@@ -376,7 +376,7 @@ class Ears(Service):
                   ("transcript_out", dict(final=True)), "turn_complete")
 
     def _goes_on(self) -> None:
-        self.speaking, self.lead = True, self.now - 0.3 + self.LEAD_S - self.at / 48_000 + self.LEAD_S
+        self.speaking, self.lead = True, self.at / 48_000 - (self.now - 0.3) + self.LEAD_S
 
     def tick(self, now: float) -> None:
         self.now = now
