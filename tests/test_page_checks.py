@@ -6,15 +6,13 @@ user to do it in the open tab, and the same job goes on from there. Browser, Wor
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from tests.test_articles_to_docs import word_docs  # noqa: F401
 from tests.test_skill_summaries import ARTICLES, model  # noqa: F401
 from tests.test_skills_office import com  # noqa: F401
 from tests.test_web_links import (REQUEST, TOP6, FakeBrowser, _show, browser_and_strip, call, links, runner,  # noqa: F401
-                                  screen_rows, site, story_url)
+                                  site, story_url)
 from voxling.skills import web_links, web_read
 from voxling.skills.runner import ASKING, DONE, DraftTracker
 
