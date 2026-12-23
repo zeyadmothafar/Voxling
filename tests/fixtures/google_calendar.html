@@ -45,7 +45,7 @@ function make(i) {
 function draw(s) {
   document.title = s.title;
   document.documentElement.lang = s.lang; document.documentElement.dir = s.dir;
-  if (location.pathname !== s.path) history.pushState(null, "", s.path);
+  if (location.pathname + location.search !== s.path) history.pushState(null, "", s.path);
   const same = JSON.stringify(s.items.map(i => i.input || i.role === "radio" ? [i.role, i.name] : i));
   if (same === shown) {
     for (const i of s.items) {

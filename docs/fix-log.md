@@ -13,6 +13,49 @@ updated.
 
 ---
 
+## 2026-12-23: An event for Friday was saved on Wednesday, and Google Calendar events were left for the user to save
+Status: Fixed (branch `claude/event-day-and-save-cbd2ec`, not merged; not yet tried in the real Teams or Google Calendar).
+
+**Seen.** "Create a new event for next Friday at 7 pm" was put in Teams on Wednesday 23 December, the day it was made, and
+Voxling said Friday 25 December. "Create the same event on my Gmail calendar" opened a filled form and told the user to save it.
+
+**Why.** The form was judged by its title and start time. Its day was not understood, and an unread day counted as right. After
+Save the event was not found on Friday, and the answer still named Friday. Why Teams had Wednesday is not proven: the link asked
+for Friday. A form of the same name, opened two minutes earlier and never saved, may have been the one that was read and saved.
+In Google Calendar the page was never read back, so it was always left to the user.
+
+**What changed**
+- **No form is saved unless its title, day and start time were each read and are right** (`skills/event_form.py`, new). The day is
+  read as Teams shows it: a "Start date" field, a button that is only a day ("Wed, Dec 23, 2026"), or one button with the day and
+  both times ("Wed 12/23/2026 6:00 PM - 6:30 PM"), in the five languages. A day in the calendar behind the form does not count,
+  and "1/2/2027" that could be today as well counts as unread.
+- **A wrong day is put right in the form**, typed in its field or chosen in the small month, and read back. If that does not work,
+  nothing is saved and the user hears what the form says.
+- **Forms that were open before are known.** One that reads as it did before is never taken for the new one. If Teams opens no new
+  form, the user is told that an old one is in the way. The same request never makes the same event twice.
+- **After Save the calendar decides.** If the new event is on another day or time, Voxling moves it (its own event, no guests),
+  looks again and says what happened. If it can't be sure that the event is the new one, it moves nothing and says what it saw.
+  A day is said as a fact only when the calendar showed it.
+- **Google Calendar: Voxling saves it** (`google_calendar.make`): it reads the page, presses Save once and finds the event on the
+  calendar before it says "saved". With guests it asks once, before anything opens, because Google emails them; this question
+  comes with "Allow everything" on too. A page it can't read stays open, and the user is told that it is not saved.
+- **"The same event"** takes the name, day, time and length of the last one, in the five languages, and asks nothing again. What the
+  user says differently ("but at 9 pm") wins. Guests are not taken along.
+- The log has the day and time read from the form and from the calendar, never a title.
+
+**Not covered.** The real Teams and Google Calendar were not opened. How Teams' small month names its days, what Google's page
+shows after Save, and the names outside English are likely, not seen. An event Google shows at another time is told and not
+moved: the account may be in another time zone. In Outlook and Teams on the web the user still saves the form. `web.calendar`,
+the older skill, still only opens Google's form.
+
+**Tests.** `test_event_form.py` and `teams_page.py` (a made-up Teams with the three kinds of form), `test_google_new_event.py`.
+`test_google_calendar_real.py` has four new cases for a new event (opt-in, real browsers); they were not run.
+With real Gemini on the made-up Google page (`google_make`, `google_same`, `google_invite` in `scripts/job_brain_bench.py`): 3 of 3
+right, one run each, one question for the guest and none for the same event; $0.28.
+Full suite in parallel parts, without the 50 tests that need the real screen, input or sound: 11,001 passed. One failed that also
+fails alone without this change (`test_skills_apps`, `apps.install`). Five others, four of which start real Office programs, got
+in each other's way and pass when run again.
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 

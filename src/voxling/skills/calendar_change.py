@@ -418,6 +418,8 @@ class _Window:
     def change(self, start: datetime, title: str) -> str:
         """Fill the event's form with the new name and start: "saved" when its Save was pressed and it closed, "open"
         when it is filled and waits for the user (other people are in it). Raises ``Stuck``."""
+        from . import event_form
+
         card = self.open()
         found = self.facts(card)
         if found.series and not self.plan.get("which"):
@@ -442,6 +444,9 @@ class _Window:
         old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
         length = timedelta(minutes=int(self.plan.get("minutes") or 0))
         new_length = timedelta(minutes=int(self.plan.get("new_minutes") or 0)) or length
+        if start.date() != old.date() and "start date" not in fields:  # its day is a button, not a field
+            self.set_day(start.date())
+            fields = _form_fields(self.hands.fields(self.hwnd))
         want: list[tuple[str, str]] = []
         if title != self.title:
             want.append(("title", title))
@@ -452,10 +457,11 @@ class _Window:
                 if key.startswith("end") and not length:
                     continue
                 if key not in fields:
-                    if key.startswith("start") and (was.date() != now.date() if key.endswith("date") else
-                                                    was.time() != now.time()):
+                    if key == "start time" and was.time() != now.time():
                         raise Stuck(f"its form shows no {key} that Voxling can fill in, so nothing was changed")
                     continue
+                if _shows(key, fields[key], now):
+                    continue  # it moved with the start
                 want.append((key, _like(str(fields[key].value or ""), was, now, key.endswith("date"))))
         for key, text in want:
             now = _form_fields(self.hands.fields(self.hwnd))  # filling one field can move the others
@@ -466,7 +472,11 @@ class _Window:
             if not text or not self._holds(key, text):
                 raise Stuck(f"its form is open and NOT saved: the {key} could not be filled in")
         read = self.hands.fields(self.hwnd)
-        right, seen = events.read_form(read, title, start)
+        form = event_form.read(read, start.date())
+        right, seen = form.judge(title, start) if form is not None else (None, "its form could not be read")
+        if right is None and form is not None and start.date() == old.date() and form.title_right(title) \
+                and form.start_right(f"{start:%H:%M}"):
+            right = True  # its day stays, and the event that was opened is on that day: its card said so
         now = _form_fields(read)
         if right is not True or any(key in now and _plain(now[key].value) != _plain(text) for key, text in want):
             raise Stuck(f"its form is open and NOT saved: it does not read as asked ({seen})")
@@ -479,6 +489,92 @@ class _Window:
             raise Stuck("its form is still open after Save was pressed")
         return "saved"
 
+    # -- the day and the start time of an open form
+
+    def set_start(self, start: datetime) -> None:
+        """Put the day and the start time in the form with its own controls, until it reads so. Raises ``Stuck``."""
+        from . import event_form
+
+        for _ in range(3):
+            fields = self.hands.fields(self.hwnd)
+            form = event_form.read(fields, start.date())
+            if form is None:
+                raise Stuck("the form can't be read any more")
+            if form.day_right(start.date()) is not True:
+                self.set_day(start.date())
+                continue
+            clock = _form_fields(fields).get("start time")
+            if form.start_right(f"{start:%H:%M}") is True:
+                return
+            was = datetime.combine(start.date(), datetime.strptime(form.start, "%H:%M").time()) if form.start else None
+            text = _like(str(clock.value or ""), was, start, False) if clock is not None and was is not None else ""
+            if not text:
+                raise Stuck("the start time could not be set in the form")
+            self.hands.fill(clock, text)
+            self._leave(fields, clock)
+            if not self._holds("start time", text):
+                raise Stuck("the form did not take the start time")
+        raise Stuck("the form did not keep the day and the start time")
+
+    def set_day(self, day: date) -> None:
+        """Put the day in the form: typed into its date field, or chosen in the small month its date button opens. The
+        quick form's one button for day and times opens the fields first. Raises ``Stuck`` when it can't be read back."""
+        from . import event_form
+
+        for _ in range(2):
+            fields = self.hands.fields(self.hwnd)
+            form = event_form.read(fields, day)
+            if form is None or form.day_control is None or form.day is None:
+                raise Stuck("the form shows no day that Voxling can set")
+            control, was = form.day_control, form.day
+            if was == day:
+                return
+            if form.kind == "field":
+                text = _like(str(control.value or ""), datetime.combine(was, datetime.min.time()),
+                             datetime.combine(day, datetime.min.time()), True)
+                if text:
+                    self.hands.fill(control, text)
+                    self._leave(fields, control)
+                    if self._reads_day(day):
+                        return
+            items = self.read()
+            before = self.keys(items)
+            self.press(control, "the day in the form")
+            found = self.until(lambda now, b=before: _in_month(self.new(now, b), day), OPEN_S)
+            months = (day.year - was.year) * 12 + day.month - was.month
+            for _step in range(min(abs(months), 12)):
+                turn = None if found else _month_turn(self.new(self.read(), before), months > 0)
+                if turn is None:
+                    break
+                self.press(turn, "the small month's next month")
+                found = self.until(lambda now, b=before: _in_month(self.new(now, b), day), OPEN_S / 2)
+            if found:
+                self.press(found, "the day in the small month")
+                if self._reads_day(day):
+                    return
+                raise Stuck("the form did not take the day")
+            now = event_form.read(self.hands.fields(self.hwnd), day)
+            if now is None or now.kind == form.kind:
+                break  # no small month, and no fields that opened either
+        raise Stuck("the day could not be set in the form")
+
+    def _leave(self, fields: list[Any], item: Any) -> None:
+        """To another field of the form: a page reads a day or a time when its field is left."""
+        other = next((e for key, e in _form_fields(fields).items() if e is not item and key == "title"), None)
+        if other is not None:
+            self.hands.leave(other)
+
+    def _reads_day(self, day: date) -> bool:
+        from . import event_form
+
+        end = time.monotonic() + FILL_S
+        while True:
+            form = event_form.read(self.hands.fields(self.hwnd), day)
+            if form is not None and form.day_right(day) is True:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(GAP_S)
 
     def _holds(self, key: str, text: str) -> bool:
         """Does the form's field read ``text``? A moment is given for it."""
@@ -512,22 +608,56 @@ _TIME = re.compile(r"time|heure|hora|tijd|وقت")
 _DATE = re.compile(r"date|day|fecha|datum|تاريخ|jour|dia")
 
 
+def field_key(item: Any) -> str:
+    """What a control of an event's form is for, by its name: title, start date, start time, end date, end time or ""."""
+    name = normalize(item.name)
+    end, start = bool(_END.search(name)), bool(cc._FORM_START.search(str(item.name or "")))
+    if (end or start) and (_TIME.search(name) or _DATE.search(name)):
+        return ("end" if end else "start") + (" time" if _TIME.search(name) else " date")
+    return "title" if cc._FORM_TITLE.search(str(item.name or "")) else ""
+
+
 def _form_fields(elements: list[Any]) -> dict[str, Any]:
-    """The event form's fields by what they hold: title, start date, start time, end date, end time."""
+    """The event form's fields by what they hold (``field_key``)."""
     out: dict[str, Any] = {}
     for e in elements:
-        if e.role not in ("field", "combobox") or getattr(e, "secure", False):
-            continue
-        name = normalize(e.name)
-        end, start = bool(_END.search(name)), bool(cc._FORM_START.search(str(e.name or "")))
-        if (end or start) and (_TIME.search(name) or _DATE.search(name)):
-            key = ("end" if end else "start") + (" time" if _TIME.search(name) else " date")
-        elif cc._FORM_TITLE.search(str(e.name or "")):
-            key = "title"
-        else:
-            continue
-        out.setdefault(key, e)
+        if e.role in ("field", "combobox") and not getattr(e, "secure", False) and field_key(e):
+            out.setdefault(field_key(e), e)
     return out
+
+
+# A day of the small month a date button opens: "Friday, December 25, 2026", "25, December, 2026".
+_DAY_ROLES = ("button", "cell", "row", "link", "radio", "checkbox", "menuitem")
+_MONTH_DAYS = 20  # so many days that came at once are a small month, not the calendar behind the form drawn anew
+
+
+def _in_month(fresh: list[Any], day: date) -> Any:
+    """``day`` in a small month that has just opened, or None."""
+    shown_ = [(i, d) for i in fresh if i.role in _DAY_ROLES and i.enabled for d in [cc.only_dates(i, day)] if len(d) == 1]
+    if len({d[0] for _i, d in shown_}) < _MONTH_DAYS:
+        return None
+    return next((i for role in _DAY_ROLES for i, d in shown_ if d == [day] and i.role == role), None)
+
+
+def _month_turn(fresh: list[Any], forward: bool) -> Any:
+    """The small month's own next / previous month button ("Go to next month January 2027")."""
+    for i in fresh:
+        if i.role != "button" or not i.enabled or len(i.name) > 80:
+            continue
+        rest = cc._cut(cc._M, re.sub(r"\d+", " ", cc.dates_of(i.name, date(2000, 1, 1))[1]))[0]
+        rest, way = cc._cut(cc._NEXT if forward else cc._PREV, rest)
+        rest, month = cc._cut(dict(cc._UNITS)["month"], rest)
+        if way and month and not re.sub(r"[\W_]+", "", cc._cut(cc._FILL, rest)[0]):
+            return i
+    return None
+
+
+def _shows(key: str, item: Any, moment: datetime) -> bool:
+    """Does the form's field show ``moment``'s day or time already?"""
+    from .event_form import days_meant
+
+    value = str(item.value or "")
+    return days_meant(value, moment.date()) == {moment.date()} if key.endswith("date") else cc.clocks_of(value) == [f"{moment:%H:%M}"]
 
 
 def _like(shown_text: str, was: datetime, now: datetime, is_date: bool) -> str:
@@ -1390,6 +1520,19 @@ def _late_question(plan: dict[str, Any], state: str) -> str:
     return join(GUESTS_TOLD, fmt("Delete \"{title}\" and tell them?", title=plan["title"]))
 
 
+async def move_new(app: str, title: str, day: date, at: str, start: datetime, minutes: int, ctx: SkillContext) -> SkillResult | None:
+    """Move the event Voxling has just made from where it landed to where it was meant to be, the way an event is moved
+    when the user asks for it, with the same look afterwards. None when it is not surely that one event: other people
+    are in it, it repeats, there are two of them, or it did not open."""
+    plan = await _window_plan({"action": "change", "app": app, "title": title, "day": day.isoformat(), "at": at,
+                               "which": "", "yes": False, "tell": False})
+    if "ask" in plan or "error" in plan or plan["guests"] or plan["series"] or int(plan.get("copies") or 1) != 1:
+        log.info("%s: the new event is not moved: it can't be told for sure, or did not open", NAME)
+        return None
+    plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=plan["title"])
+    return await _change(plan, ctx)
+
+
 async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     label = events.LABELS.get(plan["app"], "the calendar")
     start, title = datetime.fromisoformat(plan["new_start"]), plan["new_title"]
@@ -1449,7 +1592,7 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if ok is False:
         return SkillResult(False, f"Saved the change to {_what(plan)} in {label}, but it does not show as asked: {seen}. "
                            "Tell the user what the calendar shows.", data, verified=False, seen=seen, error=NOT_CHANGED)
-    cc.remember(ctx, plan["app"], title, start)
+    cc.remember(ctx, plan["app"], title, start, minutes=int(plan.get("new_minutes") or plan["minutes"] or 0), saved=True)
     back = [{"skill": NAME, "args": {"action": "change", "app": plan["app"], "title": title, "when": f"{start:%Y-%m-%d %H:%M}",
                                      "new_title": plan["title"], "new_when": f"{_start(plan):%Y-%m-%d %H:%M}"}}]
     if ok is None:

@@ -1343,6 +1343,11 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
+        same = False  # "the same event": its day and time are the ones of the event made last
+        if name == "office.calendar_event" and isinstance(args, dict):
+            from .calendar_check import same_event
+
+            args, same = same_event(args, getattr(self.drafts, "request", "") or "", self.opened_tabs)
         if name == "office.calendar_event" and isinstance(args, dict) and not args.get("action"):
             from .calendar_change import settle_action
 
@@ -1351,7 +1356,7 @@ class SkillRunner:
                 log.info("skill %s: the call does not say whether to make, delete or change", name)
                 return self._refuse(name, "-", INVALID, unsaid)
         # (deleting or changing an event: the words tell which one, or its new time; ``calendar_change`` reads them)
-        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict) \
+        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict) and not same \
                 and args.get("action") not in ("delete", "change"):
             from .when import WhenAsk
 
