@@ -4905,7 +4905,7 @@
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:966",
+    "where": "src/voxling/skills/events.py:975",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {

@@ -82,7 +82,7 @@ draft releases.
   name: a Teams meeting form, an Outlook event, or Outlook on the web and
   Google Calendar in your browser. Voxling works out the day and time from your
   own words (in any of its languages) and says them back exactly. It never
-  clicks through the calendar and never sends an invitation.
+  clicks through the calendar and never sends an invitation without your yes.
 - **Requests of several steps go to a stronger model.** The voice now hands any
   request of two or more steps to your typed-request model, which plans and
   runs every step with the same questions and checks and then gives one
@@ -190,6 +190,13 @@ draft releases.
 
 ### Fixed
 
+- **A new event lands on the day you said, and Voxling saves it for you.** An
+  event for Friday could be saved on today's date in Teams while Voxling said
+  Friday. It now reads the day in the form before it saves, puts a wrong day
+  right, and looks at the calendar afterwards: the day it tells you is the day
+  the calendar shows. In Google Calendar it now saves the event too, instead of
+  leaving that to you; with guests it asks once first, because Google emails
+  them. "Create the same event on my Gmail calendar" needs no more than that.
 - **Finished work is not done twice.** After clicking through an app, Voxling
   could take the finished job for unfinished and do it again, such as adding an
   expense a second time, or tell you twice about a workbook it had saved. It now
