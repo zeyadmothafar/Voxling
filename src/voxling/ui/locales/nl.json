@@ -1721,6 +1721,8 @@
   "Test": "Testen",
   "Test again": "Opnieuw testen",
   "Test again in a moment. If it still fails, choose another service under Other options.": "Test zo opnieuw. Lukt het nog steeds niet, kies dan een andere dienst onder Andere opties.",
+  "Test version": "Testversie",
+  "Test version ({commit})": "Testversie ({commit})",
   "Test voice": "Stem testen",
   "Text with Enter or Tab has to be typed.": "Tekst met Enter of Tab moet worden getypt.",
   "That app has no such action.": "Die app heeft die actie niet.",

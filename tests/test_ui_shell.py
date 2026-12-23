@@ -1682,7 +1682,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert [a.text() for a in tray.mode_menu.actions()] == ["Practice", "In the background", "Use my mouse",
                                                             "Show me how"]
     assert [a.isChecked() for a in tray.mode_menu.actions()] == [False, True, False, False]
-    assert tray.state() == "idle" and tray.tooltip() == "Voxling: idle. Press Ctrl+Win to start talking."
+    assert tray.state() == "idle" and tray.tooltip().splitlines()[0] == "Voxling: idle. Press Ctrl+Win to start talking."
     assert not tray.stop_action.isEnabled()
 
     # state follows the bridge
@@ -2202,7 +2202,7 @@ def test_tray_starts_and_ends_a_conversation(app, ctx, keep):
     ctx.settings.interaction = "push"
     ctx.bridge.settingsChanged.emit()
     assert not tray.live_action.isVisible(), "hold to talk has no conversation to start"
-    assert tray.tooltip() == "Voxling: idle. Hold Ctrl+Win to talk."
+    assert tray.tooltip().splitlines()[0] == "Voxling: idle. Hold Ctrl+Win to talk."
 
 
 # --------------------------------------------------------------------------- motion
