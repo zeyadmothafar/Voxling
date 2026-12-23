@@ -753,7 +753,8 @@ def job_note(out: JobOutcome) -> str:
     if out.state == "asking":
         return (f"[Voxling] Outcome asking. The job stopped to ask the user: {out.summary or 'a question'} Ask them "
                 "now in a few words. When they answer, call task with op delegate and text: their answer; the job "
-                "goes on from where it stopped (its steps so far stay done).")
+                "goes on from where it stopped (its steps so far stay done). If they have said it already, do that now "
+                "instead of asking.")
     if out.state == "stopped":
         return "[Voxling] Outcome stopped. The job was stopped."
     ok = f" Made and read back: {there}." if there else ""
@@ -761,4 +762,5 @@ def job_note(out: JobOutcome) -> str:
         return (f"[Voxling] Outcome not_verified. The job ended, but nothing confirms that it worked: {summary}{ok}{made} "
                 "Tell the user what was done and that it is not confirmed; never say it is done.")
     return (f"[Voxling] Outcome failed. The job did not work: {summary or 'it did not finish.'}{ok}{made} Tell the user "
-            "plainly what did not happen" + (" and what was made" if there else "") + "; never say it is done.")
+            "plainly what did not happen" + (" and what was made" if there else "") + "; never say it is done. If the user has "
+            "said since what was missing, call task with that now instead of telling them this.")

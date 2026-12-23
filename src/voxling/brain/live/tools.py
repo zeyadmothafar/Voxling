@@ -1645,6 +1645,8 @@ class LiveTools:
             again = self._repeated_step(args) if name == SKILL_TOOL and isinstance(args, dict) else None
             # Answered at once, before the tools' lock: the step it repeats may hold it for minutes.
             out = again if again is not None else await self._call(name, args)
+            if name in ("act", SKILL_TOOL) and not self._other_job() and not job_worker.IN_WORKER.get():
+                self.asked.step_ended(out)
             if out is not None and "skill" in out:
                 out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
             return out
