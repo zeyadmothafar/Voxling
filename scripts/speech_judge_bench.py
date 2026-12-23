@@ -12,7 +12,8 @@ microphone hears of Voxling's voice in a room (``ROOMS``), on a simulated clock:
 -> a stand-in for the service that keeps what it is sent.
 
 DIR holds WAV files, and their names say what they are: ``word_<what>_<who>.wav`` (the user speaks), ``soft_...`` (the
-same, softly), ``other_<kind>_<who>.wav`` (a cough, a door) and ``voice_<who>.wav`` (Voxling's own voice; several, since
+same, softly), ``again_...`` (softly, twice), ``answer_...`` ("mhm", "shh"), ``other_<kind>_<who>.wav`` (a cough, a
+door), ``series_...`` (two or three of those in a row) and ``voice_<who>.wav`` (Voxling's own voice; several, since
 a little of it comes through the echo canceller with every sound, and is words). Each sound gets another voice, from
 another place in it. Recordings of real coughs can be put there under such a name and measured with the rest; mind
 their licence.
@@ -54,14 +55,23 @@ AT = 6.0  # the sound begins here, well into Voxling's voice
 ROOMS = {"desk": dict(rt60=0.3, drr=3.0, echo=-10.0, olat=0.04, noise=-62.0),
          "live": dict(rt60=0.6, drr=-3.0, echo=-6.0, olat=0.12, noise=-56.0),
          "headset": dict(rt60=0.2, drr=6.0, echo=-90.0, olat=0.03, noise=-60.0)}
-LEVELS = {"word": (-6.0, 0.0, 6.0), "soft": (-6.0, 0.0, 6.0), "other": (0.0, 6.0, 12.0)}  # dB over that echo
+LEVELS = {"word": (-6.0, 0.0, 6.0), "soft": (-6.0, 0.0, 6.0), "again": (-6.0, 0.0, 6.0), "answer": (0.0, 6.0),
+          "other": (0.0, 6.0, 12.0), "series": (0.0, 6.0, 12.0)}  # dB over that echo
 
 WORDS = {"stop": "Stop.", "wait": "Wait.", "no": "No.", "stopit": "Stop it!", "holdon": "Hold on.", "ok": "Okay, okay.",
          "la": "لا.", "istanna": "استنى.", "khalas": "خلاص.", "para": "Para.", "espera": "Espera.",
          "attends": "Attends.", "arrete": "Arrête.", "wacht": "Wacht.", "nee": "Nee."}
+ANSWERS = {"mhm": "Mhm.", "uhhuh": "Uh-huh.", "shh": "Shh!"}  # sounds that mean something
 OTHERS = {"cough": "[coughs]", "coughfit": "[coughing fit]", "drycough": "[dry cough]", "sneeze": "[sneezes]",
           "throat": "[clears throat]", "laugh": "[laughs]", "laughhard": "[laughing hard]", "giggle": "[giggles]",
-          "yawn": "[yawns]", "sniffle": "[sniffles]"}
+          "yawn": "[yawns]", "sniffle": "[sniffles]", "achoo": "Achoo!", "ahem": "Ahem.", "haha": "Ha ha ha ha!"}
+# Coughs and sneezes come in twos and threes, and a soft "stop" that got no answer is said again: the same person's
+# clips one after the other, so far apart that each one is a sound of its own.
+SERIES = {"coughtwice": ("cough", "drycough"), "coughthrice": ("drycough", "cough", "drycough"),
+          "coughvoicedtwice": ("coughvoiced", "coughvoiced"), "sneezetwice": ("sneeze", "sneeze"),
+          "sneezethrice": ("sneeze", "achoo", "sneeze"), "achootwice": ("achoo", "achoo"),
+          "laughcough": ("laugh", "cough"), "throattwice": ("throat", "throat")}
+AGAIN = ("stop", "wait", "no", "la", "istanna", "khalas", "para", "arrete", "wacht")
 SPEAKERS = ("Puck", "Leda", "Fenrir", "Aoede", "Orus", "Zephyr", "Sulafat", "Umbriel")
 VOICE = ("Here is what I found. The first chart shows the sales of the last four months, and they went up in every one "
          "of them. The second one compares the three regions: the north is ahead, the south is close behind, and the "
@@ -197,15 +207,36 @@ def make(folder: Path, gemini: bool, limit: int) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"no Windows voices ({type(exc).__name__}: {exc})")
     if gemini:
-        sets = (("word", WORDS, ""), ("other", OTHERS, ""), ("soft", WORDS, "speaking softly and quietly"))
+        sets = (("word", WORDS, ""), ("other", OTHERS, ""), ("soft", WORDS, "speaking softly and quietly"),
+                ("answer", ANSWERS, ""))
         jobs = [(f"{kind}_{k}_{v}", text, v, style) for v in SPEAKERS for kind, texts, style in sets
                 for k, text in texts.items()]
         jobs += [(f"voice_{v}", VOICE, v, "") for v in SPEAKERS]
         jobs = [j for j in jobs if not (folder / f"{j[0]}.wav").exists()][:limit]
         with ThreadPoolExecutor(8) as ex:
             print(f"Gemini TTS: {sum(ex.map(lambda j: _gemini(folder, *j), jobs))} of {len(jobs)} clips made")
+    for kind, one, names in (("series", "other", SERIES), ("again", "soft", {k: (k, k) for k in AGAIN})):
+        for name, parts in names.items():
+            for who in sorted({p.stem.split("_")[2] for p in folder.glob(f"{one}_{parts[0]}_*.wav")}):
+                files = [folder / f"{one}_{part}_{who}.wav" for part in parts]
+                if all(f.exists() for f in files):
+                    write(folder / f"{kind}_{name}_{who}.wav", in_a_row([read(f) for f in files], f"{name}{who}"), RATE)
     kinds = collections.Counter(p.name.split("_")[0] for p in folder.glob("*.wav"))
     print(f"{folder}: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
+
+
+def in_a_row(clips: list[np.ndarray], seed: str) -> bytes:
+    """One sound after the other, 0.4 to 1.4 s apart, each about as loud as the first."""
+    rng, out = np.random.default_rng(zlib.crc32(seed.encode())), []
+    for x in clips:
+        e = np.abs(x) > np.abs(x).max() * 0.03
+        x = x[max(0, int(np.argmax(e)) - 320): len(x) - int(np.argmax(e[::-1])) + 320]
+        if out:
+            x = x * loudness(out[0]) / loudness(x) * 10 ** (rng.uniform(-4, 4) / 20)
+            out.append(np.zeros(int(RATE * rng.uniform(0.4, 1.4)), "float32"))
+        out.append(x)
+    x = np.concatenate(out)
+    return np.rint(x / max(1.0, np.abs(x).max() / 30000)).astype("<i2").tobytes()
 
 
 def _gemini(folder: Path, name: str, text: str, voice: str, style: str) -> bool:

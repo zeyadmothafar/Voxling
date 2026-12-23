@@ -1,0 +1,643 @@
+"""A sound over Voxling's voice that passed for speech: were there words in it? Only words end an answer.
+
+``voice.judge`` stops most coughs, but no judge of the sound alone can be right every time: a voiced "Achoo!" is a
+voice. Until 23 Dec 2026 its word was final: the rest of the answer was thrown away at once, and then either nobody
+said anything (a cough has no words, so no answer comes to it) or the service said "Bless you! Shall I go on?".
+
+Now the voice pauses at once, as fast as before, and nothing is dropped until it is known what was said:
+
+* **Words**: the rest of the answer is dropped, and the conversation goes on with them, as ever.
+* **Only a sound** ("Achoo!", "[coughs]", "haha": ``only_a_sound``), **or no words at all**: the voice goes on from the
+  same place. What the service answers to the sound is neither heard nor shown. When the service had cut the answer it
+  was still making, it is asked to finish it from the last words the user hears (``go_on_note``).
+
+What the service does, measured on ``gemini-4-live`` on 23 Dec 2026 with 130 synthetic sounds and words: it says that
+somebody speaks 0.2 to 0.7 s after a word begins, and cuts its answer in the same moment; the words and its reply come
+together, 0.1 to 1.5 s after the end. 91 of 96 coughs, sneezes, laughs and yawns it did not notice at all. So a sound it
+says nothing about for ``UNNOTICED_S`` was none of the user's words, and the answer it is making is still whole.
+
+The same holds while Voxling works without speaking (a step the service withdraws goes on until it is known that
+somebody spoke) and while it is quiet: a sneeze then is no request, and gets no answer.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import unicodedata
+from typing import Any
+
+from .base import LiveEvent
+
+log = logging.getLogger("voxling.live")
+
+UNNOTICED_S = 1.2  # the service has not noticed the sound this long after it went out: there were no words in it
+WORDS_S = 2.2  # it did notice (or can't tell): its words come within this after the sound's end
+AFTER_S = 0.5  # ... and within this after the service said that the user stopped speaking
+STILL_S = 0.3  # the sound is over after this much quiet
+LATE_S = 3.0  # a service that notices the sound only after the voice went on: this long it is still that sound
+SETTLE_S = 0.3  # asked to go on, the reply to the sound may still begin: it is cut off within this
+GO_ON_S = 3.5  # asked to go on, and nothing comes for this long: ask once more, then leave it
+REPLY_S = 4.0  # the reply to a sound begins within this, if there is one
+
+_SPEECH = ("audio", "transcript_out")
+_OUTPUT = (*_SPEECH, "tool_call")
+
+
+# --------------------------------------------------------------------------- the words
+
+_BRACKETS = re.compile(r"\[[^\]]{0,60}\]|\([^)]{0,60}\)|<[^>]{0,60}>|\*[^*]{0,60}\*")
+_WORD = re.compile(r"[^\W_]+")
+_SNEEZE = re.compile(r"h?a+h*(?:t?s?ch|tsj|tsh)(?:o+|ou+m?|u+m?|oe+m?|ew|ie+|i+s?)h?|ati+shoo+|ه?ا+ه?ت+ش+[ويا]+")
+_COUGH = re.compile(r"a+he+m+|e+he+m+|ejem+|ahum|cough(?:s|ing)?|cof|kuch|keuf|ا+ح+م*|(?:ك+ح+)+ه?")
+_LAUGH = re.compile(r"(?:h[aeiou]+h*){2,}|h+a+h*|heh|(?:ja){2,}j?|(?:je){2,}j?|(?:ji){2,}j?|ه{2,}|(?:ها+){2,}ه?")
+_BREATH = re.compile(r"a+h+|a{3,}|u+gh+|u+f+|ouf+|oof+|p+f+|ph?ew+|whew+|snif+|yawns?|brr+")
+_HUM = re.compile(r"m+(?:h+m+)*|h+m+|u+h+(?:hu+h+|u+h+)?|u+m+|a+h+a+h?|aja+|e+h+|euh+|heu+|er+|er+m+|e+h+m+|o+h+|hum+|ach|"
+                  r"ا+ه+ا*|ا+م{2,}|ه?م{2,}")
+_MISHEARD = re.compile(r"t?cho[ou]+h?|تشاو|تشو+")  # what gemini-4-live wrote for sneezes
+_BLESS = frozenset(("bless you", "god bless you", "god bless", "gesundheit", "salud", "a tes souhaits", "a vos souhaits",
+                    "gezondheid", "يرحمك الله", "يرحمكم الله"))
+_THANKS = frozenset(("الحمد لله", "الحمدلله"))  # said after a sneeze, and the answer to "how are you?"
+_SORRY = frozenset(("excuse me", "sorry", "pardon", "pardon me", "perdon", "desole", "excusez moi", "excuus",
+                    "عفوا", "اسف", "اسفه", "معلش")) | _THANKS  # after a sneeze only: alone, it asks to be heard
+_BEGINNINGS = ("achoo", "atchoum", "achis", "hatsjoe", "hatschi", "ahem", "haha", "hehe", "hihi", "jajaja", "jejeje",
+               "mhm", "uhhuh", "هاتشو", "اتشو", "ههه", "هاها", "احم", *_BLESS, *_SORRY)
+_JA_IS_YES = frozenset(("nl", "de", "da", "sv", "no", "nb", "af"))
+
+
+def _plain(text: str) -> str:
+    """Small letters without accents, vowel signs and hyphens."""
+    text = "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if unicodedata.category(c) != "Mn")
+    text = re.sub(r"(?<=\w)[-\u2010\u2011'\u2019\u0640](?=\w)", "", text.replace("\u0640", ""))
+    return re.sub(r"\b(u+h+)\s+(hu+h+)\b", r"\1\2", text)
+
+
+def _rest(text: str, language: str, over: bool) -> tuple[str, bool, bool]:
+    """(the words that are no sound, was there a sound, was there a hum)."""
+    bare = _BRACKETS.sub(" ", text)
+    sound, hum, rest = bare != text, False, []
+    for word in _WORD.findall(_plain(bare)):
+        yes = language in _JA_IS_YES and set(word) == {"j", "a"}
+        if not yes and any(p.fullmatch(word) for p in (_SNEEZE, _COUGH, _LAUGH, _BREATH)):
+            sound = True
+        elif over and _MISHEARD.fullmatch(word):
+            sound = True
+        elif _HUM.fullmatch(word):
+            hum = True
+        else:
+            rest.append(word)
+    return " ".join(rest), sound, hum
+
+
+def only_a_sound(text: str, *, question: bool = False, over: bool = False, language: str = "") -> bool:
+    """This line of the user's holds no words: a sneeze, a cough, a laugh or a breath as the service wrote it down
+    (nothing at all, too), or what is said after a sneeze. ``question``: Voxling asked something, so "mhm" is an answer
+    to it. ``over``: heard over Voxling's voice or work. ``language``: the user's; "jaja" is a laugh in Spanish and
+    "yes, yes" in Dutch. "Shh", "no" and "ok" are words."""
+    rest, sound, hum = _rest(text, language, over)
+    if hum and question:
+        return False
+    if not rest or rest in _BLESS or (rest in _THANKS and not question):
+        return True
+    return sound and rest in _SORRY
+
+
+def may_become_a_sound(text: str) -> bool:
+    """The first letters of a line that is still being written down: "Ach" may become "Achoo!"."""
+    if re.search(r"[\[(<*][^\])>*]*$", _BRACKETS.sub(" ", text)):
+        return True
+    rest, _, _ = _rest(text, "", True)
+    return not rest or any(known.startswith(rest) for known in _BEGINNINGS)
+
+
+def go_on_note(heard: str, request: str) -> str:
+    """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears."""
+    where = (f"The user heard your answer up to these words: \"{heard}\" Go on right after them, in the same language: say "
+             "only what comes next, finish what you were saying, and do the step you were about to do, if any. Don't repeat "
+             "those words and don't start again. ") if heard else (
+             f"Go on with what the user asked: \"{request}\" " if request else "Go on with what you were doing. ")
+    return ("[Voxling] That was only a sound (a sneeze, a cough or a laugh): the user said nothing, and you were cut off by "
+            f"mistake. {where}Say nothing about the sound or the break, and don't greet or ask whether to go on. This is not "
+            "an answer to any question, and it approves nothing.")
+
+
+def withdrawn_note(name: str, result: Any) -> str:
+    """The service takes a call back when it hears somebody speak. For a cough the step went on: its result."""
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    return (f"[Voxling] The {name} call you made before that sound was not stopped. Its result: {text[:4000]} Go on with the "
+            "user's request from here, and don't make that call again.")
+
+
+# --------------------------------------------------------------------------- the conversation
+
+_IDLE, _WAITS, _GOES_ON, _HUSH = "", "waits for words", "goes on", "hush"
+_OPEN, _CUT, _OVER = "open", "cut", "over"  # the model's turn that was under way when the sound came
+
+
+class Overheard:
+    """What the session does between a sound and the words in it. Everything runs on the session's loop."""
+
+    def __init__(self, session: Any) -> None:
+        self.s = session
+        self.tells = False  # this service says when it hears somebody speak (``activity``)
+        self.withdrawn: set[str] = set()  # calls the service took back for a sound: their results go as notes
+        self._said = ""  # the end of what Voxling said last: did it ask something?
+        self._join = False  # the next words go on in the middle of a line
+        self._late_until = -1e9
+        self._reset()
+
+    def _reset(self) -> None:
+        self.state = _IDLE
+        self._turn = _OVER
+        self._cut = False  # the service cut the answer: what is left of it no longer exists there
+        self._heard = ""  # ... and this is the end of what the user hears of it
+        self._began = self._loud_at = 0.0
+        self._noticed = False  # the service heard the sound too
+        self._ended_at: float | None = None  # ... and heard it end
+        self._text = ""  # what it wrote down so far
+        self._reply: list[LiveEvent] = []  # what the model says or does since: nobody knows yet to what
+        self._calls_back: list[LiveEvent] = []  # calls it withdrew
+        self._dropping = False  # its reply to the sound is under way, and dropped
+        self._clean = False  # ... or over: what comes next goes on with the answer
+        self._swallow = False  # the end of a turn the session never saw is still to come
+        self._asked_at = 0.0
+        self._asks = 0
+        self._early_at: float | None = None
+        self._owed = False
+        self._resumes = False  # it was already going on after an earlier sound
+
+    @property
+    def busy(self) -> bool:
+        """It is not known yet what was said, or the rest of an answer is on its way."""
+        return self.state in (_WAITS, _GOES_ON)
+
+    @property
+    def waits(self) -> bool:
+        """Nobody knows yet what was said."""
+        return self.state == _WAITS
+
+    @property
+    def pausing(self) -> bool:
+        """The voice has just begun to wait: the orb goes on showing that Voxling speaks, and does not flicker."""
+        return self.state == _WAITS and self.s._voice_waits and self.s.clock() - self._began < UNNOTICED_S
+
+    @property
+    def keeps_line(self) -> bool:
+        """The answer's line is not over: the service cut it, and it goes on."""
+        return self.busy and self._cut
+
+    # ------------------------------------------------------------------ the sound
+
+    def begin(self, why: str) -> bool:
+        """The judge took a sound for speech. True: the voice waits (or there is none and Voxling works) until it is
+        known whether there were words. False: nothing to wait for, or a speaker that can't."""
+        s = self.s
+        if self.state == _WAITS:
+            return True
+        voice = s._speaker_has_audio()
+        if s._judge is None or not (voice or s._at_work()):
+            return False
+        if voice and not self._hold():
+            return False
+        now = s.clock()
+        if self.state == _GOES_ON:  # another sneeze: what was to be finished still is
+            self._resumes, self._text, self._ended_at, self._early_at = True, "", None, None
+        else:
+            self._reset()
+            self._turn = _OPEN if s._model_turn_open else _OVER
+            self._owed = s._reply_since is not None and not s._model_turn_open
+        self.state, self._began, self._loud_at = _WAITS, now, now
+        self._noticed = bool(s._activity)
+        s._last_activity = now
+        log.info("live: %s; Voxling's voice waits for the words", why)
+        s._update_state()
+        return True
+
+    def still_sounding(self) -> None:
+        """The microphone still hears it."""
+        if self.state == _WAITS:
+            self._loud_at = self.s.clock()
+
+    def _hold(self) -> bool:
+        """Pause the voice, or keep it paused (a pause ends by itself after a while)."""
+        s = self.s
+        hold = getattr(s.d.speaker, "hold", None)
+        if hold is None or getattr(s.d.speaker, "resume", None) is None:
+            return False
+        try:
+            s._voice_waits = bool(hold()) or s._voice_waits
+        except Exception:
+            log.warning("pausing the speaker failed", exc_info=True)
+            return False
+        return True
+
+    def played(self) -> None:
+        """More of the answer was queued while it waits."""
+        if self.state == _WAITS:
+            self._hold()
+
+    # ------------------------------------------------------------------ what the service sends meanwhile
+
+    def event(self, ev: LiveEvent) -> bool:
+        """Every event passes here first. True: the session does nothing with it (now)."""
+        k = ev.kind
+        if k == "activity":
+            self.tells = True
+            if self.state == _WAITS:
+                self._noticed |= bool(ev.active)
+                self._ended_at = None if ev.active else self.s.clock()
+            return False
+        if k == "interrupted" and self.state == _IDLE:
+            return self._noticed_late()
+        if self._swallow and self.state in (_IDLE, _GOES_ON) and k in ("turn_complete", *_OUTPUT):
+            self._swallow = False
+            if k == "turn_complete":
+                return True
+        if self.state == _IDLE or k in ("usage", "ready"):
+            return False
+        if k in ("reconnecting", "closed"):
+            self.clear()
+            return False
+        if self.state == _WAITS:
+            return self._while_waiting(ev)
+        if self.state == _GOES_ON:
+            return self._while_going_on(ev)
+        return self._while_hushing(ev)
+
+    def _while_waiting(self, ev: LiveEvent) -> bool:
+        k = ev.kind
+        if k == "transcript_in":
+            self._noticed = True
+            self._text += ev.text
+            if self._is_sound(final=ev.final):
+                if ev.final and self._text.strip():
+                    self._only_a_sound()
+                return True
+            self._words(LiveEvent("transcript_in", text=self._text, final=ev.final))
+            return True
+        if k == "tool_cancel":
+            self._noticed = True
+            self._calls_back.append(ev)
+            return True
+        if k == "interrupted":
+            if self._turn == _OPEN:
+                self._noticed = True
+                return False  # the session goes through it, and asks ``service_cut``
+            if not self._dropping:
+                self._noticed = True
+            self._reply.clear()  # what had begun was cut short in turn: nobody heard it
+            self._dropping, self._swallow = False, True
+            return True
+        if k == "turn_complete":
+            if self._turn != _OVER:
+                self._turn = _OVER
+                return False
+            if self._dropping:
+                self._dropping = False
+            elif self._swallow and not self._reply:
+                self._swallow = False
+            else:
+                self._reply.append(ev)
+            return True
+        if k in _OUTPUT:
+            if self._turn == _OPEN:
+                return k == "transcript_out" and ev.final  # the line's end comes with the turn's, or with the cut
+            self._turn = _OVER
+            if not self._dropping:
+                self._swallow = False
+                self._reply.append(ev)
+            return True
+        return False
+
+    def service_cut(self) -> bool:
+        """The service interrupted its answer. True: the voice is not to be stopped for it (yet)."""
+        if self.state != _WAITS or self._turn != _OPEN:
+            return False
+        self._turn, self._cut = _CUT, True
+        self._keep_heard()
+        return True
+
+    def _noticed_late(self) -> bool:
+        """The service hears the sound after all, when the voice already goes on: the same sound once more."""
+        s = self.s
+        if s.clock() >= self._late_until or not s._model_turn_open or s._judge is None:
+            return False
+        self._late_until = -1e9
+        if s._speaker_has_audio() and not self._hold():
+            return False
+        self._reset()
+        now = s.clock()
+        self.state, self._turn, self._noticed, self._began, self._loud_at = _WAITS, _OPEN, True, now, now
+        self._ended_at = None if s._activity else now
+        return False
+
+    def _keep_heard(self) -> None:
+        """The answer was cut in the middle of a word: keep the voice up to the last word that is known, and that text."""
+        s = self.s
+        line = s._out_line
+        kept = s.spoken.cut_off(getattr(s.d.speaker, "keep", None))
+        if kept is not None:
+            line = kept
+        s._out_line, s._out_shown = line, ""
+        self._heard = " ".join(line.split())[-160:]
+        if len(self._heard) == 160:
+            self._heard = self._heard.partition(" ")[2]
+
+    # ------------------------------------------------------------------ deciding
+
+    def _is_sound(self, *, final: bool) -> bool:
+        s = self.s
+        line = " ".join(self._text.split())
+        if not final and may_become_a_sound(line):
+            return True
+        return only_a_sound(line, question=self.question_open(), over=True, language=s._reply_code())
+
+    def question_open(self) -> bool:
+        """Voxling asked something, so "mhm" is an answer."""
+        s = self.s
+        if s.tools.pending is not None or s._limit_ask is not None:
+            return True
+        return bool(re.search("[?\u061f\uff1f]", (self._said + " " + " ".join(s._out_line.split()))[-160:]))
+
+    def said(self, line: str) -> None:
+        """A line of Voxling's is over."""
+        self._said = line[-160:]
+
+    def tick(self) -> None:
+        """20 times a second: decide when no words come."""
+        s, now = self.s, self.s.clock()
+        if self.state == _IDLE:
+            return
+        if self.state == _HUSH:
+            if not self._dropping and now - self._asked_at >= REPLY_S:
+                self._reset()  # no reply to it: good
+            return
+        s._last_activity = now
+        if self.state == _GOES_ON:
+            self._watch_going_on(now)
+            return
+        if s._voice_waits:
+            self._hold()
+        quiet, since = now - self._loud_at, now - self._began
+        if not self._noticed:
+            limit = UNNOTICED_S if self.tells else WORDS_S
+            if (since >= limit and quiet >= STILL_S) or since >= 2 * WORDS_S:
+                self._only_a_sound()
+        elif quiet >= WORDS_S or (self._ended_at is not None and now - self._ended_at >= AFTER_S and quiet >= STILL_S):
+            self._only_a_sound()
+
+    def _words(self, first: LiveEvent) -> None:
+        """The user said something: the rest of the answer is dropped, and the conversation goes on with their words."""
+        s = self.s
+        cut, voice, later = self._cut, s._speaker_has_audio(), [*self._calls_back, first, *self._reply]
+        self._reset()
+        if voice:
+            s._stop_voice("the user spoke")
+        elif cut:
+            s._finish_out()
+        if cut:
+            s._drop_audio = False  # that answer is over: what comes next is a new one
+        for ev in later:
+            s._handle(ev)
+
+    def _only_a_sound(self) -> None:
+        """No words in it: go on as if it had not been there."""
+        s = self.s
+        noticed, reply, turn, resumes = self._noticed, self._reply, self._turn, self._resumes
+        cut, heard, owed, dropping = self._cut, self._heard, self._owed, self._dropping
+        swallow, back = self._swallow, self._calls_back
+        log.info("live: only a sound, no words (%s); Voxling goes on",
+                 "it cut the answer" if cut and not resumes else "noticed by the service" if noticed
+                 else "not noticed by the service")
+        self._reset()
+        self._quiet_again()
+        self._swallow = swallow
+        if not noticed:
+            self._late_until = s.clock() + LATE_S
+            if resumes:  # the rest of the answer was already asked for, and is still on its way
+                self.state, self._cut, self._heard, self._owed, self._asks = _GOES_ON, cut, heard, owed, 1
+                self._dropping, self._clean, self._asked_at = dropping, not dropping, s.clock()
+            for ev in reply:  # it answers something else: the user's question before the sound
+                s._handle(ev)
+            return
+        for ev in back:
+            self.withdrawn.update(i for i in ev.ids if self._runs(i))
+        steps = [ev for ev in reply if ev.kind == "tool_call"]
+        over = bool(reply) and reply[-1].kind == "turn_complete"
+        if steps:  # the model goes on with the request by itself
+            if cut:
+                s._finish_out()
+            for ev in steps + (reply[-1:] if over else []):
+                s._handle(ev)
+            return
+        if reply:
+            self._unheard()
+        self._turn = turn
+        if (cut and (heard or not self._works())) or (owed and turn == _OVER):
+            self.state, self._cut, self._heard, self._owed = _GOES_ON, cut, heard, owed
+            self._dropping, self._clean = dropping or (bool(reply) and not over), over
+            self._ask()
+        elif turn != _OPEN and not over:
+            self.state, self._dropping, self._asked_at = _HUSH, bool(reply), s.clock()
+
+    def _runs(self, call_id: str) -> bool:
+        task = self.s._tool_tasks.get(call_id)
+        return task is not None and not task.done()
+
+    def _works(self) -> bool:
+        """A step or a job is under way: its end brings the model's next words."""
+        s = self.s
+        return bool(s._busy or s._tool_tasks_running() or s.tools.job_running or s.tools.screen_running)
+
+    def _quiet_again(self) -> None:
+        """The sound is forgotten: by the echo guard, the judge and the detector, and as something the user said."""
+        s = self.s
+        for part, name in ((s.d.echo, "shut"), (s._judge, "forget"), (s.d.detector, "reset")):
+            call = getattr(part, name, None)
+            if callable(call):
+                try:
+                    call()
+                except Exception:
+                    log.debug("forgetting a sound failed", exc_info=True)
+        s._in_line = ""
+        s._unheard_since = None
+        s._awaiting = s._reply_since is not None
+        s._voice_waits = False
+        resume = getattr(s.d.speaker, "resume", None)
+        if resume is not None:
+            try:
+                resume()
+            except Exception:
+                log.warning("letting the speaker go on failed", exc_info=True)
+
+    def _unheard(self) -> None:
+        """A session started again is not told a reply nobody heard."""
+        drop = getattr(self.s.d.backend, "drop_reply", None)
+        if callable(drop):
+            drop()
+
+    # ------------------------------------------------------------------ the rest of the answer
+
+    def _ask(self) -> None:
+        s = self.s
+        self._asks += 1
+        self._asked_at = s.clock()
+        note = go_on_note(self._heard, s._job_request) + s._language_reminder()
+        cut = getattr(s.d.backend, "cut_reply", None)
+        if callable(cut) and cut():  # (Gemini stops by itself when a note comes in)
+            self._dropping, self._clean = True, False
+        s._spawn(s._send_text_safe(note, turn=self._asks > 1))
+
+    def _while_going_on(self, ev: LiveEvent) -> bool:
+        k, now = ev.kind, self.s.clock()
+        if k == "transcript_in":
+            self._text += ev.text
+            if self._is_sound(final=ev.final):
+                self._text = "" if ev.final else self._text
+                return True
+            self._words(LiveEvent("transcript_in", text=self._text, final=ev.final))
+            return True
+        if k == "tool_call" and not self._dropping:  # the model goes on with the request by itself
+            cut = self._cut
+            self._reset()
+            if cut:
+                self.s._finish_out()
+            return False
+        if k in _OUTPUT:
+            self._turn = _OVER
+            if self._dropping:
+                return True
+            if self._clean:
+                self._goes_on()
+                return False
+            if self._early_at is None:
+                self._early_at = now
+            self._reply.append(ev)
+            if now - self._early_at >= SETTLE_S:
+                self._goes_on()
+            return True
+        if k == "interrupted":  # the note cut the reply to the sound off
+            self._dropping, self._clean, self._swallow, self._early_at = False, True, True, None
+            self._reply.clear()
+            return True
+        if k == "turn_complete":
+            if self._turn == _CUT:
+                self._turn = _OVER
+                return False  # the end of the answer that was cut, which the session has seen
+            if self._dropping:
+                self._dropping, self._clean = False, True
+            elif self._reply:
+                self._reply.append(ev)
+                self._goes_on()
+            else:
+                self._leave()  # an empty turn: there was nothing left to say
+            return True
+        return False
+
+    def _watch_going_on(self, now: float) -> None:
+        if self._early_at is not None:
+            if now - self._early_at >= SETTLE_S:
+                self._goes_on()
+            return
+        if self.s._speaker_has_audio() and now - self._asked_at < 2 * GO_ON_S:
+            return  # the user still hears what was there
+        if now - self._asked_at < GO_ON_S:
+            return
+        if self._asks < 2:
+            log.info("live: the rest of the answer does not come; asking once more")
+            self._ask()
+            self._dropping, self._clean = False, True
+        else:
+            log.info("live: the rest of the answer never came")
+            self._leave()
+
+    def _goes_on(self) -> None:
+        """The rest of the answer is here."""
+        s, held, cut = self.s, self._reply, self._cut
+        swallow = self._swallow
+        self._reset()
+        self._swallow = swallow
+        self._join = cut and bool(s._out_line.strip())
+        for ev in held:
+            s._handle(ev)
+
+    def _leave(self) -> None:
+        """Nothing more comes: the line is over, and the checks of an unfinished request may go on."""
+        s, cut, owed = self.s, self._cut, self._owed
+        self._reset()
+        if cut:
+            s._finish_out()
+        s._reply_since, s._awaiting = (s.clock() if owed else None), owed  # an answer still owed is asked for as ever
+        s._last_out_at, s._stall_checked = s.clock(), -1
+        s._update_state()
+
+    def join(self, piece: str) -> str:
+        """The first words after a break go on in the same line."""
+        if self._join and piece.strip():
+            self._join = False
+            return " " + piece.lstrip()
+        return piece
+
+    # ------------------------------------------------------------------ Voxling is quiet
+
+    def _while_hushing(self, ev: LiveEvent) -> bool:
+        """The reply to a sound that needed none: not heard, not shown."""
+        k = ev.kind
+        if k == "turn_complete" and self._turn == _CUT:
+            self._turn = _OVER
+            return False
+        if k in _SPEECH:
+            self._turn = _OVER
+            if not self._dropping:
+                self._dropping = True
+                self._unheard()
+            return True
+        if k in ("interrupted", "turn_complete"):
+            self._reset()
+            self._swallow = k == "interrupted"
+            return True
+        if k == "tool_call":
+            self._reset()  # it goes on with the request: what it says then is heard
+        elif k == "transcript_in" and ev.text.strip() and not may_become_a_sound(ev.text):
+            self._reset()
+        return False
+
+    def nothing_said(self, line: str) -> bool:
+        """A line of the user's is over. True: it was only a sound, so it is no request, nobody is shown it, and the
+        reply to it is not heard."""
+        s = self.s
+        if not line or not only_a_sound(line, question=self.question_open(), language=s._reply_code()):
+            return False
+        log.info("live: only a sound, no words, while Voxling is quiet: no answer to it")
+        s._unheard_since = None
+        s._in_line = ""
+        if self._owed:
+            return True  # the answer to the question before it is still to come
+        s._reply_since, s._awaiting, s._turn_end_due = None, False, False
+        if self.state == _IDLE:
+            self._reset()
+            self.state, self._asked_at = _HUSH, s.clock()
+        return True
+
+    def line_begins(self, owed: bool) -> None:
+        """The first words of a new line of the user's. ``owed``: the last one has no answer yet."""
+        if self.state == _IDLE:
+            self._owed = owed
+
+    # ------------------------------------------------------------------ giving up on it
+
+    def clear(self, *, resume: bool = True) -> None:
+        """Something else happened (muted, Esc, typed words, a lost connection): nothing waits any more."""
+        s = self.s
+        if self.state == _IDLE:
+            return
+        waited, cut = self.state == _WAITS, self._cut
+        back = self._calls_back
+        self._reset()
+        if waited and resume:
+            self._quiet_again()
+        s._voice_waits = False
+        if cut:
+            s._finish_out()
+        for ev in back:
+            s._handle(ev)

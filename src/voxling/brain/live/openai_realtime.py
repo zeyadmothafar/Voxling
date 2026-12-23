@@ -620,6 +620,7 @@ class OpenAIRealtimeBackend:
         self._want_response = False
         self._open_calls: dict[str, str] = {}  # call id -> tool name, until its result is sent
         self._muted_response = ""  # a response the user talked over: its late pieces are dropped
+        self._cut_next = False  # the answer that was asked for is not wanted any more (``cut_reply``)
         self._heard: dict[str, _Heard] = {}  # user speech items waiting for their words
         self._held: list[LiveEvent] | None = None
         self._hold_timer: asyncio.TimerHandle | None = None
@@ -1195,6 +1196,10 @@ class OpenAIRealtimeBackend:
             self._response_active = True
             self._response_id = str(response.get("id") or "")
             self._response_calls = 0
+            if self._cut_next and self._response_id:
+                self._cancel_response()
+                self._kick()
+            self._cut_next = False
         elif kind == "response.output_audio.delta":
             if not self._is_muted(msg):
                 try:
@@ -1343,18 +1348,26 @@ class OpenAIRealtimeBackend:
             self._emit(LiveEvent("interrupted"))
         self._play_item, self._play_ms = "", 0.0
 
-    def cut_reply(self) -> None:
-        """The session stopped this answer (it was in the wrong language) and sends a correction next: stop it being
-        made, or the correction waits for its end, and take its audio out of the conversation, since the user is to
-        hear a new answer from the start."""
-        if self._response_active and self._response_id:
-            self._muted_response = self._response_id
-            self._out.append(_Out("cancel", self._event("response.cancel", response_id=self._response_id)))
+    def cut_reply(self) -> bool:
+        """The session stopped this answer (it was in the wrong language, or a reply to a cough) and sends a note next:
+        stop it being made, or the note waits for its end, and take its audio out of the conversation, since the user
+        is to hear a new answer from the start. An answer that was asked for and has not begun is stopped when it does.
+        True: one was stopped, and its end (``turn_complete``) is still to come."""
+        cut = self._response_active and bool(self._response_id)
+        if cut:
+            self._cancel_response()
+        elif self._response_requested_at is not None:
+            cut = self._cut_next = True
         if self._play_item:
             self._out.append(_Out("truncate", self._event(
                 "conversation.item.truncate", item_id=self._play_item, content_index=0, audio_end_ms=0)))
         self._play_item, self._play_ms = "", 0.0
         self._kick()
+        return cut
+
+    def _cancel_response(self) -> None:
+        self._muted_response = self._response_id
+        self._out.append(_Out("cancel", self._event("response.cancel", response_id=self._response_id)))
 
     # tool calls
 
@@ -1504,6 +1517,7 @@ class OpenAIRealtimeBackend:
         self._response_active = False
         self._response_requested_at = None
         self._response_calls = 0
+        self._cut_next = False
         self._muted_response = ""
         self._heard.clear()
         self._calls_here.clear()
