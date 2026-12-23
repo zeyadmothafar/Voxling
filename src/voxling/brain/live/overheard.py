@@ -28,6 +28,7 @@ import unicodedata
 from typing import Any
 
 from .base import LiveEvent
+from .prompt import language_code, spoken_language
 from .tools import _TOOL_NAMES
 
 log = logging.getLogger("voxling.live")
@@ -42,6 +43,7 @@ SETTLE_S = 0.3  # ... and what begins a little later may be: then it is cut off 
 READ_S = 0.4  # after a second sneeze its reply may be the rest of the answer itself: its first words tell within this
 GO_ON_S = 3.5  # asked to go on, and nothing comes for this long: ask once more, then leave it
 REPLY_S = 4.0  # the reply to a sound begins within this, if there is one
+STRANGE_S = 20.0  # a line in a language the user has not spoken counts when it comes again within this
 NOTE_S = 8.0  # a result that has to go as a note waits this long for the model to be done with something else
 
 _SPEECH = ("audio", "transcript_out")
@@ -52,20 +54,25 @@ _OUTPUT = (*_SPEECH, "tool_call")
 
 _BRACKETS = re.compile(r"\[[^\]]{0,60}\]|\([^)]{0,60}\)|<[^>]{0,60}>|\*[^*]{0,60}\*")
 _WORD = re.compile(r"[^\W_]+")
-_SNEEZE = re.compile(r"h?a+h*(?:t?s?ch|tsj|tsh)(?:o+|ou+m?|u+m?|oe+m?|ew|ie+|i+s?)h?|ati+shoo+|ه?ا+ه?ت+ش+[ويا]+")
+_SNEEZE = re.compile(r"h?a+h*(?:t?s?ch|tsj|tsh)(?:o+|ou+m?|u+[ms]?|oe+m?|ew|ie+|i+[sm]?)h?|ati+shoo+|et?cc?h?i?u+|ه?ا+ه?ت+ش+[ويا]+")
 _COUGH = re.compile(r"a+he+m+|e+he+m+|ejem+|ahum|cough(?:s|ing)?|cof|kuch|keuf|ا+ح+م*|(?:ك+ح+)+ه?")
 _LAUGH = re.compile(r"(?:h[aeiou]+h*){2,}|h+a+h*|heh|(?:ja){2,}j?|(?:je){2,}j?|(?:ji){2,}j?|ه{2,}|(?:ها+){2,}ه?")
 _BREATH = re.compile(r"a+h+|a{3,}|u+gh+|u+f+|ouf+|oof+|p+f+|ph?ew+|whew+|snif+|yawns?|brr+")
 _HUM = re.compile(r"m+(?:h+m+)*|h+m+|u+h+(?:hu+h+|u+h+)?|u+m+|a+h+a+h?|aja+|e+h+|euh+|heu+|er+|er+m+|e+h+m+|o+h+|hum+|ach|"
                   r"ا+ه+ا*|ا+م{2,}|ه?م{2,}")
 # What gemini-4-live wrote for sneezes, and what else sounds like one. It counts only over Voxling's voice.
-_MISHEARD = re.compile(r"t?cho[ou]+h?|تشاو|تشو+")
-_MISHEARD_LINES = frozenset(("its you", "it is you", "at you", "a shoe", "ah shoe", "at shoe"))
+_MISHEARD = re.compile(r"t?ch(?:o[ou]+|i?u+|ew)h?|تشاو|تشو+")
+_MISHEARD_LINE = re.compile(r"(?:a+h?|it|its|it is|let|lets|that|thats|is|as|ats?|hats?|eats?|etch|itch|ouch) (?:you|chu|choo|chew|shoe)")
+# What "stop" and its like are, in whatever language: always words.
+_HALTS = frozenset(("stop", "wait", "no", "non", "nee", "nein", "para", "parate", "parar", "pare", "espera", "espere", "alto", "basta",
+                    "calla", "callate", "silencio", "arrete", "arretez", "attends", "attendez", "tais", "silence", "wacht",
+                    "hou", "halt", "what", "hey", "warte", "ferma", "aspetta", "pausa", "pause", "ok", "okay", "si", "oui", "ja", "yes"))
 _BLESS = frozenset(("bless you", "god bless you", "god bless", "gesundheit", "salud", "a tes souhaits", "a vos souhaits",
                     "gezondheid", "يرحمك الله", "يرحمكم الله"))
 _THANKS = frozenset(("الحمد لله", "الحمدلله"))  # said after a sneeze, and the answer to "how are you?"
 _SORRY = frozenset(("excuse me", "sorry", "pardon", "pardon me", "perdon", "desole", "excusez moi", "excuus",
                     "عفوا", "اسف", "اسفه", "معلش")) | _THANKS  # after a sneeze only: alone, it asks to be heard
+_PORTUGUESE = frozenset(("isso", "voce", "nao", "obrigado", "obrigada", "esta bem", "muito", "aqui"))
 _BEGINNINGS = ("achoo", "atchoum", "achis", "hatsjoe", "hatschi", "ahem", "haha", "hehe", "hihi", "jajaja", "jejeje",
                "mhm", "uhhuh", "هاتشو", "اتشو", "ههه", "هاها", "احم", *_BLESS, *_SORRY)
 _JA_IS_YES = frozenset(("nl", "de", "da", "sv", "no", "nb", "af"))
@@ -78,13 +85,35 @@ def _plain(text: str) -> str:
     return re.sub(r"\b(u+h+)\s+(hu+h+)\b", r"\1\2", text)
 
 
+# Sneezes in other scripts and languages: the service takes a sneeze for whichever language it likes.
+_ELSEWHERE = frozenset(_plain(w).replace("ー", "") for w in (
+    "アチュー", "アチュ", "アチョー", "ハクション", "ハックション", "はくしょん", "はっくしょん", "へくしょん", "에취", "엣취", "에이취", "апчхи", "ачху",
+    "阿嚏", "哈啾", "아추", "आछू", "अच्छू", "आच्छू", "apsik", "hapşu", "hapşuu", "etciù", "etchù", "prosit"))
+
+
+def _language_of(line: str) -> str:
+    """The language a short line is surely in, "" when it can't be told."""
+    if "\u00bf" in line or "\u00a1" in line:
+        return "es"
+    return spoken_language(line) or ("pt" if _PORTUGUESE & set(_WORD.findall(_plain(line))) else "")
+
+
+def strange_line(line: str, known: set[str]) -> bool:
+    """A few words in a language the user has not spoken: over Voxling's voice that is nearly always a sound the service
+    took for words ("O que é isso?", "¿Dónde estuvo?" for one and the same sneeze). Never "stop" and its like."""
+    words = _WORD.findall(_plain(line))
+    code = _language_of(line)
+    return bool(code) and code not in known and 0 < len(words) <= 4 and not _HALTS & set(words)
+
+
 def _rest(text: str, language: str, over: bool) -> tuple[str, bool, bool]:
     """(the words that are no sound, was there a sound, was there a hum)."""
     bare = _BRACKETS.sub(" ", text)
     sound, hum, rest = bare != text, False, []
     for word in _WORD.findall(_plain(bare)):
         yes = language in _JA_IS_YES and set(word) == {"j", "a"}
-        if not yes and any(p.fullmatch(word) for p in (_SNEEZE, _COUGH, _LAUGH, _BREATH)):
+        if not yes and (word.replace("ー", "") in _ELSEWHERE
+                        or any(p.fullmatch(word) for p in (_SNEEZE, _COUGH, _LAUGH, _BREATH))):
             sound = True
         elif over and _MISHEARD.fullmatch(word):
             sound = True
@@ -105,7 +134,9 @@ def only_a_sound(text: str, *, question: bool = False, over: bool = False, langu
         return False
     if not rest or rest in _BLESS or (rest in _THANKS and not question):
         return True
-    if over and (rest in _MISHEARD_LINES or _SNEEZE.fullmatch("".join(_WORD.findall(_plain(text))))):  # "A choo."
+    if over and not question and _MISHEARD_LINE.fullmatch(rest):
+        return True
+    if over and (_SNEEZE.fullmatch("".join(_WORD.findall(_plain(text))))):  # "A choo."
         return True
     return sound and rest in _SORRY
 
@@ -118,12 +149,18 @@ def may_become_a_sound(text: str) -> bool:
     return not rest or any(known.startswith(rest) for known in _BEGINNINGS)
 
 
-def goes_on_with(text: str, unheard: str) -> bool | None:
-    """Do these first words of a reply go on with the answer, from the first word the user did not hear? None: too few yet."""
+_REMARKS = frozenset(("okay", "ok", "alright", "all", "sneezed", "coughed", "sound", "should", "might", "must", "need"))
+
+
+def goes_on_with(text: str, unheard: str, *, loosely: bool = False) -> bool | None:
+    """Do these first words of a reply go on with the answer, from the first word the user did not hear? None: too few yet.
+    ``loosely``: the first word is enough ("You borrow" for "You typically borrow"), unless it is "You okay?"."""
     have, want = _WORD.findall(_plain(text)), _WORD.findall(_plain(unheard))
     if not have or not want:
         return None if want else False
     n = min(len(have), len(want))
+    if loosely and len(have) >= 2 and have[0] == want[0] and have[1] not in _REMARKS:
+        return True
     if have[: n - 1] != want[: n - 1] or not (have[n - 1].startswith(want[n - 1]) or want[n - 1].startswith(have[n - 1])):
         return False
     return True if n >= 2 or len(want) == 1 else None
@@ -142,7 +179,8 @@ def go_on_note(heard: str, request: str, unheard: str = "") -> str:
     """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears. ``unheard``: what
     it had already written after them; it goes on from there, and not from what the user heard, unless it is told so."""
     last = " ".join(heard.split()[-6:])
-    first = (f"your next words, \"{unheard}\", were not heard, so begin with exactly those words and go on from there" if unheard
+    start = "a new sentence " if heard.rstrip()[-1:] in (".", "!", "?", "\u061f") and heard else ""
+    first = (f"your next words, \"{unheard}\", were not heard, so begin {start}with exactly those words and go on from there" if unheard
              else f"your very first word is the one that comes after \"{last}\"")
     where = (f"The user heard your answer up to here: \"{heard}\" Speak on in the same language as if you had never stopped: "
              f"{first}. Repeat nothing else, don't start again, finish what you were saying, and do the step you were about to "
@@ -188,6 +226,8 @@ class Overheard:
         self._told: list[tuple[LiveEvent, dict[str, Any], float]] = []  # results that went as notes a moment ago
         self._notes: list[tuple[str, float]] = []  # notes that wait until they cut nothing off
         self._said = ""  # the end of what Voxling said last: did it ask something?
+        self._spoke: set[str] = set()  # the languages the user's lines were in
+        self._strange_at = -1e9  # a line in another language did not count then: said again, it does
         self._join = False  # the next words go on in the middle of a line
         self._late_until = -1e9
         self._reset()
@@ -407,7 +447,29 @@ class Overheard:
         line = " ".join(self._text.split())
         if not final and may_become_a_sound(line):
             return True
-        return only_a_sound(line, question=self.question_open(), over=True, language=s._reply_code())
+        question = self.question_open()
+        if only_a_sound(line, question=question, over=True, language=s._reply_code()):
+            return True
+        now = s.clock()
+        known = self._languages()
+        if question or not known or now - self._strange_at < STRANGE_S or not strange_line(line, known):
+            return False
+        if final:
+            self._strange_at = now
+            log.info("live: a short line in a language the user has not spoken: taken for a sound, once")
+        return True
+
+    def _languages(self) -> set[str]:
+        """The user's: what they spoke or wrote here, and what is chosen in Settings. Empty: nobody knows yet."""
+        from .keep_language import OTHER
+        from .session import conversation_language, display_language
+
+        s = self.s
+        spoken = {c for c in (*self._spoke, s._spoken, s._spoken_before, s._reply_code()) if c}
+        if not spoken or OTHER in spoken:
+            return set()
+        chosen = (conversation_language(s.d.settings), display_language(s.d.settings))
+        return spoken | {language_code(c) for c in chosen if c} | {"en", "ar"}  # (many speak both, and mix them)
 
     def question_open(self) -> bool:
         """Voxling asked something, so "mhm" is an answer."""
@@ -556,7 +618,7 @@ class Overheard:
         """Another note would cut the rest of the answer off, and the model goes on after what it had said of it. So the
         reply's first words decide. ``last``: no more of them come."""
         text = "".join(ev.text for ev in self._reply if ev.kind == "transcript_out")
-        same = goes_on_with(text, self._unheard)
+        same = goes_on_with(text, self._unheard, loosely=True)
         if same:
             log.info("live: the reply is the rest of the answer")
             self._goes_on()
@@ -856,6 +918,7 @@ class Overheard:
         reply to it is not heard."""
         s = self.s
         if not line or not only_a_sound(line, question=self.question_open(), language=s._reply_code()):
+            self._spoke.add(_language_of(line))
             return False
         log.info("live: only a sound, no words, while Voxling is quiet: no answer to it")
         s._unheard_since = None

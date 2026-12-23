@@ -219,6 +219,33 @@ def test_words_that_come_after_the_voice_went_on_still_stop_it(whole, stop, dela
     run(main())
 
 
+@pytest.mark.parametrize("ask, begun, heard, more, sound_", [
+    ("How does a mortgage work?", "A mortgage is a loan. You start", "O que é isso?", "O que é isso?", True),
+    ("How does a mortgage work?", "A mortgage is a loan. You start", "¿Dónde estuvo?", "¿Dónde estuvo?", True),
+    ("How does a mortgage work?", "A mortgage is a loan. You start", "¡Para!", "", False),
+    ("كيف يعمل الرهن العقاري؟", "الرهن العقاري قرض لشراء بيت. تبدأ", "¿Dónde estuvo?", "What is that?", True),
+    ("¿Cómo funciona una hipoteca en este país?", "Una hipoteca es un préstamo. Se empieza", "¿Dónde está?", "", False)])
+def test_a_sneeze_written_down_as_words_of_another_language(ask, begun, heard, more, sound_):
+    """gemini-4-live wrote one and the same sneeze down as four different sentences. Said again, it counts."""
+
+    async def main():
+        h = await answering(begun, ask=ask)
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as(heard))
+        assert h.speaker.flushes == (0 if sound_ else 1)
+        if sound_:
+            await push(h, LiveEvent("interrupted"), LiveEvent("turn_complete"))
+            await wait(h, 0.6)
+            await push(h, *said("..."))
+            await hear(h, sound(ROOM, 600))
+            await noise_like_a_voice(h)
+            await push(h, *CUT, *heard_as(more))
+            assert h.speaker.flushes == 1 and captions(h, "you")[-1] == more
+        await h.session.stop()
+
+    run(main())
+
+
 def test_a_second_sneeze_while_the_answer_is_being_finished():
     async def main():
         h = await answering()
@@ -268,7 +295,7 @@ def test_the_reply_to_a_second_sneeze_is_the_rest_of_the_answer(ask, begun, rest
     run(main())
 
 
-@pytest.mark.parametrize("reply", ["Bless you! ", "By the way, bless you! ", ""])
+@pytest.mark.parametrize("reply", ["Bless you! ", "No worries, bless you! ", ""])
 def test_the_reply_to_a_second_sneeze_is_about_the_sneeze(reply):
     async def main():
         h = await answering("A mortgage is a loan. You start by paying a part")
@@ -1027,3 +1054,11 @@ def test_the_first_words_tell_whether_a_reply_goes_on_with_the_answer(reply, unh
     from voxling.brain.live.overheard import goes_on_with
 
     assert goes_on_with(reply, unheard) is same
+
+
+@pytest.mark.parametrize("reply, same", [("You borrow", True), ("You typically", True), ("You", None), ("You okay?", False),
+                                         ("You sneezed", False), ("Bless you", False), ("Borrow a", False)])
+def test_the_rest_of_the_answer_in_other_words_is_the_rest_too(reply, same):
+    from voxling.brain.live.overheard import goes_on_with
+
+    assert goes_on_with(reply, "You typically borrow a", loosely=True) is same
