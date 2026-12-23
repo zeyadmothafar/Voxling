@@ -320,6 +320,13 @@ class GeminiWorkerModel:
             self._client = None
 
 
+def _only_they_can(result: Any) -> bool:
+    """The question is to do something themselves, such as a site's check for a human: nothing said before it was asked
+    answers it, so the job waits (23 Dec 2026, trial: "save them on the desktop", passed on twice, was taken for the answer)."""
+    data = result.get("data") if isinstance(result, dict) else None
+    return isinstance(data, dict) and bool(data.get("wall"))
+
+
 class JobWorker:
     """Runs one request through ``step`` until the model calls finish (or a limit ends it)."""
 
@@ -604,7 +611,7 @@ class JobWorker:
                             responses.append({"functionResponse": skipped})
                         self.paused = contents + [{"role": "user", "parts": responses}]
                         break
-                if ended is not None and ended.state == "asking" and await self._heard_more():
+                if ended is not None and ended.state == "asking" and not _only_they_can(ended.asking) and await self._heard_more():
                     contents, self.paused, self.record.question = self.paused or contents, None, ""
                     continue  # they answered already: nothing is asked
                 if ended is not None:

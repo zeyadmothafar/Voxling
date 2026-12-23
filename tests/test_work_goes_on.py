@@ -598,3 +598,33 @@ def test_a_new_number_changes_how_many(line, count):
     from voxling.skills.runner import DraftTracker
 
     assert DraftTracker(REUTERS).goes_on(line).asked["documents"] == count
+
+
+@pytest.mark.parametrize("wall", [True, False])
+def test_words_from_before_a_human_check_do_not_answer_it(wall):
+    """23 Dec 2026, trial with Gemini: the live model handed "save them on the desktop" over twice, the second time while
+    the step ran that met the check. The question was dropped and the job ended as failed."""
+    page = web_links.Page("https://www.reuters.com/", "reuters.com", "Chrome")
+    question = web_links.WALLS["human"] if wall else WHERE
+    asking = {"ok": False, "status": "asking", "skill": "web.articles_to_docs", "summary": question, "data": {
+        **(web_links.wall_result("human", page).data if wall else {"needs_place": True}), "question": question}}
+    steps = []
+
+    async def step(name, args):
+        steps.append(name)
+        if len(steps) == 1:
+            assert worker.add("Save the documents on the desktop")
+            return asking
+        return {"ok": True, "status": "done", "skill": "web.articles_to_docs", "summary": "Made 6 documents."}
+
+    model = ScriptModel([DOCS, DOCS, finish(True, "Done.")])
+    worker = job_worker.JobWorker(model, system="", tools=[], step=step, skills={"web.articles_to_docs": None})
+    out = live.run(worker.run("the news"))
+    if not wall:
+        assert out.state == "done" and len(steps) == 2  # the place was said already: nothing is asked
+        return
+    assert out.state == "asking" and out.summary == question and len(steps) == 1 and worker.paused
+    out = live.run(worker.resume("I verified the access. Continue with your job."))
+    assert out.state == "done" and len(steps) == 2
+    told = json.dumps(model.seen[1], ensure_ascii=False)
+    assert "I verified the access" in told and "Save the documents on the desktop" in told, "what was added is not lost"
