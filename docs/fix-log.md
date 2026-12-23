@@ -13,6 +13,69 @@ updated.
 
 ---
 
+## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
+Status: Fixed (not yet tried in the real Teams, Outlook or Google Calendar).
+
+**Seen.** The user had an event made in Teams for Friday at 7 pm and deleted it again. Voxling could not see that it was gone. Then:
+"do the same thing on my Gmail calendar. I want a dummy event on next Friday at 7:00 p.m." Two calls of the calendar skill were
+refused as invalid, the third was a deletion for Google Calendar, and it answered "Deleted, Voxling looked again and it is gone".
+The user was told that all was done. Google Calendar had no such event before or after.
+
+**Why.** Four things, one after the other.
+- **The deletion in Teams was taken for the answer.** The skill remembers for two minutes that it pressed Delete without seeing the
+  event go, so that a second call can say "deleted". It compared the name, the day and the time, but not the calendar.
+- **The words asked for a new event, and a deletion ran.** Nothing held the two against each other. The model may have asked for the
+  deletion, but Voxling could also make one itself: a call that did not say what to do was read as a deletion whenever "delete" was
+  among the words before it. A trial with the real model did just that, with the user's own sentence. The log of that evening does not
+  say which of the two it was.
+- **The first two calls.** The arguments of the first were not valid JSON text; the log now says so ("args not valid JSON"). The other
+  named the calendar with a word that was not in the list, such as "Gmail".
+- **"Could not see that it was gone".** The week had a "+1 more" in it. An event that is not found may be behind that, so the look said
+  "unknown", although the event had been in plain view before Delete and its place was now empty.
+
+**What changed**
+- **One calendar never speaks for another** (`calendar_change._pressed_before`). The same goes for the user's answer to a question
+  (`_answer`): on the old code a yes about the event in Teams deleted the one in Google Calendar without a question. It also goes for
+  a yes that a screen job takes over (`consent.take`), the time of an event that is moved (`_old_time`), and the event made last
+  (`calendar_check.forget`). Teams and Teams in the browser count as two, since they can be two accounts. A second call about the
+  same event in the same calendar still says "deleted".
+- **The newest words decide** (`calendar_change.settle_action`, `skills/event_words.py`). When they plainly ask for a new event, in
+  English, Arabic, Spanish, French or Dutch, a deletion or a change is not run and the user is not asked. The model is told what was
+  asked and to call again with `action="make"`. "Delete it", "yes", "the 7 pm one", "do the same on Google" and "move it to Google"
+  work as before, and so does "delete it in Teams and make it in Google" said in two lines. When the words are not clear, nothing
+  changes. An answer ("Friday the 25th", "yes") goes with the request before it. Since a "yes" can also agree to a deletion, such a
+  deletion is held up once and then left to the user's approval.
+- **A call that does not say what to do** is no deletion when a new event was asked for last, or when the deletion was done already and
+  the user went on with "the same on my Gmail calendar". The model is then asked which it means.
+- **Plain names for a calendar** (`events.tidy_app`): Gmail, Google Calendar, gcal, MS Teams, Outlook on the web and the like. The
+  skill's description is as long as before. A calendar named in the newest line wins over one named earlier.
+- **Gone from its place** (`calendar_check.spot`). Before Delete, the skill notes the view, its dates, the hours shown and what is
+  around the event. Afterwards the same view with only that event missing counts as "gone", without scrolling. When anything else
+  changed, is still loading or can't be read, it stays "could not check".
+- **"Which Friday?" is asked once.** The day the user chose holds for the same words later in the conversation.
+
+**Not covered.** The real calendars were not opened. A second call for a deletion has no picture of the event at its place, so in a
+week with "+1 more" it still says that it could not check. The check at the end of a job (`end_state._did_for`, `_made_good`)
+compares the name and the start but not the calendar: a deletion in Google Calendar could settle one of the same name in Teams.
+
+**Tests.** `test_right_calendar.py`: 196, among them the three requests in a row through the live conversation on a made-up Teams and
+Google Calendar. 124 of them fail on the code before (some only because a function or an argument is new). With real Gemini on the same
+stand-ins (`teams_then_google` in `scripts/job_brain_bench.py`: the user's three requests, a Delete that raises, "+1 more" in the
+week): five of six runs ended with one event in Google Calendar and none in Teams. The sixth found the deletion Voxling made itself
+out of "Yes. Go ahead."; the two runs after that fix were right. Those two came before the last change, "the same on my Gmail calendar"
+without an action, which has tests only. The other five calendar tasks: 10 of 10. $1.25 in all.
+
+In one of the right runs Voxling had said twice that the event was made, and then: "I couldn't finish confirming that". The user had
+paused in the middle of the request, a job had done the first half, and the request check of the conversation called the second half
+unfinished. That is in `brain/live` and is not fixed here.
+
+Full suite in eight parallel parts: 12,331 passed, 29 skipped, 10 failed. The ten read the screen or the pointer, or hook the mouse
+and keys; the screen was locked, and they fail the same way on the code before. Two things also happen on the code before:
+`test_ui_overlay.py` crashes Qt when it runs after 18 certain other files and passes alone, and `test_killed_while_saving_over_and_over`
+fails now and then.
+
+---
+
 ## 2026-12-23: Teams reported an error for a press that worked, and Voxling said the event could not be deleted
 Status: Pushed (not yet tried in the real Teams, Outlook or Google Calendar).
 Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 4 of 4
