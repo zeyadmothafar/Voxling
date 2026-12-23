@@ -13,6 +13,76 @@ updated.
 
 ---
 
+## 2026-12-23: A cough or a sneeze stopped Voxling in the middle of an answer
+Status: Fixed.
+
+**Seen.** "when its talking if i sneeze or cough it stops talking." The rest of the answer was gone. On 18 Dec the opposite had been
+reported: the user tried to interrupt and it kept talking. Both have to hold.
+
+**Why.** Every sound counted as the user. The echo guard opens for anything louder than what is left of Voxling's voice, the speech
+detector goes by loudness, and either one emptied the speaker's queue. The service hears the same microphone and cut its answer
+too. Neither Gemini Live nor OpenAI Realtime has an option to ignore what is not speech, or to go on with an answer it cut
+(their documentation, read on 23 Dec).
+
+**What changed**
+- **Hold, then decide** (`voice/judge.py`, `SpeechJudge`). Between the echo guard and everything that listens, each sound is held
+  back until it is known to be words. Silence goes to the service meanwhile. Words go out whole, from up to 0.2 s before they
+  began. Anything else is dropped. The service never hears a cough over an answer or during a job, whichever service it is, so
+  `gemini.py` and `openai_realtime.py` did not change.
+- **How it decides.** Silero, already part of Voxling, gives each 32 ms a score, but that rises for a voiced cough or a laugh too.
+  Its memory (128 numbers) tells them apart much better: `models/speech_judge.json` holds one weight for each. Windows that sound
+  like words add evidence, others take some away, and at a line it is speech. Nothing was installed or downloaded.
+- **The voice waits, it is not turned down** (`SpeakerStream.hold`, `resume`). A lowered voice still says words under the cough
+  that nobody hears. The pause fades out over 20 ms and starts again with the same 20 ms: nothing is lost, no word is heard twice.
+  It begins only when Silero hears something like a voice, so most typing and cups don't cause one, and lasts 1.6 s at most.
+- **While Voxling waits for the user** the line is lower, and what can't be told goes on after 0.4 s, so a soft "yes" is not lost.
+- After a pause the echo guard is shut at once (`EchoGuard.shut`). It used to stay open for 0.5 s and let Voxling's own echo in,
+  which then stopped the voice seconds after the cough.
+- If the judge can't load or fails, every sound counts as it did before (logged once).
+
+**Measured** with `scripts/speech_judge_bench.py`: the real audio path in two simulated rooms with loudspeakers, 10 voices for
+Voxling, 1,830 scenes with the same sounds for both. The weights used here had heard neither the person nor the voice of the
+scene. Loudness is relative to Voxling's voice at the microphone.
+
+| Over Voxling's voice | before | after |
+|---|---|---|
+| Sounds that are not speech and stopped it | 824 of 898 (92%) | 145 of 980 (15%) |
+| - coughs | 98% | 11% |
+| - throat clearing, sneezes, laughs | 100%, 100%, 87% | 25%, 21%, 21% |
+| - yawns, groans, sighs | 100% | 30% |
+| - door, knocks, typing, cup, chair | 98%, 79%, 51%, 84%, 100% | 15%, 6%, 4%, 2%, 0% |
+| "Stop" and its like, as loud or louder: stopped it | 59 of 60 | 64 of 66 |
+| All words, as loud or louder | 326 of 332 (98%) | 347 of 362 (96%) |
+| Words half as loud (-6 dB) | 147 of 171 (86%) | 134 of 183 (73%) |
+| Softly spoken, breathy words, as loud or louder | 144 of 148 (97%) | 118 of 161 (73%) |
+| From the start of a word to silence, middle value ("stop") | 220 ms (340 ms) | 220 ms (340 ms) |
+| Voxling stopped itself before there was any sound | 205 of 1,830 | 65 of 1,830 |
+
+When the voice waited for something that was not speech, it waited 0.4 to 0.6 s on average. With a headset, after the change:
+19 of 204 sounds stopped it, and 112 of 114 words. **The price** is in the two lines about soft words. When a word was nearly
+sure, half the evidence is enough for the next 4 s, so saying it again usually works.
+
+While Voxling was quiet, 5 to 32% of the coughs (the louder, the fewer), 26 to 40% of the laughs, about half of the sneezes and 3%
+of the noises still went to the service; before, all did. Every word at a normal voice went out, after 80 ms (middle value), and
+95% of the soft ones. A quiet room is sent as before and costs nothing more.
+
+**With the real Gemini Live** (simulated room, no microphone). Cough, sneeze and laugh over an answer: a pause of 0.3 to 0.9 s and the
+same answer went on, where the old code dropped it at the sneeze. "Stop" and "استنى" stopped it 0.35 s after they began, and Gemini
+heard them. Five coughs and noises in the quiet: no turn.
+
+**Found on the way.** Measured over one second of one reply, the judge looked better than it is: 22 of 360 sounds stopped that
+voice, and 90 of 360 another one, whose words came through the echo canceller with the cough. The bench and the fit now draw the
+voice, the place in it, the room and the loudness at random. And the network must hear the same 0.2 s before every sound, silence
+too: without it 81 of 369 sounds passed for words instead of 46.
+
+**Not covered.** Every cough and voice here is synthetic: a real cough in a real room has not been tried. A sneeze with a clear
+"achoo", a "ha ha ha" and a yawn with a voice are the most likely to stop it still. In the first seconds of the first answer the
+echo canceller is still learning, and words are missed now and then, as before. OpenAI Realtime was not tried with the real
+service. Real recordings would make the weights better; none were downloaded.
+
+**Tests.** `test_voice_judge.py`, `test_live_cough.py`, and the pause in `test_voice_stream.py`. Full suite on the branch: 10,920 passed, 25 skipped, none failed; the 47
+tests that need the real screen or sound device were left out, since the PC was in use.
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 
