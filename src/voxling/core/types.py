@@ -395,6 +395,9 @@ class ActionResult:
     error: str = ""
     detail: str = ""  # one short human sentence
     unasked: bool = False  # done without the usual question because Allow everything is on (core.allow_all)
+    # Not ok, but the app had the action already when it raised: it may have worked. Only a look at the result can tell,
+    # so it is never done again, and never called a failure, before that look.
+    sent: bool = False
 
 
 @dataclass

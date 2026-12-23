@@ -2411,6 +2411,7 @@
   "Voxling opens at most {n} tabs at a time.": "يفتح فوكسلينغ {n} علامة تبويب على الأكثر في كل مرة.",
   "Voxling overlay": "طبقة فوكسلينغ على الشاشة",
   "Voxling picks all of these for you. Change them only if you know you need to.": "يختار فوكسلينغ كل هذه الإعدادات لك. لا تغيّرها إلا إن كنت تعرف أنك تحتاج إلى ذلك.",
+  "Voxling pressed Delete, but could not see whether that event is gone.": "ضغط فوكسلينغ على «حذف»، لكنه لم يتمكن من التأكد من اختفاء ذلك الحدث.",
   "Voxling ran into a problem": "واجه فوكسلينغ مشكلة",
   "Voxling reached your daily spending limit of {limit}, so it does not start anything paid.": "بلغ فوكسلينغ حد الإنفاق اليومي البالغ {limit}، لذا لا يبدأ أي شيء مدفوع.",
   "Voxling reached your monthly spending limit of {limit}, so it does not start anything paid.": "بلغ فوكسلينغ حد الإنفاق الشهري البالغ {limit}، لذا لا يبدأ أي شيء مدفوع.",

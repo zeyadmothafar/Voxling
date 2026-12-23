@@ -439,8 +439,11 @@ class WindowReader:
     def page(self, hwnd: int, page_only: bool = False) -> Any:
         return self.uia.page_items(hwnd, page_only=page_only)
 
-    def press(self, item: Any) -> bool:
-        return bool(self.uia.act(item, "invoke").ok)
+    def press(self, item: Any) -> bool | None:
+        """True: pressed. False: refused before anything happened. None: the app had the press and raised an error, so it
+        may have worked (23 Dec 2026: an event was gone, and the press "failed"): only the page can tell."""
+        got = self.uia.act(item, "invoke")
+        return True if got.ok else None if getattr(got, "sent", False) else False
 
     def show(self, item: Any) -> bool:
         return bool(self.uia.act(item, "scroll").ok)
@@ -532,7 +535,7 @@ class _Looker:
             f["step"] = "open"
             button = calendar_button(self.page)
             f["calendar_button"] = button is not None
-            if button is None or not self.r.press(button):
+            if button is None or self.r.press(button) is False:
                 return self.out("unknown", "its Calendar view could not be opened")
             if not self.until(lambda: self.view is not None, OPEN_S):
                 return self.out("unknown", "its Calendar view opened, but its day could not be told")
@@ -577,7 +580,7 @@ class _Looker:
                 return f"{long_day(self.day)} is too far from the day the calendar shows"
             pressed = 0
             for _ in range(min(abs(steps), 10)):
-                if self.left() < 0.5 or not self.r.press(button):
+                if self.left() < 0.5 or self.r.press(button) is False:
                     break  # out of time, or the page drew its buttons anew: read it and go on
                 pressed += 1
                 f["moves"] += 1
@@ -606,10 +609,10 @@ class _Looker:
         month = self.view is not None and self.view.unit == "month"
         button = day_view_button(self.page)
         if button is not None:
-            return self.r.press(button) and self.until(
+            return self.r.press(button) is not False and self.until(
                 lambda: self.view is not None and self.view.unit == "day", MOVE_S)
         button = calendar_button(self.page) if month else None
-        return button is not None and self.r.press(button) and self.until(
+        return button is not None and self.r.press(button) is not False and self.until(
             lambda: self.view is not None and self.view.unit != "month", 1.5)
 
     def settled_match(self) -> Match | None:
@@ -1025,6 +1028,11 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            f"not {at}. Tell the user the time it shows.", data, seen=seen, read_only=True)
     if got.state == "absent":
         data["found"] = False
+        from .calendar_change import _pressed_before
+
+        if _pressed_before(ctx, title, [day], at):  # "is it gone?" after a deletion that could not be confirmed
+            return SkillResult(True, f"It is deleted: Voxling had pressed Delete for {what} in {label} a moment ago, and {seen}. "
+                               "Tell the user that it is deleted.", data, verified=True, seen=seen, read_only=True)
         return SkillResult(True, f"No, {what} is not on the calendar in {label}: {seen}. Tell the user that this day "
                            "was read from start to end. Do not make it again unless they ask.", data, seen=seen,
                            read_only=True)

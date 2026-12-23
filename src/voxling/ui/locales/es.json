@@ -2351,6 +2351,7 @@
   "Voxling opens at most {n} tabs at a time.": "Voxling abre como máximo {n} pestañas a la vez.",
   "Voxling overlay": "Superposición de Voxling",
   "Voxling picks all of these for you. Change them only if you know you need to.": "Voxling elige todo esto por ti. Cámbialo solo si sabes que lo necesitas.",
+  "Voxling pressed Delete, but could not see whether that event is gone.": "Voxling pulsó Eliminar, pero no pudo ver si ese evento ya no está.",
   "Voxling ran into a problem": "Voxling tuvo un problema",
   "Voxling reached your daily spending limit of {limit}, so it does not start anything paid.": "Voxling llegó a tu límite de gasto diario de {limit}, así que no empieza nada de pago.",
   "Voxling reached your monthly spending limit of {limit}, so it does not start anything paid.": "Voxling llegó a tu límite de gasto mensual de {limit}, así que no empieza nada de pago.",
