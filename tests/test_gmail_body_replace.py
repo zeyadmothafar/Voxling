@@ -354,11 +354,12 @@ def test_saving_a_document_that_was_never_saved_asks_where_or_goes_where_the_use
 
 
 def test_where_to_save_carries_over_a_request_the_service_cut_in_two():
-    from voxling.brain.live.tools import _CONTINUES
+    from voxling.brain.live.asked import NEW, goes_on
 
-    assert _CONTINUES.match("And then attach this file to the email.")
-    assert _CONTINUES.match("then open Gmail") and _CONTINUES.match("ثم افتح الايميل")
-    assert not _CONTINUES.match("Android phones") and not _CONTINUES.match("Open Gmail")
+    first = "Yes, save the file on my desktop and then go to Gmail."
+    for rest in ("And then attach this file to the email.", "then open Gmail", "ثم افتح الايميل"):
+        assert goes_on(rest, first, NEW, cut=True), rest
+    assert not goes_on("Write a letter to the bank", first, NEW, cut=True)
 
 
 # --------------------------------------------------------------------------- the screen check

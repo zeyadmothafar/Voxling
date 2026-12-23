@@ -596,6 +596,45 @@ def _said_time(text: str) -> str:
     return read if same else written
 
 
+def _time_words(drafts: Any, heard: str, given: str, now: Any) -> str:
+    """The words an event's day and time are read from. When the user said more for the same request ("make it Friday
+    at 7", or a second event for the job that runs), all their lines together name two times: the line the call's own
+    time comes from counts, else the newest one that says a day and a time."""
+    lines = list(getattr(drafts, "lines", None) or [])
+    if len(lines) < 2:
+        return heard
+    from .when import WhenAsk, parse_when
+
+    def start(text: str) -> Any:
+        try:
+            read = parse_when(text, now)
+        except WhenAsk as ask:
+            return ask
+        except Exception:  # noqa: BLE001 - no time in it
+            return None
+        return read.start if read.sure else None
+
+    whole = [(line, at) for line in reversed(lines) if (at := start(line)) is not None]
+    mine = start(given) if given.strip() else None
+    return next((line for line, at in whole if mine is not None and at == mine), whole[0][0] if whole else heard)
+
+
+# "Make it five", "only three", "four is enough": the number a request asked for, changed.
+_NOW_ONLY = re.compile(
+    r"(?<!\w)(?:make (?:it|that|them)|only|just|instead|enough|is fine|will do|solo|solamente|que sean|hazlo|bastan?|"
+    r"seulement|juste|fais[- ]en|suffi\w+|alleen|maar|slechts|genoeg|maak er|فقط|بس|خليهم|خليها|اجعلهم|اجعلها|يكفي|بدل)(?!\w)")
+_BARE_NUMBER = re.compile(r"(?<![\w:.,/-])(\d{1,2})(?![\w:/%-]|[.,]\d| ?(?:am|pm|a\.m|p\.m|o'clock|h\b|uur\b))|(?<!\w)([^\W\d]+)(?!\w)")
+
+
+def _another_count(text: str, asked: dict[str, int]) -> dict[str, int]:
+    """How many of each thing a request asks for after "make it five": the same things, that many."""
+    if len(text.split()) > 12 or not _NOW_ONLY.search(text) or re.search(r"(?<!\w)(?:at|a las|à|om|الساعة) \d", text):
+        return {}
+    found = {int(m.group(1)) if m.group(1) else _NUMBER_WORDS.get(m.group(2), 0) for m in _BARE_NUMBER.finditer(text)}
+    found = {n for n in found if 2 <= n <= 50}
+    return dict.fromkeys(asked, found.pop()) if len(found) == 1 else {}
+
+
 def _dark_theme(text: str) -> dict[str, str]:
     """Resolve an explicit two-colour dark palette locally, including preference notes."""
     if not re.search(r"\bblack\b|أسود|اسود|سوداء", text):
@@ -635,6 +674,7 @@ class DraftTracker:
         # document's contents or from the mere presence of a file in Explorer.
         text = " ".join(request.casefold().replace("’", "'").split())
         self.request = text
+        self.lines = [text] if text else []  # what was said for it, one by one (``goes_on``, ``add``)
         self.deck_created = ""
         self.deck_pending = False
         self.deck_revision = bool(re.search(
@@ -721,12 +761,71 @@ class DraftTracker:
         self.uncertain = False
         self.save = save_place.SaveJob(request)  # where this request's new files go, decided once
 
+    # What a request's words ask for, by what it is about: a later line that says something about one of these counts
+    # for all of it ("make it longer" after "in a new Word document" changes that document).
+    _WISHES = (
+        ("deck_revision", "deck_theme", "style_requested", "show_deck"),
+        ("requested_time", "calendar_edit"),
+        ("mail_change",),
+        ("doc_two", "doc_new", "doc_change", "doc_add"),
+        ("chart_count", "charts_wanted", "chart_change", "charts_separate", "charts_apart"),
+        ("asked",),
+    )
+
+    def goes_on(self, line: str, *, made_document: bool = False) -> "DraftTracker":
+        """The same request after the user said more for it: an answer, a change, "try again".
+
+        Everything they settled stays (the folder, how many, what they asked for), and what the newest words settle
+        again counts from now on. What was opened or made in the earlier try is judged afresh, as they asked.
+        ``made_document``: a Word document was made for it already, so "make it longer" means that one."""
+        new = DraftTracker(line)
+        if not new.request:
+            return self
+        if not new.asked and self.asked:
+            new.asked = _another_count(new.request, self.asked)
+        for group in self._WISHES:
+            if not any(getattr(new, name) for name in group):
+                for name in group:
+                    setattr(new, name, getattr(self, name))
+        new.asked = {**self.asked, **new.asked}
+        new.doc_new = new.doc_new or (self.doc_new and not made_document)
+        new.counted = self.counted
+        new.request = f"{self.request} {new.request}".strip()[-4000:]
+        new.lines = [*self.lines, *new.lines][-12:]
+        new.save = self.save
+        new.save.go_on(line)
+        return new
+
+    def add(self, line: str) -> None:
+        """More work for the job that runs for this request ("and a chart of it too"): it does both."""
+        new = DraftTracker(line)
+        if not new.request:
+            return
+        charts, time_said = self.chart_count + new.chart_count, self.requested_time
+        for group in self._WISHES:
+            if any(getattr(new, name) for name in group):
+                for name in group:
+                    setattr(self, name, getattr(new, name) if name != "asked" else {**self.asked, **new.asked})
+        self.request = f"{self.request} {new.request}".strip()[-4000:]
+        self.lines = [*self.lines, *new.lines][-12:]
+        if new.chart_count:
+            self.chart_count, self.charts_wanted = charts, chart_wishes.wishes(self.request)
+        if time_said and self.requested_time != time_said:
+            self.requested_time = ""  # two events in one job: neither time is the only right one
+        self.save.go_on(line)
+
     @staticmethod
     def fingerprint(args: dict) -> bytes:
         fields = {k: v for k, v in args.items() if v}
         for key in ("subject", "body"):
             fields[key] = fields.get(key, "").replace("\r\n", "\n").strip()
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+
+# The request a running job works for, by the runner it runs on: what the user says meanwhile ("what's the weather?")
+# is a request of its own, and never swaps the job's folder or its counts under it (``SkillRunner.working_for``).
+_WORKING_FOR: contextvars.ContextVar[tuple[Any, DraftTracker] | None] = contextvars.ContextVar(
+    "voxling_working_for", default=None)
 
 
 class SkillRunner:
@@ -765,6 +864,22 @@ class SkillRunner:
         self.opened_tabs: dict = {}
         # The calls of the latest request that worked and read themselves back (``_repeat_done``).
         self._worked: dict[tuple[str, str], tuple[DraftTracker, dict, dict]] = {}
+
+    # ------------------------------------------------------------------ the request now
+
+    @property
+    def drafts(self) -> DraftTracker:
+        """The user's request now; inside a running job, the request that job works for."""
+        job = _WORKING_FOR.get()
+        return job[1] if job is not None and job[0] is self else self._drafts
+
+    @drafts.setter
+    def drafts(self, value: DraftTracker) -> None:
+        self._drafts = value
+
+    def working_for(self, drafts: DraftTracker) -> None:
+        """This task (a job's own) works for ``drafts`` until it ends, whatever the user says meanwhile."""
+        _WORKING_FOR.set((self, drafts))
 
     # ------------------------------------------------------------------ what exists
 
@@ -971,10 +1086,10 @@ class SkillRunner:
             if named:
                 args["app"] = named
         title = " ".join(str(args.get("title") or "").casefold().split())
-        words = heard  # without the event's name: "called Monday review" is no day
-        if len(title) > 2:
-            words = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " , ", heard)
         now = events.NOW()
+        words = _time_words(drafts, heard, str(args.get("when") or ""), now)
+        if len(title) > 2:  # without the event's name: "called Monday review" is no day
+            words = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " , ", words)
         said = unclear = None
         try:
             said = parse_when(words, now) if words.strip() else None
