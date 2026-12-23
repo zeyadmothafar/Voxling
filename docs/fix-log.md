@@ -124,6 +124,59 @@ Office, real browsers or the speakers were left out.
 
 ---
 
+## 2026-12-23: An email with six documents attached was right, and Voxling still said that documents were missing
+Status: Fixed (branch `claude/heuristic-shamir-7e094c`, not merged; not yet tried with the real Gmail).
+
+**Seen** on `a4770f3`. Six Word documents had been made from six articles. "Create a new Gmail email. Put summary for those documents and
+attach them to the email" gave a draft with the six files attached, checked. The end check then said "1 there, 1 missing", and the worker
+was sent back. The next request, "translate the body into Arabic, right to left", joined that job, and the job ended as incomplete too.
+
+**Why**
+1. **The job's text was counted, and its verb was not seen.** The user's own words count nothing here. The end check then read the text
+   the live model writes for the job, such as "attach all six Word documents". The word "all" stood between the verb and the number,
+   so that became six documents to make. 11 of 13 likely job texts did this in a test on the unchanged code, with the same log lines.
+2. **A request that joins a job keeps the job's text,** so it was measured against the same six.
+3. **The log did not say what was missing,** only how many things.
+4. **The translation was "not confirmed" because of its layout alone.** Every word had been read back, once and in order, and the
+   direction too. But the lines did not look the same as the text that was written, and that by itself counted as doubt, even when only
+   empty lines differed. The log does not say which lines did. It is not about right to left: a new English email had it the same day.
+
+**What changed**
+- **Used is not made** (`skills/counted.py`, `_there`). Documents, tabs, sheets, slides and emails that a request reads, attaches, sends,
+  opens, moves, translates or changes are there already. So are "a summary of six documents", "an email with six documents" and "the six
+  documents you made". "Make six documents and attach them" still counts six, in all five languages. "Open six tabs" still opens six.
+- **The user's words come first** (`counted.from_job`). Where they speak of documents that are there, the job's text can't ask for new
+  ones. Voxling's own notes inside a job's text ("Said before it…", "Done for it already…") are not counted.
+- **Files attached to a draft, or changed, count as there** (`one_each.used`). Files that were only read count only when the number came
+  from the job's text and not from the user.
+- **Never a second set** (`JobWorker._only_uses_documents`). For such a request the worker drops every call that would make documents
+  at the end, whatever the check says. A mail or calendar page that was opened is no longer taken for an article to summarise.
+- **The log names the kinds**: `missing: documents 6 of 6`. Never the user's words, titles or paths.
+- **An email's words and parts decide** (`webmail._proven`). When every word, heading and list point was read back in order, only
+  empty lines or line breaks can differ, and that is told and is no doubt. The direction is read by itself, as before. A lost heading or list point
+  still counts as not confirmed. The log now gives the layout in numbers (`written h6 p12 li9 blank5; shown …`).
+
+**Not covered.** The real Gmail was not opened, so what exactly it did to the layout that evening is not known; the new log line will
+tell. The words are read by lists of verbs: a verb that is not in them, with "all six documents" and no other sign, is counted as neither.
+
+**Found and not changed.** In Chrome and Edge the number of a right-to-left list point is told as ". 1" and not "1. ", and
+`win/uia_text.py` takes it for text. An Arabic email with a numbered list is then judged as different and undone. And when the second half of a
+sentence comes after a fast job has ended, it is a new request (`Asked.rest_for` reaches a running job
+only). In one trial six documents were made in Documents, and then all six summaries once more in one
+document on the desktop. Counting and the end check give the same on `a4770f3` for those words and steps.
+
+**Measured** with real Gemini on stand-ins: ten runs, $0.79. The case nearest to the user's (`mail_six_rtl`: six documents
+summarised in a Gmail draft and attached, then "make the body right to left") ended the first request with nothing missing and nothing sent back
+in 2 of 2. The second request was right in 1 of 2: in the other the voice pressed keys itself instead of using the email skill, which this fix does
+not touch. `xl_to_gmail`, `mail_open_arabic` and `all_in_one` passed 2 of 2, and `one_each` 1 of 2 (the pause above).
+
+**Tests.** `test_documents_used.py` (new, 155): the user's two requests in a conversation, 13 job texts, and what is used and what is made in
+five languages. Six more in `test_mail_layout.py`. Full suite in six parts on a PC in use: 12,236 passed, 95 skipped (real
+windows, sound and hidden Office were left out on purpose), 4 failed and one error. Three of the four gave up after
+3 seconds and one measures time, while the PC was busy; all pass alone, and the new one among them now waits longer. The error: a hidden Word of `test_word_rewrite` was slow to quit.
+
+---
+
 ## 2026-12-23: Teams reported an error for a press that worked, and Voxling said the event could not be deleted
 Status: Pushed (not yet tried in the real Teams, Outlook or Google Calendar).
 Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 4 of 4
