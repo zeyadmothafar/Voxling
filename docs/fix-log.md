@@ -13,6 +13,87 @@ updated.
 
 ---
 
+## 2026-12-23: After a sneeze Voxling sometimes said "Bless you" and asked whether to go on, or said nothing more
+Status: Fixed on `claude/cough-carry-on-3b48a5`, not merged yet.
+
+**Seen.** With the change of the entry "A cough or a sneeze stopped Voxling" in place: "sometimes it continues fine and sometimes it
+says bless you and asks if I want it to continue". And once, at 18:55 on 23 Dec, nothing came until the user said "Can you continue?".
+
+**Why**
+1. **The judge's word was final.** When it took a sound for speech, the rest of the answer was thrown away at once. A voiced "Achoo!" is
+   a voice: no judge of the sound alone gets that right. If the service heard it too, it said "Bless you! Shall I go on?". If it did not,
+   nobody was going to say anything.
+2. **A series got the lower bar.** After a sound that was nearly speech, half the evidence was enough for 4 s. That is meant for a soft
+   "stop" said again, but coughs come in twos and threes: one or two windows like a voice were enough.
+3. The sound at 18:50:45 did not end the screen job. That job had failed by itself after 6.8 s, without a step; nothing cancelled it.
+
+**What changed**
+- **Only words end an answer** (`brain/live/overheard.py`, new). The voice pauses as fast as before, but nothing is dropped until it is
+  known what was said. Words: the rest is dropped, as before. Only a sound ("Achoo!", "[coughs]", "haha", in the five languages),
+  nothing at all, or nothing noticed by the service for 1.2 s: the voice goes on from the same place. "Shh", "no" and "ok" are words;
+  "mhm" is one when Voxling has just asked something.
+- **When the service had cut its answer**, it is asked to finish it. The note names the last words the user heard and the ones it had
+  written that nobody heard. Its reply to the sneeze is neither heard nor shown, and the caption goes on in the same line.
+- **A step or a job goes on.** Gemini takes the running call back at a sneeze and then makes it again. The run under way answers the
+  repeated call, so nothing is done twice. A job whose call was taken back still tells its end.
+- **A sneeze while Voxling is quiet** is no request: no answer, no line in the panel.
+- **The judge**: the lower bar for something said again now needs three windows like a voice.
+- **"Stop" costs no time.** The voice falls silent at the pause, before anything is decided.
+
+**Measured** with `scripts/speech_judge_bench.py measure --ears`: the real audio path in two simulated rooms, and a stand-in for the service
+that answers as `gemini-4-live` did in 164 clips. 2,004 scenes, the same sounds for both. "Before" is `785f8dd`.
+
+| Over Voxling's voice | before | after |
+|---|---|---|
+| One cough ended the answer | 20 of 174 (11%) | 0 of 180 |
+| One sneeze without a voice, one "Achoo!" | 8 of 60, 21 of 24 | 0 of 60, 0 of 24 |
+| One laugh | 16 of 89 (18%) | 0 of 96 |
+| Throat, "ahem", yawn, sniffle | 22 of 127 (17%) | 0 of 132 |
+| Door, knocks, typing, cup, chair | 14 of 174 (8%) | 0 of 180 |
+| Coughs in a row | 15 of 78 (19%) | 0 of 84 |
+| Sneezes in a row | 53 of 105 (50%) | 0 of 108 |
+| Laugh and cough, throat twice | 3 of 22, 16 of 59 | 0 of 24, 0 of 60 |
+| Words missed, from half as loud to twice as loud as Voxling | 51 of 411 (12%) | 51 of 432 (12%) |
+| - "Stop" | 4 of 36 | 4 of 36 |
+| Softly spoken words missed; said twice | 143 of 349 (41%); 35 of 209 (17%) | 145 of 360 (40%); 38 of 216 (18%) |
+| "Shh" missed | 2 of 16 | 2 of 16 |
+| From the start of "stop" to silence, middle value | 300 ms | 300 ms |
+| Voxling stopped itself before there was any sound | 76 of 2,004 | 0 of 2,004 |
+
+The stand-in writes a sound down as a sound; how often the real service does is below. The price: after a sound the voice waits longer than
+before, 0.8 s for a cough (0.55 s), 1.4 s for an "Achoo!" (0.3 s), about 2 s for a series.
+
+**With the real Gemini Live** (simulated sound, no microphone or loudspeaker; about $1.62). The code before: "Bless you!" and the end of the
+answer in 3 of 3 sneezes. After, with the points under "Found on the way" settled:
+- One sneeze in the middle of a long answer: 18 of 20 went on (15 heard to the end of the explanation, 3 cut short by the trial).
+  "Bless you" was never heard. One sentence lost its first word. In the other two the service had written the sneeze down as words,
+  "O que é isso?" and "Let's you.": the answer ended, and after the second one Voxling asked whether to go on.
+- Two or three in a row: 9 of 9 went on; one lost a few words.
+- During a step of 5 to 9 s: the step ran once and only its result was told in 8 of 9. In the ninth the sneeze was "アチュー": taken for
+  Japanese, it stopped the step, which then ran again.
+- In Arabic: 2 of 2. "Stop", "استنى", "خلاص" and a soft "stop": silent after 0.08 to 0.19 s, and the answer was over, 9 of 9.
+- What went wrong there is changed: sneezes in other languages and scripts, "Let's you" and its like, and a few words in a language the
+  user has not spoken, which count only when said again ("stop" and its like always count). With the last code 5 of 5 were right.
+
+**Found on the way**, each with a test now: the model goes on after the last word it *wrote*, not the last one heard, so a sentence lost words
+until the note named them; its reply to a second sneeze is often the rest of the answer, and a second note cut that off; a short
+"Bless you!" can be complete before the note arrives; the same step was made twice.
+
+**Not covered.** Every sound here is synthetic. **The service can still take a sneeze for words** of the user's own language; then the
+answer ends as after any words. One and the same clip was "It's you", "Let's you", "O que é isso?" and "¿Dónde estuvo?". A soft word that
+the service itself does not notice (4 of 36 mostly soft ones) only makes a pause of 1.2 s; said again, louder, it works. If the words come
+later than that (a very slow connection), the voice has gone on by then, and stops when they come. OpenAI Realtime and the other
+providers have the same code and tests with stand-ins, and were not tried for real.
+
+**Tests.** `test_live_carry_on.py`, `test_live_sound_words.py` (both new), and more in `test_live_cough.py`, `test_voice_judge.py`,
+`test_voice_stream.py`, `test_live_spoken.py`, `test_live_openai.py`, `test_live_cascade.py`. `scripts/sneeze_probe.py` repeats the
+trials with real Gemini. Full suite in parallel parts: 11,756 passed, 21 skipped; the 47 tests that need the real screen or sound device
+were left out. One test with a real Excel found it busy, next to ten other parts, and passes alone. In one process,
+`test_open_models.py` before `test_audit4_memory_practice_history.py` or `test_instant_languages.py` gets stuck in the restyling of
+left-over windows (`ui/open_models_guide.py`), which this change does not touch; apart they pass.
+
+---
+
 ## 2026-12-23: An event for Friday was saved on Wednesday, and Google Calendar events were left for the user to save
 Status: Pushed (not yet tried in the real Teams or Google Calendar).
 

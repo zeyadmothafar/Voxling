@@ -151,7 +151,8 @@ Rules that keep it safe and cheap:
   service's reply to the sound is neither heard nor shown, and an answer it had
   cut is finished on a note that names the last words heard and the ones that
   were not. A step or job goes on too: a call the service took back for the
-  sound still runs, and its result goes as a note. "Shh" is a word, and "mhm"
+  sound still runs, and answers the same call when the model makes it again
+  (nothing runs twice); else its result goes as a note. "Shh" is a word, and "mhm"
   is one after a question.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
