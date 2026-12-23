@@ -14,7 +14,9 @@ updated.
 ---
 
 ## 2026-12-23: Teams reported an error for a press that worked, and Voxling said the event could not be deleted
-Status: not merged yet (branch `claude/look-first-7083e5`).
+Status: Pushed (not yet tried in the real Teams, Outlook or Google Calendar).
+Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 4 of 4
+calendar jobs were right, two of them with a press that worked and reported an error.
 
 **Seen.** On `785f8dd` with the new Teams, the user asked for an event to be deleted and said yes. Voxling's first try ended after
 6.7 s, the screen worker found no such event and pressed nothing, and the user heard that the event could not be deleted. It was
@@ -66,7 +68,9 @@ an unlocked screen were skipped.
 ---
 
 ## 2026-12-23: Six documents were asked for and one was made
-Status: not merged yet (branch `claude/one-each-3fb195`; not yet tried with the real Yahoo News and Word).
+Status: Pushed (not yet tried with the real Yahoo News and Word).
+Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins the user's
+sentence made six documents in 2 of 2, and "all of them in one" made one.
 
 **Seen** on `785f8dd`. "I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a
 Word document on my desktop." Six documents were meant. One was made with all six summaries, and Voxling said that five were missing.
@@ -124,7 +128,9 @@ killed 50 ms after it starts to save) also fails now and then without this chang
 ---
 
 ## 2026-12-23: After a sneeze Voxling sometimes said "Bless you" and asked whether to go on, or said nothing more
-Status: Fixed on `claude/cough-carry-on-3b48a5`, not merged yet.
+Status: Pushed (not yet tried with a real cough and microphone).
+Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 5 of 5
+sneezes and coughs went on without a remark, and "stop", a soft "stop" and "خلاص" stopped it, 3 of 3.
 
 **Seen.** With the change of the entry "A cough or a sneeze stopped Voxling" in place: "sometimes it continues fine and sometimes it
 says bless you and asks if I want it to continue". And once, at 18:55 on 23 Dec, nothing came until the user said "Can you continue?".
