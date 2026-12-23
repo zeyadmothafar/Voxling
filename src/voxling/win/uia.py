@@ -26,6 +26,9 @@ How it works
   bounded time. A handler that does not return (it opened a modal dialog, say)
   is reported as "done, the app is still busy with it", not as a hang or a
   failure.
+* A pattern call that raises after the app had it is neither done nor refused:
+  the press may have worked (``ActionResult.sent``). It is never tried a second
+  way in the same call; the caller looks at the result first.
 
 Observed provider behaviour (Windows 10 22H2)
 ---------------------------------------------
@@ -56,6 +59,9 @@ Observed provider behaviour (Windows 10 22H2)
   That brings its window to the front only if that app is allowed to take the
   foreground at that moment (for example, it was just started by the app the
   person is using).
+* A press can work and still raise (new Teams, 23 Dec 2026: 0x80131509 while an
+  event was being deleted, and the event was gone): the control may go away
+  while its own handler runs.
 * Qt offers the Value pattern on every control, so ``set_value`` is only
   listed for roles that hold a value, and is checked by reading back. In an
   open Qt combo box, selecting a row highlights it but does not choose it;
@@ -94,6 +100,7 @@ TRANSACTION_TIMEOUT_MS = 1200  # UIA: one call into a provider
 QUEUE_WAIT_S = 8.0  # waiting for other callers' work to finish
 MAX_ZOMBIE_WORKERS = 4
 MAX_BLOCKED_ACTIONS = 6
+RAISED_S = 60.0  # how long a press that raised is remembered (``_act_invoke``)
 WARM_RETRY_S = 30.0  # how often a thin Chromium window is given time to build its tree
 NAME_MAX = 80
 VALUE_MAX = 200
@@ -318,6 +325,16 @@ def reading_order(items: list[Any], rect_of: Callable[[Any], Rect]) -> list[Any]
 _E_ACCESSDENIED = 0x80070005
 _UIA_E_ELEMENTNOTENABLED = 0x80040200
 _UIA_E_TIMEOUT = 0x80131505
+# Raised by the call itself, these say that the app did not carry it out. Anything else raised there (0x80131509,
+# UIA_E_INVALIDOPERATION, or a control that has gone) leaves open whether it did.
+_REFUSED_HRESULTS = frozenset({
+    _UIA_E_ELEMENTNOTENABLED, _E_ACCESSDENIED,
+    0x80040204,  # UIA_E_NOTSUPPORTED
+    0x80004001,  # E_NOTIMPL
+    0x80020003,  # DISP_E_MEMBERNOTFOUND
+    0x80010001,  # RPC_E_CALL_REJECTED
+    0x8001010A,  # RPC_E_SERVERCALL_RETRYLATER
+})
 _STALE_HRESULTS = frozenset(
     {
         0x80040201,  # UIA_E_ELEMENTNOTAVAILABLE
@@ -804,7 +821,7 @@ def line_side(left: float, right: float, lines: list[tuple]) -> str:
 class _Ref:
     """What ``Element.ref`` holds: the live COM element and what the snapshot knew."""
 
-    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure")
+    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure", "sent")
 
     def __init__(self, el: Any, hwnd: int, raw: Rect, flags: int, role: str, name: str, secure: bool) -> None:
         self.el = el  # IUIAutomationElement
@@ -814,6 +831,7 @@ class _Ref:
         self.role = role
         self.name = name
         self.secure = secure
+        self.sent = False  # the app was given the last action: whatever is raised after that, it may have worked
 
     def __repr__(self) -> str:  # never show anything about the element
         return "<uia element>"
@@ -1184,6 +1202,9 @@ class UIAElements:
         self._serial = 0
         self._closed = False
         self._blocked_actions = 0
+        # (window, role, name, place) -> (pattern, when) of a press that raised: a caller that presses the same control
+        # again has looked and seen nothing happen, so the other ways come first then.
+        self._raised: dict[tuple, tuple[str, float]] = {}
         self._warm: dict[int, float] = {}
         self._suspect: dict[int, float] = {}  # pid -> when one of our actions was left blocked inside it
         self._timed_out = False
@@ -1240,7 +1261,9 @@ class UIAElements:
 
         ``needs_drive`` means the control has no way to do this without the
         real pointer or keyboard. A call that the app does not return from in
-        about 1.5 s comes back ``ok`` with "still busy" in ``detail``.
+        about 1.5 s comes back ``ok`` with "still busy" in ``detail``. ``sent``
+        on a failure means that the app had the action when it raised, so it may
+        have worked: look at the result before saying so or doing it again.
         """
         if action not in ELEMENT_ACTIONS:
             return ActionResult(False, error="bad_command", detail="Unknown element action.")
@@ -1248,12 +1271,13 @@ class UIAElements:
         if not isinstance(ref, _Ref):
             return ActionResult(False, error="stale_element", detail="That element is no longer on screen.")
         try:
+            ref.sent = False
             return self._submit(lambda ctx: self._act(ctx, element, ref, action, text), ACT_WAIT_S * 2 + 3.0)
         except UIAError as exc:
-            return ActionResult(False, error="failed", detail=str(exc))
+            return ActionResult(False, error="failed", detail=str(exc), sent=ref.sent)
         except Exception as exc:  # noqa: BLE001 - a bug here must not take the agent loop down
             log.error("element action failed unexpectedly: %s", type(exc).__name__, exc_info=True)
-            return ActionResult(False, error="failed", detail="The action failed unexpectedly.")
+            return ActionResult(False, error="failed", detail="The action failed unexpectedly.", sent=ref.sent)
 
     def is_current(self, element: Element) -> bool:
         """Is the element still on screen, enabled or disabled as it was, and where its snapshot saw it?
@@ -2687,10 +2711,12 @@ class UIAElements:
                     return "fixed"
                 r = ref.el.CurrentBoundingRectangle
                 w, h = r.right - r.left, r.bottom - r.top
+                ref.sent = True
                 p.Move(a - w / 2, b - h / 2)
             else:
                 if not p.CurrentCanResize:
                     return "fixed"
+                ref.sent = True
                 p.Resize(max(1.0, a), max(1.0, b))
             return True
 
@@ -2699,12 +2725,17 @@ class UIAElements:
             verb = "moved" if action == "move_to" else "resized"
             return ActionResult(False, error="needs_drive", detail="%s cannot be %s without the pointer." % (_cap(label), verb))
         done = ("Moved %s." if action == "move_to" else "Resized %s.") % label
-        return self._finish(outcome, "uia-transform", done, label)
+        return self._finish(outcome, "uia-transform", done, label, ref.sent)
 
-    def _failure(self, exc: BaseException, label: str) -> ActionResult:
+    def _failure(self, exc: BaseException, label: str, sent: bool = False) -> ActionResult:
+        """``sent``: the app had the action already. Then only a clear refusal says that nothing happened."""
         if isinstance(exc, UIAError):
             return ActionResult(False, error="failed", detail=str(exc))
         hr = _hresult(exc)
+        if sent and hr not in _REFUSED_HRESULTS:
+            log.info("element action raised after it was sent: hresult %08x", hr)
+            return ActionResult(False, error="failed", sent=True, detail=(
+                "The app gave an error on %s, but it may have worked. Look at the result before doing it again." % label))
         if hr in _STALE_HRESULTS:
             return ActionResult(False, error="stale_element", detail="%s is no longer on screen." % _cap(label))
         if hr == _UIA_E_ELEMENTNOTENABLED:
@@ -2718,7 +2749,7 @@ class UIAElements:
         log.info("element action failed: hresult %08x", hr)
         return ActionResult(False, error="failed", detail="The app refused the action on %s." % label)
 
-    def _finish(self, outcome: tuple[str, Any], via: str, done: str, label: str) -> ActionResult:
+    def _finish(self, outcome: tuple[str, Any], via: str, done: str, label: str, sent: bool = False) -> ActionResult:
         """Turn a bounded call's outcome into a result (``None`` result = pattern missing)."""
         kind, payload = outcome
         if kind == "timeout" or (kind == "error" and _hresult(payload) == _UIA_E_TIMEOUT
@@ -2727,31 +2758,34 @@ class UIAElements:
             self._timed_out = True
             return ActionResult(True, via=via, detail=done.rstrip(".") + "; the app is still busy with it.")
         if kind == "error":
-            return self._failure(payload, label)
+            return self._failure(payload, label, sent)
         return ActionResult(True, via=via, detail=done)
 
     def _run(self, ctx: _Ctx, ref: _Ref, pattern: str, call: Callable[[Any], Any], via: str, done: str,
              missing: str) -> ActionResult:
         """Call one pattern method; ``needs_drive`` when the element has no such pattern."""
+        ref.sent = False
 
         def work() -> bool:
             p = ctx.pattern(ref.el, pattern)
             if p is None:
                 return False
+            ref.sent = True
             call(p)
             return True
 
         outcome = self._bounded(work)
         if outcome == ("ok", False):
             return ActionResult(False, error="needs_drive", detail=missing)
-        return self._finish(outcome, via, done, ('"%s"' % ref.name) if ref.name else "the %s" % ref.role)
+        return self._finish(outcome, via, done, ('"%s"' % ref.name) if ref.name else "the %s" % ref.role, ref.sent)
 
     def _act_invoke(self, ctx: _Ctx, ref: _Ref, label: str, text: str = "") -> ActionResult:
         """Do what a click on the control does.
 
         The Invoke pattern first, then the way that fits the role (toggle a
         check box, select a tab, open a combo box, focus a field), then the
-        legacy default action.
+        legacy default action. A way that raised after the app had it ends the
+        call: the next way would press the control a second time.
 
         One exception: rows of classic lists (Win32, Explorer, WinForms). There
         Invoke is the double-click ("open this file"), while a click only
@@ -2798,12 +2832,20 @@ class UIAElements:
         for extra in (toggle, select, expand):
             if extra not in steps and not closed:
                 steps.append(extra)
+        key = (ref.hwnd, role, ref.name, ref.raw)
+        raised, when = self._raised.pop(key, ("", 0.0))
+        if time.monotonic() - when < RAISED_S and not (role == "row" and ref.flags & F_CLASSIC):  # there Invoke opens it
+            steps.sort(key=lambda step: step[0] == raised)  # that way comes last now; the others keep their order
         last: ActionResult | None = None
         for pattern, call, via, done in steps:
             result = self._run(ctx, ref, pattern, call, via, done, "")
             if result.ok and via == "uia-select":
                 self._announce_selection(ctx, ref)
-            if result.ok or result.error in ("stale_element", "element_disabled"):
+            if result.sent:
+                if len(self._raised) > 32:
+                    self._raised.clear()
+                self._raised[key] = pattern, time.monotonic()
+            if result.ok or result.sent or result.error in ("stale_element", "element_disabled"):
                 return result
             if result.error != "needs_drive":
                 last = result  # the pattern exists but refused: try the next way
@@ -2826,8 +2868,10 @@ class UIAElements:
                 for _ in range(3):  # a three-state box may need two steps
                     if p.CurrentToggleState == target:
                         return True
+                    ref.sent = True
                     p.Toggle()
                 return p.CurrentToggleState == target or "wrong"
+            ref.sent = True
             p.Toggle()
             return True
 
@@ -2838,7 +2882,7 @@ class UIAElements:
             )
         if outcome == ("ok", "wrong"):
             return ActionResult(False, error="failed", detail="%s did not change to the state asked for." % _cap(label))
-        return self._finish(outcome, "uia-toggle", "Toggled %s." % label, label)
+        return self._finish(outcome, "uia-toggle", "Toggled %s." % label, label, ref.sent)
 
     def _act_expand(self, ctx: _Ctx, ref: _Ref, label: str, text: str) -> ActionResult:
         want = text.strip().lower()
@@ -2850,6 +2894,7 @@ class UIAElements:
             state = p.CurrentExpandCollapseState
             if state == 3:
                 return "leaf"
+            ref.sent = True
             if want in ("expand", "open", "expanded"):
                 if state == 0:
                     p.Expand()
@@ -2869,7 +2914,7 @@ class UIAElements:
             )
         if outcome == ("ok", "leaf"):
             return ActionResult(False, error="failed", detail="%s has nothing to expand." % _cap(label))
-        return self._finish(outcome, "uia-expand", "Expanded or collapsed %s." % label, label)
+        return self._finish(outcome, "uia-expand", "Expanded or collapsed %s." % label, label, ref.sent)
 
     def _act_set_value(self, ctx: _Ctx, ref: _Ref, label: str, text: str) -> ActionResult:
         needs_drive = ActionResult(
@@ -2892,7 +2937,9 @@ class UIAElements:
                     number = float(text.strip().replace(",", "."))
                 except ValueError:
                     return "nan"
-                rng.SetValue(max(rng.CurrentMinimum, min(rng.CurrentMaximum, number)))
+                number = max(rng.CurrentMinimum, min(rng.CurrentMaximum, number))
+                ref.sent = True
+                rng.SetValue(number)
                 return "ok"
             p = ctx.pattern(ref.el, "Value")
             if p is None:
@@ -2910,6 +2957,7 @@ class UIAElements:
                     before = p.CurrentValue
                 except (ctx.COMError, OSError):
                     before = None
+            ref.sent = True
             p.SetValue(text)
             if secure or before is None:
                 return "ok"
@@ -2935,7 +2983,7 @@ class UIAElements:
                     False, error="needs_drive",
                     detail="%s did not accept the text; it has to be typed with the keyboard." % _cap(label),
                 )
-        result = self._finish(outcome, "uia-value", "Set %s." % label, label)
+        result = self._finish(outcome, "uia-value", "Set %s." % label, label, ref.sent)
         if result.ok and ref.role == "combobox":
             self._announce_selection(ctx, ref)
         return result

@@ -514,7 +514,11 @@ def _outlook(title: str, when: When, details: str, location: str, attendees: lis
             item.MeetingStatus = 1  # olMeeting: an invitation the user sends, never Voxling
             item.RequiredAttendees = "; ".join(attendees)
         else:
-            item.Save()
+            try:
+                item.Save()
+            except Exception:  # noqa: BLE001 - stored all the same? Then no other calendar gets a second one
+                if not bool(getattr(item, "Saved", False)):
+                    raise
         try:
             item.Display(False)
         except Exception as exc:  # noqa: BLE001 - it is made (and saved when it had no attendees)

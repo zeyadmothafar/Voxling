@@ -1164,7 +1164,8 @@ TASKS += [
 
 # 22 Dec 2026, the evening: an event in Google Calendar is deleted, moved and renamed by the calendar skill, not by the
 # screen worker. The app's own skill and its own question, on the tests' made-up page (tests/google_page.py) in memory.
-def _google(lang: str = "en", series: bool = False) -> Callable[[World], None]:
+def _google(lang: str = "en", series: bool = False, raised: str = "") -> Callable[[World], None]:
+    """``raised``: the first press on the control with that key works, and Windows reports an error for it all the same."""
     def setup(w: World) -> None:
         import pytest
 
@@ -1176,7 +1177,14 @@ def _google(lang: str = "en", series: bool = False) -> Callable[[World], None]:
         w.google = GooglePage([event("Budget", today, "09:00", "10:00"),
                                *(event("dummy event", d, "22:00", "22:30", series="s" if series else "") for d in days)],
                               lang=lang, at=today, today=today)
+        press, left = w.google.press, [raised] if raised else []
+
+        def raises(item: Any) -> bool | None:
+            ok, key = press(item), item.ref[1] if isinstance(item.ref, tuple) else item.ref
+            return left.clear() if key in left else ok  # None: it raised after it was sent
+
         patch = pytest.MonkeyPatch()
+        patch.setattr(w.google, "press", raises)
         install(patch, w.google)
         patch.setattr(calendar, "NOW", lambda: datetime.combine(today, datetime.min.time()).replace(hour=8, minute=30))
         w.undo = patch.undo
@@ -1193,6 +1201,8 @@ GOOGLE_NOTE = '[Voxling] In front: chrome, window "Google Calendar - Week of Dec
 TASKS += [
     Task("google_delete", "google", "Delete the dummy event today at 10 pm.", lambda w, s: _left(w), GOOGLE_NOTE, steps=1,
          setup=_google()),
+    Task("google_delete_raised", "google", "Delete the dummy event today at 10 pm.", lambda w, s: _left(w), GOOGLE_NOTE, steps=1,
+         setup=_google(raised="delete")),
     Task("google_move", "google", "Move the dummy event today at 10 pm to 4 pm.", lambda w, s: _left(w, ("dummy event", 960)),
          GOOGLE_NOTE, steps=1, setup=_google()),
     Task("google_rename", "google", "Rename the dummy event today at 10 pm to Lunch with Sam.",
@@ -1213,6 +1223,8 @@ def _parties(w: World, *days: int, emails: int = 0) -> bool:
 TASKS += [
     Task("google_make", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party.",
          lambda w, s: _parties(w, 1), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_make_raised", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party.",
+         lambda w, s: _parties(w, 1), GOOGLE_NOTE, steps=1, setup=_google(raised="save")),
     Task("google_same", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party.",
          lambda w, s: _parties(w, 1, 2), GOOGLE_NOTE, steps=1, setup=_google(), first=lambda w, s: _parties(w, 1),
          then=("Create the same event on my Gmail calendar for the day after tomorrow, please.",)),

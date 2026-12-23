@@ -20,7 +20,9 @@ when the thing is gone (the calendar may select the next event by itself, and De
 with the job.
 
 ``hand_over`` / ``take``: the calendar skill's yes, when its own way did not work and the same deletion goes on as a
-screen job. It covers that one event, by its name and start time.
+screen job. It covers that one event, by its name and start time. When the skill had pressed its button for it already
+(``pressed``), the event may be gone before the screen job begins: ``settle`` looks once more with the skill's own look, so
+"there is no such event" is not told as a failure.
 
 Pure Python, no Qt, no Windows. Nothing here is logged or kept: names of things on the screen stay in memory.
 """
@@ -30,7 +32,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 
 from .safety import label_risk
 
@@ -109,6 +111,19 @@ class Yes:
     acted_at: float = 0.0  # when the last step it covered ran
     missed: bool = False  # that step changed nothing on the screen
     gone: bool = False  # the thing went from the screen after that step: it is done, but for a late dialog
+    # Handed over by a skill:
+    pressed: bool = False  # the skill's own press for it went to the app, and was not seen to work
+    look: Callable[[], Awaitable[tuple[bool | None, str]]] | None = None  # is it done? (None: can't tell), what was seen
+    skill: str = ""  # the skill, and its step in words, as the receipt has it
+    step_text: str = ""
+
+    async def settle(self) -> str:
+        """After a job that did not get it done: what the skill's own look saw when it is done after all, else "". Only
+        when something was pressed for it; a thing that was never there was not deleted."""
+        if self.look is None or not (self.pressed or self.uses):
+            return ""
+        done, seen = await self.look()
+        return seen if done is True else ""
 
 
 @dataclass
@@ -245,10 +260,13 @@ class Consent:
 _handed: list[Yes] = []
 
 
-def hand_over(kind: str, thing: str, start: str = "", *, clock: Callable[[], float] = time.monotonic) -> None:
+def hand_over(kind: str, thing: str, start: str = "", *, pressed: bool = False,
+              look: Callable[[], Awaitable[tuple[bool | None, str]]] | None = None, skill: str = "", step: str = "",
+              clock: Callable[[], float] = time.monotonic) -> None:
     """The user said yes to this in a skill that then could not do it: the screen job that goes on with it does not
-    ask again."""
-    _handed[:] = [Yes(kind, fold(thing), clock(), step=-1, clock=start)] if thing and start else []
+    ask again. ``pressed``, ``look``, ``skill`` and ``step``: see ``Yes``."""
+    _handed[:] = [Yes(kind, fold(thing), clock(), step=-1, clock=start, pressed=pressed, look=look, skill=skill,
+                      step_text=step)] if thing and start else []
 
 
 def take(job: str, *, clock: Callable[[], float] = time.monotonic) -> Yes | None:
