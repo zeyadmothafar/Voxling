@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **The caption follows the voice.** Voxling's words now appear above the orb one
+  by one as you hear them, instead of a sentence at a time. They stop when the
+  voice pauses or you talk over it, words already there stay where they are,
+  and Arabic grows from the right. The panel and screen readers still get whole
+  sentences.
+
 - **Clicking through an app is about twice as fast.** On the screen, a small
   fast model now takes the plain steps ("Notifications", that switch, "Apply")
   when it is sure of them, and the bigger model takes the rest. Deleting an

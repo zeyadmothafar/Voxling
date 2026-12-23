@@ -176,6 +176,10 @@ class _Events:
     def caption(self, who: str, text: str, final: bool) -> None:
         self.c.bridge.caption.emit(who, text, bool(final))
 
+    def voice_caption(self, line: int, text: str, spoken: int, final: bool) -> None:
+        """The orb's caption, word by word as the voice says it (the panel gets whole sentences: ``caption``)."""
+        self.c.bridge.voiceCaption.emit(int(line), text, int(spoken), bool(final))
+
     def live_usage(self, info: dict) -> None:
         self.c.bridge.liveUsage.emit(dict(info))
 
