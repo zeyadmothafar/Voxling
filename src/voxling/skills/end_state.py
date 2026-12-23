@@ -8,7 +8,8 @@ settled it, and a repeated step refused because its result was there already was
 
 * **What is there** (``there``): what the steps made, and the charts and files read again now.
 * **What is missing** (``missing``): the things the request counts or describes (documents, tabs, the set of charts)
-  that are not there.
+  that are not there. The user's own words are counted first, the job's text only where they leave it open; things the
+  request only uses ("attach the six documents") are not things to make, and files attached to a draft are there.
 * **What can be made now** (``todo``): the calls that make exactly what is missing, from the texts and pages the job already
   has (``one_each``). The worker runs them before it ends (23 Dec 2026: "five are missing" was told instead).
 * **What stays open** (``doubts``, ``failed``): changes nothing could confirm, and changes that did not take. A step's
@@ -124,6 +125,7 @@ class Step:
 class EndState:
     there: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    short: list[str] = field(default_factory=list)  # the same by kind and number only ("documents 5 of 6"), for the log
     doubts: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)  # a change that a reading shows did not take
     stumbles: list[str] = field(default_factory=list)  # steps that did not work, and nothing shows it mattered
@@ -521,17 +523,22 @@ class _Counted:
     """What a request counts, compared with what the steps made."""
 
     missing: list[str] = field(default_factory=list)
+    short: list[str] = field(default_factory=list)
     all_there: bool = False
     together: list[str] = field(default_factory=list)
     todo: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+
+ALL_IN_ONE = "one document for all"  # in the log
 
 
 def _names(rows: list[str], why: str = "") -> str:
     return _clip("; ".join(rows), 420) + (f" ({why})" if why else "")
 
 
-def _documents(steps: list[Step], n: int, how: counted.Spread, words: str, job: str) -> _Counted | None:
-    """The documents of a request that asks for ``n``; None when these steps were not about them."""
+def _documents(steps: list[Step], n: int, how: counted.Spread, words: str, job: str, theirs: bool = True) -> _Counted | None:
+    """The documents of a request that asks for ``n``; None when these steps were not about them. ``theirs``: the user's own
+    words ask for them, not only the job's text."""
     items = one_each.known_items(steps).of(n)
     each = how.kind == counted.EACH
     there = [d for d in one_each.made(steps, items if each else [], n if each else 0, words)
@@ -541,9 +548,15 @@ def _documents(steps: list[Step], n: int, how: counted.Spread, words: str, job: 
     held = any(s.data.get("one_each") for s in steps)
     if not there and not held and not (counted.speaks_of("documents", job) and not any(_opaque(s, "documents") for s in steps)):
         return None
+    if not there and not held and len(one_each.used(steps, read=not theirs)) >= n:
+        out.all_there = not how.also_one  # none was made here: the ones that were attached or changed are the ones meant
+        out.missing += [] if out.all_there else ["the one Word document that holds all of them together"]
+        out.short += [] if out.all_there else [ALL_IN_ONE]
+        return out
     if len(own) >= n:
         if how.also_one and not out.together:
             out.missing.append("the one Word document that holds all of them together")
+            out.short.append(ALL_IN_ONE)
         out.all_there = not out.missing
         return out
     short = n - len(own)
@@ -551,13 +564,15 @@ def _documents(steps: list[Step], n: int, how: counted.Spread, words: str, job: 
         out.todo = one_each.documents_todo(steps, n, words, EXISTS) if each else []
     why = one_each.why_missing(steps, items, own, short)
     out.missing.append(f"{short} of the {n} Word documents" + (f": {_names(why)}" if why else ""))
+    out.short.append(f"documents {short} of {n}")
     if how.also_one and not out.together:
         out.missing.append("the one Word document that holds all of them together")
+        out.short.append(ALL_IN_ONE)
     return out
 
 
 def _count_missing(asked: dict[str, int], steps: list[Step], how: counted.Spread, words: str, job: str,
-                   read: dict[str, int]) -> _Counted:
+                   read: dict[str, int], theirs: bool = True) -> _Counted:
     """What the request counts (six documents, six tabs) and these steps did not make, and the calls that make it. ``read``:
     how many there are of a kind that was counted by reading it now."""
     from .runner import _COUNTED, _made_keys
@@ -577,10 +592,10 @@ def _count_missing(asked: dict[str, int], steps: list[Step], how: counted.Spread
                 if kind in ("summaries", "stories"):
                     keys = [f"page {i}" for i in range(int(s.data.get("read") or s.data.get("made") or 0))]
             have.setdefault(kind, {}).update({_flat(k): str(k) for k in keys})
-    docs = _documents(steps, asked["documents"], how, words, job) if asked.get("documents") else None
+    docs = _documents(steps, asked["documents"], how, words, job, theirs) if asked.get("documents") else None
     if docs is not None:
         known = True
-        out.missing, out.together, out.todo = docs.missing, docs.together, docs.todo
+        out.missing, out.short, out.together, out.todo = docs.missing, docs.short, docs.together, docs.todo
     for kind, n in asked.items():
         if kind not in _COUNTED or kind == "documents" or kind in ("summaries", "stories") and docs is not None:
             continue  # a document of each: it says itself which one could not be read
@@ -592,6 +607,7 @@ def _count_missing(asked: dict[str, int], steps: list[Step], how: counted.Spread
         known, there = True, read.get(kind, len(keys))
         if there < n:
             out.missing.append(f"{n - there} of the {n} {_COUNTED[kind][0]}")
+            out.short.append(f"{kind} {n - there} of {n}")
             if kind == "tabs":
                 out.todo += one_each.tabs_todo(steps, n, keys)
     out.all_there = known and not out.missing
@@ -734,9 +750,12 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
             open_.append(s)
     until = started + ALL_S
     wanted = chart_wishes.wishes(request) or chart_wishes.wishes(also)
-    asked = (items_asked(request) if asked is None else asked) or items_asked(also)
+    asked = items_asked(request) if asked is None else asked
     how = spread(request) if how is None else how
-    how = how if how.kind != counted.OPEN else spread(also)
+    theirs = bool(asked.get("documents")) or bool(how)
+    if not asked or not how:  # their words leave it open: the job's text, for what they did not speak of as there already
+        job_asked, job_how = counted.from_job(request, also)
+        asked, how = asked or job_asked, how or job_how
     if how.kind == counted.ONE:
         asked = {k: v for k, v in asked.items() if k != "documents"}
     out.charts, _read = await _charts_now(steps) if call is not None else ([], False)
@@ -771,15 +790,18 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
     if asked.get("sheets"):
         n = await _sheets_there(steps, call)
         asked, read = (asked, {"sheets": n}) if n is not None else ({k: v for k, v in asked.items() if k != "sheets"}, {})
-    count = _count_missing(asked, steps, how, request or also, also or request, read)
+    count = _count_missing(asked, steps, how, request or also, also or request, read, theirs)
     if any(s.name == "web.articles_to_docs" and s.data.get("missing") for s in open_) and not asked.get("documents"):
         last = [s for s in steps if s.name == "web.articles_to_docs"][-1]
         count.missing.append(f"{last.data.get('missing')} of the {last.data.get('asked')} Word documents")
+        count.short.append(f"documents {last.data.get('missing')} of {last.data.get('asked')}")
     out.missing += count.missing
+    out.short += count.short
     out.matched, out.todo, out.together = count.all_there, count.todo, count.together
     if wanted and out.charts:
         gone = chart_wishes.missing(wanted, out.charts)
         out.missing += gone
+        out.short += [f"charts {len(gone)}"] if gone else []
         out.matched = (out.matched or not count.missing) and not gone
         out.todo += [("office.excel_chart", args) for args in chart_wishes.to_add(wanted, out.charts)] if gone else []
         if gone:  # said once, as what is missing
@@ -787,8 +809,9 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
             out.visible = [d for d in out.visible if d in out.doubts]
     out.there = _made(steps, out.charts, left, out.together)
     out.seconds = time.monotonic() - started
-    log.info("end of the job: %d there, %d missing, %d not confirmed, %d did not take, %d settled, %.0f ms",
-             len(out.there), len(out.missing), len(out.doubts), len(out.failed), len(out.settled), out.seconds * 1000)
+    log.info("end of the job: %d there, %d missing, %d not confirmed, %d did not take, %d settled, %.0f ms%s",
+             len(out.there), len(out.missing), len(out.doubts), len(out.failed), len(out.settled), out.seconds * 1000,
+             f"; missing: {', '.join(out.short)}" if out.short else "")
     return out
 
 
