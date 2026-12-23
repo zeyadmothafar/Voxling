@@ -199,6 +199,17 @@ draft releases.
 
 ### Fixed
 
+- **"The same on my Gmail calendar" makes the event there.** An event was made in
+  Teams and deleted again; asked for the same one in Google Calendar, Voxling said
+  "done" and had made nothing. What it did in one calendar no longer counts for
+  another, and it never deletes or changes an event when your last words ask for a
+  new one. "Gmail", "gcal" and "Google Calendar" all mean the same calendar now. A
+  yes to deleting an event in Teams does not count for one of the same name in
+  Google.
+- **A deleted event is seen to be gone in a full week.** When the calendar said
+  "+1 more", Voxling could not tell whether the event had gone. It now compares the
+  place where the event was with what is there afterwards. When the calendar has
+  changed in any other way, it still says that it could not check.
 - **A deleted event is called deleted, even when the app reports an error.** Teams
   can report an error for a button press that worked. Voxling then said that an
   event could not be deleted when it was already gone. It now looks at the

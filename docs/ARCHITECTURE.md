@@ -638,6 +638,10 @@ for both paths:
   is read and saved in the same way (`google_calendar.make`); with guests the
   runner asks first. `calendar_check.remember` keeps the event made last, and
   `same_event` fills a call for "the same event" from it.
+  What is remembered between calls (the event made, a Delete that was pressed,
+  the open question, a yes handed over) names its calendar and counts for that
+  one only. `calendar_change.settle_action` refuses a deletion or a change when
+  the user's newest line plainly asks for a new event (`skills/event_words.py`).
 
 - *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
   registered skills and `args` the arguments as JSON text (the Gemini schema
