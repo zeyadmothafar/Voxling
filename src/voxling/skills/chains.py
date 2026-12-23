@@ -152,11 +152,12 @@ class _Steps:
         data: dict[str, Any] = {"failed_step": name, "status": status, "done": self.names}
         if data_in:
             data["step_data"] = data_in
-            for key in ("needs_place", "question"):  # "where should I save it?": ask, then call the chain again
+            # "where should I save it?", "please do the check in the open tab": ask, then call the chain again
+            for key in ("needs_place", "question", "ask_user", "wall"):
                 if key in data_in:
                     data[key] = data_in[key]
         summary = f"Stopped at {name}: {reason}{self._before()}"
-        if data_in.get("needs_place"):
+        if data_in.get("needs_place") or data_in.get("wall"):
             summary += f" After the user answers, call {self.chain} again with the same arguments."
         elif self.done:
             summary += " Carry on from there with the single skills; do not redo the steps that worked."
@@ -1057,7 +1058,7 @@ def _earlier_stories(memory: dict | None, args: dict[str, Any], count: int, star
 async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     import time as _time
 
-    from . import web_read
+    from . import web_links, web_read
 
     steps = _Steps(ARTICLES_DOCS)
     memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
@@ -1088,6 +1089,8 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
         if start > 1:
             find["start"] = start
         out = await steps.do("web.links", find)
+        if _data(out).get("wall"):
+            return steps.stopped("web.links", out)
         if not _worked(out):
             return steps.stopped("web.links", out, error=out.get("error") or NO_STORIES,
                                  why=_sentence(out.get("summary")) + " Never make up an article's address.")
@@ -1121,11 +1124,26 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
         web_read.HINTS.reset(token)
     read = _data(out)
     pages = [p for p in read.get("pages") or [] if isinstance(p, dict)]
+    for p in pages:  # a tab that shows "verify you are human" has text too, and it is no story
+        text = str(p.get("text") or "")
+        if text and len(text) < 1200 and web_links.wall_of(str(p.get("url") or ""), str(p.get("title") or ""), text, 0) == "human":
+            p.update(text="", ok=False, why="the site shows a check that only the user can do")
     good = [p for p in pages if p.get("text")]
     bad = [p for p in pages if not p.get("text")]
     for i, p in enumerate(pages):
         if i < len(links):
             p["headline"] = str(links[i].get("text") or p.get("headline") or "")
+    if not good and "tabs_verified" in data:
+        # The stories' own tabs may show the check the front page did not: the user is asked, and the same stories go on.
+        wall, front = await asyncio.to_thread(web_links.wall_in_front)
+        if wall:
+            if memory is not None:
+                memory[ARTICLES_KEY] = {"when": _time.monotonic(), "count": count, "start": start,
+                                        "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
+                                        "links": links, "titles": [front.title], "read": 0, "not_read": [], **page}
+            asked = web_links.wall_result(wall, front)
+            return steps.stopped("web.read", {"status": "asking", "summary": asked.summary, "data": asked.data,
+                                              "error": asked.error})
     if not good:
         return steps.stopped("web.read", out, why="none of the stories could be read: "
                              + "; ".join(f"\"{p.get('headline')}\" ({p.get('why')})" for p in bad)

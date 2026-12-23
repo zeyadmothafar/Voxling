@@ -2240,8 +2240,9 @@ class SkillRunner:
         asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
             and name in ("office.word_many", "web.articles_to_docs")
         # A calendar that can't be used asks before another one is (office.calendar_event's question).
+        # So does a web page that shows a check instead of its stories: only the user can do that (web_links.WALLS).
         asking = asking or (not res.ok and isinstance(res.data, dict) and res.data.get("ask_user") is True
-                            and name == "office.calendar_event")
+                            and name in ("office.calendar_event", "web.links", "web.articles_to_docs"))
         out = self._result(name, level, DONE if res.ok else ASKING if asking else FAILED, res)
         if res.ok and res.undo:
             if len(self._undo_for) > 64:
