@@ -205,6 +205,12 @@ draft releases.
   was missing. When a site first wants to know that you are human, or shows a
   cookie or sign-in page, Voxling says so, asks you to do it in the open tab,
   and goes on when you say "continue".
+- **A cough no longer stops Voxling.** When you cough, sneeze, laugh, type or
+  close a door while it talks, its voice waits for a moment at most and goes on
+  where it was. Before, the rest of the answer was gone. "Stop", "wait" and
+  their like still stop it as fast as before, in every language; said much more
+  softly than Voxling itself talks, they may need saying twice. A cough no
+  longer disturbs a job either, and in the quiet it seldom starts an answer.
 - **Finished work is not done twice.** After clicking through an app, Voxling
   could take the finished job for unfinished and do it again, such as adding an
   expense a second time, or tell you twice about a workbook it had saved. It now

@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -502,6 +503,84 @@ def test_speaker_flush_while_silent_drops_everything():
     sp.play(dc(0.5))
     sp.flush()  # nothing has been heard yet: no fade needed
     assert sp.pending_ms() == 0 and np.all(s.pull() == 0)
+    sp.stop()
+
+
+def _paused_while_playing(sd, seconds=1.0):
+    """A speaker 200 ms into a tone, then paused for 200 ms: (speaker, stream, the tone, what came out)."""
+    sp, s = make_speaker(sd)
+    pcm = tone(seconds, rate=24000, amp=0.3)
+    sp.play(pcm)
+    out = [s.pull() for _ in range(10)]
+    assert sp.hold() and sp.held
+    out += [s.pull() for _ in range(10)]
+    return sp, s, np.frombuffer(pcm, dtype="<i2").astype(int), out
+
+
+def test_a_paused_voice_goes_on_from_the_same_sample_with_nothing_lost_or_heard_twice():
+    sd = FakeSD()
+    sp, s, whole, out = _paused_while_playing(sd)
+    assert np.all(np.concatenate(out[11:]) == 0), "silent within one callback, and until it goes on"
+    assert sp.pending_ms() == pytest.approx(800, abs=0.1), "what is held back is still to be heard"
+    sp.resume()
+    assert not sp.held
+    rest = np.concatenate([s.pull() for _ in range(40)]).astype(int)
+    said = np.concatenate(out[:10]).astype(int)
+    faded = out[10].astype(int)
+    n, k = len(said), 24000 * SpeakerStream.HOLD_FADE_MS // 1000
+    assert np.array_equal(said[200:], whole[200:n])
+    tail = 24000 * SpeakerStream.TAIL_FADE_MS // 1000
+    assert np.array_equal(rest[k:-tail], whole[n + k : -tail]), "the same sample after the pause as without it"
+    # The 20 ms around the pause fade out and in again: together they are the voice once.
+    assert np.max(np.abs(faded[:k] + rest[:k] - whole[n : n + k])) < 0.01 * 0.3 * 32767
+    assert len(said) + len(rest) == len(whole) and sp.pending_ms() == 0
+    sp.stop()
+
+
+def test_a_paused_voice_is_not_playing_and_the_echo_canceller_hears_silence():
+    sd = FakeSD()
+    now = [100.0]
+    heard: list[np.ndarray] = []
+    sp, s = make_speaker(sd, echo_sink=SimpleNamespace(render=lambda x, rate: heard.append(np.array(x))))
+    sp._clock = lambda: now[0]
+    sp.play(tone(1.0, rate=24000, amp=0.3))
+    s.pull()
+    assert sp.playing
+    sp.hold()
+    for _ in range(12):
+        s.pull()
+        now[0] += 0.02
+    assert not sp.playing and sp.level() == 0.0 and sp.pending_ms() > 900
+    assert np.max(np.abs(heard[-1])) == 0.0
+    sp.play(tone(0.5, rate=24000, amp=0.3))  # the rest of the answer arrives meanwhile: it waits too
+    assert sp.held and np.all(s.pull() == 0) and sp.pending_ms() > 1400
+    sp.stop()
+
+
+def test_what_is_paused_is_dropped_when_the_user_was_speaking():
+    sd = FakeSD()
+    sp, s, _whole, _out = _paused_while_playing(sd)
+    sp.flush()
+    assert not sp.held and sp.pending_ms() == 0 and np.all(s.pull() == 0)
+    sp.play(dc(0.1))  # the next answer is not held back
+    assert s.pull()[-1] == 10000
+    sp.stop()
+
+
+def test_a_pause_with_nothing_to_play_is_refused_and_a_forgotten_one_ends_by_itself():
+    sd = FakeSD()
+    now = [100.0]
+    sp, s = make_speaker(sd)
+    sp._clock = lambda: now[0]
+    assert sp.hold() is False and not sp.held
+    sp.play(tone(1.0, rate=24000, amp=0.3))
+    s.pull()
+    assert sp.hold() is True and sp.hold() is True
+    now[0] += SpeakerStream.HOLD_MAX_S - 0.1
+    s.pull()
+    assert np.all(s.pull() == 0)
+    now[0] += 0.2  # the microphone went away: nobody will say that it was a cough
+    assert np.any(s.pull() != 0) and not sp.held
     sp.stop()
 
 

@@ -82,7 +82,7 @@ each sentence as it is written. `brain/live/voice_parts.py` picks the hearing an
 the voice per provider (Settings `live_engine`, `live_hear`, `live_speak`).
 
 ```
-MicStream (16 kHz) -> EchoCanceller -> EchoGuard -> GeminiLiveBackend.send_audio
+MicStream (16 kHz) -> EchoCanceller -> EchoGuard -> SpeechJudge -> GeminiLiveBackend.send_audio
 screen (change-gated, <= 1 fps) ->            .send_frame
                                               .events() -> audio  -> SpeakerStream (24 kHz)
                                                                           -> EchoCanceller (reference)
@@ -100,6 +100,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Tools | `brain/live/tools.py`, `resolve.py`, `answers.py` (is a line a plain yes, a no, or a change?) | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 | Echo, voice detection | `voice/echo.py` | WebRTC echo cancellation between speaker and microphone; Silero VAD in numpy ("Smart" voice detection); `make_echo_parts`, `make_detector` |
+| Words or a cough | `voice/judge.py` | `SpeechJudge`: what a sound at the microphone is, before the service, the detector or the voice acts on it; `scripts/speech_judge_bench.py` measures it and fits its weights |
 
 Rules that keep it safe and cheap:
 
@@ -127,11 +128,19 @@ Rules that keep it safe and cheap:
   as before.
 - Barge-in is also local: the service sends audio faster than it is spoken, so
   a finished answer can sit whole in the speaker's queue with nothing left for
-  the service to interrupt. When `EchoGuard` opens for the user's voice
+  the service to interrupt. When `SpeechJudge` hears the user speak while the
+  speaker still has audio, the session flushes it and drops the rest of an
+  answer still arriving until the service ends or interrupts that turn. (With
+  no judge, or once it failed: when `EchoGuard` opens for the user's voice
   (`heard_user`), the `SpeechDetector` hears speech start, or the service
-  reports activity, while the speaker still has audio, the session flushes it
-  and drops the rest of an answer still arriving until the service ends or
-  interrupts that turn.
+  reports activity.)
+- A cough is not the user speaking. No service can be told to ignore one, so
+  `SpeechJudge` holds each sound back until it knows, and silence goes out in
+  its place: a cough neither cuts an answer, nor withdraws a step, nor opens a
+  turn. Words go out whole, from just before they began. Over Voxling's voice a
+  sound that may be the user pauses the voice (`SpeakerStream.hold`); it goes on
+  from the same sample (`resume`) when it was not. While Voxling waits for the
+  user, what can't be told goes on after 0.4 s, so a soft word is not lost.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
   be told). Tool results then carry `answer_in`, Voxling's notes (the screen
