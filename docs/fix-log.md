@@ -125,7 +125,7 @@ Office, real browsers or the speakers were left out.
 ---
 
 ## 2026-12-23: An email with six documents attached was right, and Voxling still said that documents were missing
-Status: Fixed (branch `claude/heuristic-shamir-7e094c`, not merged; not yet tried with the real Gmail).
+Status: Fixed (branch `claude/heuristic-shamir-7e094c`; merged into main in `7e72efb` and pushed; not yet tried with the real Gmail).
 
 **Seen** on `a4770f3`. Six Word documents had been made from six articles. "Create a new Gmail email. Put summary for those documents and
 attach them to the email" gave a draft with the six files attached, checked. The end check then said "1 there, 1 missing", and the worker
