@@ -45,7 +45,7 @@ from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import hand_over, job_worker, silent, topics
 from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
-from .asked import Asked
+from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
@@ -651,6 +651,29 @@ def _step_args(raw: Any) -> Any:
         return repr(raw)
 
 
+def _parsed(raw: Any) -> dict:
+    """A parked call's arguments (``_step_args``) as a dict again."""
+    import json
+
+    try:
+        raw = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+# How a step the user allowed ended, for the model. It says no more than Voxling knows, and the user is waiting for it.
+STEP_UNPROVEN = ("It ran, but nothing could confirm that it worked: say what was done and that Voxling could not check it, "
+                 "never say it is done. ")
+STEP_SENT = "It went through; what came of it has not been looked at, so say only what was done, or check first."
+TELL_STEP = ("Tell the user now in one short sentence how it ended, then do what is left of their request, if anything. "
+             "If they speak first, answer that instead: Voxling shows it on the screen.")
+STEP_SHOWN = "How it ended is on the user's screen now: don't tell it as well. Go on with what they say, or with the rest."
+VOICE_STOPPED = "Your voice has stopped, and that was all the user wanted. Say nothing: no word about it, and no question."
+VOICE_CUT = ("Your voice has stopped; nothing else was running. If the user asked for something in the same words, do that now. "
+             "If not, say nothing.")
+
+
 def _asking(pc: "Pending", quick: bool = False) -> dict:
     return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
 
@@ -688,6 +711,17 @@ class Pending:
     screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
+    work: Any = None  # the piece of work it belongs to (``asked.Work``)
+    worker: Any = None  # the job worker whose job stopped at it
+    own: Any = None  # ... when Voxling started that job by itself (``silent.OwnJob``)
+    refused: bool = False  # a second question of the same step was answered with no
+    recorded: bool = False  # how it ended is in the worker's record
+    end: Any = None  # ... and in words, for the user (``silent.StepEnd``)
+
+    @property
+    def on_screen(self) -> bool:
+        """The user can read how it ended (``LiveSession._show_ends``)."""
+        return self.end is not None and self.end.on_screen
 
 
 class _ConfirmingEvents:
@@ -730,6 +764,7 @@ def _no_reason(pc: Pending) -> str:
     return _NO_REASONS.get(pc.how, "it was not allowed")
 
 
+SCREEN_ANSWERED = "The user has answered this step's question already; how it ends comes in a [Voxling] note. The step:"
 SCREEN_GOES_ON = ("The user said yes, and the screen job goes on with it. It is not done yet: its result comes when "
                   "the job ends.")
 
@@ -1610,7 +1645,7 @@ class LiveTools:
         log.info("live: a step was not run again: Voxling's own job did it (%s)", own.outcome)
         note = ("Not run again: Voxling's worker already did this for the user's request while you were silent. "
                 f"{self.job_last[:700]} Do none of it a second time.")
-        return {"ok": own.outcome == "verified", "started": False, "status": "already_done", "late": True, "note": note}
+        return {"ok": own.outcome == "verified" or own.step_ok, "started": False, "status": "already_done", "late": True, "note": note}
 
     def can_do_jobs(self) -> bool:
         """``task`` has somebody to do the job: the job worker, or the planner of typed requests."""
@@ -3063,6 +3098,10 @@ class LiveTools:
             decision=loop.create_future(), go=loop.create_future(),
             line_before=" ".join(str(getattr(self.h, "_in_line", "") or "").split()),
         )
+        if job_worker.IN_WORKER.get():
+            pc.work, pc.worker, pc.own = self._job_work, self._job_worker, self.own_job
+        elif not screen:
+            pc.work = next((w for w in reversed(self.asked.works) if w.drafts is self.skills.drafts), None)
         if screen or self._raised is None:
             # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
             # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
@@ -3101,6 +3140,9 @@ class LiveTools:
         pc.timer = asyncio.ensure_future(self._timeout(pc))
         try:
             approved = bool(await pc.decision)
+            self._decided(pc, approved)
+            if outer is not None and not approved:
+                outer.refused = True
         finally:
             self._drop_pill(pc)
             if self.pending is pc:
@@ -3139,6 +3181,7 @@ class LiveTools:
             self._drop_pill(pc)
             raise
         self._drop_pill(pc)
+        self._decided(pc, approved)
         self.h.tool_started()
         job: asyncio.Future | None = None
         try:
@@ -3178,9 +3221,95 @@ class LiveTools:
             while len(self.finished) > 20:
                 self.finished.pop(next(iter(self.finished)))
         pc.outcome = out
-        if not pc.model_waiting:
-            self._tell_outcome(pc, out)
+        token = job_worker.IN_WORKER.set(False)  # the job is over: this is told and counted like the live model's own steps
+        try:
+            self._step_settled(pc, out)
+            self._owe(pc, out)
+            if not pc.model_waiting:
+                self._tell_outcome(pc, out)
+            if pc.worker is not None and approved and self._end_of(pc, out).state == silent.FAILED:
+                failed = getattr(self.h, "step_failed", None)
+                if callable(failed):
+                    failed()
+        finally:
+            job_worker.IN_WORKER.reset(token)
         return out
+
+    def _decided(self, pc: Pending, approved: bool) -> None:
+        """The question has its answer: the conversation no longer waits for the user."""
+        decided = getattr(self.h, "step_decided", None)
+        if callable(decided):
+            try:
+                decided(pc.how, approved)
+            except Exception:  # noqa: BLE001 - the step goes on whatever the bookkeeping does
+                log.debug("noting the answer to a step failed", exc_info=True)
+
+    @staticmethod
+    def _end_of(pc: Pending, out: dict) -> silent.StepEnd:
+        approved = pc.decision.result() and not (pc.refused and out.get("ok") is not True)
+        return silent.step_end(str(pc.request.get("title") or pc.what), out, approved=approved, skill=pc.skill)
+
+    def _owe(self, pc: Pending, out: dict) -> None:
+        """The user allowed or refused this step, so they are owed how it ended (``LiveSession._watch_ends``). Not when they
+        stopped everything, moved on, or said what to change: then nothing was done and their words are answered."""
+        over = getattr(self.h, "step_over", None)
+        if not callable(over) or not pc.decision.result() and pc.how not in ("click", "voice", "model", "timeout"):
+            return
+        try:
+            pc.end = self._end_of(pc, out)
+            over(pc.end, noted=not pc.model_waiting)
+        except Exception:  # noqa: BLE001 - the note still goes out
+            log.warning("the end of an answered step could not be kept", exc_info=True)
+
+    def _step_settled(self, pc: Pending, out: dict) -> None:
+        try:
+            self._settle_step(pc, out)
+        except Exception:  # noqa: BLE001 - whatever goes wrong here, the user is still told how the step ended
+            log.warning("a step's end could not be written into its job", exc_info=True)
+
+    def _settle_step(self, pc: Pending, out: dict) -> None:
+        """The user answered and the step is over: the work, the job and its record it belongs to no longer wait for them.
+        (On 23 Dec 2026 a deletion the user had allowed still counted as open, and the model made the call again.)"""
+        end = self._end_of(pc, out)
+        what = clip(_scrub(pc.what), 160)
+        said = {silent.CONFIRMED: f"{what} is done", silent.DECLINED: f"{what} was not done, because {_no_reason(pc)}",
+                silent.UNCONFIRMED: f"{what} was run, but nothing could confirm that it worked",
+                silent.FAILED: f"{what} did not work{f' ({end.why})' if end.why else ''}"}[end.state]
+        went = end.state in (silent.CONFIRMED, silent.UNCONFIRMED)
+        work, worker = pc.work, pc.worker
+        waits = "needs_confirmation" in out
+        more = waits or (worker is not None and work is not None and silent.asks_for_more(work.words))
+        if work is not None and work.state != WORK_RUNNING:
+            work.state = WORK_OPEN if more or not went else WORK_DONE
+            if end.state == silent.DECLINED and not more and pc.how in ("click", "voice", "model"):
+                work.dropped = True  # they don't want it: only words that say so outright take it up again
+            work.why = said + (". What else the request asks for is not done yet" if more else "")
+            work.at = self.h.clock()
+        if worker is None:
+            return
+        args = _parsed(pc.args)
+        record = worker.record
+        if not pc.recorded:
+            pc.recorded = True
+            name, given = (pc.skill, args) if pc.skill else ("act", {"lines": list(pc.lines)})
+            line = f"{clip(worker._said(name, given) or name, 90)[:60]}"
+            record.failed = [x for x in record.failed if not x.startswith(line)]  # "it needs the user's yes"
+            if end.state != silent.DECLINED:
+                worker._record(name, given, out)
+            if work is not None:
+                work.steps = worker.steps_so_far()
+            if pc.own is not None and went:  # the live model does not do it a second time
+                pc.own.did("skill" if pc.skill else "act", {"name": pc.skill, "args": args} if pc.skill else given,
+                                 {"ok": True})
+        outcome = {silent.CONFIRMED: "verified", silent.UNCONFIRMED: "not_verified", silent.FAILED: "failed",
+                   silent.DECLINED: "stopped"}[end.state]
+        record.outcome = "incomplete" if more and went else outcome
+        self.job_last = (f"{said[:1].upper()}{said[1:]}." + (" What else the user asked for is not done yet." if more else ""))
+        if pc.own is not None:  # only this step is known to be done: what is left may still be the live model's to do
+            pc.own.outcome = "incomplete" if went else outcome
+            pc.own.step_ok = end.state == silent.CONFIRMED
+        if self.job_log and self.job_log[-1][1].startswith("waiting"):
+            self.job_log[-1] = (self.job_log[-1][0], f"{record.outcome}: {said}")
 
     def _long_step(self, pc: Pending) -> str:
         """"install" for a step known to take a while (an install script, apps.install), "command" for one that
@@ -3280,9 +3409,10 @@ class LiveTools:
         the request's steps (the job check and the next-step reminder need it)."""
         self.h.note(self._note_for(pc, out))
         answered = getattr(self.h, "step_answered", None)
+        args = ({"name": pc.skill, "args": _parsed(pc.args)},) if pc.skill else ()
         if answered is not None and pc.decision.done() and not pc.decision.cancelled() and pc.decision.result():
             try:
-                answered("skill" if pc.skill else "confirm", dict(out) | ({"skill": pc.skill} if pc.skill else {}))
+                answered("skill" if pc.skill else "confirm", dict(out) | ({"skill": pc.skill} if pc.skill else {}), *args)
             except Exception:  # noqa: BLE001 - the note went out; the bookkeeping never breaks the step
                 log.debug("noting an approved step failed", exc_info=True)
 
@@ -3383,17 +3513,22 @@ class LiveTools:
     def _note_for(pc: Pending, out: dict) -> str:
         if pc.how in ("click", "voice") and pc.decision.result():
             how = "on the screen" if pc.how == "click" else "aloud"
+            end = LiveTools._end_of(pc, out).state
             if pc.skill:
                 from ...skills.runner import short_result
 
-                state = ("It is done. " if out.get("ok") else "It did not work. ") + short_result(out, 600)
+                state = {silent.CONFIRMED: "It is done. ", silent.UNCONFIRMED: STEP_UNPROVEN}.get(end, "It did not work. ")
+                state += short_result(out, 600)
+            elif out.get("ok"):
+                state = "It is done." if end == silent.CONFIRMED else STEP_SENT
             else:
-                state = "It is done." if out.get("ok") else "; ".join(out.get("results", [])[-1:]) or "It did not work."
+                state = "; ".join(out.get("results", [])[-1:]) or "It did not work."
             extra = " Another step needs an answer: " + out["needs_confirmation"]["what"] + "." \
                 if "needs_confirmation" in out else ""
-            return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra}"
+            return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra} {STEP_SHOWN if pc.on_screen else TELL_STEP}"
         reason = _no_reason(pc)
-        return f"[Voxling] Not done: {pc.what}, because {reason}."
+        tell = STEP_SHOWN if pc.on_screen else TELL_STEP if pc.how in ("click", "voice", "timeout") else ""
+        return f"[Voxling] Not done: {pc.what}, because {reason}. {tell}".rstrip()
 
     def _reply_language(self) -> str:
         """The conversation's language by name ("Arabic"), "" when it can't be named."""
@@ -3792,7 +3927,7 @@ class LiveTools:
                 if pc.skill:
                     out["skill"] = pc.skill
                 return out
-            return dict(await asyncio.shield(pc.continuation))
+            return self._told(pc, dict(await asyncio.shield(pc.continuation)))
         except asyncio.CancelledError:
             # The service withdrew this confirm call (something interrupted the model's turn) or the
             # conversation is ending. The step itself goes on: its outcome must still reach the model, as
@@ -3805,8 +3940,12 @@ class LiveTools:
             return {"ok": False, "error": "That step could not be finished."}
 
     @staticmethod
+    def _told(pc: Pending, out: dict) -> dict:
+        return out | {"told": STEP_SHOWN} if pc.on_screen else out
+
+    @staticmethod
     def _stored_answer(pc: Pending, approved: bool) -> dict:
-        out = dict(pc.outcome or {})
+        out = LiveTools._told(pc, dict(pc.outcome or {}))
         if approved and not pc.decision.result():
             out["ok"] = False
             out.setdefault("error", f"Not done, because {_no_reason(pc)}.")
@@ -4403,6 +4542,12 @@ class LiveTools:
             if not self.job_running:
                 if self._drop_asked():
                     return {"stopped": True}  # it had stopped to ask the user something
+                voice = getattr(self.h, "voice_stopped", None)
+                voice = voice() if callable(voice) else ""
+                if voice == "only":  # "Stop." over an answer: there was nothing else to stop, and that is no error
+                    return {"stopped": True, "say_nothing": True, "note": VOICE_STOPPED}
+                if voice == "cut":
+                    return {"stopped": True, "note": VOICE_CUT}
                 return {"stopped": False, "error": "No job is running."}
             if getattr(self.job, "_voxling_worker", False):
                 self.job.cancel()
@@ -4410,6 +4555,11 @@ class LiveTools:
                 self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    def busy_or_asking(self) -> bool:
+        """A step or a job is under way, or one of them waits for the user's answer."""
+        return (self.pending is not None or self.job_running or self.screen_running or self._paused_job() is not None
+                or bool(self.skills.drafts.save.waiting))
 
     def _joins(self, running: Any, text: str) -> bool:
         """More for the job that runs: it does this too, and it is part of the same work from now on."""
@@ -4606,11 +4756,13 @@ class LiveTools:
         log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
                  out.outcome, out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens,
                  out.usage.input_tokens)
+        pc = self._answered_already(out)  # they were quicker than the end of the job: nothing waits for them
         outcome = getattr(self.h, "task_outcome", None)
-        if callable(outcome):  # before the model hears the end: the done gate follows the outcome
-            outcome(out.outcome, job_worker.job_note(out))
-        self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
-                     "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
+        if callable(outcome) and (pc is None or pc.outcome is None):
+            outcome(out.outcome, job_worker.job_note(out))  # before the model hears the end: the done gate follows it
+        if pc is None:
+            self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
+                         "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
         if out.state == "asking":
             self._paused = (worker, self.h.clock())
         work.steps = worker.steps_so_far()
@@ -4622,7 +4774,13 @@ class LiveTools:
         self.job_last = note.removeprefix("[Voxling] ")
         call, self.job_call, self.job_line = self.job_call, "", ""
         update = getattr(self.h, "job_update", None)
-        if out.state == "stopped":
+        if pc is not None:  # nobody asks them any more, and the step's end is told by itself
+            if pc.outcome is not None:
+                self._step_settled(pc, pc.outcome)
+            if call and callable(update):
+                await update(call, {"result": f"{SCREEN_ANSWERED} {clip(pc.what, 160)}", "outcome": "waiting"}, final=True,
+                             speak=False)
+        elif out.state == "stopped":
             self.h.note(note)
         elif call and callable(update):
             owed = getattr(self.h, "report_owed", None)
@@ -4632,6 +4790,13 @@ class LiveTools:
             await update(call, {"result": self.job_last, "outcome": out.outcome}, final=True, speak=True)
         else:
             self._report(note)
+
+    def _answered_already(self, out: "job_worker.JobOutcome") -> Pending | None:
+        """The question this job stopped at, when the user has answered it by now."""
+        ask = (out.asking or {}).get("needs_confirmation") if out.state == "waiting" else None
+        cid = str((ask or {}).get("id") or "")
+        pc = self.pending if self.pending is not None and self.pending.id == cid else self.finished.get(cid)
+        return pc if pc is not None and pc.decision.done() and not pc.decision.cancelled() else None
 
     async def undo(self, args: dict) -> dict:
         """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
