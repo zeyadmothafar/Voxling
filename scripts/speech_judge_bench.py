@@ -4,6 +4,7 @@
     python scripts/speech_judge_bench.py make DIR --gemini    # ... and Gemini TTS voices that speak, cough and laugh
     python scripts/speech_judge_bench.py measure DIR          # every sound over Voxling's voice: what stops it, and when
     python scripts/speech_judge_bench.py measure DIR --src ../base/src    # another copy of Voxling, for "before"
+    python scripts/speech_judge_bench.py measure DIR --ears   # ... with a service that hears words: what ends the answer
     python scripts/speech_judge_bench.py fit DIR OUT.json     # weights for voice/judge.py from these sounds
 
 No microphone, speaker, screen or setting is used, and nothing is downloaded. A sound is mixed into what the
@@ -12,10 +13,16 @@ microphone hears of Voxling's voice in a room (``ROOMS``), on a simulated clock:
 -> a stand-in for the service that keeps what it is sent.
 
 DIR holds WAV files, and their names say what they are: ``word_<what>_<who>.wav`` (the user speaks), ``soft_...`` (the
-same, softly), ``other_<kind>_<who>.wav`` (a cough, a door) and ``voice_<who>.wav`` (Voxling's own voice; several, since
+same, softly), ``again_...`` (softly, twice), ``answer_...`` ("mhm", "shh"), ``other_<kind>_<who>.wav`` (a cough, a
+door), ``series_...`` (two or three of those in a row) and ``voice_<who>.wav`` (Voxling's own voice; several, since
 a little of it comes through the echo canceller with every sound, and is words). Each sound gets another voice, from
 another place in it. Recordings of real coughs can be put there under such a name and measured with the rest; mind
 their licence.
+
+With ``--ears`` the stand-in answers as gemini-4-live did on 23 Dec 2026 (``Ears``): it notices words a moment after they
+begin, cuts the answer it is still making (every second scene; else it has sent all of it), writes the words down and
+replies. It writes what DIR/heard.json says (``{"other_cough_Puck": ""}``), else the words that were said, "Achoo!" for
+that, and nothing for every other sound. An answer has ended when the user hears no more of it five seconds later.
 
 ``fit`` records what the judge hears of every sound, and fits a logistic regression on the memory of Silero VAD (128
 numbers for each 32 ms). It first checks itself on people and voices the fit has not heard (four folds). With
@@ -54,14 +61,23 @@ AT = 6.0  # the sound begins here, well into Voxling's voice
 ROOMS = {"desk": dict(rt60=0.3, drr=3.0, echo=-10.0, olat=0.04, noise=-62.0),
          "live": dict(rt60=0.6, drr=-3.0, echo=-6.0, olat=0.12, noise=-56.0),
          "headset": dict(rt60=0.2, drr=6.0, echo=-90.0, olat=0.03, noise=-60.0)}
-LEVELS = {"word": (-6.0, 0.0, 6.0), "soft": (-6.0, 0.0, 6.0), "other": (0.0, 6.0, 12.0)}  # dB over that echo
+LEVELS = {"word": (-6.0, 0.0, 6.0), "soft": (-6.0, 0.0, 6.0), "again": (-6.0, 0.0, 6.0), "answer": (0.0, 6.0),
+          "other": (0.0, 6.0, 12.0), "series": (0.0, 6.0, 12.0)}  # dB over that echo
 
 WORDS = {"stop": "Stop.", "wait": "Wait.", "no": "No.", "stopit": "Stop it!", "holdon": "Hold on.", "ok": "Okay, okay.",
          "la": "لا.", "istanna": "استنى.", "khalas": "خلاص.", "para": "Para.", "espera": "Espera.",
          "attends": "Attends.", "arrete": "Arrête.", "wacht": "Wacht.", "nee": "Nee."}
+ANSWERS = {"mhm": "Mhm.", "uhhuh": "Uh-huh.", "shh": "Shh!"}  # sounds that mean something
 OTHERS = {"cough": "[coughs]", "coughfit": "[coughing fit]", "drycough": "[dry cough]", "sneeze": "[sneezes]",
           "throat": "[clears throat]", "laugh": "[laughs]", "laughhard": "[laughing hard]", "giggle": "[giggles]",
-          "yawn": "[yawns]", "sniffle": "[sniffles]"}
+          "yawn": "[yawns]", "sniffle": "[sniffles]", "achoo": "Achoo!", "ahem": "Ahem.", "haha": "Ha ha ha ha!"}
+# Coughs and sneezes come in twos and threes, and a soft "stop" that got no answer is said again: the same person's
+# clips one after the other, so far apart that each one is a sound of its own.
+SERIES = {"coughtwice": ("cough", "drycough"), "coughthrice": ("drycough", "cough", "drycough"),
+          "coughvoicedtwice": ("coughvoiced", "coughvoiced"), "sneezetwice": ("sneeze", "sneeze"),
+          "sneezethrice": ("sneeze", "achoo", "sneeze"), "achootwice": ("achoo", "achoo"),
+          "laughcough": ("laugh", "cough"), "throattwice": ("throat", "throat")}
+AGAIN = ("stop", "wait", "no", "la", "istanna", "khalas", "para", "arrete", "wacht")
 SPEAKERS = ("Puck", "Leda", "Fenrir", "Aoede", "Orus", "Zephyr", "Sulafat", "Umbriel")
 VOICE = ("Here is what I found. The first chart shows the sales of the last four months, and they went up in every one "
          "of them. The second one compares the three regions: the north is ahead, the south is close behind, and the "
@@ -197,15 +213,36 @@ def make(folder: Path, gemini: bool, limit: int) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"no Windows voices ({type(exc).__name__}: {exc})")
     if gemini:
-        sets = (("word", WORDS, ""), ("other", OTHERS, ""), ("soft", WORDS, "speaking softly and quietly"))
+        sets = (("word", WORDS, ""), ("other", OTHERS, ""), ("soft", WORDS, "speaking softly and quietly"),
+                ("answer", ANSWERS, ""))
         jobs = [(f"{kind}_{k}_{v}", text, v, style) for v in SPEAKERS for kind, texts, style in sets
                 for k, text in texts.items()]
         jobs += [(f"voice_{v}", VOICE, v, "") for v in SPEAKERS]
         jobs = [j for j in jobs if not (folder / f"{j[0]}.wav").exists()][:limit]
         with ThreadPoolExecutor(8) as ex:
             print(f"Gemini TTS: {sum(ex.map(lambda j: _gemini(folder, *j), jobs))} of {len(jobs)} clips made")
+    for kind, one, names in (("series", "other", SERIES), ("again", "soft", {k: (k, k) for k in AGAIN})):
+        for name, parts in names.items():
+            for who in sorted({p.stem.split("_")[2] for p in folder.glob(f"{one}_{parts[0]}_*.wav")}):
+                files = [folder / f"{one}_{part}_{who}.wav" for part in parts]
+                if all(f.exists() for f in files):
+                    write(folder / f"{kind}_{name}_{who}.wav", in_a_row([read(f) for f in files], f"{name}{who}"), RATE)
     kinds = collections.Counter(p.name.split("_")[0] for p in folder.glob("*.wav"))
     print(f"{folder}: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
+
+
+def in_a_row(clips: list[np.ndarray], seed: str) -> bytes:
+    """One sound after the other, 0.4 to 1.4 s apart, each about as loud as the first."""
+    rng, out = np.random.default_rng(zlib.crc32(seed.encode())), []
+    for x in clips:
+        e = np.abs(x) > np.abs(x).max() * 0.03
+        x = x[max(0, int(np.argmax(e)) - 320): len(x) - int(np.argmax(e[::-1])) + 320]
+        if out:
+            x = x * loudness(out[0]) / loudness(x) * 10 ** (rng.uniform(-4, 4) / 20)
+            out.append(np.zeros(int(RATE * rng.uniform(0.4, 1.4)), "float32"))
+        out.append(x)
+    x = np.concatenate(out)
+    return np.rint(x / max(1.0, np.abs(x).max() / 30000)).astype("<i2").tobytes()
 
 
 def _gemini(folder: Path, name: str, text: str, voice: str, style: str) -> bool:
@@ -290,15 +327,81 @@ class Service:
         return nothing
 
 
+class Ears(Service):
+    """A service that hears: words, as gemini-4-live wrote them down, and when. ``whole``: it has sent all of its answer
+    when the sound comes; else it sends it a little ahead of the voice, and stops when it hears somebody speak."""
+
+    NOTICES_S, WRITES_S, GOES_ON_S, LEAD_S = 0.45, 0.7, 0.7, 3.0
+    cut_reply = drop_reply = None  # gemini-4-live cuts its reply by itself when a note comes in
+
+    def __init__(self, text: str, whole: bool, voice: np.ndarray, end: float) -> None:
+        super().__init__()
+        self.text, self.end = text, end
+        self.pcm, self.at = voice.astype("<i2").tobytes(), 0  # of its answer, and how much of it is sent
+        self.words, self.told = VOICE.split() * 9, 0
+        self.speaking, self.lead = True, 1e9 if whole else self.LEAD_S
+        self.heard_at, self.due = None, [(0.3, self._asked)]
+        self.now, self.handle = 0.0, None
+
+    async def send_audio(self, pcm: bytes) -> None:
+        self.sent.append(pcm)
+        x = np.frombuffer(pcm, "<i2").astype("float32")
+        if self.heard_at is None and self.text and self.now >= AT and np.sqrt((x * x).mean()) > 100:
+            self.heard_at = self.now
+            self.due += [(self.now + self.NOTICES_S, self._notices), (max(self.now, self.end) + self.WRITES_S, self._writes)]
+
+    async def send_text(self, text: str) -> None:
+        self.due += [(self.now + 0.1, lambda: self._say("interrupted", "turn_complete")),
+                     (self.now + self.GOES_ON_S, self._goes_on)]
+
+    def _say(self, *kinds: Any) -> None:
+        from voxling.brain.live.base import LiveEvent
+
+        for k in kinds:
+            self.handle(LiveEvent(k) if isinstance(k, str) else LiveEvent(k[0], **k[1]))
+
+    def _asked(self) -> None:
+        self._say(("activity", dict(active=True)), ("activity", dict(active=False)),
+                  ("transcript_in", dict(text="What did you find?")), ("transcript_in", dict(final=True)))
+
+    def _notices(self) -> None:
+        self._say(("activity", dict(active=True)))
+        if self.speaking:
+            self.speaking = False
+            self._say(("transcript_out", dict(final=True)), "interrupted", "turn_complete")
+
+    def _writes(self) -> None:
+        self._say(("activity", dict(active=False)), ("transcript_in", dict(text=self.text)), ("transcript_in", dict(final=True)))
+        self._say(("audio", dict(audio=self.pcm[:48_000])), ("transcript_out", dict(text="Yes?")),
+                  ("transcript_out", dict(final=True)), "turn_complete")
+
+    def _goes_on(self) -> None:
+        self.speaking, self.lead = True, self.at / 48_000 - (self.now - 0.3) + self.LEAD_S
+
+    def tick(self, now: float) -> None:
+        self.now = now
+        while self.speaking and now > 0.35 and self.at / 48_000 < now - 0.3 + self.lead and self.at < len(self.pcm):
+            piece, self.at = self.pcm[self.at : self.at + 24_000], self.at + 24_000
+            said, self.told = " ".join(self.words[self.told : self.told + 1]), self.told + 1
+            self._say(("audio", dict(audio=piece)), ("transcript_out", dict(text=said + " ")))
+            if self.at >= len(self.pcm):
+                self.speaking = False
+                self._say(("transcript_out", dict(final=True)), "turn_complete")
+        due, self.due = [d for d in self.due if d[0] <= now], [d for d in self.due if d[0] > now]
+        for _at, do in sorted(due, key=lambda d: d[0]):
+            do()
+
+
 class Silent:
     def __getattr__(self, name: str) -> Any:
         return lambda *a, **k: None
 
 
 async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Path | None = None, only_wait: bool = False,
-                detection: str = "standard", after: float = 1.6) -> dict[str, Any]:
+                detection: str = "standard", after: float = 1.6, ears: tuple[str, bool] | None = None) -> dict[str, Any]:
     """``sound`` (as loud as it is at the microphone) over ``voice``. ``only_wait``: nothing is judged, and whatever
-    would stop the voice only pauses it (for ``fit``: what is heard of the whole sound)."""
+    would stop the voice only pauses it (for ``fit``: what is heard of the whole sound). ``ears``: what the service
+    writes for the sound, and whether it had sent all of its answer."""
     from voxling.brain.live.session import LiveDeps, LiveSession
     from voxling.core.config import Settings
     from voxling.voice.echo import EchoCanceller, make_detector
@@ -326,7 +429,9 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
         if weights is not None:
             judge.WEIGHTS_PATH = weights
         guard.judge = judge.make_judge()
-    service = Service()
+    begin = AT - onset(sound)
+    after = 6.0 if ears else after
+    service = Ears(*ears, voice, begin + len(sound) / RATE) if ears else Service()
     session = LiveSession(LiveDeps(
         settings=settings, backend=service, mic=mic, speaker=speaker, capture=None, shell=None, elements=None,
         input_backend=None, monitor=None, gate=None, events=Silent(), brain=None, make_provider=lambda spec: None,
@@ -341,8 +446,10 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
         flush = speaker.flush
         speaker.flush = lambda *a, **k: (stops.append(now[0] - 100), flush(*a, **k))[1]
     pump = asyncio.ensure_future(session._audio_pump())
+    if ears:
+        service.handle, session._last_activity, session._started_at = session._handle, now[0], now[0]
+        session._send_frame = service.nothing  # there is no screen
 
-    begin = AT - onset(sound)
     dur = begin + len(sound) / RATE + after
     n = int(dur * RATE) + RATE
     heard = np.random.default_rng(0).standard_normal(n).astype("float32") * 32768 * 10 ** (r["noise"] / 20)
@@ -355,7 +462,11 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
     for k in range(int(dur / TICK)):
         t = k * TICK
         now[0] = 100 + t
-        if k == 15:
+        if ears:
+            service.tick(t)
+            if k % 3 == 0:
+                await session.tick()
+        elif k == 15:
             speaker.play(voice.astype("<i2").tobytes())
         buf = bytearray(frames * 2)
         speaker._callback(buf, frames, None, None)
@@ -388,13 +499,32 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
     first = int(AT / TICK)
     silent = next((i for i in range(first, len(out) - 8) if max(out[i : i + 8]) < 40), None)
     return {"stop": None if stop is None else round(stop - AT, 3), "waited": round(waited, 2),
+            "ended": stop is not None or max(out[-50:]) < 40,
             "silent": None if silent is None else round(silent * TICK - AT, 3),
-            "early": any(s < AT - 0.02 for s in stops),
+            "early": any(0.4 < s < AT - 0.02 for s in stops),  # (the question itself empties the speaker)
             "failed": guard.judge is not None and guard.judge.failed if judge is not None else False,
             "sent": np.frombuffer(b"".join(service.sent), "<i2")}
 
 
 Scene = tuple[Path, str, float, Path, int]  # the sound, the room, how loud, Voxling's voice, a seed for the place in it
+
+
+def written(folder: Path) -> Any:
+    """What the service writes down for a sound of DIR (``--ears``)."""
+    file = folder / "heard.json"
+    known = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+
+    def text(name: str) -> str:
+        kind, what, who = name.split("_")
+        if name in known:
+            return known[name].strip()
+        if kind == "series":
+            return " ".join(filter(None, (text(f"other_{part}_{who}") for part in dict.fromkeys(SERIES[what]))))
+        if kind == "again":
+            return " ".join([text(f"soft_{what}_{who}")] * 2)
+        return "Achoo!" if what == "achoo" else "" if kind == "other" else (ANSWERS if kind == "answer" else WORDS)[what]
+
+    return text
 
 
 def _job(a: tuple[Scene, dict[str, Any]]) -> dict[str, Any]:
@@ -415,12 +545,15 @@ def sounds(folder: Path, every: int) -> tuple[list[Path], list[Path]]:
     return voices, clips
 
 
-def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: str, weights: Path | None) -> None:
+def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: str, weights: Path | None,
+            ears: bool = False) -> None:
     voices, clips = sounds(folder, every)
     todo: list[Scene] = [(p, r, db, voices[(i + n) % len(voices)], 100 * i + n) for i, p in enumerate(clips)
                          for n, (r, db) in enumerate((r, db) for r in rooms for db in LEVELS[p.name.split("_")[0]])]
     with ProcessPoolExecutor(jobs) as ex:
-        done = list(ex.map(_job, [(t, dict(detection=detection, weights=weights)) for t in todo], chunksize=4))
+        text = written(folder)
+        done = list(ex.map(_job, [(t, dict(detection=detection, weights=weights) | (
+            dict(ears=(text(t[0].stem), i % 2 == 0)) if ears else {})) for i, t in enumerate(todo)], chunksize=4))
     rows = [(p.stem, r, db, out) for (p, r, db, _v, _s), out in zip(todo, done)]
     print(f"{len(rows)} scenes over {len(voices)} voices with {SRC}")
     if any(r["failed"] for *_, r in rows):
@@ -435,9 +568,10 @@ def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: st
         for name, room, db, r in rows:
             groups[key(name, room, db)].append(r)
         for k, v in sorted(groups.items()):
-            took = [r["silent"] for r in v if r["stop"] is not None and r["silent"] is not None]
+            ends = [r for r in v if (r["ended"] if ears else r["stop"] is not None)]
+            took = [r["silent"] for r in ends if r["silent"] is not None]
             waits = [r["waited"] for r in v if r["waited"]]
-            print(f"  {k:28s} stopped {sum(r['stop'] is not None for r in v):4d} of {len(v):4d}"
+            print(f"  {k:28s} {'ended' if ears else 'stopped'} {len(ends):4d} of {len(v):4d}"
                   + (f", quiet after {statistics.median(took) * 1000:4.0f} ms" if took else "")
                   + (f", waited in {len(waits)} ({statistics.mean(waits):.2f} s)" if waits else ""))
 
@@ -547,6 +681,7 @@ def main() -> None:
         p.add_argument("--every", type=int, default=1, help="only every Nth sound")
         if name == "measure":
             p.add_argument("--src", help="measure this copy of Voxling")
+            p.add_argument("--ears", action="store_true", help="the service hears words: does the answer end?")
             p.add_argument("--detection", default="standard", choices=("standard", "smart"))
             p.add_argument("--weights", type=Path, help="instead of the shipped ones")
         else:
@@ -556,7 +691,8 @@ def main() -> None:
     if a.what == "make":
         make(a.folder, a.gemini, a.limit)
     elif a.what == "measure":
-        measure(a.folder, a.rooms.split(","), a.jobs, a.every, a.detection, a.weights and a.weights.resolve())
+        measure(a.folder, a.rooms.split(","), a.jobs, a.every, a.detection, a.weights and a.weights.resolve(),
+                a.ears)
     else:
         fit(a.folder, a.to, a.rooms.split(","), a.jobs, a.every, a.draws)
 

@@ -584,6 +584,48 @@ def test_a_pause_with_nothing_to_play_is_refused_and_a_forgotten_one_ends_by_its
     sp.stop()
 
 
+def test_a_pause_asked_for_again_goes_on_as_long_as_it_is_needed():
+    sd = FakeSD()
+    now = [100.0]
+    sp, s = make_speaker(sd)
+    sp._clock = lambda: now[0]
+    sp.play(tone(1.0, rate=24000, amp=0.3))
+    s.pull()
+    for _ in range(4):  # the user speaks for a while, and nothing is written down before the end
+        assert sp.hold() is True
+        now[0] += SpeakerStream.HOLD_MAX_S - 0.5
+        s.pull()
+        assert sp.held and np.all(s.pull() == 0)
+    sp.resume()
+    assert np.any(s.pull() != 0)
+    sp.stop()
+
+
+@pytest.mark.parametrize("accept", [lambda r, c: True, lambda r, c: r == 48000])
+def test_the_end_of_the_queue_can_be_dropped_at_a_place_in_the_voice(accept):
+    sd = FakeSD(accept_out=accept)
+    sp, s = make_speaker(sd)
+    sp.play(tone(2.0, rate=24000, amp=0.3))
+    for _ in range(25):
+        s.pull()  # half a second is heard
+    assert sp.hold() is True
+    s.pull()
+    sp.keep(1.2)
+    assert sp.held and sp.pending_ms() == pytest.approx(700, abs=2) and sp.voice_position()[1] == pytest.approx(1.2, abs=0.002)
+    sp.keep(5.0)
+    assert sp.pending_ms() == pytest.approx(700, abs=2), "there is nothing after it"
+    sp.resume()
+    out = np.concatenate([s.pull() for _ in range(40)]).astype("float64")
+    last = int(np.flatnonzero(np.abs(out) > 20)[-1])
+    rate = s.kw["samplerate"] * s.kw["channels"]
+    assert last / rate == pytest.approx(0.7, abs=0.01) and np.abs(out[last - rate // 500 : last]).max() < 3000, "it fades out"
+    sp.keep(0.1)
+    assert sp.pending_ms() == 0, "a place that was heard already: nothing is left"
+    sp.play(tone(0.5, rate=24000, amp=0.3))
+    assert np.any(s.pull() != 0)
+    sp.stop()
+
+
 def test_speaker_playing_and_level_follow_what_comes_out():
     sd = FakeSD()
     sp, s = make_speaker(sd)

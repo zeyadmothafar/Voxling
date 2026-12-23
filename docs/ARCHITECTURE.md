@@ -102,6 +102,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 | Echo, voice detection | `voice/echo.py` | WebRTC echo cancellation between speaker and microphone; Silero VAD in numpy ("Smart" voice detection); `make_echo_parts`, `make_detector` |
 | Words or a cough | `voice/judge.py` | `SpeechJudge`: what a sound at the microphone is, before the service, the detector or the voice acts on it; `scripts/speech_judge_bench.py` measures it and fits its weights |
+| Words in it or none | `brain/live/overheard.py` | `Overheard`: a sound over the voice or the work that passed for speech; only words end the answer, after anything else it goes on; `scripts/sneeze_probe.py` tries it with real Gemini Live |
 
 Rules that keep it safe and cheap:
 
@@ -130,8 +131,9 @@ Rules that keep it safe and cheap:
 - Barge-in is also local: the service sends audio faster than it is spoken, so
   a finished answer can sit whole in the speaker's queue with nothing left for
   the service to interrupt. When `SpeechJudge` hears the user speak while the
-  speaker still has audio, the session flushes it and drops the rest of an
-  answer still arriving until the service ends or interrupts that turn. (With
+  speaker still has audio, the session pauses it at once, and once there are
+  words it flushes it and drops the rest of an answer still arriving until the
+  service ends or interrupts that turn. (With
   no judge, or once it failed: when `EchoGuard` opens for the user's voice
   (`heard_user`), the `SpeechDetector` hears speech start, or the service
   reports activity.)
@@ -142,6 +144,16 @@ Rules that keep it safe and cheap:
   sound that may be the user pauses the voice (`SpeakerStream.hold`); it goes on
   from the same sample (`resume`) when it was not. While Voxling waits for the
   user, what can't be told goes on after 0.4 s, so a soft word is not lost.
+- Only words end an answer. A voiced "Achoo!" sounds like a word, so `Overheard`
+  keeps the paused voice until the service has written down what it heard.
+  Words: flushed, as above. "Achoo!", "haha", "[coughs]", nothing at all, or
+  nothing noticed for 1.2 s: the voice goes on from the same sample, the
+  service's reply to the sound is neither heard nor shown, and an answer it had
+  cut is finished on a note that names the last words heard and the ones that
+  were not. A step or job goes on too: a call the service took back for the
+  sound still runs, and answers the same call when the model makes it again
+  (nothing runs twice); else its result goes as a note. "Shh" is a word, and "mhm"
+  is one after a question.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
   be told). Tool results then carry `answer_in`, Voxling's notes (the screen
