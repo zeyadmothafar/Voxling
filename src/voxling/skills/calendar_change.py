@@ -13,7 +13,10 @@ Here the event is found first, the user is asked once, and the calendar is looke
 3. **Do**: press the event's own Delete (from its card, its "More options" menu or its page), choose this one or the
    series when the app asks, press Delete in the app's own dialog. A control that would tell other people is only
    pressed when the question said so; else the dialog is left and the user is asked again.
-4. **Look again** (``calendar_check.look``): deleted is said only when the event is gone from its day.
+4. **Look again** (``calendar_check.look``): deleted is said only when the event is gone from its day. What a press
+   reported decides nothing: an app can raise an error for a press that worked (Teams, 23 Dec 2026: the event was gone,
+   and the user heard that it could not be deleted). From the first press that can delete, only the calendar says what
+   came of it (``_through``). Delete is pressed a second time only after the event was read there with no question open.
 
 Google Calendar has the same rules and questions on a page of its own kind (``google_calendar``); an email to the other
 people goes out only when the user asked for it.
@@ -25,7 +28,8 @@ Moving and renaming use the event's own form: the fields are read back before Sa
 looked at afterwards. With other people in the event the form stays open for the user to press Send.
 
 Never the pointer, never a key. When a control is not there, nothing is guessed: the result hands the job to the
-screen worker, with the yes the user already gave (``core.consent``).
+screen worker, with the yes the user already gave (``core.consent``), whether Delete had been pressed, and a look of
+this module's own for a screen job that finds no such event.
 
 The log gets structure only: never a title or a name from the calendar.
 """
@@ -53,10 +57,12 @@ log = logging.getLogger("voxling.skills.calendar_change")
 NAME = events.NAME
 PLAN = "_plan"  # in prepared arguments: what ``prepare`` found (plain values)
 ASKED = (NAME, "asked")  # in SkillContext.opened_tabs: the question the user was asked, until they answer it
+PRESSED = (NAME, "pressed")  # there too: the event Delete was pressed for without seeing it gone, for the next call
 ACT_S = 12.0  # opening the event, pressing Delete and the app's own questions, at most
 OPEN_S = 2.5  # the event's card or page opening
 GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
 GAP_S = 0.15  # between two reads while something opens
+DOUBT_S = 1.5  # an answer whose press raised: its question gets this long to close before it counts as unanswered
 FORM_S = 6.0
 FILL_S = 1.5  # a field showing the text that was put in it
 
@@ -64,6 +70,7 @@ GONE = N_("Voxling did not find that event on the calendar.")
 NO_NEW_TIME = N_("Voxling could not tell the new day and time from those words. Nothing was changed.")
 NOT_DELETED = N_("Voxling could not delete that event.")
 NOT_CHANGED = N_("Voxling could not change that event.")
+NOT_SEEN = N_("Voxling pressed Delete, but could not see whether that event is gone.")
 OFF_CALENDAR = N_("It comes off your calendar.")  # tr: under the question "Delete "Lunch"?": what happens to an event
 IN_DELETED_ITEMS = N_("Outlook keeps it in Deleted Items.")
 ONLY_THIS = N_("Only this one goes; the others stay.")  # tr: about one event of a repeating series
@@ -195,6 +202,9 @@ class _Window:
     before: set[tuple] = field(default_factory=set)  # what was on the page when Delete was pressed
     pressed: set[tuple] = field(default_factory=set)  # the app's own questions that were answered
     left: bool = False  # the page showed the event's day without it, twice in a row and with no question open
+    sent: bool = False  # a press that can delete or save went to the app: from here on only the calendar says what is so
+    doubt: bool = False  # one of those raised an error: it may have worked or not
+    unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
 
     def __post_init__(self) -> None:
         self.end = time.monotonic() + (self.seconds or ACT_S)
@@ -234,9 +244,34 @@ class _Window:
     def new(self, items: list[Any], before: set[tuple]) -> list[Any]:
         return [i for i in items if (i.role, i.name, i.screen_rect[0] // 8, i.screen_rect[1] // 8) not in before]
 
-    def press(self, item: Any, what: str) -> None:
-        if not self.hands.press(item):
+    def press(self, item: Any, what: str) -> bool:
+        """True when it was pressed, False when the app raised an error for it: it may have worked, and what is on the page
+        next tells. Raises ``Stuck`` when it was refused before anything happened."""
+        got = self.hands.press(item)
+        if got is False:
             raise Stuck(f"{what} could not be pressed")
+        if got is None:
+            log.info("%s: the app gave an error for the press on %s; looking whether it worked", NAME, what)
+        return got is not None
+
+    def commit(self, item: Any, what: str) -> bool:
+        """``press`` for what deletes or saves."""
+        sure = self.press(item, what)
+        self.sent, self.doubt = True, self.doubt or not sure
+        return sure
+
+    def taken(self, item: Any, sure: bool, before: set[tuple], *, once: bool = False) -> bool:
+        """Was this answer to the app's own question taken? One that raised and is still there a moment later was not: it is
+        given once more. Never one that tells other people (``once``)."""
+        key = (item.role, item.name)
+        if sure or once or key in self.unsure:
+            return True
+        self.unsure.add(key)
+        return bool(self.until(lambda now: key not in {(i.role, i.name) for i in self.new(now, before)}, DOUBT_S))
+
+    def away(self) -> bool:
+        """The page as last read shows a calendar without the event."""
+        return self.page is not None and cc.view_of(self.page, events.NOW().date()) is not None and self.entry() is None
 
     # -- the event's card
 
@@ -325,7 +360,7 @@ class _Window:
             return "told"
         items = self.read()
         before = self.keys(items)
-        self.press(button, "Delete")
+        self.commit(button, "Delete")
         return self._answer(before)
 
     def _from_menu(self, card: list[Any]) -> Any:
@@ -333,7 +368,7 @@ class _Window:
         if more is None:
             return None
         before = self.keys(self.read())
-        if not self.hands.press(more):
+        if self.hands.press(more) is False:
             return None
         return self.until(lambda now: self._menu_delete(self.new(now, before)), OPEN_S / 2)
 
@@ -347,7 +382,7 @@ class _Window:
         if way is None:
             return None
         before = self.keys(self.read())
-        if not self.hands.press(way):
+        if self.hands.press(way) is False:
             return None
         found = self.until(lambda now: _pick(self.new(now, before), _DELETE | _CANCEL), OPEN_S)
         if found is None:
@@ -381,22 +416,24 @@ class _Window:
                         self.hands.press(keep)
                     return "series"
                 choice = every if which == "all" else this
-                self.press(choice, "the choice between this event and its series")
-                self.pressed |= {(i.role, i.name) for i in (this, every)}
+                taken = self.taken(choice, self.commit(choice, "the choice between this event and its series"), before)
                 last, off = time.monotonic(), 0
-                if choice.role != "radio":
-                    self.before = before = self.keys(items)
+                if taken:
+                    self.pressed |= {(i.role, i.name) for i in (this, every)}
+                    if choice.role != "radio":
+                        self.before = before = self.keys(items)
+                if not taken or choice.role != "radio":
                     time.sleep(GAP_S)
                     continue
             agree = _pick([i for i in fresh if i is not keep], _AGREE | _CANCEL)
             if agree is not None and (keep is not None or _tells(agree)):
-                self.press(agree, "Delete in the app's own question")
-                self.pressed.add((agree.role, agree.name))
+                sure = self.commit(agree, "Delete in the app's own question")
+                if self.taken(agree, sure, before, once=_tells(agree)) or self.away():
+                    self.pressed.add((agree.role, agree.name))
                 last, off = time.monotonic(), 0
                 time.sleep(GAP_S)
                 continue
-            view = cc.view_of(self.page, events.NOW().date())
-            off = off + 1 if view is not None and self.entry() is None else 0
+            off = off + 1 if self.away() else 0
             if off >= (2 if keep is None else 6):  # a Cancel or Close that is new: half a dialog, or only a notice
                 self.left = True
                 return ""
@@ -412,6 +449,21 @@ class _Window:
             return None
         self.left, self.end = False, time.monotonic() + GONE_S
         return self._answer(self.before)
+
+    def again(self, shown_: Any) -> bool:
+        """May Delete be pressed once more? Only after a press that raised, when the calendar was read since (``shown_``)
+        and has the event as before, and nothing the app may be asking is open. Gets ready for it."""
+        if not self.doubt or _gone(shown_, self.plan) is not False:
+            return False
+        known = {k[:2] for k in self.before}
+        if any(i.role in ("button", "menuitem", "radio", "link") and (i.role, i.name) not in known and not cc.is_entry(i)
+               for i in self.read()):
+            return False
+        log.info("%s: the press that raised did nothing, the event is still there; once more", NAME)
+        self.end = time.monotonic() + (self.seconds or ACT_S)
+        self.doubt = self.left = False
+        self.pressed, self.unsure = set(), set()
+        return True
 
     # -- change
 
@@ -483,7 +535,7 @@ class _Window:
         save = events.save_button(read)
         if found.guests or save is None:
             return "open"
-        self.press(save, "Save")
+        self.commit(save, "Save")
         gone = self.until(lambda _now: events.save_button(self.hands.fields(self.hwnd)) is None, FORM_S)
         if not gone:
             raise Stuck("its form is still open after Save was pressed")
@@ -586,6 +638,46 @@ class _Window:
             if time.monotonic() >= end:
                 return False
             time.sleep(GAP_S)
+
+
+def _through(window: _Window, look: Callable[[], Any]) -> tuple[str, Any]:
+    """Delete the event, then let the calendar say what came of it: (state, what it shows). "stuck" only when nothing was
+    pressed that can delete. After that, a press that raised or a question that went away prove nothing."""
+    for last in (False, True):
+        state = ""
+        try:
+            state = window.delete()
+            got = look() if not state else ""
+            if not state and got.state != "found":
+                late = window.answer_late()
+                if late is not None:
+                    state, got = late, look() if not late else ""
+        except Stuck as exc:
+            if not window.sent:
+                return "stuck", str(exc)
+            log.info("%s: it did not go on after Delete was pressed; the calendar says what came of it", NAME)
+            got = look()
+            if got.state == "found":
+                got.why = str(exc)
+        if state:
+            return state, got
+        if last or not window.again(got):
+            break
+    return "pressed" if window.left else "unsure", got
+
+
+def _gone(got: Any, plan: dict[str, Any]) -> bool | None:
+    """Is the event off the calendar? True only when its day was read without it (or with one less of two that were the
+    same), None when the calendar could not be read."""
+    if got.state in ("absent", "other_time"):
+        return True
+    if got.state != "found" or got.match is None:
+        return None
+    if got.match.copies < int(plan.get("copies") or 1):
+        return True
+    # One that starts then and has another length is another event of that name, which must never be deleted for this one.
+    was, now = int(plan.get("minutes") or 0), _minutes(str(getattr(got.match.item, "name", "") or ""), plan["title"])
+    return plan["app"] != "google" and bool(was and now and was != now)
 
 
 def _invitation(items: list[Any]) -> bool:
@@ -931,6 +1023,10 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
             plan = await _by_name(_outlook_plan if app == "outlook" else _window_plan, base, ctx.request)
         if not ("error" in plan and plan["data"].get("found") is False):
             break
+    if action == "delete" and plan.get("data", {}).get("found") is False:
+        done = _pressed_before(ctx, title, days, at)
+        if done:
+            return {**done, "yes": True, "done": True}
     made = cc._made(ctx)
     if plan.get("data", {}).get("found") is False and made and made["app"] != app and cc.title_in(made["title"], title):
         plan["summary"] += (f" Voxling made an event of that name in {events.LABELS.get(made['app'], 'another calendar')}: ask "
@@ -970,6 +1066,22 @@ async def _by_name(find: Callable[[dict[str, Any]], Any], base: dict[str, Any], 
         tried.append((name, plan))
     unread = [p for p in tried if p[1]["data"].get("found") is not False]  # "not there" is only true of every name
     return next((p for name, p in unread or tried if name == base["title"]), (unread or tried)[0][1])
+
+
+def _remember_press(ctx: SkillContext, plan: dict[str, Any]) -> None:
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs[PRESSED] = {"plan": plan, "at": time.monotonic()}
+
+
+def _pressed_before(ctx: SkillContext, title: str, days: list[date], at: str) -> dict[str, Any]:
+    """The plan of a deletion a moment ago whose Delete was pressed, but not seen to work, when it is this very event. It is
+    not there now, so it was deleted: "there is no such event" would be a false failure."""
+    was = ctx.opened_tabs.get(PRESSED) if isinstance(ctx.opened_tabs, dict) else None
+    if not isinstance(was, dict) or time.monotonic() - was["at"] > consent.YES_S:
+        return {}
+    plan = was["plan"]
+    same = cc.title_in(plan["title"], title) or cc.title_in(title, plan["title"])
+    return plan if same and date.fromisoformat(plan["day"]) in days and at in ("", plan["at"]) else {}
 
 
 def _calendar_of(args: dict[str, Any], ctx: SkillContext, title: str) -> str | tuple[str, ...]:
@@ -1294,10 +1406,16 @@ def _outlook_delete(plan: dict[str, Any]) -> Callable[[Any], tuple[bool | None, 
             target.MeetingStatus = _CANCELED  # the user said yes to telling them
             target.Save()
             target.Send()
-        target.Delete()
+        error = None
+        try:
+            target.Delete()
+        except Exception as exc:  # noqa: BLE001 - it may have worked all the same: the calendar says
+            error = exc
         left = [i for i in _outlook_events(app, plan["title"], date.fromisoformat(plan["day"]))
                 if f"{events._minute(i.Start):%H:%M}" == plan["at"]]
         gone = len(left) < int(plan.get("copies") or 1)
+        if error is not None and not gone:
+            raise error
         return gone, (f"{long_day(date.fromisoformat(plan['day']))} was read again and it is "
                       + ("gone" if gone else "still there")), ""
 
@@ -1329,7 +1447,11 @@ def _outlook_change(plan: dict[str, Any]) -> Callable[[Any], tuple[bool | None, 
         if plan["guests"]:
             item.Display(False)  # the user presses Send Update
             return None, "", ""
-        item.Save()
+        try:
+            item.Save()
+        except Exception:  # noqa: BLE001 - Outlook's own word for whether it is stored
+            if not bool(getattr(item, "Saved", False)):
+                raise
         got, begins = str(item.Subject or ""), events._minute(item.Start)
         ok = got == title and (not moved or begins == start)
         return ok, f"Outlook's event reads {got[:60]!r}, {begins:%Y-%m-%d %H:%M}", ""
@@ -1399,6 +1521,8 @@ async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             {**plan["data"], "ask_user": True, "question": question, "deleted": False}, error=question)
     if "error" in plan:
         return SkillResult(False, plan["summary"], plan["data"], error=plan["error"])
+    if plan.get("done"):
+        return _deleted(plan, ctx, _seen_gone(plan), " Voxling had pressed Delete for it a moment ago.")
     if plan["action"] == "delete":
         return await _delete(plan, ctx)
     return await _change(plan, ctx)
@@ -1408,11 +1532,70 @@ def _what(plan: dict[str, Any]) -> str:
     return f'"{plan["title"]}" on {long_day(date.fromisoformat(plan["day"]))} at {plan["at"]}'
 
 
+def _seen_gone(plan: dict[str, Any]) -> str:
+    return f"{long_day(date.fromisoformat(plan['day']))} was read again and it is gone"
+
+
+def _delete_data(plan: dict[str, Any]) -> dict[str, Any]:
+    return {"app": plan["app"], "title": plan["title"], "date": plan["day"], "start": plan["at"], "deleted": False,
+            "sent": False}
+
+
+def _deleted(plan: dict[str, Any], ctx: SkillContext, seen: str, more: str = "") -> SkillResult:
+    """It is gone, and the calendar was read to see it."""
+    label, series = events.LABELS.get(plan["app"], "the calendar"), plan["series"] and plan["which"] == "all"
+    data = {**_delete_data(plan), "deleted": True, "sent": _sends(plan)}
+    cc.forget(ctx, plan["title"])
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs.pop(PRESSED, None)
+    return SkillResult(True, f"{_opened(plan)}Deleted {'the whole series ' if series else ''}{_what(plan)} from the calendar in "
+                       f"{label}: Voxling looked again and it is gone.{more}{_told_them(plan, data['sent'])}", data, verified=True,
+                       seen=seen)
+
+
+def _told_them(plan: dict[str, Any], sent: bool) -> str:
+    return " The other people in it were told that it is cancelled." if sent else \
+        " No email went to the other people in it." if plan["app"] == "google" and plan["guests"] and not plan["invited"] else ""
+
+
+async def _look_again(plan: dict[str, Any], ctx: SkillContext) -> tuple[bool | None, str]:
+    """For a screen job that went on with this deletion and found no such event: one look at the calendar, which presses
+    nothing but its way to the day. (gone, what was seen); None when it could not be read."""
+    day = date.fromisoformat(plan["day"])
+
+    def work(hands: Any, stop: threading.Event) -> Any:
+        hands.front(plan["hwnd"])
+        return cc.look(hands, plan["hwnd"], plan["title"], day, plan["at"], page_only=plan["page_only"], stop=stop)
+
+    if plan["app"] == "google":
+        from . import google_calendar
+
+        got = await google_calendar.look(plan)
+    else:
+        got = await _in_window(work)
+    gone = _gone(got, plan)
+    log.info("%s: looked again after the screen job: %s", NAME, got.state)
+    if gone:
+        cc.forget(ctx, plan["title"])
+        if isinstance(ctx.opened_tabs, dict):
+            ctx.opened_tabs.pop(PRESSED, None)
+    return gone, _seen_gone(plan) if gone else cc.seen_text(got, plan["title"], day)
+
+
+def _hand_over(plan: dict[str, Any], ctx: SkillContext, label: str, *, pressed: bool) -> str:
+    """The deletion goes on as a screen job, with the user's yes: what the model is told. ``pressed``: Delete went to the app
+    for this event already, so a job that finds no such event has not failed."""
+    consent.hand_over("delete", plan["title"], plan["at"], pressed=pressed, look=lambda: _look_again(plan, ctx),
+                      skill=NAME, step=str(describe({"action": "delete", PLAN: plan})))
+    if pressed:
+        _remember_press(ctx, plan)
+    return _by_screen(plan, label, allowed=True)
+
+
 async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     label = events.LABELS.get(plan["app"], "the calendar")
     what, series = _what(plan), plan["series"] and plan["which"] == "all"
-    data = {"app": plan["app"], "title": plan["title"], "date": plan["day"], "start": plan["at"], "deleted": False,
-            "sent": False}
+    data = _delete_data(plan)
     started = time.monotonic()
     if plan["app"] == "outlook":
         from . import office
@@ -1434,16 +1617,7 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 return cc.look(hands, plan["hwnd"], plan["title"], window.day, plan["at"], page_only=plan["page_only"],
                                stop=stop)
 
-            try:
-                state = window.delete()
-                got = look() if not state else ""
-                if not state and got.state != "found":
-                    late = window.answer_late()
-                    if late is not None:
-                        state, got = late, look() if not late else ""
-            except Stuck as exc:
-                return "stuck", str(exc)
-            return state or ("pressed" if window.left else "unsure"), got
+            return _through(window, look)
 
         if plan["app"] == "google":
             from . import google_calendar
@@ -1453,8 +1627,7 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
             state, got = await _in_window(work)
         log.info("%s: delete: %s in %.1f s", NAME, state, time.monotonic() - started)
         if state == "stuck":
-            consent.hand_over("delete", plan["title"], plan["at"])
-            return SkillResult(False, f"Not deleted yet: {got}. {_by_screen(plan, label, allowed=True)}", data,
+            return SkillResult(False, f"Not deleted yet: {got}. {_hand_over(plan, ctx, label, pressed=False)}", data,
                                error=NOT_DELETED)
         if state in ("told", "series"):  # the app said something the user was not asked about: ask, with that said
             question = _late_question(plan, state)
@@ -1464,35 +1637,29 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return await run({PLAN: {**_ask(question, "other people are in it" if state == "told" else
                                             "it is a repeating event", dict(data))}}, ctx)
         kept = ""
-        copies = got.match.copies if got.match is not None and got.state == "found" else 0
-        gone = True if got.state in ("absent", "other_time") or 0 < copies < int(plan.get("copies") or 1) else \
-            False if got.state == "found" else None
-        seen = (f"{long_day(date.fromisoformat(plan['day']))} was read again and it is gone" if gone else
-                cc.seen_text(got, plan["title"], date.fromisoformat(plan["day"])))
+        gone = _gone(got, plan)
+        seen = _seen_gone(plan) if gone else cc.seen_text(got, plan["title"], date.fromisoformat(plan["day"]))
+        why = f"{got.why}, and " if gone is False and got.why else ""
     if gone is False:
         more = "Tell the user."
         if plan["app"] != "outlook":
-            consent.hand_over("delete", plan["title"], plan["at"])
-            more = _by_screen(plan, label, allowed=True)
-        return SkillResult(False, f"Not deleted: Voxling pressed Delete, but {seen}. {more}", data, verified=False,
+            more = _hand_over(plan, ctx, label, pressed=True)
+        return SkillResult(False, f"Not deleted: Voxling pressed Delete, but {why}{seen}. {more}", data, verified=False,
                            seen=seen, error=NOT_DELETED)
     if gone is None and plan["app"] != "outlook" and state == "unsure":
-        consent.hand_over("delete", plan["title"], plan["at"])
         return SkillResult(False, f"Not confirmed: Voxling pressed Delete for {what} in {label}, but the calendar can't "
-                           f"be read now ({seen}); a question of the app may still be open. "
-                           f"{_by_screen(plan, label, allowed=True)}", {**data, "deleted": None}, seen=seen,
-                           error=NOT_DELETED)
-    data["deleted"] = True if gone else None
-    data["sent"] = _sends(plan)
-    cc.forget(ctx, plan["title"])
-    told = " The other people in it were told that it is cancelled." if data["sent"] else \
-        " No email went to the other people in it." if plan["app"] == "google" and plan["guests"] and not plan["invited"] else ""
+                           f"be read now ({seen}); a question of the app may still be open. Never say that it is deleted, or "
+                           f"that it could not be deleted. {_hand_over(plan, ctx, label, pressed=True)}",
+                           {**data, "deleted": None}, seen=seen, error=NOT_SEEN)
     if gone is None:
+        data.update(deleted=None, sent=_sends(plan))
+        cc.forget(ctx, plan["title"])
+        if plan["app"] != "outlook":
+            _remember_press(ctx, plan)
         return SkillResult(True, f"Pressed Delete for {what} in {label} and the event left the page, but the calendar "
-                           f"could not be read again to be sure ({seen}).{told} Tell the user it should be gone and was "
-                           "not confirmed.", data, verified=None, seen=seen)
-    return SkillResult(True, f"{_opened(plan)}Deleted {'the whole series ' if series else ''}{what} from the calendar in "
-                       f"{label}: Voxling looked again and it is gone.{kept}{told}", data, verified=True, seen=seen)
+                           f"could not be read again to be sure ({seen}).{_told_them(plan, data['sent'])} Tell the user it "
+                           "should be gone and was not confirmed.", data, verified=None, seen=seen)
+    return _deleted(plan, ctx, seen, kept)
 
 
 def _opened(plan: dict[str, Any]) -> str:
@@ -1533,6 +1700,9 @@ async def move_new(app: str, title: str, day: date, at: str, start: datetime, mi
     return await _change(plan, ctx)
 
 
+AS_IT_WAS = "the app gave an error when Save was pressed, and the calendar still shows the event as it was"
+
+
 async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     label = events.LABELS.get(plan["app"], "the calendar")
     start, title = datetime.fromisoformat(plan["new_start"]), plan["new_title"]
@@ -1557,14 +1727,25 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     else:
         def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
             hands.front(plan["hwnd"])
+            window, why = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop, seconds=ACT_S + FORM_S), ""
             try:
-                state = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop, seconds=ACT_S + FORM_S).change(start, title)
+                state = window.change(start, title)
             except Stuck as exc:
-                return "stuck", str(exc)
+                if not window.sent:
+                    return "stuck", str(exc)
+                state, why = "saved", str(exc)  # after Save only the calendar says what is so
             if state != "saved":
                 return state, ""
-            return state, cc.look(hands, plan["hwnd"], title, start.date(), f"{start:%H:%M}", page_only=plan["page_only"],
-                                  fresh=True, stop=stop)
+
+            def look(name: str, day: date, at: str, fresh: bool = False) -> Any:
+                return cc.look(hands, plan["hwnd"], name, day, at, page_only=plan["page_only"], fresh=fresh, stop=stop)
+
+            got = look(title, start.date(), f"{start:%H:%M}", True)
+            if why and got.state != "found":
+                return "stuck", why
+            if window.doubt and got.state in ("absent", "other_time") and look(plan["title"], window.day, plan["at"]).state == "found":
+                return "stuck", AS_IT_WAS
+            return state, got
 
         if plan["app"] == "google":
             from . import google_calendar

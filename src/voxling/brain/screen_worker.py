@@ -117,6 +117,7 @@ class WorkerOutcome:
     model: str = ""
     steps: list[str] = field(default_factory=list)  # what was done and what came of it (may quote typed text)
     ended: str = ""  # "gave_up" when Voxling stopped trying (out of steps or time, nothing changing)
+    settled: tuple[str, str] | None = None  # (skill, its step in words): a skill's step that this job got done
 
     @property
     def ok(self) -> bool:
@@ -989,6 +990,7 @@ class ScreenWorker:
         out = WorkerOutcome(state="failed", summary="", model=getattr(self.client, "model", ""))
         shot: Shot | None = None
         kind = spending.set_kind_token("screen")  # its steps and checks are booked as screen work
+        self.handed: consent.Yes | None = None  # the yes a skill gave this job, and what it had pressed already
         try:
             out = await self._run(job, started)
         except asyncio.CancelledError:
@@ -1011,7 +1013,28 @@ class ScreenWorker:
             out.steps = list(getattr(self, "history", []))
             log.info("screen job: %s after %d turns, %d actions, %.1f s", out.state, out.turns, out.actions,
                      out.seconds)
+        await self._settle_handed(out)
         return out
+
+    async def _settle_handed(self, out: WorkerOutcome) -> None:
+        """A skill's deletion that went on here. "There is no such event" is no failure when Delete had been pressed for that
+        very event: the skill's own look at the calendar decides (23 Dec 2026)."""
+        yes = self.handed
+        if yes is None:
+            return
+        if out.state == "failed":
+            try:
+                seen = await yes.settle()
+            except Exception as exc:  # noqa: BLE001 - it stays what the job found
+                log.info("the last look after the screen job failed (%s)", type(exc).__name__)
+                return
+            if not seen:
+                return
+            log.info("screen job: nothing was left to do; Delete had been pressed for it, and it is gone")
+            out.state, out.checked, out.ended = "done", "yes", ""
+            out.summary = f"Deleted: Voxling had pressed Delete for it, and looked at the calendar again: {seen}."
+        if out.state == "done" and yes.skill:
+            out.settled = (yes.skill, yes.step_text)
 
     async def _run(self, job: str, started: float) -> WorkerOutcome:
         mode = getattr(self.settings, "mode", "")
@@ -1026,7 +1049,8 @@ class ScreenWorker:
         history: list[str] = []
         self.history = history
         self.begin_job(job)
-        self.consent = consent.Consent(clock=self.clock, job=consent.fold(job), yes=consent.take(job, clock=self.clock))
+        self.handed = consent.take(job, clock=self.clock)
+        self.consent = consent.Consent(clock=self.clock, job=consent.fold(job), yes=self.handed)
         waited = float(getattr(self.executor, "waited", 0.0) or 0.0)
         rejected = 0
         stale = 0  # turns in a row whose actions changed nothing
@@ -1140,14 +1164,16 @@ class ScreenWorker:
                 result, extra = await self.do(a, shot, ids)
                 if result.ok or result.error != "bad_command":
                     log.info("screen job turn %d: %s%s %s", turn_no, a.name, " (quick)" if a.by == QUICK else "",
-                             "ok" if result.ok else result.error)
+                             "ok" if result.ok else "raised" if result.sent else result.error)
                 else:  # which argument names came, never their values (nothing typed or seen is logged)
                     log.info("screen job turn %d: %s bad_command (arguments: %s)", turn_no, a.name,
                              ", ".join(sorted(str(k) for k in (a.args or {}))[:8]) or "none")
-                acted = acted or result.ok
+                # The app raised for a press it had: it is looked at like one that went through, and never pressed again unseen.
+                maybe = not result.ok and result.sent
+                acted = acted or result.ok or maybe
                 line = f"{len(history) + 1}. {self._step_text(a, seen)}"
                 self._last_press = _press_key(seen) if seen is not None and a.name in _CLICKS | {CONTROL} else None
-                if not result.ok:
+                if not result.ok and not maybe:
                     self._model_next = a.by == QUICK
                     history.append(f"{line} -> did not work: {result.detail or result.error}")
                     look_again = result.error in ("stale_element", "paused")
@@ -1176,10 +1202,11 @@ class ScreenWorker:
                     self._no_use.add(self._last_press)
                 self.consent.looked(shot.table.elements if shot.table is not None else (),
                                     new.table.elements if new.table is not None else (), changed=box is not None)
-                history.append(f"{line} -> done; {change}{extra}")
+                self._model_next = self._model_next or (maybe and a.by == QUICK)
+                history.append(f"{line} -> {_MAYBE if maybe else 'done'}; {change}{extra}")
                 changed_now = changed_now or box is not None
                 shot = new
-                if stray is not None:
+                if stray is not None or (maybe and a is not turn.actions[-1]):
                     break  # whatever came after it was planned on something else
                 if a is turn.actions[-1] and self.consent.finished() and not _SEVERAL.search(job):
                     # What the user said yes to is gone from the screen, and the job names one thing: look at once
@@ -1262,6 +1289,7 @@ QUICK_FAILS = 2  # times in a row without an answer: it is not asked again in th
 QUICK_ROW = 8  # quick presses in a row before the screen model has a look at where the job is
 QUICK_COLD = 2  # times in a row it named no control: asked again only when something new came up
 _AS_ASKED = 'It is done as asked: "{job}".'
+_MAYBE = "the app gave an error, but it may have worked (look before you do it again)"
 LOOK_AGAIN = "The user used the mouse or keyboard and then said continue: look at the screen as it is now, then go on."
 _STRAY_LEFT = (" It opened a text box on the name (a second click on something selected renames it), which was not "
                "meant: Voxling pressed Escape and {kept}. Do not click it again: use its card, a toolbar button or "

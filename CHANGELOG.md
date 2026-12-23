@@ -199,6 +199,13 @@ draft releases.
 
 ### Fixed
 
+- **A deleted event is called deleted, even when the app reports an error.** Teams
+  can report an error for a button press that worked. Voxling then said that an
+  event could not be deleted when it was already gone. It now looks at the
+  calendar first and tells you what is there. The same holds for moving, renaming
+  and making an event, in Teams, Outlook and Google Calendar: an error never
+  makes Voxling delete twice or save the same event twice. When it can't read the
+  calendar, it says that it does not know.
 - **A new event lands on the day you said, and Voxling saves it for you.** An
   event for Friday could be saved on today's date in Teams while Voxling said
   Friday. It now reads the day in the form before it saves, puts a wrong day

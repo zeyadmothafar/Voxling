@@ -13,6 +13,54 @@ updated.
 
 ---
 
+## 2026-12-23: Teams reported an error for a press that worked, and Voxling said the event could not be deleted
+Status: not merged yet (branch `claude/look-first-7083e5`).
+
+**Seen.** On `785f8dd` with the new Teams, the user asked for an event to be deleted and said yes. Voxling's first try ended after
+6.7 s, the screen worker found no such event and pressed nothing, and the user heard that the event could not be deleted. It was
+gone from the calendar.
+
+**Why.** Windows raised an error (0x80131509) for a press, and an error counted as "nothing happened". The log puts it inside the
+deletion, before any look at the calendar. The event was gone and nothing else had been pressed since, so it was Delete itself or
+the "Delete" in Teams' own question. Neither the log nor the run record says which of the two; the log does from now on. The
+screen worker then took "there is no such event" for a failure, since nobody told it that Delete had been pressed.
+
+**What changed**
+- **A press has three outcomes** (`ActionResult.sent`, `win/uia.py`): it worked, it was refused before anything happened (disabled,
+  no access, gone), or it raised after the app had it, which proves nothing. After such an error the press is no longer tried a
+  second way at once: that pressed the control again.
+- **From the first press that can delete, only the calendar decides** (`calendar_change._through`, also for Google Calendar). Gone is
+  deleted. When the app's question is open, it is answered as the user said. Delete is pressed once more only after the event was
+  read there with no question open. A button that sends a cancellation or an email is never pressed twice.
+- **Two events with the same name and start.** Another length counts as another event, so a second try can't delete the one that
+  should stay. This came out of a new test.
+- **Moving, renaming and making an event.** After a Save that raised, the form and the calendar are read; nothing is saved a second
+  time unseen. Outlook on the PC is asked whether it stored the event, so an error there no longer makes a second one in Teams.
+- **A deletion that goes on as a screen job** takes along that Delete was pressed and a look of the skill's own. When the job finds
+  no such event, that look decides, and the voice and the receipt say "deleted". When nothing had been pressed, "there is no such
+  event" stays the answer. The same goes for asking again, or "is it gone?", within two minutes.
+- **A calendar that can't be read** is never called deleted: "pressed Delete, but could not see whether that event is gone".
+- **Other places that press.** The screen worker looks at the window after such an error. "Use my mouse" does not click again with
+  the real mouse. Attaching a file waits for the file window. The right-to-left button counts as "not checked".
+
+**Not covered.** The real Teams, Outlook and Google Calendar were not opened, and this error was not made to happen in them. A single
+voice action (`live/session.py`) and a quick command (`loop.py`) whose press raised are still listed as "not done" in the receipt,
+with "it may have worked" as the reason. In Paint such a press ends the drawing with "did not respond" (`win/paint.py`), and a
+browser tab whose selection raised is selected a second way, which does no harm, and told as not read when that raised too
+(`web_read.py`, `video.py`). When Outlook raises while it sends a cancellation, that is told as a failure and not looked up.
+In a job of the worker, a deletion the skill read as "still there" and the screen job then did is still listed as "did not take"
+by the check at the end (`end_state._made_good` does not count a screen job for a calendar step). That was so before.
+
+**Tests.** `test_unknown_press.py`: 80, on the made-up Teams, Outlook and Google pages and made-up UI Automation patterns. Of the
+first 77, 61 failed without the change. With real Gemini on the made-up Google page, with a press that works and raises
+(`google_delete_raised`, `google_make_raised` in `scripts/job_brain_bench.py`), three runs each, and `google_delete` and `teams_event`
+once: 8 of 8 right, no wrong word about the result; $0.35. No screen job was part of these runs. Full suite in ten parallel parts:
+11,533 passed. One failed that also fails without this change (`test_skills_apps`, `apps.install`). Two others, one with the real Word
+and one that kills a program while it saves (`test_safe_files`), pass when run again. Tests that need real browsers, the pointer or
+an unlocked screen were skipped.
+
+---
+
 ## 2026-12-23: An event for Friday was saved on Wednesday, and Google Calendar events were left for the user to save
 Status: Pushed (not yet tried in the real Teams or Google Calendar).
 

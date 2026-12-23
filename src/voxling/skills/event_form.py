@@ -373,8 +373,11 @@ def save(subject: str, start: datetime, seconds: float, was: Before | None = Non
         if not ready:
             return "unsaved", "the Teams form shows no Save button Voxling can press"
         _old, window, form, button = min(ready, key=lambda r: r[0])  # the new one before one that was open already
-        if not hands.press(button):
+        pressed = hands.press(button)
+        if pressed is False:
             return "unsaved", "pressing Save did not work"
+        if pressed is None:  # the app raised for it, and it may have worked: the form and the calendar tell, never a second Save
+            log.info("the app gave an error for Save; looking whether it worked")
         deadline = time.monotonic() + seconds
         while True:
             time.sleep(GAP_S)

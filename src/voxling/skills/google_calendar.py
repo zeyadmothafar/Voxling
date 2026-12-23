@@ -244,7 +244,8 @@ class Hands(ch.Hands):
 
     def to_tab(self, hwnd: int, fits: Callable[[str], bool]) -> bool:
         tab = next((i for i in self.uia.page_items(hwnd).items if i.role == "tab" and fits(i.name)), None)
-        return tab is not None and bool(self.uia.act(tab, "select").ok)
+        got = self.uia.act(tab, "select") if tab is not None else None
+        return got is not None and bool(got.ok or got.sent)  # which page is in front then is read afterwards
 
     def chosen(self, item: Any) -> bool | None:
         return self.uia.is_selected(item)
@@ -265,8 +266,9 @@ class Page(ch._Window):
     names: tuple[str, ...] = ()  # ``same_names``, while the event is looked for
     opened: str = ""  # the browser Voxling opened a page in, for the result
     behind: bool = False  # its tab was behind another one, so the browser may be loading it again
-    sent: bool = False  # Google's question about an email was answered with Send
+    emailed: bool = False  # Google's question about an email was answered with Send
     still: frozenset[str] = frozenset()  # what was on the page beside the event, before its card opened
+    where: Place | None = None  # the page Delete was pressed on
 
     @property
     def place(self) -> Place | None:
@@ -430,7 +432,7 @@ class Page(ch._Window):
             goal = now + timedelta(days=steps * length)
             for _i in range(abs(steps)):
                 button = self.button(steps > 0, unit)
-                if button is None or not self.hands.press(button):
+                if button is None or self.hands.press(button) is False:
                     return False
                 time.sleep(0.05)
             if not self.until(lambda _items: self.place is not None and self.place.day == goal, TURN_S):
@@ -535,7 +537,7 @@ class Page(ch._Window):
             return items
         x, y = known.screen_rect[:2]
         near = min(close, key=lambda i: abs(i.screen_rect[0] - x) + abs(i.screen_rect[1] - y))
-        if self.hands.press(near):
+        if self.hands.press(near) is not False:
             self.until(lambda now: ch._pick(now, _CARD) is None, OPEN_S / 2)
         return self.read()
 
@@ -573,7 +575,7 @@ class Page(ch._Window):
                     return "series"
                 time.sleep(ch.GAP_S)
                 fresh = [i for i in self.new(self.read(), before) if self._key(i) not in answered]  # all of it is there now
-                self.choose(_ALL if which == "all" else _THIS, fresh, before)
+                button, sure = self.choose(_ALL if which == "all" else _THIS, fresh, before)
             elif ch._pick(fresh, _SEND | _DONT_SEND) is not None and self.asks_to_send(fresh, back):
                 if deleting and not self.plan.get("guests"):
                     self.leave_it(back)
@@ -583,10 +585,11 @@ class Page(ch._Window):
                     self.leave_it(back)
                     raise ch.Stuck("Google Calendar asks about an email to the other people in it, in words Voxling does "
                                    "not know, so it was closed again")
-                self.press(button, "the answer to Google's question about an email")
-                self.sent = self.sent or bool(self.plan.get("tell"))
+                sure = self.commit(button, "the answer to Google's question about an email")
+                self.emailed = self.emailed or bool(self.plan.get("tell"))
             elif deleting and back is not None and ch._pick(fresh, _DELETE) is not None:
-                self.press(ch._pick(fresh, _DELETE), "Delete in Google's own question")
+                button = ch._pick(fresh, _DELETE)
+                sure = self.commit(button, "Delete in Google's own question")
             else:
                 ok_twice = ok_twice + 1 if done(items) else 0
                 if ok_twice >= 2:
@@ -594,7 +597,8 @@ class Page(ch._Window):
                     return ""
                 time.sleep(ch.GAP_S)
                 continue
-            answered |= {self._key(i) for i in fresh}
+            if self.taken(button, sure, before, once=ch._pick([button], _SEND) is not None):
+                answered |= {self._key(i) for i in fresh}
             ok_twice, last = 0, time.monotonic()
             time.sleep(ch.GAP_S)
         return ""
@@ -609,11 +613,12 @@ class Page(ch._Window):
         return back is not None or ch._pick(fresh, _DONT_SEND) is not None
 
     def leave_it(self, back: Any) -> None:
-        if back is None or not self.hands.press(back):
+        if back is None or self.hands.press(back) is False:
             raise ch.Stuck("a question of Google Calendar is open that Voxling could not close; nothing was answered")
 
-    def choose(self, names: frozenset[str], fresh: list[Any], before: set[tuple]) -> None:
-        """This event or all of them: its radio button, and OK only once it says that it is the chosen one."""
+    def choose(self, names: frozenset[str], fresh: list[Any], before: set[tuple]) -> tuple[Any, bool]:
+        """This event or all of them: its radio button, and OK only once it says that it is the chosen one. (OK, whether it
+        was surely pressed)."""
         choice, ok, back = ch._pick(fresh, names), ch._pick(fresh, _OK), ch._pick(fresh, _BACK)
         if choice is None or ok is None:
             self.leave_it(back)
@@ -624,12 +629,13 @@ class Page(ch._Window):
             mine = ch._pick(now, names)
             return now if mine is not None and self.hands.chosen(mine) else []
 
-        now = self.until(made, FILL_S) if self.hands.press(choice) else []
-        if not now or ch._pick(now, _OK) is None:
+        now = self.until(made, FILL_S) if self.hands.press(choice) is not False else []
+        ok = ch._pick(now or [], _OK)
+        if ok is None:
             self.leave_it(ch._pick(self.new(self.read(), before), _BACK) or back)
             raise ch.Stuck("the choice between this event and all of them could not be made for sure, so Google's "
                            "question was closed again")
-        self.press(ch._pick(now, _OK), "OK in Google's question about the repeating event")
+        return ok, self.commit(ok, "OK in Google's question about the repeating event")
 
     # -- delete
 
@@ -641,13 +647,35 @@ class Page(ch._Window):
         if found.series and not self.plan.get("which"):
             return "series"
         button = ch._pick(card, _DELETE) or ch._pick(card, _REMOVE)
-        where = self.place
+        self.where = self.place
         if button is None:
             button = self.page_delete(card)
-        before = self.keys(self.read())
+        self.before = before = self.keys(self.read())
         self.pressed = {self._key(button)}  # a card that moves before it closes is no question of Google's
-        self.press(button, "Delete")
-        return self.questions(before, lambda _items: self.gone(where), deleting=True)
+        self.commit(button, "Delete")
+        return self.questions(before, lambda _items: self.gone(self.where), deleting=True)
+
+    def answer_late(self) -> str | None:
+        return None  # ``questions`` waits for them all
+
+    def after(self) -> cc.Look:
+        """What the calendar shows now that Delete was pressed."""
+        if self.left:
+            time.sleep(4 * ch.GAP_S)  # a deletion Google could not do puts the event back
+            self.read()
+            back = self.entry()
+        else:
+            back = self.until(lambda _items: self.entry(), SETTLE_S)
+        if back is not None:
+            return Found("found", [Entry(back, self.day, self.at)]).look()
+        if not self.left:  # a question went away before it was answered: is it this page, whole, without the event?
+            for _ in range(3):
+                self.read()
+                if not self.gone(self.where):
+                    return cc.Look("unknown", "a question of Google Calendar may be open")
+                time.sleep(ch.GAP_S)
+            self.left = True
+        return cc.Look("absent")
 
     def gone(self, where: Place | None) -> bool:
         """The same page without the event. What else was on it is there still: a page that is loading, or hidden
@@ -663,7 +691,7 @@ class Page(ch._Window):
         self.to_form(card)
         before = self.keys(self.read())
         more = ch._pick(self.page.items, _MORE)
-        if more is not None and self.hands.press(more):
+        if more is not None and self.hands.press(more) is not False:
             button = self.until(lambda now: ch._pick(self.new(now, before), _DELETE | _REMOVE), OPEN_S)
             if button is not None:
                 return button
@@ -739,15 +767,18 @@ class Page(ch._Window):
         if save is None:
             raise ch.Stuck("its page is open and NOT saved: it shows no Save that Voxling can press")
         before = self.keys(self.read())
-        self.press(save, "Save")
+        self.commit(save, "Save")
         try:
-            out = self.questions(before, lambda _items: self.place is not None and self.place.kind != "eventedit"
-                                 and "start time" not in self.form(), deleting=False)
+            out = self.questions(before, lambda _items: self.back_there(), deleting=False)
         except ch.Stuck as exc:
             raise ch.Stuck(f"its page is open and NOT saved: {exc}") from None
         if out == "" and not self.left:
             raise ch.Stuck("its page is still open after Save was pressed: Google Calendar may be asking something")
         return out or "saved"
+
+    def back_there(self) -> bool:
+        """Has the event's page gone back to the calendar? It does that only when it has saved."""
+        return self.place is not None and self.place.kind != "eventedit" and "start time" not in self.form()
 
     @staticmethod
     def _right(key: str, now: datetime) -> Callable[[str], bool]:
@@ -825,10 +856,12 @@ class Page(ch._Window):
             return "its page shows no Save that Voxling can press"
         before = self.keys(self.read())
         try:
-            self.press(save, "Save")
-            asked = self.questions(before, lambda _items: self.place is not None and self.place.kind != "eventedit"
-                                   and "start time" not in self.form(), deleting=False)
+            self.commit(save, "Save")
+            asked = self.questions(before, lambda _items: self.back_there(), deleting=False)
         except ch.Stuck as exc:
+            if self.sent:  # it went back all the same: the calendar says what is there, and no second one is made
+                self.read()
+                return "" if self.back_there() else str(exc)
             return str(exc)
         if asked:
             return "Google Calendar asked something about a repeating event, and it was closed again"
@@ -958,7 +991,7 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
         page.end = time.monotonic() + ACT_S
         why = page.save_new()
         if why:
-            return Made("unsaved", why, page.sent)
+            return Made("unsaved", why, page.emailed)
         page.end = time.monotonic() + LOOK_S
         got = page.find(title, day, at, seconds=SAVED_S)
         first = got.entries[0] if got.entries else None
@@ -966,10 +999,10 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
                  f", shown {day} {first.at}" if first is not None else "")
         if got.state == "found":
             twice = f", {len(got.entries)} times" if len(got.entries) > 1 else ""
-            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.sent)
+            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed)
         if got.state == "other_time" and first is not None:
-            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.sent)
-        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.sent)
+            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.emailed)
+        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.emailed)
 
     if not await asyncio.to_thread(_browser_windows) and any(
             str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS for w in browsers.WINDOWS()):
@@ -1089,22 +1122,23 @@ async def delete(plan_: dict[str, Any]) -> tuple[str, Any]:
     def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
         try:
             page = _page(hands, plan_, stop)
-            state = page.delete()
-            if state:
-                return state, ""
-            if not page.left:
-                there = page.until(lambda _items: page.entry(), SETTLE_S)
-                if there is not None:
-                    return "unsure", Found("found", [Entry(there, page.day, page.at)]).look()
-                return "unsure", cc.Look("unknown", "a question of Google Calendar may be open")
-            time.sleep(4 * ch.GAP_S)  # a deletion Google could not do puts the event back
-            page.read()
-            back = page.entry()
-            if back is not None:
-                return "unsure", Found("found", [Entry(back, page.day, page.at)]).look()
-            return "pressed", cc.Look("absent")
         except ch.Stuck as exc:
             return "stuck", str(exc)
+        return ch._through(page, page.after)
+
+    return await _with_hands(work)
+
+
+async def look(plan_: dict[str, Any]) -> cc.Look:
+    """Is the event of a plan there? The page as it is, then the day's own page. Nothing is changed."""
+
+    def work(hands: Any, stop: threading.Event) -> cc.Look:
+        try:
+            page = _page(hands, plan_, stop)
+            page.end = time.monotonic() + LOOK_S
+            return page.find(page.title, page.day, page.at).look()
+        except ch.Stuck as exc:
+            return cc.Look("unknown", str(exc))
 
     return await _with_hands(work)
 
@@ -1114,8 +1148,15 @@ async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[st
 
     def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
         try:
-            page = _page(hands, plan_, stop)
-            state = page.change(start, title)
+            page, why = _page(hands, plan_, stop), ""
+            try:
+                state = page.change(start, title)
+            except ch.Stuck as exc:
+                if page.sent:
+                    page.read()
+                if not page.sent or not page.back_there():
+                    raise
+                state, why = "saved", str(exc)  # the page closed after Save: the calendar says what is so
             if state != "saved":
                 return state, ""
             page.end = time.monotonic() + LOOK_S
@@ -1125,6 +1166,10 @@ async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[st
                 old = page.until(lambda _items: not [e for e in page.entries(page.title, page.day) if e.at == page.at], SETTLE_S)
                 if not old:
                     return state, cc.Look("unknown", "the calendar shows it at the new time and at the old one too")
+            if (why or page.doubt) and got.state in ("absent", "other_time"):
+                page.end = time.monotonic() + LOOK_S
+                if page.find(page.title, page.day, page.at).state == "found":
+                    return "stuck", why or ch.AS_IT_WAS
             return state, got.look()
         except ch.Stuck as exc:
             return "stuck", str(exc)

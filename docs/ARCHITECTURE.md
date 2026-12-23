@@ -344,6 +344,12 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   that names another risk or another amount asks again. "Ask first" in Settings
   > Apps still asks every step. The time the user takes to answer is not the
   job's.
+- **An error is not proof.** An app can raise an error for a press that worked.
+  `ActionResult.sent` tells that apart from a press that was refused (disabled, no
+  access, gone). After one, nothing is pressed again before the result was read:
+  the screen worker compares the window, the calendar skills read the calendar. A
+  deletion a skill handed over with Delete already pressed (`consent.Yes.pressed`)
+  is settled by the skill's own look when the screen job finds no such event.
 - **Leaving a wrong state.** After each step the controls that came up are told
   to the model and listed first. A text box that a second click opened on a
   thing's name is left with Escape and its name checked; nothing is typed or
