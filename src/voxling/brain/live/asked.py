@@ -646,11 +646,11 @@ def _its_own(text: str, words: str, *, weak: bool = False) -> bool:
     if any(_ON_IT.match(_bare(c)) for c in clauses(text)[:1]) and not _THIS_PAGE.search(folded):
         return bool(weak and (things(folded) & _WORK) - things(fold(words)) - {"desktop"})
     named, known = (things(folded) - {"site", "desktop"}) | sites(text), things(fold(words)) | sites(words)
-    mine, theirs = content(folded), content(fold(words))
-    share = len(mine & theirs) / len(mine) if mine else 1.0
+    mine, theirs = _details(folded), _details(fold(words))
+    share = len(mine & theirs) / len(mine) if mine else float(bool(named) and named <= known)
     if kind_of(text) not in (REQUEST, LOOK):  # "with the letter to the bank" names other work; "with the second one" does not
         return bool(named) and not named & known and share < 0.34
-    if share >= 0.5 and not _THIS_PAGE.search(folded):
+    if not _THIS_PAGE.search(folded) and (share >= 0.5 or not weak and named & known):
         return False
     if not named and not sites(text) and len(folded.split()) <= FRAGMENT_WORDS and not weak:
         return False
@@ -667,16 +667,22 @@ def _said_again(text: str, words: str) -> bool:
     here, there = sites(text) - {"google", "gmail", "outlook"}, sites(words) - {"google", "gmail", "outlook"}
     if here and there and not here & there or (_THIS_PAGE.search(folded) and not _THIS_PAGE.search(before)):
         return False
-    details = {w for w in content(before) if w not in _GENERIC and not any(p.search(w) for p in THINGS.values())}
-    details |= {str(n) for n in counts(before)}
-    mine = content(folded) | {str(n) for n in counts(folded)}
-    return len(details & mine) * 2 >= len(details)
+    details = _details(before) | {str(n) for n in counts(before)}
+    return len(details & (_details(folded) | {str(n) for n in counts(folded)})) * 2 >= len(details)
+
+
+def _details(folded: str) -> set[str]:
+    """What is a request's own: not what is done or made ("create a Word document"), but about what ("cats")."""
+    return content(" ".join(w for w in folded.split() if w not in _GENERIC and not w.isdigit() and w not in _NUMBERS
+                            and not _DO_OTHER.fullmatch(w) and not _LOOK_OTHER.fullmatch(w)
+                            and not any(p.search(w) for p in THINGS.values())))
 
 
 # In a request without being a detail of it: what is done, and words around it.
-_GENERIC = frozenset(w[:6] if len(w) > 6 else w.removesuffix("s") for w in (
-    *_DO_EN, *_LOOK_EN, "want", "called", "named", "name", "sure", "okay", "each", "separate", "quiero", "crea", "creas", "veux",
-    "wil", "nouveau", "nouvelle", "nuevo", "nueva", "nieuw", "nieuwe", "اريد", "بدي", "عايز", "اريدك", "جديد", "جديده"))
+_GENERIC = frozenset(fold(w) for w in (
+    *_DO_EN, *_LOOK_EN, "first", "second", "third", "next", "other", "others", "same", "one", "ones", "more", "after", "before", "want", "called", "named", "name", "sure", "okay", "each", "separate", "quiero", "quisiera", "necesito",
+    "creas", "crees", "cree", "hagas", "haga", "abras", "pongas", "escribas", "guardes", "envies", "busques", "veux", "voudrais", "fasses",
+    "wil", "graag", "nouveau", "nouvelle", "nuevo", "nueva", "nieuw", "nieuwe", "اريد", "بدي", "عايز", "اريدك", "جديد", "جديده"))
 
 
 def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = False) -> str:
@@ -874,7 +880,6 @@ class Work:
     why: str = ""  # how its last job ended
     dropped: bool = False  # "stop", "never mind": only words that say so outright take it up again
     steps: list[Any] = field(default_factory=list)  # what its jobs did (``end_state.Step``), for the look at the end
-    told: bool = True  # the user has heard how its last job ended
 
     def all_words(self) -> str:
         return " ".join([self.words, *(text for _said, text in self.later)])
@@ -958,7 +963,7 @@ class Asked:
     def job_ended(self, job: str, *, finished: bool, work: Work | None = None, why: str = "") -> None:
         self.unfinished = None if finished else (job, self.tools.h.clock())
         if work is not None:
-            work.state, work.why, work.told = DONE if finished else OPEN, " ".join(why.split())[:400], False
+            work.state, work.why = DONE if finished else OPEN, " ".join(why.split())[:400]
             work.at = self.tools.h.clock()
 
     # ------------------------------------------------------------------ which work a line belongs to
@@ -975,8 +980,6 @@ class Asked:
         self.on = None
         self.works = [w for w in self.works if now - w.at <= WORK_S or w.state == RUNNING][-KEEP_WORKS:]
         said = self.lines[-1].said if self.lines else ""
-        for w in self.works:
-            w.told = w.told or bool(said)
         before = skills.drafts
         if before.save.hear(text):  # "on the desktop": the same request goes on
             work = self._work_of(before)
@@ -1084,7 +1087,7 @@ class Asked:
     def step_ended(self, out: dict) -> None:
         """A step of the live model's own ended: the work goes on from there when it failed, or asked something."""
         work = self._work_of(self.tools.skills.drafts)
-        if work is not None and isinstance(out, dict):
+        if work is not None and work.state == RUNNING and isinstance(out, dict):
             work.state = OPEN if out.get("ok", "error" not in out) is False else DONE
             work.at = self.tools.h.clock()
 
@@ -1240,7 +1243,7 @@ class Asked:
             if note:
                 self.checks.append(("already done", "", time.perf_counter() - started))
                 return job, {"started": False, "status": "already_done", "note": note}
-        if on is not None and on[0].state in (OPEN, DONE):
+        if self._asked_to_go_on(on):
             verdict = Verdict(RUN, f"goes on with the work before it: {on[1]}", GO)
         elif self._carries_on(job):
             verdict = Verdict(RUN, "the rest of the job that just ended")
@@ -1252,7 +1255,7 @@ class Asked:
         if verdict.what != RUN and await self._more_words():
             on = self._on_now()
             verdict = Verdict(RUN, f"goes on with the work before it: {on[1]}", GO) if (
-                on is not None and on[0].state in (OPEN, DONE)) else judge(job, self.lines)
+                self._asked_to_go_on(on)) else judge(job, self.lines)
         if verdict.what == UNSURE:
             verdict = await self._decide(job, verdict)
         took = time.perf_counter() - started
@@ -1267,9 +1270,22 @@ class Asked:
                 "whether they want it, and wait. If they say yes, call task again with the same text.")}
         for line in self.lines:
             line.used = True
-        if on is not None and on[0].state == OPEN and not answers:
+        if on is not None and on[0].state == OPEN and (on[1] not in (ANSWERS, PART_OF_IT) or self._about(job, on[0])):
             job = self._all_of(on[0], job)
         return job, None
+
+    @staticmethod
+    def _asked_to_go_on(on: tuple[Work, str] | None) -> bool:
+        """Their words take up work that ended: "continue" is asked for, "okay, thanks" is judged like any line."""
+        return on is not None and on[0].state in (OPEN, DONE) and on[1] != PART_OF_IT
+
+    @staticmethod
+    def _about(job: str, work: Work) -> bool:
+        """The job's text is about this work, or is in another language than its words."""
+        words = work.all_words()
+        a, b = fold(job), fold(words)
+        return bool(things(a) & things(b) or content(a) & content(b) or sites(job) & sites(words)
+                    or (spoken_language(words) or "en") != (spoken_language(job) or "en"))
 
     def _all_of(self, work: Work, job: str) -> str:
         """The job for work that goes on: the whole request, what the user settled since, and how the try before
@@ -1280,9 +1296,7 @@ class Asked:
             parts.append(f'Voxling said: "{said[-240:]}" They answered: "{text}"' if said else f'Then they said: "{text}"')
         parts.append(f"An earlier try did not finish it{': ' + work.why if work.why else '.'}")
         parts.append(f'Now they say: "{now}"')
-        known = fold(work.all_words())
-        if fold(job) != fold(now) and (things(fold(job)) & things(known) or content(fold(job)) & content(known)
-                                       or sites(job) & sites(work.all_words())):
+        if fold(job) != fold(now) and self._about(job, work):
             parts.append(f"In short: {job[:600]}")
         parts.append("Go on with this same work now and do all of it that is not there yet; do nothing twice. Everything "
                      "they said above still holds (where to save, how many, the format, the site, the app, the calendar): "
