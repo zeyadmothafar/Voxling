@@ -118,8 +118,9 @@ async def run_one(folder: Path, name: str, args: argparse.Namespace, secrets: An
     emit = backend._emit
 
     def seen(e: Any) -> None:
-        if e.kind in ("activity", "interrupted", "turn_complete", "transcript_in", "transcript_out") and (e.text or e.kind[0] in "ait"):
-            log.append((time.monotonic(), e.kind, e.text or (str(e.active) if e.kind == "activity" else "")))
+        if e.kind in ("activity", "interrupted", "turn_complete", "transcript_in", "transcript_out", "tool_call", "tool_cancel"):
+            log.append((time.monotonic(), e.kind, e.text or {"activity": str(e.active), "tool_call": f"{e.name} {e.call_id[-4:]}",
+                                                             "tool_cancel": " ".join(i[-4:] for i in e.ids)}.get(e.kind, "")))
         emit(e)
 
     backend._emit = seen
