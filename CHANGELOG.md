@@ -214,6 +214,17 @@ draft releases.
   done. Missing browser tabs and charts are made the same way. If one can't be
   made, it says which one and why. You can also pause before the last words:
   "... in a Word document on my desktop" still counts.
+- **Documents you already have are not made again.** Asked for an email with six
+  documents attached that were there already, Voxling could draft it well and
+  still tell you that the documents were missing. It now knows the difference
+  between things to make and things you only want to use: read, attach, send,
+  open, move or translate. That holds for documents, tabs, sheets, slides and
+  emails, in English, Arabic, Spanish, French and Dutch, and for a second request
+  you add while it works. "Make six documents and attach them" still makes six.
+- **A translated email is called done when it is done.** Voxling read every word of
+  the new text back from the page and could still say that it was not sure, only
+  because empty lines looked different. The words, headings, list points and the
+  direction now decide.
 - **A new event lands on the day you said, and Voxling saves it for you.** An
   event for Friday could be saved on today's date in Teams while Voxling said
   Friday. It now reads the day in the form before it saves, puts a wrong day
