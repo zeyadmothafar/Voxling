@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from voxling.core.types import Element
 from voxling.win.uia import PageItems
@@ -64,13 +64,18 @@ class GooglePage:
     def __init__(self, events: list[Event], *, lang: str = "en", view: str = "week", at: date = date(2026, 12, 22),
                  today: date = date(2026, 12, 22), app: str = "chrome", showing: str = "front", names: dict[str, str] | None = None,
                  bare_address: bool = False, slow: int = 0, card_closes: bool = True, works: bool = True, takes: bool = True,
-                 hidden_behind: bool = True, undated: bool = False, signed_in: bool = True, quiet_series: bool = False) -> None:
+                 hidden_behind: bool = True, undated: bool = False, signed_in: bool = True, quiet_series: bool = False,
+                 new_day: date | None = None, new_shown: bool = True, lands: str = "") -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
         self.bare_address, self.slow, self.card_closes = bare_address, slow, card_closes
         self.works, self.takes, self.hidden_behind, self.undated = works, takes, hidden_behind, undated
         self.signed_in, self.quiet_series = signed_in, quiet_series
+        # The page of a new event: a day it opens on whatever its address says; False: its fields can't be read; the start
+        # the calendar shows after Save (an account in another time zone).
+        self.new_day, self.new_shown, self.lands = new_day, new_shown, lands
+        self.new = ""  # the query of its address, while it is open
         self.card: Event | None = None
         self.menu = False
         self.form: dict[str, str] | None = None
@@ -98,6 +103,8 @@ class GooglePage:
 
     def title(self) -> str:
         name = {"chrome": "Google Chrome", "msedge": "Microsoft Edge", "brave": "Brave"}[self.app]
+        if self.showing == "front" and self.new:
+            return f"{WORDS[self.lang]['app']} - Event details - {name}"
         if self.showing == "front":
             return f"{WORDS[self.lang]['app']} - {day_text(self.at, WORDS[self.lang]['date'], self.lang)} - {name}"
         return f"New Tab - {name}"
@@ -120,16 +127,34 @@ class GooglePage:
         if not self.signed_in:
             return True, "Opened"
         parts = urlsplit(url).path.split("/r/")[1].split("/")
-        self.showing, self.view = "front", parts[0]
-        self.at = date(*map(int, parts[1:4]))
-        self.card, self.form, self.asking, self.menu, self.toast = None, None, "", False, ""
+        self.showing = "front"
+        self.card, self.form, self.asking, self.menu, self.toast, self.new = None, None, "", False, "", ""
         self.loading = self.slow
+        if parts == ["eventedit"]:  # a new event, filled from its address; the calendar behind it stays where it was
+            self._open_new(urlsplit(url).query)
+        else:
+            self.view, self.at = parts[0], date(*map(int, parts[1:4]))
         return True, "Opened"
+
+    def _open_new(self, query: str) -> None:
+        from PySide6.QtCore import QDateTime, QTimeZone
+
+        from voxling.skills import events
+
+        q = parse_qs(query)
+        assert q["action"] == ["TEMPLATE"]
+        a, b = (QDateTime(moment.date(), moment.time(), QTimeZone.utc()).toTimeZone(events.ZONE()).toPython().replace(tzinfo=None)
+                for moment in (QDateTime.fromString(t, "yyyyMMddTHHmmssZ") for t in q["dates"][0].split("/")))
+        start = a.hour * 60 + a.minute
+        self.new = query
+        self.editing = Event(q["text"][0], self.new_day or a.date(), start, start + int((b - a).total_seconds() // 60),
+                             guests="mine" if "add" in q else "")
+        self.form = self._values(self.editing)
 
     def address(self) -> str:
         base = "https://calendar.google.com/calendar/u/0/r"
         if self.form is not None:
-            return f"{base}/eventedit/M2E1b2M4NzQ1"
+            return f"{base}/eventedit?{self.new}" if self.new else f"{base}/eventedit/M2E1b2M4NzQ1"
         if self.bare_address:
             return base
         return f"{base}/{self.view}/{self.at.year}/{self.at.month}/{self.at.day}"
@@ -232,7 +257,8 @@ class GooglePage:
             add("button", w("cancel"), (640, 440, 80, 36), "back")
             add("button", w("ok"), (730, 440, 80, 36), "ok")
         if self.asking == "guests":
-            add("text", w("ask_delete_guests") if self.job == "delete" else w("ask_update_guests"), (500, 300, 400, 30))
+            add("text", w("ask_delete_guests" if self.job == "delete" else "ask_invite_guests" if self.new else
+                          "ask_update_guests"), (500, 300, 400, 30))
             add("button", w("back"), (500, 440, 120, 36), "back")
             add("button", w("dont_send"), (640, 440, 100, 36), "dont")
             add("button", w("send"), (750, 440, 80, 36), "send")
@@ -298,7 +324,14 @@ class GooglePage:
         e = self.card or self.editing
         self.asking, self.menu = "", False
         values, self.form, self.card, self.editing = self.form, None, None, None
+        new, self.new = self.new, ""
         if not self.works:
+            return
+        if new:
+            start, end = self._parse(values)
+            a = start.hour * 60 + start.minute if not self.lands else int(self.lands[:2]) * 60 + int(self.lands[3:])
+            self.events.append(Event(values["title"], start.date(), a, a + int((end - start).total_seconds() // 60), guests=e.guests))
+            self.toast = self.w("saved")
             return
         same = [x for x in self.events if x is e or (self.every and e.series and x.series == e.series)]
         if self.job == "delete":
@@ -341,7 +374,7 @@ class GooglePage:
 
     def fields(self, hwnd: int) -> list[Element]:
         bar = [Element(1, "field", "شريط العناوين والبحث", value="calendar.google.com", ref="bar")]  # the browser's own
-        if self.form is None or self.asking:
+        if self.form is None or self.asking or (self.new and not self.new_shown):
             return bar
         out = bar + [Element(i + 2, "field" if key == "title" else "combobox", self.w(key), value=self.form[key], ref=key)
                      for i, key in enumerate(("title", "start_date", "start_time", "end_time", "end_date"))]

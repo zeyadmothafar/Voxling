@@ -1,4 +1,4 @@
-"""Delete, move or rename an event in Google Calendar, on its page in Chrome, Edge or Brave.
+"""Make, delete, move or rename an event in Google Calendar, on its page in Chrome, Edge or Brave.
 
 The Google side of ``calendar_change`` (``office.calendar_event`` with action "delete" or "change"): the same rules, the
 same one question, the same look afterwards; UI Automation only, never the pointer or a key.
@@ -19,7 +19,12 @@ in some languages they are the likely translation. So nothing rests on one name:
 that does not name the event, a radio button that does not say it is chosen or a field that does not read as asked ends
 the job with nothing changed, or with the form open and not saved, and the result says which.
 
-An email to other people is sent only when the user asked for it in their own words, and the question said so.
+A new event (``make``) opens by Google's template link (``events.google_link``) as a filled page of the same kind. It is
+saved only when its title, day and start time were each read there and are right, once, and then looked for on the
+calendar; until 23 Dec 2026 the user was told to save it themselves.
+
+An email to other people is sent only when the user asked for it in their own words, or said yes to inviting them, and
+the question said so.
 
 The log gets structure only: never a title, a name or an address.
 """
@@ -37,7 +42,7 @@ from typing import Any, Callable
 
 from voxling.core.text import N_, marked
 
-from . import browsers, events
+from . import browsers, event_form, events
 from . import calendar_change as ch
 from . import calendar_check as cc
 from .base import SkillContext
@@ -46,7 +51,7 @@ from .when import long_day, normalize
 log = logging.getLogger("voxling.skills.google_calendar")
 
 HOST = "calendar.google.com"  # tests have a page of their own
-HOME = "https://calendar.google.com/calendar"
+HOME = events.GOOGLE_HOME
 LABEL = events.LABELS["google"]
 
 LOOK_S = 45.0  # finding the event before the question, a page that has to load included
@@ -60,6 +65,8 @@ FORM_S = 8.0  # an event's page
 FILL_S = 1.5
 SAVED_S = 6.0  # the saved event showing on the calendar
 TURN_S = 2.5
+STEADY_S = 1.5  # a new event's page that reads the same for so long has finished loading
+SAME_PAGE_S = 4.0  # a page that was open before under the same address is the new one only after so long
 MAX_STEPS = 10  # presses of next / previous; a day further away is opened by its address
 
 SIGNED_OUT = "Google Calendar did not open on that day; the user may have to sign in there first"
@@ -258,6 +265,7 @@ class Page(ch._Window):
     names: tuple[str, ...] = ()  # ``same_names``, while the event is looked for
     opened: str = ""  # the browser Voxling opened a page in, for the result
     behind: bool = False  # its tab was behind another one, so the browser may be loading it again
+    sent: bool = False  # Google's question about an email was answered with Send
     still: frozenset[str] = frozenset()  # what was on the page beside the event, before its card opened
 
     @property
@@ -576,6 +584,7 @@ class Page(ch._Window):
                     raise ch.Stuck("Google Calendar asks about an email to the other people in it, in words Voxling does "
                                    "not know, so it was closed again")
                 self.press(button, "the answer to Google's question about an email")
+                self.sent = self.sent or bool(self.plan.get("tell"))
             elif deleting and back is not None and ch._pick(fresh, _DELETE) is not None:
                 self.press(ch._pick(fresh, _DELETE), "Delete in Google's own question")
             else:
@@ -662,11 +671,15 @@ class Page(ch._Window):
 
     # -- change
 
-    def form(self) -> dict[str, Any]:
-        """The fields of the event's page. The browser's address bar is no title field, whatever it is called."""
+    def own_fields(self) -> list[Any]:
+        """The controls of the event's page. The browser's address bar is no title field, whatever it is called."""
         titles = {normalize(self.title), normalize(self.plan.get("new_title") or self.title)}
-        return ch._form_fields([e for e in self.hands.fields(self.hwnd) if not cc._FORM_TITLE.search(str(e.name or ""))
-                                or normalize(e.value) in titles])
+        return [e for e in self.hands.fields(self.hwnd) if not cc._FORM_TITLE.search(str(e.name or ""))
+                or normalize(e.value) in titles]
+
+    def form(self) -> dict[str, Any]:
+        """The fields of the event's page by what they hold."""
+        return ch._form_fields(self.own_fields())
 
     def to_form(self, card: list[Any]) -> dict[str, Any]:
         """The event's own page, once it shows this event's name and start."""
@@ -771,6 +784,59 @@ class Page(ch._Window):
         raise ch.Stuck(f"its page is open and NOT saved: the {key} could not be filled in")
 
 
+    # -- a new event
+
+    def new_form(self, start: datetime, was: frozenset[tuple[int, str]]) -> tuple[bool | None, str]:
+        """Wait for the page of a new event that was just opened, and read it: (right, seen) as ``event_form`` says it.
+        ``was``: the event pages that were in front before; one of them is not the new one."""
+        begun = time.monotonic()
+        steady, since = None, begun
+        out: tuple[bool | None, str] = (None, "its page did not show in a browser window Voxling can read")
+        while time.monotonic() < self.end:
+            if self.stop is not None and self.stop.is_set():
+                raise ch.Stuck("it was stopped")
+            for i, w in enumerate(_browser_windows()[:4]):
+                if i and not is_calendar_title(w.title):
+                    continue
+                self.use(w)
+                self.read()
+                now = time.monotonic()
+                if self.place is None or self.place.kind != "eventedit" or (
+                        (w.hwnd, self.page.url) in was and now - begun < SAME_PAGE_S):
+                    continue
+                form = event_form.read(self.own_fields(), start.date())
+                if form is None:
+                    continue
+                out = form.judge(self.title, start)
+                if (w.hwnd, form.mark) != steady:
+                    steady, since = (w.hwnd, form.mark), now
+                    log.info("google calendar: the form reads: %s", form.logged(self.title))
+                if out[0] is True or (now - since >= STEADY_S and form.titles and (form.days or form.starts)):
+                    return out
+                break
+            time.sleep(2 * ch.GAP_S)
+        return out
+
+    def save_new(self) -> str:
+        """Press Save once and answer Google's question about the guests as the user did: "" when the page went back to
+        the calendar, else why it is not saved."""
+        save = self.until(events.save_button, FILL_S)
+        if save is None:
+            return "its page shows no Save that Voxling can press"
+        before = self.keys(self.read())
+        try:
+            self.press(save, "Save")
+            asked = self.questions(before, lambda _items: self.place is not None and self.place.kind != "eventedit"
+                                   and "start time" not in self.form(), deleting=False)
+        except ch.Stuck as exc:
+            return str(exc)
+        if asked:
+            return "Google Calendar asked something about a repeating event, and it was closed again"
+        if not self.left and (self.place is None or self.place.kind == "eventedit"):
+            return "its page is still open after Save was pressed: Google Calendar may be asking something"
+        return ""
+
+
 # --------------------------------------------------------------------------- a day and a time as a field shows them
 
 
@@ -845,6 +911,73 @@ def clock_ways(shown: str, now: datetime) -> list[str]:
             return []
         out = [f"{(now.hour + 11) % 12 + 1}{m[2]}{now.minute:02}{m[4]}{half[now.hour >= 12]}"]
     return [o.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")) for o in out] if re.search("[٠-٩]", text) else out
+
+
+# --------------------------------------------------------------------------- a new event, for ``events``
+
+
+@dataclass
+class Made:
+    """What came of a new event. ``state``: saved (seen on the calendar) | other_time (it shows it at another time) |
+    unconfirmed (saved, not seen there) | unsaved (right, but Save did not work) | wrong (it reads differently) | unread."""
+
+    state: str
+    seen: str = ""
+    sent: bool = False  # the invitation went to the guests
+
+
+async def open_pages() -> frozenset[tuple[int, str]]:
+    """The event pages that are in front in a browser window now: (window, address). None of them is the new event's."""
+    windows = [w for w in await asyncio.to_thread(_browser_windows) if is_calendar_title(w.title)][:4]
+    if not windows:
+        return frozenset()
+
+    def work(hands: Any, _stop: threading.Event) -> frozenset[tuple[int, str]]:
+        urls = [(w.hwnd, hands.page(w.hwnd, True).url) for w in windows]
+        return frozenset((hwnd, url) for hwnd, url in urls if (place_of(url) or Place("")).kind == "eventedit")
+
+    try:
+        return await _with_hands(work)
+    except Exception as exc:  # noqa: BLE001 - a window that went away
+        log.info("google calendar: the open pages could not be read (%s)", type(exc).__name__)
+        return frozenset()
+
+
+async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = frozenset(), invite: bool = False) -> Made:
+    """Read the page of the new event that was just opened, press its Save once, and look for the event on the calendar.
+    ``invite``: it has guests, and the user said yes to the email they get; without it no email is ever sent."""
+
+    def work(hands: Any, stop: threading.Event) -> Made:
+        day, at = start.date(), f"{start:%H:%M}"
+        page = Page(hands, 0, {"day": day.isoformat(), "title": title, "at": at, "guests": invite, "tell": invite,
+                               "which": ""}, True, stop, seconds=LOAD_S)
+        right, seen = page.new_form(start, was)
+        if right is not True:
+            return Made("wrong" if right is False else "unread", seen)
+        hands.front(page.hwnd)
+        page.end = time.monotonic() + ACT_S
+        why = page.save_new()
+        if why:
+            return Made("unsaved", why, page.sent)
+        page.end = time.monotonic() + LOOK_S
+        got = page.find(title, day, at, seconds=SAVED_S)
+        first = got.entries[0] if got.entries else None
+        log.info("google calendar: after Save: %s, asked %s %s%s", got.state, day, at,
+                 f", shown {day} {first.at}" if first is not None else "")
+        if got.state == "found":
+            twice = f", {len(got.entries)} times" if len(got.entries) > 1 else ""
+            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.sent)
+        if got.state == "other_time" and first is not None:
+            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.sent)
+        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.sent)
+
+    if not await asyncio.to_thread(_browser_windows) and any(
+            str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS for w in browsers.WINDOWS()):
+        return Made("unread", "the user's settings do not let Voxling look at the browser")
+    try:
+        return await _with_hands(work)
+    except ch.Stuck as exc:
+        return Made("unread", str(exc))
 
 
 # --------------------------------------------------------------------------- for ``calendar_change``

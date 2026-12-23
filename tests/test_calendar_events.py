@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 
 from voxling.core.types import Element
-from voxling.skills import events, office, web
+from voxling.skills import events, google_calendar, office, web
 from voxling.skills.base import REGISTRY, SkillContext, load_all
 from voxling.skills.runner import CATALOGUE_BUDGET, DraftTracker, SkillRunner, catalogue, check_args
 from voxling.skills.when import WhenError, parse_when, spoken
@@ -166,12 +166,26 @@ def clock(monkeypatch):
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
     monkeypatch.setattr(events, "TEAMS_APPS", lambda: NEW_AND_STALE)
     monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: False)
+    monkeypatch.setattr(events, "TEAMS_BEFORE", lambda *a: "before")
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: pytest.fail("no Teams form to read"))
     monkeypatch.setattr(events, "TEAMS_SAVE", lambda *a: pytest.fail("nothing may be saved here"))
     monkeypatch.setattr(events, "FRONT", lambda: None)
     opened: list[tuple[str, str]] = []
     monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda uri, progid: opened.append((progid, uri)) or (True, ""))
     return opened
+
+
+@pytest.fixture
+def unread(monkeypatch):
+    """Google Calendar opens and its page can't be read (what is read there: ``test_google_new_event.py``)."""
+    async def pages():
+        return frozenset()
+
+    async def make(*_a):
+        return google_calendar.Made("unread", "its page did not show")
+
+    monkeypatch.setattr(google_calendar, "open_pages", pages)
+    monkeypatch.setattr(google_calendar, "make", make)
 
 
 def _run(args, ctx=None):
@@ -184,8 +198,8 @@ def test_with_the_teams_calendar_in_front_one_call_opens_the_filled_teams_form(m
     monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
     read = []
 
-    def form(subject, start, seconds):
-        read.append((subject, start))
+    def form(subject, start, _seconds, was):
+        read.append((subject, start, was))
         return True, "the form's title reads 'dummy event', its start time 16:00"
 
     monkeypatch.setattr(events, "TEAMS_FORM", form)
@@ -197,8 +211,8 @@ def test_with_the_teams_calendar_in_front_one_call_opens_the_filled_teams_form(m
     (progid, link), = clock
     assert progid == PROGID and link.startswith("msteams:/l/meeting/new?subject=dummy%20event&startTime=2026-12-22T16"
                                                 "%3A00%3A00%2B03%3A00&endTime=2026-12-22T17%3A00%3A00%2B03%3A00")
-    assert read == [("dummy event", datetime(2026, 12, 22, 16, 0))]
-    assert saves == [("dummy event", datetime(2026, 12, 22, 16, 0), events.TEAMS_SAVE_WAIT_S)]
+    assert read == [("dummy event", datetime(2026, 12, 22, 16, 0), "before")]
+    assert saves == [("dummy event", datetime(2026, 12, 22, 16, 0), events.TEAMS_SAVE_WAIT_S, "before")]
     assert r.data["date"] == "2026-12-22" and r.data["weekday"] == "Tuesday" and r.data["start"] == "16:00"
     assert r.data["end"] == "17:00" and r.data["app"] == "teams" and r.data["sent"] is False
     assert r.data["saved"] is True and r.data["teams"] == "new" and "Event icon, dummy event" in r.seen
@@ -234,7 +248,7 @@ def test_teams_free_uses_its_outlook_com_calendar_in_the_browser(monkeypatch, cl
     ("Google Calendar - Week of December 21, 2026 - Google Chrome", "google", "https://calendar.google.com/"),
     ("Calendar - Outlook - Google Chrome", "outlook_web", "https://outlook.office.com/calendar/deeplink/compose?"),
 ])
-def test_a_calendar_page_in_front_is_the_one_used(monkeypatch, clock, launched, title, app, start):
+def test_a_calendar_page_in_front_is_the_one_used(monkeypatch, clock, launched, unread, title, app, start):
     pc(monkeypatch, installed=(EDGE,))
     monkeypatch.setattr(events, "FRONT", lambda: window(3, "chrome", title))
     r = _run({"title": "Plan", "when": "next Monday 10 to 11"})
@@ -242,7 +256,7 @@ def test_a_calendar_page_in_front_is_the_one_used(monkeypatch, clock, launched, 
     assert "No am/pm was said" in r.summary and "Monday 28 December 2026, 10:00 to 11:00" in r.summary
 
 
-def test_a_named_calendar_wins_and_google_is_never_a_silent_last_resort(monkeypatch, clock, launched):
+def test_a_named_calendar_wins_and_google_is_never_a_silent_last_resort(monkeypatch, clock, launched, unread):
     pc(monkeypatch, installed=(EDGE,))
     r = _run({"title": "Plan", "when": "tomorrow at 4pm", "app": "google"})
     assert r.data["app"] == "google" and "calendar.google.com" in launched[-1][1]
@@ -278,8 +292,9 @@ def test_the_form_reader_checks_title_and_start_time_by_their_values():
 
     start = datetime(2026, 12, 22, 16, 0)
     good = [el(1, "field", "Add title", "dummy event"), el(2, "combobox", "Start time", "4:00 PM"),
-            el(3, "combobox", "End time", "5:00 PM")]
+            el(3, "combobox", "End time", "5:00 PM"), el(4, "combobox", "Start date", "12/22/2026")]
     assert events.read_form(good, "dummy event", start)[0] is True
+    assert events.read_form(good[:3], "dummy event", start)[0] is None  # 23 Dec: its day was not read
     twice = [el(1, "field", "Add title", "dummy eventdummy event"), el(2, "combobox", "Start time", "4:00 PM")]
     assert events.read_form(twice, "dummy event", start)[0] is False
     late = [el(1, "field", "Add title", "dummy event"), el(2, "combobox", "Start time", "7:00 AM")]
@@ -446,7 +461,7 @@ def test_the_rules_send_every_new_event_to_the_skill():
     assert "office.calendar_event" in DOCUMENT_WORKFLOW and "Teams" in topics.TOPICS["calendar"]
 
 
-def test_the_calendar_the_user_names_is_used_even_with_another_in_front(monkeypatch, clock, launched, tmp_path):
+def test_the_calendar_the_user_names_is_used_even_with_another_in_front(monkeypatch, clock, launched, unread, tmp_path):
     pc(monkeypatch, installed=(EDGE,))
     monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
     out = _call(_runner(tmp_path), "Open my Gmail calendar and add an event at 4 p.m. tomorrow called dummy event",
@@ -548,7 +563,7 @@ def test_a_save_that_is_not_read_back_is_never_reported_saved(monkeypatch, clock
     assert "Never call this again" in r.summary and "Made the event" not in r.summary
 
 
-def test_the_quick_form_and_the_saved_entry_are_read_by_day_and_time():
+def test_the_quick_form_is_read_by_day_and_time():
     start = datetime(2026, 12, 22, 16, 0)
     quick = [Element(1, "field", "Add title", value="dummy event"),
              Element(2, "button", "Tue 12/22/2026 4:00 PM - 5:00 PM")]
@@ -561,21 +576,13 @@ def test_the_quick_form_and_the_saved_entry_are_read_by_day_and_time():
                  Element(2, "combobox", "Start date", value="12/21/2026"),
                  Element(3, "combobox", "Start time", value="4:00 PM")]
     assert events.read_form(wrong_day, "dummy event", start) == (
-        False, "the form's title reads 'dummy event', its start time 16:00, its day is another day")
+        False, "the form's title reads 'dummy event', its day Monday 21 December 2026, its start time 16:00")
     # Save: exactly one enabled button named Save, never Send
     save = Element(9, "button", "Save")
     assert events.save_button([Element(8, "button", "Send"), save]) is save
     assert events.save_button([Element(8, "button", "Send")]) is None
     assert events.save_button([save, Element(10, "button", "save")]) is None
     assert events.save_button([Element(9, "button", "حفظ")]) is not None
-    # the saved event in the calendar: its title and start time, and its day when the entry names one
-    grid = [Element(1, "field", "Search", value="dummy event 4:00 PM"),
-            Element(2, "button", "Event icon, dummy event, 4:00 PM to 5:00 PM, Tuesday, December 22, 2026")]
-    assert "Event icon, dummy event" in events.saved_event(grid, "dummy event", start)
-    assert events.saved_event(grid, "dummy event", datetime(2026, 12, 29, 16, 0)) == ""  # another Tuesday
-    assert events.saved_event(grid[:1], "dummy event", start) == ""  # a field holding the words is no event
-    assert events.saved_event([Element(2, "button", "Event icon, dummy event, 10:00 PM to 10:30 PM")],
-                              "dummy event", start) == ""
 
 
 @pytest.mark.parametrize("words", [

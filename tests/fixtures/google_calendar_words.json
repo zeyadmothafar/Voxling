@@ -38,6 +38,10 @@
    "en": "known",
    "*": "guess"
   },
+  "ask_invite_guests": {
+   "en": "known",
+   "*": "guess"
+  },
   "dont_send": {
    "en": "docs",
    "*": "guess"
@@ -113,6 +117,7 @@
   "cancel": "Cancel",
   "ask_delete_guests": "Would you like to send cancellation emails to guests?",
   "ask_update_guests": "Would you like to send update emails to existing Google Calendar guests?",
+  "ask_invite_guests": "Would you like to send invitation emails to Google Calendar guests?",
   "back": "Back to editing",
   "dont_send": "Don't send",
   "send": "Send",
@@ -174,6 +179,7 @@
   "cancel": "Cancelar",
   "ask_delete_guests": "¿Quieres enviar correos de cancelación a los invitados?",
   "ask_update_guests": "¿Quieres enviar un correo a los invitados para informarles de los cambios?",
+  "ask_invite_guests": "¿Quieres enviar invitaciones por correo electrónico a los invitados de Google Calendar?",
   "back": "Volver a editar",
   "dont_send": "No enviar",
   "send": "Enviar",
@@ -235,6 +241,7 @@
   "cancel": "Annuler",
   "ask_delete_guests": "Souhaitez-vous envoyer un e-mail d'annulation aux invités ?",
   "ask_update_guests": "Souhaitez-vous informer les invités des modifications ?",
+  "ask_invite_guests": "Souhaitez-vous envoyer des invitations par e-mail aux invités Google Agenda ?",
   "back": "Revenir à la modification",
   "dont_send": "Ne pas envoyer",
   "send": "Envoyer",
@@ -296,6 +303,7 @@
   "cancel": "Annuleren",
   "ask_delete_guests": "Wil je annuleringsmails naar de gasten sturen?",
   "ask_update_guests": "Wil je de gasten een e-mail sturen over de wijzigingen?",
+  "ask_invite_guests": "Wil je uitnodigingen per e-mail sturen naar gasten van Google Agenda?",
   "back": "Terug naar bewerken",
   "dont_send": "Niet verzenden",
   "send": "Verzenden",
@@ -357,6 +365,7 @@
   "cancel": "إلغاء",
   "ask_delete_guests": "هل تريد إرسال رسائل إلغاء إلكترونية إلى المدعوين؟",
   "ask_update_guests": "هل تريد إعلام المدعوين بالتغييرات؟",
+  "ask_invite_guests": "هل تريد إرسال دعوات بالبريد الإلكتروني إلى المدعوين في تقويم Google؟",
   "back": "الرجوع إلى التعديل",
   "dont_send": "عدم الإرسال",
   "send": "إرسال",
