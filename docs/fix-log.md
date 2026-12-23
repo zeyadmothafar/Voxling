@@ -61,6 +61,64 @@ an unlocked screen were skipped.
 
 ---
 
+## 2026-12-23: Six documents were asked for and one was made
+Status: not merged yet (branch `claude/one-each-3fb195`; not yet tried with the real Yahoo News and Word).
+
+**Seen** on `785f8dd`. "I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a
+Word document on my desktop." Six documents were meant. One was made with all six summaries, and Voxling said that five were missing.
+
+**Why**
+1. **The number was only used to complain.** Voxling counted six from the first second. The worker was never told, and the end of the
+   job compared with it: "5 of the 6 are missing", sent back once, and the second finish was accepted.
+2. **Nothing stopped the wrong document.** One `office.word_new` with six articles counted as one of the six.
+3. **Nothing made the rest,** although the code had the number, the six pages and all six texts.
+4. **The next step was planned and dropped.** While the job ran the voice was quiet, so 23 ms after the job ended the watch for a model
+   that stops mid-request asked whether the request was finished. By the time a next step was ready, the voice was telling the end
+   of the job, and a reminder is never sent into that. After that turn the check said "finished", because the user had been told.
+5. **Found in the trials: a pause lost the last words.** When the user paused before "in a Word document on my desktop", speech to
+   text made two lines of it. The second was taken for small talk, because it named a document and the first had not. The count and the
+   folder were gone: one document, or six in the wrong folder.
+
+**What changed**
+- **One place reads what a request counts** (`skills/counted.py`, new): how many documents, tabs, slides, sheets and emails, and whether
+  each item gets its own or one holds them all, in the five languages. It looks at the words around each mention of a document and
+  not at the punctuation, because speech to text ends sentences anywhere. "A summary for each, in a Word document" is one each.
+  "All in one document" and "a document with the six summaries" are one. "Put them in a Word document" is left to the model, and
+  nothing is refused then. The phrases are the table in `tests/test_counted.py`. A later line changes it: "no, all in one".
+- **The worker is told before it starts:** "6 Word documents, one for each article, not one document with all of them", and the one
+  call that does it.
+- **A document that holds several of the items is not made** (`one_each.holds_several`). It is recognised by the headlines, the
+  addresses and the words of the pages that were read, not by a model. The answer names the call that makes them all. What only looks
+  like it (as many headings as documents) is held once; the same call again makes it.
+- **At finish the code makes what is missing** (`EndState.todo`, `JobWorker._make_missing`), before anything is told: with the texts
+  the worker had already written, else from the pages. Only the missing ones, none twice, where the user said. Then it looks
+  again. What still can't be made is named with its reason, and the worker gets its one more try as before.
+- **A document with several items that is there anyway** is kept, counts for none of them, and is told to the user.
+- **The rest of a sentence belongs to it** (`counted.rest_of_sentence`, `asked.goes_on`): words without a verb that say where a thing goes, or
+  as what, in the five languages. If the job already runs, it hears them at once (`Asked.rest_for`) and not when it ends.
+- **The same rule for the rest.** Missing tabs are opened and missing charts are made by the code. Missing slides, sheets and email
+  drafts are now noticed too. Their content is the worker's to write, so it is sent back once.
+- The watch for a quiet model waits until the end of a job has been told (`session._watch_stall`, one condition).
+- **Found on the way.** With two or more documents asked for, the second could replace the first when their words were alike
+  (`same_document`). A new document given only a file name went to Documents although the user had said "on my desktop".
+
+**Not covered.** Only a worker's job makes the rest by itself. When the voice works without the worker, it is told what is missing, as
+before. If Google stops answering in the middle of a job, the job ends there and nothing more is made. Pages the user wants translated or
+copied are not made by the code, which writes summaries. One email to three people, where three emails were asked, is noticed at the
+end and not before.
+
+**Measured** with real Gemini on stand-ins ($1.98 for the runs that finished; up to four more were stopped half way and are not in it).
+The user's sentence: six documents on the desktop in 5 of 5 runs, four of them with a pause before "in a Word document". Without the
+line at the start: 2 of 2, and in both the one document with everything was refused first. "All of them in one Word document" gave one.
+`six_articles`, `goes_checked`, `goes_newer`, `asked_suggest` and `three_charts` still pass, one run each. In the round before the pause was
+handled the sentence had failed in 4 of 5 runs. The making at finish was not needed in any run, so only the tests have tried it.
+
+**Tests.** `test_counted.py` (the phrases), `test_one_each.py`, and more in `test_work_goes_on.py`. Full suite in eight parallel parts,
+without the tests that need real Office, the screen or sound: 11,642 passed and one failed. That one (`test_safe_files`, a process
+killed 50 ms after it starts to save) also fails now and then without this change, and loads none of the changed files.
+
+---
+
 ## 2026-12-23: An event for Friday was saved on Wednesday, and Google Calendar events were left for the user to save
 Status: Pushed (not yet tried in the real Teams or Google Calendar).
 

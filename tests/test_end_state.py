@@ -554,9 +554,9 @@ def test_a_second_sentence_that_joined_the_job_is_compared_too(monkeypatch, com)
     """The live model hands a request over in two halves: the charts of the second one count at the end, and what the
     user adds during the look at the end is still done."""
     _book(com)
-    pie, bars, one = fcall("office.excel_chart", **PIE), fcall("office.excel_chart", **BARS), {"series": ["Debts"]}
+    pie, one = fcall("office.excel_chart", **PIE), {"series": ["Debts"]}
     done = [fcall(job_worker.FINISH, ok=True, summary="All made.")]
-    model = ScriptModel([[pie], [fcall("office.excel_chart", type="bar", **one)], done, [bars], done])
+    model = ScriptModel([[pie], [fcall("office.excel_chart", type="bar", **one)], done, done])
     real = _runner().registry
 
     async def main():
@@ -570,8 +570,10 @@ def test_a_second_sentence_that_joined_the_job_is_compared_too(monkeypatch, com)
         assert out.get("added") is True or out["started"] is True
         await live.until(lambda: any("[Voxling] Outcome" in t for t in h.backend.texts))
         assert h.session.task_outcomes[-1] == "verified"
-        sent_back = [json.dumps(c[-1]) for c in model.seen if "Still missing" in json.dumps(c[-1])]
-        assert len(sent_back) == 1 and "a bar chart of Assets ($M) alone" in sent_back[0]
+        # The chart of Assets was missing at finish: Voxling made it itself, and the worker was not sent back for it.
+        assert not [c for c in model.seen if "Still missing" in json.dumps(c[-1])] and len(model.seen) == 3
+        assert [chart_wishes.line(c) for c in h.session.final.end.charts][1:] == [
+            "a bar chart of Debt ($M)", "a bar chart of Assets ($M)"]
         await h.session.stop()
 
     live.run(main())

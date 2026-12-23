@@ -164,3 +164,23 @@ OTHER += [(text, NEWS + " On the desktop.", OPEN, "Reuters could not be opened."
     "Continue the budget in Excel", "continue the email to Sam", "keep going with the presentation",
     "continue the essay about whales", "Continue my homework", "continue el informe para Sam", "continue mon rapport",
     "ga verder met mijn verslag")]
+
+# The rest of a sentence that speech to text cut in two (23 Dec 2026): (the first half, the second one). The user paused before
+# where it goes, and what they named there, a document, was not in the first half.
+HALVES = [
+    ("I want you to open Yahoo News and take the top six news articles. Put summary for each one of them.", (
+        "in a word document on my desktop.", "In a Word document on my desktop", "in Word documents on my desktop",
+        "into a separate Word document", "on my desktop in a Word document", "as Word documents", "each in a Word document")),
+    ("افتح ياهو نيوز وخذ أهم ست أخبار وحط ملخص لكل واحد منهم.", ("في ملف وورد على سطح المكتب", "على سطح المكتب في ملف وورد",
+                                                               "بملف وورد على سطح المكتب")),
+    ("Abre Yahoo Noticias, toma las seis noticias principales y pon un resumen de cada una de ellas.", (
+        "En un documento de Word en mi escritorio.", "en documentos de Word separados")),
+    ("Ouvre Yahoo Actualités, prends les six premiers articles et fais un résumé pour chacun d'eux.", (
+        "Dans un document Word sur mon bureau.", "dans des documents Word séparés")),
+    ("Open Yahoo Nieuws, pak de zes belangrijkste artikelen en maak een samenvatting van elk van hen.", (
+        "In een Word-document op mijn bureaublad.", "in aparte Word-documenten")),
+]
+# These start the same way and are no rest of it: (the line, the state of the work).
+NO_HALVES = ["In the morning I sent an email to Sam", "On my desktop there is a letter to the bank", "In the document you wrote yesterday, what is the title?",
+             "In Excel, make a budget", "On YouTube, play some music", "En YouTube pon música", "بكرا عندي موعد",
+             "For my presentation on Monday I need a good title"]

@@ -486,12 +486,13 @@ class SaveJob:
         return SaveJob(f"{self.request} {line}".strip(), sources=list(self.sources),
                        unanswered=self.unanswered + 1, declined=self.declined)
 
-    def go_on(self, line: str) -> None:
+    def go_on(self, line: str, *, rest: bool = False) -> None:
         """The user said more for this request ("continue", "and put them in Documents"): what was settled stays, and
-        a folder they name now wins over the one before."""
+        a folder they name now wins over the one before. ``rest``: the line is only the end of their sentence ("in a Word
+        document on my desktop"), so a place in it is where to save, however long it is."""
         if asks_to_save(line):  # "and save it as well": a file is wanted from now on (``wants_file``)
             self.request, self._places = f"{self.request} {line}".strip(), None
-        place = later_place(line)
+        place = later_place(line) or (next(iter(understand(line)), None) if rest else None)
         if place is None:
             return
         self.folder, self.heard, self.asked = None, place, False

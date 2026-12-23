@@ -1001,6 +1001,7 @@ ARTICLES_MAX = MANY_MAX  # stories in one job (one document each)
 ARTICLES_KEY = ("web.articles_to_docs",)  # in SkillContext.opened_tabs: the stories this conversation listed
 ARTICLES_KEPT_S = 30 * 60
 NO_STORIES = N_("Voxling found no news stories on that page.")  # tr: why a step did not work
+NO_SUMMARIES = N_("Voxling can't write the summaries right now.")  # tr: why a step did not work
 
 
 def _clamp(value: Any, low: int, high: int, default: int) -> int:
@@ -1062,6 +1063,9 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
 
     steps = _Steps(ARTICLES_DOCS)
     memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
+    named = [str(u).strip() for u in args.get("urls") or [] if str(u).strip()][:ARTICLES_MAX]
+    if named:
+        return await _articles_named(steps, args, ctx, named, memory)
     count = _clamp(args.get("count"), 1, ARTICLES_MAX, 0)
     start = _clamp(args.get("start"), 1, 500, 1)
     documents = [d for d in args.get("documents") or [] if isinstance(d, dict)]
@@ -1173,6 +1177,49 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
         return await _articles_summarised(steps, args, ctx, count, good, data, said, kept)
     log.info("%s: the live model writes the summaries (%s)", ARTICLES_DOCS, why_not)
     return _articles_for_the_model(steps, count, data, said)
+
+
+async def _articles_named(steps: _Steps, args: dict[str, Any], ctx: SkillContext, urls: list[str],
+                          memory: dict | None) -> SkillResult:
+    """Exactly these pages, one document each: what a job had not made at its end (``one_each.documents_todo``). Nothing is
+    listed or opened, and the stories listed earlier in this conversation stay the ones "continue" means."""
+    titles = [str(t or "") for t in args.get("titles") or []] + [""] * len(urls)
+    known = memory.get(ARTICLES_KEY) if memory is not None and isinstance(memory.get(ARTICLES_KEY), dict) else {}
+    why_not = summarize.check(ctx)
+    if why_not:
+        return steps.stopped("summaries", {"status": "failed", "summary": f"Voxling can't write the summaries now ({why_not})."},
+                             error=NO_SUMMARIES)
+    asking = await _place_first(args, ctx, [])
+    if asking is not None:
+        return asking
+    token = _hints().set(dict(zip(urls, titles)))
+    try:
+        out = await steps.do("web.read", {"urls": urls})
+    finally:
+        _hints().reset(token)
+    pages = [p for p in _data(out).get("pages") or [] if isinstance(p, dict)]
+    for i, p in enumerate(pages):
+        p["headline"] = (titles[i] if i < len(urls) else "") or str(p.get("headline") or "")
+    good = [p for p in pages if p.get("text")]
+    bad = [{"n": p.get("n"), "url": p.get("url"), "headline": p.get("headline"), "why": p.get("why")} for p in pages if not p.get("text")]
+    if not good:
+        return steps.stopped("web.read", out, why="none of these pages could be read: "
+                             + "; ".join(f"\"{p['headline'] or p['url']}\" ({p['why']})" for p in bad) + ".")
+    links = [{"n": i + 1, "text": titles[i], "url": u} for i, u in enumerate(urls)]
+    data: dict[str, Any] = {"asked": len(urls), "found": len(urls), "links": links, "read": len(good)}
+    if bad:
+        data["not_read"] = bad
+    kept = {"count": len(urls), "links": links, "read": len(good), "not_read": bad, "summaries": dict(known.get("summaries") or {})}
+    result = await _articles_summarised(steps, args, ctx, len(urls), good, data, [f"Read {len(good)} of {len(urls)} pages."], kept)
+    if known and result.data.get("paths"):
+        known["made_paths"] = list(dict.fromkeys([*known.get("made_paths", []), *result.data["paths"]]))
+    return result
+
+
+def _hints() -> Any:
+    from . import web_read
+
+    return web_read.HINTS
 
 
 def _articles_for_the_model(steps: _Steps, count: int, data: dict[str, Any], said: list[str]) -> SkillResult:
@@ -1322,6 +1369,9 @@ def _describe_articles(a: dict[str, Any]) -> str:
     n = _clamp(a.get("count"), 1, ARTICLES_MAX, 5)
     where = f'the tab "{str(a["tab"])[:60]}"' if a.get("tab") else "the page in front"
     tabs = " in new tabs" if a.get("open_tabs", True) is not False else ""
+    if a.get("urls"):
+        n = len(a["urls"])
+        return f"Make the {n} missing document{'s' if n != 1 else ''}, one per page, with a summary each."
     return f"Find the top {n} news stories on {where}, open them{tabs} and read them."
 
 
@@ -1468,6 +1518,10 @@ _chain(
         "language": _LANGUAGE,
         "only_read": {"type": "boolean", "description": "true when the user asked only to open or read them, "
                                                         "with no documents."},
+        "urls": {"type": "array", "minItems": 1, "maxItems": ARTICLES_MAX, "items": {"type": "string", "maxLength": 2048},
+                 "x-unlisted": True, "description": "Voxling's own: exactly these pages, the ones that are still missing."},
+        "titles": {"type": "array", "maxItems": ARTICLES_MAX, "items": {"type": "string", "maxLength": 300}, "x-unlisted": True,
+                   "description": "Voxling's own: the headlines of urls."},
     }, "additionalProperties": False},
     _articles_to_docs, _describe_articles, 600.0, _normalize_articles)
 
