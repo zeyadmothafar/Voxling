@@ -4824,6 +4824,13 @@ class LiveTools:
         self.screen_cost += cost_usd(out.model, out.usage)
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
+        settled = getattr(out, "settled", None)
+        if settled:  # a skill's step that did not get done there: the receipt has it as done, not as "not done"
+            from ..receipt import CHANGED, CURRENT
+
+            ledger = CURRENT.get()
+            if ledger is not None:
+                ledger.skill(*settled, {"status": CHANGED, "ok": True, "verified": getattr(out, "checked", "") == "yes"}, None)
         # The worker ends "done" only after its own check of the screen said yes (checked="yes").
         self._ended(getattr(out, "ended", "") or {"done": "done", "stopped": "interrupted", "declined": "interrupted"}.get(
             out.state, "failed"), checked=out.state == "done" and getattr(out, "checked", "") == "yes")

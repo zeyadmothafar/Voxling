@@ -432,6 +432,7 @@ class Executor:
                 self._note_text(cmd, ctx, self._held())
                 return result
             if result.error != "needs_drive":
+                ctx.acted = ctx.acted or result.sent  # it raised, but may have worked: the screen is read afresh
                 return result
             allowed = await self._allow_drive(cmd, ctx, label, point, result.detail, seen)
             if allowed is not True:
@@ -440,7 +441,7 @@ class Executor:
             # Prefer no mouse: a left click, a scroll or a focus that UI Automation can do leaves the user's
             # pointer where it is. Anything it cannot do (or does not confirm) goes through the real mouse.
             result = await self._background(cmd, ctx, element)
-            if result.ok:
+            if result.ok or result.sent:  # it raised, but may have worked: a real click now could be a second one
                 ctx.acted = True
                 return result
         return await self._drive(cmd, ctx, element, seen=seen, verdict=verdict)

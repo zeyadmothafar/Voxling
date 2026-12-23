@@ -1319,8 +1319,8 @@ def _record_proof(ctx: TurnContext, cmd: Command, res: Any, *, skill_out: dict |
         verdict = skill_verdict(skill_out)  # a read-back that saw no change counts, even on a failed step
         if verdict is not None:
             proof.change(verdict)
-    elif cmd.acts and not literal and getattr(res, "ok", False):
-        proof.change(False)
+    elif cmd.acts and not literal and (getattr(res, "ok", False) or getattr(res, "sent", False)):
+        proof.change(False)  # one that raised after it was sent may have changed something too
 
 
 _CHANGING_VERBS = frozenset({"click", "double", "drag", "type", "press", "open"})

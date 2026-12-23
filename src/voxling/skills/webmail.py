@@ -853,7 +853,8 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
                 break
             control = fresh
         if how in ("invoke", "invoke_again"):
-            done = bool(getattr(ui.act(control, "invoke"), "ok", False))
+            got = ui.act(control, "invoke")
+            done = bool(getattr(got, "ok", False) or getattr(got, "sent", False))  # raised, but it may still open
             if not done and not tried and not _clickable(control):
                 raise AttachFailed("attach_button_failed", ATTACH_BUTTON_FAILED)
         elif not _clickable(control):
@@ -1727,7 +1728,7 @@ def press_rtl_button(ui: Any, hwnd: int, service: str) -> tuple[str, str]:
     _select_all(ui, hwnd, target)
     outcome = ui.act(button, "invoke")
     _caret(ui, target)
-    if not getattr(outcome, "ok", True):
+    if not getattr(outcome, "ok", True) and not getattr(outcome, "sent", False):
         log.info("rtl: the right-to-left button did not respond")
         return "ltr", "not_taken"
     return "unchecked", ""
