@@ -56,6 +56,55 @@ Full suite in parallel parts, without the 50 tests that need the real screen, in
 fails alone without this change (`test_skills_apps`, `apps.install`). Five others, four of which start real Office programs, got
 in each other's way and pass when run again.
 
+---
+
+## 2026-12-23: Asked twice where to save, and a request lost behind an old job's report
+Status: Fixed.
+
+**Seen.** Two conversations on `fce9377`.
+1. "Take the top six Reuters articles ... put each summary in a new Word document." "Where should I save the documents?" "On the
+   desktop." The job found no links, because the site was checking for a human. "I verified the access. Continue with your job."
+   The new job asked again where to save.
+2. "I want you to create an event on my Gmail calendar." While that job was ending without a step, the user said the whole
+   request: "The same event for next Friday the 25th at 7:00 p.m. and name it dummy event." The answer was the old failure.
+
+**Why**
+1. **What was settled belonged to one line.** Each line that was not a known "continue" started a new request with nothing in it.
+   "I verified the access" was no such line, so the folder was gone. Two places each had their own list of such words.
+2. **A job that ended looked only at what it had been given.** A line heard a moment before was seen after the report was sent.
+3. **A page with a check instead of its stories** came back as "Found no news stories", which tells nobody what to do.
+
+**What changed**
+- **One rule for what a line belongs to** (`asked.goes_on`, with `asked.Work`). A piece of work keeps the request, the answers, the
+  folder, how many, the format and the site or app until it is done or half an hour has passed. "Continue", "I signed in", "it works
+  now" and "try again" take it up, in the five languages and mixed with other words. A place said later wins, and "make it five"
+  changes the number. A request of its own starts with nothing, also in the same breath ("Continue. Now write a letter to the
+  bank") or as "continue the letter to the bank".
+- **Which calendar, app, browser or file** was chosen is kept by the same rule, because the next job gets the whole request with
+  every answer, how the last try ended, and what was done already.
+- **A job about to end without success first looks at what the user has said meanwhile** (`JobWorker.newer`). More for the same work
+  is done by that job, and the old failure is not told. It waits only while the user is speaking (12 s at most) or their words are being
+  written down (2.5 s).
+- **A page that checks for a human, asks about cookies, wants a sign-in or blocks** is named in one sentence, and the user is asked to do
+  it in the open tab and say "continue" (`web_links.wall_of`). The job waits and goes on from there. Voxling never tries to pass such a
+  check itself, and never takes its text for a story.
+- **Found in the trials below:** more words for a running request are not called a second one, and nothing said before a site's check
+  was shown counts as the answer to it (`job_worker._only_they_can`).
+
+**Measured** with real Gemini on stand-ins ($1.42 in all). Asked once where to save, and six documents after "Continue with your
+job": 3 of 3; the version before asked twice (1 run). The lost request: the event was made in 5 of 5 runs, and the old failure
+was never told. The version before also got this one right in its one run, so here the tests are the proof, not the trial. In
+one of the 5 it was made three times: the stand-in for the calendar said "in Teams" about a Google event, so the check after the
+job called it unfinished. With that corrected, once in 2 of 2. In the first of those two the voice spoke of two events where one
+was made; after the change above, of one (1 run). In two of the three runs with the site's check, the job ended as failed
+instead of waiting: the voice said what the site wanted, in one of them without asking the user to do it. "Continue" still made
+all six documents. That is changed and tested, but not tried again with real Gemini. The bench has both conversations:
+`goes_checked` and `goes_newer`.
+
+**Tests.** `test_work_goes_on.py` (both conversations, 194 lines in five languages from `going_on_cases.py`, and the opposite: a
+new request never gets an old folder), `test_page_checks.py`. Full suite on this PC: 11,117 passed, 0 failed, 122 left out (real
+Office, windows, browsers and other parts of the PC someone was using).
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 

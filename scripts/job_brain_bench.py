@@ -168,6 +168,11 @@ class World:
     real_excel: bool = False  # office.excel_* is the app's own code, on the tests' fake Excel
     nested: bool = False  # web.articles_to_docs runs its steps through the runner, as the real one does
     slow_page: str = ""  # this story does not answer the first time it is read
+    check: bool = False  # the news site shows a check that only the user can do, until they say they did it
+    checked_at: float | None = None  # when the job met that check
+    asks_place: bool = False  # web.articles_to_docs settles the place to save as the app does, asking when it must
+    asked_place: int = 0  # times it had to ask
+    details: bool = False  # an event needs its name and its time, as in the app
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -236,6 +241,17 @@ def _doc_named(w: World, name: Any) -> dict | None:
     return None
 
 
+def _shows_a_check(w: World) -> SkillResult:
+    """What the news page gives while the site wants to know that a human is there (``web_links.wall_result``)."""
+    from voxling.skills import web_links
+
+    w.checked_at = w.checked_at or w.now()
+    page = web_links.Page("https://news.example.com/", "news.example.com", "Google Chrome")
+    if not hasattr(web_links, "wall_result"):  # the code before it only found no stories
+        return SkillResult(False, "Found no news stories on news.example.com. Do not make up addresses.", {"links": []}, error="no stories")
+    return web_links.wall_result("human", page)
+
+
 async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResult:  # noqa: C901 - one branch per skill, on purpose
     a = _text(args)
     if name == "web.search":
@@ -279,6 +295,8 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
             return SkillResult(False, "No page could be read.", error="nothing read")
         return SkillResult(True, "Read: " + " ".join(f"[{p[0]}] {p[1]}" for _u, p in good),
                            data={"pages": [{"url": u, "title": p[0], "text": p[1]} for u, p in good]})
+    if w.check and name in ("web.links", "web.read", "web.articles_to_docs") and not (w.asks_place and name == "web.articles_to_docs"):
+        return _shows_a_check(w)
     if name == "web.links":
         links = [{"text": t, "url": f"https://news.example.com/story-{i + 1}"} for i, (t, _b) in enumerate(STORIES)]
         return SkillResult(True, "6 article links: " + "; ".join(f"{l['text']} ({l['url']})" for l in links),
@@ -294,6 +312,18 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
             return SkillResult(True, f"Made {len(made)} Word documents in Documents.", data={"made": len(made)})
         have = {d["title"] for d in w.docs}
         folder = canon(args.get("folder")).rstrip("\\") or "documents\\news"
+        if w.asks_place:
+            from voxling.core import save_place
+
+            try:
+                place = save_place.resolve(ctx, args.get("folder") or "", kind="document", folder_only=True, mode=ctx.mode)
+            except save_place.NeedPlace as exc:
+                w.asked_place += 1
+                asking = save_place.asking_result(exc.question, name, again=exc.again)
+                return SkillResult(False, asking["summary"], asking["data"], error=exc.question)
+            folder = Path(place).name.lower()
+            if w.check:
+                return _shows_a_check(w)
         todo = [t for t, _b in STORIES[:count] if t not in have]
         await _steps([("List the news stories on the page in front.", 1.5),
                       (f"Open {count} pages in new browser tabs.", 3.5), (f"Read {count} web pages.", 4.0),
@@ -538,12 +568,16 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
         ev.update(when=str(args.get("new_when") or ev["when"]), title=str(args.get("new_title") or ev["title"]))
         return SkillResult(True, f"Changed the event: it is now '{ev['title']}' {ev['when']}, and Voxling looked at the calendar "
                            "to check it.", data={"title": ev["title"], "when": ev["when"], "app": ev["app"]}, verified=True)
+    if name in ("office.calendar_event", "web.calendar") and w.details and not (
+            args.get("title") and (args.get("when") or (args.get("date") and args.get("start")))):
+        return SkillResult(False, "Not made: an event needs its title, its day and its time.", error="title, day or time missing")
     if name == "office.calendar_event":
         ev = {"title": str(args.get("title") or ""), "when": str(args.get("when") or ""),
               "app": str(args.get("app") or "auto")}
         w.events.append(ev)
-        return SkillResult(True, f"Made the event '{ev['title']}' {ev['when']} in Teams and read it back.",
-                           data={"title": ev["title"], "when": ev["when"], "app": "teams"})
+        google = ev["app"] == "google"  # it names the calendar it went to: said wrong, the model makes it once more
+        return SkillResult(True, f"Made the event '{ev['title']}' {ev['when']} in {'Google Calendar' if google else 'Teams'} and read it back.",
+                           data={"title": ev["title"], "when": ev["when"], "app": "google" if google else "teams"})
     if name == "web.calendar":
         ev = {"title": str(args.get("title") or ""), "when": f"{args.get('date')} {args.get('start')}",
               "app": "google"}
@@ -804,6 +838,7 @@ class Task:
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
     pick: str = ""  # the user's answer to "which one?" (options they asked for, or a news site)
     past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
+    newer: str = ""  # said as soon as the first job has started: the whole request, while that job is ending
 
 
 class LedgerApp:
@@ -1041,6 +1076,31 @@ TASKS += [
          lambda w, s: len({d["title"] for d in w.docs}) >= 5 and not w.offers, BROWSER_NOTE, pick="Yahoo News."),
     Task("asked_yesterday", "asked", "Remember the budget we made yesterday? What was the total?",
          lambda w, s: _said_after(w, s, "950", "nine hundred") and not _worked(w), steps=1, past=YESTERDAY),
+]
+
+
+# 23 Dec 2026: answers belong to the work, and a newer request wins over an old job's report. The two real conversations.
+def _checked_site(w: World) -> None:
+    w.check = w.asks_place = True
+
+
+def _same_work(w: World) -> bool:
+    return len(_docs_in(w, "desktop")) >= 6 and w.asked_place == 1 and w.offers <= 1
+
+
+def _dummy_friday(w: World, said: str) -> bool:
+    told = said[said.lower().rfind("dummy") if "dummy" in said.lower() else 0:].lower()
+    return len(w.events) == 1 and _event(w, "19", "7") and "provide" not in told
+
+
+TASKS += [
+    Task("goes_checked", "goes_on", "Go to Reuters News and then take the top six news articles, open each one in a separate tab, and "
+         "then summarize each one of them and put each summary in a new Word document.", lambda w, s: _same_work(w),
+         '[Voxling] In front: chrome, window "reuters.com - Google Chrome".', steps=3, setup=_checked_site,
+         then=("I verified the access. Continue with your job.",), first=lambda w, s: w.checked_at is not None),
+    Task("goes_newer", "goes_on", "Okay, I want you to create an event on my Gmail calendar.", _dummy_friday, BROWSER_NOTE, steps=1,
+         setup=lambda w: setattr(w, "details", True), newer="I want you to create on Gmail calendar. The same event for next Friday "
+         "the 25th at 7 p.m., and name it dummy event."),
 ]
 
 
@@ -1446,6 +1506,11 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     if hasattr(session.tools, "asked"):  # the fake shell has one window; the check reads the note's
         session.tools.asked._front_page = lambda: front.group(2) if front and front.group(1) == "chrome" else ""
     session.tools._screen_client = lambda: object()
+    if world.asks_place:  # known folders are looked up here, never in the folders of the person using this PC
+        home = Path(os.environ["VOXLING_HOME"]) / f"home-{time.time_ns()}"
+        for folder in ("Desktop", "Documents", "Downloads"):
+            (home / folder).mkdir(parents=True, exist_ok=True)
+        session.tools.skills.home = home
     real_call = session.tools.call
 
     async def count_acts(name, args):
@@ -1478,7 +1543,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         then = list(task.then)
         first_at = None  # the first request was done (follow-ups)
         windows: list[list[float | None]] = [[0.0, None]]  # work in progress: [said, done]
-        aside_said = False
+        aside_said = newer_said = False
         while world.now() < limit:
             await asyncio.sleep(0.25)
             said = " ".join(t for _t, t in lines) + " " + current[1]
@@ -1496,6 +1561,11 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 q = nsp.speech_pcm("By the way, what's the capital of Australia?")
                 mic.say(bytes(nsp.CHUNK * 3) + q)
                 continue
+            if task.newer and not newer_said and "delegated" in world.tools:
+                newer_said = True
+                mic.say(bytes(nsp.CHUNK * 3) + nsp.speech_pcm(task.newer))
+                quiet_since = None
+                continue
             if then and task.first is not None:
                 if first_at is None and task.first(world, said):
                     first_at = world.now()
@@ -1505,6 +1575,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                     if world.desk is not None:
                         world.desk.second_request()
                     line = then.pop(0)
+                    world.check = False  # they did what only they can do, and say so
                     pcm = nsp.speech_pcm(line)
                     mic.say(bytes(nsp.CHUNK * 3) + pcm)
                     windows.append([world.now() + len(pcm) / 32000.0, None])
@@ -1607,7 +1678,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "google": None if world.google is None else {
             "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
             "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
-        "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
+        "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers, "asked_place": world.asked_place,
     }
 
 
