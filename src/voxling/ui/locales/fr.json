@@ -1719,6 +1719,8 @@
   "Test": "Tester",
   "Test again": "Tester à nouveau",
   "Test again in a moment. If it still fails, choose another service under Other options.": "Testez à nouveau dans un instant. Si cela échoue encore, choisissez un autre service dans Autres options.",
+  "Test version": "Version de test",
+  "Test version ({commit})": "Version de test ({commit})",
   "Test voice": "Tester la voix",
   "Text with Enter or Tab has to be typed.": "Un texte avec Entrée ou Tab doit être tapé au clavier.",
   "That app has no such action.": "Cette app n'a pas cette action.",
