@@ -60,7 +60,7 @@ from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_conte
 from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
-from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
+from .base import OUTPUT_RATE, LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
 from . import final_look
 from . import hand_over
@@ -68,6 +68,7 @@ from . import job_worker
 from . import next_step
 from . import silent
 from . import keep_language as keep
+from .spoken import SpokenWords
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
                      language_rule, named_languages, refused_language, spoken_language, system_instruction)
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
@@ -646,6 +647,10 @@ class LiveSession:
         self._timing_limit = False  # the request is being stopped for a spending limit
         self._speech_at = 0.0  # the speech detector or the service last heard the user start speaking
         self._quiet_at = 0.0  # ... and stop speaking
+        # The orb's caption shows each word as it is heard (spoken.py), when the speaker can say how far it has got.
+        self._voice_caption: Callable[..., None] | None = None
+        self.spoken = SpokenWords(None, self._show_spoken, lambda: self.clock())
+        self.spoken.has_voice = not self._free
 
     # ------------------------------------------------------------------ public
 
@@ -670,6 +675,11 @@ class LiveSession:
         self._error = ""
         self._reconnecting = False
         self._set_state("connecting")
+        self._voice_caption = getattr(d.events, "voice_caption", None)
+        if callable(self._voice_caption):
+            self.spoken.follow(getattr(d.speaker, "voice_position", None))
+            if self.spoken.follows:
+                self._voice_caption(-1, "", 0, False)  # from now on the orb's caption follows the voice
         # The window in front is read while the connection opens, so the model knows its controls
         # before the user's first request and does not have to call look first.
         summary = asyncio.ensure_future(self.tools.summary_now()) if self.tools.summaries else None
@@ -1417,7 +1427,7 @@ class LiveSession:
             if self._drift_due is not None and not self._drift_muted:
                 self._drift_due = None  # the answer to the correction is here
             if ev.audio and not self._drop_audio and not self._hold_audio(ev.audio, now):
-                d.speaker.play(ev.audio)
+                self.spoken.play(d.speaker, ev.audio)
             self._awaiting = False
             self._last_activity = now
         elif k == "transcript_in":
@@ -1449,6 +1459,8 @@ class LiveSession:
             if piece and self._out_line[-1:] in _SENTENCE_ENDS and piece[:1].isalnum():
                 piece = " " + piece  # "Reading the presentation." + "Drafting the email."
             self._out_line += piece
+            if not self._drop_audio:  # words whose voice is dropped are never heard
+                self.spoken.say(piece, sum(map(len, self._hold)) / 2 / OUTPUT_RATE)
             if not self._drift_muted:  # the rest of a turn that was cut off is not something the user was told
                 self._turn_said += piece
                 self._job_said += piece
@@ -1480,6 +1492,7 @@ class LiveSession:
                 if done and done != self._out_shown:
                     self._out_shown = done
                     d.events.caption("voxling", done, False)
+            self._allow_spoken()
         elif k == "activity":
             if ev.active:
                 self._barge_in("the service heard the user")
@@ -2211,7 +2224,7 @@ class LiveSession:
             self.hold_waits.append(max(0.0, now - self._hold_at))
         self._hold_at = None
         for pcm in held:
-            self.d.speaker.play(pcm)
+            self.spoken.play(self.d.speaker, pcm)
 
     def _watch_claim(self, *, ended: bool = False) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
@@ -2322,6 +2335,7 @@ class LiveSession:
             self._handle(turn)
         else:
             self._out_line = ""  # neither heard nor shown
+            self.spoken.finish(cut=True)
 
     def done_already(self) -> list[str]:
         """What jobs that ended made for the user's request now, in short lines."""
@@ -2545,6 +2559,8 @@ class LiveSession:
         """Caption the finished sentences of the model's line as final; keep the unfinished rest."""
         if self._drift_muted:
             return
+        self._allow_spoken()
+        self.spoken.end_sentences()
         flat = " ".join(self._out_line.split())
         done = _whole_sentences(flat)
         if not done:
@@ -2561,6 +2577,11 @@ class LiveSession:
         line = _tidy_caption(" ".join(self._out_line.split()))
         self._out_line = ""
         self._out_shown = ""
+        cut = (self._drop_audio or self._claim_muted or self._drift_muted or self._interrupted or not self._running
+               or self._claim_look is not None or self._language_unsure())
+        if not cut:
+            self.spoken.allow()
+        self.spoken.finish(cut)  # the words on their way are still shown as they are heard, unless the voice was cut off
         if line and self._drift_muted:
             log.info("live: a turn in the wrong language was cut off (%d chars)", len(line))
             self._history.record("say", "(cut off: it was in the wrong language)")
@@ -2573,6 +2594,18 @@ class LiveSession:
             self._note_said(line)
             self._history.record("say", line)
             self.d.events.caption("voxling", line, True)
+
+    def _allow_spoken(self) -> None:
+        """Let the orb show the words so far once they are heard, by the same rules as the captions: a "done" that is
+        not checked and words that may be in the wrong language stay hidden, and while the done gate is up only whole
+        sentences that claim nothing are shown."""
+        if self.spoken.held_back and not (self._claim_look is not None or self._claim_muted or self._drift_muted
+                                          or self._language_unsure()):
+            self.spoken.allow(whole_sentences=self._claim_guarded())
+
+    def _show_spoken(self, line: int, text: str, spoken: int, final: bool) -> None:
+        if self._voice_caption is not None:
+            self._voice_caption(line, text, spoken, final)
 
     def _typed(self, text: str) -> None:
         if not self._running:
@@ -4044,6 +4077,8 @@ class LiveSession:
         except Exception:
             spk = 0.0
         d.events.voice_level(self._mic_level, spk)
+        self._allow_spoken()
+        self.spoken.tick()
         self._timing_mark()
         if self._activity and now - self._activity_at > ACTIVITY_STUCK_S:
             # The service said "speaking" and never said it stopped, and no words came: without this

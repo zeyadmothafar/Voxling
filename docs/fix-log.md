@@ -13,6 +13,44 @@ updated.
 
 ---
 
+## 2026-12-23: The caption showed a sentence only when it was finished, not the words as they are spoken
+Status: Fixed.
+
+**Asked.** "Can we stream what the agent says in the captions in realtime as it talks?" On 16 December the caption had stuttered
+("The", then "The presentation", then the whole sentence), so since then it showed whole sentences, often a second before or
+after they were heard.
+
+**Why it is not simple.** No service says when a word is spoken. Gemini Live (16 recorded answers, five languages) sends about one
+piece of text a second, up to a second before or after its sound, and the sound itself about a second ahead of the loudspeaker.
+Showing the pieces as they come is what stuttered.
+
+**What changed**
+- The loudspeaker says how far it has really played (`SpeakerStream.voice_position`, read only). `brain/live/spoken.py` places
+  every word on the sound: a word lasts as long as its letters take, a sentence ends in a silence, a piece starts near the place
+  it came at. A word shows when the loudspeaker reaches it. When the voice pauses, the words wait; when it is stopped, the
+  words that were not heard never show.
+- `ui/overlay_spoken.py` lays out the words that are known and draws only the ones that were heard, so a word appears where it
+  stays, in Arabic with English names in it too. A new word fades in, a full row rolls up once, and the glass only grows, between
+  two sentences. With animations off, words are simply there.
+- Every guard decides before a word is shown: a "done" that nobody checked and an answer in the wrong language stay hidden.
+- The panel, the history and the screen reader still get whole sentences, each finished once. A speaker that cannot tell how far it
+  is, and a practice conversation without a voice, keep the captions they had.
+- Should following the voice ever fail, the orb goes back to whole sentences. The voice and the session's checks go on.
+
+**Measured.** Ten English answers (382 words) against the real time of each word, found with Windows' own speech recogniser: half
+of the words show within 0.11 s, 77 in 100 within 0.2 s, 92 in 100 within 0.3 s, the worst is 0.51 s off. The settings were chosen on
+these same ten, so expect a little worse on others (an earlier setting: 85 in 100 within 0.3 s on four answers it had not seen).
+There are no real word times for the other languages. Over 7,000 frames in five languages no word on the screen moved, except
+once: a short first sentence, whose glass widens in the pause after it. The orb and its caption use one to three points more of
+one processor core than before (17.6 to 18.7 % without live glass, 25.7 to 29.0 % with it).
+
+**Not tried.** OpenAI Realtime and the voices on this PC share the code, but only a made-up delivery was tried: all the words
+first, the sound eight times faster than it plays (82 in 100 within 0.2 s). Nobody has watched it with the real loudspeaker yet.
+
+**Tests.** `test_live_spoken.py`, `test_overlay_spoken.py`, and new ones in `test_voice_stream.py` and `test_ui_shell.py`. Full
+suite in eight parts: 10,890 passed, none failed. 106 were left out, most of them because they need the real screen, the real
+loudspeaker, a real browser or real Office.
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 

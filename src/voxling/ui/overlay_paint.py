@@ -170,6 +170,9 @@ def _run_layout(text: str, font: QFont, width: float, rtl: bool) -> tuple[QTextL
     return layout, natural, y
 
 
+run_layout = _run_layout
+
+
 def _clean(text: str) -> str:
     text = " ".join(text.split("\t")).replace("\r\n", "\n").replace("\r", "\n").strip("\n")
     return text.replace("\n", " ")  # QTextLayout breaks lines on LINE SEPARATOR
