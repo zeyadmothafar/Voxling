@@ -134,6 +134,7 @@ def _show(value: Any) -> str:
 MISSING, WRONG_TYPE, UNKNOWN_FIELD, NOT_AN_OPTION, OUT_OF_RANGE, BAD_LENGTH, BAD_COUNT, GIVEN_TWICE = (
     "missing", "wrong type", "unknown", "not one of the options", "out of range", "wrong length",
     "wrong number of items", "given twice")
+NOT_JSON = "not valid JSON"  # the arguments as a whole
 
 # The slips ``check_args`` fixes when it is given a ``fixes`` list: only those whose meaning is certain.
 # Each fix is ``(where, how)``: how is "number", "boolean" (text that parses exactly), "list" (one value
@@ -865,9 +866,11 @@ class SkillRunner:
         self.gate = gate
         self._registry = registry
         self.drafts = DraftTracker()
+        self.heard = ""  # the user's newest line in a voice conversation (``Asked.line_for``)
         # the request that led to a question about an event's time, the question, and the exact times it named
         self._when_asked: tuple[DraftTracker, str, tuple] | None = None
         self._when_heard: set = set()  # exact times the user was asked about and answered: not asked about again
+        self._when_chosen: dict[str, Any] = {}  # a question about an event's time that was answered -> the time they chose
         self._last_deck = ""
         self._deck_time = 0.0
         self.powerpoint_open = _powerpoint_open  # tests replace this
@@ -901,6 +904,14 @@ class SkillRunner:
     @drafts.setter
     def drafts(self, value: DraftTracker) -> None:
         self._drafts = value
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        """What the user said for the request now, line by line, the newest last. ``heard`` too: a line said while a job runs
+        is no part of that job's request until the job takes it up, but the live model's own steps are to follow it."""
+        lines = tuple(getattr(self.drafts, "lines", None) or ())
+        job, heard = _WORKING_FOR.get(), DraftTracker(self.heard).request if self.heard else ""
+        return lines if not heard or lines[-1:] == (heard,) or job is not None and job[0] is self else (*lines, heard)
 
     def working_for(self, drafts: DraftTracker) -> None:
         """This task (a job's own) works for ``drafts`` until it ends, whatever the user says meanwhile."""
@@ -1114,7 +1125,8 @@ class SkillRunner:
             self._when_heard.update(last[2])
         heard = getattr(drafts, "request", "") or ""
         if heard and name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
-            named = events.named_in(heard)  # "my Gmail calendar" with Teams in front: Google Calendar
+            # "my Gmail calendar" with Teams in front: Google Calendar
+            named = events.named_last(self.lines, heard, str(args.get("title") or ""))
             if named:
                 args["app"] = named
         title = " ".join(str(args.get("title") or "").casefold().split())
@@ -1183,6 +1195,28 @@ class SkillRunner:
         if mine is not None:
             self._say_day_first(mine)
         return args
+
+    def _time_chosen(self, args: dict) -> dict:
+        """The call after the user's answer to "Friday 25 December or Friday 1 January?": what they chose holds for the same
+        words from now on (23 Dec 2026: "next Friday at 7" for Teams, and a minute later for Google Calendar)."""
+        from . import events
+        from .when import WhenError, parse_when
+
+        asked = self._when_asked
+        if asked is not None and asked[0] is not self.drafts and asked[2]:
+            try:
+                start = parse_when(str(args.get("when") or ""), events.NOW()).start
+            except (WhenError, ValueError):
+                return args
+            if start in asked[2]:
+                self._when_chosen[asked[1]] = start
+        return args
+
+    def _answered_already(self, ask: Any) -> Any:
+        """The start the user chose when this very question was asked before, or None."""
+        from .when import question
+
+        return self._when_chosen.get(question(ask)) if ask.kind == "two" else None
 
     def _say_day_first(self, w: Any) -> None:
         """Words that had to be worked out ("next week Tuesday", "tonight at 12"): the user hears the exact day and time
@@ -1508,12 +1542,13 @@ class SkillRunner:
             near = [n for n in sorted(self.registry) if n.split(".", 1)[0] == name.split(".", 1)[0]][:8]
             hint = f" Skills in that group: {', '.join(near)}." if near else ""
             return self._refuse(name, "-", UNKNOWN, f'There is no skill called "{name[:60]}".{hint}')
-        args, error = parse_args_text(raw_args)
-        if error or args is None:
-            return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
         info = _ARGS_INFO.get()
         if info is None:
             info = {"fixes": [], "problems": [], "args": None}
+        args, error = parse_args_text(raw_args)
+        if error or args is None:
+            info["problems"].append(("args", NOT_JSON if NOT_JSON in error else BAD_LENGTH if "too long" in error else WRONG_TYPE))
+            return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
         # Known other names of the skill's fields (file_path for path) are read as the real ones first, so
         # everything below, the safety checks and the user's approval included, sees what the model meant.
         args, info["fixes"], error = apply_aliases(name, skill.params or {}, args, info["problems"])
@@ -1569,12 +1604,11 @@ class SkillRunner:
             from .calendar_check import same_event
 
             args, same = same_event(args, getattr(self.drafts, "request", "") or "", self.opened_tabs)
-        if name == "office.calendar_event" and isinstance(args, dict) and not args.get("action"):
+        if name == "office.calendar_event" and isinstance(args, dict):
             from .calendar_change import settle_action
 
-            args, unsaid = settle_action(args, getattr(self.drafts, "request", "") or "", self.opened_tabs)
+            args, unsaid = settle_action(args, getattr(self.drafts, "request", "") or "", self.opened_tabs, self.lines)
             if unsaid:
-                log.info("skill %s: the call does not say whether to make, delete or change", name)
                 return self._refuse(name, "-", INVALID, unsaid)
         # (deleting or changing an event: the words tell which one, or its new time; ``calendar_change`` reads them)
         if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict) and not same \
@@ -1582,9 +1616,13 @@ class SkillRunner:
             from .when import WhenAsk
 
             try:
-                args = self._event_words(name, dict(args))
+                args = self._time_chosen(self._event_words(name, dict(args)))
             except WhenAsk as ask:
-                return self._ask_when(name, ask)
+                before = self._answered_already(ask)
+                if before is None:
+                    return self._ask_when(name, ask)
+                args = {**args, "when": f"{before:%Y-%m-%d %H:%M}"}
+                log.info("skill %s: the user has answered which day they mean by these words: taken", name)
         settled = settle_args(skill, args, aliases=False)
         info["fixes"] = info["fixes"] + settled.fixes
         info["problems"].extend(settled.problems)
@@ -1639,7 +1677,7 @@ class SkillRunner:
                 args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]),
-                           opened_tabs=self.opened_tabs, request=getattr(self.drafts, "request", "") or "")
+                           opened_tabs=self.opened_tabs, request=getattr(self.drafts, "request", "") or "", lines=self.lines)
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Voxling does not know the mode "{str(mode)[:20]}".',

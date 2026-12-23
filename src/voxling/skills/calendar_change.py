@@ -50,6 +50,7 @@ from voxling.core.text import N_, fmt, join, marked
 from . import calendar_check as cc
 from . import events
 from .base import SAFE, Risk, SkillContext, SkillResult
+from .event_words import asks_new, is_answer
 from .when import MONTHS_EN, WEEKDAYS_EN, WhenError, long_day, normalize, parse_when, shown
 
 log = logging.getLogger("voxling.skills.calendar_change")
@@ -58,6 +59,8 @@ NAME = events.NAME
 PLAN = "_plan"  # in prepared arguments: what ``prepare`` found (plain values)
 ASKED = (NAME, "asked")  # in SkillContext.opened_tabs: the question the user was asked, until they answer it
 PRESSED = (NAME, "pressed")  # there too: the event Delete was pressed for without seeing it gone, for the next call
+SERVED = (NAME, "served")  # and the user's newest line when a call last ran: what they said later is new
+HELD = (NAME, "held")  # and the one for which a deletion was held up, since a new event was asked for before it
 ACT_S = 12.0  # opening the event, pressing Delete and the app's own questions, at most
 OPEN_S = 2.5  # the event's card or page opening
 GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
@@ -205,6 +208,7 @@ class _Window:
     sent: bool = False  # a press that can delete or save went to the app: from here on only the calendar says what is so
     doubt: bool = False  # one of those raised an error: it may have worked or not
     unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
+    was: cc.Spot | None = None  # the event at its place and the calendar around it, before Delete was pressed
 
     def __post_init__(self) -> None:
         self.end = time.monotonic() + (self.seconds or ACT_S)
@@ -347,6 +351,7 @@ class _Window:
     def delete(self) -> str:
         """"" once Delete was pressed and the event left the page, "told" / "series" when the app said something the
         user was not asked about (nothing is deleted then); raises ``Stuck``."""
+        self.was = self.spot()
         card = self.open()
         found = self.facts(card)
         if found.guests and not self.plan.get("guests"):
@@ -362,6 +367,13 @@ class _Window:
         before = self.keys(items)
         self.commit(button, "Delete")
         return self._answer(before)
+
+    def spot(self) -> cc.Spot | None:
+        """What ``cc.look`` compares the calendar with after Delete; its open card is none of the calendar's own."""
+        items, entry = self.read(), self.entry()
+        if entry is None:
+            return None
+        return cc.spot(self.hands, self.page, events.NOW().date(), self.title, self.day, entry, self._still_open(items, entry))
 
     def _from_menu(self, card: list[Any]) -> Any:
         more = _pick(card, _MORE)
@@ -804,9 +816,15 @@ def _state(ctx: SkillContext) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+def _asked_about(ctx: SkillContext, title: str) -> dict[str, Any]:
+    """The question asked last, when it was about an event of this name."""
+    state = _state(ctx)
+    return state if state and (cc.title_in(state["title"], title) or cc.title_in(title, state["title"])) else {}
+
+
 def _remember_question(ctx: SkillContext, **state: Any) -> None:
     if isinstance(ctx.opened_tabs, dict):
-        ctx.opened_tabs[ASKED] = {**state, "request": ctx.request}
+        ctx.opened_tabs[ASKED] = {**state, "request": ctx.request, "at": time.monotonic()}
 
 
 _ORDER = (_words("first|earlier|earliest", "الأول|الأولى", "primero|primera", "premier|première", "eerste"),
@@ -819,14 +837,12 @@ _SAID_THIS = re.compile(r"\b(?:this|that|only|just|one|single|today'?s?|tomorrow
                         r"juste|deze|die|dit|dat|alleen|slechts)\b|هذا|هذه|هاد|هالحدث|هيدا|بس|فقط|الواحد|واحد")
 
 
-def _answer(ctx: SkillContext, action: str, title: str) -> dict[str, Any]:
+def _answer(ctx: SkillContext, action: str, title: str, app: Any) -> dict[str, Any]:
     """The user's own answer to the question asked last ("the 10 pm one", "just this one", "yes"), read from the
-    line Voxling heard, never from the model's arguments. {} when this call is not that answer; ``yes`` True only when
-    the line names one choice and says no no."""
-    state = _state(ctx)
-    if not state:
-        return {}
-    if state.get("action") != action or not (cc.title_in(state["title"], title) or cc.title_in(title, state["title"])):
+    line Voxling heard, never from the model's arguments. {} when this call is not that answer, or is about another
+    calendar than the question was; ``yes`` True only when the line names one choice and says no no."""
+    state = _asked_about(ctx, title)
+    if not state or state.get("action") != action or state["app"] != app:
         return {}
     heard, before = " ".join(ctx.request.split()), " ".join(str(state.get("request") or "").split())
     if heard == before:
@@ -898,10 +914,109 @@ UNSAID = ("Nothing was done: the user's words are about deleting or changing an 
           f"{NAME} again with action=delete, action=change (with new_when or new_title), or action=make for a new event.")
 
 
-def settle_action(args: dict[str, Any], request: str, opened: Any = None) -> tuple[dict[str, Any], str]:
+@dataclass(frozen=True)
+class _New:
+    """The user's newest line that plainly asks for a new event, and what they said around it."""
+
+    line: str = ""
+    waits: bool = False  # something they said before it still waits for a deletion or a change
+    answered: bool = False  # it is not the last thing they said: answers came after it ("the 25th", "yes")
+    other: bool = False  # ... or lines that are no answers, and don't say what to do either
+    done: bool = False  # ... and a call has run for it already
+
+
+def _without(title: str, line: str) -> str:
+    """The words of ``line`` without the event's own name: one called "Move house" says nothing about moving."""
+    words, name = normalize(line), normalize(title)
+    return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " , ", words) if name else words
+
+
+def _says_change(line: str, title: str) -> bool:
+    words = _without(title, line)
+    return bool(_SAY_DELETE.search(words) or _SAY_CHANGE.search(words))
+
+
+def _wants_new(args: dict[str, Any], opened: Any, lines: Any) -> _New:
+    """The last line that says what to do, when that is a new event. "Friday the 25th" or "yes" answers a question about the
+    line before it, so that one is looked at.
+
+    "Delete the event in Teams", "and create it on Google" said in one go: both are to be done, so the deletion runs
+    (``waits``). Once a call ran for the first, only the second is left."""
+    lines = [" ".join(str(x).split()) for x in lines or ()]
+    title = str(args.get("title") or "")
+    other, at = False, len(lines) - 1
+    while at >= 0 and not asks_new(lines[at], title):
+        if _says_change(lines[at], title):
+            return _New()
+        other, at = other or not is_answer(lines[at], title), at - 1
+    if at < 0:
+        return _New()
+    served = opened.get(SERVED) if isinstance(opened, dict) else None
+    since = len(lines) - lines[::-1].index(served) if served in lines else 0
+    answered = at < len(lines) - 1
+    return _New(lines[at], any(_says_change(x, title) for x in lines[since:at]), answered, other, answered and at < since)
+
+
+_SAME = re.compile(r"\b(?:same|mism[oa]s?|meme|(?:de|het)?zelfde)\b|(?<!\w)نفس")
+
+
+def _elsewhere(args: dict[str, Any], opened: Any, lines: Any) -> bool:
+    """Has a call run for the deletion or change they spoke of, and is what they said since about another calendar or "the
+    same"? That may be the event to make there: the words before no longer say what a call without an action is to do."""
+    lines = [" ".join(str(x).split()) for x in lines or ()]
+    served, title = opened.get(SERVED) if isinstance(opened, dict) else None, str(args.get("title") or "")
+    if served not in lines:
+        return False
+    later = [_without(title, x) for x in lines[len(lines) - lines[::-1].index(served):]]
+    return any(_SAME.search(x) or events.named_in(x) for x in later) and not any(_says_change(x, "") for x in later)
+
+
+def _asks_for_new(new: _New) -> str:
+    """What a deletion or a change that the user's words speak against is told."""
+    app, quoted = events.named_in(new.line), new.line[:300].replace('"', "'")
+    where = f' and app="{app}"' if app else ""
+    agreed = " If they agreed to a deletion or a change after that, make this same call once more." if new.answered else ""
+    return (f'Nothing was deleted or changed, and the user was not asked: their newest words ask for a NEW event ("{quoted}"). '
+            f'Call {NAME} again now with action="make", title and when from these words{where}. Tell them only what that call says.'
+            f"{agreed}")
+
+
+def serve(opened: Any, lines: Any) -> None:
+    """A call runs for what the user said up to now: a deletion, a change or a new event. What they say from here on is new."""
+    if lines and isinstance(opened, dict):
+        opened[SERVED] = " ".join(str(lines[-1]).split())
+
+
+def settle_action(args: dict[str, Any], request: str, opened: Any = None, lines: Any = ()) -> tuple[dict[str, Any], str]:
+    """What the call is to do, held against the user's own words: the call with its action, or what to tell the model
+    instead of running it. ``lines``: what they said for this request, line by line, the newest last.
+
+    A deletion or a change never runs when the last thing they asked for is plainly a new event (``_wants_new``): on 23 Dec "I
+    want a dummy event on my Gmail calendar" came as a deletion. When only answers came after it, one of them may be a yes to
+    a deletion, so it is held up once and then left to the user's approval. A call without an action: ``_which_action``."""
+    new = _wants_new(args, opened, lines)
+    clear = bool(new.line) and not (new.other or new.done)
+    if clear and not (args.get("action") or args.get("new_when") or args.get("new_title")):
+        return args, UNSAID if new.waits else ""  # never a deletion: it may be the event that was asked for just now
+    args, unsaid = _which_action(args, request, opened, sure=not (new.line or _elsewhere(args, opened, lines)))
+    if args.get("action") in ("delete", "change"):
+        newest = " ".join(str(lines[-1]).split()) if lines else ""
+        if clear and not new.waits and (not new.answered or isinstance(opened, dict) and opened.get(HELD) != newest):
+            if isinstance(opened, dict):
+                opened[HELD] = newest
+            log.info("%s: %s was called, and the user asked for a new event last: not done", NAME, args["action"])
+            return args, _asks_for_new(new)
+        serve(opened, lines)
+    elif unsaid:
+        log.info("%s: the call does not say whether to make, delete or change", NAME)
+    return args, unsaid
+
+
+def _which_action(args: dict[str, Any], request: str, opened: Any, *, sure: bool = True) -> tuple[dict[str, Any], str]:
     """A call without ``action`` means a new event only when the user's words don't say otherwise: "Delete the dummy
     event" came without it and would have made a second one (22 Dec). The call with its action, and what to tell the
-    model when the words leave it open. A deletion still asks the user."""
+    model when the words leave it open. A deletion still asks the user. ``sure`` False: they said more after the
+    words about deleting, so those don't settle it."""
     if args.get("action"):
         return args, ""
     if args.get("new_when") or args.get("new_title"):
@@ -910,13 +1025,11 @@ def settle_action(args: dict[str, Any], request: str, opened: Any = None) -> tup
     asked = opened.get(ASKED) if isinstance(opened, dict) else None
     if isinstance(asked, dict) and title and (cc.title_in(asked["title"], title) or cc.title_in(title, asked["title"])):
         return {**args, "action": asked["action"]}, ""  # the answer to its own question
-    words, name = normalize(request), normalize(title)
-    if name:
-        words = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " , ", words)
+    words = _without(title, request)
     delete, change = bool(_SAY_DELETE.search(words)), bool(_SAY_CHANGE.search(words))
     if not delete and not change:
         return args, ""
-    if delete and not change and not _SAY_MAKE.search(words):
+    if sure and delete and not change and not _SAY_MAKE.search(words):
         return {**args, "action": "delete"}, ""
     return args, UNSAID
 
@@ -951,10 +1064,10 @@ def _only_clock(words: str) -> bool:
     return a.date() != b.date() and a.time() == b.time()
 
 
-def _old_time(args: dict[str, Any], ctx: SkillContext, want: tuple[str, date, str]) -> tuple[str, list[date], str]:
+def _old_time(args: dict[str, Any], ctx: SkillContext, want: tuple[str, date, str], app: Any) -> tuple[str, list[date], str]:
     """(title, days to look on, "HH:MM" or "") of the event as it is now. "Move it to tomorrow at 9": the words the
     user said name the new time only, and the event's own time was filled in from them (``SkillRunner``); then the
-    event made last, today and the new day are looked at, at any time."""
+    event made last in that calendar, today and the new day are looked at, at any time."""
     title, day, at = want
     words = str(args.get("new_when") or "").strip()
     try:
@@ -965,7 +1078,7 @@ def _old_time(args: dict[str, Any], ctx: SkillContext, want: tuple[str, date, st
     if new is None or f"{new:%H:%M}" != at or not (clock or day == new.date()):
         return title, [day], at
     made = cc._made(ctx)
-    if made and cc.title_in(made["title"], title):
+    if made and made["app"] == app and cc.title_in(made["title"], title):
         return made["title"], [made["start"].date()], f"{made['start']:%H:%M}"
     today = events.NOW().date()
     return title, list(dict.fromkeys([day, today] if clock else [today, day])), ""
@@ -987,19 +1100,19 @@ async def prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
 
 async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     title = " ".join(str(args.get("title") or "").split())[:events.MAX_TITLE]
-    told = _answer(ctx, action, title)
     want = cc.target(args, ctx)
+    app = _calendar_of(args, ctx, want[0] if want is not None else title)
+    told = _answer(ctx, action, title, app)
     if want is None and not told:
         return _error("Which event? Give title and when (the user's own words for its day and time). Nothing was "
                       "changed.", cc.NO_EVENT, reason="event")
     if told and told["chosen"]:
         title, days, at = told["chosen"]["title"], [date.fromisoformat(told["chosen"]["day"])], told["chosen"]["at"]
     elif want is not None:
-        title, days, at = _old_time(args, ctx, want) if action == "change" else (want[0], [want[1]], want[2])
+        title, days, at = _old_time(args, ctx, want, app) if action == "change" else (want[0], [want[1]], want[2])
     else:
         first = told["options"][0]
         title, days, at = first["title"], [date.fromisoformat(first["day"])], ""
-    app = _calendar_of(args, ctx, title)
     which = told.get("which") or {"this": "this", "all": "all"}.get(str(args.get("series") or ""), "")
     if action == "change" and which == "all" and not told.get("which") and not _SAID_ALL.search(normalize(ctx.request)):
         which = ""  # changing asks no other question, so all of a series is the user's word, not the model's
@@ -1024,7 +1137,7 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
         if not ("error" in plan and plan["data"].get("found") is False):
             break
     if action == "delete" and plan.get("data", {}).get("found") is False:
-        done = _pressed_before(ctx, title, days, at)
+        done = _pressed_before(ctx, title, days, at, app)
         if done:
             return {**done, "yes": True, "done": True}
     made = cc._made(ctx)
@@ -1073,34 +1186,53 @@ def _remember_press(ctx: SkillContext, plan: dict[str, Any]) -> None:
         ctx.opened_tabs[PRESSED] = {"plan": plan, "at": time.monotonic()}
 
 
-def _pressed_before(ctx: SkillContext, title: str, days: list[date], at: str) -> dict[str, Any]:
-    """The plan of a deletion a moment ago whose Delete was pressed, but not seen to work, when it is this very event. It is
-    not there now, so it was deleted: "there is no such event" would be a false failure."""
+def _forget_press(ctx: SkillContext, plan: dict[str, Any]) -> None:
+    """This event is known to be gone now; what was pressed for one in another calendar stays open."""
+    was = _pressed(ctx)
+    if was and was["app"] == plan["app"] and normalize(was["title"]) == normalize(plan["title"]):
+        ctx.opened_tabs.pop(PRESSED, None)
+
+
+def _pressed(ctx: SkillContext) -> dict[str, Any]:
+    """The plan of a deletion a moment ago whose Delete was pressed, but not seen to work."""
     was = ctx.opened_tabs.get(PRESSED) if isinstance(ctx.opened_tabs, dict) else None
-    if not isinstance(was, dict) or time.monotonic() - was["at"] > consent.YES_S:
+    return was["plan"] if isinstance(was, dict) and time.monotonic() - was["at"] <= consent.YES_S else {}
+
+
+def _pressed_before(ctx: SkillContext, title: str, days: list[date], at: str, app: Any) -> dict[str, Any]:
+    """``_pressed``, when it is this very event in this very calendar. It is not there now, so it was deleted: "there is no
+    such event" would be a false failure. The same name, day and time in another calendar is another event (23 Dec 2026: one
+    deleted in Teams made Voxling say so of Google Calendar, where it had never been). Teams and Teams in the browser, or
+    Outlook and Outlook on the web, can be two accounts, so they count as two."""
+    plan = _pressed(ctx)
+    if not plan or plan["app"] != app:
         return {}
-    plan = was["plan"]
     same = cc.title_in(plan["title"], title) or cc.title_in(title, plan["title"])
     return plan if same and date.fromisoformat(plan["day"]) in days and at in ("", plan["at"]) else {}
 
 
 def _calendar_of(args: dict[str, Any], ctx: SkillContext, title: str) -> str | tuple[str, ...]:
-    """The calendar the user means: the one named, else the one in front, else the one Voxling made the event in, else
-    the one that is open. Several open and none of that: all of them, to ask. The title is no name of a calendar
-    ("the Google interview")."""
+    """The calendar the user means: the one named (in their newest words that name one), the one Voxling's open question is
+    about, else the one in front, else the one it pressed Delete in a moment ago or made the event in, else the one that is
+    open. Several open and none of that: all of them, to ask."""
     asked = str(args.get("app") or "auto")
     if asked in events.APPS and asked != "auto":
         return asked
-    words = normalize(ctx.request)
-    named = events.named_in(re.sub(rf"(?<!\w){re.escape(normalize(title))}(?!\w)", " , ", words) if title else words)
+    named = events.named_last(getattr(ctx, "lines", ()), ctx.request, title)
     if named:
         return named
+    open_question = _asked_about(ctx, title)
+    if open_question and time.monotonic() - open_question["at"] <= consent.YES_S:
+        return open_question["app"]
     try:
         front = events._front_calendar(events.FRONT())[0]
     except Exception:  # noqa: BLE001 - no window information
         front = ""
     if front:
         return front
+    pressed = _pressed(ctx)
+    if pressed and (cc.title_in(pressed["title"], title) or cc.title_in(title, pressed["title"])):
+        return str(pressed["app"])
     made = cc._made(ctx)
     if made and cc.title_in(made["title"], title):
         return str(made["app"])
@@ -1118,7 +1250,7 @@ def _option(plan: dict[str, Any], at: str = "") -> dict[str, Any]:
 
 def _keep(plan: dict[str, Any], base: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     if "ask" in plan and "kind" in plan:
-        _remember_question(ctx, action=base["action"], title=base["title"], kind=plan["kind"], options=plan["options"],
+        _remember_question(ctx, action=base["action"], app=base["app"], title=base["title"], kind=plan["kind"], options=plan["options"],
                            question=str(plan["ask"]), guests=bool(plan.get("guests")))
         plan["data"] = {"app": base["app"], "title": base["title"], **plan["data"]}
     return plan
@@ -1545,9 +1677,8 @@ def _deleted(plan: dict[str, Any], ctx: SkillContext, seen: str, more: str = "")
     """It is gone, and the calendar was read to see it."""
     label, series = events.LABELS.get(plan["app"], "the calendar"), plan["series"] and plan["which"] == "all"
     data = {**_delete_data(plan), "deleted": True, "sent": _sends(plan)}
-    cc.forget(ctx, plan["title"])
-    if isinstance(ctx.opened_tabs, dict):
-        ctx.opened_tabs.pop(PRESSED, None)
+    cc.forget(ctx, plan["title"], plan["app"])
+    _forget_press(ctx, plan)
     return SkillResult(True, f"{_opened(plan)}Deleted {'the whole series ' if series else ''}{_what(plan)} from the calendar in "
                        f"{label}: Voxling looked again and it is gone.{more}{_told_them(plan, data['sent'])}", data, verified=True,
                        seen=seen)
@@ -1576,16 +1707,15 @@ async def _look_again(plan: dict[str, Any], ctx: SkillContext) -> tuple[bool | N
     gone = _gone(got, plan)
     log.info("%s: looked again after the screen job: %s", NAME, got.state)
     if gone:
-        cc.forget(ctx, plan["title"])
-        if isinstance(ctx.opened_tabs, dict):
-            ctx.opened_tabs.pop(PRESSED, None)
+        cc.forget(ctx, plan["title"], plan["app"])
+        _forget_press(ctx, plan)
     return gone, _seen_gone(plan) if gone else cc.seen_text(got, plan["title"], day)
 
 
 def _hand_over(plan: dict[str, Any], ctx: SkillContext, label: str, *, pressed: bool) -> str:
     """The deletion goes on as a screen job, with the user's yes: what the model is told. ``pressed``: Delete went to the app
     for this event already, so a job that finds no such event has not failed."""
-    consent.hand_over("delete", plan["title"], plan["at"], pressed=pressed, look=lambda: _look_again(plan, ctx),
+    consent.hand_over("delete", plan["title"], plan["at"], app=plan["app"], pressed=pressed, look=lambda: _look_again(plan, ctx),
                       skill=NAME, step=str(describe({"action": "delete", PLAN: plan})))
     if pressed:
         _remember_press(ctx, plan)
@@ -1615,7 +1745,7 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
             def look() -> Any:
                 return cc.look(hands, plan["hwnd"], plan["title"], window.day, plan["at"], page_only=plan["page_only"],
-                               stop=stop)
+                               stop=stop, was=window.was)
 
             return _through(window, look)
 
@@ -1631,7 +1761,7 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                error=NOT_DELETED)
         if state in ("told", "series"):  # the app said something the user was not asked about: ask, with that said
             question = _late_question(plan, state)
-            _remember_question(ctx, action="delete", title=plan["title"],
+            _remember_question(ctx, action="delete", app=plan["app"], title=plan["title"],
                                kind="series" if state == "series" else "other_time", options=[_option(plan)],
                                question=question, guests=state == "told" or bool(plan["guests"]))
             return await run({PLAN: {**_ask(question, "other people are in it" if state == "told" else
@@ -1653,7 +1783,7 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            {**data, "deleted": None}, seen=seen, error=NOT_SEEN)
     if gone is None:
         data.update(deleted=None, sent=_sends(plan))
-        cc.forget(ctx, plan["title"])
+        cc.forget(ctx, plan["title"], plan["app"])
         if plan["app"] != "outlook":
             _remember_press(ctx, plan)
         return SkillResult(True, f"Pressed Delete for {what} in {label} and the event left the page, but the calendar "
@@ -1758,7 +1888,7 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return SkillResult(False, f"Not changed: {got}. {_by_screen(plan, label)}", data, error=NOT_CHANGED)
         if state == "series":
             question = _late_question(plan, state)
-            _remember_question(ctx, action="change", title=plan["title"], kind="series", options=[_option(plan)],
+            _remember_question(ctx, action="change", app=plan["app"], title=plan["title"], kind="series", options=[_option(plan)],
                                question=question)
             return await run({PLAN: _ask(question, "it is a repeating event", dict(data))}, ctx)
         ok, seen = None, ""

@@ -106,6 +106,7 @@ class Yes:
     step: int = 0  # the step it was given for
     uses: int = 0
     clock: str = ""  # handed over by the calendar skill: the event's start, HH:MM
+    app: str = ""  # ... and the calendar it is in (``skills.events.APPS``)
     asked: str = ""  # the question's words (for the amounts in them)
     touched: bool = False  # another thing was picked since
     acted_at: float = 0.0  # when the last step it covered ran
@@ -260,22 +261,33 @@ class Consent:
 _handed: list[Yes] = []
 
 
-def hand_over(kind: str, thing: str, start: str = "", *, pressed: bool = False,
+def hand_over(kind: str, thing: str, start: str = "", *, app: str = "", pressed: bool = False,
               look: Callable[[], Awaitable[tuple[bool | None, str]]] | None = None, skill: str = "", step: str = "",
               clock: Callable[[], float] = time.monotonic) -> None:
     """The user said yes to this in a skill that then could not do it: the screen job that goes on with it does not
-    ask again. ``pressed``, ``look``, ``skill`` and ``step``: see ``Yes``."""
-    _handed[:] = [Yes(kind, fold(thing), clock(), step=-1, clock=start, pressed=pressed, look=look, skill=skill,
+    ask again. ``app``, ``pressed``, ``look``, ``skill`` and ``step``: see ``Yes``."""
+    _handed[:] = [Yes(kind, fold(thing), clock(), step=-1, clock=start, app=app, pressed=pressed, look=look, skill=skill,
                       step_text=step)] if thing and start else []
 
 
 def take(job: str, *, clock: Callable[[], float] = time.monotonic) -> Yes | None:
-    """The yes handed over for ``job`` (it must name the thing), once."""
+    """The yes handed over for ``job`` (it must name the thing, and no other calendar than the one it is in), once."""
     if not _handed:
         return None
-    y = _handed.pop()
-    named = re.search(rf"(?<!\w){re.escape(y.thing)}(?!\w)", fold(job)) is not None
-    return y if named and 0 <= clock() - y.at <= YES_S else None
+    y, text = _handed.pop(), fold(job)
+    named = re.search(rf"(?<!\w){re.escape(y.thing)}(?!\w)", text) is not None
+    return y if named and 0 <= clock() - y.at <= YES_S and not _elsewhere(y, text) else None
+
+
+def _elsewhere(y: Yes, job: str) -> bool:
+    """Does the job name another calendar than the one the yes was given for? The event of that name in Google Calendar is
+    not the one in Teams. "Teams" also names Teams in the browser: which event it is, is checked on the screen."""
+    if not y.app:
+        return False
+    from ..skills.events import named_in
+
+    said = named_in(re.sub(rf"(?<!\w){re.escape(y.thing)}(?!\w)", " , ", job))
+    return bool(said) and said.split("_")[0] != y.app.split("_")[0]
 
 
 def drop() -> None:

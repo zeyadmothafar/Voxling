@@ -32,6 +32,7 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -413,6 +414,54 @@ def _overlap(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
+# --------------------------------------------------------------------------- an event at its place
+
+
+@dataclass(frozen=True)
+class Spot:
+    """An event in view just before Delete was pressed for it, and the calendar around it: enough to tell afterwards that it
+    is gone from its place while everything else is as it was. Names stay in memory, for one look."""
+
+    title: str
+    unit: str  # the view and the days it shows
+    first: date
+    last: date
+    rect: tuple  # where the event was
+    others: Counter  # the names of the other events
+    hidden: int  # how many events the view says it does not show ("+2 more")
+    at: tuple[float, float] | None  # how far the calendar is scrolled, None when it does not scroll
+
+
+def _hours(page: Any) -> Any:
+    """What scrolls the hours of a day: the largest area of the page that scrolls, None when nothing does."""
+    areas = [a for a in page.scrollers if a.role != "document"] or list(page.scrollers)
+    return max(areas, key=lambda a: a.screen_rect[2] * a.screen_rect[3]) if areas else None
+
+
+def _around(page: Any, title: str, skip: frozenset[int] = frozenset()) -> tuple[Counter, int]:
+    """(the other events of the page, how many it hides). An event has a start and an end in its name; a line with one time
+    is the hour scale or "now"."""
+    others = Counter(i.name for i in page.items if i.n not in skip and is_entry(i) and len(clocks_of(i.name)) > 1
+                     and not title_in(i.name, title))
+    hidden = sum(int(re.search(r"\d+", _flat(i.name))[0]) for i in page.items if _MORE.match(_flat(i.name)))
+    return others, hidden
+
+
+def spot(reader: Any, page: Any, today: date, title: str, day: date, entry: Any, card: list[Any]) -> Spot | None:
+    """``entry`` at its place, or None when the page can't prove anything later: the event is out of view, the days are not
+    known, a month hides events, there is no other event to tell a calendar that is loading from one that is empty, or how
+    far it is scrolled can't be read. ``card``: what belongs to the event's own card and not to the calendar."""
+    view = view_of(page, today)
+    if page.error or page.cut or entry.n in page.offscreen or view is None or not view.covers(day) or view.unit in ("", "month"):
+        return None
+    others, hidden = _around(page, title, frozenset(i.n for i in card))
+    area = _hours(page)
+    at = reader.scroll(area) if area is not None else None
+    if not others or area is not None and at is None:
+        return None
+    return Spot(title, view.unit, view.first, view.last, tuple(entry.screen_rect), others, hidden, at)
+
+
 # --------------------------------------------------------------------------- looking
 
 
@@ -469,10 +518,10 @@ class _Stopped(Exception):
 
 class _Looker:
     def __init__(self, reader: Any, hwnd: int, title: str, day: date, at: str, *, page_only: bool, seconds: float,
-                 fresh: bool, today: date, stop: threading.Event | None) -> None:
+                 fresh: bool, today: date, stop: threading.Event | None, was: Spot | None = None) -> None:
         self.r, self.hwnd, self.title, self.day, self.at = reader, hwnd, title, day, at
         self.page_only, self.fresh, self.today = page_only, fresh, today
-        self.stop = stop
+        self.stop, self.was = stop, was
         self.end = time.monotonic() + seconds
         self.facts: dict[str, Any] = {"step": "read", "reads": 0, "moves": 0}
         self.entries: set[tuple[str, str]] = set()
@@ -544,6 +593,9 @@ class _Looker:
             return self.out("unknown", moved)
         f["step"] = "entry"
         best = self.settled_match()
+        if best is None and self.left_its_place():
+            f["step"] = "place"
+            return self.out("absent")
         if best is None or best.kind != "found":
             scanned, seen = self.scan()
             if seen is not None and (best is None or seen.kind == "found"):
@@ -551,6 +603,35 @@ class _Looker:
             if best is None or best.kind != "found":
                 return self.not_found(best, scanned)
         return self.show(best)
+
+    def left_its_place(self) -> bool:
+        """The very view of the event before Delete was pressed (``Spot``) still shows, with every other event in it, and the
+        event is not at its place or anywhere on its day, twice in a row: it is gone, and nothing has to be scrolled. A view
+        that hides some events ("+1 more" on another day) could never prove it otherwise (23 Dec 2026). Whatever changed,
+        is still loading or can't be read is no proof."""
+        f = self.facts
+        if self.was is None or f["moves"] or self.pressed_day_view or "calendar_button" in f:
+            return False
+        if not self._as_it_was():
+            return False
+        self.wait(READ_GAP_S)
+        return self.read() and self.match() is None and self._as_it_was()
+
+    def _as_it_was(self) -> bool:
+        was, page, view = self.was, self.page, self.view
+        if page.error or page.cut or view is None or (view.unit, view.first, view.last) != (was.unit, was.first, was.last) \
+                or form_open(page):
+            return False
+        if any(title_in(i.name, was.title) and _overlap(i.screen_rect, was.rect) for i in page.items):
+            return False
+        others, hidden = _around(page, was.title)
+        if was.others - others or sum(others.values()) + hidden != sum(was.others.values()) + was.hidden:
+            return False  # not all of it is there (again), or there is one too many: the event may be a hidden one now
+        area = _hours(page)
+        now = self.r.scroll(area) if area is not None else None
+        if now is None or was.at is None:
+            return area is None and was.at is None
+        return abs(now[0] - was.at[0]) <= 1.0 and abs(now[1] - was.at[1]) <= 1.0
 
     def go_to_day(self) -> str:
         """To the event's day with the calendar's own buttons; "" when it shows, else why not."""
@@ -631,13 +712,12 @@ class _Looker:
         entry when it turned up)."""
         f = self.facts
         f["step"] = "scroll"
-        areas = [a for a in self.page.scrollers if a.role != "document"] or list(self.page.scrollers)
+        area = _hours(self.page)
         f["scrollers"] = len(self.page.scrollers)
         if self.page.cut:
             return "the calendar has more on it than could be read", None
-        if not areas:
+        if area is None:
             return "", None  # nothing scrolls: what was read is all there is
-        area = max(areas, key=lambda a: a.screen_rect[2] * a.screen_rect[3])
         start = self.r.scroll(area)
         if start is None:
             return "the calendar could not be scrolled", None
@@ -723,11 +803,12 @@ class _Looker:
 
 def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_only: bool = False,
          seconds: float = LOOK_S, fresh: bool = False, today: date | None = None,
-         stop: threading.Event | None = None) -> Look:
+         stop: threading.Event | None = None, was: Spot | None = None) -> Look:
     """Look for ``title`` on ``day`` (starting ``at`` HH:MM, "" = any time) in the calendar of window ``hwnd``.
-    ``fresh``: it was saved a moment ago, so it may take a few seconds to show. Never raises."""
+    ``fresh``: it was saved a moment ago, so it may take a few seconds to show. ``was``: the event before Delete was pressed
+    for it. Never raises."""
     looker = _Looker(reader, hwnd, title, day, at, page_only=page_only, seconds=seconds, fresh=fresh,
-                     today=today or events.NOW().date(), stop=stop)
+                     today=today or events.NOW().date(), stop=stop, was=was)
     looker.facts["asked"] = f"{day} {at or 'any time'}"  # the user's own event: its day and time, never its title
     started = time.monotonic()
     try:
@@ -753,6 +834,8 @@ def seen_text(found: Look, title: str, day: date) -> str:
                 + (", in view now" if found.in_view else ", further down than what is in view"))
     if found.state == "other_time" and m is not None:
         return f"the calendar shows {title[:60]!r} on {long_day(day)} at {m.time}"
+    if found.state == "absent" and found.facts.get("step") == "place":
+        return f"the calendar shows the same days as before with its other events, and it is not there on {long_day(day)} any more"
     if found.state == "absent":
         longer = ", only one with a longer title around those words" if m is not None else ""
         return (f"all of {long_day(day)} was read ({found.entries} "
@@ -773,9 +856,10 @@ def remember(ctx: SkillContext, app: str, title: str, start: datetime, *, minute
                                      "request": getattr(ctx, "request", "") or "", **more}
 
 
-def forget(ctx: SkillContext, title: str) -> None:
-    """The event made last was deleted: "it" is no event any more."""
-    if _made(ctx) and title_in(str(_made(ctx)["title"]), title):
+def forget(ctx: SkillContext, title: str, app: str) -> None:
+    """The event made last was deleted: "it" is no event any more. One of that name in another calendar is still "it"."""
+    made = _made(ctx)
+    if made and made["app"] == app and title_in(str(made["title"]), title):
         ctx.opened_tabs.pop(MADE_KEY, None)
 
 
@@ -941,10 +1025,11 @@ def _app(args: dict[str, Any], ctx: SkillContext, title: str) -> str:
     asked = str(args.get("app") or "auto")
     if asked in events.APPS and asked != "auto":
         return asked
-    made = _made(ctx)
-    if made and made["title"] == title:
+    # A calendar named in the newest line, before the one the event was made in: "and is it on my Outlook calendar?"
+    made, newest = _made(ctx), events.named_last(tuple(getattr(ctx, "lines", ()))[-1:], "", title)
+    if made and made["title"] == title and not newest:
         return str(made["app"])
-    named = events.named_in(ctx.request)
+    named = newest or events.named_last(getattr(ctx, "lines", ()), ctx.request, title)
     if named:
         return named
     try:
@@ -1030,7 +1115,7 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         data["found"] = False
         from .calendar_change import _pressed_before
 
-        if _pressed_before(ctx, title, [day], at):  # "is it gone?" after a deletion that could not be confirmed
+        if _pressed_before(ctx, title, [day], at, app):  # "is it gone?" after a deletion that could not be confirmed
             return SkillResult(True, f"It is deleted: Voxling had pressed Delete for {what} in {label} a moment ago, and {seen}. "
                                "Tell the user that it is deleted.", data, verified=True, seen=seen, read_only=True)
         return SkillResult(True, f"No, {what} is not on the calendar in {label}: {seen}. Tell the user that this day "
@@ -1059,4 +1144,4 @@ register(FunctionSkill(
         "app": {"type": "string", "enum": list(events.APPS), "description": "Only a calendar the user named."}},
      "additionalProperties": False},
     _check, _describe, lambda args, ctx: SAFE, read_only=True,
-))
+)).normalize = events.tidy_app  # type: ignore[attr-defined]
