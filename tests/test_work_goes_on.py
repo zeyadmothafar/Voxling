@@ -184,6 +184,34 @@ def test_a_line_that_asks_for_something_of_its_own(text, words, state, said):
     assert goes_on(text, words, state, said=said) == ""
 
 
+@pytest.mark.parametrize("state,cut,said", [("new", True, "I'll take care of"), ("new", False, "Sure, I'll take care of that for you right away."),
+                                            ("running", True, ""), ("running", False, "I'm working on getting those articles and creating your document.")])
+@pytest.mark.parametrize("first,rest", [(first, rest) for first, halves in cases.HALVES for rest in halves])
+def test_the_rest_of_a_sentence_cut_in_two(first, rest, state, cut, said):
+    assert goes_on(rest, first, state, said=said, cut=cut)
+
+
+@pytest.mark.parametrize("line", cases.NO_HALVES)
+def test_a_line_that_only_starts_like_the_rest_of_a_sentence(line):
+    first = cases.HALVES[0][0]
+    assert goes_on(line, first, "running", said="I'm working on getting those articles and creating your document.") == ""
+
+
+@pytest.mark.parametrize("first,rest", [(first, halves[0]) for first, halves in cases.HALVES])
+@pytest.mark.parametrize("running", [False, True])
+def test_the_rest_of_the_sentence_counts_for_the_request(first, rest, running):
+    """Six documents on the desktop, whether the job began before the second half was heard or after it."""
+    h = Host()
+    h.say(first)
+    if running:
+        h.tools.asked.started()
+    h.say(rest, "I'll take care of")
+    drafts = h.tools.skills.drafts
+    assert _place(drafts.save) == "Desktop"
+    if not running:  # a job that runs hears it itself: test_one_each.py
+        assert drafts.asked.get("documents") == 6 and drafts.request.startswith(first.casefold()[:10])
+
+
 # --------------------------------------------------------------------------- lines, one after the other
 
 

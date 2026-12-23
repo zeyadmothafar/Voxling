@@ -76,6 +76,7 @@ class FinalLook:
         what was done for them before it."""
         drafts = getattr(self.s.tools.skills, "drafts", None)
         return {"request": str(getattr(drafts, "request", "") or self.s._job_request or ""), "steps": list(self.steps),
+                "asked": getattr(drafts, "asked", None), "how": getattr(drafts, "spread", None),
                 "job": self.s._job_request, "since": min([x.at for x in self.steps], default=time.time()) - 60.0}
 
     async def look(self, begun: Any, job: str, steps: list[end_state.Step], *,

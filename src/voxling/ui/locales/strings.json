@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1597, src/voxling/skills/runner.py:1612",
+    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1719, src/voxling/skills/runner.py:1734",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -437,7 +437,7 @@
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:1142, src/voxling/brain/executor.py:400, src/voxling/brain/executor.py:598, src/voxling/skills/runner.py:84",
+    "where": "src/voxling/brain/executor.py:1142, src/voxling/brain/executor.py:400, src/voxling/brain/executor.py:598, src/voxling/skills/runner.py:88",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
@@ -932,27 +932,27 @@
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:4199",
+    "where": "src/voxling/brain/live/session.py:4200",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:4200",
+    "where": "src/voxling/brain/live/session.py:4201",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:4206",
+    "where": "src/voxling/brain/live/session.py:4207",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:4207",
+    "where": "src/voxling/brain/live/session.py:4208",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:4464, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
+    "where": "src/voxling/brain/live/session.py:4465, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -3783,7 +3783,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1532",
+    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1650",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4546,7 +4546,7 @@
   },
   {
     "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:90, src/voxling/skills/runner.py:87",
+    "where": "src/voxling/skills/chains.py:90, src/voxling/skills/runner.py:91",
     "note": "why a step did not work"
   },
   {
@@ -4557,6 +4557,11 @@
   {
     "text": "Voxling found no news stories on that page.",
     "where": "src/voxling/skills/chains.py:1003",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling can't write the summaries right now.",
+    "where": "src/voxling/skills/chains.py:1004",
     "note": "why a step did not work"
   },
   {
@@ -4842,7 +4847,7 @@
   },
   {
     "text": "Voxling could not do that as it was asked.",
-    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:89",
+    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:93",
     "note": "why a step did not work"
   },
   {
@@ -6735,47 +6740,52 @@
     "where": "src/voxling/skills/office_model.py:599"
   },
   {
+    "text": "This would put several of them in one document, and you asked for one each.",
+    "where": "src/voxling/skills/runner.py:62",
+    "note": "why a step did not work"
+  },
+  {
     "text": "Background skills are turned off in Settings > Safety.",
-    "where": "src/voxling/skills/runner.py:82",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
-    "where": "src/voxling/skills/runner.py:83",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Nobody answered in time, so Voxling did not do it.",
-    "where": "src/voxling/skills/runner.py:85",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "This step needs your yes, and Voxling had no way to ask.",
     "where": "src/voxling/skills/runner.py:86",
     "note": "why a step did not work"
   },
   {
+    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
+    "where": "src/voxling/skills/runner.py:87",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Nobody answered in time, so Voxling did not do it.",
+    "where": "src/voxling/skills/runner.py:89",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "This step needs your yes, and Voxling had no way to ask.",
+    "where": "src/voxling/skills/runner.py:90",
+    "note": "why a step did not work"
+  },
+  {
     "text": "That took too long, so Voxling stopped waiting for it.",
-    "where": "src/voxling/skills/runner.py:88",
+    "where": "src/voxling/skills/runner.py:92",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling checked afterwards, and the change was not there.",
-    "where": "src/voxling/skills/runner.py:90",
+    "where": "src/voxling/skills/runner.py:94",
     "note": "why a step did not work: the skill said it worked, but reading the result back showed nothing changed"
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:2153, src/voxling/skills/runner.py:2151"
+    "where": "src/voxling/skills/runner.py:2278, src/voxling/skills/runner.py:2276"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2167",
+    "where": "src/voxling/skills/runner.py:2292",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2573",
+    "where": "src/voxling/skills/runner.py:2662",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

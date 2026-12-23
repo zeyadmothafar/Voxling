@@ -3412,6 +3412,9 @@ class LiveTools:
         if pc is None or pc.decision.done():
             if self.asked.line_for(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
+            running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
+            if running is not None and not running.ended and (rest := self.asked.rest_for(self._job_work)):
+                running.add(rest)
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.
