@@ -2650,7 +2650,7 @@ class SettingsWindow(W.Window):
         words = QVBoxLayout()
         words.setSpacing(2)
         words.addWidget(W.label("Voxling", "heading"))
-        self.version = W.label(tr("Version {version}", version=self.ctx.version), "muted", selectable=True)
+        self.version = W.label(W.version_text(self.ctx.version), "muted", selectable=True)
         words.addWidget(self.version)
         words.addWidget(W.label(tr("A voice and screen agent for Windows. Say it, and it is done."), "muted",
                                 wrap=True))

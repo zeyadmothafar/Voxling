@@ -19,6 +19,9 @@ draft releases.
   and Arabic grows from the right. The panel and screen readers still get whole
   sentences.
 
+- **See which Voxling is running.** Started from the code, Voxling says "Test
+  version" and its commit in the tray icon's tooltip and in Settings, so it is
+  not mistaken for the installed one.
 - **Clicking through an app is about twice as fast.** On the screen, a small
   fast model now takes the plain steps ("Notifications", that switch, "Apply")
   when it is sure of them, and the bigger model takes the rest. Deleting an

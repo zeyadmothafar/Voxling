@@ -1769,6 +1769,8 @@
   "Test": "اختبار",
   "Test again": "اختبر مجددًا",
   "Test again in a moment. If it still fails, choose another service under Other options.": "اختبر مجددًا بعد قليل. إذا استمر الفشل، فاختر خدمة أخرى من «خيارات أخرى».",
+  "Test version": "نسخة تجريبية",
+  "Test version ({commit})": "نسخة تجريبية ({commit})",
   "Test voice": "تجربة الصوت",
   "Text with Enter or Tab has to be typed.": "النص الذي يحتوي على Enter أو Tab يجب أن يُكتب بلوحة المفاتيح.",
   "That app has no such action.": "لا يملك ذلك التطبيق هذا الإجراء.",

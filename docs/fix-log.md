@@ -217,6 +217,20 @@ first, the sound eight times faster than it plays (82 in 100 within 0.2 s). Nobo
 suite in eight parts: 10,890 passed, none failed. 106 were left out, most of them because they need the real screen, the real
 loudspeaker, a real browser or real Office.
 
+---
+
+## 2026-12-23: A fix was tried in the old installed app by mistake
+Status: Fixed, not pushed yet.
+
+**Seen.** Two of the user's five tries that morning ran in the installed Voxling, which was older than the code: an event clicked
+together in Teams, and an answer that began in Arabic. Both versions said 0.5.4 and look the same, and the desktop icon opens
+the installed one. The log had no word for it either; the start-up lines of a packaged build gave it away.
+
+**What changed.** Voxling started from the code says "Test version" with its commit: in the tray icon's tooltip and under
+Settings > About. The log's start line says "installed" or "from source" with the commit.
+
+**Tests.** `test_which_version.py`.
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 

@@ -60,7 +60,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import branding
+from ..core import branding, frozen
 from ..core.config import Settings, config_dir
 from ..core.types import ProviderInfo
 from . import glass, i18n, motion, theme
@@ -112,6 +112,18 @@ def mode_label(mode: str) -> str:
 
 def mode_description(mode: str) -> str:
     return tr(MODE_DESCRIPTIONS[mode]) if mode in MODE_DESCRIPTIONS else ""
+
+
+def test_version_text() -> str:
+    """Which code this is, when Voxling was started from the code and not from its installed program."""
+    commit = frozen.source_revision()
+    return tr("Test version ({commit})", commit=commit) if commit else tr("Test version")  # tr: {commit} is a short code such as fce9377
+
+
+def version_text(version: str) -> str:
+    """The version for Settings: the installed Voxling and the test version can have the same number."""
+    text = tr("Version {version}", version=version)
+    return text if frozen.is_frozen() else f"{text} · {test_version_text()}"
 
 
 def mode_help(mode: str) -> str:

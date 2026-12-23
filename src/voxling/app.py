@@ -573,5 +573,8 @@ def main(argv: list[str] | None = None) -> int:
 
         bridge.busyChanged.connect(on_busy)
 
-    log.info("Voxling %s started (mode=%s, provider=%s)", __version__, settings.mode, settings.provider)
+    from .core import frozen
+
+    build = "installed" if frozen.is_frozen() else f"from source {frozen.source_revision()}".strip()
+    log.info("Voxling %s started (%s, mode=%s, provider=%s)", __version__, build, settings.mode, settings.provider)
     return int(app.exec())
