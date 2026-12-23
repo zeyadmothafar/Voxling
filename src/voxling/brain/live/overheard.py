@@ -36,7 +36,9 @@ WORDS_S = 2.2  # it did notice (or can't tell): its words come within this after
 AFTER_S = 0.5  # ... and within this after the service said that the user stopped speaking
 STILL_S = 0.3  # the sound is over after this much quiet
 LATE_S = 3.0  # a service that notices the sound only after the voice went on: this long it is still that sound
-SETTLE_S = 0.3  # asked to go on, the reply to the sound may still begin: it is cut off within this
+TOO_SOON_S = 0.4  # what begins this soon after the note is still the reply to the sound (the answer to it took 0.6 s)
+SETTLE_S = 0.3  # ... and what begins a little later may be: then it is cut off within this
+READ_S = 0.4  # after a second sneeze its reply may be the rest of the answer itself: its first words tell within this
 GO_ON_S = 3.5  # asked to go on, and nothing comes for this long: ask once more, then leave it
 REPLY_S = 4.0  # the reply to a sound begins within this, if there is one
 
@@ -114,6 +116,17 @@ def may_become_a_sound(text: str) -> bool:
     return not rest or any(known.startswith(rest) for known in _BEGINNINGS)
 
 
+def goes_on_with(text: str, unheard: str) -> bool | None:
+    """Do these first words of a reply go on with the answer, from the first word the user did not hear? None: too few yet."""
+    have, want = _WORD.findall(_plain(text)), _WORD.findall(_plain(unheard))
+    if not have or not want:
+        return None if want else False
+    n = min(len(have), len(want))
+    if have[: n - 1] != want[: n - 1] or not (have[n - 1].startswith(want[n - 1]) or want[n - 1].startswith(have[n - 1])):
+        return False
+    return True if n >= 2 or len(want) == 1 else None
+
+
 def go_on_note(heard: str, request: str, unheard: str = "") -> str:
     """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears. ``unheard``: what
     it had already written after them; it goes on from there, and not from what the user heard, unless it is told so."""
@@ -126,7 +139,7 @@ def go_on_note(heard: str, request: str, unheard: str = "") -> str:
              f"Go on with what the user asked: \"{request}\" " if request else "Go on with what you were doing. ")
     return ("[Voxling] That was only a sound (a sneeze, a cough or a laugh): the user said nothing, and you were cut off by "
             f"mistake. {where}No \"as I was saying\", nothing about the sound or the break, no greeting, and don't ask whether "
-            "to go on. This is not an answer to any question, and it approves nothing.")
+            "to go on. What you began to say about the sound was not heard either: drop it. This is not an answer to any question, and it approves nothing.")
 
 
 def withdrawn_note(name: str, result: Any) -> str:
@@ -169,6 +182,7 @@ class Overheard:
         self._dropping = False  # its reply to the sound is under way, and dropped
         self._clean = False  # ... or over: what comes next goes on with the answer
         self._swallow = False  # the end of a turn the session never saw is still to come
+        self._reads = False  # is its reply the rest of the answer? Its first words tell
         self._asked_at = 0.0
         self._asks = 0
         self._early_at: float | None = None
@@ -443,15 +457,23 @@ class Overheard:
             for ev in steps + (reply[-1:] if over else []):
                 s._handle(ev)
             return
-        if reply:
-            self._forget_reply()
         self._turn = turn
         if (cut and (heard or not self._works())) or (owed and turn == _OVER):
             self.state, self._cut, self._heard, self._unheard, self._owed = _GOES_ON, cut, heard, unheard, owed
-            self._dropping, self._clean = dropping or (bool(reply) and not over), over
-            self._ask()
+            if cut and resumes and unheard and not dropping:  # asked for already: the reply may be it
+                self._reads, self._reply, self._asked_at = True, reply, s.clock()
+                self._read()
+            else:
+                if reply:
+                    self._forget_reply()
+                self._dropping, self._clean = dropping or (bool(reply) and not over), over
+                self._ask()
         elif turn != _OPEN and not over:
+            if reply:
+                self._forget_reply()
             self.state, self._dropping, self._asked_at = _HUSH, bool(reply), s.clock()
+        elif reply:
+            self._forget_reply()
 
     def _runs(self, call_id: str) -> bool:
         """This call has no answer yet: its step is under way, or the job it started."""
@@ -492,6 +514,22 @@ class Overheard:
 
     # ------------------------------------------------------------------ the rest of the answer
 
+    def _read(self, *, last: bool = False) -> None:
+        """Another note would cut the rest of the answer off, and the model goes on after what it had said of it. So the
+        reply's first words decide. ``last``: no more of them come."""
+        text = "".join(ev.text for ev in self._reply if ev.kind == "transcript_out")
+        same = goes_on_with(text, self._unheard)
+        if same:
+            log.info("live: the reply is the rest of the answer")
+            self._goes_on()
+        elif same is False or last:
+            over = bool(self._reply) and self._reply[-1].kind == "turn_complete"
+            if self._reply:
+                self._forget_reply()
+            self._reads, self._dropping, self._clean = False, bool(self._reply) and not over, over
+            self._reply = []
+            self._ask()
+
     def _ask(self) -> None:
         s = self.s
         self._asks += 1
@@ -519,6 +557,10 @@ class Overheard:
             return False
         if k in _OUTPUT:
             self._turn = _OVER
+            if self._reads:
+                self._reply.append(ev)
+                self._read()
+                return True
             if self._dropping:
                 return True
             if self._clean:
@@ -526,9 +568,23 @@ class Overheard:
                 return False
             if self._early_at is None:
                 self._early_at = now
+                if self._too_soon():
+                    self._forget_reply()
+            if self._too_soon():
+                return True
             self._reply.append(ev)
             if now - self._early_at >= SETTLE_S:
                 self._goes_on()
+            return True
+        if self._reads and k in ("interrupted", "turn_complete") and self._turn != _CUT:
+            if k == "interrupted":
+                self._reply, self._swallow = [], True
+            elif self._swallow and not self._reply:
+                self._swallow = False
+                return True
+            else:
+                self._reply.append(ev)
+            self._read(last=True)
             return True
         if k == "interrupted":  # the note cut the reply to the sound off
             self._dropping, self._clean, self._swallow, self._early_at = False, True, True, None
@@ -538,8 +594,8 @@ class Overheard:
             if self._turn == _CUT:
                 self._turn = _OVER
                 return False  # the end of the answer that was cut, which the session has seen
-            if self._dropping:
-                self._dropping, self._clean = False, True
+            if self._dropping or self._too_soon():
+                self._dropping, self._clean, self._early_at = False, True, None
             elif self._reply:
                 self._reply.append(ev)
                 self._goes_on()
@@ -548,8 +604,16 @@ class Overheard:
             return True
         return False
 
+    def _too_soon(self) -> bool:
+        """What the model says now began before it can have read the note: it is about the sound."""
+        return self._early_at is not None and self._early_at - self._asked_at < TOO_SOON_S
+
     def _watch_going_on(self, now: float) -> None:
-        if self._early_at is not None:
+        if self._reads:
+            if now - self._asked_at >= READ_S:
+                self._read(last=True)
+            return
+        if self._early_at is not None and not self._too_soon():
             if now - self._early_at >= SETTLE_S:
                 self._goes_on()
             return
@@ -560,7 +624,7 @@ class Overheard:
         if self._asks < 2:
             log.info("live: the rest of the answer does not come; asking once more")
             self._ask()
-            self._dropping, self._clean = False, True
+            self._dropping, self._clean, self._early_at = False, True, None
         else:
             log.info("live: the rest of the answer never came")
             self._leave()
