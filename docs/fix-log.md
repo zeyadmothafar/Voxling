@@ -33,7 +33,7 @@ Status: Fixed.
 - **One rule for what a line belongs to** (`asked.goes_on`, with `asked.Work`). A piece of work keeps the request, the answers, the
   folder, how many, the format and the site or app until it is done or half an hour has passed. "Continue", "I signed in", "it works
   now" and "try again" take it up, in the five languages and mixed with other words. A place said later wins, and "make it five"
-  changes the number. A request of its own starts with nothing, also in the same breath ("Continue. Now write a letter to the bank").
+  changes the number. A request of its own starts with nothing, also in the same breath ("Continue. Now write a letter to the bank") or as "continue the letter to the bank".
 - **Which calendar, app, browser or file** was chosen is kept by the same rule, because the next job gets the whole request with
   every answer, how the last try ended, and what was done already.
 - **A job about to end without success first looks at what the user has said meanwhile** (`JobWorker.newer`). More for the same work
@@ -53,7 +53,7 @@ where one was made; after the change above, of one (1 run). In two of the three 
 voice said what the site wanted, in one of them without asking the user to do it. "Continue" still made all six documents. That is
 changed and tested, but not tried again with real Gemini. The bench has both conversations: `goes_checked` and `goes_newer`.
 
-**Tests.** `test_work_goes_on.py` (both conversations, 115 lines in five languages from `going_on_cases.py`, and the opposite: a new
+**Tests.** `test_work_goes_on.py` (both conversations, 194 lines in five languages from `going_on_cases.py`, and the opposite: a new
 request never gets an old folder), `test_page_checks.py`. FULLSUITE
 
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished

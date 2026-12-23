@@ -134,3 +134,33 @@ OTHER = [
     ("make them longer", NEWS, DONE, ""),
     ("Thank you", NEWS, DONE, ""),
 ]
+
+# Said in other words than the rule was made with, and what comes right after "continue".
+SAME += [(text, NEWS + " On the desktop.", OPEN, "Reuters could not be opened.") for text in (
+    "Alright, I solved the captcha, please carry on", "ok it's open now, go ahead and finish it", "I accepted the cookies",
+    "I'm logged in now, can you try once more?", "Done. Keep going", "Please continue what you were doing",
+    "Now it should work, retry", "I clicked I'm not a robot, continue", "ya pasé la verificación, sigue",
+    "listo, ya acepté las cookies, inténtalo otra vez", "j'ai passé la vérification, continue ton travail",
+    "c'est bon, tu peux reprendre", "ik ben ingelogd, probeer het opnieuw", "het is gelukt, ga maar verder",
+    "عملت التحقق، كمل شغلك", "سجلت الدخول، حاول كمان مرة", "yalla كمل", "ok continúa please", "Continue the documents",
+    "Continue with the summaries please", "Continue the news thing", "continue with the word files",
+    "It sent me an email with a code, I entered it, continue", "Continue the job you started earlier",
+    "Continue the documents, the site works now", "continue with the rest of the articles", "Continúa con los resúmenes",
+    "continue avec les articles", "ga door met de samenvattingen", "كمل الملخصات", "كمل الشغل",
+    "The site sent me a message, it works now", "go on with Reuters", "continue with the second one",
+    "continue the access is fine now", "continue the human check is done", "Continue from where you stopped",
+    "continue what I asked you", "continue as I told you", "please continue with that", "continue la tarea",
+    "continue le travail", "ga verder met het werk", "ga verder waar je gebleven was", "sigue con lo que estabas haciendo",
+    "continue where you left off", "continue the same way", "continue on the desktop",
+    "Continue with your job please the site is open")]
+OTHER += [(text, NEWS + " On the desktop.", OPEN, "Reuters could not be opened.") for text in (
+    "Open my downloads folder", "What's on my calendar today?", "Create a document about the history of Jordan",
+    "Send an email to Sam saying I'm late", "Continue the letter to the bank I started yesterday",
+    "Search for flights to Paris", "Can you make a presentation about whales?", "Abre YouTube", "Quelle heure est-il ?",
+    "Maak een lijst met boodschappen in Excel", "افتح اليوتيوب", "كم الساعة؟", "I signed in to Gmail, send Sam an email",
+    "stop", "Read this page to me", "Make a Word document with my shopping list and save it",
+    "Continue with the letter to the bank", "Continue my presentation about whales", "Continúa con la carta al banco",
+    "continue la lettre à la banque", "ga door met de brief aan de bank", "كمل الرسالة للبنك",
+    "Continue the budget in Excel", "continue the email to Sam", "keep going with the presentation",
+    "continue the essay about whales", "Continue my homework", "continue el informe para Sam", "continue mon rapport",
+    "ga verder met mijn verslag")]

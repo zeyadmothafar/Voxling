@@ -648,13 +648,43 @@ def _its_own(text: str, words: str, *, weak: bool = False) -> bool:
     named, known = (things(folded) - {"site", "desktop"}) | sites(text), things(fold(words)) | sites(words)
     mine, theirs = _details(folded), _details(fold(words))
     share = len(mine & theirs) / len(mine) if mine else float(bool(named) and named <= known)
-    if kind_of(text) not in (REQUEST, LOOK):  # "with the letter to the bank" names other work; "with the second one" does not
-        return bool(named) and not named & known and share < 0.34
     if not _THIS_PAGE.search(folded) and (share >= 0.5 or not weak and named & known):
         return False
     if not named and not sites(text) and len(folded.split()) <= FRAGMENT_WORDS and not weak:
         return False
     return True
+
+
+# "Continue (with) the letter ...": what is named right after "continue", unless it is only another word for the job, or the
+# start of a sentence ("continue the access is fine now").
+_THE_OBJECT = re.compile(
+    r"^ (?:with |on with |con |avec |met |aan |op )?(?:the|my|our|that|this|el|la|los|las|mi|mis|le|les|l|mon|ma|mes|de|het|mijn|onze) "
+    r"(?!(?:job|work|task|request|process|thing|things|rest|same|one|ones|other|others|next|last|first|second|trabajo|tarea|resto|"
+    r"proceso|pedido|mismo|misma|travail|tache|reste|suite|demande|meme|werk|taak|opdracht|zelfde)(?!\w))"
+    r"(?P<it>\w+)(?! (?:\w+ ){0,2}(?:is|are|was|works?|has|opened|esta|estan|es|funciona|est|sont|marche|fonctionne|werkt|staat)(?!\w))")
+
+
+def _continues_other_work(text: str, words: str) -> bool:
+    """ "Continue the letter to the bank" (or "with" it), when the work is about something else. Only what comes right after
+    "continue" says that: "it sent me an email with a code, continue" is still about the work."""
+    if _cleared(text)[0]:
+        return False
+    for part in clauses(text):
+        for m in list(_GO_ON.finditer(part))[-1:]:
+            left = part[m.end():]
+            named, known = things(left) - {"site", "desktop"}, things(fold(words))
+            mine, before = _details(left), set(fold(words).split())
+            if mine & _details(fold(words)):
+                continue
+            it = _THE_OBJECT.match(f" {left.strip()}")
+            if not named:
+                if it is not None and _details(it["it"]) and it["it"] not in before:
+                    return True
+                continue
+            new = [w for w in left.split() if any(p.search(w) for k, p in THINGS.items() if k in named) and w not in before]
+            if not named & known or mine and new:  # another kind of thing, or a letter where documents were asked for
+                return True
+    return False
 
 
 def _said_again(text: str, words: str) -> bool:
@@ -704,7 +734,7 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
     if verdict > 0 or (unfinished and _cleared(text)[0]):
         clear, left = _cleared(rest if verdict > 0 else text)
         rest = left if clear else rest
-        if _its_own(rest, words):
+        if _its_own(rest, words) if kind_of(rest) in (REQUEST, LOOK) else _continues_other_work(text, words):
             return ""
         return SAYS_SO
     kind, asks = kind_of(text), _offered(said)
@@ -738,7 +768,7 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
     return ""
 
 
-_THANKS = frozenset(fold("okay thanks thank great good nice cool perfect fine alright gracias genial vale merci super parfait bedankt "
+_THANKS = frozenset(fold("eso es todo tout alles okay thanks thank great good nice cool perfect fine alright gracias genial vale merci super parfait bedankt "
                          "dank prima goed شكرا تمام ممتاز حلو").split())
 
 
