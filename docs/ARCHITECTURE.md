@@ -97,6 +97,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
 | Any provider | `brain/live/cascade.py`, `voice_parts.py` | hear (Whisper on this PC, Groq, OpenAI, Gemini, OpenRouter, a speech server), think (the chosen chat model, text tool calls), speak (Windows voices, Groq, OpenAI, Gemini, a speech server); interruptible; `stays_on_pc` when every part runs here |
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
+| Spoken words | `brain/live/spoken.py`, `ui/overlay_spoken.py` | the orb's caption: each word shows when the speaker has played it (`SpeakerStream.voice_position`) |
 | Tools | `brain/live/tools.py`, `resolve.py`, `answers.py` (is a line a plain yes, a no, or a change?) | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 | Echo, voice detection | `voice/echo.py` | WebRTC echo cancellation between speaker and microphone; Silero VAD in numpy ("Smart" voice detection); `make_echo_parts`, `make_detector` |

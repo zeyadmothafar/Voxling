@@ -633,6 +633,53 @@ def test_speaker_queue_is_capped():
     assert sp.pending_ms() == 0
 
 
+def test_the_voice_position_follows_what_has_really_played():
+    sd = FakeSD()
+    sp, s = make_speaker(sd)
+    now = [100.0]
+    sp._clock = lambda: now[0]
+    sp._latency = 0.05
+
+    def pull() -> None:  # the device takes the next 20 ms, 20 ms later
+        s.pull()
+        now[0] += 0.02
+
+    assert sp.voice_position() == (0.0, 0.0)
+    sp.play(dc(0.2))
+    assert sp.voice_position() == (0.0, pytest.approx(0.2)), "queued, not heard"
+    now[0] += 5.0
+    assert sp.voice_position()[0] == 0.0, "the clock alone moves nothing"
+    pull()
+    pull()
+    pull()
+    heard, end = sp.voice_position()
+    assert heard == pytest.approx(0.01, abs=0.001) and end == pytest.approx(0.2), "60 ms given out, 50 of them on their way"
+    for _ in range(20):
+        pull()
+    assert sp.voice_position() == (pytest.approx(0.2), pytest.approx(0.2)), "it stands still when nothing is queued"
+    sp.play(dc(1.0))
+    pull()
+    heard, end = sp.voice_position()
+    assert end == pytest.approx(1.2) and heard < 0.21, "a pause is not counted"
+    sp.stop()
+
+
+def test_the_voice_position_forgets_what_a_flush_dropped():
+    sd = FakeSD()
+    sp, s = make_speaker(sd)
+    sp.play(dc(1.0))
+    s.pull()
+    before = sp.voice_position()[1]
+    sp.flush()
+    end = sp.voice_position()[1]
+    assert before == pytest.approx(1.0) and end <= 0.02 + SpeakerStream.FADE_OUT_MS / 1000 + 0.001
+    s.pull()
+    s.pull()
+    sp.play(dc(0.5))
+    assert sp.voice_position()[1] == pytest.approx(end + 0.5, abs=0.001), "what comes next goes on from there"
+    sp.stop()
+
+
 def test_speaker_resamples_for_a_48k_stereo_device():
     sd = FakeSD(accept_out=lambda r, c: r == 48000 and c == 2, native_out=48000, max_out=2)
     sp, s = make_speaker(sd)

@@ -537,6 +537,8 @@ class SpeakerStream:
         self._q: deque[Any] = deque()
         self._head = 0  # samples already used from self._q[0]
         self._queued = 0
+        self._played_s = 0.0  # seconds of queued audio given to the device since this object was made ...
+        self._played_at = 0.0  # ... and when the last of it was
         self._gain = 0.0  # envelope gain reached at the end of the last sample played
         self._fade_left = 0  # samples of the flush fade-out still to play
         self._fade_step = 0.0
@@ -704,6 +706,16 @@ class SpeakerStream:
         """How much audio is queued and not yet played, in milliseconds."""
         return self._queued * 1000.0 / self._out_rate
 
+    def voice_position(self) -> tuple[float, float]:
+        """(heard, end): seconds of queued audio that have left the speaker since this object was made, and the same
+        count at the end of the queue. ``heard`` stands still while nothing plays; audio dropped by ``flush`` never
+        counts, so ``end`` falls back then. The live caption shows each word when ``heard`` reaches it."""
+        with self._q_lock:
+            played, at = self._played_s, self._played_at
+            end = played + self._queued / self._out_rate
+        under_way = max(0.0, self._latency - max(0.0, self._clock() - at))  # given to the device, not heard yet
+        return max(0.0, played - under_way), end
+
     @property
     def device_format(self) -> tuple[int, int]:
         """(rate, channels) the output device is actually running at."""
@@ -799,6 +811,8 @@ class SpeakerStream:
                     out[:n] = x * np.linspace(self._gain, 0.0, n, dtype="float32")
                     self._gain, self._fade_left = 0.0, 0
                 elif n:
+                    self._played_s += n / self._out_rate
+                    self._played_at = self._clock() + n / self._out_rate
                     env = np.empty(n, dtype="float32")
                     i = 0
                     if self._fade_left > 0:
