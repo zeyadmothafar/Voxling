@@ -13,6 +13,18 @@ updated.
 
 ---
 
+## 2026-12-23: A fix was tried in the old installed app by mistake
+Status: Fixed, not pushed yet.
+
+**Seen.** Two of the user's five tries that morning ran in the installed Voxling, which was older than the code: an event clicked
+together in Teams, and an answer that began in Arabic. Both versions said 0.5.4 and look the same, and the desktop icon opens
+the installed one. The log had no word for it either; the start-up lines of a packaged build gave it away.
+
+**What changed.** Voxling started from the code says "Test version" with its commit: in the tray icon's tooltip and under
+Settings > About. The log's start line says "installed" or "from source" with the commit.
+
+**Tests.** `test_which_version.py`.
+
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
 

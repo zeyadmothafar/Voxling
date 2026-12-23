@@ -17,7 +17,9 @@ Three things differ from a source checkout:
 """
 from __future__ import annotations
 
+import functools
 import logging
+import re
 import sys
 import threading
 import types
@@ -35,6 +37,34 @@ _comtypes_dir: Path | None = None
 def is_frozen() -> bool:
     """True inside a packaged build (PyInstaller sets ``sys.frozen``; so does Nuitka)."""
     return bool(getattr(sys, "frozen", False)) or "__compiled__" in globals()
+
+
+@functools.lru_cache(maxsize=1)
+def source_revision() -> str:
+    """The commit a source checkout is on ("fce9377"), "" when installed or not a git checkout. Read from the files: no
+    git is started. The installed app and the code can have the same version number and share their settings and log, so
+    this is how the user and the log tell them apart (23 Dec 2026: a fix was tried in the old installed app)."""
+    return "" if is_frozen() else _revision(Path(__file__).resolve().parents[3] / ".git")
+
+
+def _revision(git: Path) -> str:
+    try:
+        if git.is_file():  # a worktree: "gitdir: <folder>"
+            git = (git.parent / git.read_text(encoding="utf-8").partition(":")[2].strip()).resolve()
+        common = git / "commondir"
+        shared = (git / common.read_text(encoding="utf-8").strip()).resolve() if common.is_file() else git
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            loose, packed = shared / ref, shared / "packed-refs"
+            if loose.is_file():
+                head = loose.read_text(encoding="utf-8").strip()
+            else:
+                lines = packed.read_text(encoding="utf-8").splitlines() if packed.is_file() else []
+                head = next((x.split()[0] for x in lines if x.endswith(f" {ref}")), "")
+    except (OSError, UnicodeDecodeError, ValueError):
+        return ""
+    return head[:7] if re.fullmatch(r"[0-9a-f]{40,64}", head) else ""
 
 
 def install_dir() -> Path | None:
