@@ -1177,32 +1177,32 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1713",
+    "where": "src/voxling/brain/live/tools.py:1714",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2607, src/voxling/brain/live/tools.py:2695, src/voxling/brain/live/tools.py:2577",
+    "where": "src/voxling/brain/live/tools.py:2608, src/voxling/brain/live/tools.py:2696, src/voxling/brain/live/tools.py:2578",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3817",
+    "where": "src/voxling/brain/live/tools.py:3818",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3949",
+    "where": "src/voxling/brain/live/tools.py:3950",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4014, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4015, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4459",
+    "where": "src/voxling/brain/live/tools.py:4460",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -2135,7 +2135,7 @@
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:733",
+    "where": "src/voxling/brain/screen_worker.py:734",
     "note": "why a step did not work, shown under the step"
   },
   {
