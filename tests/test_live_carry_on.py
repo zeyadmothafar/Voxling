@@ -194,6 +194,31 @@ def test_the_service_notices_the_sound_only_after_the_voice_went_on():
     run(main())
 
 
+@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize("stop", ["Stop.", "استنى."])
+@pytest.mark.parametrize("delay, tells", [(1.4, True), (2.6, True), (4.0, True), (2.6, False)])
+def test_words_that_come_after_the_voice_went_on_still_stop_it(whole, stop, delay, tells):
+    """A slow connection. ``tells`` False: the service says nothing until it has written the words down."""
+
+    async def main():
+        arabic = stop != "Stop."
+        h = await answering("الرهن العقاري قرض لشراء بيت. تبدأ" if arabic else "A mortgage is a loan. You start", whole=whole,
+                            ask="كيف يعمل الرهن العقاري؟" if arabic else "How does a mortgage work?")
+        await noise_like_a_voice(h)
+        await wait(h, delay)
+        assert not h.speaker.held and h.speaker.flushes == 0
+        if tells:
+            await push(h, *(CUT[:1] if whole else CUT))
+            assert h.speaker.held, "it waits again"
+            await wait(h, 0.2)
+        await push(h, *(heard_as(stop) if tells else heard_as(stop)[1:]))
+        assert h.speaker.flushes == 1 and h.speaker.queued_ms == 0
+        assert captions(h, "you")[-1] == stop
+        await h.session.stop()
+
+    run(main())
+
+
 def test_a_second_sneeze_while_the_answer_is_being_finished():
     async def main():
         h = await answering()

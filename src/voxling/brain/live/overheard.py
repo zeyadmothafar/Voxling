@@ -36,7 +36,7 @@ UNNOTICED_S = 1.2  # the service has not noticed the sound this long after it we
 WORDS_S = 2.2  # it did notice (or can't tell): its words come within this after the sound's end
 AFTER_S = 0.5  # ... and within this after the service said that the user stopped speaking
 STILL_S = 0.3  # the sound is over after this much quiet
-LATE_S = 3.0  # a service that notices the sound only after the voice went on: this long it is still that sound
+LATE_S = 5.0  # a service that notices the sound only after the voice went on: this long it is still that sound
 TOO_SOON_S = 0.4  # what begins this soon after the note is still the reply to the sound (the answer to it took 0.6 s)
 SETTLE_S = 0.3  # ... and what begins a little later may be: then it is cut off within this
 READ_S = 0.4  # after a second sneeze its reply may be the rest of the answer itself: its first words tell within this
@@ -298,9 +298,11 @@ class Overheard:
             if self.state == _WAITS:
                 self._noticed |= bool(ev.active)
                 self._ended_at = None if ev.active else self.s.clock()
+            elif self.state == _IDLE and ev.active:
+                self._noticed_late()
             return False
-        if k == "interrupted" and self.state == _IDLE:
-            return self._noticed_late()
+        if self.state == _IDLE and (k == "interrupted" or (k == "transcript_in" and ev.text.strip())):
+            self._noticed_late()
         if self._swallow and self.state in (_IDLE, _GOES_ON) and k in ("turn_complete", *_OUTPUT):
             self._swallow = False
             if k == "turn_complete":
@@ -369,19 +371,19 @@ class Overheard:
         self._keep_heard()
         return True
 
-    def _noticed_late(self) -> bool:
-        """The service hears the sound after all, when the voice already goes on: the same sound once more."""
-        s = self.s
-        if s.clock() >= self._late_until or not s._model_turn_open or s._judge is None:
-            return False
+    def _noticed_late(self) -> None:
+        """The service hears the sound after all, when the voice already goes on: the same sound once more. Were there
+        words in it, they still stop the voice."""
+        s, now = self.s, self.s.clock()
+        voice = s._speaker_has_audio()
+        if now >= self._late_until or s._judge is None or not (voice or s._model_turn_open):
+            return
         self._late_until = -1e9
-        if s._speaker_has_audio() and not self._hold():
-            return False
+        if voice and not self._hold():
+            return
         self._reset()
-        now = s.clock()
-        self.state, self._turn, self._noticed, self._began, self._loud_at = _WAITS, _OPEN, True, now, now
-        self._ended_at = None if s._activity else now
-        return False
+        self.state, self._noticed, self._began, self._loud_at = _WAITS, True, now, now
+        self._turn = _OPEN if s._model_turn_open else _OVER
 
     def _keep_heard(self) -> None:
         """The answer was cut in the middle of a word: keep the voice up to the last word that is known, and that text."""
