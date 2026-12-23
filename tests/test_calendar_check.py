@@ -18,7 +18,8 @@ import pytest
 from voxling.brain import evidence
 from voxling.core import access
 from voxling.core.config import Settings
-from voxling.core.types import ActionResult, Element
+from voxling.core.types import Element
+from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import events
 from voxling.skills.base import REGISTRY, SkillContext, load_all
@@ -494,24 +495,23 @@ class Teams(Calendar):
         super().__init__(*a, **k)
         self.form, self.saves = True, saves
 
-    def snapshot(self, frame, hwnd=None, *, limit=160):
-        if self.form:
-            return SimpleNamespace(elements=[
-                Element(1, "field", "Add title", value=TITLE), Element(2, "combobox", "Start time", value="10:00 PM"),
-                Element(3, "button", "Save", ref="Save")])
-        return SimpleNamespace(elements=[])
+    def fields(self, hwnd):
+        return [Element(1, "field", "Add title", value=TITLE), Element(2, "button", "Tue 12/22/2026 10:00 PM - 10:30 PM"),
+                Element(3, "button", "Save", ref="Save")] if self.form else []
 
-    def act(self, item, action, text=""):
-        assert (item.name, action) == ("Save", "invoke")
+    def press(self, item):
+        if item.ref != "Save":
+            return super().press(item)
         self.pressed.append("Save")
         self.form = not self.saves
-        return ActionResult(True)
+        return True
 
 
 @pytest.fixture
 def teams(monkeypatch):
     def use(cal, app="ms-teams"):
         monkeypatch.setattr(cc, "READER", lambda: cal)
+        monkeypatch.setattr(ch, "HANDS", lambda: cal)
         monkeypatch.setattr(events.browsers, "WINDOWS", lambda: [
             SimpleNamespace(hwnd=4, app="teams", title="Microsoft Teams (old)", own=False),
             SimpleNamespace(hwnd=5, app=app, title="Calendar | Microsoft Teams", own=False)])

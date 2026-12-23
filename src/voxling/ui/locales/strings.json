@@ -247,7 +247,7 @@
   },
   {
     "text": "Finished, not confirmed",
-    "where": "src/voxling/brain/evidence.py:26, src/voxling/brain/live/session.py:3061",
+    "where": "src/voxling/brain/evidence.py:26, src/voxling/brain/live/session.py:3067",
     "note": "beside the orb and in History: Voxling did the steps but could not check that they worked Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1477, src/voxling/skills/runner.py:1492",
+    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1482, src/voxling/skills/runner.py:1497",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -902,57 +902,57 @@
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:2380",
+    "where": "src/voxling/brain/live/session.py:2386",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:2851, src/voxling/controller.py:1676, src/voxling/controller.py:1683",
+    "where": "src/voxling/brain/live/session.py:2857, src/voxling/controller.py:1676, src/voxling/controller.py:1683",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:2876, src/voxling/brain/live/session.py:3062, src/voxling/ui/widgets.py:3641",
+    "where": "src/voxling/brain/live/session.py:2882, src/voxling/brain/live/session.py:3068, src/voxling/ui/widgets.py:3641",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:3278, src/voxling/brain/live/session.py:3059",
+    "where": "src/voxling/brain/live/session.py:3284, src/voxling/brain/live/session.py:3065",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Still to do: {left}. Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:3279",
+    "where": "src/voxling/brain/live/session.py:3285",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {left} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:3280, src/voxling/brain/live/session.py:3060",
+    "where": "src/voxling/brain/live/session.py:3286, src/voxling/brain/live/session.py:3066",
     "note": "Hint under a notice or an error: what the user can do about it. Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:4095",
+    "where": "src/voxling/brain/live/session.py:4101",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:4096",
+    "where": "src/voxling/brain/live/session.py:4102",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:4102",
+    "where": "src/voxling/brain/live/session.py:4108",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:4103",
+    "where": "src/voxling/brain/live/session.py:4109",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:4360, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
+    "where": "src/voxling/brain/live/session.py:4366, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -1182,27 +1182,27 @@
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2601, src/voxling/brain/live/tools.py:2689, src/voxling/brain/live/tools.py:2571",
+    "where": "src/voxling/brain/live/tools.py:2603, src/voxling/brain/live/tools.py:2691, src/voxling/brain/live/tools.py:2573",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3820",
+    "where": "src/voxling/brain/live/tools.py:3822",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3952",
+    "where": "src/voxling/brain/live/tools.py:3954",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4017, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4019, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4423",
+    "where": "src/voxling/brain/live/tools.py:4425",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -3783,7 +3783,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1412",
+    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1417",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4415,72 +4415,72 @@
   },
   {
     "text": "Which calendar is \"{title}\" in: {calendars}?",
-    "where": "src/voxling/skills/calendar_change.py:790",
+    "where": "src/voxling/skills/calendar_change.py:920",
     "note": "Placeholders {calendars}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:811, src/voxling/skills/calendar_change.py:1387",
+    "where": "src/voxling/skills/calendar_change.py:941, src/voxling/skills/calendar_change.py:1517",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{weekday} {day} {month} {year}",
-    "where": "src/voxling/skills/calendar_change.py:892",
+    "where": "src/voxling/skills/calendar_change.py:1022",
     "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-    "where": "src/voxling/skills/calendar_change.py:898",
+    "where": "src/voxling/skills/calendar_change.py:1028",
     "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
-    "where": "src/voxling/skills/calendar_change.py:905",
+    "where": "src/voxling/skills/calendar_change.py:1035",
     "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" to \"{new}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1224",
+    "where": "src/voxling/skills/calendar_change.py:1354",
     "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1226",
+    "where": "src/voxling/skills/calendar_change.py:1356",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" from the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1228",
+    "where": "src/voxling/skills/calendar_change.py:1358",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete all of \"{title}\"",
-    "where": "src/voxling/skills/calendar_change.py:1230",
+    "where": "src/voxling/skills/calendar_change.py:1360",
     "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", today at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1233",
+    "where": "src/voxling/skills/calendar_change.py:1363",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", tomorrow at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1235",
+    "where": "src/voxling/skills/calendar_change.py:1365",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1236",
+    "where": "src/voxling/skills/calendar_change.py:1366",
     "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\"?",
-    "where": "src/voxling/skills/calendar_change.py:1389",
+    "where": "src/voxling/skills/calendar_change.py:1519",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:1390",
+    "where": "src/voxling/skills/calendar_change.py:1520",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4497,12 +4497,12 @@
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:937",
+    "where": "src/voxling/skills/calendar_check.py:1039",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:937"
+    "where": "src/voxling/skills/calendar_check.py:1039"
   },
   {
     "text": "Voxling could not find a file like that.",
@@ -4851,48 +4851,62 @@
   },
   {
     "text": "Voxling could not tell the day and time of the event from those words. Nothing was opened.",
-    "where": "src/voxling/skills/events.py:64"
-  },
-  {
-    "text": "The calendar's new event form could not be opened.",
-    "where": "src/voxling/skills/events.py:65"
-  },
-  {
-    "text": "Voxling can't open the Teams app on this PC. Open your Teams calendar on the web instead?",
-    "where": "src/voxling/skills/events.py:67"
-  },
-  {
-    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
-    "where": "src/voxling/skills/events.py:68"
-  },
-  {
-    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
-    "where": "src/voxling/skills/events.py:69"
-  },
-  {
-    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
-    "where": "src/voxling/skills/events.py:70"
-  },
-  {
-    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
     "where": "src/voxling/skills/events.py:71"
   },
   {
-    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "text": "The calendar's new event form could not be opened.",
     "where": "src/voxling/skills/events.py:72"
   },
   {
+    "text": "The calendar shows that event on another day or time than you asked for.",
+    "where": "src/voxling/skills/events.py:73"
+  },
+  {
+    "text": "Google Calendar emails them the invitation when it is saved.",
+    "where": "src/voxling/skills/events.py:74",
+    "note": "under the question \"Save \"Lunch\", ..., and invite sam@example.com?\""
+  },
+  {
+    "text": "Voxling can't open the Teams app on this PC. Open your Teams calendar on the web instead?",
+    "where": "src/voxling/skills/events.py:76"
+  },
+  {
+    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
+    "where": "src/voxling/skills/events.py:77"
+  },
+  {
+    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
+    "where": "src/voxling/skills/events.py:78"
+  },
+  {
+    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
+    "where": "src/voxling/skills/events.py:79"
+  },
+  {
+    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
+    "where": "src/voxling/skills/events.py:80"
+  },
+  {
+    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "where": "src/voxling/skills/events.py:81"
+  },
+  {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:595, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
+    "where": "src/voxling/skills/events.py:549, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:597, src/voxling/skills/google_calendar.py:896"
+    "where": "src/voxling/skills/events.py:551, src/voxling/skills/google_calendar.py:1029"
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:607, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2171",
+    "where": "src/voxling/skills/events.py:561, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2171",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
+  },
+  {
+    "text": "Save \"{title}\", {when}, and invite {people}",
+    "where": "src/voxling/skills/events.py:975",
+    "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".",
@@ -6752,16 +6766,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:2033, src/voxling/skills/runner.py:2031"
+    "where": "src/voxling/skills/runner.py:2038, src/voxling/skills/runner.py:2036"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2047",
+    "where": "src/voxling/skills/runner.py:2052",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2452",
+    "where": "src/voxling/skills/runner.py:2457",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

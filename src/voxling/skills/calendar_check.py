@@ -68,7 +68,7 @@ _DATES = (
     (rf"(?<!\w)({_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*-\s*(\d{{1,2}})(?![\d:]))?(?![\d:]){_Y}", "mdey"),
     (rf"(?<![\w:])(\d{{1,2}})(?:er|\.)?(?:\s*-\s*(\d{{1,2}})\.?)?,?\s+(?:de |van )?({_M})(?!\w)\.?{_Y}", "demy"),
     (r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", "ymd"),
-    (r"(?<!\d)(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?!\d)", "dmy"),
+    (r"(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)", "dmy"),
 )
 
 
@@ -389,6 +389,26 @@ def find_entry(page: Any, view: View, title: str, day: date, at: str) -> Match |
     return best
 
 
+def entries_of(page: Any, view: View, title: str) -> list[tuple[date | None, str]]:
+    """(day, HH:MM) of every event on the page with exactly that title, each once; the day None where it can't be told."""
+    named = [i for i in page.items if i.role not in ("field", "combobox", "document", "window")
+             and title_in(i.name, title) == "exact"]
+    # The entries themselves, not a text that lists the day's events in one line.
+    named = [i for i in named if i.role in ("button", "row", "link", "checkbox", "cell")] or named
+    found: list[tuple[date | None, str, tuple]] = []
+    for item in named:
+        rest = _flat(item.name).replace(_flat(title), " ", 1)
+        clocks = clocks_of(rest)
+        if not clocks or view.first is None:
+            continue
+        days = dates_of(rest, view.first)[0]
+        day = days[0] if days else view.first if view.first == view.last else _column_day(item, page, view.first)
+        r = item.screen_rect
+        if not any(d == day and at == clocks[0] and _overlap(r, spot) for d, at, spot in found):
+            found.append((day, clocks[0], r))
+    return [(d, at) for d, at, _r in found]
+
+
 def _overlap(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
@@ -705,6 +725,7 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
     ``fresh``: it was saved a moment ago, so it may take a few seconds to show. Never raises."""
     looker = _Looker(reader, hwnd, title, day, at, page_only=page_only, seconds=seconds, fresh=fresh,
                      today=today or events.NOW().date(), stop=stop)
+    looker.facts["asked"] = f"{day} {at or 'any time'}"  # the user's own event: its day and time, never its title
     started = time.monotonic()
     try:
         out = looker.run()
@@ -713,6 +734,8 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
     except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
         log.info("calendar look failed (%s)", type(exc).__name__)
         out = looker.out("unknown", "the calendar could not be read")
+    if out.match is not None and out.match.time and out.match.kind in ("found", "other_time"):
+        out.facts["shown"] = f"{day} {out.match.time}"
     log.info("calendar look: %s in %.1f s (%s)", out.state, time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in out.facts.items()))
     return out
@@ -739,9 +762,12 @@ def seen_text(found: Look, title: str, day: date) -> str:
 MADE_KEY = (NAME,)  # in SkillContext.opened_tabs: the event office.calendar_event made last in this conversation
 
 
-def remember(ctx: SkillContext, app: str, title: str, start: datetime) -> None:
+def remember(ctx: SkillContext, app: str, title: str, start: datetime, *, minutes: int = 0, saved: bool = False,
+             **more: Any) -> None:
+    """The event made last, for "it" and "the same event": ``minutes`` 0 = not known; ``saved``: its Save was pressed."""
     if isinstance(ctx.opened_tabs, dict):
-        ctx.opened_tabs[MADE_KEY] = {"app": app, "title": title, "start": start}
+        ctx.opened_tabs[MADE_KEY] = {"app": app, "title": title, "start": start, "minutes": minutes, "saved": saved,
+                                     "request": getattr(ctx, "request", "") or "", **more}
 
 
 def forget(ctx: SkillContext, title: str) -> None:
@@ -753,6 +779,82 @@ def forget(ctx: SkillContext, title: str) -> None:
 def _made(ctx: SkillContext) -> dict[str, Any]:
     made = ctx.opened_tabs.get(MADE_KEY) if isinstance(ctx.opened_tabs, dict) else None
     return made if isinstance(made, dict) else {}
+
+
+# "Create the same event on my Gmail calendar" (``normalize``d).
+_NOUN = r"(?:event|meeting|appointment|reminder|evento|reunion|cita|evenement|rendez-vous|afspraak|vergadering|gebeurtenis)"
+_SAME = re.compile(
+    rf"\b(?:same|identical) (?:{_NOUN}|one|thing|entry)\b|\bthe same (?=(?:in|on|to|for|into)\b)|"
+    rf"\bmism[oa] {_NOUN}\b|\b{_NOUN} mism[oa]\b|\blo mismo (?=(?:en|a|para)\b)|"
+    rf"\bmeme (?:{_NOUN}|chose)\b|\bla meme chose\b|\b(?:de|het)?zelfde (?:{_NOUN}\b|(?=(?:in|op|voor)\b))|"
+    rf"\b(?:copy|duplicate) (?:it|that|this|(?:the |that |this ){_NOUN})\b|"
+    r"(?<!\w)نفس (?:ال)?(?:حدث|اجتماع|موعد|ايفنت|شي|شيء)(?!\w)")
+_NO_NAME = frozenset("the that this same identical new my a an one it too copy event meeting appointment reminder el la mismo misma evento "
+                     "reunion cita le meme evenement rendez-vous de het dezelfde hetzelfde afspraak vergadering نفس الحدث حدث الاجتماع "
+                     "اجتماع الموعد موعد".split())  # a title of only these words names no event
+
+
+def _own_time(words: str, start: datetime) -> tuple[datetime, int] | None:
+    """When the event is that the words want to be like the one at ``start``: (start, minutes or 0). A day without a time
+    keeps its time, a time without a day keeps its day, no day or time keeps both. None: the words say both, or more than
+    could be read, and are to be read as they are."""
+    from .calendar_change import _only_clock
+
+    now = events.NOW()
+    try:
+        said = parse_when(words, now)
+    except (WhenError, ValueError):
+        said = None
+    if said is not None:
+        minutes = int((said.end - said.start).total_seconds() // 60) if said.said_length else 0
+        return (datetime.combine(start.date(), said.start.time()), minutes) if _only_clock(words) else None
+    noon = now.replace(hour=12, minute=0)
+    late = _day_only(words, noon) if words.strip() else noon.date()
+    if late is None:
+        return None
+    try:
+        early = parse_when(f"{words} at 00:01", noon).start.date()  # the next day, unless the words name one
+    except (WhenError, ValueError):
+        early = late  # today, and that time has passed
+    return (datetime.combine(late, start.time()) if early == late else start), 0
+
+
+def same_event(args: dict[str, Any], request: str, opened: Any) -> tuple[dict[str, Any], bool]:
+    """A new event like the one made last: "create the same event on my Gmail calendar", or that event by its name for
+    another calendar and without a time. (the call with that event's title, day, time and length; True when its day and
+    time are settled and need no other reading, so the user is not asked again)."""
+    made = opened.get(MADE_KEY) if isinstance(opened, dict) else None
+    if not isinstance(made, dict) or args.get("action") in ("delete", "change"):
+        return args, False
+    text, given = normalize(request), normalize(args.get("title") or "")
+    same = list(_SAME.finditer(text))
+    if same:  # the sentence it is said in, and what comes after it: a request can hold what was said before
+        text = text[max(text.rfind(c, 0, same[-1].start()) for c in ".!?;") + 1:]
+    named = events.named_in(text)
+    mine = bool(given) and bool(title_in(made["title"], given) or title_in(given, made["title"]))
+    if not same and not (mine and named and named.split("_")[0] != str(made["app"]).split("_")[0]):
+        return args, False
+    words = _SAME.sub(" ", text)
+    for name in filter(None, (normalize(made["title"]), given)):
+        words = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " , ", words)
+    when = _own_time(" ".join(words.split()), made["start"])
+    if when is None and not same:
+        return args, False
+    out = dict(args)
+    if not given or mine or set(given.split()) <= _NO_NAME or given not in text:
+        out["title"] = made["title"]  # "the same event, but call it Lunch" keeps Lunch
+    if named and out.get("app") in (None, "", "auto"):
+        out["app"] = named
+    minutes = (when[1] if when else 0) or int(made.get("minutes") or 0)
+    if minutes and (when is not None or not out.get("duration")):
+        out["duration"] = minutes
+    for key in ("location", "details"):
+        if made.get(key) and not out.get(key):
+            out[key] = made[key]
+    if when is not None:
+        out["when"] = f"{when[0]:%Y-%m-%d %H:%M}"
+    log.info("the same event as the one made last: %s", "its day and time are taken" if when else "the words give the time")
+    return out, when is not None
 
 
 def _day_only(words: str, now: datetime) -> date | None:

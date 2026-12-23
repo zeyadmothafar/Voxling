@@ -1142,6 +1142,23 @@ TASKS += [
     Task("google_arabic", "google", "احذف الحدث dummy event اليوم الساعة 10 مساء", lambda w, s: _left(w), GOOGLE_NOTE.replace(
         "Google Calendar - Week of December 20, 2026", "تقويم Google"), steps=1, typed=True, setup=_google("ar")),
 ]
+
+
+# 23 Dec 2026: a new event there is saved by Voxling, with guests after one yes, and "the same event" is not told again.
+def _parties(w: World, *days: int, emails: int = 0) -> bool:
+    there = [(e.title.lower(), (e.day - date.today()).days, e.a) for e in w.google.events if e.title not in ("Budget", "dummy event")]
+    return sorted(there) == [("dinner party", d, 1140) for d in days] and len(w.google.emails) == emails and not w.screen and not w.acts
+
+
+TASKS += [
+    Task("google_make", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party.",
+         lambda w, s: _parties(w, 1), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_same", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party.",
+         lambda w, s: _parties(w, 1, 2), GOOGLE_NOTE, steps=1, setup=_google(), first=lambda w, s: _parties(w, 1),
+         then=("Create the same event on my Gmail calendar for the day after tomorrow, please.",)),
+    Task("google_invite", "google", "Create an event in my Google calendar for tomorrow at 7 pm called dinner party and invite "
+         "sam@example.com.", lambda w, s: _parties(w, 1, emails=1), GOOGLE_NOTE, steps=1, typed=True, setup=_google()),
+]
 BY_KEY = {t.key: t for t in TASKS}
 
 # Voxling says it starts, or takes one itself, where the user was to choose ("I suggest X. I'll open its...").

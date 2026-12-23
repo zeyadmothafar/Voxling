@@ -1,4 +1,4 @@
-"""Deleting, moving and renaming an event of the stand-in Google Calendar in a real Chrome, Edge and Brave, out of sight.
+"""Making, deleting, moving and renaming an event of the stand-in Google Calendar in a real Chrome, Edge and Brave, unseen.
 
 Opt-in like ``test_calendar_change_real.py`` (``VOXLING_REAL_BROWSER_TESTS=1``): a throwaway profile on a hidden desktop,
 and a page served from 127.0.0.1 with the addresses, names, roles and questions of Google Calendar (``google_page.py``,
@@ -31,7 +31,10 @@ TITLE = "dummy event"
 DELETE = ("Delete the dummy event today at 10 pm", {"action": "delete", "when": "today at 10 pm"})
 MOVE = ("Move the dummy event to tomorrow at 9 am", {"action": "change", "when": "today at 10 pm", "new_when": "tomorrow at 9 am"})
 RENAME = ("Rename it to Lunch with Sam", {"action": "change", "when": "today at 10 pm", "new_title": "Lunch with Sam"})
-BUDGET = "Budget 12-22 540"
+MAKE = ("Create an event called Lunch in my Google calendar on Friday 25 December at 7 pm",
+        {"action": "make", "title": "Lunch", "when": "Friday 25 December at 7 pm"})
+INVITE = (MAKE[0], {**MAKE[1], "attendees": ["sam@example.com"]})
+BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
     "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
@@ -48,8 +51,13 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "move, Dutch, all": ({"lang": "nl", "series": "s"}, [MOVE, ("all of them", MOVE[1])], 0,
                          [BUDGET, "dummy event 12-23 540", "dummy event 12-30 540"]),
     "rename, Spanish": ({"lang": "es"}, [RENAME], 0, [BUDGET, "Lunch with Sam 12-22 1320"]),
+    "make": ({}, [MAKE], 0, [BUDGET, DUMMY, LUNCH]),
+    "make, Arabic, closed": ({"lang": "ar", "showing": "closed", "slow": 3}, [MAKE], 0, [BUDGET, DUMMY, LUNCH]),
+    "make, French, guests": ({"lang": "fr"}, [INVITE], 1, [BUDGET, DUMMY, LUNCH]),
+    "make, wrong day": ({"new_day": TODAY}, [MAKE], 0, [BUDGET, DUMMY]),
 }
-FAILS = {"delete, other name"}
+FAILS = {"delete, other name", "make, wrong day"}
+EMAILS = {"make, French, guests": ["save"]}
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
@@ -68,7 +76,7 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
     assert code == 0, result
     for name, case in CASES.items():
         got = result[name]
-        assert got["left"] == case[3] and got["asked"] == case[2] and got["emails"] == [], (name, got)
+        assert got["left"] == case[3] and got["asked"] == case[2] and got["emails"] == EMAILS.get(name, []), (name, got)
         assert (got["verified"] is not True) if name in FAILS else (got["verified"] is True), (name, got)
 
 
@@ -92,11 +100,14 @@ class Shop:
         self.open: list[Tab] = []
         self.lock = threading.Lock()
 
-    def new_tab(self, path: str) -> int:
-        parts = path.split("/r/")[-1].split("/")
+    def new_tab(self, address: str) -> int:
+        parts = urlsplit(address).path.split("/r/")[-1].split("/")
         at = date(*map(int, parts[1:4])) if len(parts) > 3 else TODAY
         Tab.shop = self
-        tab = Tab(self.events, view=parts[0], at=at, **self.kw)
+        new = parts == ["eventedit"]  # the page of a new event, filled from its address
+        tab = Tab(self.events, view="week" if new else parts[0], at=at, **self.kw)
+        if new:
+            tab.launch(None, address)
         tab.emails, tab.loading = self.emails, tab.slow
         self.open.append(tab)
         return len(self.open) - 1
@@ -120,7 +131,7 @@ class Shop:
                         "input": f.ref != "repeat", "value": f.value})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
-                "path": urlsplit(tab.address()).path, "loading": loading}
+                "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading}
 
     def do(self, tab: Tab, what: str, body: dict) -> dict:
         if what == "press" and body["n"] in tab.last:
@@ -150,7 +161,7 @@ def _serve(shop: Shop) -> tuple[int, http.server.ThreadingHTTPServer]:
             if "/r/" not in self.path:
                 return self.send("text/html", "<title>Nothing here</title>")
             with shop.lock:
-                n = shop.new_tab(urlsplit(self.path).path)
+                n = shop.new_tab(self.path)
             self.send("text/html", html.replace("TAB", str(n)))
 
         def do_POST(self) -> None:  # noqa: N802
@@ -194,6 +205,7 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
             return True, "Opened"
 
         gc.HOST, gc.HOME = f"127.0.0.1:{port}", f"http://127.0.0.1:{port}/calendar"
+        events.GOOGLE_HOME = gc.HOME
         events.NOW = lambda: datetime(2026, 12, 22, 8, 27)
         office.OUTLOOK_DESKTOP = lambda: False
         browsers.INSTALLED = lambda: [browsers.Browser(key, browsers.label_of(key), exe)]
