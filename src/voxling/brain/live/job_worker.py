@@ -27,7 +27,7 @@ from typing import Any, Awaitable, Callable, Sequence
 import httpx
 
 from ...core.types import Usage
-from ...skills import counted, end_state
+from ...skills import counted, end_state, one_each
 from .base import ToolSpec
 from .task_record import TaskRecord, is_follow_up, keep
 
@@ -446,12 +446,21 @@ class JobWorker:
         asked, how = begun.get("asked"), begun.get("how")
         asked, how = counted.items_asked(words) if asked is None else asked, how or counted.spread(words)
         if not asked and not how:  # "yes, do that": what the job is about stands in its own text
-            words = self.request
-            asked, how = counted.items_asked(words), counted.spread(words)
+            (asked, how), words = counted.from_job(words, self.request), self.request
         asked = {k: n for k, n in asked.items() if counted.speaks_of(k, self.request)}  # this job may be a part of it
         line = counted.told(asked, how if counted.speaks_of("documents", self.request) else counted.Spread(), words)
         line, self._told = "" if line == self._told else line, line
         return line
+
+    def _only_uses_documents(self) -> bool:
+        """The request is about documents that are there ("attach them to an email"): it never makes any by itself. The user's own
+        words decide; where they name none, the job's text does."""
+        begun = self._begun if isinstance(self._begun, dict) else {}
+        words = str(begun.get("request") or "") or self.request
+        if begun.get("how") or counted.spread(words):
+            return False
+        return counted.only_uses("documents", words) or (
+            not counted.speaks_of("documents", words) and counted.only_uses("documents", self.request))
 
     def steps_so_far(self) -> list[end_state.Step]:
         """What was done for this work until now, by the jobs before this one and by this one."""
@@ -569,7 +578,8 @@ class JobWorker:
                         left = list(getattr(ended.end, "missing", None) or [])
                         if left and (ok or ended.end.there) and not self._sent_back and out.calls < self.max_steps - 1:
                             self._sent_back = True
-                            log.info("job worker: finish was called with %d thing(s) missing; sent back once", len(left))
+                            log.info("job worker: finish was called with %d thing(s) missing; sent back once%s", len(left),
+                                     f": {', '.join(ended.end.short)}" if ended.end.short else "")
                             resp = {"name": FINISH, "response": {"ok": False, "error": (
                                 f"Not finished. Voxling looked at what is there: {'; '.join(ended.end.there)[:500]}. "
                                 f"Still missing: {'; '.join(left)[:500]}. Try once more to make only what is missing, "
@@ -659,6 +669,10 @@ class JobWorker:
 
         None: ``out`` holds how it ended. Else the job stops here for the user: their answer, or their yes."""
         todo = [(n, a) for n, a in list(getattr(out.end, "todo", None) or []) if n in self.skill_names]
+        if any(n in one_each.WRITES for n, _a in todo) and self._only_uses_documents():
+            # 23 Dec 2026: "attach all six Word documents" was counted as six to make. Never a second set of them.
+            log.info("job worker: no documents are made for a request that only uses the ones that are there")
+            todo = [(n, a) for n, a in todo if n not in one_each.WRITES]
         if not todo or self._more or self.should_stop():
             return None
         log.info("job worker: %d missing at the end; making them now: %s", len(out.end.missing), ", ".join(n for n, _a in todo))
