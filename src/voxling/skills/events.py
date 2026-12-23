@@ -468,6 +468,50 @@ def named_in(words: str) -> str:
     return found[0]
 
 
+def named_last(lines: Any, request: str, title: str = "") -> str:
+    """``named_in`` for a request of several lines: the newest one that names a calendar counts. "Make it in Teams", then
+    "the same on my Gmail calendar", name two together, and the second is meant. The event's own name is left out: "the
+    Google interview" names no calendar."""
+    from .when import normalize
+
+    name = normalize(title)
+    for line in (*reversed(list(lines or ())), request):
+        words = normalize(line)
+        found = named_in(re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " , ", words) if name else words)
+        if found:
+            return found
+    return ""
+
+
+# Other names models write for ``app`` (23 Dec 2026: a call for "my Gmail calendar" was refused, "app not one of the options").
+_APP_NAMES = {"gcal": "google", "googlecalendar": "google", "gmailcalendar": "google", "msteams": "teams", "teamsweb": "teams_web",
+              "outlookweb": "outlook_web", "outlookcalendar": "outlook", "teamscalendar": "teams", "owa": "outlook_web"}
+_APP_WORDS = frozenset("google gmail teams outlook ms microsoft calendar calendars calendario calendrier agenda app my the on in web online "
+                       "browser desktop com live office 365 classic".split())
+
+
+def app_named(value: Any) -> str:
+    """The calendar another name for ``app`` means ("gmail", "Google Calendar", "google_calendar", "Microsoft Teams"), or ""
+    when it is not certain: only words for a calendar and its app."""
+    words = re.findall(r"[^\W_]+", str(value or "").casefold())
+    if "".join(words) in APPS:  # "Google", "teams-web" is below
+        return "".join(words)
+    if "".join(words) in _APP_NAMES:
+        return _APP_NAMES["".join(words)]
+    if not words or not set(words) <= _APP_WORDS:
+        return ""
+    text = " ".join(words).replace("outlook com", "outlook.com").replace("online", "web")
+    return named_in(text)
+
+
+def tidy_app(args: dict[str, Any]) -> dict[str, Any]:
+    """The skill's own ``normalize``: ``app`` as one of ``APPS`` when it is another name for one."""
+    value = args.get("app")
+    if isinstance(value, str) and value not in APPS and app_named(value):
+        args["app"] = app_named(value)
+    return args
+
+
 def pick(asked: str) -> tuple[str, bool, str]:
     """(app, personal account, why) for this call."""
     try:
@@ -621,6 +665,9 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         from . import calendar_change
 
         return await calendar_change.run(args, ctx)
+    from .calendar_change import serve
+
+    serve(ctx.opened_tabs, ctx.lines)
     title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
     details = str(args.get("details") or "")[:MAX_DETAILS]
     location = " ".join(str(args.get("location") or "").split())[:300]
@@ -1012,4 +1059,4 @@ register(FunctionSkill(
         **BROWSER_PARAMS},
      "required": ["title", "when"], "additionalProperties": False},
     _event, _describe, _risk, prepare_fn=_prepare,
-))
+)).normalize = tidy_app  # type: ignore[attr-defined]
