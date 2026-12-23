@@ -28,6 +28,7 @@ import unicodedata
 from typing import Any
 
 from .base import LiveEvent
+from .tools import _TOOL_NAMES
 
 log = logging.getLogger("voxling.live")
 
@@ -41,6 +42,7 @@ SETTLE_S = 0.3  # ... and what begins a little later may be: then it is cut off 
 READ_S = 0.4  # after a second sneeze its reply may be the rest of the answer itself: its first words tell within this
 GO_ON_S = 3.5  # asked to go on, and nothing comes for this long: ask once more, then leave it
 REPLY_S = 4.0  # the reply to a sound begins within this, if there is one
+NOTE_S = 8.0  # a result that has to go as a note waits this long for the model to be done with something else
 
 _SPEECH = ("audio", "transcript_out")
 _OUTPUT = (*_SPEECH, "tool_call")
@@ -127,6 +129,15 @@ def goes_on_with(text: str, unheard: str) -> bool | None:
     return True if n >= 2 or len(want) == 1 else None
 
 
+def said_already(text: str, dropped: str) -> bool | None:
+    """Do these first words after a step's result only say once more what was dropped, or "Bless you!"? None: too few yet."""
+    known = [k for k in (dropped, *_BLESS) if _plain(k).strip()]
+    found = [goes_on_with(text, k) for k in known]
+    if any(same and len(_WORD.findall(_plain(text))) <= len(_WORD.findall(_plain(k))) for same, k in zip(found, known)):
+        return True
+    return None if None in found else False
+
+
 def go_on_note(heard: str, request: str, unheard: str = "") -> str:
     """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears. ``unheard``: what
     it had already written after them; it goes on from there, and not from what the user heard, unless it is told so."""
@@ -140,6 +151,16 @@ def go_on_note(heard: str, request: str, unheard: str = "") -> str:
     return ("[Voxling] That was only a sound (a sneeze, a cough or a laugh): the user said nothing, and you were cut off by "
             f"mistake. {where}No \"as I was saying\", nothing about the sound or the break, no greeting, and don't ask whether "
             "to go on. What you began to say about the sound was not heard either: drop it. This is not an answer to any question, and it approves nothing.")
+
+
+def _step(ev: LiveEvent) -> tuple[str, ...]:
+    """What a call does, however it is worded this time: the skill, a line of screen actions, or a job. () for a look."""
+    args = ev.args if isinstance(ev.args, dict) else {}
+    if ev.name == "skill":
+        return ("skill", str(args.get("name") or ""))
+    if ev.name in ("task", "screen_job") and args.get("op") in ("delegate", "start"):
+        return (ev.name,)
+    return (ev.name,) if ev.name == "act" or ev.name not in _TOOL_NAMES else ()
 
 
 def withdrawn_note(name: str, result: Any) -> str:
@@ -161,7 +182,11 @@ class Overheard:
     def __init__(self, session: Any) -> None:
         self.s = session
         self.tells = False  # this service says when it hears somebody speak (``activity``)
-        self.withdrawn: set[str] = set()  # calls the service took back for a sound: their results go as notes
+        self.withdrawn: set[str] = set()  # calls the service took back for a sound: they go on, and can't be answered
+        self._calls: dict[str, LiveEvent] = {}  # the calls that have no answer yet
+        self._again: dict[str, str] = {}  # a call taken back -> the same one, made again: the first answers it
+        self._told: list[tuple[LiveEvent, dict[str, Any], float]] = []  # results that went as notes a moment ago
+        self._notes: list[tuple[str, float]] = []  # notes that wait until they cut nothing off
         self._said = ""  # the end of what Voxling said last: did it ask something?
         self._join = False  # the next words go on in the middle of a line
         self._late_until = -1e9
@@ -177,6 +202,10 @@ class Overheard:
         self._noticed = False  # the service heard the sound too
         self._ended_at: float | None = None  # ... and heard it end
         self._text = ""  # what it wrote down so far
+        self._held: list[LiveEvent] = []  # calls in a reply that the note is about to cut off
+        self._step_id: str | None = None  # what it says before this call has its result is about the sound
+        self._result_at: float | None = None  # ... when that result went out
+        self._dropped = ""  # ... and what it said until then
         self._reply: list[LiveEvent] = []  # what the model says or does since: nobody knows yet to what
         self._calls_back: list[LiveEvent] = []  # calls it withdrew
         self._dropping = False  # its reply to the sound is under way, and dropped
@@ -392,10 +421,14 @@ class Overheard:
     def tick(self) -> None:
         """20 times a second: decide when no words come."""
         s, now = self.s, self.s.clock()
+        if self._notes:
+            self._send_notes()
         if self.state == _IDLE:
             return
         if self.state == _HUSH:
-            if not self._dropping and now - self._asked_at >= REPLY_S:
+            if self._reply and self._early_at is not None and now - self._early_at >= READ_S:
+                self._let_out([] if self._repeated() else self._reply)
+            elif not self._dropping and now - self._asked_at >= REPLY_S:
                 self._reset()  # no reply to it: good
             return
         s._last_activity = now
@@ -448,11 +481,14 @@ class Overheard:
                 s._handle(ev)
             return
         for ev in back:
-            self.withdrawn.update(i for i in ev.ids if self._runs(i))
+            self._taken_back(ev.ids)
         steps = [ev for ev in reply if ev.kind == "tool_call"]
         over = bool(reply) and reply[-1].kind == "turn_complete"
         if steps:  # the model goes on with the request by itself
-            if cut:
+            self._cut = cut
+            if not over:
+                self._goes_on_with_step(steps[-1])
+            elif cut:
                 s._finish_out()
             for ev in steps + (reply[-1:] if over else []):
                 s._handle(ev)
@@ -550,11 +586,15 @@ class Overheard:
             self._words(LiveEvent("transcript_in", text=self._text, final=ev.final))
             return True
         if k == "tool_call" and not self._dropping:  # the model goes on with the request by itself
-            cut = self._cut
-            self._reset()
-            if cut:
-                self.s._finish_out()
+            if not self._clean and now - self._asked_at < TOO_SOON_S:
+                self._held.append(ev)
+                return True
+            self._goes_on_with_step(ev)
             return False
+        if k == "tool_cancel" and now - self._asked_at < LATE_S:  # the note did it, and no words of the user's
+            self._held = [ev_ for ev_ in self._held if ev_.call_id not in ev.ids]
+            self._taken_back(ev.ids)
+            return True
         if k in _OUTPUT:
             self._turn = _OVER
             if self._reads:
@@ -587,6 +627,7 @@ class Overheard:
             self._read(last=True)
             return True
         if k == "interrupted":  # the note cut the reply to the sound off
+            self._held.clear()
             self._dropping, self._clean, self._swallow, self._early_at = False, True, True, None
             self._reply.clear()
             return True
@@ -608,7 +649,23 @@ class Overheard:
         """What the model says now began before it can have read the note: it is about the sound."""
         return self._early_at is not None and self._early_at - self._asked_at < TOO_SOON_S
 
+    def _goes_on_with_step(self, ev: LiveEvent) -> None:
+        """The answer's line is over. What the model still says before this step's result ("I'll get started") is part of
+        its reply to the sound."""
+        cut, dropped = self._cut, self._dropped + "".join(r.text for r in self._reply if r.kind == "transcript_out")
+        self._reset()
+        self.state, self._dropping, self._step_id, self._asked_at = _HUSH, True, ev.call_id, self.s.clock()
+        self._dropped = dropped
+        if cut:
+            self.s._finish_out()
+
     def _watch_going_on(self, now: float) -> None:
+        if self._held and now - self._asked_at >= TOO_SOON_S:  # the note did not cut it off
+            held = self._held
+            self._goes_on_with_step(held[-1])
+            for ev in held:
+                self.s._handle(ev)
+            return
         if self._reads:
             if now - self._asked_at >= READ_S:
                 self._read(last=True)
@@ -666,19 +723,131 @@ class Overheard:
             return False
         if k in _SPEECH:
             self._turn = _OVER
+            if self._result_at is not None:
+                return self._after_result(ev)
             if not self._dropping:
                 self._dropping = True
                 self._forget_reply()
+            self._dropped += ev.text
             return True
         if k in ("interrupted", "turn_complete"):
+            step = self._step_id is not None
+            if k == "turn_complete" and self._reply:
+                self._let_out([] if self._repeated() else self._reply)
+                return False
             self._reset()
             self._swallow = k == "interrupted"
+            if step:  # the session knows of this turn: it had a call
+                self.s._handle(ev if k == "turn_complete" else LiveEvent("turn_complete"))
             return True
         if k == "tool_call":
-            self._reset()  # it goes on with the request: what it says then is heard
+            self._goes_on_with_step(ev)
         elif k == "transcript_in" and ev.text.strip() and not may_become_a_sound(ev.text):
             self._reset()
         return False
+
+    def _after_result(self, ev: LiveEvent) -> bool:
+        """The step's result is out: what comes now is heard, but not the end of the dropped sentence, nor that once more."""
+        now = self.s.clock()
+        unfinished = self._dropped.strip() and self._dropped.strip()[-1] not in ".!?\u2026\u061f\u06d4\u3002"
+        if unfinished and not self._reply and now - self._result_at < LATE_S:
+            self._dropped += ev.text
+            return True
+        if self._early_at is None:
+            self._early_at = now
+        self._reply.append(ev)
+        text = "".join(r.text for r in self._reply if r.kind == "transcript_out")
+        again = said_already(text, self._dropped)
+        if again:
+            self._early_at = now
+            if ev.kind == "transcript_out":
+                self._reply = [LiveEvent("transcript_out", text=text)]  # the voice before it is dropped
+        elif again is False:
+            first = self._reply[0]
+            self._let_out(self._reply[1:] if first.kind == "transcript_out" and said_already(first.text, self._dropped)
+                          else self._reply)
+        return True
+
+    def _repeated(self) -> bool:
+        return bool(said_already("".join(r.text for r in self._reply if r.kind == "transcript_out"), self._dropped))
+
+    def _let_out(self, held: list[LiveEvent]) -> None:
+        self._reset()
+        for ev in held:
+            self.s._handle(ev)
+
+    # ------------------------------------------------------------------ calls the service took back for a sound
+
+    def made(self, ev: LiveEvent) -> None:
+        """This call of the model's starts now."""
+        if ev.call_id:
+            self._calls[ev.call_id] = ev
+            while len(self._calls) > 60:
+                del self._calls[next(iter(self._calls))]
+
+    def _taken_back(self, ids: Any) -> None:
+        """... and the service took these back for a sound: what they do goes on."""
+        for old in [old for old, new in self._again.items() if new in ids]:
+            del self._again[old]
+        self.withdrawn.update(i for i in ids if self._runs(i))
+
+    def stopped(self, ids: Any) -> list[str]:
+        """The user spoke, and the service took these calls back: the steps to stop, those behind a repeated call too."""
+        behind = [old for old, new in self._again.items() if new in ids]
+        for old in behind:
+            del self._again[old]
+            self.withdrawn.discard(old)
+        return [*ids, *behind]
+
+    def same_again(self, ev: LiveEvent) -> bool:
+        """The model makes a call again that was taken back for a sound (measured: nearly always). True: it does not
+        run a second time; the one under way answers it, or the one that was done before the model could know."""
+        what, now = _step(ev), self.s.clock()
+        known = [i for i in self._calls if i in self.withdrawn and i not in self._again and self._runs(i)]
+        same = [i for i in known if self._calls[i].name == ev.name and self._calls[i].args == ev.args]
+        same += [i for i in known if what and _step(self._calls[i]) == what]
+        if same and ev.call_id:
+            log.info("live: the model makes a call again that is still under way: %s", ev.name)
+            self._again[same[0]] = ev.call_id
+            return True
+        for call, result, at in self._told:
+            if now - at < TOO_SOON_S and (call.name, call.args) == (ev.name, ev.args):
+                self.s._spawn(self.s.d.backend.send_tool_result(ev.call_id, ev.name, result))
+                return True
+        return False
+
+    def answers(self, call_id: str, *, last: bool = True) -> str | None:
+        """The call to answer with what ``call_id`` did: itself, the same one made again, or None (it goes as a note)."""
+        taken, new = call_id in self.withdrawn, self._again.get(call_id)
+        if last:
+            self._calls.pop(call_id, None)
+            self._again.pop(call_id, None)
+            self.withdrawn.discard(call_id)
+        return new if taken else call_id
+
+    def answered(self, call_id: str) -> None:
+        """This call has its result: what the model says from now on is about that."""
+        if self.state == _HUSH and self._step_id is not None and call_id == self._step_id:
+            self._result_at = self.s.clock()
+
+    def tell(self, text: str, ev: LiveEvent | None = None, result: dict[str, Any] | None = None) -> None:
+        """A result that can't be an answer goes as a note. A note cuts off what the model says, and the service takes
+        back what it called: this one waits until that is over."""
+        now = self.s.clock()
+        self._told = [t for t in self._told if now - t[2] < TOO_SOON_S]
+        self._notes.append((text, now))
+        if ev is not None and result is not None:
+            self._told.append((ev, result, now))
+        self._send_notes(ev.call_id if ev is not None else "")
+
+    def _send_notes(self, but: str = "") -> None:
+        s, now = self.s, self.s.clock()
+        busy = any(i != but and not t.done() for i, t in s._tool_tasks.items()) or (s._model_turn_open and self.state != _HUSH)
+        if busy and now - self._notes[0][1] < NOTE_S:
+            return
+        notes, self._notes = self._notes, []
+        self._told = [(ev, result, now) for ev, result, _at in self._told]
+        s._spawn(s._send_text_safe("\n".join(text for text, _at in notes)))
 
     def nothing_said(self, line: str) -> bool:
         """A line of the user's is over. True: it was only a sound, so it is no request, nobody is shown it, and the

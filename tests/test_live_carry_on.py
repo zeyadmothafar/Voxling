@@ -546,6 +546,233 @@ def test_a_sneeze_during_a_step_cancels_nothing_and_its_result_still_arrives(wor
     run(main())
 
 
+async def stepping(args: dict):
+    """A conversation with a slow step under way, whose call the service took back for a sneeze. ``ran``: every run."""
+    ran, go = [], asyncio.Event()
+
+    async def slow(a, ctx):
+        ran.append(a)
+        try:
+            await go.wait()
+        except asyncio.CancelledError:
+            ran.append("cancelled")
+            raise
+        return SkillResult(True, f"Wrote {len(ran)}.")
+
+    props = {"type": "object", "properties": {"what": {"type": "string"}}}
+    skills = {n: FunctionSkill(n, "Slow.", props, slow, read_only=True) for n in ("test.slow", "test.other")}
+    h = _conversation(skills=skills)
+    h.ran, h.go = ran, go
+    await h.session.start()
+    await say_line(h, "Add the lunch to my expenses")
+    await push(h, step("s1", **args))
+    await until(lambda: len(ran) == 1)
+    await hear(h, sound(ROOM, 400))
+    await sneeze_over_a_step(h, "s1")
+    return h
+
+
+def step(call_id: str, skill: str = "test.slow", **args) -> LiveEvent:
+    return LiveEvent("tool_call", call_id=call_id, name="skill", args={"name": skill, "args": args})
+
+
+async def sneeze_over_a_step(h, *calls: str, line: str = "Achoo!") -> None:
+    await noise_like_a_voice(h)
+    await push(h, LiveEvent("activity", active=True), LiveEvent("tool_cancel", ids=calls), LiveEvent("interrupted"),
+               LiveEvent("turn_complete"), *heard_as(line))
+
+
+@pytest.mark.parametrize("again", ["lunch", "the lunch"])
+def test_the_same_call_made_again_after_a_sneeze_does_not_run_twice(again):
+    """The service took the call back, so gemini-4-live makes it again: the step under way answers that one."""
+
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, *said("Bless you! I'll get started"), step("s2", what=again), *said(" on that right away."))
+        await wait(h, 1)
+        h.go.set()
+        await until(lambda: h.backend.result("s2") is not None)
+        assert h.ran == [{"what": "lunch"}] and "Wrote 1." in json.dumps(h.backend.result("s2"))
+        assert h.backend.result("s1") is None and h.backend.texts == [], "it is told once, and nothing cuts the model off"
+        await push(h, *said("The lunch is in."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        assert whole_lines(h) == ["The lunch is in."] and h.speaker.queued_ms == pytest.approx(1000)
+        await push(h, step("s3", what="dinner"))
+        await until(lambda: h.backend.result("s3") is not None)
+        assert h.ran == [{"what": "lunch"}, {"what": "dinner"}], "the next one is a step of its own"
+        await h.session.stop()
+
+    run(main())
+
+
+def pieces(*texts: str) -> list[LiveEvent]:
+    return [ev for t in texts for ev in said(t)]
+
+
+@pytest.mark.parametrize("before, after", [
+    (("Bless you! Let me", " get that"), (" started for you.",)),  # the sentence goes on behind the first result
+    (("Bless you! I'll do that now.",), ()),
+    (("يرحمك الله! سأكمل",), (" ذلك الآن.",))])
+def test_a_quick_look_in_the_reply_to_a_sneeze_does_not_let_the_rest_of_it_through(before, after):
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, *pieces(*before), LiveEvent("tool_call", call_id="r1", name="mode", args={"mode": "auto"}))
+        await until(lambda: h.backend.result("r1") is not None)
+        await push(h, *pieces(*after), step("s2", what="lunch"))
+        await wait(h, 0.6)
+        assert h.speaker.queued_ms == 0 and captions(h) == []
+        h.go.set()
+        await until(lambda: h.backend.result("s2") is not None)
+        await push(h, *said("The lunch is in."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        assert whole_lines(h) == ["The lunch is in."] and h.speaker.queued_ms == pytest.approx(1000)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("again", [("Bless you! ", "Putting that", " together for you now."), ("Bless you! ",), ("Bless", " you! ")])
+def test_what_was_dropped_is_said_once_more_after_the_result(again):
+    """gemini-4-live did that in one of eleven runs."""
+
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, *pieces("Bless you! Putting that"), step("s2", what="lunch"), *pieces(" together for you now."))
+        h.go.set()
+        await until(lambda: h.backend.result("s2") is not None)
+        await push(h, *pieces(*again, "The lunch", " is in."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        assert whole_lines(h) == ["The lunch is in."] and h.speaker.queued_ms == pytest.approx(2000)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("end", ["turn_complete", "interrupted"])
+def test_the_reply_with_the_repeated_call_is_over_before_the_step_is(end):
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, *said("Bless you!"), step("s2", what="lunch"), *said(" I'm on it."), LiveEvent("transcript_out", final=True),
+                   LiveEvent(end), *([LiveEvent("turn_complete")] if end == "interrupted" else []))
+        assert not h.session._model_turn_open and h.speaker.queued_ms == 0 and captions(h) == []
+        assert h.session._tool_tasks_running()
+        h.go.set()
+        await until(lambda: h.backend.result("s2") is not None)
+        await push(h, *said("The lunch is in."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        assert whole_lines(h) == ["The lunch is in."] and h.ran == [{"what": "lunch"}]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_call_made_again_is_taken_back_again():
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, step("s2", what="lunch"))
+        await hear(h, sound(ROOM, 600))
+        await sneeze_over_a_step(h, "s2")
+        assert h.ran == [{"what": "lunch"}]
+        h.go.set()
+        await until(lambda: any("Wrote 1." in t for t in h.backend.texts))
+        assert h.backend.result("s1") is None and h.backend.result("s2") is None
+        await push(h, step("s3", what="lunch"))  # sent before the model had read that note
+        await until(lambda: h.backend.result("s3") is not None)
+        assert h.ran == [{"what": "lunch"}] and "Wrote 1." in json.dumps(h.backend.result("s3"))
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("stop", ["Stop.", "Wait, not that one."])
+def test_words_stop_a_step_whose_call_was_made_again(stop):
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, step("s2", what="lunch"))
+        await hear(h, sound(ROOM, 600))
+        await sneeze_over_a_step(h, "s2", line=stop)
+        await until(lambda: h.ran == [{"what": "lunch"}, "cancelled"])
+        await push(h, step("s3", what="dinner"))
+        await until(lambda: h.ran[2:] == [{"what": "dinner"}])
+        h.go.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_another_step_after_a_sneeze_is_no_repetition():
+    async def main():
+        h = await stepping({"what": "lunch"})
+        await push(h, step("s2", "test.other", what="lunch"))
+        h.go.set()
+        await until(lambda: h.backend.result("s2") is not None)
+        assert h.ran == [{"what": "lunch"}] * 2
+        await push(h, *said("The other one is done."))
+        await wait(h, 0.5)
+        assert h.backend.texts == [], "a note would cut that off"
+        await push(h, LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
+        await wait(h, 0.1)
+        assert any("Wrote" in t for t in h.backend.texts), "the first one's result goes as a note"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_step_begun_before_the_model_read_the_note_waits():
+    """The note cuts that reply off and the service takes its call back: begun at once, the step would run twice."""
+
+    async def main():
+        ran = []
+
+        async def quick(args, ctx):
+            ran.append(1)
+            return SkillResult(True, "Made the chart.")
+
+        skill = FunctionSkill("test.quick", "Quick.", {"type": "object", "properties": {}}, quick, read_only=True)
+        h = await answering("Sure, I will", skills={skill.name: skill})
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as("Achoo!"), step("q1", "test.quick"))
+        await wait(h, 0.1)
+        await push(h, LiveEvent("tool_cancel", ids=("q1",)), LiveEvent("interrupted"), LiveEvent("turn_complete"))
+        await wait(h, 0.6)
+        assert ran == []
+        await push(h, step("q2", "test.quick"))
+        await until(lambda: h.backend.result("q2") is not None)
+        assert ran == [1] and h.backend.result("q1") is None
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_job_asked_for_again_after_a_sneeze_is_not_started_twice():
+    async def main():
+        h = await answering("I'm on it now. You will")
+        s, started = h.session, []
+
+        async def call(name, args):
+            started.append(name)
+            return {"ok": True}
+
+        s.tools.call = call
+        await push(h)
+        s.tools.job, s.tools.job_call = asyncio.ensure_future(asyncio.sleep(30)), "j1"
+        s._start_tool = s._start_tool
+        s.overheard.made(LiveEvent("tool_call", call_id="j1", name="task", args={"op": "delegate", "text": "Write the report"}))
+        await noise_like_a_voice(h)
+        await push(h, *CUT, LiveEvent("tool_cancel", ids=("j1",)), *heard_as("Achoo!"),
+                   LiveEvent("tool_call", call_id="j2", name="task", args={"op": "delegate", "text": "Write the report, please"}))
+        await wait(h, 0.6)
+        assert started == []
+        sent = []
+
+        async def send(call_id, name, result, **how):
+            sent.append((call_id, name, result["result"][:20], how["will_continue"]))
+
+        h.backend.send_tool_result = send
+        await s.job_update("j1", {"result": "The table is in the report."}, final=True, speak=True)
+        assert sent == [("j2", "task", "The table is in the ", False)]
+        s.tools.job.cancel()
+        await s.stop()
+
+    run(main())
+
+
 def test_a_cough_during_a_job_does_not_stop_it():
     """18:50:45 on 23 Dec: a sound over "I'm handling that deletion for you now" while a screen job ran."""
 
@@ -605,6 +832,7 @@ def test_a_step_in_the_answer_to_a_sound_runs_and_what_follows_is_heard():
         await noise_like_a_voice(h)
         await push(h, *CUT, *heard_as("Achoo!"), *said("Bless you!"),
                    LiveEvent("tool_call", call_id="q", name="skill", args={"name": "test.quick", "args": {}}))
+        await wait(h, 0.6)  # no note cut it off
         await until(lambda: ran == [1] and h.backend.result("q") is not None)
         before = h.speaker.queued_ms
         await push(h, *said("The chart is there."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))

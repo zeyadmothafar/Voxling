@@ -1053,11 +1053,12 @@ class LiveSession:
         body = dict(body)
         if final:
             body["result"] = str(body.get("result") or "") + self._language_reminder()
-        if call_id in self.overheard.withdrawn:  # the service took the call back for a cough: it has no answer now
+        to = self.overheard.answers(call_id, last=final)
+        if to is None:  # the service took the call back for a cough: it can't be answered
             if final:
-                self.overheard.withdrawn.discard(call_id)
-                self.note("[Voxling] " + str(body.get("result") or ""))
+                self.overheard.tell("[Voxling] " + str(body.get("result") or ""))
             return
+        call_id = to
         try:
             await self.d.backend.send_tool_result(call_id, "task", body, will_continue=not final,
                                                   scheduling="WHEN_IDLE" if speak else "SILENT")
@@ -1578,7 +1579,7 @@ class LiveSession:
             log.info("live: the service withdrew %d tool call(s)", len(ev.ids))
             if any(not t.done() for i, t in self._tool_tasks.items() if i in ev.ids):
                 self.record_outcome("interrupted")  # the user spoke over a running action
-            for call_id in ev.ids:
+            for call_id in self.overheard.stopped(ev.ids):
                 task = self._tool_tasks.get(call_id)
                 if task is not None and not task.done():
                     self._service_cancelled.add(call_id)
@@ -2732,6 +2733,9 @@ class LiveSession:
         call_id = ev.call_id
         if call_id and call_id in self._tool_tasks and not self._tool_tasks[call_id].done():
             return  # replay of a call still running, keep its original cancellation handle
+        if self.overheard.same_again(ev):
+            return
+        self.overheard.made(ev)
         task = asyncio.ensure_future(self._run_tool(ev))
         # Some providers omit ids. Keep every such task reachable by Stop.
         key = call_id or id(task)
@@ -2825,11 +2829,13 @@ class LiveSession:
                     # when it can; when it said nothing (measured: often), this part asks for that one sentence
                     # now, or the user hears nothing until the first spoken step (6.6 s in the bench).
                     more = {"quiet": bool(self._job_said.strip()), "will_continue": True}
-                if ev.call_id in self.overheard.withdrawn:
-                    self.overheard.withdrawn.discard(ev.call_id)
-                    await self._send_text_safe(withdrawn_note(ev.name, self._tag_language(result)))
+                to = self.overheard.answers(ev.call_id, last=not more.get("will_continue"))
+                tagged = self._tag_language(result)
+                if to is None:
+                    self.overheard.tell(withdrawn_note(ev.name, tagged), ev, tagged)
                 else:
-                    await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result), **more)
+                    await self.d.backend.send_tool_result(to, ev.name, tagged, **more)
+                    self.overheard.answered(to)
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
