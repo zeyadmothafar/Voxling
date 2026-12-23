@@ -555,3 +555,46 @@ def test_steps_of_the_try_before_count_in_the_look_at_the_end():
     live.run(worker.run("continue"))
     assert host.seen == ["Made 2.", "Made 4."]
     assert [x.out["summary"] for x in worker.steps_so_far()] == ["Made 2.", "Made 4."]
+
+
+@pytest.mark.parametrize("line,one", [(WHOLE, True), ("I passed the check, continue", True), ("and also zip the documents", False)])
+def test_more_words_for_the_running_job_are_not_called_a_second_thing(monkeypatch, line, one):
+    """23 Dec 2026, trial with Gemini: told "it does this too", the voice spoke of two events where one was made."""
+    gate = asyncio.Event()
+
+    class Model(ScriptModel):
+        async def next(self, system, tools, contents):
+            await gate.wait()
+            return await super().next(system, tools, contents)
+
+    async def main():
+        h, _ = _brain(monkeypatch, Model([finish(True, "Done."), finish(True, "Done.")]), Calendar().skills())
+        await h.session.start()
+        await _say(h, GMAIL)
+        await _hand(h, GMAIL, "d1")
+        await _say(h, line)
+        out = await _hand(h, line, "d2")
+        gate.set()
+        await _ended(h)
+        await h.session.stop()
+        return out
+
+    out = live.run(main())
+    assert out["added"] is True and ("one and the same request" in out["note"]) is one and ("does this too" in out["note"]) is not one
+
+
+@pytest.mark.parametrize("line,folder", [
+    ("Put them on the desktop instead", "Desktop"), ("guárdalos en Documentos", "Documents"),
+    ("enregistre-les dans Téléchargements", "Downloads"), ("zet ze op het bureaublad", "Desktop"), ("احفظهم بالتنزيلات", "Downloads"),
+    ("The article is open in Downloads", ""), ("it is on my desktop already", ""), ("ya está en el escritorio", ""), ("continue", "")])
+def test_a_place_to_save_said_later_and_a_place_where_something_is(line, folder):
+    place = save_place.later_place(line)
+    assert (place.value if place else "") == folder
+
+
+@pytest.mark.parametrize("line,count", [("make it five", 5), ("hazlo con cuatro", 4), ("maak er vijf van", 5), ("خليهم خمسة", 5),
+                                        ("try again at 5", 6), ("continue", 6)])
+def test_a_new_number_changes_how_many(line, count):
+    from voxling.skills.runner import DraftTracker
+
+    assert DraftTracker(REUTERS).goes_on(line).asked["documents"] == count

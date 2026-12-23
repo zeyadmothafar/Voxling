@@ -4352,11 +4352,16 @@ class LiveTools:
                     return {"started": False, "status": "already_done", "note": "Nothing was started: the job that just "
                             f"ended did this already. {self.job_last[:700]} Do none of it a second time."}
             own = self.own_job if silent.STARTING.get() else None  # Voxling's own start: the model answered nothing
+            same = self.asked.same_again(self._job_work)
             running = None if own is not None else self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
             if running is not None and not job_worker.IN_WORKER.get() and self._joins(running, text):
                 # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
                 # was refused while the first ran, and the zip was never made. Now it joins the running job.
                 log.info("live: a request joined the running job")
+                if same:  # told "it does this too", the live model spoke of two events where one was made
+                    return {"started": True, "added": True, "note": "The job that is running has these words now. It is "
+                            "one and the same request, not a second one. Say in a few words that you have that; at the "
+                            "end tell the user only what its [Voxling] note says was made."}
                 return {"started": True, "added": True, "note": "Added to the job that is running: Voxling's worker "
                         "does this too, and its one answer covers both. Say in a few words that you'll do it too."}
             if self.job_running or self.screen_running:
