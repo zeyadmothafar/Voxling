@@ -55,7 +55,7 @@ from ...core import allow_all, private
 from ...core import spending
 from ...core.branding import is_subscriber
 from ...core.config import Settings
-from ...core.text import N_, fmt, fmt_n
+from ...core.text import N_, fmt, fmt_n, join
 from ...core.types import Frame, Provider, ProviderError, frame_changed
 from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
@@ -70,7 +70,7 @@ from . import job_worker
 from . import next_step
 from . import silent
 from . import keep_language as keep
-from .overheard import Overheard, may_become_a_sound, withdrawn_note
+from .overheard import Overheard, may_become_a_sound, stops_the_voice, withdrawn_note
 from .spoken import SpokenWords
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
                      language_rule, named_languages, refused_language, spoken_language, system_instruction)
@@ -105,6 +105,11 @@ REPLY_GRACE_S = 12.0  # one bounded wait after asking for the missing reply
 # Both are for a backend with ``quick_replies``; the others keep NUDGE_S and REPLY_GRACE_S.
 FIRST_REPLY_S = 3.0  # no sign of an answer this long after the words: ask once for it
 SILENT_GRACE_S = 3.5  # ... and none this long after that: Voxling carries on by itself
+# What the model says is not heard: after "stop" over an answer, and once Voxling has written what the voice should have
+# said. It ends with the user's next words, a note of Voxling's or a step, and nothing begins after this long unheard.
+HUSH_S = 8.0
+_STOPPED, _TOLD = "the user said stop", "it is on the screen already"
+JUST_CUT_S = 10.0  # a call to stop this soon after the voice was cut off is about the voice
 REPLY_TEXT = ("(Voxling: no reply reached the user. Acknowledge their latest request aloud and continue "
               "only unfinished work. If anything is unclear, ask them to repeat it. "
               "Never repeat an action or treat this reminder as approval.)")
@@ -609,6 +614,19 @@ class LiveSession:
         self._took_mark: frozenset[str] | None = None  # what had worked when it did: with nothing new since, not again
         self._owed_report: list[Any] | None = None  # [a job's end to tell, since when, _woke then]: not told yet
         self._answer_owed = False  # a step the user approved ended after its call: the model owes the next step
+        # How steps ended that the user allowed or refused, until they know it (``_watch_ends``).
+        self._ends: list[silent.StepEnd] = []
+        self._ends_at = 0.0  # ... waiting for the voice since
+        self._ends_asked = False  # ... and it was asked once more
+        self._ends_skip = False  # the turn that is open began before the end: its words are about something else
+        self._ends_heard = False  # words came since: when that turn ends uncut, the user knows
+        self._ends_doubt = False  # this request's user knows that a step could not be checked: not said again
+        self._failed_step = 0  # the request ended "failed" with this step the user allowed (its number)
+        self._new_words = False  # the user said something that nothing has answered yet
+        self._hush = ""  # why the model is not heard now (HUSH_S)
+        self._hush_until = 0.0
+        self._hush_turn = False  # ... and it is in the middle of such a turn
+        self._voice_cut_at: float | None = None  # the user cut Voxling's voice off then
         self._heard_at = 0.0  # when the service last sent words the user said
         self._line_at: float | None = None  # when the user's last line was finished (a final transcript)
         self._line_piece = False  # ... within FRAGMENT_S of the line before it: maybe one sentence in pieces
@@ -917,6 +935,10 @@ class LiveSession:
         if not self._running or self._stopping:
             return
         d = self.d
+        if self._ends:
+            heard, ends = self._ends_heard, self._take_ends()
+            if not heard:
+                self._show_ends(ends, "the conversation ended before the voice told how a step ended")
         self._stopping = True
         self._stop_reason = reason
         if reason in ("abandoned", "failed") or (reason == "closed" and self._error):
@@ -1087,11 +1109,16 @@ class LiveSession:
     def _note_evidence(self) -> None:
         """After a tool result: the request ends "done" only while every change it made has evidence, else
         "unconfirmed" (``brain.evidence``). How it was interrupted, failed or given up on is kept."""
+        steps = self._job_steps
+        if self._failed_step and self._history.outcome == "failed":
+            later = steps[self._failed_step:]
+            if unverified_change(later) or proven_change(later):  # another way worked after the step that failed
+                self._failed_step = 0
+                self.record_outcome("done")
         if self._history.outcome not in ("done", "unconfirmed"):
             return
         if getattr(self.d.settings, "mode", "background") not in ("background", "drive"):
             return  # Practice and "Show me how" change nothing: a rehearsal that ran is done
-        steps = self._job_steps
         if unverified_change(steps):
             self.record_outcome("unconfirmed")
         else:
@@ -1201,7 +1228,7 @@ class LiveSession:
         Context sent while the model generates interrupts it, even between audio packets."""
         return (
             self._running and not self._busy and not self._awaiting and not self._out_line
-            and self._reply_since is None and not self._in_line
+            and self._reply_since is None and not self._in_line and not self._ends
             and not self._model_turn_open and not self._user_speaking()
             and not self._speaker_has_audio() and not self._reconnecting and not self.overheard.busy
         )
@@ -1244,6 +1271,8 @@ class LiveSession:
     async def _send_text_safe(self, text: str, *, turn: bool = False) -> None:
         """``turn``: the note goes out as a turn of its own (``send_turn``: Gemini's ``clientContent`` with
         ``turnComplete``), not as typed input in the live stream; a backend without one sends it as text."""
+        if text.startswith(("(Voxling", "[Voxling]")):
+            self._hush_off()  # the model has something to say now
         back = self._back_at
         if back is not None and text.startswith("(Voxling"):
             self._back_at = None
@@ -1447,6 +1476,10 @@ class LiveSession:
         d = self.d
         k = ev.kind
         now = self.clock()
+        if k in ("audio", "transcript_out", "tool_call") and self._in_line and stops_the_voice(self._in_line):
+            self._finish_in()  # first: "Stop" decides whether this is heard
+        if self._hush and self._hushed(ev, now):
+            return
         empty = k == "turn_complete" and not self._model_turn_open and not self._interrupted
         if self._claim_look is not None:
             if k == "turn_complete":
@@ -1478,6 +1511,7 @@ class LiveSession:
             self._last_activity = now
             self._activity_at = now
             if ev.text.strip():
+                self._new_words = True
                 self._unheard_since = None
                 self._reply_since = now
                 self._reply_prompted = False
@@ -1494,6 +1528,7 @@ class LiveSession:
                 self._finish_in()
                 self._awaiting = self._reply_since is not None
             elif line and not may_become_a_sound(line):
+                self._user_goes_on()
                 d.events.caption("you", line, False)
                 self._language_request(line)  # before the model answers, if the words come in time
         elif k == "transcript_out":
@@ -1554,6 +1589,8 @@ class LiveSession:
             self._drop_audio = False  # what comes next is a new answer
             self._reply_since = None
             self._interrupted = True
+            self._voice_cut_at = now
+            self._ends_turn_over(now, dropped=self._claim_muted or self._drift_muted or self._turn_cut)
             self._stall_checked = self._progress
             log.info("live: the service interrupted the model's answer")
             self._hold, self._hold_at, self._hold_text = [], None, ""
@@ -1588,6 +1625,7 @@ class LiveSession:
             self._watch_drift(ended=True)
             if self._hold and self._drift_said.strip() and self._language_unsure():
                 self._hold, self._hold_at, self._hold_text = [], None, ""  # a last word or two in another language
+            dropped = self._claim_muted or self._drift_muted or self._turn_cut
             self._model_turn_open = False
             self._drop_audio = False
             if self._limit_end_at is not None and self._limit_heard:
@@ -1610,6 +1648,8 @@ class LiveSession:
             self._awaiting = self._reply_since is not None
             if empty:
                 self._empty_turn(now)
+            else:
+                self._ends_turn_over(now, dropped=dropped)
             self._turn_ended()
             wrong, self._claim_wrong = self._claim_wrong, None
             if wrong:
@@ -1652,7 +1692,8 @@ class LiveSession:
             self._reply_since = None
             self._unheard_since = None
             self._got_output = True
-            self._answer_owed = False
+            self._answer_owed = self._new_words = False
+            self._ends_heard |= bool(self._ends) and not self._ends_skip and k != "tool_call"
             self._turn_end_due = False
             self._turn_end_at = None
             self._out_since_line = True
@@ -1717,6 +1758,7 @@ class LiveSession:
         end. When the answer is still arriving, the rest of it is dropped until the service ends or
         interrupts it."""
         self._voice_waits = False  # what waited is dropped with the rest
+        self._voice_cut_at = self.clock()
         try:
             self.d.speaker.flush()
         except Exception:
@@ -2182,8 +2224,10 @@ class LiveSession:
         self._confirmed_unproven = outcome == "waiting"
         self.task_outcomes.append(outcome)
 
-    def _note_step_state(self, name: str, result: dict[str, Any]) -> None:
-        """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
+    def _note_step_state(self, name: str, result: dict[str, Any], *, allowed: bool = False) -> None:
+        """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?
+        ``allowed``: the user was asked about it and said yes."""
+        allowed = allowed or name == "confirm"
         if job_worker.IN_WORKER.get():
             return  # a step of the worker's job: the job's outcome decides (``task_outcome``)
         if self._choosing():
@@ -2202,6 +2246,8 @@ class LiveSession:
             answer = str(result.get("answer") or "")
             if answer == "yes":
                 self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+                for end in self._ends:
+                    end.seen()
             elif answer in ("no", "unsure") or result.get("ok") is False:
                 self.evidence_unconfirmed(str(result.get("why") or result.get("error") or ""))
             return
@@ -2217,6 +2263,8 @@ class LiveSession:
             state = done_claim.FAILED
         elif skill in _NO_SCREEN_PROOF and skill_verdict(result) is False:
             state = done_claim.UNVERIFIED  # an install or a command: no look at the screen can confirm it later
+        elif allowed and skill and skill_verdict(result) is False:
+            state = done_claim.UNVERIFIED  # the user allowed it and waits to hear: "it is deleted" only when it was seen
         elif result.get("count_short"):
             state = done_claim.SHORT  # fewer documents, tabs or summaries than the user asked for
         elif (name == "confirm" and self._confirmed_unproven and not result.get("skill")
@@ -2364,6 +2412,9 @@ class LiveSession:
         if seen and said == self._claim_state == done_claim.UNSEEN and steps is self._job_steps and len(steps) <= n + 1 \
                 and self._claim_look is None:
             self._claim_state = ""
+            for end in self._ends:
+                if end.act:
+                    end.seen()
 
     async def _look_at_claim(self) -> None:
         """The model says it is done after clicks and keys nobody has looked at: its words wait while the screen is
@@ -2537,6 +2588,7 @@ class LiveSession:
         line = " ".join(self._in_line.split())
         self._in_line = ""
         if line and not self.overheard.nothing_said(line):
+            self._user_goes_on()
             self.d.events.caption("you", line, True)
             self._note_spoken(line)
             self._language_request(line)
@@ -2559,9 +2611,14 @@ class LiveSession:
             if self._running:
                 self._spawn(self._local_memory(line))
             asked, before = self._timing_asking(), self._unanswered(line)
+            only_stop = stops_the_voice(line) and self._only_talks()
             self.tools.on_user_line(line)
             self._new_job(before or line, answer=self._timing_answered(asked))
             self._owed = before
+            if only_stop:
+                self._be_quiet()
+        elif line:
+            self._new_words = self._reply_since is not None  # a cough: only what was said before it waits for an answer
 
     def _unanswered(self, line: str) -> str:
         """The question a "you didn't answer my question" is about: it stays the request ("" for any other line, and
@@ -2706,6 +2763,8 @@ class LiveSession:
             return
         self.overheard.clear()
         self._finish_in()
+        self._user_goes_on()
+        self._new_words = True
         self.d.events.caption("you", text, True)
         self._note_spoken(text)
         self._language_request(text)
@@ -2719,10 +2778,15 @@ class LiveSession:
             self._spawn(self._send_text_safe(text))
             return
         asked, before = self._timing_asking(), self._unanswered(text)
+        only_stop = stops_the_voice(text) and self._only_talks()
         self.tools.on_user_line(text)
         self._new_job(before or text, how="typed", answer=self._timing_answered(asked))
         self._owed = before
         self._awaiting = True
+        if only_stop:
+            if self._speaker_has_audio():
+                self._stop_voice("the user wrote stop")
+            self._be_quiet()
         self._last_activity = self.clock()
         self._spawn(self._send_text_safe(text))
         self._update_state()
@@ -2805,6 +2869,7 @@ class LiveSession:
         if handed:
             kind, call = handed, LiveEvent("tool_call", call_id=ev.call_id, name=handed, args={"op": "start"})
         late = isinstance(result, dict) and result.pop("late", None) is True  # refused: Voxling's own job did it
+        say_nothing = isinstance(result, dict) and result.pop("say_nothing", None) is True  # "stop" over the voice
         if self._running and result is not None:
             if steps is self._job_steps and not late:
                 self._note_step_state(kind, result)
@@ -2823,7 +2888,7 @@ class LiveSession:
                 # until the job's end (17 s median in the bench, 21 Dec 2026).
                 quiet = (ev.name == "task" and result.get("started") is True and job_worker_started(self.tools)
                          and bool(self._job_said.strip()))
-                more: dict[str, Any] = {"quiet": True} if quiet else {}
+                more: dict[str, Any] = {"quiet": True} if quiet or say_nothing else {}
                 if result.pop("continues", None) is True and self.answers_in_parts(ev.name):
                     # The job answers the rest of this call. The model says its hand-off in the call's own reply
                     # when it can; when it said nothing (measured: often), this part asks for that one sentence
@@ -2843,7 +2908,7 @@ class LiveSession:
             if isinstance(result.get("needs_confirmation"), dict):
                 self._update_state()  # the question shows on the orb at once
                 self._spawn(self._ask_if_unasked(self.tools.pending, len(self._job_said)))
-            if steps is not self._job_steps or self.halted or self._interrupted:
+            if steps is not self._job_steps or self.halted or self._interrupted or say_nothing:
                 return
             # Time spent inside a tool is not model silence. Only the result
             # watchdog owns this gap, even if the tool took longer than STALL_S.
@@ -2960,6 +3025,7 @@ class LiveSession:
         self._took_mark, self._wanted = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
+        self._failed_step, self._ends_doubt = 0, False
         self._last_out_at = self.clock()
         self._reply_since = self._last_out_at
         self._unheard_since = None
@@ -2975,8 +3041,8 @@ class LiveSession:
         and there may be no turn end or decision model. Never replay user text.
         """
         since = self._reply_since
-        if self._reconnecting or self._speaker_has_audio() or self.overheard.busy:
-            return
+        if self._reconnecting or self._speaker_has_audio() or self.overheard.busy or self._ends:
+            return  # (``_watch_ends`` waits for the voice first: nothing else is asked or started before that)
         ended = self._turn_end_at if since is not None and not self._reply_prompted else None
         if ended is None and (self._talking() if since is not None else self._user_speaking()):
             return  # (once Voxling ended the turn itself, the detectors' "speaking" is the room's noise)
@@ -3065,7 +3131,7 @@ class LiveSession:
             self._empty_due = False  # the end of the turn that was open when the note went out: not its answer
             return
         self._empty_at = now
-        if self._reply_since is not None or self._owed_report is not None:
+        if self._reply_since is not None or self._owed_report is not None or self._ends:
             log.info("live: the model ended its turn with nothing in it")
             if self._timing is not None:
                 self._timing.empty_turns += 1
@@ -3206,6 +3272,11 @@ class LiveSession:
             self._update_state()
             return
         log.info("live: the voice said nothing, so the %s was shown as text", "result" if note else "answer")
+        if self._ends:  # one text for both: a second one would take the first one's place
+            ends = self._take_ends()
+            for end in ends:
+                end.on_screen = True
+            text = join(self._ends_text(ends), text)
         self.d.events.say(text)
         self._history.record("say", text)
         self._job_said += f" {text}"  # it was told: the request check and the next request know it
@@ -3245,6 +3316,196 @@ class LiveSession:
                                              + self._language_reminder(), turn=True))
             return
         self._spawn(self._show_instead(note, woke))
+
+    # ------------------------------------------------------------------ how a step ended that the user was asked about
+
+    def step_decided(self, how: str, approved: bool) -> None:
+        """The user answered a step's question (``how``: ``Pending.how``): from now on nothing waits for them."""
+        if not self._running or how not in ("click", "voice", "model", "changed"):
+            return
+        now = self.clock()
+        if how == "click" and self._timing is not None:
+            self._timing.answers += 1  # (a spoken or typed answer was counted with its line)
+        self._new_words = False
+        self._progress += 1
+        self._last_activity = now
+        if self._owed_report is not None and str(self._owed_report[0]).startswith(silent.WAITING_NOTE):
+            self._owed_report = None  # the question nobody has to ask any more
+        if self._history.outcome == "waiting":
+            self.record_outcome("done" if approved else "interrupted")
+        self._timing_mark(touch=True)
+
+    def step_over(self, end: silent.StepEnd, *, noted: bool) -> None:
+        """A step ended that the user allowed or refused: they are owed how. The voice tells it, from a note that goes out
+        now (``noted``) or from the result of its own confirm call; ``_watch_ends`` sees to it that it does. When the user
+        has gone on or pressed Stop, it is shown to them at once (``end.on_screen``) and the voice does not tell it."""
+        if not self._running or self._stopping:
+            return
+        now = self.clock()
+        self._progress += 1
+        self._last_out_at = self._last_activity = now
+        spoken = " ".join(self._in_line.split())
+        if (self.halted or self._new_words or (spoken and not may_become_a_sound(spoken)) or self._limit_ask is not None
+                or self._limit_end_at is not None):
+            self._show_ends([end], "the user has gone on")
+            return
+        self._ends.append(end)
+        self._ends_at, self._ends_asked, self._ends_heard = now, False, False
+        self._ends_skip = noted and self._model_turn_open
+        self._empty_due = self._reply_since is not None and self._empty_at is None  # the end of the turn after their "yes"
+        self._empty_at = self._reply_since = None
+        self._reply_prompted = False
+
+    def step_failed(self) -> None:
+        """The step the user allowed did not work, and nothing else has yet: so far the request failed."""
+        if self._history.outcome in ("done", "unconfirmed"):
+            self._failed_step = len(self._job_steps)
+            self.record_outcome("failed")
+
+    def _take_ends(self) -> list[silent.StepEnd]:
+        """The user knows, or is about to: nothing is owed any more."""
+        ends, self._ends = self._ends, []
+        self._ends_doubt |= any(end.state == silent.UNCONFIRMED for end in ends)
+        self._ends_asked = self._ends_skip = self._ends_heard = False
+        return ends
+
+    @staticmethod
+    def _ends_text(ends: list[silent.StepEnd]) -> str:
+        texts = [end.shown() for end in ends]
+        return texts[0] if len(texts) == 1 else join(*texts)
+
+    def _show_ends(self, ends: list[silent.StepEnd], why: str) -> None:
+        """Written above the orb, in the words of ``silent.StepEnd``."""
+        log.info("live: %s, so the result was shown as text", why)
+        text = self._ends_text(ends)
+        self._ends_doubt |= any(end.state == silent.UNCONFIRMED for end in ends)
+        for end in ends:
+            end.on_screen = True
+        self.d.events.say(text)
+        self._history.record("say", str(text))
+        self._job_said += f" {text}"  # it was told: the request check and the next request know it
+        self._last_activity = self.clock()
+
+    def _user_goes_on(self) -> None:
+        """The user says something. What they were still to be told comes as text at once: the voice answers their words."""
+        self._hush_off()
+        if not self._ends:
+            return
+        heard = self._ends_heard
+        ends = self._take_ends()
+        if not heard:
+            self._show_ends(ends, "the user went on before the voice told how a step ended")
+
+    def _ends_turn_over(self, now: float, *, dropped: bool) -> None:
+        """A turn of the model's ended, or the user cut it off. ``dropped``: Voxling dropped its words, so nobody heard them."""
+        if not self._ends:
+            return
+        heard, skip = self._ends_heard, self._ends_skip
+        self._ends_heard = self._ends_skip = False
+        self._ends_at = now
+        if heard and not skip and not dropped:
+            self._take_ends()  # told (or the user has heard enough of it)
+
+    def _watch_ends(self, now: float) -> None:
+        """The voice says nothing about a step the user allowed or refused: it is asked once more, and then the end is
+        shown as text. Never over anybody's voice, and never twice."""
+        if not self._ends:
+            return
+        if (self._owed_report is not None or self._reconnecting or self._speaker_has_audio() or self.overheard.busy
+                or self._tool_tasks_running() or (self._taking_over is not None and not self._taking_over.done())):
+            self._ends_at = now
+            return
+        if self._model_turn_open and self._ends_heard and now - self._last_out_at < STALL_S:
+            return  # it is telling it
+        if self._empty_at is None and now - max(self._ends_at, self._last_out_at) < self._silent_grace_s():
+            return
+        if not self._ends_asked and not self._talking() and not self._in_line.strip():
+            self._ends_asked, self._ends_at = True, now
+            log.info("live: the user has not heard how a step they answered ended; asking the voice once more")
+            self._answer_owed = self._ends_heard = self._ends_skip = False
+            self._empty_due, self._empty_at = self._empty_at is None, None
+            self._awaiting = True
+            self._stall_checked = self._progress
+            self._last_activity = now
+            self._timing_reminded()
+            asked = self._asked()
+            self._spawn(self._send_text_safe(silent.tell_text(self._ends, str(asked.what or "") if asked is not None else "")
+                                             + self._language_reminder(), turn=True))
+            return
+        self._show_ends(self._take_ends(), "the voice said nothing")
+        self._answer_owed = self._awaiting = self._empty_due = False
+        self._reply_since = self._empty_at = None
+        if self._timing is not None:
+            self._timing.gave_up(now)
+            self._timing.given_up = False  # it was answered: in writing
+        self._last_out_at, self._stall_checked = now, -1  # what is left of the request is looked at after a while
+        self._be_unheard(_TOLD)
+        self._update_state()
+
+    # ------------------------------------------------------------------ what is not heard
+
+    def _only_talks(self) -> bool:
+        """Voxling does nothing but talk (or nothing at all): no step, no job, no question that waits for an answer."""
+        t = self.tools
+        return not (self._busy or self._tool_tasks_running() or t.busy_or_asking() or self._limit_ask is not None
+                    or self._limit_end_at is not None or self._choosing()
+                    or (self._taking_over is not None and not self._taking_over.done()))
+
+    def _be_quiet(self) -> None:
+        """"Stop" over an answer: the voice has stopped, and that is all of it. It asks for no reply."""
+        log.info("live: the user stopped the voice; nothing more is said")
+        self._timing_close("stopped")
+        self._job_request = ""
+        self._reply_since, self._awaiting, self._turn_end_due, self._new_words = None, False, False, False
+        self._be_unheard(_STOPPED)
+
+    def voice_stopped(self) -> str:
+        """The model calls to stop a job when there is none. "only": the user only stopped the voice; "cut": they cut it off
+        and may have said more; "": neither."""
+        if self._hush == _STOPPED:
+            return "only"
+        cut = self._voice_cut_at
+        if cut is None or self.clock() - cut > JUST_CUT_S or not self._only_talks_but_this():
+            return ""
+        return "cut" if self._line_at is not None and self._line_at >= cut else "only"
+
+    def _only_talks_but_this(self) -> bool:
+        return not self.tools.busy_or_asking() and not self._choosing()
+
+    def _be_unheard(self, why: str) -> None:
+        self._hush, self._hush_until, self._hush_turn = why, self.clock() + HUSH_S, False
+
+    def _hush_off(self) -> None:
+        if self._hush and self._hush_turn and self._model_turn_open:
+            self._drop_audio = True  # the rest of the turn nobody heard the beginning of
+        self._hush, self._hush_turn = "", False
+
+    def _hushed(self, ev: LiveEvent, now: float) -> bool:
+        """The model speaks although there is nothing to say (``_be_unheard``). True: this is neither heard nor shown."""
+        k = ev.kind
+        if k == "tool_call":
+            args = ev.args if isinstance(ev.args, dict) else {}
+            if self._hush == _TOLD and ev.name != "confirm" and args.get("op") != "stop":
+                self._hush, self._hush_turn = "", False  # it goes on with the request: what it says about that is heard
+            return False
+        if k in ("turn_complete", "interrupted"):
+            self._hush_turn = False
+            return False
+        if k not in ("audio", "transcript_out"):
+            return False
+        if not self._hush_turn:
+            if now >= self._hush_until:
+                self._hush = ""
+                return False
+            self._hush_turn = True
+            log.info("live: the model speaks although %s: not heard", self._hush)
+            self.overheard.forget_reply()
+        self._model_turn_open = True
+        self._progress += 1
+        self._last_out_at = now
+        self._reply_since, self._awaiting = None, False
+        self._update_state()
+        return True
 
     def _remind_again(self, now: float) -> bool:
         """A reminder in the middle of a job (after a tool result, or because the job looked unfinished)
@@ -3499,7 +3760,8 @@ class LiveSession:
         nothing, no tool call and no end of turn, so no turn-end check runs. After STALL_S of total
         quiet, check the job as if the turn had ended. Not while a job's end is still to be told: the model was quiet
         because the job worked, and a next step planned now is dropped as soon as it tells the end (23 Dec 2026)."""
-        if (self._reply_since is not None or self._owed_report is not None or not self._job_request or self.d.decider is None
+        if (self._reply_since is not None or self._owed_report is not None or self._ends
+                or not self._job_request or self.d.decider is None
                 or not self._judge_left()
                 or self._stall_checked == self._progress or now - self._last_out_at < STALL_S):
             return
@@ -3552,6 +3814,8 @@ class LiveSession:
             return  # a turn in the wrong language, not heard: the correction brings the answer
         if self._reply_since is not None:
             return  # an empty turn does not answer the request or warrant a second reminder
+        if not said and not tools and (self._ends or self._owed_report is not None):
+            return  # the user is told how it ended first (``_watch_ends``, ``_watch_report``)
         if not self._job_request or self.d.decider is None or not self._judge_left():
             return
         if not self._can_remind(self._progress) or (not said and not self._job_steps):
@@ -3810,6 +4074,8 @@ class LiveSession:
         if answer != "no":
             # Unsure, or the check failed: the change stays unconfirmed, and the user hears so.
             self._show_end(False)
+            if self._ends_doubt:
+                return  # the user has been told that it could not be checked
             while self._can_remind(out_before) and self._speaker_has_audio():
                 await asyncio.sleep(TICK_S)
             if self._can_remind(out_before) and request == self._job_request:
@@ -3859,7 +4125,7 @@ class LiveSession:
         self._timing_reminded()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
 
-    def step_answered(self, name: str, result: dict[str, Any]) -> None:
+    def step_answered(self, name: str, result: dict[str, Any], args: dict[str, Any] | None = None) -> None:
         """A step the user approved ended after the call that raised it had already answered (or was
         withdrawn by the service): its outcome went to the model as a note. It is one of the request's
         steps all the same, so the job check sees it, and the model owes the next step."""
@@ -3870,7 +4136,9 @@ class LiveSession:
         except Exception:  # noqa: BLE001 - a step line never breaks the conversation
             return
         self._job_steps.append(f"{line} (after the user's yes)"[:220])
-        self._note_step_state("confirm" if name == "confirm" else "skill", dict(result or {}))
+        self._note_step_state("confirm" if name == "confirm" else "skill", dict(result or {}), allowed=True)
+        if name == "skill" and args is not None:
+            self.final.note(name, args, result)
         self._note_evidence()
         self._answer_owed = True
         self._last_out_at = self.clock()
@@ -3903,6 +4171,10 @@ class LiveSession:
             await asyncio.sleep(TICK_S)
         if not (self._answer_owed and self._reply_since is None and self._can_remind(progress)):
             return
+        if self._ends:
+            if self._quick():
+                return  # ``_watch_ends`` asks sooner, and for the right thing
+            self._ends_asked, self._ends_at = True, self.clock()
         self._answer_owed = False
         log.info("live: no reply %.0f s after an approved step ended; reminding the model to carry on", self.nudge_s)
         self._reply_since = self.clock()
@@ -3921,6 +4193,10 @@ class LiveSession:
         if self._in_flight():
             self.record_outcome("interrupted")  # Esc twice, Stop, or the user took over
         self._timing_close("limit" if self._timing_limit else "stopped")
+        if self._ends:  # nothing is said any more: what the user has not heard yet stays readable
+            heard, ends = self._ends_heard, self._take_ends()
+            if not heard:
+                self._show_ends(ends, "everything was stopped before the voice told how a step ended")
         self.halted = True
         self._progress += 1
         self._reply_since = self._owed_report = None
@@ -3959,7 +4235,7 @@ class LiveSession:
     def _timing_state(self) -> str:
         """What the open request is waiting on now: ``user``, ``tool`` or ``idle`` (the model, or audio)."""
         tools = self.tools
-        if tools.pending is not None:
+        if self._asked() is not None:
             return "user"  # a step waits for the user's yes
         if self._busy or tools.job_running or tools.screen_running:
             return "tool"
@@ -4198,6 +4474,7 @@ class LiveSession:
         self._watch_turn_end(now)
         self._watch_reply(now)
         self._watch_report(now)
+        self._watch_ends(now)
         self._watch_correction(now)
         self._watch_language()
         self._update_state()
@@ -4221,7 +4498,7 @@ class LiveSession:
         # Waiting for an answer or for a confirmation is work, not idle
         # listening. Keep the hard maximum even during recovery.
         waiting = (self._reply_since is not None or self.tools.pending is not None or self._reconnecting
-                   or self._limit_ask is not None
+                   or self._limit_ask is not None or self._ends
                    or (self._model_turn_open and now - self._last_out_at < STALL_S + REPLY_GRACE_S))
         if waiting:
             self._last_activity = now  # the quiet spell starts when the wait ends, not before it

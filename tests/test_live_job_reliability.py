@@ -287,14 +287,16 @@ def test_an_approved_step_whose_note_cut_the_turn_short_still_moves_the_job_on()
         # The nudge, with the user's language after it ("(Keep speaking English, ...)" once English is heard)
         await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
         assert sum(t.startswith(NUDGE_TEXT) for t in h.backend.texts) == 1
-        # The approved step is one of the job's steps: the request check sees it.
-        assert any("skill files.list: ok" in asked and "after the user's yes" in asked for asked in judge.asked)
         # Waiting for the model is not quiet: 25 s later the conversation is still open.
         for _ in range(5):
             h.clock.advance(5)
             await h.session.tick()
-        await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)
         assert h.session.running
+        # The voice never told how the step ended, so the user can read it. Then the request is checked, and the approved
+        # step is one of its steps.
+        assert len(h.ev.said) == 1 and h.ev.said[0].startswith("Done: ")
+        await until(lambda: any("skill files.list: ok" in asked and "after the user's yes" in asked for asked in judge.asked))
         assert not any("quiet" in n[1] for n in h.ev.notices)
         await h.session.stop()
 

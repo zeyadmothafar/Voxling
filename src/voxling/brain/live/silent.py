@@ -15,16 +15,25 @@ that gets nothing either, ``LiveSession._take_over`` decides here what the words
   and modes of any job. ``OwnJob`` remembers it, so a voice that wakes up late joins it and repeats nothing.
 - ``ANSWER``: a question gets a short written answer above the orb (``write``), and the voice is asked to say it.
 - ``NOTHING``: words that were not meant for Voxling (a TV, somebody else in the room) start nothing.
+
+The same silence can follow a step the user was asked about. On 23 Dec 2026 they pressed Allow for a deletion, it ran, and
+nothing was said or shown for 12.5 s, until they gave up and spoke. So how such a step ended (``StepEnd``) is owed to the
+user until they know it: the voice tells it, or is asked once more to (``TELL_TEXT``), or Voxling writes it above the orb
+itself (``LiveSession._watch_ends``). Those words are fixed and translated, not written by a model: they say no more than
+Voxling knows.
 """
 from __future__ import annotations
 
 import asyncio
 import contextvars
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from ..evidence import READ_ONLY_SKILLS
+from ...core import text as texts
+from ...core.text import clip, fmt
+from ..evidence import READ_ONLY_SKILLS, skill_verdict
 
 log = logging.getLogger("voxling.live")
 
@@ -40,6 +49,15 @@ STARTING: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_starts_
 
 SAY_TEXT = ("(Voxling: the user got no spoken answer. This is on their screen now: \"{text}\" Say it to them aloud, with "
             "that meaning and nothing more. Call no tool.)")
+
+# How a step ended that the user was asked about.
+CONFIRMED, UNCONFIRMED, FAILED, DECLINED = "confirmed", "unconfirmed", "failed", "declined"
+
+WAITING_NOTE = "[Voxling] Outcome waiting."  # how ``job_worker.job_note`` begins when a job stopped at such a question
+
+TELL_TEXT = ("(Voxling: the user has not heard how this ended: \"{text}\"{why} Tell them now, aloud, in one short sentence "
+             "with exactly that meaning, then do what is left of their request, if anything.{ask} If you have just told "
+             "them, say nothing.)")
 
 _SYSTEM = (
     "You are Voxling, a voice assistant on the user's Windows PC. Your voice did not answer, so your answer is shown to "
@@ -61,6 +79,7 @@ class OwnJob:
     heard: int  # how many of the user's lines had been heard: a new line ends this record's say
     note: str = ""  # for the worker: what was said, and the steps that already worked
     outcome: str = ""  # how it ended (``JobOutcome.outcome``), "" while it runs
+    step_ok: bool = False  # it stopped at a question, the user said yes, and that step was seen to work
     worked: set[str] = field(default_factory=set)  # the steps of it that worked (``step_keys``)
     started: asyncio.Event = field(default_factory=asyncio.Event)  # it runs, or it did not start after all
 
@@ -75,6 +94,69 @@ class OwnJob:
         if not keys:
             return False
         return self.outcome in ("verified", "not_verified") or bool(keys & self.worked)
+
+
+@dataclass
+class StepEnd:
+    """How a step ended that the user allowed or refused, in words that are true whatever the voice does."""
+
+    what: str  # the step, as the card with the question named it
+    state: str
+    why: str = ""  # for the model: why it did not work
+    act: bool = False  # clicks and keys: a look at the screen may still show that they worked
+    on_screen: bool = False  # the user can read it: the voice must not tell it as well
+
+    def shown(self) -> str:
+        what = clip(texts.recall(self.what) or self.what, 160)  # the text it was made from, to translate it
+        if self.state == CONFIRMED:
+            return fmt("Done: {what}", what=what)  # tr: above the orb: a step the user allowed is done; {what} is that step, such as 'Delete the note "Dentist"'
+        if self.state == DECLINED:
+            return fmt("Not done: {what}", what=what)  # tr: above the orb: the user said no to this step, so nothing happened
+        if self.state == FAILED:
+            return fmt("This step did not work: {what}", what=what)  # tr: above the orb: a step the user allowed was tried and failed
+        return fmt("Voxling did this step, but could not check that it worked: {what}", what=what)  # tr: above the orb: e.g. Delete was pressed, but nobody could see whether it is gone
+
+    def seen(self) -> None:
+        """A look at the screen shows it done after all."""
+        if self.state == UNCONFIRMED:
+            self.state = CONFIRMED
+
+
+def step_end(what: str, out: dict[str, Any], *, approved: bool, skill: str = "") -> StepEnd:
+    """What the result of a step the user answered says about it. Only a change that was read back is "done"; one that ran
+    out of time may still happen, and clicks and keys prove nothing by themselves."""
+    if not approved:
+        return StepEnd(what, DECLINED)
+    ok = out.get("ok", "error" not in out) is not False
+    if "needs_confirmation" in out:
+        ok = True  # the step itself went through: the next one of the same call asks now
+    if ok:
+        verdict = skill_verdict(out) if skill else out.get("verified") is True
+        return StepEnd(what, UNCONFIRMED if verdict is False else CONFIRMED, act=not skill)
+    if skill and out.get("status") == "timeout":
+        return StepEnd(what, UNCONFIRMED)
+    return StepEnd(what, FAILED, " ".join(str(out.get("error") or "").split())[:200], act=not skill)
+
+
+_AND = re.compile(r"(?<!\w)(?:and|then|after that|y|luego|despues|et|puis|ensuite|en|dan|daarna|ثم|وبعدين|بعدين|وبعدها)(?!\w)| و(?=\w{3})")
+
+
+def asks_for_more(words: str) -> bool:
+    """The user's request has several parts, so one step of it is not all of it."""
+    from . import asked
+
+    parts = [p for clause in asked.clauses(words) for p in _AND.split(clause)]
+    return sum(asked.kind_of(p) in (asked.REQUEST, asked.LOOK) for p in parts if p.strip()) > 1
+
+
+def tell_text(ends: Iterable[StepEnd], ask: str = "") -> str:
+    """The note that asks the voice once more to say how these steps ended. ``ask``: a question that waits as well."""
+    ends = list(ends)
+    why = " ".join(e.why for e in ends if e.why).replace('"', "'")
+    ask = " ".join(ask.split())[:200].replace('"', "'")
+    return TELL_TEXT.format(text=" ".join(str(e.shown()) for e in ends).replace('"', "'"),
+                            why=f" (What went wrong: {why})" if why else "",
+                            ask=f" A step is waiting for their answer too, so ask them: \"{ask}?\"" if ask else "")
 
 
 def step_keys(name: str, args: Any) -> set[str]:

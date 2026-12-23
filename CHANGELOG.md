@@ -199,6 +199,17 @@ draft releases.
 
 ### Fixed
 
+- **After your yes, you always hear how it went.** You could press Allow, the
+  step ran, and Voxling said nothing. Now the voice tells you. If it stays
+  silent it is asked once more, and then the result appears above the orb: done,
+  not done, did not work, or done but Voxling could not check it. The same goes
+  for a no, for a step that takes long, and for two in a row. If you are already
+  talking, it is shown and not said over you, and it is never told twice.
+- **"Stop" just stops the voice.** Said while Voxling was only talking, it could
+  bring "No task is currently running to stop", or the answer simply went on. Now
+  there is silence, also for "stop talking", "خلاص", "para", "arrête" and "stop
+  maar". A question in the same breath is still answered, and "stop" during a job
+  stops the job as before.
 - **A deleted event is called deleted, even when the app reports an error.** Teams
   can report an error for a button press that worked. Voxling then said that an
   event could not be deleted when it was already gone. It now looks at the
