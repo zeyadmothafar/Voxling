@@ -5,7 +5,8 @@ The user chooses in Settings > General:
 * ``save_folder``: where new files go ("" = ``Documents\\Voxling``);
 * ``save_ask``: ask where to save each time (on by default).
 
-A job (one user request: ``DraftTracker.save``) decides its folder once. The first file it saves settles it:
+A job (one user request: ``DraftTracker.save``) decides its folder once, and it holds for as long as the request goes on
+(``brain.live.asked``: "I signed in, continue" is still the same request). The first file it saves settles it:
 
 1. the user named a place in the request ("on the desktop", "in D:\\Notes", "the Projects folder on D",
    "same folder as the Excel file"): that place, without asking;
@@ -404,6 +405,38 @@ def answer_of(text: str) -> Place | None:
     return places[0] if places else None
 
 
+# In a later line of the same request: words that put something somewhere ("save them in", "and put it on"), and words
+# that say where something already is ("the file is in Downloads", "I put it on the desktop"), which name no place to save.
+_PUTS = re.compile(
+    r"(?<!\w)(?<!\bi )(?:save|store|export|keep|put|place|drop|write|"
+    r"guarda(?:r|lo|la|los|las)?|pon(?:er|lo|la|los|las)?|mete\w*|deja(?:lo|la|los|las)|"
+    r"enregistre\w*|sauvegarde\w*|mets|mettez|mettre|range(?:r|z)?|"
+    r"bewaar|bewaren|opslaan|sla|zet|zetten|plaats(?:en)?|"
+    r"احفظ\w*|تحفظ\w*|خزن\w*|حط(?:ه|ها|هم|و|وه|وها)?|ضع\w*|خلي\w*)(?!\w)")
+_ALREADY_THERE = re.compile(
+    r"(?<!\w)(?:is|are|was|were|it's|that's|they're|already|i (?:put|saved|moved|have|left|copied|downloaded)|i've|find|found|look|open|"
+    r"read|from|esta|estan|estaba|es|son|ya|puse|guarde|movi|deje|abre|busca|desde|"
+    r"est|sont|etait|se trouve\w*|j'ai|deja|ouvre\w*|cherche\w*|depuis|"
+    r"staat|staan|stond|ik heb|al|zoek|vanuit|"
+    r"موجود\w*|حطيت\w*|حفظت\w*|نقلت\w*|افتح\w*|دور\w*|من)(?!\w)")
+PLACE_WORDS = 6  # a part of a line this short that names a folder is about where to save ("this time in Documents")
+
+
+def later_place(line: str) -> Place | None:
+    """The place a later line of the same request names to save in ("continue, but put them in Documents", "on the
+    desktop instead"), or None. Where something already is ("the file is in Downloads, try again") is no such place."""
+    found = None
+    for part in re.split(r"[,;!?\n؟،؛]+|\.(?=\s|$)", str(line or "")):
+        places = understand(part)
+        if not places:
+            continue
+        t = fold(part)
+        if places[0].kind == NO_FILE or _PUTS.search(t) or (
+                not _ALREADY_THERE.search(t) and (asks_to_save(part) or len(t.split()) <= PLACE_WORDS)):
+            found = places[0]  # the last one said counts
+    return found
+
+
 _TYPED_ANSWER = re.compile(r'\(You asked: ".*?" The user answered: "(.*)"\)\s*$', re.DOTALL)
 
 
@@ -452,6 +485,22 @@ class SaveJob:
         answer: the earlier request still counts ("save it" in it), and the next question is plainer."""
         return SaveJob(f"{self.request} {line}".strip(), sources=list(self.sources),
                        unanswered=self.unanswered + 1, declined=self.declined)
+
+    def go_on(self, line: str) -> None:
+        """The user said more for this request ("continue", "and put them in Documents"): what was settled stays, and
+        a folder they name now wins over the one before."""
+        if asks_to_save(line):  # "and save it as well": a file is wanted from now on (``wants_file``)
+            self.request, self._places = f"{self.request} {line}".strip(), None
+        place = later_place(line)
+        if place is None:
+            return
+        self.folder, self.heard, self.asked = None, place, False
+        self.unanswered = self.declined = 0
+
+    def again(self) -> "SaveJob":
+        """The same request once more ("try again" after it seemed finished): what was settled for it holds."""
+        return SaveJob(self.request, folder=self.folder, heard=self.heard, sources=list(self.sources),
+                       office_folders=dict(self.office_folders), declined=self.declined)
 
     def places(self) -> list[Place]:
         """What the request said about where to save (a typed answer to the question counts)."""

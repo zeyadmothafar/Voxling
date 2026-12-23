@@ -19,6 +19,12 @@ instruction says not to do either; nothing checked it.
    either depends on what a mistake costs (``_undecided``).
 
 What the user said counts, never what a page, a document, an old conversation or the model says.
+
+It also knows which **piece of work** a line belongs to (``Work``, ``goes_on``). On 23 Dec 2026 a news site wanted to
+check that the visitor is human, the user did that and said "I verified the access. Continue with your job.", and Voxling
+asked a second time where to save: every line started a request of its own. An answer belongs to the work: while the
+user has a failed, stopped or unfinished request go on, everything they settled for it holds, and the job that starts
+gets all of it. A request of its own starts fresh, and never inherits a folder. One rule decides it, here.
 """
 from __future__ import annotations
 
@@ -42,6 +48,8 @@ DECIDE_S = 1.2  # the longest an unclear job waits for the decision model
 HEAR_S = 1.0  # the longest it waits for words of the user that are still being written out
 KEEP_S = 300.0  # a request held for the user's choice is kept this long
 KEEP_LINES = 8  # of the user's lines, the ones compared with a job
+WORK_S = 1800.0  # unfinished work can go on for this long
+KEEP_WORKS = 4  # pieces of work kept
 CUT_WORDS = 6  # Voxling said no more than this between two lines: it was cut off, and the user went on
 GOING_ON_S = 30.0  # and no longer than this passed between them
 PIECES_S = 4.0  # two lines this close with nothing said between them are one sentence
@@ -497,6 +505,283 @@ def is_news_page(title: str) -> bool:
     return bool(_NEWS_NAMES.search(folded) or THINGS["news"].search(folded))
 
 
+# --------------------------------------------------------------------------- does it go on with the same work?
+
+_NOW = r"(?: (?:now|again|then|already|please|ahora|ya|otra vez|maintenant|nu|weer|الان|هلا|هلق|دلوقتي|تاني|ثاني))*"
+# "Continue", "try again", "do the rest": said outright.
+_GO_ON = re.compile(
+    r"(?<!\w)(?:continue|carry on|keep (?:going|at it|working)|resume|proceed|retry|"
+    r"go (?:on|ahead)(?= ?(?:$|with|and|then|please|now|voxling|again|continue|try|finish))|"
+    r"try (?:it |that |this |them |once )?(?:again|more|one more time|now)|give it another (?:try|go|shot)|"
+    r"(?:do|run|make|start|redo) (?:it|that|them|this) (?:all )?(?:again|over|once more|one more time)|start (?:again|over)|"
+    r"pick up (?:from )?where|(?:finish|complete|do) (?:the (?:rest|others?|remaining\w*|job|work|task|request)|it|that|them|"
+    r"your (?:job|work|task)|what (?:you|i|is|was)\w*)|(?:get )?back to (?:it|work|the (?:job|work|task)|your (?:job|work|task))|"
+    r"once more|one more time|"
+    r"sig(?:ue|an|as|amos)|continua(?:r|lo|la)?|continuemos|prosigue|adelante|reanud\w+|retom\w+|intenta(?:lo|r|rlo)? (?:de nuevo|otra vez|ahora|nuevamente)|"
+    r"prueba(?:lo)? (?:de nuevo|otra vez|ahora)|vuelve a (?:intent|prob|hac)\w+|otra vez|de nuevo|nuevamente|"
+    r"(?:termina|acaba|completa)(?:lo|la|los|las)?(?: (?:el|lo que) (?:trabajo|resto|falta\w*))?|haz(?:lo|la|los|las| el resto| lo que falta)|"
+    r"continue[rzs]?|continuons|reprends?|reprenez|reprendre|poursuis|poursuivez|vas y|allez y|re ?essa(?:ie|ye)\w*|retente\w*|"
+    r"essa(?:ie|ye)\w* (?:encore|a nouveau|de nouveau|maintenant)|encore une fois|(?:a|de) nouveau|recommence\w*|refais\w*|"
+    r"(?:finis|termine)(?: le (?:travail|reste))?|fais le(?: reste|(?= ?$))|"
+    r"ga (?:maar |nu |gewoon )?(?:door|verder)|doorgaan|verdergaan|hervat\w*|probeer (?:het |maar )?(?:opnieuw|nog (?:een keer|eens)|nu|weer)|"
+    r"opnieuw|nog (?:een keer|eens)|maak (?:het|ze|de rest) af|doe (?:de rest|het(?: nog een keer)?)|"
+    r"[تن]?كمل(?:ي|ها|ه|هم|وا)?|[تا]كمل(?:ي|ها|ه|هم)?|[تا]?تابع(?:ي)?|[تا]?واصل(?:ي)?|[تا]?ستمر(?:ي)?|استمر|"
+    r"(?:جرب|جربي|جربها|حاول|حاولي|عيدها|اعيدها|اعملها|سويها|ارجع) (?:مره )?(?:تاني\w*|ثاني\w*|اخري|كمان مره|مجددا|من جديد|الان|هلا|هلق|دلوقتي)|"
+    r"(?:اعد|عيد|اعيد|كرر) (?:ال)?(?:محاوله|كره)|مره (?:تانيه|ثانيه|اخري)|كمان مره|من جديد|خلص(?:ها|ه|هم| الشغل| الباقي)|"
+    r"(?:اعمل|سوي|خلص) (?:ال)?(?:باقي|بقيه))(?!\w)")
+# ... of which these ask for finished work once more, and "the same for the BBC" for the same work with something else.
+_ONCE_MORE = re.compile(
+    r"(?<!\w)(?:again|over|once more|one more time|retry|otra vez|de nuevo|nuevamente|encore une fois|nouveau|recommence\w*|refais\w*|"
+    r"re ?essa\w+|opnieuw|nog (?:een keer|eens)|تاني\w*|ثاني\w*|اخري|كمان مره|من جديد|مجددا|محاوله)(?!\w)")
+_THE_SAME = re.compile(
+    r"(?<!\w)(?:the same(?: thing| work| job)?|lo mismo|(?:la )?meme chose|hetzelfde|(?:نفس|ذات) (?:ال)?(?:شي|شيء|شغله|حاجه|عمل|امر)) "
+    r"(?:again|for|with|from|on|para|con|de|pour|avec|voor|met|van|ل\w*|مع|من|علي|ب\w*)(?!\w)")
+# The user did what was in the way ("I passed the check", "it works now"): that counts while the work is unfinished.
+_IS_CLEAR = re.compile(
+    r"(?<!\w)(?:(?:i|we|i've|we've|i have|we have|just|already)(?: (?:have|just|already|also|now|it|finally|manually|successfully))* "
+    r"(?:did|done|passed|verified|completed|solved|finished|confirmed|proved|proven|checked|clicked|accepted|allowed|approved|signed|logged|"
+    r"closed|unlocked|unblocked|fixed|opened|connected|installed|entered|granted|gave|given|cleared|removed|enabled|dismissed|answered)|"
+    r"(?:it|it's|that|that's|this|everything|everything's|he|she|they|the (?:\w+ ){1,3}?)(?: ?(?:is|are|has been|have been|should be|should|does|did))?"
+    r"(?: (?:now|all|already|finally))* (?:works?|worked|working|done|open|opened|ready|fixed|unlocked|unblocked|cleared|passed|verified|loaded|"
+    r"accepted|gone|signed in|logged in|through|good|ok|okay|fine|accessible|available|back)|"
+    r"(?:i'm|i am|we're|we are)(?: (?:now|all|already|finally))* (?:in|logged in|signed in|done|through|verified|ready|not a robot|human)|"
+    r"you (?:should be able to|can (?:access|read|open|see|use|enter|get in)|have access)|(?:access|permission) (?:is |was )?(?:granted|verified|given)|"
+    r"(?:ya |lo |la |los |las |me |acabo de |ya lo |ya la )+(?:he )?(?:hice|hecho|hacer\w*|pase|pasado|pasar\w*|verifique|verificado|verificar\w*|acepte|aceptado|complete|"
+    r"completado|resolvi|resuelto|cerre|cerrado|abri|abierto|confirme|confirmado|entre|entrado|arregle|arreglado|inicie|iniciado|iniciar|"
+    r"registrado|registre)|he (?:hecho|pasado|verificado|aceptado|completado|resuelto|cerrado|abierto|confirmado|entrado|arreglado|iniciado)|"
+    r"(?:inicie|iniciado|iniciar) (?:la )?sesion|(?:verifique|pase|supere|acepte|complete) (?:el|la|los|las) \w+|"
+    r"(?:ya|ahora)(?: (?:si|ya|todo))* (?:esta|funciona|va|puedes|se puede|abre|anda)\w*|"
+    r"(?:j'ai|on a|nous avons|c'est|je suis|je me suis|elle est|il est|tout est)(?: (?:deja|bien|tout|maintenant|juste))* "
+    r"(?:fait|passe|verifie|valide|connecte\w*|accepte|confirme|termine|resolu|ferme|ouvert|fini|regle|repare|bon|ok|pret|debloque|autorise)|"
+    r"(?:ca|cela) (?:marche|fonctionne|y est)|la (?:page|verification) est (?:ouverte|passee|faite|validee|debloquee)|"
+    r"(?:ik heb|ik ben|het is|dat is|'t is|alles is|de \w+ is)(?: (?:het|al|nu|de|ze|net|weer|\w+))* "
+    r"(?:gedaan|gelukt|geverifieerd|bevestigd|ingelogd|aangemeld|geaccepteerd|klaar|opgelost|gesloten|geopend|voltooid|doorstaan|open|goed|"
+    r"in orde|binnen|toegestaan)|(?:het|hij|dat|alles) (?:werkt|doet het|lukt)|"
+    r"(?:خلصت|خلصتها|خلصته|عملتها|عملته|عملت|سويتها|سويته|سويت|تحققت|اتحققت|دخلت|وافقت|قبلت|اكدت|فتحت|فتحتها|فتحته|سكرت|سكرتها|اغلقت|حليت|حليتها|"
+    r"حليته|اجتزت|تجاوزت|عديت|صلحت|صلحتها|سجلت (?:ال)?دخول\w*|عملت تسجيل)|"
+    r"(?:صار|صارت|بقي|هلا|هلق|الان|دلوقتي|كده|هو|هي|الموقع|الصفحه)(?: (?:الان|هلا|هلق|دلوقتي|صار|صارت|بقي))* "
+    r"(?:بيشتغل|بتشتغل|يشتغل|تشتغل|شغال\w*|اشتغل\w*|يعمل|تعمل|جاهز\w*|تمام|مفتوح\w*|زبط\w*))(?!\w)"
+    r"|^(?:ok |okay |yes |so |bueno |bien |oui |ja |si |طيب |اوكي )*(?:done|all done|all set|ready|finished|passed|verified|solved|fixed|logged in|signed in|"
+    r"there you go|listo|lista|hecho|arreglado|fait|c'est bon|pret|voila|termine|klaar|gedaan|gelukt|gefixt|in orde|تم|تمام|جاهز|خلصت)"
+    + _NOW + r"$")
+_NOT = re.compile(r"(?<!\w)(?:not|never|don't|do not|didn't|did not|can't|cannot|couldn't|won't|haven't|hasn't|isn't|aren't|doesn't|"
+                  r"no longer|still (?:not|no)|no|nunca|tampoco|todavia no|aun no|ne|n'\w+|pas|jamais|niet|nooit|geen|"
+                  r"لا|لم|لن|ما|مش|مو|مب|لسه|بلاش|بدون ما)(?!\w)")
+_WHY_NOT = re.compile(r"^(?:ok |okay |so |but |and |then )*(?:why (?:don't|didn't|not|haven't|do|did)|por que no|pourquoi|waarom|ليش|ليه|لماذا)(?!\w)")
+_LATER_ON = re.compile(r"^ ?(?:it |that )?(?:later|tomorrow|tonight|another time|some other time|in (?:a|an|\d+) (?:\w+ )?(?:minutes?|hours?|while|bit)|"
+                       r"mas tarde|luego|manana|plus tard|demain|straks|later|morgen|بعدين|لاحقا|بكره|بكرا|غدا)(?!\w)")
+_LEAVE_IT = re.compile(
+    r"(?<!\w)(?:stop|cancel|abort|drop it|leave it there|(?<=^)enough|that's enough|para|detente|basta|cancela\w*|arrete\w*|annule\w*|stoppen|annuleer|"
+    r"وقف|توقف|بطل|بس خلاص|كفايه)(?: (?:it|that|this|everything|now|please|the (?:job|work|task)|ya|todo|tout|maar|nu))*$")
+# "Save it", "put them", "make it five": the request's verb has nothing of its own, only what was talked about.
+_ON_IT = re.compile(
+    r"^(?:\w+ ){0,1}?\w+ (?:it|them|those|these|the (?:first|second|third|last|other|others|rest|same)(?: ones?)?)(?!\w)|"
+    r"^\w{3,}(?:lo|la|los|las)(?!\w)(?<!\bla)|^\w+ (?:los|las|le|les|eso|ze|het|die|ca)(?!\w)(?= (?:en|in|on|op|sur|dans|a|au|aan|naar|por|para|$)|$)|"
+    r"^(?:\w+ )?\w{2,}(?:ها|هم|هن)(?!\w)")
+_INSTEAD = re.compile(r"(?<!\w)(?:instead|rather|this time|en vez|en lugar|mejor|esta vez|plutot|a la place|cette fois|in plaats|liever|deze keer|"
+                      r"بدل\w*|احسن|هالمره|المره دي|هذه المره)(?!\w)")
+_MORE_OF_IT = re.compile(r"^(?:(?:and|then|also|plus|after that|y|e|luego|despues|tambien|ademas|et|puis|ensuite|aussi|en|dan|daarna|ook|"
+                         r"و|ثم|وبعدين|بعدين|وكمان|كمان)(?!\w)|و(?=\w{3}))")
+_FILLER = frozenset("ok okay so now then and but please just well yes yeah yep sure the your my this that it with job work task request thing "
+                    "rest from where you stopped were left off for me voxling all of doing what i asked bueno ya pues por favor con el la "
+                    "tu trabajo tarea bien oui alors maintenant avec le ton votre travail s'il te plait ja nu met de je werk taak "
+                    "طيب يلا خلص الشغل شغلك العمل عملك من مع في الان لو سمحت".split())
+
+SAYS_SO, ANSWERS, SAID_AGAIN, CHANGES, PART_OF_IT = "says so", "answers", "said again", "changes it", "part of it"
+NEW, RUNNING, OPEN, DONE = "new", "running", "open", "done"
+
+
+def _said_outright(text: str) -> tuple[int, str, bool]:
+    """(+1 it goes on, -1 it does not, 0 nothing said; what else the line says; whether finished work is asked for once
+    more). The last word counts: "Stop. No wait, continue." goes on, "don't continue" and "try again later" do not."""
+    verdict, rest, more = 0, [], False
+    for part in clauses(text):
+        found = list(_GO_ON.finditer(part))
+        go = next((m for m in reversed(found) if not _LATER_ON.match(part[m.end():])
+                   and (_WHY_NOT.match(part) or not _NOT.search(part[max(0, m.start() - 14):m.start()]))
+                   and not re.search(r"^ (?:pas|niet)(?!\w)", part[m.end():])), None)
+        if go is not None and go.start() and _ASKING.match(part) and not _WHY_NOT.match(part):
+            go, found = None, []  # "did you continue?", "should I try again?"
+        if go is not None:
+            verdict, more = 1, more or bool(_ONCE_MORE.search(part))
+            left = f"{part[:go.start()]} {part[go.end():]}"
+            clear = _IS_CLEAR.search(left)
+            rest.append(left[clear.end():] if clear else left)
+        elif found or _STOPPED.search(part) or _LEAVE_IT.search(part):
+            verdict = -1
+            rest.append(_STOPPED.sub(" ", part) if not found else "")
+        else:
+            rest.append(part)
+    return verdict, " . ".join(r for r in (" ".join(x.split()) for x in rest) if r), more
+
+
+def _cleared(text: str) -> tuple[bool, str]:
+    """(the user did what was in the way, what else the line says)."""
+    rest, clear = [], False
+    for part in clauses(text):
+        m = _IS_CLEAR.search(part)
+        if m is not None and not _NOT.search(part[:m.end()]) and not _ASKING.match(part):
+            clear = True
+            after = part[m.end():]
+            joined = re.search(r"(?<!\w)(?:so|and|now|asi que|y|donc|et|dus|en|ف|و) (?=\w)", after)
+            rest.append(after[joined.end():] if joined else "")
+        else:
+            rest.append(part)
+    return clear, " . ".join(r for r in (" ".join(x.split()) for x in rest) if r)
+
+
+def _bare(text: str) -> str:
+    """A request from its verb on, without "okay, now please"."""
+    folded = " ".join(text.split())
+    lead = _LEAD.match(folded + " ")
+    return folded[lead.end():].strip() if lead else folded
+
+
+def _its_own(text: str, words: str, *, weak: bool = False) -> bool:
+    """A request (or a look-up) of its own, not one more word about the work ``words`` asks for. ``weak``: nothing
+    said outright that the work goes on."""
+    folded = fold(text)
+    if not [w for w in folded.split() if w not in _FILLER]:
+        return False
+    if any(_ON_IT.match(_bare(c)) for c in clauses(text)[:1]) and not _THIS_PAGE.search(folded):
+        return bool(weak and (things(folded) & _WORK) - things(fold(words)) - {"desktop"})
+    named, known = (things(folded) - {"site", "desktop"}) | sites(text), things(fold(words)) | sites(words)
+    mine, theirs = _details(folded), _details(fold(words))
+    share = len(mine & theirs) / len(mine) if mine else float(bool(named) and named <= known)
+    if not _THIS_PAGE.search(folded) and (share >= 0.5 or not weak and named & known):
+        return False
+    if not named and not sites(text) and len(folded.split()) <= FRAGMENT_WORDS and not weak:
+        return False
+    return True
+
+
+# "Continue (with) the letter ...": what is named right after "continue", unless it is only another word for the job, or the
+# start of a sentence ("continue the access is fine now").
+_THE_OBJECT = re.compile(
+    r"^ (?:with |on with |con |avec |met |aan |op )?(?:the|my|our|that|this|el|la|los|las|mi|mis|le|les|l|mon|ma|mes|de|het|mijn|onze) "
+    r"(?!(?:job|work|task|request|process|thing|things|rest|same|one|ones|other|others|next|last|first|second|trabajo|tarea|resto|"
+    r"proceso|pedido|mismo|misma|travail|tache|reste|suite|demande|meme|werk|taak|opdracht|zelfde)(?!\w))"
+    r"(?P<it>\w+)(?! (?:\w+ ){0,2}(?:is|are|was|works?|has|opened|esta|estan|es|funciona|est|sont|marche|fonctionne|werkt|staat)(?!\w))")
+
+
+def _continues_other_work(text: str, words: str) -> bool:
+    """ "Continue the letter to the bank" (or "with" it), when the work is about something else. Only what comes right after
+    "continue" says that: "it sent me an email with a code, continue" is still about the work."""
+    if _cleared(text)[0]:
+        return False
+    for part in clauses(text):
+        for m in list(_GO_ON.finditer(part))[-1:]:
+            left = part[m.end():]
+            named, known = things(left) - {"site", "desktop"}, things(fold(words))
+            mine, before = _details(left), set(fold(words).split())
+            if mine & _details(fold(words)):
+                continue
+            it = _THE_OBJECT.match(f" {left.strip()}")
+            if not named:
+                if it is not None and _details(it["it"]) and it["it"] not in before:
+                    return True
+                continue
+            new = [w for w in left.split() if any(p.search(w) for k, p in THINGS.items() if k in named) and w not in before]
+            if not named & known or mine and new:  # another kind of thing, or a letter where documents were asked for
+                return True
+    return False
+
+
+def _said_again(text: str, words: str) -> bool:
+    """The same request once more in the user's words, perhaps with what was missing: "the top six from Reuters, a Word
+    document each" after it failed. Its own details must come back; another event or another letter is another request."""
+    folded, before = fold(text), fold(words)
+    about, asked = things(folded), things(before)
+    if not about & asked & (_WORK | {"file", "app", "summary", "translation"}) or (about - asked) & _WORK - {"desktop"}:
+        return False
+    here, there = sites(text) - {"google", "gmail", "outlook"}, sites(words) - {"google", "gmail", "outlook"}
+    if here and there and not here & there or (_THIS_PAGE.search(folded) and not _THIS_PAGE.search(before)):
+        return False
+    details = _details(before) | {str(n) for n in counts(before)}
+    return len(details & (_details(folded) | {str(n) for n in counts(folded)})) * 2 >= len(details)
+
+
+def _details(folded: str) -> set[str]:
+    """What is a request's own: not what is done or made ("create a Word document"), but about what ("cats")."""
+    return content(" ".join(w for w in folded.split() if w not in _GENERIC and not w.isdigit() and w not in _NUMBERS
+                            and not _DO_OTHER.fullmatch(w) and not _LOOK_OTHER.fullmatch(w)
+                            and not any(p.search(w) for p in THINGS.values())))
+
+
+# In a request without being a detail of it: what is done, and words around it.
+_GENERIC = frozenset(fold(w) for w in (
+    *_DO_EN, *_LOOK_EN, "first", "second", "third", "next", "other", "others", "same", "one", "ones", "more", "after", "before", "want", "called", "named", "name", "sure", "okay", "each", "separate", "quiero", "quisiera", "necesito",
+    "creas", "crees", "cree", "hagas", "haga", "abras", "pongas", "escribas", "guardes", "envies", "busques", "veux", "voudrais", "fasses",
+    "wil", "graag", "nouveau", "nouvelle", "nuevo", "nueva", "nieuw", "nieuwe", "اريد", "بدي", "عايز", "اريدك", "جديد", "جديده"))
+
+
+def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = False) -> str:
+    """Does a line go on with the work ``words`` asked for? "" when it is something else, else how: SAYS_SO, ANSWERS
+    Voxling's question, SAID_AGAIN, CHANGES it, or PART_OF_IT. Finished work goes on only when they say so, or answer
+    what Voxling asked about it.
+
+    ``state``: NEW (nothing started yet), RUNNING, OPEN (failed, stopped, or waiting for the user) or DONE. ``said``: what
+    Voxling said just before the line; ``cut``: the line before was the same sentence, cut in two."""
+    folded = fold(text)
+    if not folded:
+        return ""
+    verdict, rest, _more = _said_outright(text)
+    unfinished = state != DONE
+    if verdict < 0:
+        return ""
+    if _THE_SAME.search(folded):
+        return SAYS_SO
+    if verdict > 0 or (unfinished and _cleared(text)[0]):
+        clear, left = _cleared(rest if verdict > 0 else text)
+        rest = left if clear else rest
+        if _its_own(rest, words) if kind_of(rest) in (REQUEST, LOOK) else _continues_other_work(text, words):
+            return ""
+        return SAYS_SO
+    kind, asks = kind_of(text), _offered(said)
+    if not unfinished:  # "Shall I save it as well?" - "Yes": still about that work
+        return ANSWERS if asks and kind in (GO, META, TALK) and len(folded.split()) <= FRAGMENT_WORDS \
+            and not (things(folded) & _WORK) - things(fold(f"{words} {said}")) else ""
+    if kind in (REQUEST, LOOK):
+        if cut and (_MORE_OF_IT.match(folded) or not _its_own(text, words, weak=True)):
+            return PART_OF_IT  # "and then attach this file": the rest of a sentence the service cut in two
+        if _said_again(text, words):
+            return SAID_AGAIN
+        if asks and (_BACK.search(folded) or not (things(folded) - {"site", "desktop"}) and len(folded.split()) <= FRAGMENT_WORDS + 2) \
+                and not (things(folded) & _WORK) - things(fold(f"{words} {said}")) and not _NEGATES.match(folded):
+            return ANSWERS
+        if len(folded.split()) <= 14 and (_ON_IT.match(_bare(clauses(text)[0])) or _INSTEAD.search(folded)) \
+                and not _THIS_PAGE.search(folded) \
+                and not (things(folded) - {"site", "file", "desktop"}) - things(fold(words)):
+            return CHANGES
+        if _MORE_OF_IT.match(folded) and not _its_own(text, words, weak=True):
+            return PART_OF_IT
+        return ""
+    if kind == QUESTION and not (asks and _PICKS.search(folded)) or (
+            kind == GO and _ASKING.match(folded) and not _WHY_NOT.match(folded)):  # "did you continue?"
+        return ""
+    if asks:
+        return ANSWERS
+    if len(folded.split()) > 4 and _said_again(text, words):
+        return SAID_AGAIN
+    if kind in (GO, META) or cut or len(folded.split()) <= FRAGMENT_WORDS:
+        return "" if (things(folded) & _WORK) - things(fold(f"{words} {said}")) else PART_OF_IT
+    return ""
+
+
+_THANKS = frozenset(fold("eso es todo tout alles okay thanks thank great good nice cool perfect fine alright gracias genial vale merci super parfait bedankt "
+                         "dank prima goed شكرا تمام ممتاز حلو").split())
+
+
+def _says_something(text: str) -> bool:
+    """More than "okay, thanks": there is something in it to do."""
+    folded = fold(text)
+    return bool(things(folded) or sites(text) or re.search(r"\d", folded) or len(
+        [w for w in folded.split() if w not in _LITTLE and w not in _THANKS and w not in _FILLER]) >= 2)
+
+
+_NEGATES = re.compile(r"^(?:no|nope|nee|non|لا)(?!\w) (?:just |now |i want |can you |please )*(?!it|them)\w")
+
+
 # =========================================================================== the judgement
 
 
@@ -612,6 +897,24 @@ class Held:
     offered: str = ""
 
 
+@dataclass
+class Work:
+    """One piece of work: a request, and everything the user settled for it since. It goes on through as many jobs as it
+    takes; ``goes_on`` says which later lines belong to it."""
+
+    drafts: Any  # its ``DraftTracker``: where to save, how many, what was asked for
+    words: str  # the request, in the user's words
+    at: float
+    state: str = NEW
+    later: list[tuple[str, str]] = field(default_factory=list)  # (what Voxling said before it, what they said for it)
+    why: str = ""  # how its last job ended
+    dropped: bool = False  # "stop", "never mind": only words that say so outright take it up again
+    steps: list[Any] = field(default_factory=list)  # what its jobs did (``end_state.Step``), for the look at the end
+
+    def all_words(self) -> str:
+        return " ".join([self.words, *(text for _said, text in self.later)])
+
+
 # Voxling asked or offered something. Words it was cut off in ("Since you") are neither.
 _OFFERED = re.compile(r"[?؟]|(?<!\w)(?:which one|which would|prefer|let me know|tell me|cual|prefieres|dime|lequel|laquelle|"
                       r"preferez|preferes|dites moi|dis moi|welke|liever|laat me weten|تفضل|تحب|اختار|احكيلي|قل لي)(?!\w)")
@@ -643,10 +946,14 @@ class Asked:
         self.tools = tools
         self.lines: list[Line] = []
         self.heard_n = 0  # lines heard; a sentence heard in two pieces counts twice
+        self.same_line = False  # the piece heard last went into the line before it
         self.held: Held | None = None
         self.news_site = ""  # what the user answered when asked which news site: not asked again
         self.unsure_asked = -1  # the line whose unclear job the user was asked about
         self.unfinished: tuple[str, float] | None = None  # a job that ended with something left, and when
+        self.works: list[Work] = []  # the user's pieces of work, the latest last
+        self.on: tuple[Work, str, int] | None = None  # the newest line goes on with this work: how, and which line
+        self.taken = -1  # the line a job took up by itself when it was about to end (``newer_words``)
         self.checks: list[tuple[str, str, float]] = []  # (verdict, why, seconds) of each job, for tests and probes
 
     # ------------------------------------------------------------------ what is said
@@ -664,7 +971,8 @@ class Asked:
         now, said = self.tools.h.clock(), self._spoken()
         self.heard_n += 1
         last = self.lines[-1] if self.lines else None
-        if last is not None and not said and now - last.at <= PIECES_S:
+        self.same_line = last is not None and not said and now - last.at <= PIECES_S
+        if self.same_line:
             last.text, last.at, last.used = f"{last.text} {text}"[-2000:], now, False
         else:
             self.lines.append(Line(text, now, said))
@@ -682,8 +990,196 @@ class Asked:
         held.answers.append(text)
         held.offered = held.offered or (said if _offered(said) else "")
 
-    def job_ended(self, job: str, *, finished: bool) -> None:
+    def job_ended(self, job: str, *, finished: bool, work: Work | None = None, why: str = "") -> None:
         self.unfinished = None if finished else (job, self.tools.h.clock())
+        if work is not None:
+            work.state, work.why = DONE if finished else OPEN, " ".join(why.split())[:400]
+            work.at = self.tools.h.clock()
+
+    # ------------------------------------------------------------------ which work a line belongs to
+
+    def line_for(self, text: str) -> bool:
+        """The user's line, just heard: the request it belongs to is the one that counts from now on
+        (``SkillRunner.drafts``). True: it only answered "where should I save it?".
+
+        A line that goes on with unfinished work keeps everything settled for it; any other line is a request of its
+        own, which knows nothing of the folder or the counts of the one before."""
+        from ...skills.runner import DraftTracker
+
+        skills, now = self.tools.skills, self.tools.h.clock()
+        self.on = None
+        self.works = [w for w in self.works if now - w.at <= WORK_S or w.state == RUNNING][-KEEP_WORKS:]
+        said = self.lines[-1].said if self.lines else ""
+        before = skills.drafts
+        if before.save.hear(text):  # "on the desktop": the same request goes on
+            work = self._work_of(before)
+            if work is not None:
+                self._joined(work, ANSWERS, before.save.question or said, text, before)
+            return True
+        for work in reversed(self.works):  # ... also with another line said in between ("what's the weather?")
+            if work.drafts is not before and not work.dropped and work.drafts.save.hear(text):
+                self._joined(work, ANSWERS, work.drafts.save.question or said, text, work.drafts)
+                return True
+        work, how = self._belongs(text, said)
+        if work is not None and work.state == DONE:  # "do it again": the same work once more, from the start
+            drafts = DraftTracker(text)
+            drafts.save = work.drafts.save.again()
+            drafts.save.go_on(text)
+            work = Work(drafts, work.words, now, later=list(work.later))
+            self._keep(work)
+            self._joined(work, how, said, text, drafts)
+            return False
+        if work is not None:
+            save, open_question = work.drafts.save, work.drafts.save.waiting
+            if work.state == RUNNING:
+                work.drafts.save.go_on(text)  # the job that runs saves there from now on
+                drafts = work.drafts
+            else:
+                last = getattr(skills, "last_doc", None) or {}
+                drafts = work.drafts.goes_on(text, made_document=last.get("request") is work.drafts)
+            if open_question and save.waiting:  # it was no answer to "where should I save it?" ("what?")
+                drafts.save = save.after_unanswered(text)
+            self._joined(work, how, said, text, drafts)
+            return False
+        drafts = DraftTracker(text)
+        if before.save.waiting:
+            # Voxling asked "where should I save it?" and this line was no answer ("what?"): the request still
+            # stands, and the next question is plainer (then it is settled, never asked in a loop).
+            drafts.save = before.save.after_unanswered(text)
+        skills.drafts = drafts
+        if kind_of(text) in (REQUEST, LOOK):
+            self._keep(Work(drafts, " ".join(text.split()), now))
+        return False
+
+    def _belongs(self, text: str, said: str) -> tuple[Work | None, str]:
+        """The work a line goes on with, and how. Words that say so outright ("continue", "I passed the check") take up
+        what is unfinished before what is done; anything else can only be about the latest work, unless it asks for an
+        earlier one all over again."""
+        if not self.works:
+            return None, ""
+        cut = self._cut_in_two(said)
+        latest = self.works[-1]
+        verdict, _rest, more = _said_outright(text)
+        if verdict < 0:
+            for work in self.works:
+                work.dropped = work.dropped or (work is latest and work.state != RUNNING)
+            return None, ""
+        order = [w for w in reversed(self.works) if w.state != DONE] + [w for w in reversed(self.works) if w.state == DONE]
+        started = [w for w in order if w.state != NEW]
+        if verdict > 0 and (more or _THE_SAME.search(fold(text))) and latest.state == DONE:
+            order = [latest, *(w for w in order if w is not latest)]
+        elif verdict > 0 and started and not (latest.state == NEW and _offered(said)):
+            order = started + [w for w in order if w.state == NEW]
+        for work in order:
+            how = goes_on(text, work.all_words(), work.state, said=said, cut=cut and work is latest)
+            if how and (how == SAYS_SO or not work.dropped and (work is latest or how == SAID_AGAIN)):
+                return work, how
+        return None, ""
+
+    def _cut_in_two(self, said: str) -> bool:
+        """The line before was the first half of this one: nothing (or a word or two) was said in between."""
+        if self.same_line or len(self.lines) < 2:
+            return self.same_line
+        a, b = self.lines[-2:]
+        return b.at - a.at <= GOING_ON_S and len(said.split()) <= CUT_WORDS and not _offered(said)
+
+    def _work_of(self, drafts: Any) -> Work | None:
+        return next((w for w in reversed(self.works) if w.drafts is drafts), None)
+
+    def _keep(self, work: Work) -> None:
+        self.works = [w for w in self.works if w is not work and not (w.state == NEW and work.state == NEW)] + [work]
+        del self.works[:-KEEP_WORKS]
+
+    def _joined(self, work: Work, how: str, said: str, text: str, drafts: Any) -> None:
+        """A line belongs to this work: it is the one the user talks about now."""
+        work.later = [*work.later, (said if _offered(said) else "", " ".join(text.split())[:600])][-8:]
+        work.drafts, work.dropped = drafts, False
+        self.tools.skills.drafts = drafts
+        self.on = (work, how, self.heard_n)
+        if work.state != NEW:
+            log.info("asked: the line goes on with the work before it (%s, %s)", how, work.state)
+
+    def _on_now(self) -> tuple[Work, str] | None:
+        """The work the newest line goes on with, while nothing was started for that line."""
+        on = self.on
+        return on[:2] if on is not None and on[2] == self.heard_n and self.lines and not self.lines[-1].used else None
+
+    def started(self) -> Work:
+        """A job or a step starts for the user's request now."""
+        drafts, now = self.tools.skills.drafts, self.tools.h.clock()
+        work = self._work_of(drafts)
+        if work is None:
+            work = Work(drafts, self.lines[-1].text if self.lines else drafts.request, now)
+        self._keep(work)
+        work.state, work.at, work.dropped = RUNNING, now, False
+        return work
+
+    def step_ended(self, out: dict) -> None:
+        """A step of the live model's own ended: the work goes on from there when it failed, or asked something."""
+        work = self._work_of(self.tools.skills.drafts)
+        if work is not None and work.state == RUNNING and isinstance(out, dict):
+            work.state = OPEN if out.get("ok", "error" not in out) is False else DONE
+            work.at = self.tools.h.clock()
+
+    def stopped(self) -> None:
+        """The user stopped everything: what they say next answers no question of before, and only "continue" and the
+        like takes the work up again."""
+        for work in self.works:
+            work.dropped = True
+            work.drafts.save.asked = False
+
+    def something_else(self) -> bool:
+        """The newest line is a request of its own, although a job waits for an answer."""
+        work = self._work_of(self.tools.skills.drafts)
+        return bool(self.lines) and not self.lines[-1].used and self.on is None and (
+            work is not None and work.state == NEW and kind_of(self.lines[-1].text) == REQUEST)
+
+    def also(self, work: Work) -> None:
+        """More was asked for while ``work``'s job runs, and it does that too: the newest line is part of it now."""
+        drafts = self.tools.skills.drafts
+        line = self.lines[-1].text if self.lines else ""
+        if drafts is not work.drafts:
+            self.works = [w for w in self.works if w.drafts is not drafts]
+            work.later = [*work.later, ("", line[:600])][-8:]
+            self.tools.skills.drafts = work.drafts
+        if line:
+            work.drafts.add(line)
+
+    def newer_words(self, work: Work) -> str:
+        """What the user said since ``work``'s job began that goes on with it, and nothing has taken up: the job does
+        that before it ends. "" when there is nothing, or when it is something else."""
+        on = self._on_now()
+        text = self.lines[-1].text if self.lines else ""
+        if on is None or on[0] is not work or (on[1] == PART_OF_IT and not _says_something(text)):
+            return ""
+        for line in self.lines:
+            line.used = True
+        self.taken = self.heard_n
+        work.drafts.add(text)
+        log.info("asked: the user said more while the job was ending (%s): it does that too", on[1])
+        return text
+
+    def nothing_since(self, since: float) -> bool:
+        """Nothing has been heard since ``since``: the user's words may still be on their way."""
+        return not self.lines or self.lines[-1].at <= since
+
+    def same_again(self, work: Work | None) -> bool:
+        """The newest line is about the very thing ``work``'s job does ("the same event, on Friday at 7"), not one more."""
+        return (work is not None and self.on is not None and self.on[0] is work and self.on[2] == self.heard_n
+                and self.on[1] in (SAYS_SO, ANSWERS, SAID_AGAIN))
+
+    def did_it(self) -> bool:
+        """The work the newest line belongs to is done."""
+        return self.on is not None and self.on[2] == self.heard_n and self.on[0].state == DONE
+
+    def said_since(self, work: Work | None) -> str:
+        """For the note about a job that did not work: the user has said more for it since, and that counts."""
+        on = self._on_now()
+        if work is None or on is None or on[0] is not work:
+            return ""
+        quoted = self.lines[-1].text[:400].replace('"', "'")
+        return (f' But since that job began the user has said: "{quoted}". That counts now: call task with op delegate '
+                "and do it, and don't tell them about the earlier try or ask for anything they have said.")
 
     def _carries_on(self, job: str) -> bool:
         """The rest of a job that ended unfinished after the user's latest words (a question asked while it ran)."""
@@ -722,14 +1218,19 @@ class Asked:
                     "Not done here: Voxling kept the user's whole request while they chose. Call task with op delegate "
                     "and text: their answer; it does all of it.")}
             self._answered(held)
+            self.started()
             return None
         now = self.lines[-1]
-        if now.used:
+        on = self._on_now()
+        if now.used or (on is not None and on[0].state in (OPEN, DONE)):
+            now.used = True
+            self.started()
             return None  # the steps of a request that is under way
         held = await self._choice(now.text)
         if held is not None:
             if held.answers:  # the model asked by itself, and this is the answer
                 self._answered(held)
+                self.started()
                 return None
             return self._waiting(held, first=True)
         if skill in _WHOLE_JOBS or (skill == "web.open" and _several(args)):
@@ -739,6 +1240,7 @@ class Asked:
             if verdict.what == ANSWER:
                 return self._refused(verdict, step=True)
         now.used = True
+        self.started()
         return None
 
     def _hands_over(self) -> bool:
@@ -758,22 +1260,37 @@ class Asked:
             return job, None
         if answers:
             verdict = judge(job, self.lines)
-            return job, self._refused(verdict) if verdict.what == ANSWER else None
+            if verdict.what == ANSWER:
+                return job, self._refused(verdict)
+            for line in self.lines:  # the job that waited has their words now
+                line.used = True
+            return job, None
         held = self._held_now()
         if held is not None:
             return (job, self._waiting(held)) if self._undecided_yet(held) else (self._whole(held, job), None)
         held = await self._choice(job)
         if held is not None:
             return (self._whole(held, job), None) if held.answers else (job, self._waiting(held, first=True))
-        if self.lines[-1].used:  # nothing new was said: the same work again, or the rest of it?
+        on = self._on_now()
+        if on is None and self.lines[-1].used:  # nothing new was said: the same work again, or the rest of it?
             again = getattr(self.tools.h, "already_done", None)
             note = await again(job) if callable(again) else ""
             if note:
                 self.checks.append(("already done", "", time.perf_counter() - started))
                 return job, {"started": False, "status": "already_done", "note": note}
-        verdict = Verdict(RUN, "the rest of the job that just ended") if self._carries_on(job) else judge(job, self.lines)
-        if verdict.what != RUN and await self._more_words():
+        if self._asked_to_go_on(on):
+            verdict = Verdict(RUN, f"goes on with the work before it: {on[1]}", GO)
+        elif self._carries_on(job):
+            verdict = Verdict(RUN, "the rest of the job that just ended")
+            left = next((w for w in reversed(self.works) if w.state == OPEN), None)
+            if left is not None:  # a question asked meanwhile is not the request the rest is for
+                self.tools.skills.drafts = left.drafts
+        else:
             verdict = judge(job, self.lines)
+        if verdict.what != RUN and await self._more_words():
+            on = self._on_now()
+            verdict = Verdict(RUN, f"goes on with the work before it: {on[1]}", GO) if (
+                self._asked_to_go_on(on)) else judge(job, self.lines)
         if verdict.what == UNSURE:
             verdict = await self._decide(job, verdict)
         took = time.perf_counter() - started
@@ -788,7 +1305,38 @@ class Asked:
                 "whether they want it, and wait. If they say yes, call task again with the same text.")}
         for line in self.lines:
             line.used = True
+        if on is not None and on[0].state == OPEN and (on[1] not in (ANSWERS, PART_OF_IT) or self._about(job, on[0])):
+            job = self._all_of(on[0], job)
         return job, None
+
+    @staticmethod
+    def _asked_to_go_on(on: tuple[Work, str] | None) -> bool:
+        """Their words take up work that ended: "continue" is asked for, "okay, thanks" is judged like any line."""
+        return on is not None and on[0].state in (OPEN, DONE) and on[1] != PART_OF_IT
+
+    @staticmethod
+    def _about(job: str, work: Work) -> bool:
+        """The job's text is about this work, or is in another language than its words."""
+        words = work.all_words()
+        a, b = fold(job), fold(words)
+        return bool(things(a) & things(b) or content(a) & content(b) or sites(job) & sites(words)
+                    or (spoken_language(words) or "en") != (spoken_language(job) or "en"))
+
+    def _all_of(self, work: Work, job: str) -> str:
+        """The job for work that goes on: the whole request, what the user settled since, and how the try before
+        ended. The live model hands over "continue", and the worker would know neither the six articles nor the folder."""
+        *earlier, (_said, now) = work.later or [("", self.lines[-1].text)]
+        parts = [f'The user\'s whole request, in their words: "{work.words[:1500]}"']
+        for said, text in earlier:
+            parts.append(f'Voxling said: "{said[-240:]}" They answered: "{text}"' if said else f'Then they said: "{text}"')
+        parts.append(f"An earlier try did not finish it{': ' + work.why if work.why else '.'}")
+        parts.append(f'Now they say: "{now}"')
+        if fold(job) != fold(now) and self._about(job, work):
+            parts.append(f"In short: {job[:600]}")
+        parts.append("Go on with this same work now and do all of it that is not there yet; do nothing twice. Everything "
+                     "they said above still holds (where to save, how many, the format, the site, the app, the calendar): "
+                     "never ask about it again. Where two of their lines differ, the later one counts.")
+        return "\n".join(parts)[:4000]
 
     async def _more_words(self) -> bool:
         """The service hears the user before it has written their words out: wait for a line that is on its way."""
@@ -949,7 +1497,10 @@ class Asked:
         answer = " ".join(held.answers)
         if held.news and answer and not _YOU_PICK.search(fold(answer)):
             self.news_site = answer[:200]
-        self.tools.skills.drafts = DraftTracker(f"{held.request} {answer}".strip())
+        drafts = DraftTracker(f"{held.request} {answer}".strip())
+        self.tools.skills.drafts = drafts
+        self.on = None
+        self._keep(Work(drafts, held.request, self.tools.h.clock(), later=[(held.offered, answer)] if answer else []))
         for line in self.lines:
             line.used = True
 
@@ -1029,5 +1580,5 @@ def question() -> Any:
                  "them; or they asked for something else")
 
 
-__all__ = ["ANSWER", "ASK", "RUN", "UNSURE", "Asked", "Held", "Line", "asks_choice", "is_news_page", "judge", "kind_of",
-           "news_without_site"]
+__all__ = ["ANSWER", "ASK", "RUN", "UNSURE", "Asked", "Held", "Line", "Work", "asks_choice", "goes_on", "is_news_page",
+           "judge", "kind_of", "news_without_site"]
