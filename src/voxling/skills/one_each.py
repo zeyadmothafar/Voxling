@@ -32,6 +32,13 @@ NAME = "web.articles_to_docs"
 # The skills whose results tell what the items are and which document holds which, and those that write a document.
 TELL = frozenset({"web.links", "web.read", "web.open", NAME, "office.word_new", "office.word_many", "office.excel_to_word"})
 WRITES = frozenset({"office.word_new", "office.word_append", "office.word_many", NAME})
+# What a step does with documents that are there: it puts them in an email or changes them; or it only reads or opens them.
+_HANDLES = frozenset({"web.mail_with_files", "web.mail_draft", "web.mail_attach", "web.email", "office.outlook_draft", "office.word_rewrite",
+                      "office.word_replace", "office.word_append", "office.word_save"})
+_READS = frozenset({"office.word_read", "office.word_open", "files.read", "files.find_and_read", "files.open"})
+_WORD_FILE = re.compile(r"\.(?:docx?|docm|dotx?|rtf|odt)$", re.I)
+# Mail and calendar pages are where work is done, never an article to summarise.
+_APPS = re.compile(r"^(?:mail|calendar|contacts)\.google\.com|^outlook\.(?:live|office|office365)\.com|^mail\.yahoo\.com")
 _SMALL = frozenset("that this with from have will your they their about after into over what when more than been were says said also which would could "
                    "para como sobre este esta pour dans avec plus cette sont voor deze zijn naar heeft على الى التي الذي هذا هذه".split())
 
@@ -108,7 +115,7 @@ class Items:
         if name == "web.open":
             urls = [*(data.get("urls") or []), *([data["url"]] if isinstance(data.get("url"), str) else [])]
             have = {key(x.url) for x in self.opened}
-            self.opened += [Item(str(u)) for u in dict.fromkeys(urls) if isinstance(u, str) and key(u) not in have]
+            self.opened += [Item(str(u)) for u in dict.fromkeys(urls) if isinstance(u, str) and key(u) not in have and not _APPS.match(key(u))]
 
     def _page(self, p: dict) -> None:
         new = Item(str(p.get("url") or ""), str(p.get("headline") or ""), str(p.get("title") or ""), str(p.get("text") or ""),
@@ -354,6 +361,24 @@ def made(steps: Iterable[Any], items: list[Item], n: int, request: str = "") -> 
             doc.item = next((i for i in range(len(items)) if i not in taken), None)
             taken |= {doc.item} if doc.item is not None else set()
     return list(out.values())
+
+
+def used(steps: Iterable[Any], *, read: bool = False) -> set[str]:
+    """The Word documents these steps attached to an email or changed, by file name (one step names a file, another its whole path).
+    ``read``: also those they only read or opened."""
+    out: set[str] = set()
+    for s in steps:
+        if not s.ok or s.name not in _HANDLES and not (read and s.name in _READS):
+            continue
+        d, mail = s.data, s.data.get("email") if isinstance(s.data.get("email"), dict) else {}
+        found = [d.get(k) for k in ("path", "document")] if s.name.startswith(("office.word", "files.")) else []
+        for rows in (d.get("documents"), d.get("paths"), d.get("attachments"), d.get("attached"), mail.get("attachments"), s.args.get("attachments")):
+            found += [x.get("path") or x.get("document") if isinstance(x, dict) else x for x in rows] if isinstance(rows, list) else []
+        names = {PureWindowsPath(str(x)).name.casefold() for x in found if x}
+        # A document that was never saved has a name without an ending; "path" and "document" of one step are one.
+        files = {n for n in names if _WORD_FILE.search(n)}
+        out |= files or {n for n in names if "." not in n}
+    return out
 
 
 def adds_another(spec: dict, name: str, docs: list[Made], items: list[Item]) -> bool:

@@ -350,6 +350,56 @@ def test_an_email_voxling_did_not_write_is_translated_in_place(monkeypatch, fast
     assert page.clip == ("text", "the user's own clipboard")
 
 
+class Spaced(RichMail):
+    """A page that does not tell its empty lines the way the copied HTML has them. ``since``: only from that many pastes on."""
+
+    since = 0
+
+    def body_lines(self, element):
+        lines = super().body_lines(element)
+        return [b for b in lines if b.kind != "blank"] if len(self.pastes) >= self.since else lines
+
+
+@pytest.mark.parametrize("since", [0, 1])
+def test_a_translated_body_is_proven_by_its_words_its_parts_and_its_direction(monkeypatch, fast, launched, tmp_path, caplog, since):
+    """23 Dec 2026, 22:09: "edit: pasting the body (try 1): layout", right to left as read on the screen, and still "not confirmed":
+    every word was read back, once and in order; only the empty lines did not read the same."""
+    monkeypatch.setattr(summarize, "provider_for", lambda ctx: Model())
+    page = Spaced(html=TRIP + SIGNATURE, page_subject="Your trip")
+    page.since = since
+    with caplog.at_level("INFO", logger="voxling.skills.webmail"):
+        result = draft(page, monkeypatch, tmp_path, edit=True, translate_to="Arabic", rtl=True)
+    assert "(try 1): layout" in caplog.text and len(page.pastes) == 1
+    assert result.ok and result.verified is True and result.data["direction"] == "rtl", result.summary
+    assert "Do not say" not in result.summary and "came out differently" not in result.summary
+    assert ("empty lines" in result.summary) is bool(since), "what does look different is told"
+    line = next(r.getMessage() for r in caplog.records if "the layout:" in r.getMessage())
+    assert "written h1 p5 li2 blank1; shown h1 p5 li2 blank0" in line and "دانا" not in line and "Sam" not in line, line
+
+
+@pytest.mark.parametrize("keeps, verified", [(True, True), (False, None)])
+def test_a_new_email_is_proven_by_its_words_and_parts_too(monkeypatch, fast, launched, tmp_path, keeps, verified):
+    page = Spaced(html=SIGNATURE, keeps_headings=keeps, page_subject="Six")
+    result = draft(page, monkeypatch, tmp_path, service="gmail", to=["dana@example.com"], subject="Six",
+                   body=SIX + "\n\nمع التحية\n\nسام")
+    assert result.ok and result.verified is verified and result.data["direction"] == "rtl", result.summary
+    assert ("came out differently" in result.summary) is not keeps
+
+
+def test_a_translated_body_that_lost_its_headings_is_not_called_proven(monkeypatch, fast, launched, tmp_path):
+    monkeypatch.setattr(summarize, "provider_for", lambda ctx: Model())
+    page = RichMail(html=TRIP + SIGNATURE, keeps_headings=False)
+    result = draft(page, monkeypatch, tmp_path, edit=True, translate_to="Arabic", rtl=True)
+    assert result.ok and result.verified is None and "its layout came out differently" in result.summary
+
+
+def test_a_translated_body_that_does_not_run_right_to_left_is_not_called_proven(monkeypatch, fast, launched, tmp_path):
+    monkeypatch.setattr(summarize, "provider_for", lambda ctx: Model())
+    page = Spaced(html=TRIP + SIGNATURE, keeps_direction=False, rtl_keyboard=False)
+    result = draft(page, monkeypatch, tmp_path, edit=True, translate_to="Arabic", rtl=True)
+    assert result.verified is False and "NOT right to left" in result.summary
+
+
 def test_a_translation_without_a_text_model_changes_nothing_and_says_how_to_go_on(monkeypatch, fast, launched, tmp_path):
     def none(ctx):
         raise summarize.Unavailable("no text model is set up")

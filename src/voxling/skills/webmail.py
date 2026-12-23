@@ -1371,6 +1371,31 @@ def _caret(ui: Any, target: Any) -> bool:
     return bool(caret is not None and target is not None and caret(target))
 
 
+def _kinds(lines: Iterable[Block], *kinds: str) -> list[str]:
+    """What the lines are, in order, without the empty ones; only ``kinds`` when given."""
+    return [b.kind for b in lines if _flat(b.text) and (not kinds or b.kind in kinds)]
+
+
+def _parts_kept(now: Iterable[Block], want: Iterable[Block]) -> bool:
+    """Every heading and every list point is there, in order. (Empty lines and line breaks are not looked at.)"""
+    parts = (markup.HEADING, *markup.LISTS)
+    return _kinds(now, *parts) == _kinds(want, *parts)
+
+
+def _proven(outcome: dict[str, Any], want: Iterable[Block]) -> bool:
+    """A body with state "layout" that is there as asked all the same: every word was read back, once and in order, and so was
+    every heading and list point. Only its empty lines or line breaks look different, which is told and is no doubt."""
+    now = outcome.get("shown")
+    return outcome.get("state") == "layout" and now is not None and now.exact and _parts_kept(
+        now.lines, [*want, *(outcome.get("kept") or [])])
+
+
+def _counts(lines: Iterable[Block]) -> str:
+    """``h6 p12 li9 blank5``: a body's layout for the log, without a word of it."""
+    kinds = ["blank" if b.kind == markup.BLANK else "li" if b.kind in markup.LISTS else b.kind for b in lines]
+    return " ".join(f"{k}{kinds.count(k)}" for k in ("h", "p", "li", "blank"))
+
+
 def _settled(ui: Any, hwnd: int, before: Shown) -> Shown:
     """The body once the page has stopped changing it: two reads in a row that say the same and are not ``before``."""
     end = CLOCK() + PASTE_WAIT_S
@@ -1440,6 +1465,9 @@ def put_body(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, *, star
     for attempt in range(2):
         state, now = _paste(ui, hwnd, clip, body, before, start)
         log.info("edit: pasting the body (try %d): %s", attempt + 1, state)
+        if state == "layout":
+            log.info("edit: the layout: written %s; shown %s; shown before %s", _counts([*body.lines, *body.keep]), _counts(now.lines),
+                     _counts(before.lines))
         if state in ("ok", "layout"):
             return {"state": state, "how": "paste", "body": now.body(), "shown": now}
         if state in ("no_body", "not_selected", "no_clipboard"):
@@ -1621,6 +1649,12 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str) -> dict
         return {"state": "moved", "how": "", "body": shown(ui, hwnd).body()}
     with _Clip(ui) as clip:
         out = put_body(ui, hwnd, clip, body, before, old_html=old_html)
+    after = out.get("shown")
+    if out["state"] == "layout" and before.exact and after.exact and _kinds(after.lines) == _kinds(before.lines) and (
+            any(b.kind == markup.BLANK for b in after.lines) or not any(b.kind == markup.BLANK for b in before.lines)):
+        # Every word is there, once and in order, and the page shows it line for line as it showed the text before: only the
+        # copied HTML tells its empty lines in another way than the page does (23 Dec 2026: a translation called not confirmed).
+        out["state"] = "ok"
     new_subject = (got[len(found)] or "") if subject and len(got) > len(found) else ""
     return {**out, "rtl": rtl, "subject": new_subject.strip(), "left": left, "kept": keep, "lines": lines}
 
@@ -1830,6 +1864,9 @@ def _translated_said(outcome: dict[str, Any], language: str) -> str:
 def _layout_said(outcome: dict[str, Any], want: list[Block]) -> str:
     """The text is there, once, but the page shows another layout than the one written."""
     now = outcome.get("shown")
+    if _proven(outcome, want):
+        return ("Every word of the new text is in the body, once and in order, and so is every heading and list point (read back "
+                "from the page). Only the empty lines or line breaks may look different: do not write the body again. ")
     return (f"Every word of the new text is in the body, once, but its layout came out differently: Voxling wrote "
             f"{markup.said(want)}, and the email shows {markup.said(now.lines if now else [])}. Tell the user exactly "
             "that in one sentence; do not write the body again. ")
@@ -2038,7 +2075,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         if outcome.get("how"):
             data["body_how"] = outcome["how"]
         verified: bool | None = bool(done) and not unchecked and not failed
-        if layout or outcome.get("left"):
+        if layout and not _proven(outcome, lines) or outcome.get("left"):  # the direction is read by itself, below
             verified = None if verified else verified
         # Left to right only when that is what was asked, or what the language of a translation runs.
         turn = "body" not in failed and bool(want or (want is False and (outcome.get("rtl") is False
@@ -2224,7 +2261,8 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     result.summary = result.summary.strip()
     if result.ok:
         # Never "failed": the email is open, and a retry would open a second one. The model hears what is missing.
-        whole = not missing and outcome.get("state") != "layout" and data.get("direction", "rtl") == "rtl"
+        whole = not missing and data.get("direction", "rtl") == "rtl" and (
+            outcome.get("state") != "layout" or _proven(outcome, markup.parse(str(args.get("body") or ""))))
         result.verified = result.verified is not False if whole else None
         if whole:
             result.seen = "; ".join(x for x in (result.seen, "the new email shows in the browser with its fields "
