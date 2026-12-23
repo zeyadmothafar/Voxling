@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-23: An event for Friday was saved on Wednesday, and Google Calendar events were left for the user to save
-Status: Fixed (branch `claude/event-day-and-save-cbd2ec`, not merged; not yet tried in the real Teams or Google Calendar).
+Status: Pushed (not yet tried in the real Teams or Google Calendar).
 
 **Seen.** "Create a new event for next Friday at 7 pm" was put in Teams on Wednesday 23 December, the day it was made, and
 Voxling said Friday 25 December. "Create the same event on my Gmail calendar" opened a filled form and told the user to save it.
@@ -59,7 +59,7 @@ in each other's way and pass when run again.
 ---
 
 ## 2026-12-23: Asked twice where to save, and a request lost behind an old job's report
-Status: Fixed.
+Status: Pushed.
 
 **Seen.** Two conversations on `fce9377`.
 1. "Take the top six Reuters articles ... put each summary in a new Word document." "Where should I save the documents?" "On the
@@ -108,7 +108,7 @@ Office, windows, browsers and other parts of the PC someone was using).
 ---
 
 ## 2026-12-23: A cough or a sneeze stopped Voxling in the middle of an answer
-Status: Fixed.
+Status: Pushed.
 
 **Seen.** "when its talking if i sneeze or cough it stops talking." The rest of the answer was gone. On 18 Dec the opposite had been
 reported: the user tried to interrupt and it kept talking. Both have to hold.
@@ -180,7 +180,7 @@ tests that need the real screen or sound device were left out, since the PC was 
 ---
 
 ## 2026-12-23: The caption showed a sentence only when it was finished, not the words as they are spoken
-Status: Fixed.
+Status: Pushed.
 
 **Asked.** "Can we stream what the agent says in the captions in realtime as it talks?" On 16 December the caption had stuttered
 ("The", then "The presentation", then the whole sentence), so since then it showed whole sentences, often a second before or
@@ -220,7 +220,7 @@ loudspeaker, a real browser or real Office.
 ---
 
 ## 2026-12-23: A fix was tried in the old installed app by mistake
-Status: Fixed, not pushed yet.
+Status: Pushed.
 
 **Seen.** Two of the user's five tries that morning ran in the installed Voxling, which was older than the code: an event clicked
 together in Teams, and an answer that began in Arabic. Both versions said 0.5.4 and look the same, and the desktop icon opens
