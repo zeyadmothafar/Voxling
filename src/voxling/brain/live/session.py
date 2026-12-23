@@ -559,6 +559,7 @@ class LiveSession:
         self._progress = 0  # changes invalidate pending reminders, even for identical requests
         self._interrupted = False
         self._drop_audio = False  # the user talked over this answer: its remaining audio is not played
+        self._voice_waits = False  # Voxling's voice is paused while a sound over it is judged (_wait_with_voice)
         self.nudge_s = NUDGE_S  # tests shorten it
         self._turn_said = ""  # what the model said in its current turn
         self._turn_tools = 0  # tool calls in its current turn
@@ -1275,6 +1276,10 @@ class LiveSession:
                         reset()
                 except Exception:
                     log.debug("detector reset failed", exc_info=True)
+            judge = self._judge
+            if judge is not None:
+                judge.reset()
+            self._wait_with_voice(False)  # nobody judges the sound it waited for any more
             if self._running:
                 self._spawn(self._send_audio_end())
             self._awaiting = True
@@ -1316,6 +1321,8 @@ class LiveSession:
                     log.warning("sending audio failed", exc_info=True)
                 continue
             out = pcm
+            judge = self._judge
+            held_back = False
             if d.echo is not None:
                 try:
                     if echo_reference is None:
@@ -1323,14 +1330,29 @@ class LiveSession:
                     else:
                         playing, level = echo_reference()
                     out = d.echo.process(pcm, playing, level)
-                    if getattr(d.echo, "heard_user", False) is True:  # this chunk opened it for the user's voice
-                        self._barge_in("the echo guard heard the user over Voxling")
+                    if judge is None and getattr(d.echo, "heard_user", False) is True:
+                        self._barge_in("the echo guard heard the user over Voxling")  # this chunk opened it for them
                 except Exception:
                     log.warning("echo guard failed", exc_info=True)
                     out = pcm
             if not self._mic_level_cb:
                 self._mic_level = _rms(out)
-            if d.detector is not None:
+            if judge is not None:
+                # Words or a cough? Until that is known the voice waits, and the service gets silence instead: it
+                # would cut the answer it is making, or start one to a cough. Then the sound goes out whole, or not.
+                heard = judge.feed(out, voice=self._speaker_has_audio(), strict=self._at_work())
+                out, held_back = heard.out, heard.held_back
+                if heard.speech:
+                    self._barge_in("the user started speaking")
+                else:
+                    if heard.other or (self._voice_waits and not heard.pause):
+                        shut = getattr(d.echo, "shut", None)
+                        if shut is not None:
+                            shut()
+                    self._wait_with_voice(heard.pause)
+            # Silence the judge put in place of a sound says nothing about the room: the detector only needs it to
+            # tell that speech is over.
+            if d.detector is not None and not (held_back and not getattr(d.detector, "speaking", False)):
                 try:
                     change = d.detector.feed(out)
                 except Exception:
@@ -1339,7 +1361,8 @@ class LiveSession:
                 if change in ("start", "end"):
                     self._timing_speech(change == "start", self.clock())
                 if change == "start":
-                    self._barge_in("the user started speaking")
+                    if judge is None:
+                        self._barge_in("the user started speaking")
                     self._turn_end_at = None  # a new start: the user speaks again, so their audio goes out
                     self._heard_speech = True
                     self._unheard_since = self.clock()
@@ -1481,7 +1504,8 @@ class LiveSession:
                     self._out_shown = done
                     d.events.caption("voxling", done, False)
         elif k == "activity":
-            if ev.active:
+            judge = self._judge
+            if ev.active and (judge is None or judge.speaking):  # else it heard a sound that was judged not to be
                 self._barge_in("the service heard the user")
             self._activity = bool(ev.active)
             self._activity_at = now
@@ -1605,6 +1629,44 @@ class LiveSession:
         self._timing_event(ev, now)
         self._update_state()
 
+    @property
+    def _judge(self) -> Any:
+        """What tells speech from a cough (``voice.judge.SpeechJudge``, on the echo guard), or None: without one,
+        and once it failed, every sound the echo guard or a detector takes for the user stops the voice."""
+        judge = getattr(self.d.echo, "judge", None)
+        return judge if judge is not None and getattr(judge, "active", False) is True else None
+
+    def _at_work(self) -> bool:
+        """Voxling answers or works on a request, so only the user's words may go to the service: a cough would cut
+        the answer being made or withdraw a step under way. Not while it waits for the user's answer to a
+        question: a soft "yes" must not be missed then."""
+        if self.tools.pending is not None or self._limit_ask is not None:
+            return False
+        return (self._model_turn_open or self._reply_since is not None or self._busy > 0
+                or bool(self.tools.job_running) or bool(self.tools.screen_running) or self._tool_tasks_running())
+
+    def _wait_with_voice(self, wait: bool) -> None:
+        """Pause Voxling's voice while a sound that may be the user is judged, and go on from the same place after
+        it. A speaker that can't pause (``hold``, ``resume``) plays on until it is judged."""
+        if wait == self._voice_waits:
+            return
+        speaker = self.d.speaker
+        hold, resume = getattr(speaker, "hold", None), getattr(speaker, "resume", None)
+        if hold is None or resume is None:
+            return
+        try:
+            if wait:
+                self._voice_waits = bool(hold())  # False: nothing to pause yet, so the next chunk asks again
+                if self._voice_waits:
+                    log.info("live: a sound over Voxling's voice, perhaps the user: it waits")
+            else:
+                self._voice_waits = False
+                if getattr(speaker, "held", False):
+                    log.info("live: that was not the user speaking: Voxling's voice goes on")
+                resume()
+        except Exception:
+            log.warning("pausing the speaker failed", exc_info=True)
+
     def _barge_in(self, why: str) -> None:
         """The user started talking while Voxling's voice still plays: stop it now.
 
@@ -1614,6 +1676,7 @@ class LiveSession:
         interrupts it."""
         if not self._running or self.muted or not self._speaker_has_audio():
             return
+        self._voice_waits = False  # what waited is dropped with the rest
         try:
             self.d.speaker.flush()
         except Exception:
@@ -4357,7 +4420,7 @@ class LiveSession:
             return "hearing", ""
         if self._busy and self._acting_label:
             return "acting", self._acting_label
-        if self._speaker_playing():
+        if self._speaker_playing() or self._voice_waits:
             return "speaking", ""
         asked = self._asked()
         if asked is not None and not self._busy:
