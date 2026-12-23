@@ -76,6 +76,54 @@ fails now and then.
 
 ---
 
+## 2026-12-23: Nothing was said after the user pressed Allow, and "Stop" got an answer
+Status: Fixed (on the branch `claude/tell-the-end-b08928`, not on GitHub yet; not yet tried in the app itself).
+
+**Seen.** On `a4770f3` Gemini answered a request for a deletion with nothing, so Voxling's own job did it and stopped at the question.
+The user pressed Allow, and the deletion ran for eight seconds and ended. Then nothing was said or shown for 12.5 s, until the user
+spoke again. For Gemini the deletion was still open, and it made the call once more. Later "Stop." over an explanation stopped the voice,
+and then it said that no task was running.
+
+**Why.** The end of a job is owed to the user (`report_owed`): the voice tells it, or it is shown as text. The end of a step after their
+yes was only a note to Gemini, and nobody watched whether it was told. One reminder was planned 6 s later, once, and it was dropped
+because the user had begun to speak at that moment. The request also kept its "waiting" from the job's end: a press on the card was not
+counted as an answer, the work still counted as open, and the last job still read "ask them now". The note said "It is done" even when
+nothing could check it. For "Stop", Gemini called `task` to stop a job, and the result was an error, which it read out.
+
+**What changed**
+- **How an answered step ended is owed until the user knows it** (`LiveSession.step_over`, `_watch_ends`). When the voice has said nothing
+  about it for 3.5 s, or ended its turn with nothing in it, it is asked once more. After that the end is shown above the orb. While
+  this is open, no other reminder goes out and no second job starts.
+- **The words are fixed and translated** (`silent.StepEnd`), not written by a model: "Done", "Not done", "This step did not work", or
+  "Voxling did this step, but could not check that it worked". "Done" needs a read-back. Clicks and keys alone do not count as one.
+- **Never over the user, never twice.** When they speak first, or press Esc, the end is shown at once and the note tells Gemini not to
+  tell it. An answer that comes after the text is neither heard nor shown, until the user speaks, Voxling sends a note or a step runs.
+- **After the answer nothing waits any more** (`step_decided`, `LiveTools._step_settled`): the press counts as an answer, the request is
+  no longer "waiting", the work is done (or open, when the request asks for more or the step failed), and the record of the job says how
+  it ended. A question still on its way to the voice is dropped. A step that was done is not run a second time for a late voice.
+- **An unproven step the user allowed is guarded**: "I have deleted it" is cut off when nothing saw it gone.
+- **"Stop" over an answer** (`overheard.stops_the_voice`): a line that only says stop, in the five languages, asks for no reply. The result
+  of `task` says that the voice has stopped and to say nothing, and what Gemini says to it all the same is not heard. "Stop the music",
+  "don't stop" and "stop, open Word instead" are not such lines. With a job, a step or a question open, stop works as before.
+
+**Not covered.** What the voice says is taken as telling the end once it has said anything in that turn; the words are not compared.
+The guard for an unproven "deleted" or "moved" (`done_claim`) does not know those words in Spanish, French and Dutch, and only some
+Arabic ones. A step that is still running when the conversation is ended has no
+end to show. Gemini's silence can't be made to happen, so that part is tested with a scripted model only.
+
+**Tests.** `test_live_tell_the_end.py`: 96. Of the first 83, 39 failed without the change. Two tests changed: `test_live_carry_on` expected an
+"Okay." after "Stop.", and `test_live_job_reliability` expected the request to be checked before the end was told. With real Gemini on
+stand-ins: `google_delete`, `google_delete_raised` and `interrupt`, two runs each, 6 of 6 right and every end told once. "Stop" over a real
+answer, seven times in five languages: silence each time; before the change it answered twice in three runs and went on explaining in the
+third. "Stop. What is the capital of France?" was answered. About $0.40 in all. Full suite in ten parallel parts: nine finished with
+11,156 passed and 4 failed. One was a real finding (the audit of who reads the user's memory) and is fixed; three need the
+real pointer, which Windows refused just then (most likely a locked screen). Of those, `test_win_shell` passed later; the two in
+`test_win_hooks` were not run again, since they send an event to the real mouse. The tenth part was stopped because it had become very slow; its 20 files passed in
+smaller groups, together with the tests near this change, after the last edits (2,834 passed). Tests that need the desktop, real
+Office, real browsers or the speakers were left out.
+
+---
+
 ## 2026-12-23: Teams reported an error for a press that worked, and Voxling said the event could not be deleted
 Status: Pushed (not yet tried in the real Teams, Outlook or Google Calendar).
 Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 4 of 4

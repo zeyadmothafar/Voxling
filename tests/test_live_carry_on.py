@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.overheard import stops_the_voice
 from voxling.skills.base import FunctionSkill, SkillResult
 from voxling.voice.stream import SpeakerStream
 
@@ -381,8 +382,10 @@ def test_a_word_stops_it_at_once_and_for_good(stop, cut):
             assert h.speaker.queued_ms == 0
             await push(h, LiveEvent("turn_complete"))
         await push(h, *said("Okay."), LiveEvent("transcript_out", final=True), LiveEvent("turn_complete"))
-        assert h.speaker.queued_ms == pytest.approx(1000) and whole_lines(h)[-1] == "Okay."
-        assert captions(h, "you")[-1] == stop and h.session._job_request == stop
+        # "Stop" ends in silence: not even an "Okay." is heard. "Wait" asks for a word back.
+        silence = stops_the_voice(stop)
+        assert h.speaker.queued_ms == pytest.approx(0 if silence else 1000) and (whole_lines(h)[-1] == "Okay.") != silence
+        assert captions(h, "you")[-1] == stop and h.session._job_request == ("" if silence else stop)
         assert h.backend.texts == [], "nothing makes it go on"
         await h.session.stop()
 
