@@ -435,6 +435,9 @@ def test_the_voice_and_the_receipt_say_deleted(monkeypatch):
         assert "The screen job is done" in said and "did not work" not in said and "it is gone" in said
         receipt = h.session._ledger.receipt()
         assert not receipt["not_done"] and receipt["changed"] == [{"text": f'Delete "{TITLE}"', "checked": True, "undo": False}]
+        done = h.session.final.steps[-1]  # what the check at the end of the request goes by
+        assert done.name == "screen_job" and done.out["settles"]["skill"] == events.NAME
+        assert done.out["settles"]["title"] == consent.fold(TITLE)
         await h.session.stop()
 
     asyncio.run(main())

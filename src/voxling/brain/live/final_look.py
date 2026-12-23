@@ -168,11 +168,14 @@ class FinalLook:
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
         return f"Steps done so far:\n{done}" + ("\nMade so far, from their results:\n" + _shown(made, 10) if made else "")
 
-    def screen_job_done(self, job: str, note: str) -> None:
-        """A screen job the live model started by itself was done, and checked: it counts for the request."""
+    def screen_job_done(self, job: str, note: str, settles: dict[str, str] | None = None) -> None:
+        """A screen job the live model started by itself was done, and checked: it counts for the request. ``settles``: the
+        skill's step it went on with, which no longer counts as not done."""
         n = len(self.steps)
-        self.note("screen_job", {"text": job}, {"ok": True, "status": "done", "result": note})
+        self.note("screen_job", {"text": job}, {"ok": True, "status": "done", "result": note,
+                                                **({"settles": settles} if settles else {})})
         if self.end is not None:
+            end_state.settle_with(self.end, self.steps[-1:], self.steps[:-1])
             self.end.there += end_state.made(self.steps[n:] or self.steps[-1:])
         self.open = None  # the look at an earlier end no longer holds
 

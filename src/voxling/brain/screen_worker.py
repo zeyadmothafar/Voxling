@@ -118,6 +118,7 @@ class WorkerOutcome:
     steps: list[str] = field(default_factory=list)  # what was done and what came of it (may quote typed text)
     ended: str = ""  # "gave_up" when Voxling stopped trying (out of steps or time, nothing changing)
     settled: tuple[str, str] | None = None  # (skill, its step in words): a skill's step that this job got done
+    settles: dict[str, str] | None = None  # the same for the check at the end: that skill, and its event's name and start
 
     @property
     def ok(self) -> bool:
@@ -1035,6 +1036,7 @@ class ScreenWorker:
             out.summary = f"Deleted: Voxling had pressed Delete for it, and looked at the calendar again: {seen}."
         if out.state == "done" and yes.skill:
             out.settled = (yes.skill, yes.step_text)
+            out.settles = {"skill": yes.skill, "title": yes.thing, "start": yes.clock}
 
     async def _run(self, job: str, started: float) -> WorkerOutcome:
         mode = getattr(self.settings, "mode", "")

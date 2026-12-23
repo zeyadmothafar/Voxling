@@ -1501,6 +1501,7 @@ class LiveTools:
         self.screen_text = ""
         self.screen_started = 0.0
         self.screen_last = ""
+        self.screen_settles: dict[str, str] | None = None  # the skill's step the last screen job did (``end_state``)
         self.screen_line = ""  # its newest progress line
         self.screen_cost = 0.0  # what its model calls cost in this conversation (USD, estimated)
         # The newest element table, reused while the same window shows the same screen.
@@ -4741,6 +4742,7 @@ class LiveTools:
             self.h.halted = False  # a new request after Esc twice
             self.screen_text, self.screen_started = text, self.h.clock()
             self.screen_last = self.screen_line = ""
+            self.screen_settles = None
             if not inline:
                 self._screen_for = self.asked.started()
             self.screen = asyncio.ensure_future(self._screen_work(text, client, inline=inline))
@@ -4828,6 +4830,7 @@ class LiveTools:
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
         settled = getattr(out, "settled", None)
+        self.screen_settles = getattr(out, "settles", None)
         if settled:  # a skill's step that did not get done there: the receipt has it as done, not as "not done"
             from ..receipt import CHANGED, CURRENT
 
@@ -4859,6 +4862,6 @@ class LiveTools:
                 ended(out.state, self.screen_last, text)
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
-                    "result": self.screen_last}
+                    "result": self.screen_last, **({"settles": self.screen_settles} if self.screen_settles else {})}
         (self.h.note if out.state == "stopped" else self._report)(note)
         return None

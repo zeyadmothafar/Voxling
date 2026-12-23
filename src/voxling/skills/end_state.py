@@ -30,6 +30,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Awaitable, Callable, Iterable
 
 from ..brain.evidence import skill_changes, skill_verdict
+from ..core.consent import fold
 from . import chart_wishes, counted, one_each
 from .counted import items_asked, spread
 
@@ -215,8 +216,31 @@ def _deletes(step: Step) -> bool:
     return step.name in ("office.calendar_event", "web.calendar") and step.args.get("action") == "delete"
 
 
+def _did_for(job: Step, earlier: Step) -> bool:
+    """A screen job did the deletion that this step of the calendar skill could not (it handed it over): the same event, by
+    its name and start. 23 Dec 2026: the event was gone, and the end still said that deleting it did not take."""
+    s = job.out.get("settles")
+    if not isinstance(s, dict) or job.verdict is not True or earlier.name != s.get("skill") or not _deletes(earlier):
+        return False
+    title, start = earlier.data.get("title") or earlier.args.get("title"), str(earlier.data.get("start") or "")
+    return bool(title) and fold(title) == s.get("title") and start in ("", s.get("start"))
+
+
+def settle_with(end: EndState, later: list[Step], earlier: list[Step]) -> None:
+    """What came after the look at the end did, or found done, some of what it lists as open: that is settled."""
+    for s in earlier:
+        if any(_made_good(x, s) for x in later):
+            for lines in (end.failed, end.doubts, end.visible, end.stumbles):
+                kept = [x for x in lines if x != s.words and not x.startswith(s.words + ": ")]
+                if len(kept) != len(lines):
+                    lines[:] = kept
+                    end.settled += [s.words] if s.words not in end.settled else []
+
+
 def _made_good(later: Step, earlier: Step) -> bool:
     """``later`` did, and read back, what ``earlier`` left open."""
+    if later.name == "screen_job" and _did_for(later, earlier):
+        return True
     if _FAMILY.get(later.name, later.name) != _FAMILY.get(earlier.name, earlier.name):
         return False
     if later.name == earlier.name and json.dumps(later.args, sort_keys=True, default=str) == json.dumps(

@@ -2444,7 +2444,7 @@ class LiveSession:
         steps.append(f"screen_job: {'ok, verified' if done else 'failed'}. {note}"[:220])
         if steps is self._job_steps:
             if done:  # the same work asked for again is known to be there (``FinalLook.already_done``)
-                self.final.screen_job_done(job.partition("\n(")[0], note)
+                self.final.screen_job_done(job.partition("\n(")[0], note, self.tools.screen_settles)
             self._note_evidence()
 
     def quiet_now(self) -> bool:
