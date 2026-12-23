@@ -4,6 +4,7 @@
     python scripts/speech_judge_bench.py make DIR --gemini    # ... and Gemini TTS voices that speak, cough and laugh
     python scripts/speech_judge_bench.py measure DIR          # every sound over Voxling's voice: what stops it, and when
     python scripts/speech_judge_bench.py measure DIR --src ../base/src    # another copy of Voxling, for "before"
+    python scripts/speech_judge_bench.py measure DIR --ears   # ... with a service that hears words: what ends the answer
     python scripts/speech_judge_bench.py fit DIR OUT.json     # weights for voice/judge.py from these sounds
 
 No microphone, speaker, screen or setting is used, and nothing is downloaded. A sound is mixed into what the
@@ -17,6 +18,11 @@ door), ``series_...`` (two or three of those in a row) and ``voice_<who>.wav`` (
 a little of it comes through the echo canceller with every sound, and is words). Each sound gets another voice, from
 another place in it. Recordings of real coughs can be put there under such a name and measured with the rest; mind
 their licence.
+
+With ``--ears`` the stand-in answers as gemini-4-live did on 23 Dec 2026 (``Ears``): it notices words a moment after they
+begin, cuts the answer it is still making (every second scene; else it has sent all of it), writes the words down and
+replies. It writes what DIR/heard.json says (``{"other_cough_Puck": ""}``), else the words that were said, "Achoo!" for
+that, and nothing for every other sound. An answer has ended when the user hears no more of it five seconds later.
 
 ``fit`` records what the judge hears of every sound, and fits a logistic regression on the memory of Silero VAD (128
 numbers for each 32 ms). It first checks itself on people and voices the fit has not heard (four folds). With
@@ -321,15 +327,81 @@ class Service:
         return nothing
 
 
+class Ears(Service):
+    """A service that hears: words, as gemini-4-live wrote them down, and when. ``whole``: it has sent all of its answer
+    when the sound comes; else it sends it a little ahead of the voice, and stops when it hears somebody speak."""
+
+    NOTICES_S, WRITES_S, GOES_ON_S, LEAD_S = 0.45, 0.7, 0.7, 3.0
+    cut_reply = drop_reply = None  # gemini-4-live cuts its reply by itself when a note comes in
+
+    def __init__(self, text: str, whole: bool, voice: np.ndarray, end: float) -> None:
+        super().__init__()
+        self.text, self.end = text, end
+        self.pcm, self.at = voice.astype("<i2").tobytes(), 0  # of its answer, and how much of it is sent
+        self.words, self.told = VOICE.split() * 9, 0
+        self.speaking, self.lead = True, 1e9 if whole else self.LEAD_S
+        self.heard_at, self.due = None, [(0.3, self._asked)]
+        self.now, self.handle = 0.0, None
+
+    async def send_audio(self, pcm: bytes) -> None:
+        self.sent.append(pcm)
+        x = np.frombuffer(pcm, "<i2").astype("float32")
+        if self.heard_at is None and self.text and self.now >= AT and np.sqrt((x * x).mean()) > 100:
+            self.heard_at = self.now
+            self.due += [(self.now + self.NOTICES_S, self._notices), (max(self.now, self.end) + self.WRITES_S, self._writes)]
+
+    async def send_text(self, text: str) -> None:
+        self.due += [(self.now + 0.1, lambda: self._say("interrupted", "turn_complete")),
+                     (self.now + self.GOES_ON_S, self._goes_on)]
+
+    def _say(self, *kinds: Any) -> None:
+        from voxling.brain.live.base import LiveEvent
+
+        for k in kinds:
+            self.handle(LiveEvent(k) if isinstance(k, str) else LiveEvent(k[0], **k[1]))
+
+    def _asked(self) -> None:
+        self._say(("activity", dict(active=True)), ("activity", dict(active=False)),
+                  ("transcript_in", dict(text="What did you find?")), ("transcript_in", dict(final=True)))
+
+    def _notices(self) -> None:
+        self._say(("activity", dict(active=True)))
+        if self.speaking:
+            self.speaking = False
+            self._say(("transcript_out", dict(final=True)), "interrupted", "turn_complete")
+
+    def _writes(self) -> None:
+        self._say(("activity", dict(active=False)), ("transcript_in", dict(text=self.text)), ("transcript_in", dict(final=True)))
+        self._say(("audio", dict(audio=self.pcm[:48_000])), ("transcript_out", dict(text="Yes?")),
+                  ("transcript_out", dict(final=True)), "turn_complete")
+
+    def _goes_on(self) -> None:
+        self.speaking, self.lead = True, self.now - 0.3 + self.LEAD_S - self.at / 48_000 + self.LEAD_S
+
+    def tick(self, now: float) -> None:
+        self.now = now
+        while self.speaking and now > 0.35 and self.at / 48_000 < now - 0.3 + self.lead and self.at < len(self.pcm):
+            piece, self.at = self.pcm[self.at : self.at + 24_000], self.at + 24_000
+            said, self.told = " ".join(self.words[self.told : self.told + 1]), self.told + 1
+            self._say(("audio", dict(audio=piece)), ("transcript_out", dict(text=said + " ")))
+            if self.at >= len(self.pcm):
+                self.speaking = False
+                self._say(("transcript_out", dict(final=True)), "turn_complete")
+        due, self.due = [d for d in self.due if d[0] <= now], [d for d in self.due if d[0] > now]
+        for _at, do in sorted(due, key=lambda d: d[0]):
+            do()
+
+
 class Silent:
     def __getattr__(self, name: str) -> Any:
         return lambda *a, **k: None
 
 
 async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Path | None = None, only_wait: bool = False,
-                detection: str = "standard", after: float = 1.6) -> dict[str, Any]:
+                detection: str = "standard", after: float = 1.6, ears: tuple[str, bool] | None = None) -> dict[str, Any]:
     """``sound`` (as loud as it is at the microphone) over ``voice``. ``only_wait``: nothing is judged, and whatever
-    would stop the voice only pauses it (for ``fit``: what is heard of the whole sound)."""
+    would stop the voice only pauses it (for ``fit``: what is heard of the whole sound). ``ears``: what the service
+    writes for the sound, and whether it had sent all of its answer."""
     from voxling.brain.live.session import LiveDeps, LiveSession
     from voxling.core.config import Settings
     from voxling.voice.echo import EchoCanceller, make_detector
@@ -357,7 +429,9 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
         if weights is not None:
             judge.WEIGHTS_PATH = weights
         guard.judge = judge.make_judge()
-    service = Service()
+    begin = AT - onset(sound)
+    after = 6.0 if ears else after
+    service = Ears(*ears, voice, begin + len(sound) / RATE) if ears else Service()
     session = LiveSession(LiveDeps(
         settings=settings, backend=service, mic=mic, speaker=speaker, capture=None, shell=None, elements=None,
         input_backend=None, monitor=None, gate=None, events=Silent(), brain=None, make_provider=lambda spec: None,
@@ -372,8 +446,10 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
         flush = speaker.flush
         speaker.flush = lambda *a, **k: (stops.append(now[0] - 100), flush(*a, **k))[1]
     pump = asyncio.ensure_future(session._audio_pump())
+    if ears:
+        service.handle, session._last_activity, session._started_at = session._handle, now[0], now[0]
+        session._send_frame = service.nothing  # there is no screen
 
-    begin = AT - onset(sound)
     dur = begin + len(sound) / RATE + after
     n = int(dur * RATE) + RATE
     heard = np.random.default_rng(0).standard_normal(n).astype("float32") * 32768 * 10 ** (r["noise"] / 20)
@@ -386,7 +462,11 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
     for k in range(int(dur / TICK)):
         t = k * TICK
         now[0] = 100 + t
-        if k == 15:
+        if ears:
+            service.tick(t)
+            if k % 3 == 0:
+                await session.tick()
+        elif k == 15:
             speaker.play(voice.astype("<i2").tobytes())
         buf = bytearray(frames * 2)
         speaker._callback(buf, frames, None, None)
@@ -419,13 +499,32 @@ async def scene(sound: np.ndarray, room: str, voice: np.ndarray, *, weights: Pat
     first = int(AT / TICK)
     silent = next((i for i in range(first, len(out) - 8) if max(out[i : i + 8]) < 40), None)
     return {"stop": None if stop is None else round(stop - AT, 3), "waited": round(waited, 2),
+            "ended": stop is not None or max(out[-50:]) < 40,
             "silent": None if silent is None else round(silent * TICK - AT, 3),
-            "early": any(s < AT - 0.02 for s in stops),
+            "early": any(0.4 < s < AT - 0.02 for s in stops),  # (the question itself empties the speaker)
             "failed": guard.judge is not None and guard.judge.failed if judge is not None else False,
             "sent": np.frombuffer(b"".join(service.sent), "<i2")}
 
 
 Scene = tuple[Path, str, float, Path, int]  # the sound, the room, how loud, Voxling's voice, a seed for the place in it
+
+
+def written(folder: Path) -> Any:
+    """What the service writes down for a sound of DIR (``--ears``)."""
+    file = folder / "heard.json"
+    known = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+
+    def text(name: str) -> str:
+        kind, what, who = name.split("_")
+        if name in known:
+            return known[name].strip()
+        if kind == "series":
+            return " ".join(filter(None, (text(f"other_{part}_{who}") for part in dict.fromkeys(SERIES[what]))))
+        if kind == "again":
+            return " ".join([text(f"soft_{what}_{who}")] * 2)
+        return "Achoo!" if what == "achoo" else "" if kind == "other" else (ANSWERS if kind == "answer" else WORDS)[what]
+
+    return text
 
 
 def _job(a: tuple[Scene, dict[str, Any]]) -> dict[str, Any]:
@@ -446,12 +545,15 @@ def sounds(folder: Path, every: int) -> tuple[list[Path], list[Path]]:
     return voices, clips
 
 
-def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: str, weights: Path | None) -> None:
+def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: str, weights: Path | None,
+            ears: bool = False) -> None:
     voices, clips = sounds(folder, every)
     todo: list[Scene] = [(p, r, db, voices[(i + n) % len(voices)], 100 * i + n) for i, p in enumerate(clips)
                          for n, (r, db) in enumerate((r, db) for r in rooms for db in LEVELS[p.name.split("_")[0]])]
     with ProcessPoolExecutor(jobs) as ex:
-        done = list(ex.map(_job, [(t, dict(detection=detection, weights=weights)) for t in todo], chunksize=4))
+        text = written(folder)
+        done = list(ex.map(_job, [(t, dict(detection=detection, weights=weights) | (
+            dict(ears=(text(t[0].stem), i % 2 == 0)) if ears else {})) for i, t in enumerate(todo)], chunksize=4))
     rows = [(p.stem, r, db, out) for (p, r, db, _v, _s), out in zip(todo, done)]
     print(f"{len(rows)} scenes over {len(voices)} voices with {SRC}")
     if any(r["failed"] for *_, r in rows):
@@ -466,9 +568,10 @@ def measure(folder: Path, rooms: list[str], jobs: int, every: int, detection: st
         for name, room, db, r in rows:
             groups[key(name, room, db)].append(r)
         for k, v in sorted(groups.items()):
-            took = [r["silent"] for r in v if r["stop"] is not None and r["silent"] is not None]
+            ends = [r for r in v if (r["ended"] if ears else r["stop"] is not None)]
+            took = [r["silent"] for r in ends if r["silent"] is not None]
             waits = [r["waited"] for r in v if r["waited"]]
-            print(f"  {k:28s} stopped {sum(r['stop'] is not None for r in v):4d} of {len(v):4d}"
+            print(f"  {k:28s} {'ended' if ears else 'stopped'} {len(ends):4d} of {len(v):4d}"
                   + (f", quiet after {statistics.median(took) * 1000:4.0f} ms" if took else "")
                   + (f", waited in {len(waits)} ({statistics.mean(waits):.2f} s)" if waits else ""))
 
@@ -578,6 +681,7 @@ def main() -> None:
         p.add_argument("--every", type=int, default=1, help="only every Nth sound")
         if name == "measure":
             p.add_argument("--src", help="measure this copy of Voxling")
+            p.add_argument("--ears", action="store_true", help="the service hears words: does the answer end?")
             p.add_argument("--detection", default="standard", choices=("standard", "smart"))
             p.add_argument("--weights", type=Path, help="instead of the shipped ones")
         else:
@@ -587,7 +691,8 @@ def main() -> None:
     if a.what == "make":
         make(a.folder, a.gemini, a.limit)
     elif a.what == "measure":
-        measure(a.folder, a.rooms.split(","), a.jobs, a.every, a.detection, a.weights and a.weights.resolve())
+        measure(a.folder, a.rooms.split(","), a.jobs, a.every, a.detection, a.weights and a.weights.resolve(),
+                a.ears)
     else:
         fit(a.folder, a.to, a.rooms.split(","), a.jobs, a.every, a.draws)
 
