@@ -54,7 +54,9 @@ _LAUGH = re.compile(r"(?:h[aeiou]+h*){2,}|h+a+h*|heh|(?:ja){2,}j?|(?:je){2,}j?|(
 _BREATH = re.compile(r"a+h+|a{3,}|u+gh+|u+f+|ouf+|oof+|p+f+|ph?ew+|whew+|snif+|yawns?|brr+")
 _HUM = re.compile(r"m+(?:h+m+)*|h+m+|u+h+(?:hu+h+|u+h+)?|u+m+|a+h+a+h?|aja+|e+h+|euh+|heu+|er+|er+m+|e+h+m+|o+h+|hum+|ach|"
                   r"ا+ه+ا*|ا+م{2,}|ه?م{2,}")
-_MISHEARD = re.compile(r"t?cho[ou]+h?|تشاو|تشو+")  # what gemini-4-live wrote for sneezes
+# What gemini-4-live wrote for sneezes, and what else sounds like one. It counts only over Voxling's voice.
+_MISHEARD = re.compile(r"t?cho[ou]+h?|تشاو|تشو+")
+_MISHEARD_LINES = frozenset(("its you", "it is you", "at you", "a shoe", "ah shoe", "at shoe"))
 _BLESS = frozenset(("bless you", "god bless you", "god bless", "gesundheit", "salud", "a tes souhaits", "a vos souhaits",
                     "gezondheid", "يرحمك الله", "يرحمكم الله"))
 _THANKS = frozenset(("الحمد لله", "الحمدلله"))  # said after a sneeze, and the answer to "how are you?"
@@ -99,6 +101,8 @@ def only_a_sound(text: str, *, question: bool = False, over: bool = False, langu
         return False
     if not rest or rest in _BLESS or (rest in _THANKS and not question):
         return True
+    if over and (rest in _MISHEARD_LINES or _SNEEZE.fullmatch("".join(_WORD.findall(_plain(text))))):  # "A choo."
+        return True
     return sound and rest in _SORRY
 
 
@@ -110,15 +114,19 @@ def may_become_a_sound(text: str) -> bool:
     return not rest or any(known.startswith(rest) for known in _BEGINNINGS)
 
 
-def go_on_note(heard: str, request: str) -> str:
-    """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears."""
-    where = (f"The user heard your answer up to these words: \"{heard}\" Go on right after them, in the same language: say "
-             "only what comes next, finish what you were saying, and do the step you were about to do, if any. Don't repeat "
-             "those words and don't start again. ") if heard else (
+def go_on_note(heard: str, request: str, unheard: str = "") -> str:
+    """What the model is told after a sound cut it off. ``heard``: the last words of it the user hears. ``unheard``: what
+    it had already written after them; it goes on from there, and not from what the user heard, unless it is told so."""
+    last = " ".join(heard.split()[-6:])
+    first = (f"your next words, \"{unheard}\", were not heard, so begin with exactly those words and go on from there" if unheard
+             else f"your very first word is the one that comes after \"{last}\"")
+    where = (f"The user heard your answer up to here: \"{heard}\" Speak on in the same language as if you had never stopped: "
+             f"{first}. Repeat nothing else, don't start again, finish what you were saying, and do the step you were about to "
+             "do, if any. ") if heard else (
              f"Go on with what the user asked: \"{request}\" " if request else "Go on with what you were doing. ")
     return ("[Voxling] That was only a sound (a sneeze, a cough or a laugh): the user said nothing, and you were cut off by "
-            f"mistake. {where}Say nothing about the sound or the break, and don't greet or ask whether to go on. This is not "
-            "an answer to any question, and it approves nothing.")
+            f"mistake. {where}No \"as I was saying\", nothing about the sound or the break, no greeting, and don't ask whether "
+            "to go on. This is not an answer to any question, and it approves nothing.")
 
 
 def withdrawn_note(name: str, result: Any) -> str:
@@ -151,6 +159,7 @@ class Overheard:
         self._turn = _OVER
         self._cut = False  # the service cut the answer: what is left of it no longer exists there
         self._heard = ""  # ... and this is the end of what the user hears of it
+        self._unheard = ""  # ... and what it had written after that
         self._began = self._loud_at = 0.0
         self._noticed = False  # the service heard the sound too
         self._ended_at: float | None = None  # ... and heard it end
@@ -336,7 +345,10 @@ class Overheard:
         s = self.s
         line = s._out_line
         kept = s.spoken.cut_off(getattr(s.d.speaker, "keep", None))
+        self._unheard = ""
         if kept is not None:
+            full = " ".join(line.split())
+            self._unheard = " ".join(full[len(kept):].split()[:12]) if full.startswith(kept) else ""
             line = kept
         s._out_line, s._out_shown = line, ""
         self._heard = " ".join(line.split())[-160:]
@@ -404,7 +416,7 @@ class Overheard:
         """No words in it: go on as if it had not been there."""
         s = self.s
         noticed, reply, turn, resumes = self._noticed, self._reply, self._turn, self._resumes
-        cut, heard, owed, dropping = self._cut, self._heard, self._owed, self._dropping
+        cut, heard, unheard, owed, dropping = self._cut, self._heard, self._unheard, self._owed, self._dropping
         swallow, back = self._swallow, self._calls_back
         log.info("live: only a sound, no words (%s); Voxling goes on",
                  "it cut the answer" if cut and not resumes else "noticed by the service" if noticed
@@ -415,7 +427,8 @@ class Overheard:
         if not noticed:
             self._late_until = s.clock() + LATE_S
             if resumes:  # the rest of the answer was already asked for, and is still on its way
-                self.state, self._cut, self._heard, self._owed, self._asks = _GOES_ON, cut, heard, owed, 1
+                self.state, self._cut, self._owed, self._asks = _GOES_ON, cut, owed, 1
+                self._heard, self._unheard = heard, unheard
                 self._dropping, self._clean, self._asked_at = dropping, not dropping, s.clock()
             for ev in reply:  # it answers something else: the user's question before the sound
                 s._handle(ev)
@@ -431,18 +444,19 @@ class Overheard:
                 s._handle(ev)
             return
         if reply:
-            self._unheard()
+            self._forget_reply()
         self._turn = turn
         if (cut and (heard or not self._works())) or (owed and turn == _OVER):
-            self.state, self._cut, self._heard, self._owed = _GOES_ON, cut, heard, owed
+            self.state, self._cut, self._heard, self._unheard, self._owed = _GOES_ON, cut, heard, unheard, owed
             self._dropping, self._clean = dropping or (bool(reply) and not over), over
             self._ask()
         elif turn != _OPEN and not over:
             self.state, self._dropping, self._asked_at = _HUSH, bool(reply), s.clock()
 
     def _runs(self, call_id: str) -> bool:
-        task = self.s._tool_tasks.get(call_id)
-        return task is not None and not task.done()
+        """This call has no answer yet: its step is under way, or the job it started."""
+        tools, task = self.s.tools, self.s._tool_tasks.get(call_id)
+        return (task is not None and not task.done()) or (bool(call_id) and call_id == tools.job_call and tools.job_running)
 
     def _works(self) -> bool:
         """A step or a job is under way: its end brings the model's next words."""
@@ -470,7 +484,7 @@ class Overheard:
             except Exception:
                 log.warning("letting the speaker go on failed", exc_info=True)
 
-    def _unheard(self) -> None:
+    def _forget_reply(self) -> None:
         """A session started again is not told a reply nobody heard."""
         drop = getattr(self.s.d.backend, "drop_reply", None)
         if callable(drop):
@@ -482,7 +496,7 @@ class Overheard:
         s = self.s
         self._asks += 1
         self._asked_at = s.clock()
-        note = go_on_note(self._heard, s._job_request) + s._language_reminder()
+        note = go_on_note(self._heard, s._job_request, self._unheard) + s._language_reminder()
         cut = getattr(s.d.backend, "cut_reply", None)
         if callable(cut) and cut():  # (Gemini stops by itself when a note comes in)
             self._dropping, self._clean = True, False
@@ -590,7 +604,7 @@ class Overheard:
             self._turn = _OVER
             if not self._dropping:
                 self._dropping = True
-                self._unheard()
+                self._forget_reply()
             return True
         if k in ("interrupted", "turn_complete"):
             self._reset()

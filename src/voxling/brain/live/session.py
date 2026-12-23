@@ -1055,6 +1055,7 @@ class LiveSession:
             body["result"] = str(body.get("result") or "") + self._language_reminder()
         if call_id in self.overheard.withdrawn:  # the service took the call back for a cough: it has no answer now
             if final:
+                self.overheard.withdrawn.discard(call_id)
                 self.note("[Voxling] " + str(body.get("result") or ""))
             return
         try:

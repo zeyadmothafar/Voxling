@@ -39,9 +39,9 @@ def test_a_hum_is_an_answer_only_to_a_question(line):
     assert only_a_sound(line) and not only_a_sound(line, question=True), line
 
 
-@pytest.mark.parametrize("line", ["Chou", "Chou.", "تشاو.", "تشو", "Choo!"])
+@pytest.mark.parametrize("line", ["Chou", "Chou.", "تشاو.", "تشو", "Choo!", "It's you.", "A choo.", "At chew!"])
 def test_what_a_sneeze_was_heard_as_counts_only_over_voxlings_voice(line):
-    """gemini-4-live wrote "Chou" and "تشاو." for sneezes (23 Dec 2026); in the quiet "تشاو" may be a goodbye."""
+    """gemini-4-live wrote "Chou", "تشاو." and "It's you." for sneezes (23 Dec 2026); in the quiet "تشاو" may be a goodbye."""
     assert only_a_sound(line, over=True) and not only_a_sound(line), line
 
 

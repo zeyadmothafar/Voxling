@@ -487,6 +487,29 @@ def test_a_cough_during_a_job_does_not_stop_it():
     run(main())
 
 
+@pytest.mark.parametrize("sneeze", ["Achoo!", "هاتشو!"])
+def test_a_job_whose_call_the_service_takes_back_for_a_sneeze_still_tells_its_end(sneeze):
+    """The call of a job stays open until its end. Taken back, it can't be answered any more: the end goes as a note."""
+
+    async def main():
+        h = await answering("I'm on it now. You will")
+        s = h.session
+        s.tools.job = job = asyncio.ensure_future(asyncio.sleep(30))
+        s.tools.job_call = "j1"
+        assert s.tools.job_running
+        await noise_like_a_voice(h)
+        await push(h, *CUT, LiveEvent("tool_cancel", ids=["j1"]), *heard_as(sneeze), *said("Bless you!"))
+        assert not job.done() and not s.halted
+        await s.job_update("j1", {"result": "Opened the file."}, final=False, speak=True)
+        await s.job_update("j1", {"result": "The table is in the report."}, final=True, speak=True)
+        await until(lambda: any("The table is in the report." in t for t in h.backend.texts))
+        assert h.backend.result("j1") is None and "j1" not in s.overheard.withdrawn
+        job.cancel()
+        await s.stop()
+
+    run(main())
+
+
 def test_a_step_in_the_answer_to_a_sound_runs_and_what_follows_is_heard():
     """Cut off by a sneeze before it called the tool, the model goes on with the request by itself."""
 
@@ -640,3 +663,22 @@ def test_the_note_is_no_answer_and_no_approval():
     assert "You start" in note and "approv" in note.lower()
     assert "Make a chart" in go_on_note("", "Make a chart")
     json.dumps(note)
+
+
+@pytest.mark.parametrize("written, told", [("A mortgage is a loan. You start by paying a part", "by paying a part"),
+                                           ("A mortgage is a loan. You start", "")])
+def test_the_note_names_the_words_the_user_did_not_hear(written, told):
+    """The model writes ahead of its voice, and goes on after the last word it wrote: a sentence lost its first words."""
+
+    async def main():
+        h = await answering(written)
+        h.session.spoken.cut_off = lambda keep: "A mortgage is a loan. You start"
+        await noise_like_a_voice(h)
+        await push(h, *CUT, *heard_as("Achoo!"))
+        await until(lambda: h.backend.texts)
+        [note] = h.backend.texts
+        assert 'up to here: "A mortgage is a loan. You start"' in note
+        assert (f'your next words, "{told}", were not heard' in note) if told else ("the one that comes after" in note)
+        await h.session.stop()
+
+    run(main())
