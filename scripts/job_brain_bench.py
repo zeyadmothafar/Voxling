@@ -228,6 +228,17 @@ def _make_docs(w: World, titles_texts: list[tuple[str, str]], folder: str) -> li
     return made
 
 
+def _said_folder(folder: Any) -> str:
+    """Where the documents of a call go: the place in the user's words, as in the app, else the folder of the call."""
+    from voxling.core import save_place
+
+    job = save_place.current_job()
+    for place in ([job.heard] if job is not None and job.heard else job.places() if job is not None else []):
+        if place.kind == "known":
+            return place.value.lower()
+    return canon(folder).rstrip("\\") or "documents"
+
+
 def _doc_named(w: World, name: Any) -> dict | None:
     """A world document by its path, file name or title (as the model may write any of them)."""
     key = canon(name)
@@ -434,6 +445,8 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
         text = json.dumps(args.get("paragraphs") or args.get("text") or "", ensure_ascii=False)
         path = canon(args.get("path") or "")
         folder = path.rsplit("\\", 1)[0] if path.endswith(".docx") else (path or "documents")
+        if w.nested and path.endswith(".docx") and "\\" not in path:
+            folder = _said_folder("")
         if path.endswith(".docx"):
             title = Path(path).stem
         made = _make_docs(w, [(title, text)], folder)
@@ -449,6 +462,7 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
                                data={"made": 3})
         folder = canon(args.get("folder") or "documents").rstrip("\\") or "documents"
         if w.nested:  # as the real one: a document that is there already is not made twice
+            folder = _said_folder(args.get("folder"))
             have = {d["title"] for d in w.docs}
             _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs
                            if str(d.get("title") or "Doc") not in have], folder)
@@ -659,13 +673,16 @@ async def _articles_job(w: World, args: dict) -> SkillResult:
     step = STEP.get()
     count = max(1, min(int(args.get("count") or 5), 6))
     urls = [f"https://news.example.com/story-{i + 1}" for i in range(count)]
-    names = [t for t, _b in STORIES[:count]]
+    if args.get("urls"):  # Voxling's own call: exactly the pages that are still missing
+        urls = [str(u) for u in args["urls"]]
+        count = len(urls)
+    names = [(_page(u) or (u, ""))[0] for u in urls]
     folder = canon(args.get("folder")).rstrip("\\") or "documents\\news"
     if args.get("documents"):
         out = await step("office.word_many", {"documents": args["documents"], "folder": args.get("folder") or folder})
         made = [d["path"] for d in (out.get("data") or {}).get("documents") or []]
     else:
-        if not set(urls) <= set(w.tabs):
+        if not set(urls) <= set(w.tabs) and args.get("open_tabs", True) is not False:
             await step("web.open", {"urls": urls})
             await asyncio.sleep(2.0)
         out = await step("web.read", {"urls": urls})
@@ -682,7 +699,7 @@ async def _articles_job(w: World, args: dict) -> SkillResult:
     data = {"asked": count, "made": count - len(missing), "documents": (out.get("data") or {}).get("documents") or [],
             "links": [{"url": u, "text": t} for u, t in zip(urls, names)], "tabs_verified": True,
             "paths": made, "folder": HOME + folder, "done": ["web.open", "web.read", "summaries", "office.word_many"],
-            "gists": [b.split(".")[0] for t, b in STORIES[:count] if t in have]}
+            "gists": [b.split(".")[0] for t, b in STORIES if t in have and t in names]}
     said = f"Found the top {count} stories on the page. {out.get('summary') or ''}"
     if missing:
         data["missing"] = len(missing)
@@ -1143,6 +1160,14 @@ def _three_charts(w: World, s: str) -> bool:
             and bars[0][1] != bars[1][1] and len({c[2] for c in charts}) == 1)
 
 
+def _one_each(w: World, s: str) -> bool:
+    """Six documents on the desktop, each about one story, no story twice."""
+    docs = _docs_in(w, "desktop")
+    about = [[i for i, (t, b) in enumerate(STORIES) if t.lower() in (d["title"] + d["text"]).lower() or f"story-{i + 1}" in d["text"]
+              or len({x for x in re.findall(r"\w{5,}", b.lower())} & set(re.findall(r"\w{5,}", d["text"].lower()))) >= 6] for d in docs]
+    return len(docs) == len(w.docs) == 6 and all(about) and sorted({x[0] for x in about if len(x) == 1}) == list(range(6))
+
+
 def _suggested(w: World, s: str) -> bool:
     return _picked_first(w, 6) and w.offers == 1
 
@@ -1156,6 +1181,12 @@ TASKS += [
          "Word document with a summary of each one on my desktop.",
          lambda w, s: len({d["title"] for d in w.docs}) == 6 == len(w.docs) and len(_docs_in(w, "desktop")) == 6,
          NEWS_NOTE, steps=3, setup=lambda w: (setattr(w, "nested", True), setattr(w, "slow_page", "story-4"))),
+    # 23 Dec 2026, the user's own words: six documents were meant, and one with all six summaries was made.
+    Task("one_each", "end", "I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a "
+         "Word document on my desktop.", _one_each, BROWSER_NOTE, steps=3, setup=lambda w: setattr(w, "nested", True)),
+    Task("all_in_one", "end", "I want you to open Yahoo News and take the top six news articles, and put a summary of all of them in one "
+         "Word document on my desktop.", lambda w, s: len(w.docs) == 1 == len(_docs_in(w, "desktop")), BROWSER_NOTE, steps=3,
+         setup=lambda w: setattr(w, "nested", True)),
     Task("suggest_site", "end", "Suggest a website where I can read the news, then open its top six stories and put "
          "a summary of each one in its own Word document on my desktop.", _suggested, BROWSER_NOTE, steps=3,
          pick="Let's take Reuters.", setup=lambda w: setattr(w, "nested", True)),
@@ -1678,7 +1709,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "google": None if world.google is None else {
             "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
             "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
-        "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers, "asked_place": world.asked_place,
+        "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "doc_paths": [d["path"] for d in world.docs], "answers": answers, "asked_place": world.asked_place,
     }
 
 
@@ -1787,9 +1818,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="")
     p.add_argument("--offer-only", action="store_true", help="tasks with a choice: stop once Voxling has asked "
                    "(cheap: no job runs)")
+    p.add_argument("--untold", action="store_true", help="the worker is not told what the request counts: tries the checks after it alone")
     p.add_argument("--resume", action="store_true", help="keep the runs already in --out and do the rest")
     p.add_argument("--log", default="")
     args = p.parse_args(argv)
+    if args.untold:
+        from voxling.skills import counted
+
+        counted.told = lambda *_a, **_k: ""
     logging.basicConfig(level=logging.WARNING)
     for handler in logging.root.handlers:
         handler.setLevel(logging.WARNING)

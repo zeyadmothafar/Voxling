@@ -45,8 +45,9 @@ from typing import Any, Awaitable, Callable
 
 from ..core import save_place
 from ..core.text import N_, fmt, join
-from . import chart_wishes
+from . import chart_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
+from .counted import EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, rest_of_sentence, spread
 
 log = logging.getLogger("voxling.skills.runner")
 
@@ -58,6 +59,7 @@ ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network",
 CATALOGUE_BUDGET = 7_797  # bytes of skill catalogue in a prompt (room for office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
+SEVERAL_IN_ONE = N_("This would put several of them in one document, and you asked for one each.")  # tr: why a step did not work
 
 Confirm = Callable[[dict], Awaitable[bool]]
 # The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
@@ -73,6 +75,8 @@ STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = con
 # While office.word_many makes its documents: each office.word_new is a new document, never a change to the one
 # this conversation made before (``SkillRunner.same_document``).
 NEW_EACH: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_new_each", default=False)
+# While a whole-job skill runs its own steps: what it makes was decided with the call itself (``SkillRunner._several_in_one``).
+_NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_nested_step", default=False)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -630,9 +634,27 @@ def _another_count(text: str, asked: dict[str, int]) -> dict[str, int]:
     """How many of each thing a request asks for after "make it five": the same things, that many."""
     if len(text.split()) > 12 or not _NOW_ONLY.search(text) or re.search(r"(?<!\w)(?:at|a las|à|om|الساعة) \d", text):
         return {}
-    found = {int(m.group(1)) if m.group(1) else _NUMBER_WORDS.get(m.group(2), 0) for m in _BARE_NUMBER.finditer(text)}
+    found = {int(m.group(1)) if m.group(1) else NUMBER_WORDS.get(m.group(2), 0) for m in _BARE_NUMBER.finditer(text)}
     found = {n for n in found if 2 <= n <= 50}
     return dict.fromkeys(asked, found.pop()) if len(found) == 1 else {}
+
+
+def _counts_now(before: "DraftTracker", new: "DraftTracker") -> tuple[dict[str, int], Spread]:
+    """(how many of each thing, one document for each or one for all) of a request after one more line of it."""
+    asked, how = new.asked, new.spread
+    if not asked and before.asked:
+        asked = _another_count(new.request, before.asked)
+    if how.kind == OPEN and before.spread.kind == OPEN and rest_of_sentence(new.request):
+        both = f"{before.request.rstrip(' .,;')} {new.request}"
+        how = spread(both)
+        asked = {**items_asked(both), **asked} if how.kind == EACH else asked
+    elif how.kind == EACH and "documents" not in asked:  # "no, a separate one for each"
+        n = before.asked.get("documents") or max(before.asked.values(), default=0)
+        asked = {**asked, "documents": n} if n else asked
+    asked = {**before.asked, **asked}
+    if how.kind == ONE:
+        asked.pop("documents", None)
+    return asked, how if how.kind != OPEN else before.spread
 
 
 def _dark_theme(text: str) -> dict[str, str]:
@@ -754,6 +776,11 @@ class DraftTracker:
         # request asks for, and what its calls made (``SkillRunner._count_note``). 21 Dec 2026: six asked, one made,
         # and nothing told the model so.
         self.asked = items_asked(text)
+        # ... whether each item gets a document of its own or one holds them all, and the steps that tell which document
+        # holds which (``one_each``). 23 Dec 2026: one document with six summaries, where six were asked for.
+        self.spread = spread(text)
+        self.did: list[Any] = []
+        self.held_docs: set[bytes] = set()  # documents held once because they look like several items in one
         self.counted: dict[str, set[str]] = {}
         self.read_document = False
         self.opened_summary = False
@@ -769,7 +796,6 @@ class DraftTracker:
         ("mail_change",),
         ("doc_two", "doc_new", "doc_change", "doc_add"),
         ("chart_count", "charts_wanted", "chart_change", "charts_separate", "charts_apart"),
-        ("asked",),
     )
 
     def goes_on(self, line: str, *, made_document: bool = False) -> "DraftTracker":
@@ -781,19 +807,17 @@ class DraftTracker:
         new = DraftTracker(line)
         if not new.request:
             return self
-        if not new.asked and self.asked:
-            new.asked = _another_count(new.request, self.asked)
+        new.asked, new.spread = _counts_now(self, new)
         for group in self._WISHES:
             if not any(getattr(new, name) for name in group):
                 for name in group:
                     setattr(new, name, getattr(self, name))
-        new.asked = {**self.asked, **new.asked}
         new.doc_new = new.doc_new or (self.doc_new and not made_document)
-        new.counted = self.counted
+        new.counted, new.did, new.held_docs = self.counted, self.did, self.held_docs
         new.request = f"{self.request} {new.request}".strip()[-4000:]
         new.lines = [*self.lines, *new.lines][-12:]
         new.save = self.save
-        new.save.go_on(line)
+        new.save.go_on(line, rest=rest_of_sentence(line))
         return new
 
     def add(self, line: str) -> None:
@@ -802,17 +826,18 @@ class DraftTracker:
         if not new.request:
             return
         charts, time_said = self.chart_count + new.chart_count, self.requested_time
+        self.asked, self.spread = _counts_now(self, new)
         for group in self._WISHES:
             if any(getattr(new, name) for name in group):
                 for name in group:
-                    setattr(self, name, getattr(new, name) if name != "asked" else {**self.asked, **new.asked})
+                    setattr(self, name, getattr(new, name))
         self.request = f"{self.request} {new.request}".strip()[-4000:]
         self.lines = [*self.lines, *new.lines][-12:]
         if new.chart_count:
             self.chart_count, self.charts_wanted = charts, chart_wishes.wishes(self.request)
         if time_said and self.requested_time != time_said:
             self.requested_time = ""  # two events in one job: neither time is the only right one
-        self.save.go_on(line)
+        self.save.go_on(line, rest=rest_of_sentence(line))
 
     @staticmethod
     def fingerprint(args: dict) -> bytes:
@@ -971,7 +996,9 @@ class SkillRunner:
         """``end_state.look`` at what these steps made, compared with the request."""
         from . import end_state
 
-        return await end_state.look(steps, request=request, also=also, call=self.read_only, since=since)
+        drafts = self.drafts  # its counts follow the user's changes line by line; its words in one piece do not tell those
+        mine = {"asked": drafts.asked, "how": drafts.spread} if request and request == getattr(drafts, "request", "") else {}
+        return await end_state.look(steps, request=request, also=also, call=self.read_only, since=since, **mine)
 
     async def _repeat_done(self, name: Any, args: Any, out: dict, mode: str) -> dict:
         """The same call again in one request, refused or failed because what it makes is there: done, not a failure.
@@ -1009,7 +1036,11 @@ class SkillRunner:
         from . import progress
 
         progress.step(self.describe(name, args))
-        return await self.call(name, args, mode=mode, confirm=confirm)
+        token = _NESTED.set(True)
+        try:
+            return await self.call(name, args, mode=mode, confirm=confirm)
+        finally:
+            _NESTED.reset(token)
 
     async def call(self, name: str, args: Any, *, mode: str, confirm: Confirm | None = None) -> dict:
         """Run one call and return ``SkillResult.for_model()`` plus ``skill``, ``risk`` and ``status``.
@@ -1038,7 +1069,8 @@ class SkillRunner:
             self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
             used = args if info["args"] is None else info["args"]
             self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
-            self._count_note(name, out)
+            self._note_did(str(out.get("skill") or name or ""), parse_args_text(used)[0], out)
+            self._count_note(name, out, parse_args_text(used)[0])
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -1177,7 +1209,76 @@ class SkillRunner:
             "exact day and time they chose, as YYYY-MM-DD HH:MM.",
             {"opened": False, "saved": False, "ask_user": True, "reason": "when", "question": text}, error=text))
 
-    def _count_note(self, name: Any, out: dict) -> None:
+    # ------------------------------------------------------------------ one thing for each item (``one_each``)
+
+    def _note_did(self, name: str, args: Any, out: dict) -> None:
+        """Keep the steps that tell what the request's items are and which document holds which."""
+        did = getattr(self.drafts, "did", None)
+        if did is None or name not in one_each.TELL or not getattr(self.drafts, "request", ""):
+            return
+        from .end_state import Step
+
+        did.append(Step(name, args if isinstance(args, dict) else {}, out))
+        del did[:-60]
+
+    @staticmethod
+    def _where_said(args: dict, ctx: SkillContext, mode: str) -> dict:
+        """A new document given only a file name goes where the user said ("on my desktop"), as with office.word_many;
+        without a place in their words it goes in Documents, as before."""
+        job = save_place.current_job()
+        path = str(args["path"]).strip()
+        if job is None or re.search(r"[\\/:]", path) or not (job.folder or job.heard or job.places()):
+            return args
+        try:
+            return {**args, "path": str(save_place.resolve(ctx, path, kind="document", exts=("docx", "pdf"), default_ext="docx",
+                                                           mode=mode))}
+        except (save_place.NeedPlace, save_place.PlaceRefused):
+            return args  # nothing clear was said: the skill's own rule
+
+    def _several_in_one(self, name: str, args: dict) -> dict | None:
+        """The user wants a document for each item, and this call puts several of them in one: not made, and the call that
+        makes them all is named. None: go on. What only looks like it is held once; the same call again makes it."""
+        drafts = self.drafts
+        n, how = (getattr(drafts, "asked", None) or {}).get("documents", 0), getattr(drafts, "spread", None)
+        if n < 2 or how is None or how.kind != EACH or how.also_one or _NESTED.get():
+            return None
+        many = name in ("office.word_many", "web.articles_to_docs")
+        specs = [d for d in args.get("documents") or [] if isinstance(d, dict)] if many else [args]
+        if not specs or len(specs) >= n:
+            return None
+        items = one_each.known_items(drafts.did).of(n)
+        docs = one_each.made(drafts.did, items, n, drafts.request)
+        if len([d for d in docs if not d.several]) >= n:
+            return None  # they all have theirs: this one comes on top
+        sure, holds = "", 0
+        for spec in specs:
+            sure, holds = one_each.holds_several(spec, items, n, drafts.request)
+            if not sure and name == "office.word_append" and one_each.adds_another(
+                    spec, str(args.get("document") or (self.last_doc or {}).get("name") or ""), docs, items):
+                sure, holds = one_each.SURE, 2
+            if sure == one_each.SURE or sure and not many:
+                break
+        else:
+            return None
+        again = ""
+        if sure != one_each.SURE:
+            mark = hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).digest()
+            if mark in drafts.held_docs:
+                return None
+            drafts.held_docs.add(mark)
+            again = " If this really is ONE of them (its parts are about the same item), send the same call again."
+        stories = any(x.url for x in items)
+        texts = "office.word_many once, with documents: one {title, paragraphs} for each item"
+        call = (f"web.articles_to_docs with count {n} (it reads the pages, writes the summaries and makes every document), or {texts}"
+                if stories and holds < n else texts + (", with the texts you have just written" if holds >= n else ""))
+        log.info("skill %s: not made: %d documents are asked for, one for each, and this one holds %s", name, n,
+                 f"{holds} of them" if again == "" else "as many parts")
+        return self._result(name, "-", REFUSED, SkillResult(
+            False, f"Not made, and nothing changed: the user asked for {n} Word documents, one for each, and this puts "
+            f"{holds} of them in one. Make all {n} now: {call}.{again}", {"one_each": True, "asked": n, "holds": holds},
+            error=SEVERAL_IN_ONE))
+
+    def _count_note(self, name: Any, out: dict, args: Any = None) -> None:
         """The request asked for N of something (documents, tabs, summaries) and this call makes them: say how
         many of the N this request has made so far, so the model goes on, or says so, instead of "done"."""
         try:
@@ -1192,16 +1293,21 @@ class SkillRunner:
                 label, skills = _COUNTED[kind]
                 if skill not in skills:
                     continue
-                keys = _made_keys(kind, skill, data)
+                keys = _made_keys(kind, skill, data, args)
                 if not keys and not (skill == "web.articles_to_docs" and _job_touches(kind, data)):
                     continue
+                if kind == "documents" and drafts.spread.kind == EACH:  # one that holds several is the document of none
+                    items = one_each.known_items(drafts.did).of(n)
+                    several = {d.path.casefold() for d in one_each.made(drafts.did, items, n, drafts.request) if d.several}
+                    keys = [k for k in keys if k not in several]
                 have = drafts.counted.setdefault(kind, set())
                 have.update(keys)
                 m = len(have)
                 if m < n:
                     short = True
+                    same = " (the same call again makes only those)" if kind not in ("slides", "sheets", "emails") else ""
                     notes.append(f"{n} {label} asked, {m} made so far in this request: {n - m} still missing. "
-                                 "Make the missing ones (the same call again makes only those), or tell the user "
+                                 f"Make the missing ones{same}, or tell the user "
                                  f"which could not be made and why; never say all {n} are done.")
                 else:
                     notes.append(f"{n} {label} asked, {m} made: that count is complete.")
@@ -1491,6 +1597,14 @@ class SkillRunner:
                                 f"done. {name}({hint}): {about}")
         if info["fixes"]:
             info["args"] = args
+        if name in one_each.WRITES and mode in ("background", "drive"):
+            try:
+                held = self._several_in_one(name, args)
+            except Exception as exc:  # noqa: BLE001 - this check never keeps a document from being made
+                log.warning("skill %s: the check for several items in one failed: %s at %s", name, type(exc).__name__, _where(exc))
+                held = None
+            if held is not None:
+                return held
         rerouted = ""
         if name == "office.word_new":
             args = {k: v for k, v in args.items() if k != "document"}  # only Voxling names the document to replace
@@ -1561,6 +1675,10 @@ class SkillRunner:
                 args = {k: v for k, v in args.items() if k not in ("path", "format")}
                 info["args"] = args
                 log.info("skill %s: the path is the document's own file; saving it in place", name)
+        if name == "office.word_new" and args.get("path") and mode in ("background", "drive") and not _NESTED.get():
+            there = await asyncio.to_thread(self._where_said, args, ctx, mode)
+            if there is not args:
+                args = info["args"] = there
         if name in save_place.SAVERS:
             # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
             # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
@@ -1815,6 +1933,9 @@ class SkillRunner:
             return None  # one of several documents made in one call: each is new
         if not last or not last.get("name") or not getattr(drafts, "request", ""):
             return None  # no request to go by (a step written out in full, a test): as asked
+        if (getattr(drafts, "asked", None) or {}).get("documents", 0) > 1 \
+                and " ".join(str(args.get("title") or "").casefold().split()) != last.get("title"):
+            return None  # one of several: the next one, never a new version of the one before it
         if last.get("request") is drafts:
             # The same request again: a retry or a second try of the same document, not "a report and a letter".
             if getattr(drafts, "doc_two", False) or not _same_content(last, args):
@@ -2277,56 +2398,7 @@ def _doc_words(args: dict) -> set[str]:
 
 _COUNT_WORDS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
-# --------------------------------------------------------------------------- how many things a request asks for
-
-_NUMBER_WORDS = {
-    # English, Spanish, French, Dutch, Arabic (and its Egyptian and Gulf spellings): 2 to 12
-    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "eleven": 11, "twelve": 12, "couple": 2,
-    "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
-    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
-    "twee": 2, "drie": 3, "vier": 4, "vijf": 5, "zes": 6, "zeven": 7, "acht": 8, "negen": 9, "tien": 10,
-    "اثنين": 2, "اتنين": 2, "ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "تلات": 3, "تلاتة": 3, "اربع": 4, "أربع": 4,
-    "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "خمسه": 5, "ست": 6, "ستة": 6, "سته": 6, "سبع": 7, "سبعة": 7,
-    "ثمان": 8, "ثمانية": 8, "تمانية": 8, "تسع": 9, "تسعة": 9, "عشر": 10, "عشرة": 10,
-}
-_KIND_NOUNS = {
-    "documents": r"(?:word\s+)?(?:documents?|docs?|word\s+files?|documentos?|documenten|مستندات|ملفات\s+وورد|وثائق)",
-    "tabs": r"(?:tabs?|pestañas?|onglets?|tabbladen|tabs|تبويبات|علامات\s+تبويب)",
-    "summaries": r"(?:summar(?:y|ies)|resúmenes|résumés|samenvattingen|ملخصات)",
-    "stories": r"(?:news|articles?|stories|headlines|links|noticias|artículos|actualités|nouvelles|artikelen|"
-               r"nieuwsberichten|berichten|أخبار|اخبار|مقالات|عناوين)",
-}
-_EACH = (r"\b(?:each|every|one per|its own|their own|own|separate|separately|cada|chaque|chacun\w*|elk\w*|"
-         r"apart\w*)\b|(?:كل|منفصل|منفصلة|لوحده|لوحدها)")
-_ANY_TAB = r"\btabs?\b|pestañas?|onglets?|tabblad(?:en)?|تبويب"
-_ANY_DOC = r"\b(?:documents?|docs?|word|documentos?|documenten)\b|مستند|وورد|وثيقة|وثائق"
-_SUMMARISE = r"summari[sz]\w*|resum\w*|samenvat\w*|لخص|تلخيص|ملخص"
-
-
-def items_asked(text: str) -> dict[str, int]:
-    """How many documents, tabs, summaries and stories a request asks for: "open those six news, each in its own
-    tab, summarise each, a Word document each" -> 6 of each. Only counts of two or more (one is no list)."""
-    text = " ".join(str(text or "").casefold().split())
-    number = r"(\d{1,2}|" + "|".join(sorted(map(re.escape, _NUMBER_WORDS), key=len, reverse=True)) + r")"
-    found: dict[str, int] = {}
-    for kind, noun in _KIND_NOUNS.items():
-        for m in re.finditer(number + r"\s+(?:[^\W\d]+\s+){0,3}?" + noun + r"(?!\w)", text):
-            word = m.group(1)
-            n = int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 0)
-            if 2 <= n <= 50:
-                found[kind] = max(found.get(kind, 0), n)
-    n = max(found.values(), default=0)
-    if n and re.search(_EACH, text):
-        # "six news ... each in a separate tab ... a Word document each": every kind named gets the count
-        if re.search(_ANY_TAB, text):
-            found.setdefault("tabs", n)
-        if re.search(_ANY_DOC, text):
-            found.setdefault("documents", n)
-        if re.search(_SUMMARISE, text):
-            found.setdefault("summaries", n)
-    return {k: v for k, v in found.items() if k != "stories" or len(found) == 1}
-
+# --------------------------------------------------------------------------- how many things a request asks for (``counted``)
 
 # Each kind: what the user calls them, and the skills whose results make them.
 _COUNTED = {
@@ -2335,6 +2407,9 @@ _COUNTED = {
     "tabs": ("tabs", ("web.open", "web.articles_to_docs")),
     "summaries": ("pages read to summarise", ("web.read", "web.articles_to_docs")),
     "stories": ("pages read", ("web.read", "web.articles_to_docs")),
+    "slides": ("slides", ("office.ppt_new", "office.ppt_update")),
+    "sheets": ("sheets", ("office.excel_new", "office.excel_fill", "office.excel_table")),
+    "emails": ("email drafts", ("web.mail_draft", "web.mail_with_files", "web.email", "office.outlook_draft")),
 }
 
 
@@ -2348,8 +2423,9 @@ def _job_touches(kind: str, data: dict) -> bool:
     return bool(data.get("pages"))
 
 
-def _made_keys(kind: str, skill: str, data: dict) -> list[str]:
-    """What a call's result made of one kind: document paths (or names), opened addresses, pages read."""
+def _made_keys(kind: str, skill: str, data: dict, args: Any = None) -> list[str]:
+    """What a call's result made of one kind: document paths (or names), opened addresses, pages read, slides, sheets
+    written, emails drafted (``args``: who each is to, and about what)."""
     if skill == "web.articles_to_docs":
         return []  # its own steps (web.open, web.read, office.word_many) were counted as they ran
     if kind == "documents":
@@ -2358,6 +2434,15 @@ def _made_keys(kind: str, skill: str, data: dict) -> list[str]:
         if not keys:  # one document: its file once saved, else its name in Word
             keys = [str(data.get("path") or data.get("document") or "")]
         return [k.casefold() for k in keys if k]
+    args = args if isinstance(args, dict) else {}
+    if kind == "slides":
+        n = data.get("slides") if skill in _COUNTED["slides"][1] else 0  # how many the presentation has now
+        return [f"slide {i + 1}" for i in range(n if isinstance(n, int) else 0)]
+    if kind == "sheets":
+        return [str(data["sheet"])] if skill in _COUNTED["sheets"][1] and data.get("sheet") else []
+    if kind == "emails":
+        to = args.get("to") if isinstance(args.get("to"), list) else [args.get("to")]
+        return [] if args.get("edit") else [f"{', '.join(str(x) for x in to if x)} {args.get('subject') or ''}".strip()] if skill in _COUNTED["emails"][1] else []
     if kind == "tabs":
         urls = [str(u) for u in data.get("urls") or [] if u] + ([str(data["url"])] if data.get("url") else [])
         blank = data.get("new_empty_tabs") if isinstance(data.get("new_empty_tabs"), int) else 0

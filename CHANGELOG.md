@@ -199,6 +199,14 @@ draft releases.
 
 ### Fixed
 
+- **"One for each" gives you one for each.** Asked for a summary of six
+  articles, each in a Word document, Voxling could make one document with all
+  six and tell you that five were missing. It now knows the number from the
+  start, does not put several in one document unless you ask for that ("all in
+  one document"), and makes the missing ones itself before it tells you it is
+  done. Missing browser tabs and charts are made the same way. If one can't be
+  made, it says which one and why. You can also pause before the last words:
+  "... in a Word document on my desktop" still counts.
 - **A new event lands on the day you said, and Voxling saves it for you.** An
   event for Friday could be saved on today's date in Teams while Voxling said
   Friday. It now reads the day in the form before it saves, puts a wrong day

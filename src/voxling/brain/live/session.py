@@ -3456,8 +3456,9 @@ class LiveSession:
     def _watch_stall(self, now: float) -> None:
         """Gemini Live sometimes stops dead mid-request: half a sentence ("Finding the"), then
         nothing, no tool call and no end of turn, so no turn-end check runs. After STALL_S of total
-        quiet, check the job as if the turn had ended."""
-        if (self._reply_since is not None or not self._job_request or self.d.decider is None
+        quiet, check the job as if the turn had ended. Not while a job's end is still to be told: the model was quiet
+        because the job worked, and a next step planned now is dropped as soon as it tells the end (23 Dec 2026)."""
+        if (self._reply_since is not None or self._owed_report is not None or not self._job_request or self.d.decider is None
                 or not self._judge_left()
                 or self._stall_checked == self._progress or now - self._last_out_at < STALL_S):
             return
