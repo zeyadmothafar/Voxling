@@ -497,9 +497,10 @@ class SpeakerStream:
     ``resume`` (or ``HOLD_MAX_S`` without one, so that a microphone that went
     away never leaves Voxling mute) plays the same 20 ms again, fading in, and
     goes on: nothing is lost, and no part of a word is heard twice. What is held
-    back still counts as ``pending_ms``, and not as ``playing``.
+    back still counts as ``pending_ms``, and not as ``playing``. ``keep`` drops
+    the end of the queue only.
 
-    ``play``, ``flush``, ``hold``, ``resume``, ``pending_ms``, ``level`` and
+    ``play``, ``flush``, ``hold``, ``resume``, ``keep``, ``pending_ms``, ``level`` and
     ``playing`` may be called from any thread. ``start``/``stop`` are thread-safe; ``stop`` is idempotent.
     """
 
@@ -659,12 +660,14 @@ class SpeakerStream:
                     self._gain = 0.0
 
     def hold(self) -> bool:
-        """Pause: the voice fades out now and keeps its place. False when nothing is waiting to be played."""
+        """Pause: the voice fades out now and keeps its place. False when nothing is waiting to be played.
+        Called again during a pause, it lasts ``HOLD_MAX_S`` from then on."""
         with self._q_lock:
             if self._held_at is None:
                 if not self._queued or self._fade_left > 0:
                     return False
-                self._held_at, self._hold_faded = self._clock(), self._gain <= 0.0
+                self._hold_faded = self._gain <= 0.0
+            self._held_at = self._clock()
             return True
 
     def resume(self) -> None:
@@ -679,6 +682,26 @@ class SpeakerStream:
             if self._hold_faded:
                 self._fade_in_ms = float(self.HOLD_FADE_MS)
             self._hold_faded = False
+
+    def keep(self, position: float) -> None:
+        """Drop what is queued after this place in the voice (seconds, counted as ``voice_position`` does); the last
+        20 ms before it fade out."""
+        np = _np()
+        with self._feed:
+            if self._resampler is not None:
+                self._resampler = _Resampler(self._resampler.src, self._resampler.dst)
+            with self._q_lock:
+                n = max(0, int(round((position - self._played_s) * self._out_rate)))
+                if n >= self._queued:
+                    return
+                kept = self._take(n).copy()
+                self._q.clear()
+                self._head = self._queued = 0
+                if len(kept):
+                    m = min(len(kept), max(1, self._out_rate * self.HOLD_FADE_MS // 1000))
+                    kept[-m:] *= np.linspace(1.0, 0.0, m, dtype="float32")
+                    self._q.append(kept)
+                    self._queued = len(kept)
 
     @property
     def held(self) -> bool:

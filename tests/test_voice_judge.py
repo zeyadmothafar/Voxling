@@ -141,6 +141,36 @@ def test_a_sound_that_was_nearly_a_word_makes_the_second_try_easier_for_a_while(
     assert tries(SpeechJudge.AGAIN_MS + 1000) == (False, False)
 
 
+def test_the_second_cough_of_a_series_does_not_pass_on_one_window():
+    """23 Dec 2026: a cough with evidence 2.3 was dropped, and two seconds later the next one passed for speech after
+    80 ms, with evidence 2.5 and a single window like a voice."""
+    j = judge()
+    quiet_room(j, voice=True)
+    first = feed(j, sound(UNSURE, 280) + sound(ROOM, 1000), voice=True)
+    assert j.counts["other"] == 1 and not any(h.speech for h in first)
+    for _ in range(2):
+        burst = np.frombuffer(piece(COUGH), "<i2").copy()
+        burst[300] = WORD  # one window like a voice
+        heard = feed(j, [burst.tobytes(), *sound(COUGH, 240), *sound(ROOM, 600)], voice=True)
+        assert not any(h.speech for h in heard) and sent(heard) == b""
+    assert any(h.speech for h in feed(j, sound(UNSURE, 280), voice=True)), "a soft word said again still does"
+
+
+def test_a_sound_without_words_is_forgotten():
+    """The service wrote no words down: what comes next is not the rest of what the user says."""
+    j = judge()
+    quiet_room(j, voice=True)
+    feed(j, sound(WORD, 200), voice=True)
+    assert j.speaking and j.sounding
+    feed(j, sound(ROOM, 80), voice=True)
+    assert j.speaking and not j.sounding
+    j.forget()
+    assert not j.speaking
+    cough = feed(j, sound(COUGH, 280) + sound(ROOM, 400), voice=True)
+    assert sent(cough) == b"" and not any(h.speech for h in cough)
+    assert any(h.speech for h in feed(j, sound(WORD, 200), voice=True))
+
+
 def test_the_pauses_between_the_users_words_go_on_as_they_are():
     j = judge()
     quiet_room(j, voice=True)

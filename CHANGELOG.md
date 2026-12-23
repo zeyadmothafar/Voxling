@@ -235,6 +235,11 @@ draft releases.
   their like still stop it as fast as before, in every language; said much more
   softly than Voxling itself talks, they may need saying twice. A cough no
   longer disturbs a job either, and in the quiet it seldom starts an answer.
+- **Only words end an answer.** Some sneezes and coughs, most of all several in
+  a row, still sounded like a word: Voxling stopped, or said "Bless you" and
+  asked whether to go on. Now its voice pauses, and when no words come it goes
+  on with the same sentence and says nothing about the sound. This also holds
+  while it works on something for you. "Stop" and "shh" still make it stop.
 - **Finished work is not done twice.** After clicking through an app, Voxling
   could take the finished job for unfinished and do it again, such as adding an
   expense a second time, or tell you twice about a workbook it had saved. It now

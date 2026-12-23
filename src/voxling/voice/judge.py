@@ -78,6 +78,8 @@ class SpeechJudge:
     SURE_WAITING = 2.0  # ... and while it waits for them
     CLOSE = 2.0  # a sound that came this close was perhaps the user: they will say it again, and then
     AGAIN_MS = 4000  # for this long half of ``SURE`` is enough
+    AGAIN_WINDOWS = 3  # ... with this many windows like a voice: coughs come in twos and threes as well, and the next
+    # one passed on a single window (23 Dec 2026). None of 144 soft words said twice needed fewer.
 
     WAIT_MS = 400  # while Voxling waits for the user, a sound that can't be told goes on after this
     LONG_MS = 2500  # ... and any sound that lasts this long
@@ -110,6 +112,18 @@ class SpeechJudge:
     def speaking(self) -> bool:
         """The user is speaking, as judged (the pauses between their words included)."""
         return self._state == _PASSING and self._sure
+
+    @property
+    def sounding(self) -> bool:
+        """What was judged to be speech is still being heard."""
+        return self._state == _PASSING and self._quiet_ms == 0
+
+    def forget(self) -> None:
+        """It was not the user after all (no words came): the next sound is judged from its start, at the usual bar."""
+        self._to_quiet()
+        self._lead.clear()  # that went on already
+        self._again_until = -1
+        self._waited = 0
 
     def reset(self) -> None:
         """Forget the sound under way and the room's level (the microphone was muted)."""
@@ -196,7 +210,7 @@ class SpeechJudge:
         self._sound_ms += CHUNK_MS
         self._quiet_ms = 0 if loud else self._quiet_ms + CHUNK_MS
         self._score(x)
-        if self.evidence >= self._enough(strict):
+        if self._enough(strict):
             self._note("speech", self._sound_ms)
             return self._let_go(sure=True), True
         if self._quiet_ms >= self.END_MS:  # the sound is over
@@ -273,10 +287,12 @@ class SpeechJudge:
 
     # ---- deciding
 
-    def _enough(self, strict: bool) -> float:
+    def _enough(self, strict: bool) -> bool:
         if not strict:
-            return self.SURE_WAITING
-        return self.SURE / 2 if self._t < self._again_until else self.SURE
+            return self.evidence >= self.SURE_WAITING
+        if self._t < self._again_until and self.evidence >= self.SURE / 2 and self._scored >= self.AGAIN_WINDOWS:
+            return True
+        return self.evidence >= self.SURE
 
     def _clearly_not(self) -> bool:
         return self._best < self.NOISE

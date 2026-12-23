@@ -498,3 +498,45 @@ def test_ending_the_conversation_ends_the_line():
         assert len(seen(h).split()) - len(before.split()) <= 1 and h.voice[-1][3]
 
     run(main())
+
+
+def test_an_answer_cut_off_by_a_cough_keeps_only_whole_words_and_the_line_goes_on():
+    """The words come ahead of the sound: those there is no sound for are said later on, by the rest of the answer."""
+    desk, (sound, starts) = Desk(), voice(LINE)
+    desk.speaker.keep = lambda position: setattr(desk.speaker, "queued", min(desk.speaker.queued, max(desk.speaker.heard, position)))
+    desk.say(LINE[: LINE.index("report")])
+    desk.play(sound[: int(2.6 * RATE) * 2])
+    desk.run(1.5)
+    before = desk.text()
+    kept = desk.words.cut_off(desk.speaker.keep)
+    end = desk.speaker.queued
+    assert kept and LINE.startswith(kept) and kept.startswith(before)
+    following = starts[len(kept.split())][1]
+    assert abs(end - following) <= 0.2 and end <= 2.6, "the voice ends where the next word would begin"
+    desk.run(3.0)
+    assert desk.text() == kept and not desk.shown[-1][3], "the line is not over"
+    rest = LINE[len(kept):]
+    more, _ = voice(rest)
+    desk.play(more)
+    desk.say(rest)
+    desk.words.finish()
+    desk.run(12.0)
+    assert desk.text() == LINE and {i for i, *_ in desk.shown} == {0}
+
+
+def test_sound_whose_words_have_not_come_is_not_kept_either():
+    desk, (sound, starts) = Desk(), voice(LINE)
+    desk.speaker.keep = lambda position: setattr(desk.speaker, "queued", min(desk.speaker.queued, max(desk.speaker.heard, position)))
+    desk.say("I opened your mail")
+    desk.play(sound[: int(2.6 * RATE) * 2])
+    desk.run(0.6)
+    kept = desk.words.cut_off(desk.speaker.keep)
+    assert kept == "I opened your mail"
+    assert abs(desk.speaker.queued - starts[4][1]) <= 0.2
+
+
+def test_a_speaker_that_cannot_drop_its_end_tells_nothing():
+    desk, (sound, _) = Desk(), voice(LINE)
+    desk.say(LINE)
+    desk.play(sound)
+    assert desk.words.cut_off(None) is None and desk.speaker.queued > 5
