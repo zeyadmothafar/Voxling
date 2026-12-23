@@ -600,6 +600,16 @@ for both paths:
   An event that is there already is deleted, moved or renamed by
   `office.calendar_event` (`skills/google_calendar.py`), on Google Calendar's
   page through UI Automation.
+- `office.calendar_event` makes a new event through a link that opens a filled
+  form, and saves the form only when its title, day and start time were each
+  read and are right (`skills/event_form.py`: `read`, `Form.judge`). In the
+  Teams app it notes first which forms are open and which events of that name
+  the calendar shows (`before`), puts a wrong day right in the new form, and
+  after Save looks on the calendar. An event that surely is the new one and is
+  on another day is moved (`calendar_change.move_new`). Google Calendar's page
+  is read and saved in the same way (`google_calendar.make`); with guests the
+  runner asks first. `calendar_check.remember` keeps the event made last, and
+  `same_event` fills a call for "the same event" from it.
 
 - *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
   registered skills and `args` the arguments as JSON text (the Gemini schema
