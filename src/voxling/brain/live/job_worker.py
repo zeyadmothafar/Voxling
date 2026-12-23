@@ -359,6 +359,10 @@ class JobWorker:
         self._begun: Any = None  # what the session knew when the job started: the user's words, the steps before it
         self._sent_back = False  # told once what is missing after it called finish
         self.ended = False  # the job has ended (or is ending): nothing more can join it
+        # Before the job ends without having done what was asked, or to ask the user something: what they said meanwhile
+        # that goes on with it ("" for nothing; ``LiveTools._newer_words``). None: there is nobody to hear.
+        self.newer: Callable[[], Awaitable[str]] | None = None
+        self.earlier: list[end_state.Step] = []  # the steps of the earlier jobs for this same work
 
     def _said(self, name: str, args: dict) -> str:
         if self.describe is None:
@@ -380,6 +384,10 @@ class JobWorker:
         self._log, self._sent_back = [], False
         begin = getattr(self._host, "look_begin", None)
         self._begun = begin() if callable(begin) else None
+        if self.earlier and isinstance(self._begun, dict):  # "continue": what the try before made counts as well
+            known = {id(x.out) for x in self.earlier}
+            self._begun["steps"] = [*self.earlier, *(x for x in self._begun.get("steps") or [] if id(x.out) not in known)]
+            self._begun["since"] = min(x.at for x in self._begun["steps"]) - 60.0
         self.record = TaskRecord(" ".join(self.request.split())[:300])
         if self.records is not None:
             keep(self.records, self.record)
@@ -414,11 +422,30 @@ class JobWorker:
         begin = getattr(self._host, "look_begin", None)
         now = begin() if callable(begin) else None
         if isinstance(now, dict) and isinstance(self._begun, dict):  # the look at the end compares with both
-            if now.get("request") and now["request"] != self._begun.get("request"):
-                self._begun["request"] = f"{self._begun.get('request') or ''} {now['request']}".strip()
+            said, had = str(now.get("request") or ""), str(self._begun.get("request") or "")
+            if said and said != had:
+                self._begun["request"] = said if had and said.startswith(had) else f"{had} {said}".strip()
             self._begun["job"] = now.get("job")
         self.request = f"{self.request} {text}".strip()
         return True
+
+    def steps_so_far(self) -> list[end_state.Step]:
+        """What was done for this work until now, by the jobs before this one and by this one."""
+        known = {id(x.out) for x in self.earlier}
+        return [*self.earlier, *(x for x in self._log if id(x.out) not in known)][-60:]
+
+    async def _heard_more(self) -> bool:
+        """The job is about to end without having done what was asked: has the user said more for it meanwhile? Then
+        it goes on with that, and what was missing before is not told to them."""
+        if not self._more and self.newer is not None and not self.should_stop():
+            try:
+                text = await self.newer()
+            except Exception:  # noqa: BLE001 - the job ends as it would have
+                log.warning("job worker: listening for more failed", exc_info=True)
+                text = ""
+            if text and self.add(text):
+                log.info("job worker: the user said more while the job was ending; it goes on")
+        return bool(self._more)
 
     @staticmethod
     def _go_on(call: dict) -> dict:
@@ -481,7 +508,8 @@ class JobWorker:
                         contents.append({"role": "user", "parts": [{"text": "Call the next tool, or finish."}]})
                         continue
                     out.state, out.summary = "unconfirmed", text[:600]
-                    await self._look_at_end(out)
+                    if not await self._heard_more():
+                        await self._look_at_end(out)
                     if self._more:  # the user asked for more during the look: go on
                         out.state, out.summary, out.end = "failed", "", None
                         continue
@@ -496,6 +524,9 @@ class JobWorker:
                         continue
                     if name == FINISH:
                         ok = args.get("ok") is True
+                        if not ok and await self._heard_more():  # what was missing, they have just said
+                            responses.append(self._go_on(call))
+                            continue
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
                         await self._look_at_end(ended)
                         if self._more:  # ... or during the look
@@ -573,6 +604,9 @@ class JobWorker:
                             responses.append({"functionResponse": skipped})
                         self.paused = contents + [{"role": "user", "parts": responses}]
                         break
+                if ended is not None and ended.state == "asking" and await self._heard_more():
+                    contents, self.paused, self.record.question = self.paused or contents, None, ""
+                    continue  # they answered already: nothing is asked
                 if ended is not None:
                     out.state, out.summary, out.asking, out.end = ended.state, ended.summary, ended.asking, ended.end
                     return out
