@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
-Status: Fixed (not yet tried in the real Teams, Outlook or Google Calendar).
+Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 
 **Seen.** The user had an event made in Teams for Friday at 7 pm and deleted it again. Voxling could not see that it was gone. Then:
 "do the same thing on my Gmail calendar. I want a dummy event on next Friday at 7:00 p.m." Two calls of the calendar skill were
@@ -77,7 +77,7 @@ fails now and then.
 ---
 
 ## 2026-12-23: Nothing was said after the user pressed Allow, and "Stop" got an answer
-Status: Fixed (on the branch `claude/tell-the-end-b08928`, not on GitHub yet; not yet tried in the app itself).
+Status: Fixed (branch `claude/tell-the-end-b08928`; merged into main in `3d874e5` and pushed; not yet tried in the app itself).
 
 **Seen.** On `a4770f3` Gemini answered a request for a deletion with nothing, so Voxling's own job did it and stopped at the question.
 The user pressed Allow, and the deletion ran for eight seconds and ended. Then nothing was said or shown for 12.5 s, until the user
