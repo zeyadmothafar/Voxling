@@ -33,7 +33,8 @@ Status: Fixed.
 - **One rule for what a line belongs to** (`asked.goes_on`, with `asked.Work`). A piece of work keeps the request, the answers, the
   folder, how many, the format and the site or app until it is done or half an hour has passed. "Continue", "I signed in", "it works
   now" and "try again" take it up, in the five languages and mixed with other words. A place said later wins, and "make it five"
-  changes the number. A request of its own starts with nothing, also in the same breath ("Continue. Now write a letter to the bank") or as "continue the letter to the bank".
+  changes the number. A request of its own starts with nothing, also in the same breath ("Continue. Now write a letter to the
+  bank") or as "continue the letter to the bank".
 - **Which calendar, app, browser or file** was chosen is kept by the same rule, because the next job gets the whole request with
   every answer, how the last try ended, and what was done already.
 - **A job about to end without success first looks at what the user has said meanwhile** (`JobWorker.newer`). More for the same work
@@ -46,15 +47,18 @@ Status: Fixed.
   was shown counts as the answer to it (`job_worker._only_they_can`).
 
 **Measured** with real Gemini on stand-ins ($1.42 in all). Asked once where to save, and six documents after "Continue with your
-job": 3 of 3; the version before asked twice (1 run). The lost request: the event was made in 5 of 5 runs, and the old failure was
-never told. In one of the 5 it was made three times: the stand-in for the calendar said "in Teams" about a Google event, so the
-check after the job called it unfinished. With that corrected, once in 2 of 2. In the first of those two the voice spoke of two events
-where one was made; after the change above, of one (1 run). In two of the three runs with the site's check, the job ended as failed instead of waiting: the
-voice said what the site wanted, in one of them without asking the user to do it. "Continue" still made all six documents. That is
-changed and tested, but not tried again with real Gemini. The bench has both conversations: `goes_checked` and `goes_newer`.
+job": 3 of 3; the version before asked twice (1 run). The lost request: the event was made in 5 of 5 runs, and the old failure
+was never told. The version before also got this one right in its one run, so here the tests are the proof, not the trial. In
+one of the 5 it was made three times: the stand-in for the calendar said "in Teams" about a Google event, so the check after the
+job called it unfinished. With that corrected, once in 2 of 2. In the first of those two the voice spoke of two events where one
+was made; after the change above, of one (1 run). In two of the three runs with the site's check, the job ended as failed
+instead of waiting: the voice said what the site wanted, in one of them without asking the user to do it. "Continue" still made
+all six documents. That is changed and tested, but not tried again with real Gemini. The bench has both conversations:
+`goes_checked` and `goes_newer`.
 
-**Tests.** `test_work_goes_on.py` (both conversations, 194 lines in five languages from `going_on_cases.py`, and the opposite: a new
-request never gets an old folder), `test_page_checks.py`. FULLSUITE
+**Tests.** `test_work_goes_on.py` (both conversations, 194 lines in five languages from `going_on_cases.py`, and the opposite: a
+new request never gets an old folder), `test_page_checks.py`. Full suite on this PC: 11,117 passed, 0 failed, 122 left out (real
+Office, windows, browsers and other parts of the PC someone was using).
 
 ## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
 Status: Pushed.
