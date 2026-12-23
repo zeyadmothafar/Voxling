@@ -27,11 +27,13 @@ by voice: Voxling says goodbye in one sentence and ends the conversation (``LIMI
 
 Barge-in: the service sends audio much faster than it is spoken, so a long answer (after a search,
 a tool, with the camera on) can be whole in the speaker's queue while the service already counts the
-turn as finished; it then has nothing to interrupt when the user talks over it. So Voxling stops its own
-voice too, the moment it hears the user over it: the echo guard opening while the speaker still has
-audio (the user is clearly louder than Voxling's echo), the speech detector hearing speech start, or the
-service saying the user started speaking. The rest of an answer still arriving is dropped until the
-service ends or interrupts that turn.
+turn as finished; it then has nothing to interrupt when the user talks over it. So Voxling pauses its own
+voice, the moment it hears the user over it (``voice.judge``), and drops the rest of the answer once
+words were heard. A sound without words (a cough, a sneeze) ends nothing: ``overheard``. Without a judge
+the voice stops at once: the echo guard opening while the speaker still has audio (the user is clearly
+louder than Voxling's echo), the speech detector hearing speech start, or the service saying the user
+started speaking. The rest of an answer still arriving is dropped until the service ends or interrupts
+that turn.
 
 Ending never hangs: every step of ``stop`` has a time limit, and whatever is
 still stuck after it is left behind.
@@ -68,6 +70,7 @@ from . import job_worker
 from . import next_step
 from . import silent
 from . import keep_language as keep
+from .overheard import Overheard, may_become_a_sound, withdrawn_note
 from .spoken import SpokenWords
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
                      language_rule, named_languages, refused_language, spoken_language, system_instruction)
@@ -561,6 +564,7 @@ class LiveSession:
         self._interrupted = False
         self._drop_audio = False  # the user talked over this answer: its remaining audio is not played
         self._voice_waits = False  # Voxling's voice is paused while a sound over it is judged (_wait_with_voice)
+        self.overheard = Overheard(self)  # ... and until it is known whether there were words in it
         self.nudge_s = NUDGE_S  # tests shorten it
         self._turn_said = ""  # what the model said in its current turn
         self._turn_tools = 0  # tool calls in its current turn
@@ -926,6 +930,7 @@ class LiveSession:
                  "waiting=%s reconnecting=%s frames=%d turns=%d", reason or "stop", self.clock() - self._started_at,
                  self.clock() - self._last_activity, self._heard_speech, bool(self._job_request or self._in_line),
                  self._got_output, self._awaiting, self._reconnecting, self._frames_sent, self._turns_billed)
+        self.overheard.clear(resume=False)
         self._running = False
         try:
             self.halted = True
@@ -1048,6 +1053,10 @@ class LiveSession:
         body = dict(body)
         if final:
             body["result"] = str(body.get("result") or "") + self._language_reminder()
+        if call_id in self.overheard.withdrawn:  # the service took the call back for a cough: it has no answer now
+            if final:
+                self.note("[Voxling] " + str(body.get("result") or ""))
+            return
         try:
             await self.d.backend.send_tool_result(call_id, "task", body, will_continue=not final,
                                                   scheduling="WHEN_IDLE" if speak else "SILENT")
@@ -1192,7 +1201,7 @@ class LiveSession:
             self._running and not self._busy and not self._awaiting and not self._out_line
             and self._reply_since is None and not self._in_line
             and not self._model_turn_open and not self._user_speaking()
-            and not self._speaker_has_audio() and not self._reconnecting
+            and not self._speaker_has_audio() and not self._reconnecting and not self.overheard.busy
         )
 
     async def write_context(self, text: str) -> bool:
@@ -1289,6 +1298,7 @@ class LiveSession:
             judge = self._judge
             if judge is not None:
                 judge.reset()
+            self.overheard.clear()
             self._wait_with_voice(False)  # nobody judges the sound it waited for any more
             if self._running:
                 self._spawn(self._send_audio_end())
@@ -1353,7 +1363,10 @@ class LiveSession:
                 heard = judge.feed(out, voice=self._speaker_has_audio(), strict=self._at_work())
                 out, held_back = heard.out, heard.held_back
                 if heard.speech:
-                    self._barge_in("the user started speaking")
+                    self._barge_in("this sounds like the user speaking")
+                elif self.overheard.waits:
+                    if judge.sounding:
+                        self.overheard.still_sounding()
                 else:
                     if heard.other or (self._voice_waits and not heard.pause):
                         shut = getattr(d.echo, "shut", None)
@@ -1427,6 +1440,8 @@ class LiveSession:
             self._spawn(self.stop("closed"))
 
     def _handle(self, ev: LiveEvent) -> None:
+        if self.overheard.event(ev):
+            return  # the reply to a cough, or it is not known yet what was said
         d = self.d
         k = ev.kind
         now = self.clock()
@@ -1451,9 +1466,12 @@ class LiveSession:
                 self._drift_due = None  # the answer to the correction is here
             if ev.audio and not self._drop_audio and not self._hold_audio(ev.audio, now):
                 self.spoken.play(d.speaker, ev.audio)
+                self.overheard.played()
             self._awaiting = False
             self._last_activity = now
         elif k == "transcript_in":
+            if ev.text.strip() and not self._in_line.strip():
+                self.overheard.line_begins(self._reply_since is not None)
             self._in_line += ev.text
             self._last_activity = now
             self._activity_at = now
@@ -1473,7 +1491,7 @@ class LiveSession:
                     self._out_since_line = False
                 self._finish_in()
                 self._awaiting = self._reply_since is not None
-            elif line:
+            elif line and not may_become_a_sound(line):
                 d.events.caption("you", line, False)
                 self._language_request(line)  # before the model answers, if the words come in time
         elif k == "transcript_out":
@@ -1481,6 +1499,7 @@ class LiveSession:
             piece = ev.text or ""
             if piece and self._out_line[-1:] in _SENTENCE_ENDS and piece[:1].isalnum():
                 piece = " " + piece  # "Reading the presentation." + "Drafting the email."
+            piece = self.overheard.join(piece)
             self._out_line += piece
             if not self._drop_audio:  # words whose voice is dropped are never heard
                 self.spoken.say(piece, sum(map(len, self._hold)) / 2 / OUTPUT_RATE)
@@ -1536,8 +1555,9 @@ class LiveSession:
             self._stall_checked = self._progress
             log.info("live: the service interrupted the model's answer")
             self._hold, self._hold_at, self._hold_text = [], None, ""
-            d.speaker.flush()
-            self._finish_out()
+            if not self.overheard.service_cut():  # else the voice waits: it may have been a cough
+                d.speaker.flush()
+                self._finish_out()
             self._claim_muted = False
             self._drift_turn_over()
             self._turn_cut = False  # the end of the interrupted turn is skipped anyway (_turn_ended)
@@ -1655,7 +1675,7 @@ class LiveSession:
         question: a soft "yes" must not be missed then."""
         if self.tools.pending is not None or self._limit_ask is not None:
             return False
-        return (self._model_turn_open or self._reply_since is not None or self._busy > 0
+        return (self._model_turn_open or self._reply_since is not None or self._busy > 0 or self.overheard.busy
                 or bool(self.tools.job_running) or bool(self.tools.screen_running) or self._tool_tasks_running())
 
     def _wait_with_voice(self, wait: bool) -> None:
@@ -1681,14 +1701,19 @@ class LiveSession:
             log.warning("pausing the speaker failed", exc_info=True)
 
     def _barge_in(self, why: str) -> None:
-        """The user started talking while Voxling's voice still plays: stop it now.
+        """The user started talking while Voxling's voice still plays, as far as the sound tells: pause it now, and
+        stop it once there were words (``overheard``). Without a judge every sound stops it, as it always did."""
+        if not self._running or self.muted or self.overheard.begin(why) or not self._speaker_has_audio():
+            return
+        self._stop_voice(why)
+
+    def _stop_voice(self, why: str) -> None:
+        """Drop the rest of the answer.
 
         The service interrupts an answer it is still making, but one it has finished sending sits whole
         in the speaker's queue (the service sends audio faster than it is spoken) and would play to its
         end. When the answer is still arriving, the rest of it is dropped until the service ends or
         interrupts it."""
-        if not self._running or self.muted or not self._speaker_has_audio():
-            return
         self._voice_waits = False  # what waited is dropped with the rest
         try:
             self.d.speaker.flush()
@@ -2509,7 +2534,7 @@ class LiveSession:
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
         self._in_line = ""
-        if line:
+        if line and not self.overheard.nothing_said(line):
             self.d.events.caption("you", line, True)
             self._note_spoken(line)
             self._language_request(line)
@@ -2633,10 +2658,13 @@ class LiveSession:
         line = _tidy_caption(done)
         if line:
             self._note_said(line)
+            self.overheard.said(line)
             self._history.record("say", line)
             self.d.events.caption("voxling", line, True)
 
     def _finish_out(self) -> None:
+        if self.overheard.keeps_line:
+            return  # cut off by a cough: the line goes on
         line = _tidy_caption(" ".join(self._out_line.split()))
         self._out_line = ""
         self._out_shown = ""
@@ -2655,6 +2683,7 @@ class LiveSession:
             return
         if line:
             self._note_said(line)
+            self.overheard.said(line)
             self._history.record("say", line)
             self.d.events.caption("voxling", line, True)
 
@@ -2673,6 +2702,7 @@ class LiveSession:
     def _typed(self, text: str) -> None:
         if not self._running:
             return
+        self.overheard.clear()
         self._finish_in()
         self.d.events.caption("you", text, True)
         self._note_spoken(text)
@@ -2794,7 +2824,11 @@ class LiveSession:
                     # when it can; when it said nothing (measured: often), this part asks for that one sentence
                     # now, or the user hears nothing until the first spoken step (6.6 s in the bench).
                     more = {"quiet": bool(self._job_said.strip()), "will_continue": True}
-                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result), **more)
+                if ev.call_id in self.overheard.withdrawn:
+                    self.overheard.withdrawn.discard(ev.call_id)
+                    await self._send_text_safe(withdrawn_note(ev.name, self._tag_language(result)))
+                else:
+                    await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result), **more)
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
@@ -2934,7 +2968,7 @@ class LiveSession:
         and there may be no turn end or decision model. Never replay user text.
         """
         since = self._reply_since
-        if self._reconnecting or self._speaker_has_audio():
+        if self._reconnecting or self._speaker_has_audio() or self.overheard.busy:
             return
         ended = self._turn_end_at if since is not None and not self._reply_prompted else None
         if ended is None and (self._talking() if since is not None else self._user_speaking()):
@@ -3479,7 +3513,7 @@ class LiveSession:
 
     def _can_remind(self, progress: int, *, room_noise: bool = False) -> bool:
         return (self._running and not self._stopping and self._progress == progress
-                and not self._busy and not self._reconnecting and not self._interrupted
+                and not self._busy and not self._reconnecting and not self._interrupted and not self.overheard.busy
                 and (room_noise or not self._talking()) and not self._in_line and not self._tool_tasks_running()
                 and self.tools.pending is None and not self.tools.job_running
                 and not self.tools.screen_running and not self.halted)
@@ -3885,6 +3919,7 @@ class LiveSession:
         if self._taking_over is not None and not self._taking_over.done():
             self._taking_over.cancel()
         self._job_request = ""
+        self.overheard.clear(resume=False)
         self.tools.halt()
         look = self._screen_look
         if look is not None and not look.done():
@@ -4140,6 +4175,7 @@ class LiveSession:
         except Exception:
             spk = 0.0
         d.events.voice_level(self._mic_level, spk)
+        self.overheard.tick()
         self._allow_spoken()
         self.spoken.tick()
         self._timing_mark()
@@ -4451,6 +4487,8 @@ class LiveSession:
             return "error", self._error[:80]
         if self._reconnecting:
             return ("thinking" if self._renewing else "reconnecting"), ""
+        if self.overheard.pausing:
+            return "speaking", ""
         if self._user_speaking():
             return "hearing", ""
         if self._busy and self._acting_label:

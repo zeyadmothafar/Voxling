@@ -411,6 +411,50 @@ class SpokenWords:
             self.tick()
 
     @_careful
+    def cut_off(self, keep: Any) -> str | None:
+        """The service cut the answer, but the voice goes on (it was a cough), and the rest will be said later on the
+        same line. Keep the voice up to the end of the last word there is both sound and text for: ``keep`` drops what
+        the speaker has queued after that place. Returns the text up to there, or None when this can't be told."""
+        if not callable(keep):
+            return None
+        self._sync()
+        line = self.lines[-1]
+        if line.ended:
+            return ""
+        self._place()
+        words, last, cut = line.words, line.shown - 1, self.heard
+        for i in range(max(0, line.shown - 1), len(words)):
+            w = words[i]
+            if w.at is None or w.waits:
+                break
+            following = words[i + 1].at if i + 1 < len(words) else None
+            size = letters(w.text) * self._pace
+            over = w.at + size if following is None else min(following, w.at + size + PAUSE_S)
+            if over > self.end + 0.3 * size:
+                break
+            last, cut = i, max(self.heard, min(over, self.end))
+        if cut > self.heard:
+            cut = max(self.heard, self._quietest(cut))
+        keep(cut)
+        self.end = max(self.heard, self._position()[1])  # type: ignore[misc]
+        del self._loud[max(0, int((self.end - self._from) / HOP_S)):]
+        self._part = b""
+        line.raw = line.raw[: words[last].end] + " " if last >= 0 else ""  # (the space: that word is whole)
+        line.allowed = min(line.allowed, len(line.raw))
+        line.pieces = [(off, at) for off, at in line.pieces if off < len(line.raw)]
+        self._split(line)
+        return " ".join(line.raw.split())
+
+    def _quietest(self, at: float, around: float = 0.12) -> float:
+        """The quietest place near this one: between two words, as a rule."""
+        a = max(0, int((at - around - self._from) / HOP_S))
+        near = self._loud[a: int((at + around - self._from) / HOP_S) + 1]
+        if len(near) < 5:
+            return at
+        smooth = [sum(near[max(0, i - 2): i + 3]) / len(near[max(0, i - 2): i + 3]) for i in range(len(near))]
+        return self._from + (a + min(range(len(near)), key=smooth.__getitem__) + 0.5) * HOP_S
+
+    @_careful
     def tick(self) -> None:
         """Show the words heard since the last call (the session calls this 20 times a second)."""
         self._sync()

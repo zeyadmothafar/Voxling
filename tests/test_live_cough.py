@@ -105,7 +105,7 @@ def test_a_cough_over_the_answer_only_makes_it_wait_and_the_service_never_hears_
 
 
 @pytest.mark.parametrize("finished", [True, False])
-def test_a_word_over_the_answer_stops_it_and_the_service_hears_all_of_it(finished):
+def test_a_word_over_the_answer_silences_it_at_once_and_the_service_hears_all_of_it(finished):
     async def main():
         h = _conversation()
         await h.session.start()
@@ -117,11 +117,14 @@ def test_a_word_over_the_answer_stops_it_and_the_service_hears_all_of_it(finishe
         await hear(h, sound(ROOM, 800))
         word = sound(WORD, 320)
         await hear(h, word[:3])
-        assert h.speaker.flushes == 1 and h.speaker.queued_ms == 0, "within 120 ms of the word's start"
-        assert h.session._drop_audio is not finished  # the rest of an answer still being made is not played
+        assert h.speaker.held, "within 120 ms of the word's start"
         await hear(h, word[3:])
         assert loud(h).endswith(b"".join(word))
-        assert h.speaker.calls[-1] == "flush" and not h.session._voice_waits
+        assert h.speaker.flushes == 0, "what is left of the answer is only dropped once there are words (test_live_carry_on)"
+        h.backend.push(LiveEvent("transcript_in", text="Stop.", final=True))
+        await until(lambda: h.speaker.flushes == 1)
+        assert h.session._drop_audio is not finished  # the rest of an answer still being made is not played
+        assert h.speaker.queued_ms == 0 and h.speaker.calls[-1] == "flush" and not h.session._voice_waits
         await h.session.stop()
 
     run(main())
@@ -329,7 +332,10 @@ def test_with_the_real_speaker_and_weights_the_answer_goes_on_from_where_it_was(
         assert abs(len(spoken) - gone_on) <= (2 * k if paused else 0) + 240
         assert np.array_equal(said[-4800:], answer[gone_on - 4800 : gone_on])
         await listen(_pcm(_syllables(rng)))
-        assert speaker.pending_ms() == 0, "a voice stops it"
+        assert speaker.held, "a voice silences it"
+        h.backend.push(LiveEvent("transcript_in", text="Stop.", final=True))
+        await until(lambda: speaker.pending_ms() < 10)
+        assert not speaker.held
         await h.session.stop()
 
     run(main())
