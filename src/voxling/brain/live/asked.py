@@ -1133,6 +1133,11 @@ class Asked:
         """Nothing has been heard since ``since``: the user's words may still be on their way."""
         return not self.lines or self.lines[-1].at <= since
 
+    def same_again(self, work: Work | None) -> bool:
+        """The newest line is about the very thing ``work``'s job does ("the same event, on Friday at 7"), not one more."""
+        return (work is not None and self.on is not None and self.on[0] is work and self.on[2] == self.heard_n
+                and self.on[1] in (SAYS_SO, ANSWERS, SAID_AGAIN))
+
     def did_it(self) -> bool:
         """The work the newest line belongs to is done."""
         return self.on is not None and self.on[2] == self.heard_n and self.on[0].state == DONE
