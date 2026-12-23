@@ -190,6 +190,14 @@ draft releases.
 
 ### Fixed
 
+- **Voxling does not ask again for what you already told it.** When a job
+  stops half way and you say "continue", "try again" or "I signed in", it keeps
+  the folder, how many, the site and everything else you said, in all five
+  languages. A new request starts fresh. If you give the details while an
+  earlier try is still ending, Voxling does that instead of telling you what
+  was missing. When a site first wants to know that you are human, or shows a
+  cookie or sign-in page, Voxling says so, asks you to do it in the open tab,
+  and goes on when you say "continue".
 - **Finished work is not done twice.** After clicking through an app, Voxling
   could take the finished job for unfinished and do it again, such as adding an
   expense a second time, or tell you twice about a workbook it had saved. It now
