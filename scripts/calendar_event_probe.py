@@ -111,7 +111,7 @@ def install_seams(case: Case, trace: Trace) -> None:
         trace.links.append(url)
         return True, "Opened"
 
-    def form(subject: str, start: datetime, seconds: float) -> tuple[bool | None, str]:
+    def form(subject: str, start: datetime, _seconds: float, _was: Any = None) -> tuple[bool | None, str]:
         if not trace.links:
             return None, ""
         title, at = link_facts(trace.links[-1])  # Teams fills its form from the link, as the real app does
