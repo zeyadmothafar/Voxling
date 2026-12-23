@@ -91,6 +91,34 @@ _ELSEWHERE = frozenset(_plain(w).replace("ー", "") for w in (
     "阿嚏", "哈啾", "아추", "आछू", "अच्छू", "आच्छू", "apsik", "hapşu", "hapşuu", "etciù", "etchù", "prosit"))
 
 
+# "Stop", and what else tells a voice to be quiet, in the five languages (as ``_plain`` leaves it). Whole words.
+_STOP_SAID = re.compile(
+    r"(?<!\w)(?:stop(?:ped)?|enough|quiet|silence|silent|hush|sh{2,}|shut up|"
+    r"basta|suficiente|para|parate|parar|pare|callate|calla|callese|silencio|"
+    r"arrete|arretes|arretez|arreter|arretetoi|arretezvous|suffit|chut|taistoi|taisezvous|tais toi|taisez vous|"
+    r"stil|stilte|genoeg|ophouden|hou(?:d)? (?:nu |maar )?op|hou(?:d)? je mond|"
+    r"خلاص|وقف|وقفي|اوقف|توقف|توقفي|قف|ستوب|سطوب|اسكت|اسكتي|سكوت|كفايه|كفاية|يكفي|بيكفي)(?!\w)")
+# ... and what may stand beside it without asking for anything else. "Stop the music" and "para el correo" are not it.
+_STOP_WITH = frozenset((
+    "voxling", "ok", "okay", "hey", "please", "now", "it", "that", "thats", "be", "just", "you", "can", "could", "talking",
+    "speaking", "there", "right", "alright", "thanks", "thank", "ya", "por", "favor", "vale", "de", "hablar", "gracias", "oye",
+    "parler", "sil", "te", "vous", "plait", "stp", "svp", "ca", "maintenant", "merci", "maar", "met", "praten", "nu", "alsjeblieft",
+    "alstublieft", "even", "dank", "je", "فوكسلينغ", "فوكسلينج", "فوكسلنج", "بس", "يا", "طيب", "اوكي", "يلا", "هلا", "هلق", "الان", "دلوقتي", "من", "فضلك",
+    "لو", "سمحت", "عن", "كلام", "الكلام", "حكي", "الحكي", "شكرا"))
+
+
+def stops_the_voice(line: str) -> bool:
+    """The whole line only tells Voxling to be quiet: "Stop.", "Stop talking", "خلاص", "Para", "Arrête", "Stop maar". A line
+    that says what to stop ("stop the job"), or asks for something as well, is not one."""
+    if re.search("[\u00bf]", line):
+        return False  # "¿Para ...?"
+    words = " ".join(_WORD.findall(_plain(line)))
+    if not words or len(words.split()) > 8:
+        return False
+    rest, n = _STOP_SAID.subn(" ", words)
+    return n > 0 and all(word in _STOP_WITH for word in rest.split())
+
+
 def _language_of(line: str) -> str:
     """The language a short line is surely in, "" when it can't be told."""
     if "\u00bf" in line or "\u00a1" in line:
@@ -103,7 +131,8 @@ def strange_line(line: str, known: set[str]) -> bool:
     took for words ("O que é isso?", "¿Dónde estuvo?" for one and the same sneeze). Never "stop" and its like."""
     words = _WORD.findall(_plain(line))
     code = _language_of(line)
-    return bool(code) and code not in known and 0 < len(words) <= 4 and not _HALTS & set(words)
+    return (bool(code) and code not in known and 0 < len(words) <= 4 and not _HALTS & set(words)
+            and not stops_the_voice(line))
 
 
 def _rest(text: str, language: str, over: bool) -> tuple[str, bool, bool]:
@@ -565,15 +594,15 @@ class Overheard:
                 self._read()
             else:
                 if reply:
-                    self._forget_reply()
+                    self.forget_reply()
                 self._dropping, self._clean = dropping or (bool(reply) and not over), over
                 self._ask()
         elif turn != _OPEN and not over:
             if reply:
-                self._forget_reply()
+                self.forget_reply()
             self.state, self._dropping, self._asked_at = _HUSH, bool(reply), s.clock()
         elif reply:
-            self._forget_reply()
+            self.forget_reply()
 
     def _runs(self, call_id: str) -> bool:
         """This call has no answer yet: its step is under way, or the job it started."""
@@ -606,7 +635,7 @@ class Overheard:
             except Exception:
                 log.warning("letting the speaker go on failed", exc_info=True)
 
-    def _forget_reply(self) -> None:
+    def forget_reply(self) -> None:
         """A session started again is not told a reply nobody heard."""
         drop = getattr(self.s.d.backend, "drop_reply", None)
         if callable(drop):
@@ -625,7 +654,7 @@ class Overheard:
         elif same is False or last:
             over = bool(self._reply) and self._reply[-1].kind == "turn_complete"
             if self._reply:
-                self._forget_reply()
+                self.forget_reply()
             self._reads, self._dropping, self._clean = False, bool(self._reply) and not over, over
             self._reply = []
             self._ask()
@@ -673,7 +702,7 @@ class Overheard:
             if self._early_at is None:
                 self._early_at = now
                 if self._too_soon():
-                    self._forget_reply()
+                    self.forget_reply()
             if self._too_soon():
                 return True
             self._reply.append(ev)
@@ -791,7 +820,7 @@ class Overheard:
                 return self._after_result(ev)
             if not self._dropping:
                 self._dropping = True
-                self._forget_reply()
+                self.forget_reply()
             self._dropped += ev.text
             return True
         if k in ("interrupted", "turn_complete"):
