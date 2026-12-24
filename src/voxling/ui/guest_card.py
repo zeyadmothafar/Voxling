@@ -45,6 +45,7 @@ SOURCES = {
     "suggestion": N_("Suggested by the calendar"),  # tr: on the guest card, under a guest's name: where the email address comes from
     "typed": N_("Typed here"),  # tr: on the guest card, under a guest's name: the address was typed on this card
     "passed": N_("Chosen on this card"),  # tr: on the guest card, under a guest's name: the user pressed the address offered on this card
+    "before": N_("Typed on the card before"),  # tr: on the guest card, under a guest's name: the user typed this address on the guest card a moment ago, before that card was replaced by this one
 }
 NO_ADDRESS = N_("No address yet")  # tr: on the guest card, under a guest's name
 WHICH = N_("More than one person fits. Choose one:")  # tr: on the guest card, above the people a name fits
@@ -124,9 +125,9 @@ class _Row(QWidget):
                 choice.clicked.connect(lambda _=False, a=str(option["address"]): self.box.setText(a))
                 self.choices.append(choice)
                 lay.addWidget(choice)
-        # What the user typed for this guest on the card before this one, which a spoken answer took away: it is in the
-        # box again (``skills.guests.found``), and counts as typed here.
-        start = " ".join(str(guest["typed"]).split()) if isinstance(guest.get("typed"), str) else self.first
+        # The box starts with the address the question names, and with nothing else: what was typed on a card before
+        # this one is that address already, or it is nowhere (``skills.guests.found``).
+        start = self.first
         self.box = W.GlassLineEdit(start)
         self.box.setPlaceholderText(tr(TYPE_IT))
         self.box.setMaxLength(254)
@@ -178,6 +179,9 @@ class GuestCard(W.Window):
         self.request_id = ""
         self.token = ""
         self.rows: list[_Row] = []
+        # A guest's name sounds like a way to say yes: the words that count for this card in the interface's language
+        # ("": none is left, only the button); None for every other card.
+        self.yes_words: str | None = None
         self.has_keys = False  # the user clicked into a box: the card may have the keyboard
         self._answered = False
         self._armed = False  # "Yes" can be pressed: not in the first moment of a question (``ARM_MS``)
@@ -262,7 +266,9 @@ class GuestCard(W.Window):
         self.notice.setText(" ".join(tr(str(n)) for n in card.get("notice") or ()))
         self.notice.setVisible(bool(self.notice.text()))
         self.yes.setText(tr("Yes, invite") if emails is True else tr("Yes, add them") if emails is False else tr("Yes, go on"))  # tr: the confirming button of the guest card
-        self.hint.setText(tr("You can also say yes or no."))  # tr: on the guest card, beside its buttons: the question can be answered by voice
+        safe = card.get("yes") if isinstance(card.get("yes"), dict) else None
+        # In the interface's language; in English where the table has none for it.
+        self.yes_words = str(safe.get(str(current())[:2].lower(), safe.get("en")) or "") if safe else None
         # A click that was on its way to the app underneath when the card came up approves nothing: "Yes" is not to
         # press yet. A yes that is spoken, and "No", do not wait for it.
         self._asked += 1
@@ -340,8 +346,12 @@ class GuestCard(W.Window):
         missing = sum(1 for row in self.rows if not row.ok())
         if missing:
             self.hint.setText(tr("Type the missing address, or say it."))  # tr: on the guest card, while a guest has no email address yet
+        elif self.yes_words is None:
+            self.hint.setText(tr("You can also say yes or no."))  # tr: on the guest card, beside its buttons: the question can be answered by voice
+        elif self.yes_words:
+            self.hint.setText(tr('To say yes to this card, say "{yes}".', yes=self.yes_words))  # tr: on the guest card, when a guest's name sounds like the word for yes: {yes} is the exact words that count as a spoken yes for this card, already in your language
         else:
-            self.hint.setText(tr("You can also say yes or no."))
+            self.hint.setText(tr("For this card, press Yes: a spoken yes does not count here."))  # tr: on the guest card, when a guest's name sounds like every usual way to say yes
 
     def _answer(self, approved: bool) -> None:
         if self._answered or (approved and not (self.ready() and self._armed)):

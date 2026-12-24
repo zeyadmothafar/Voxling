@@ -1265,7 +1265,8 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
             notice = (guests.STAYS_OPEN,) if not google else (NO_INVITE,) if not plan.get("email") else \
                 (events.INVITES, ALSO_TOLD) if plan.get("guests") else (events.INVITES,)
             guests.log_found(guests.of(plan), "a change")
-            plan.update(guests.found(guests.of(plan), emails=bool(plan.get("email")) if google else None, notice=(*notice, *tab)))
+            plan.update(guests.found(guests.of(plan), emails=bool(plan.get("email")) if google else None, notice=(*notice, *tab),
+                                     scope=guests.scope(ctx, plan)))
         if _more_of(plan) and plan["app"] != "google":
             # Teams and Outlook: its name and time are changed all the same, as before guests, place and description
             # came to this skill (a move that also named a place was refused whole, 24 Dec 2026).

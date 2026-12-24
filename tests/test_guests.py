@@ -39,6 +39,9 @@ INVITES = "Google Calendar emails them the invitation when it is saved."
 NO_INVITE = "No invitation is emailed. The event may still show on their calendar."
 
 
+HOLD_S = 0.05
+
+
 @pytest.fixture(autouse=True)
 def fast(monkeypatch, tmp_path):
     for module, values in ((ch, {"GAP_S": 0.001, "GONE_S": 0.3}),
@@ -50,6 +53,9 @@ def fast(monkeypatch, tmp_path):
             monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(events, "NOW", lambda: NOW)
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
+    from voxling.brain.live import tools as live_tools
+
+    monkeypatch.setattr(live_tools, "CARD_HOLD_S", HOLD_S)  # a spoken yes to a guest card is held this long, not 1.2 s
     monkeypatch.setattr(P, "store_path", lambda: tmp_path / "people.json")  # the people list of this test, and no other
     consent.drop()
     guest_card.forget()  # no card that an earlier test's answer took away, and no address of an earlier test to mask

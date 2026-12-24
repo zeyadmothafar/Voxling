@@ -1075,9 +1075,10 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
         from .event_words import says_no_email
 
         plan["email"] = not says_no_email(ctx.request)
-        plan.update(guests.found(people, emails=plan["email"], notice=(INVITES if plan["email"] else NO_INVITE, *tab)))
+        plan.update(guests.found(people, emails=plan["email"], notice=(INVITES if plan["email"] else NO_INVITE, *tab),
+                                 scope=guests.scope(ctx, plan)))
     else:
-        plan.update(guests.found(people, emails=None, notice=(guests.USER_SENDS,)))
+        plan.update(guests.found(people, emails=None, notice=(guests.USER_SENDS,), scope=guests.scope(ctx, plan)))
     return {**args, "app": app, PLAN: {**plan, "invite": guests.addresses(plan)}}
 
 

@@ -2859,7 +2859,7 @@ class LiveSession:
             return
         asked, before = self._timing_asking(), self._unanswered(text)
         only_stop = stops_the_voice(text) and self._only_talks()
-        self.tools.on_user_line(text)
+        self.tools.on_user_line(text, typed=True)
         self._new_job(before or text, how="typed", answer=self._timing_answered(asked))
         self._owed = before
         self._awaiting = True
@@ -4455,7 +4455,8 @@ class LiveSession:
     def _timing_answered(asked: Any) -> bool:
         """The line just heard answered the step that waited (``_timing_asking``)."""
         try:
-            return asked is not None and asked.decision.done()
+            # ... or is a yes to a guest card that is held for a moment (``LiveTools._card_line``): an answer too.
+            return asked is not None and (asked.decision.done() or bool(getattr(asked, "held", None)))
         except Exception:  # noqa: BLE001
             return False
 

@@ -386,6 +386,10 @@ PARTS_NOTE = ("Say in a few words that you're on it, without naming any step. Mo
               "its own, and never describe a step no part has told you about. The last part, with result, says how "
               "the job ended: report from it only, and never say it is done before it.")
 LATE_LINE_S = 3.0  # words said before a question went up can be written out this long after it
+# A yes to a guest card counts only after the user has said nothing more for this long and is not speaking: a line that
+# comes meanwhile is judged together with it ("Yes," then "just Sara." is no yes). Guest cards only.
+CARD_HOLD_S = 1.2
+CARD_HOLD_MAX_S = 10.0  # ... and if they are still speaking this long after it, nothing is taken for a yes
 # A job about to end without having done what was asked waits for words of the user that are on their way: this long while
 # they are still speaking, and this long for a line that is only being written out.
 NEWER_WORDS_S, NEWER_WRITTEN_S = 12.0, 2.5
@@ -698,25 +702,42 @@ GUESTS_EACH = 4  # up to so many guests are each said aloud; more are counted, a
 GUESTS_RESULT = 1400  # characters of the result of a step that had a guest card, in the note after the user's yes
 
 
-def guests_ask(n: int) -> str:
+def guests_ask(n: int, card: Any = None) -> str:
     """What the voice is told to do for a question that has a guest card. The user's yes covers every guest on the card,
     so the question they hear names every one of them, or says how many there are: never only the first few (review of
     24 Dec 2026: on the hand-over path the question was cut at 200 characters and asked "in a few words", so a sixth
-    guest was invited by a yes to five)."""
+    guest was invited by a yes to five). ``card``: the card itself, for the words that count as its yes (``yes_words``)."""
+    plain = GUESTS_PLAIN + yes_words(card)
     if n <= GUESTS_EACH:
         return ("Ask the user aloud now, before saying or doing anything else: name every guest of this question, each "
                 "with the whole address as it is written here (or say that it has none yet), then wait for their "
                 "answer. Leave nobody out: their yes covers exactly the guests on the card on their screen. "
-                + GUESTS_PLAIN + " Ask once: never say the question again while you wait.")
+                + plain + " Ask once: never say the question again while you wait.")
     return (f"Ask the user aloud now, before saying or doing anything else: say that this has {n} guests, that the card "
             "on their screen lists every one with the address, and ask whether to go on. Name all of them or none of "
-            "them, never only some: their yes covers every guest on the card. " + GUESTS_PLAIN + " Ask once: never say "
+            "them, never only some: their yes covers every guest on the card. " + plain + " Ask once: never say "
             "the question again while you wait.")
 
 
+def yes_words(card: Any) -> str:
+    """For a card with a guest whose name sounds like a way to say yes (``core.card_answer.safe_yes``): the exact words
+    that count as its yes, for the voice to tell the user. A word that may be that guest's name is never taken for a
+    yes, so without this they could say "okay" to a card with Okan on it for ever. "" for any other card."""
+    safe = card.get("yes") if isinstance(card, dict) else None
+    if not isinstance(safe, dict) or not safe:
+        return ""
+    words = [f'"{w}" ({lang})' for lang, w in safe.items() if w]
+    if not words:
+        return (" A guest's name on this card sounds like a way to say yes, so no spoken yes counts for it: tell the "
+                "user to press Yes on the card.")
+    return (" A guest's name on this card sounds like a way to say yes, and a word that may be a name is never taken for "
+            "one. Tell the user the exact words that count here, in the language you speak with them, as they are "
+            "written and not translated: " + ", ".join(words) + "; or the Yes button on the card.")
+
+
 # How an answer to a guest card is taken (``answers.answer_to_card``), so that the question is asked as one for a yes or no.
-GUESTS_PLAIN = ("Only a plain yes invites them: any other answer (a name, \"only\", a question) takes the card away, "
-                "nothing is saved, and you are told their words.")
+GUESTS_PLAIN = ("Only a plain yes, said after you asked, invites them: any other answer (a name, \"that one\", \"only\", "
+                "a question) takes the card away, nothing is saved, and you are told their words.")
 
 
 def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
@@ -729,7 +750,7 @@ def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
     card = guest_card.of(pc.request)
     if card is None:
         return what[:limit], ""
-    return what[:4000], guests_ask(sum(1 for g in card.get("guests") or () if isinstance(g, dict)))
+    return what[:4000], guests_ask(sum(1 for g in card.get("guests") or () if isinstance(g, dict)), card)
 
 
 def step_words(pc: "Pending", limit: int = 160) -> str:
@@ -748,7 +769,7 @@ def _asking(pc: "Pending", quick: bool = False) -> dict:
     card = guest_card.of(pc.request)
     if card is not None:  # never the quick check: every guest is said, or counted, whatever the request allowed
         out["guests"] = sum(1 for g in card.get("guests") or () if isinstance(g, dict))
-        out["ask"] = guests_ask(out["guests"])
+        out["ask"] = guests_ask(out["guests"], card)
     return out
 
 
@@ -765,6 +786,11 @@ class Pending:
     go: asyncio.Future  # bool: handed back to the executor's confirm()
     how: str = ""  # click | voice | changed | model | timeout | moved_on | stopped
     said: str = ""  # what the user answered instead of a plain yes, in their words
+    held: list[str] = field(default_factory=list)  # a guest card: the yes that is being held, line by line (``CARD_HOLD_S``)
+    hold: asyncio.Future | None = None  # ... and the wait that ends it
+    held_at: float = 0.0  # ... when its newest line was finished
+    again: bool = False  # ... the voice was told once that a yes did not count (said before the card came up)
+    why_changed: str = ""  # ... why a line that reads as a yes took the card away: "name" | "typed" | ""
     line_before: str = ""  # the user's line still being written out when the question went up: no answer to it
     run: asyncio.Future | None = None  # the executor running the line
     ctx: TurnContext | None = None
@@ -835,6 +861,16 @@ def _no_reason(pc: Pending) -> str:
 
         if guest_card.of(pc.request) is not None:
             # The card is gone with this answer: nothing on it can be approved any more, by this line or a later yes.
+            if pc.why_changed == "typed":
+                return (f'the user said "{said}" after typing or choosing an address on the guest card, and the question '
+                        "they heard had not named that address. Nothing was saved and the card was taken away. Call the "
+                        "step again now with the same guests: its new question names what they typed, and only their "
+                        "yes to that question invites anyone")
+            if pc.why_changed == "name":
+                return (f'the user answered "{said}", and a word of that may be the name of a guest on the card, so it '
+                        "was not taken for a yes; the card was taken away and nobody was invited. If they meant yes, "
+                        "call the step again: its question names the exact words that count for this card, beside its "
+                        "Yes button. If they meant that guest, call it with exactly the guests they want")
             return (f'the user answered "{said}", which is not a plain yes, so the guest card was taken away and nobody '
                     "was invited. Do what they said: call the step again with exactly the guests they want now (or wait "
                     "until they are ready). Only their plain yes to that new card invites anyone")
@@ -3625,10 +3661,10 @@ class LiveTools:
         except Exception:  # noqa: BLE001
             return ""
 
-    def on_user_line(self, text: str, *, kept_from: float | None = None) -> None:
-        """A finished line the user said (or typed). A clear yes or no answers a waiting step. ``kept_from``: the line
-        may come from microphone audio kept while the voice connection was away, and Voxling could not be heard since
-        then (``LiveSession._kept_from``). Such a line answers no question raised since: the user had not heard it."""
+    def on_user_line(self, text: str, *, kept_from: float | None = None, typed: bool = False) -> None:
+        """A finished line the user said (or typed: ``typed``). A clear yes or no answers a waiting step. ``kept_from``:
+        the line may come from microphone audio kept while the voice connection was away, and Voxling could not be heard
+        since then (``LiveSession._kept_from``). Such a line answers no question raised since: the user had not heard it."""
         self.last_user_line = (text, self.h.clock())
         self._copied = False  # a new line, a new request: what it may type is judged afresh
         self.user_lines.append(text)
@@ -3664,24 +3700,154 @@ class LiveTools:
             return
         from voxling.core import guest_card
 
-        # A guest card is approved by a plain yes only; any other line that says something takes it away
-        # (``answers.answer_to_card``).
         card = guest_card.of(pc.request)
-        answer = answer_to_card(words, f"{pc.what} {pc.why}", card, fresh=when == "after")
+        if card is not None:
+            self._card_line(pc, card, words, typed)
+            return
+        answer = answer_to_card(words, f"{pc.what} {pc.why}", None, fresh=when == "after")
         if answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:
             pc.said = words
             self._decide(pc, False, "voice")
-        elif answer == CHANGED and (when == "after" or card is not None):
+        elif answer == CHANGED and when == "after":
             # "Yes, but change the subject first": nothing runs, and the question goes, or the next yes ("to
-            # 'Budget'?" "yes") would allow the step as it was. A guest card goes also when it is not sure that the
-            # line was said after it came up: "Just Sara." left open, the next "yes" invited everyone on it (review of
-            # 24 Dec 2026). What was typed on the card is kept for the next one (``guest_card.withdraw``).
+            # 'Budget'?" "yes") would allow the step as it was.
             pc.said = words
-            if card is not None and not pc.decision.done():
-                guest_card.withdraw(card)
             self._decide(pc, False, "changed")
+
+    # ------------------------------------------------------------------ an answer to a guest card
+
+    def _card_line(self, pc: Pending, card: dict, words: str, typed: bool) -> None:
+        """A line said (or typed) while a guest card is up (``core.card_answer``). A plain yes is held for a moment
+        (``CARD_HOLD_S``) and judged with whatever is said meanwhile; a plain no says no; polite words alone leave the
+        card up; any other line takes the card away, also when it is not sure that it was said after the card came up
+        ("Just Sara." left open, the next "yes" invited everyone on it: review of 24 Dec 2026).
+
+        Third review, the same day. A yes acted at once, so "Yes," and then "just Sara." 0.2 s later invited both; and
+        a yes begun before the card came up, or said as a card of two replaced a card of one, approved a card the user
+        had not seen. Now the yes waits for the rest of the sentence, and it counts only when it was begun after this
+        very card was shown."""
+        from voxling.core import card_answer, guest_card
+
+        lines = [*pc.held, words]
+        answer = answer_to_card(lines, "", card)
+        if answer is None:
+            return  # polite words alone: the card stays, and a yes that is held goes on waiting
+        if answer == YES:
+            if not pc.held and not self._after_card(pc, typed):
+                self._yes_too_early(pc)
+                return
+            pc.held, pc.held_at = lines, self.h.clock()
+            self._drop_hold(pc)
+            pc.hold = asyncio.ensure_future(self._yes_after_hold(pc, card))
+            return
+        self._drop_hold(pc)
+        pc.said = " ".join(lines)
+        if answer == NO:
+            self._decide(pc, False, "voice")
+            return
+        # Would it have been a yes but for a word that may be a guest's name? The voice is told so, with the way out.
+        pc.why_changed = "name" if len(lines) == 1 and card_answer.beaten(words, card) else ""
+        self._take_card_away(pc, card)
+
+    def _take_card_away(self, pc: Pending, card: dict) -> None:
+        """The card goes, nothing is saved, and the voice gets the user's words. What was typed on it is kept for the
+        next card of the same event and request (``guest_card.withdraw``), and the line itself is from now on part of
+        what the user said for the request: an address said in it is one they gave (``skills.guests.resolve``)."""
+        from voxling.core import guest_card
+
+        if pc.decision.done():
+            return
+        guest_card.withdraw(card)
+        if pc.why_changed != "typed":
+            drafts = getattr(pc.work, "drafts", None) or self.skills.drafts
+            said = getattr(drafts, "said", None)
+            if callable(said):
+                said(pc.said)
+        self._decide(pc, False, "changed")
+
+    def _after_card(self, pc: Pending, typed: bool) -> bool:
+        """Was this line begun after the card was shown (``SHOWN_S``)? Typed: it was sent after that. Said aloud: the
+        speech detector or the service heard the user begin to speak after that. When they were heard to begin before
+        it and not to stop before the card came up, they were speaking as it came up: not after it, however late the
+        line is written out. And when no start of speech was heard for this line at all (a detector can miss a short
+        word) while the user was quiet as the card came up: only a line that is written out later than words said
+        before the card can be (``LATE_LINE_S``)."""
+        from voxling.core import guest_card
+
+        h, now = self.h, self.h.clock()
+        shown = pc.raised_at + guest_card.SHOWN_S
+        if typed:
+            return now >= shown
+        spoke, quiet = float(getattr(h, "_speech_at", 0.0) or 0.0), float(getattr(h, "_quiet_at", 0.0) or 0.0)
+        if spoke >= shown:
+            return True
+        if spoke >= pc.raised_at or quiet < spoke:
+            return False  # begun as the card came up, or before it with no stop heard: they were speaking across it
+        return now - pc.raised_at > LATE_LINE_S  # quiet as the card came up, and no start of speech heard since
+
+    def _yes_too_early(self, pc: Pending) -> None:
+        """A yes that may have been said before the card came up does not count: the card stays, and the voice asks
+        once more (once: it must not say the question over and over)."""
+        log.info("live: a yes that may have begun before the guest card came up was not counted")
+        if pc.again:
+            return
+        pc.again = True
+        what, how = question_for_voice(pc)
+        self.h.note("[Voxling] A yes was heard that may have been said before the guest card came up, so it does not "
+                    f"count, and the card is still on their screen: {what}. {how} They can also press Yes on the card.")
+
+    @staticmethod
+    def _drop_hold(pc: Pending) -> None:
+        hold, pc.hold = pc.hold, None
+        if hold is not None and not hold.done() and hold is not asyncio.current_task():
+            hold.cancel()
+
+
+    async def _yes_after_hold(self, pc: Pending, card: dict) -> None:
+        """The held yes becomes the answer once the user has said nothing more and has not been speaking for
+        ``CARD_HOLD_S``. It approves the card as its question named it: when something was typed or chosen on the card
+        since, the card is taken away instead, and the next question names what they typed."""
+        from voxling.core import guest_card
+
+        me = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+        quiet = loop.time()  # since when nothing was heard of them
+        end = quiet + CARD_HOLD_S + CARD_HOLD_MAX_S
+        speaking = False
+        try:
+            while loop.time() < end:
+                await asyncio.sleep(min(0.05, CARD_HOLD_S))
+                if pc.decision.done() or pc.hold is not me:
+                    return  # answered some other way meanwhile, or another line took the wait over
+                # They speak, a line of theirs is being written out, or they began to speak after the yes and that line
+                # is not finished yet: the quiet moment begins anew, and the line is judged with the yes when it comes
+                # (``_card_line``).
+                speaking = self._hearing_user(pc.held_at)
+                if speaking:
+                    quiet = loop.time()
+                elif loop.time() - quiet >= CARD_HOLD_S:
+                    break
+            pc.hold = None
+            if speaking:
+                pc.held = []
+                self._yes_too_early(pc)  # they are still speaking: nothing is taken for a yes
+                return
+            token = str(card.get("token") or "")
+            if guest_card.peek(token):
+                pc.said, pc.why_changed = " ".join(pc.held), "typed"
+                self._take_card_away(pc, card)
+                return
+            guest_card.seal(token)
+            pc.said = ""
+            self._decide(pc, True, "voice")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - nothing is approved by a wait that broke: the card stays up
+            log.warning("live: holding a yes to a guest card failed (%s); the card stays up", type(exc).__name__)
+            if pc.hold is me or pc.hold is None:
+                pc.hold, pc.held = None, []
 
     def _said_since(self, pc: Pending, text: str) -> tuple[str, str]:
         """(the part of a finished line that can answer ``pc``, "after" | "before" | "unknown"): whether the user
@@ -3983,7 +4149,7 @@ class LiveTools:
         # been heard, went quiet).
         loop = asyncio.get_running_loop()
         end = loop.time() + CONFIRM_HEARING_S
-        while not pc.decision.done() and self._hearing_user(pc.raised_at) and loop.time() < end:
+        while not pc.decision.done() and (self._hearing_user(pc.raised_at) or pc.hold is not None) and loop.time() < end:
             try:
                 await asyncio.wait_for(asyncio.shield(pc.decision), 0.25)
             except asyncio.TimeoutError:
