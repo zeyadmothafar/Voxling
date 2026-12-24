@@ -29,8 +29,10 @@ from .bridge import AppContext
 from .i18n import N_, tr
 
 WIDTH = 480
-MAX_LIST_H = 320  # more guests than fit scroll
+MAX_LIST_H = 400  # more guests than fit scroll
+AROUND_LIST_H = 330  # the rest of the card and the room it leaves on a small screen
 EDGE = 24  # between the card and the side of the screen
+LRI, PDI = "\u2066", "\u2069"  # an address reads left to right, also inside a line that reads right to left
 SOURCES = {
     "given": N_("The address you gave"),  # tr: on the guest card, under a guest's name: where the email address comes from
     "list": N_("From your people list"),  # tr: on the guest card, under a guest's name: where the email address comes from
@@ -51,6 +53,12 @@ def side_place(area: tuple[int, int, int, int], size: tuple[int, int], margin: i
     x = max(ax - margin, min(x, ax + aw - w + margin))
     y = max(ay - margin, min(ay + (ah - h) // 2, ay + ah - h + margin))
     return x, y
+
+
+def option_text(option: dict[str, Any]) -> str:
+    """A person to choose: the name, and the address in its brackets, which stay around it in a right-to-left line."""
+    address = f"{LRI}<{option['address']}>{PDI}"
+    return f"{option['name']}  {address}" if option.get("name") else f"{LRI}{option['address']}{PDI}"
 
 
 class _Row(QWidget):
@@ -74,14 +82,14 @@ class _Row(QWidget):
         self.source = W.label("", "caption")
         head.addWidget(self.name)
         head.addWidget(self.source, 1)
+        self.name.setVisible(bool(self.name.text()))  # a guest who was given by the address has it once, in the box
         lay.addLayout(head)
         self.choices: list[W.GlassButton] = []
         options = [o for o in guest.get("options") or () if isinstance(o, dict) and o.get("address")]
         if options and not self.first:
             lay.addWidget(W.label(tr(WHICH), "caption", wrap=True))
             for option in options:
-                text = f"{option.get('name')}  <{option['address']}>" if option.get("name") else str(option["address"])
-                choice = W.button(text, "example")
+                choice = W.button(option_text(option), "example")
                 choice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 choice.clicked.connect(lambda _=False, a=str(option["address"]): self.box.setText(a))
                 self.choices.append(choice)
@@ -194,6 +202,9 @@ class GuestCard(W.Window):
         self.heading.setText(tr("Invite these guests?") if new and emails is not False else tr("Add these guests?"))  # tr: the question at the top of the guest card
         parts = [f"\u201c{card.get('title')}\u201d" if card.get("title") else "", str(card.get("when") or ""), str(card.get("calendar") or "")]
         self.about.setText(" \u00b7 ".join(p for p in parts if p))
+        # At the leading side whatever script the title is in (a line of Latin letters would stand at the left).
+        self.about.setAlignment((Qt.AlignmentFlag.AlignRight if self.isRightToLeft() else Qt.AlignmentFlag.AlignLeft)
+                                | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         while self.list_lay.count():
             item = self.list_lay.takeAt(0)
             if item.widget() is not None:
@@ -214,11 +225,16 @@ class GuestCard(W.Window):
         self._update()
         self._fit()
         self.present()
+        missing = next((row for row in self.rows if not row.ok()), None)
+        if missing is not None:  # the guest who still needs an address is in sight, also in a long list
+            self.area.ensureWidgetVisible(missing)
 
     def _fit(self) -> None:
         W.settle_layouts(self)
         want = self.list.sizeHint().height()
-        self.area.setFixedHeight(min(MAX_LIST_H, max(60, want + 4)))
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        room = screen.availableGeometry().height() - AROUND_LIST_H if screen is not None else MAX_LIST_H
+        self.area.setFixedHeight(min(max(160, min(MAX_LIST_H, room)), max(60, want + 4)))
         W.settle_layouts(self)
         self.set_pane_size(WIDTH, max(200, self.body.sizeHint().height()))
 
@@ -324,4 +340,4 @@ class GuestCard(W.Window):
         super().closeEvent(event)
 
 
-__all__ = ["GuestCard", "NO_ADDRESS", "SOURCES", "TYPE_IT", "WHICH", "WIDTH", "side_place"]
+__all__ = ["GuestCard", "NO_ADDRESS", "SOURCES", "TYPE_IT", "WHICH", "WIDTH", "option_text", "side_place"]
