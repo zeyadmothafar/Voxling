@@ -356,6 +356,948 @@ one after the other). While a link's page loaded, reading a browser window that 
 
 ---
 
+## 2026-12-24: Six summaries in six Word documents took 47 seconds after two questions, and the email wrote them again
+Status: Fixed (branch `claude/docs-speed-2230b0`; reviewed, its twelve findings fixed; merged into main in `d9b340a` and pushed; not yet tried with a real news site, the Word window or Gmail).
+
+**Seen.** "Open the top six news articles, summarise each into its own Word document, then email them." Voxling asked which
+news site, then, in a second question, where to save, although the user had said so in the first answer (the end of that
+sentence was not heard). The documents then took 47.3 s, and the email step 18.8 s more before the email opened.
+
+**Why.** The app's log has every part.
+- **Summaries, 22.3 s.** Each was asked of the user's main model, four at a time, with reasoning on.
+- **Word files, 21.0 s.** Each document was made, written, saved, shown and read back in Word, one after another: 8.4 s for
+  the first (Word starting), about 2.4 s for each of the others.
+- **The email, 18.8 s.** The six documents were read back through Word (3.5 s) and their summaries were asked of the model
+  a second time (15.3 s), a minute after they had been written.
+- **Two questions.** The news site is asked by one part of Voxling before anything starts, the place to save by the skill
+  once it runs. Neither knew of the other, and nothing was worked on while the second was open.
+
+**What changed**
+- **Summaries** (`skills/summarize.py`) of news stories and web pages are asked of the fast model of the user's own service
+  first (`fast_spec_for`: the fast model they chose, else the service's own, never another cloud service, and with OpenRouter
+  never another maker than their own model's), all of a job at once, with the least reasoning the model offers. One that does
+  not come within 12 s is asked of the main model once, four at a time. Measured on six made-up stories of ordinary length:
+  21.4 s on the main model before, 1.6 s now. No number in any summary was one its story did not have; the same held for two
+  Arabic stories, written in Arabic and not cut. The summary of a story is now three or four short paragraphs: what happened,
+  the figures, what is uncertain, what comes next. A spreadsheet's data and an attached file stay with the main model: on
+  three sheets the fast model only repeated the rows, and of four file summaries it left the figures out of two and worked
+  one number out itself. A model on this PC is asked for two at a time, and each summary's time limit starts with its turn.
+- **Word files** (`skills/docx_write.py`, `office.word_new` with `file_only`, `office.word_many`). The documents of
+  `office.word_many` are written as their files, without Word, and read back from the file: the paragraphs, and the direction
+  of Arabic ones. A file is the same as one Word saves for these paragraphs: compared paragraph by paragraph in a hidden Word
+  (style, fonts, sizes, colours, spacing, indents, list marks, reading order, page), no difference in 28 paragraphs. Six take
+  0.2 s (9.0 s in a hidden Word, 21.0 s in the user's). They are opened in Word only when the user asked to see them
+  (`chains.wants_shown`, five languages, also "...on my desktop. Then open them."), and the model is told that they are not
+  open. One document alone is made in Word and shown, as before. A folder that refuses a file from Voxling (controlled
+  folder access) gets its document through Word. The paper and the spelling language are the ones of the user's Windows
+  region (A4 in most of the world). A file written this way is on the receipt, and "Undo that" moves it to the Recycle Bin.
+  After such files, "make it shorter" no longer means an older document that is open in Word. No new dependency.
+- **The email step** (`chains._summary_body`). A summary is kept for the conversation with its page and its document
+  (`summarize.keep`, in memory, 30 minutes). `web.mail_with_files` with `summary` takes it from there: no file is read back
+  and no model is asked. Several documents give the start of each summary under its title; one document gives all of a
+  short summary and the start of a long one. A summary is kept only with a document written now, never with one made earlier
+  under the same title. With no language named, the language the documents were written in is used, and "english" is the
+  same language as "English". A document that changed since, another language, or a file Voxling never summarised goes the
+  old way, on the main model.
+- **One question** (`brain/live/asked.py`). When the request makes files of its own (a document for each of several, or a
+  document it says to save), names no place and the setting asks where to save, the news site and the place are asked
+  together, and "BBC, desktop" answers both. The place is read only from what is left of the answer once the choice is
+  taken out (`place_in_answer`): "the one open here" and "the one with videos" name a site and no folder. An answer that
+  is only a place is kept, and only the site is asked again.
+- **Work while the question is open** (`chains._prepare`). When only the place is missing, `web.articles_to_docs` asks at once
+  and meanwhile lists the stories, reads them and writes the summaries, for at most 60 s. Nothing the user can see changes
+  before the answer: no tab, no file. After it, the tabs are opened and the files written (2.8 s on the stand-ins). A step
+  that would need the user's yes is not done meanwhile (`runner.QUIET`); the call after the answer asks as always. The
+  runner holds that work (`SkillRunner.meanwhile`) and ends it when the user says stop, presses Esc twice, ends the
+  conversation or asks for something else; the answer to the question leaves it running. With a tab named nothing is done
+  meanwhile, because a tab is read by selecting it. When the 60 s run out, what is complete is kept: the list of stories,
+  the pages, and each summary that came.
+
+**Measured** (stand-in site and browser that take as long as the log says; real model; `scripts/docs_speed_bench.py`).
+
+| | 24 Dec, the app's log | Before, on stand-ins | Now, on stand-ins |
+|---|---|---|---|
+| Six summaries | 22.3 s | 21.1 s | 1.6 s |
+| Six Word files | 21.0 s | 10.3 s (hidden Word) | 0.2 s |
+| The whole job, site and place given | 47.3 s | 35.5 s | 5.9 s |
+| The email step before the email opens | 18.8 s | 39.8 s | 0.0 s |
+| After "where should I save them?" is answered | 47.3 s | 35.5 s | 2.8 s |
+
+**Not covered.** No real news site, browser, Word window or Gmail was used. A site that hands its pages only to the browser
+is read after the answer, from its tab. What the microphone does not hear cannot be asked for less often: a place lost from
+the answer is still asked for, once. Word older than the current one opens the files with the look written into them
+(Aptos, 12 pt), not with its own older default; margins are 2.54 cm, whatever the user's own Word template says. Controlled
+folder access was not turned on to try the way through Word: a test refuses the write instead. In the typed (non-voice)
+mode nothing tells the runner that a question was closed without an answer, so the work behind it ends by itself within
+60 s there. The timings above were measured before the review changes and were not measured again.
+
+---
+
+## 2026-12-24: Every job waited seconds before its first step and after its last; a dropped connection took 18 s
+Status: Fixed (branch `claude/job-latency-aea579`; reviewed, its ten findings fixed; merged into main in `7094834` and pushed; tried with real Gemini on stand-ins, not in the real apps).
+A review of the branch found two blockers and eight more points; all are fixed on the branch (see "After the review").
+
+**Seen.** In the voice test of 24 Dec the user said that everything was slow. The log of 08:55 to 09:08 (`python
+scripts/request_times.py --jobs 2026-12-24` prints this table from it) shows where the seconds of its 11 jobs went:
+
+| Where | Middle | Longest |
+| --- | --- | --- |
+| Reading the window in front before the worker's model was asked | 0.6 s | 2.0 s |
+| The worker's first reply (it names the first step) | 2.7 s | 3.8 s |
+| Hand-over to the first step, together | 3.6 s | 5.7 s |
+| After the last step: one more reply, only to say "finish" | 2.4 s | 3.5 s |
+| A check of the screen, the two times there was one | 2.9 s | 4.2 s |
+
+The voice hands a job over up to a second after the user's last word, so a first step began 4 to 5 s after it. Most of
+that day's requests were one skill's work (make an event, documents from articles, an email with its files). Once the connection
+dropped (1006) and was away for 17.9 s; the user spoke meanwhile and was not heard; the job ended meanwhile, and back in
+a fresh session its end was told and the request was also called unfinished, so the user's next words ran its last step
+again. Text recognition failed for the rest of that run after two slow answers, and UI Automation failed to start once.
+The spending ledger for those 680 s of conversation: $1.67, which is $8.83 an hour (voice $4.08, the worker $2.11, the
+screen worker $1.30, checks on the big model $1.29).
+
+**Why.**
+- **Before the first step.** Every hand-over went to the worker's model first, also when the request was one skill's job
+  and the voice could have named it. That model gets about 30,000 tokens (its instruction and 126 tools) and answers in
+  1.7 to 3.4 s; two of 16 measured replies took 5 and 13 s to start. The window in front was read to the end before the
+  model was asked, and the connection to Google had been closed again after 5 s without use (httpx's default), so each
+  job opened a new one (0.15 to 0.2 s more).
+- **After the last step.** The worker only ends a job when its model calls `finish`, which is one more reply after
+  results that already said "done, and read back".
+- **The drop.** Google had not noticed that the connection was gone, so each resume was refused 2.5 s after it was asked
+  ("already connected to an existing client"). Voxling tried four times with waits of 1, 2 and 4 s between, then a fresh
+  session, which took 0.75 s. Audio of the microphone was dropped while it was away. The fresh session knew the request
+  and its steps but not that a job was running, and the check after a reconnect ran although the job's end was about
+  to be told.
+- **Start-up.** "Workers left behind" in text recognition was a count for the whole run that never went down: at two,
+  nothing was read any more. UI Automation was made once per thread and not tried again.
+
+**What changed**
+- **The voice can name the one skill** (`task` takes `skill` and `args`; `LiveTools._named_step`, `JobWorker._begin`).
+  Only a skill that makes one whole thing and reads it back may be named (`NAMED_SKILLS`: an event, an email draft, an
+  email with files, documents from articles, several documents, a sheet into a document), never a call that deletes
+  or changes, and only when the step's own sentence is what the user asked for (judged against their words as a skill
+  call of the voice's own is). That step runs at once, through the same checks as any skill call. The job ends there
+  only when all of this holds: the skill says it read back what it made; Voxling's look at the end says verified with
+  something there and nothing missing; the decision model, asked while the step runs, says the step is the whole
+  request (`whole_request_done`, 0.9 and up); the decision model, asked after the result is in, says everything the
+  request asks for is among what was read back (`end_covers`, 0.85 and up, 2 s at most); and nothing was added and
+  nobody stopped it while that was checked. In every other case the worker's model gets the request with that step and
+  its result and goes on as before; a step that worked is never run a second time.
+- **The last steps can be declared** (`finish_if_ok`). The planner adds it to the reply with its last steps; it is read
+  after every other call of that reply has run. When each of them worked, at least one read back what it made, the look
+  at the end says verified and `end_covers` says yes, the job ends without another reply. Else the model gets the
+  results and decides, as before.
+- **The start of every job.** The window in front is read when the user starts to speak and again when they stop
+  (`read_ahead`), so at the hand-over the read is done or under way; the job waits half a second at most for what is
+  left (`BACKGROUND_S`), then takes controls read up to 10 s ago (said to be that old) or the window's name. The worker
+  keeps its connection for 90 s and opens it when a conversation starts and when the user starts to speak (a free read,
+  `GeminiWorkerModel.warm`). Its requests go out as a stream. One that fails before any answer (a cut connection, a
+  busy answer) is asked once more. One that has not started to answer after 4 s goes out a second time, on
+  gemini-4-hydrogen only, at most once in a job and once in ten requests of a conversation, and later on a day when
+  replies start slowly; both sends are booked in full.
+- **The drop** (`GeminiLiveBackend._resume_or_fresh`). A refused resume goes to a fresh session at once, and a resume
+  that has not answered after 1.2 s gets a fresh session started beside it. A fresh session that is ready first waits
+  one more second for a resume that has not been refused. The newest 10 s of the microphone are kept while the
+  connection is away and sent when it is back; a line written out of that audio answers no question that went up while
+  the voice was away (a step's question or the spending limit's). A fresh session is told when the worker is doing the
+  request right now, and nothing is checked or reminded while a job's end is still to be told.
+- **Start-up.** Text recognition counts the workers that are stuck now, not those that ever were, forgets one when
+  Windows lets it go (`ocr._still_out`), and asks again whether it is there after a first answer that came too late.
+  UI Automation is started up to three times (`uia._start_ctx`, 0.55 s at most), once per call while it keeps failing.
+- **Measuring.** The request line has `first_step_s`, `job_model_s` and `told_s`; each job writes a `job timing:` line;
+  `request_times.py --jobs` prints one row per job; `scripts/job_start_bench.py` times the worker's first reply and
+  `scripts/away_audio_probe.py` tries kept audio on the real service.
+
+**Measured** (real Gemini, stand-in skills that take 0.3 to 7 s; 28 runs of `job_brain_bench.py`, about $1.31 with the
+first-reply measurements).
+- **One-skill requests** (two event requests, 8 runs each side). Main: 5 went through the worker, 2.7 s from the
+  hand-over to the first step (2.0 to 3.1), two replies each, and the result was spoken 2.4 s after the step ended (2.3
+  to 2.7); 7 of 8 right. Branch: all 8 named their skill, 8 of 8 right. In 5 the step ran at once (0.01 to 0.11 s after
+  the hand-over, 0.2 to 0.9 s after the last word), with no reply of the worker's model, and the result was spoken 0.5 to
+  1.05 s after it ended. In 3 the skill refused the voice's arguments before doing anything and the planner made the
+  call (2.3 to 2.5 s), with one reply instead of two. A run cost $0.029 instead of $0.038.
+- **Several steps** (two requests, one run each side). Hand-over to first step 2.4 and 3.0 s on main, 3.3 and 2.7 s on
+  the branch: that is the planner's first reply, which this work does not shorten. One job declared its last step: two
+  replies instead of three, 11.8 s instead of 15.6 s, and the result spoken 0.7 s after the last step instead of 3.4 s.
+  The other asks for a number in words, so its model still has the last word (2.0 s).
+- **The drop.** Against a scripted service that refuses as Google did, the conversation is back before the refusal
+  comes; the tests of this fail on main the way the log shows (three waits, no fresh session, audio lost, the reminder
+  sent). On the real service, 4.6 s of speech sent in one burst was heard word for word and answered 1.7 s later.
+- **Cost.** The worker's share of 24 Dec ($2.11 an hour) comes to about $1.0 on that day's mix of jobs, the whole from
+  $8.83 to about $7.7 an hour. That is worked out from the trials and the ledger, not measured over an hour.
+
+**After the review** (the same day; `tests/test_job_latency_review.py` has a section per point. 39 of its 43 tests fail
+on the branch as it was, the ones for the two blockers in the way the review describes).
+1. **A "yes" kept from a drop could allow a step whose question the user never heard.** Held. Kept audio is written out
+   after the connection is back, so it counted as said after a question that went up meanwhile; the service also
+   reports speech for it then (1.4 s after the burst on the real service). Now the backend says how many seconds went
+   out (`kept_s`), the session marks every line that begins within that time plus 3 s (`_kept_from`), and such a line
+   answers no question raised since the voice went away: the question stays up and the voice asks it. The same for the
+   spending limit's question. A question asked before the drop is still answered by a yes said during it.
+2. **Words that joined the job while its quick end was checked were dropped.** Held, reproduced. The added words and a
+   stop are looked at again after everything that waits, for the named step and for a declared end.
+3. **A model error after a named step lost what the step made.** Held. The job ends with a look at what is there, and
+   the outcome keeps the worker's record and steps, also for any other error.
+4. **A kept connection cut by a network change failed the job within milliseconds.** Held. A send that fails before any
+   answer goes out once more; a busy answer (429, 500, 503) too, within 15 s; an error inside a stream is an error now.
+5. **Any skill could be named, and only the hand-over's words were judged.** Held. See "The voice can name" above.
+6. **An end without the planner rested on less than the notes said.** Held. `end_covers` is asked for both quick ends,
+   after the results; a call that follows `finish_if_ok` in a reply is run, not dropped; the notes now say what the look
+   at the end reads and counts.
+7. **A slow but good resume lost to the fresh session; a refused resume after a failed fresh one started nothing.**
+   Held. See "The drop" above.
+8. **Half a second was less than reading a window took in the middle.** Held. See "The start of every job" above.
+9. **A second send at 4 s for every model, with no limit and the second output not booked.** Held. Limits as above.
+   Expected on the 24 Dec mix of jobs: about $0.10 to $0.30 an hour more (one reply in eight started after 4 s when
+   it was measured; 7 second sends an hour at $0.017 to $0.048 each); at the most about $0.60 an hour (13 an hour, the
+   limit at that day's 127 requests, each at the price of a job's first request). Before: up to $2 an hour on hydrogen
+   and $4 on neon.
+10. **Text recognition's first answer at start-up, when it came too late, was kept as "not there".** Held.
+- Also: a PC where UI Automation never starts pays one try per call, not three; what the worker setting adds to the
+  voice's instruction (310 bytes) and the size of its task tool (1,422 bytes) are pinned by a test.
+
+**Measured after the review** (about $0.39 of real Gemini).
+- **Google still holding the session** (`scripts/reconnect_probe.py`, three runs, the first connection left open): the
+  resume was refused after 2.2 to 2.3 s, a fresh session was set up in 0.6 s, and the branch's code was back with the
+  fresh session 2.2 to 2.4 s after the drop; with a resume that stayed silent, after 2.8 s.
+- **Kept audio.** 9.2 s sent in one piece after a fresh session's notes: speech reported 1.4 s after it went out, the
+  line written word for word after 2.1 s, the answer after 2.3 s.
+- **The worker's connection** stayed open through 30, 60 and 85 s without use.
+- **When replies start**: flash-lite 0.7 to 1.8 s (8 replies), neon 2.7 and 5.2 s (2 replies, $0.09 each).
+- **One-skill requests again** (4 runs): 4 of 4 right. The step that ran by name started 0.36 s after the last word;
+  the two questions to the decision model took 0.21 s (beside the step) and 0.27 to 0.34 s (after it), so the job's own
+  end comes about 0.3 s later than before the review, and the result was spoken 0.4 to 0.7 s after the step ended.
+
+**Not done, and why.** Warming Google's cache for the worker when a conversation starts: a cached first reply was no
+faster than an uncached one, Gemini 4 caches by itself and Google says priming guarantees nothing, and it would cost
+$0.047 per conversation in which no job follows ($0.059 from 12 Jan 2027, when cache writes cost 1.25 times the input).
+Giving the planner fewer tools: 0.5 to 1 s faster, but it would no longer see every skill. Starting the first skill
+while the reply still streams: the call is complete 0.03 s before the reply ends.
+
+**Not checked.** The real apps: real skills took 8 to 83 s on 24 Dec. Whether the voice names its skill for emails and
+articles (only events were tried). A drop that Google does not notice cannot be made on purpose; what was tried is the
+same refusal with the first connection left open. Whether Google charges for a request that is given up after 4 s (it
+is booked in full). Reading a real window ahead: how often the screen changes between the read and the hand-over, and
+a job that needed the list of controls in its first reply (the job's log line says which it got).
+
+---
+
+## 2026-12-24: On-screen jobs typed the same address again and again, took a minute and more, and asked "Press Enter?" without saying what for
+Status: Fixed (branch `claude/screen-steps-6518b2`; reviewed, its nine findings fixed; merged into main in `4bde62f` and pushed; tried on stand-in pages only, not in the real Teams or Google Calendar).
+
+**Seen.** In the app's log of 24 Dec: making an event in Teams in the browser took 14 actions and 83 s and was stopped by the user;
+adding a guest by e-mail on a Google Calendar event page took 19 actions and 62 s and was stopped. Four turns in a row were "select
+all, delete, type" in the same box. Of 7 and 9 tries for a quick step, 1 and 2 were used; every other step was a reply of the screen
+model of 4 to 7 s. "Press Enter?" was asked twice with no word about what it would do. The log said "stopped after 0 turns, 14
+actions".
+
+**Why.**
+- **Enter went out together with the text.** A box of guests, times or places offers its suggestions a moment after the last key and
+  takes the text only at Enter or a pick *then*. `type` with Enter pressed it at once: the page had nothing to take yet. The text stayed
+  in the box, no guest came of it, and the look afterwards only said "the window changed". On a stand-in page that offers after 0.4 s,
+  the old worker did just what the log shows: typed four times, saved an event without the guest, 94 s, not done; a new event with a
+  time and a guest ran out of steps after 158 s and 54 actions.
+- **Nothing remembered a step.** The same text into the same box, or the same three steps on the same screen, were as new each time.
+  The only brake was "nothing changed five turns in a row", and typing always changes something.
+- **A box that takes no value cost a reply each time.** `control set_value` on such a box came back with "has to be typed with the
+  keyboard", and the model needed another reply of 5 s to click and type.
+- **A click into a text box could do nothing.** Some toolkits offer an "invoke" on a text box that does nothing. The click was taken as
+  that, the box never got the keyboard, and what was typed went nowhere (found on the stand-ins).
+- **Few quick steps, because the work was typing.** The decision model can only choose among controls to press; it rightly said
+  "other" (0.97 to 0.99) before every typing step, and "unsure" inside the loops, where no press was the right step. On a job of
+  presses only it takes every step.
+- **The Enter rule looked at the window alone.** Every Teams window counts as a chat, so Enter after typed text asked in its calendar
+  form and its search box too, with the title "Press Enter".
+- **The log line** took its count from a result that is made new when a job is cancelled.
+
+**What changed** (`brain/screen_worker.py`, `brain/typed.py`, `core/safety.py`)
+- **Typing that sticks.** After text went into a text box the page gets its moment (until the window is still for 0.45 s, 1.2 s at
+  most). Then Voxling looks: a suggestion that *is* the typed text (the same words, or the one contact line with the typed address)
+  is picked at once; the Enter the model asked for is pressed now, not before; and the step's result says what the box holds, what
+  new thing on the page shows the text, or that a list is still open. A box that refuses a value is clicked and typed into without
+  another reply. Nothing is typed, and nothing it held is selected, before the keyboard is seen to be in that box: in "In the
+  background" the first click goes through the app's accessibility, and where that left the keyboard elsewhere the keys went nowhere
+  (in a mail page they would have been its shortcuts). The real mouse clicks then, after the one question for the whole job.
+- **Not the same again.** The same text does not go into the same box while it is still there or once the page took it, a second
+  time only after it was seen not to work and the box was emptied, and never a third time. A run of steps (one to six) done twice in
+  a row on a screen that looks the same is not begun a third time. The model is told why; the second such step ends the job with what
+  is in the way. Keys and scrolling that change the picture each time may repeat.
+- **More from one look.** Up to eight steps of one reply are carried out, each with a look before and after. When a box's list needs a
+  choice, the rest of the reply waits; after the decision model has picked the line, those steps go on without a second reply.
+- **Enter says what for, and is left out only in a box that is surely harmless** (`safety.enter_box`, `unsent_after_enter`). In a
+  chat app or page and in a mail app, Enter after typed text is asked about as before. It is left out only where the control with
+  the keyboard is a text box and every word of its name is a known one of a search box, a recipients line, a subject, a calendar
+  form's title, place, time and attendees, or (in a mail app) the mail's own text. A row, a link, a button, "Invite someone",
+  "Channel name", "Add people", a status or a topic are asked about. The question is "Send the message to …" (the name only when
+  the message box itself says it, else "… in <window>"), or "Press Enter on …" where Voxling cannot tell what Enter does. With Ctrl
+  or Alt it is asked wherever the keyboard is. An Enter that sent nothing (a search, a picked mention, a recipient, Shift+Enter)
+  no longer makes Voxling forget what it typed, so the Enter that sends is still asked about. Every other rule of the gate is as it
+  was.
+- **A click into a text box** puts the keyboard there (`executor.choose_click_action`), and the job's last log line has the real
+  number of turns, followed by one line of counts and seconds (model, quick, look, settle, check), without any text of the job.
+
+**After a review of the first version** (the same day, before any merge). Each point was made to fail in a test first.
+- *A chat message could go out with no question, two ways.* The whole name of the focused box was read, search words first: Slack
+  and Discord name the message box after the chat, so "Message to #job-search" was a search box and "Type to Wedding Guests" a guests
+  box. And every Enter emptied the note of what was typed, so after an Enter that was not asked about (on a mention's line, in the
+  search box) the Enter that sent was not asked about either. Both are closed by the rule above; the first version also left out
+  the question for every plain Enter in a mail app and for rows, links and buttons, and that is taken back.
+- *A text longer than 200 characters* was read back cut, called "not in it", and typed again. All of the box is read now, and what
+  cannot be read is said so.
+- *Two refusals anywhere ended a job*, and a text the page had once taken was refused in that box for good ("Running late" to Sam,
+  then to Alex). The count starts again after a step that changed the screen, and what the page made of a text holds only while the
+  page still shows it, under the same window title.
+- *A third wait, Backspace, arrow key, Tab or volume key was refused.* One step by itself is "the same again" only when it changed
+  nothing in the picture at full size both times; waits and keys that show nothing in the window are left out.
+- *Keys were put after a value that landed late* ("a@b.coa@b.co"): what a box holds is always selected first, once the keyboard is
+  seen in it.
+- *64 px was "one line" at any scaling.* The limit follows the display's scaling and the picture's.
+- *Text and Enter planned for the page went to a question that came up* after an earlier step of the same reply. A new "OK",
+  "Cancel", "Yes", or two new buttons that name something risky, end the reply.
+- Voxling presses no Enter the model did not ask for; the focus is read again when a question had taken the window from the front.
+
+**Measured** on the stand-in pages (`python -m voxling.bench --agent worker --tasks forms`), the real models, one run each:
+
+| job | before | after |
+|---|---|---|
+| add a guest by address and save | not done, 94 s, 17 steps, 12 replies | done, 14 s, 3 steps, 1 reply |
+| new event with title, time and guest | not done, 158 s, 54 steps, 23 replies | done, 16 s, 7 steps, 1 reply |
+| two places from suggestion lists, then search | done, 56 s, 21 steps, 8 replies | done, 14 s, 5 steps, 1 reply |
+| a sign-up form | done, 13 s, 5 steps, 1 reply | done, 13 s, 5 steps, 1 reply |
+| three presses in a settings window | done, 6 s, all quick | done, 6 s, all quick |
+
+These are in "Use my mouse". In "In the background", the mode the app starts with, the three form jobs are done in 15 s, 21 s and
+19 s, with one question for the mouse and keyboard. The first try in that mode found the keys going nowhere (one job of three not
+done, one saved by the model's own second try), which is what the look at the keyboard before typing is for.
+
+**Not reached.** The aims were 60% of steps quick, 1.5 s for the middle step and 4 s for a reply. Typed steps still come from the
+screen model (now together in one reply): 39% of the steps of the five jobs needed no reply, a step takes 2 to 4.6 s, and a reply takes
+4.6 to 6.5 s as before. A third of the time is that one reply; the check at the end is 0.7 to 2.9 s.
+
+**Not covered.** No real app was opened. To be seen in the real apps: that suggestions are list or menu lines of the same window,
+among the first 160 controls, named exactly the text or holding the address as a word, within 1.2 s; that a click on a web option
+through UI Automation fires the page's own handler; that Chrome refuses a value set directly (if it takes it, the page may not
+react as to keys, and the result says "holds" where no guest was made); that the focus is told on the box itself and not on a
+wrapper or on the offered line (on the line, Enter in a chat app is asked about as "Press Enter on …"); the real names of message
+boxes and of the event form's boxes (WhatsApp, Teams channels, other languages: a name with a word that is not known is asked
+about); how long a reply takes for the picture of a maximised window. A box higher than one line is not watched for the same text
+twice. The same message to a third person is held back in an app whose title never changes and whose sent messages are not among
+its controls.
+
+---
+
+## 2026-12-24: The first run in the real Gmail stopped at its first look: an empty To box read as "collapsed"
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; the second run in the real Gmail, on 24 Dec, passed every step: no recipient was read, and the draft was written, read, copied, translated to Arabic right to left, brought back, given three attachments and discarded in 38 s).
+
+**Seen.** The check for the real Gmail (`scripts/real_checks/gmail_draft.py`) ran once and stopped itself after
+14.5 s, before any key: "a recipient shows", as a To box and a button. The draft had no recipient. It was discarded
+and seen to be gone; the clipboard was as before.
+
+**Cause.**
+1. The app's reader (`win/uia.py`) gives a box that opens a list its state as its value when it holds no text:
+   "collapsed", and "its text, expanded" while the list is open. Gmail's To box is such a box. The stand-ins had a
+   plain box. The same was found for Google Calendar's guests box today. This is not only the check: the skill's own
+   reading (`webmail.read_compose`, behind `web.mail_read`) gave the model an email to "collapsed".
+2. Something above the subject held an address and was a button: the account's own (its button under a name not
+   known here, or the sender's line). The check and the skill knew the account's button only by three English names.
+   The skill's reading listed such a button under the recipients shown.
+
+**Changed.**
+- `webmail.text_in`: the text of a box without the reader's state. Used for To, Cc and Bcc, by the skill and the
+  check.
+- `webmail.sender_own`: the account's own is told from a recipient by what it is on the page. By name (the account's
+  button in five more languages, the sender's line), or: every address it holds is the signed-in account's, as the
+  page's title names it, and it stands above the To line. The user's own address in the To line (an email to
+  oneself) still counts, and so does any address where the place or the account is not known.
+- The check remembers a control it knew as the account's own by its place (as a digest), for when the page scrolls and
+  the place cannot be told: in a hidden Chrome the stand-in scrolled as the files were attached, and stopped for it.
+- When the check stops for a recipient it now says what each was, without a word of it: its kind, where it stood,
+  whether it held the account's address, what it can do. It also says how the To box read, when the body first
+  showed, and how many boxes stood under the subject when the draft was found (the first run found no body by its
+  name at 5.9 s; the file cannot tell whether it was not drawn yet).
+- The stand-in page has the To box and the two controls of the account as the real page has them.
+
+**Tests.** `test_real_check_gmail.py`: 11 new (9 failed first), 65 on a made-up screen. In a hidden Chrome the
+stand-in's To box reads as its state, the whole check passes (36 s), and a real recipient still stops it. The mail
+tests and their neighbours pass (892 in three parts).
+
+**Not known.** Which control the button was (the result keeps no names). If it was neither named as the account's
+nor holding the address the title names, the next run stops again and says what it was.
+
+---
+
+## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+
+**Seen.** An independent reading of the branch (nothing was run) before its merge. The rule it was read against: the
+user must never lose the text of a draft. Each point below was first made to fail on a stand-in, then changed.
+
+1. **A draft the user had changed was written over with a kept text.** Translate to Arabic, bring back English, add a
+   paragraph by hand, "translate to Arabic": the Arabic from before was pasted without the model, the paragraph was
+   gone and kept nowhere, and the result said "restored".
+2. **A kept text could go into another email.** Texts were kept per browser window. Voxling writes email A, later
+   email B in the same window; "the previous one" on B pasted A's body and subject into B, and B had an undo step that
+   led to A.
+3. **An email that cannot be copied was made again from its lines whatever it held** (new on this branch): pictures and
+   tables dropped, a quoted message or a signature without "--" translated and flattened, a list point that reads as
+   two lines made into two points; and the read-back said "ok".
+4. **A change that went wrong and could not be undone left no copy of the text.** The old body was kept only after a
+   change that worked, and the last paste of the old body carried no plain text for an email read line by line.
+5. **A copy that put no HTML on the clipboard cost the user their clipboard**: it was not put back, and the next copy
+   saved the browser's text as theirs.
+6. **Files with names alike were all called attached when one arrived**: two names with the same first 24 characters,
+   "plan.pdf" beside "trip plan.pdf", the same name from two folders. And a page that took fewer names than it was
+   given was waited on for 30 s before the rest went in one by one.
+7. **A new email could land in a draft the user already had open** (as on main): the first Gmail window with an attach
+   button was "the new email", so a draft popped out into a window of its own got the new body and the files.
+
+Notes: thirty points read as thirty-six lines counted as proven whichever points the lines were part of; a skill
+given up at its time limit went on in its thread and pasted afterwards; the model could be waited for twice 150 s,
+longer than the skill's 240 s.
+
+**What changed** (`skills/webmail.py`, `core/mail_markup.py`, `core/mail_html.py`, `win/uia_text.py`)
+1. A kept text is pasted only into an email that is as Voxling left it: body and signature equal to the kept ones,
+   exactly. Otherwise a translation is made anew from the email as it is (the model is asked), and "the previous one"
+   or "the English one" first keeps the email as it is now, then pastes, and says so: "undo that" brings the user's
+   own text back. An email that cannot be read well enough to keep is left alone ("could not be copied").
+2. Each kept text says which email it is of. A new email is a new draft; "the previous one", a language and the undo
+   step look only at texts of the email that is open. An email Voxling did not write has none.
+3. The page reader now also says what a body holds that its lines do not tell (pictures, tables, rules, quoted
+   messages), where the page marks a signature or a quoted message (Gmail's and Outlook's own class names and ids,
+   which Chrome hands to UI Automation: measured in Chrome out of sight), and which list point each line is part of.
+   An email with any of the first is not made again from its lines; nor is one whose rich read fails. Lines of one
+   point are joined with a line break. A signature the page marks is cut there and kept as it is.
+4. The old body is kept before the paste, not after. When a paste stays wrong and is not undone, the text from before
+   is held for that email, the model is told so, and "the previous one" puts it back. The last paste of the old body
+   has its plain text made from the lines.
+5. Whenever the clipboard changed after Voxling's own key, its counter is noted, so the user's clipboard is put back.
+6. Of the files whose chips cannot be told apart by the start of their names, the first goes in by itself, where
+   the rise of its own count shows it. When its chip then holds its whole name, the others like it go in through one
+   file window, each proven by a chip with its own whole name. A name longer than the first one's (it may be cut: the
+   page reader keeps 80 characters of a control's name) or inside another name goes in by itself, as does every one
+   when the page does not show whole names. A batch is given up 3 s after the last new chip, or after 10 s without any.
+7. Before the browser gets the address, Voxling notes which emails are open and what each shows (recipients, subject
+   and text, as a digest: no word of the user's is kept; not the window's title, which counts unread mail). Such an
+   email is never taken for the new one while it shows what it showed; an edit or an attachment that follows goes to
+   the new email, and to nothing while the new one has not shown yet. When the change went into Voxling's email while
+   the other one stood in front of it, the model is told, so it can say which email was changed. Once the new one
+   was seen and is gone, the user's "this email" means the one that is open.
+- A line counts as part of a written list point only together with the other lines of the same page point.
+- A skill that is given up tells its thread, which ends before its next paste, press or key (never between clearing
+  a body and pasting into it). The model has 120 s for both of its calls together and is cancelled then.
+
+**Measured.** On stand-ins (the fake clock of the tests; whole-page reads are 0.6 to 0.75 s each in the real Gmail).
+
+| | Before | After |
+|---|---|---|
+| Three files, a page that takes one name per file window | 30.9 s | 3.7 s |
+| Six files with names alike in their first 24 characters (Chrome out of sight) | 4.7 s, and one chip counted for all six | 9.3 s, each one proven (25.7 s when each went in by itself) |
+| Six files with names of their own (Chrome out of sight) | 4.7 s | 4.7 s |
+| A new email, no other email open: reads of the whole page | 3 | 3 |
+| A new email while a draft of the user's is open in another window | 23 reads, all of the user's draft, which got the body | 1 read of that draft before the launch (2 in a real browser), 3 of the new email |
+| The longest a translation can take by the constants | about 100 s and twice 150 s for the model: over the skill's 240 s | about 100 s and 120 s: it ends by itself, with a reason |
+
+Other longest cases as the review computed them from the constants (bringing a text back 63 s, a new body 90 s, six
+files 72 s) are unchanged and inside the limit. A call that passes the limit all the same now ends its thread before
+the next change of the page.
+
+**The check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, still not run there):
+- The subject is named as left behind from the moment the address is opened (in the result on disk too), until the
+  draft was seen to leave the page at the discard button and the search of the drafts, standing still, lists none.
+  A draft that never showed is named whatever the search says: nothing proves the search would have listed it.
+- A window is trusted only while its title holds this run's code, or its page showed the subject in one field half a
+  second ago at most. A title that stayed the same is no proof: every email being written may have the same one.
+- With another email being written in a Gmail window, the check opens nothing and touches nothing
+  (`stopped: other_email_open`; the made-up page of that email counted no key, click or focus).
+- A new step clears the body and brings it back with Ctrl+Z, and the result has a part `to_verify` with what the run
+  saw of each thing only the real Gmail can tell.
+- Found with the slow page (`--stand-in heavy`): while a file window is open, a read of the browser window is filled by
+  the file window's own controls, so the subject's field is not in it and the new rule stopped the check there. A
+  file window is now filled when a press of this run on the attach button came before it (each such press is made on
+  the page as just seen; the browser window takes no input until the file window closes), and the draft is looked
+  for up to 4 s before the check decides that it cannot discard it.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether Gmail's page
+gives its signature and quote classes to UI Automation as the made-up page in Chrome does (a plain indented quotation
+is recognised by a name that is in the browser's language); what the chips' names hold; whether the body's box stays
+the same control after a paste; whether a compose window's title holds the subject. A change of formatting only
+(bold, a colour) by the user is not seen as a change of the draft. An email in a tab that does not show cannot be
+seen before the launch; it cannot be written into either. Each posted key still holds Ctrl for 0.35 s; an Enter typed
+by the user in that moment would be Ctrl+Enter, as on main.
+
+**Tests.** `test_mail_text_kept.py` (45: each finding with the scenario of the review), three more in
+`test_uia_text_read.py`, `test_real_check_gmail.py` (54 on a made-up screen, and seven whole runs of the check in a
+real browser, opt-in: all pass, the slow page in 93 s of its 165). The older real-browser tests (opt-in, Chrome, Edge
+and Brave): 38 of 39 passed, and the one that did not (a posted click that opened no file window in Edge, while other
+tests ran beside it) passed when run again by itself. The mail tests and their neighbours pass (1,785 in seven
+parts); the five languages are complete. No model call was paid for in this round.
+
+Found on the way: `test_unknown_press.py` (a test of another fix) replaces the wait for the file window with a
+stand-in that takes two arguments, and the press loop has given it a third since the first round of this branch, so
+that test failed on the branch unnoticed. Its stand-in now takes the third. Two tests that read this PC itself fail
+the same way with main's code today and are not of this work: what is playing (`test_skills_media.py`), and a limit of
+300 ms on reading a window, which took 317 to 329 ms (`test_win_uia.py::test_snapshot_timings`).
+
+## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+
+**Seen.** One morning, in Gmail in the browser:
+- A new email with six headings, thirty list points and six Word files took 83.5 s, 64.5 s of it in the email. The log:
+  "pasting the body (try 1): other", undone, "(try 2): layout", "written h6 p0 li30 blank11; shown h6 p0 li36 blank0", and
+  the body was "not confirmed". Attaching took 39 s: two presses of the attach button opened nothing, and then each
+  file had a file window of its own.
+- "Translate the email body to Arabic", twice: "the open body could not be copied", and nothing changed.
+- "Bring back the English one" worked, in 27 s: a Word file was read again and its text written again.
+- From the day before: an Arabic numbered list was read back wrong, and a right body was undone.
+
+**Why.**
+- **A key posted while another program had the clipboard open is lost.** Voxling changed the clipboard (it emptied it
+  before a copy, and put the new text on it before a paste) and posted Ctrl+C or Ctrl+V at once. A program that looks
+  at the clipboard whenever it changes (a clipboard manager, a remote-desktop client, an Office program) has it open
+  for a moment right then. The browser tries for about 25 ms and gives up without a word: a copy puts nothing on the
+  clipboard, and a paste gets the plain text instead of the HTML. With a program that keeps the clipboard open for
+  120 ms, Chrome out of sight failed to copy five times of five on the code before, with the same line in the log.
+  The log of that morning fits this (every key that failed came right after a change of the clipboard), but it cannot
+  prove it: nothing recorded who had the clipboard.
+- **The page's lines were asked for one property at a time.** Reading 37 lines back took 1.1 s in Chrome, and a paste is
+  read back at least twice; the last read of a new email took 5.7 s that morning.
+- **Thirty points shown as thirty-six.** Every word was there, in order. The six lines too many were parts of list
+  points: a list point with a line break or a block in it is read as two lines. What made those breaks in the real
+  Gmail is not known. The check compared the number of list lines and so called a right body "not confirmed".
+- **The attach button.** A press through UI Automation opened nothing, twice (about 10 s), and the posted click opened
+  the file window; that was learned again after every start of Voxling. A page whose button has a file input lying
+  over it behaves exactly so in Chrome (same lines in the log). Each file then had its own file window, about 4.5 s
+  each.
+- **Nothing kept the text a draft held before**, so bringing it back meant finding it again.
+- **The reader** took the number of a right-to-left list point (". 1") for text, lost the words inside bold, italic
+  and code, and could not say why a point came in two lines.
+
+**What changed** (`skills/webmail.py`, `win/uia_text.py`, `win/input.py`, `core/mail_markup.py`)
+- **No key while the clipboard is open elsewhere.** Before Ctrl+C and Ctrl+V Voxling waits until nobody has had the
+  clipboard open for 0.12 s (0.5 s on a second try; at most 1.5 s). It no longer empties the clipboard before a copy:
+  it watches the clipboard's change counter instead.
+- **Three tries to copy, two ways**: Ctrl+C, Ctrl+C again when another program was in the way, then Ctrl+Insert. The
+  log says for each try why it failed, what kinds of data the clipboard held, the window class of the program that had
+  it open and what was in front. No text.
+- **An email that cannot be copied is made again from the page**: its headings, paragraphs, list points, links and
+  bold words, with the signature left under it. The user is told that pictures, tables, colours and text sizes are not
+  kept that way. Only an email whose lines cannot be read either is refused.
+- **A body is read back in one call** (a UI Automation cache request): 0.01 s instead of 1.1 s for 37 lines. The last
+  read of a new email reads the body once, not three times.
+- **Proven on the first paste.** When every word is there in order and every heading and list point is made of the
+  lines read back, the body is confirmed. The log says how many came in more than one line and why (`br=`, `block=`).
+- **The reader**: the marker of a right-to-left list, words inside `<strong>`, `<em>` and `<code>`, and line breaks.
+- **All files through one file window** (every name in quotes in the File name box). Files the email does not show
+  afterwards go in one at a time, as before. The posted click that opened the file window is remembered between runs
+  for that browser and service (`mail_presses.json` in Voxling's data folder: which press, where; nothing of the
+  user's). A real mouse click is never remembered between runs.
+- **The draft's earlier texts are kept for the conversation** (in memory only, up to eight, four hours).
+  `translate_to: "previous"` puts back the text before the last change; a language whose text is kept ("English")
+  puts that one back: one paste, no model, no file. "Undo that" does the same: a changed body now has an undo step.
+  Another text in that language is not taken for a translation, and a kept text never goes into another email.
+- **A file window that is just opening is waited for.** A page that answers a press late shows no attach button for a
+  moment while its file window opens; Voxling gave up right there ("the attach button is gone"). Found when the faster
+  start moved the presses: on a page whose scripts are ready 12.5 s after it loads, main fails the same way.
+- **Stand-ins fail like the real page**: `RichMail` (`busy`, `copy_fails`, `splits`), `FakeMail` (`one_at_a_time`,
+  several names in the file window), and the bench's page has them on (`bench_mail_page.REAL_LIKE`).
+
+**Measured.** Chrome out of sight on a local compose page, another program at the clipboard for 120 ms after every
+change; "before" is main at `542b990` on the same page.
+
+| | Real Gmail, 24 Dec | Stand-in, before | Stand-in, after |
+|---|---|---|---|
+| Six headings and thirty points written and read back | two pastes, about 7.5 s | 3.2 to 3.5 s | 1.5 to 2.2 s |
+| Last read of the new email | 5.7 s | 2.9 s | 0.2 s |
+| Six files | 39 s | 38.2 s (28.8 s once the click was known) | 4.5 to 5.4 s; 16.4 to 18.2 s the first time in a browser |
+| One file | about 14 s, then 4.4 s | 5.4 s | 4.7 to 5.5 s |
+| Translate 37 lines, without the model | failed twice | failed ("could not be copied") | 2.9 to 3.8 s |
+| The same when the page cannot be copied | | failed | 5.6 to 6.0 s |
+| Bring the earlier text back | 27 s | not there | 1.7 to 2.1 s |
+| The whole new email: that text, six files, read back | 64.5 s | 40.6 s; 29.2 s once the click was known | 5.8 to 6.1 s; 17.7 s the first time in a browser |
+
+The last row has no loading of Gmail in it (about 11 s that morning): the stand-in page is there at once.
+
+The model's part of a translation of that size, with real Gemini on the page in memory: 5.2 to 5.5 s of 7.1 to 7.4 s
+(four runs). Added to the 2.9 to 3.8 s above: 8.1 to 9.3 s in a browser (not measured in one run). Sharing the lines over four calls instead of two was tried and is not
+in: 3.6 to 8.5 s over eight runs, no better on average.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether another
+program at the clipboard was the cause that morning (the new log lines will say who had it); what made six list
+points read as two lines each; why Gmail's attach button ignores a press through UI Automation; whether Gmail takes
+several names from one file window (its file input allows several files; the old way remains for the files it does
+not show); how long Gmail takes to load. The first email with files after this update still pays the two presses
+that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
+stand-in but is not used: Gmail puts pasted pictures into the text.
+
+**The whole page is read three or four times for a change, not nine to thirteen** (found with the check below, which
+counts them per step). Reading every control of a mail page took 0.6 to 0.75 s in the real Gmail and 0.14 s on the
+stand-in page, so a job that read it nine times ("bring back the English one") looked fast here and was not there:
+with reads made as slow as in Gmail the stand-in took 8.5 s for it, against a target of 5 s. Most reads came one right
+after another with nothing done in between (find the email, count its bodies, find the body, find it again to paste
+into). A read is now used again while it is younger than 0.2 s and nothing was done to the page since (`webmail._Page`:
+any key, press, selection or file window ends it; every wait for the page to change sleeps longer than that between
+looks). On that slow page, in Chrome out of sight:
+
+| | Before | After |
+|---|---|---|
+| Bring the earlier text back (the whole skill call) | 8.5 s, 11 reads | 4.4 s, 4 reads |
+| Translate, without the model | 11.7 s, 15 reads | 5.3 s, 5 reads |
+| A new email's body written and read back | 8.9 s, 8 reads | 6.8 s, 4 reads |
+| Three files (the first time in a browser) | 16.5 s | 16.0 s |
+
+**A check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, not run there yet; the main session runs it when
+the user is away). With `--real` it runs these skills on one draft of its own ("Voxling test" and a code made in the
+run): written, read back, copied, translated to Arabic, brought back, three files attached, discarded, and looked for
+in the drafts. A guard stands between the skills and the screen: no recipient, no key that can reach Send, no press
+but on the attach, formatting and discard buttons of that one draft, and nothing at all once the draft's window shows
+something else. `--stand-in` runs the same on a made-up page in a browser nobody sees, which counts presses of its
+Send button (none); `--stand-in heavy` makes each read of the whole page as slow as it was in Gmail. Two more things
+came out while writing it: the skill takes the first Gmail window with an attach
+button as "the new email" (another email being written in a second window could be taken), and it looks for
+recipients shown as "option" or "listitem", which the page reader calls "row". The first is changed since (the entry
+above this one, point 7); the second still needs a look at the real page.
+
+**Tests.** `test_mail_real_like.py` (35), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`,
+`test_real_check_gmail.py` (38 then, 54 now, on a made-up screen for the guard of the check, and seven whole runs of
+the check in a real browser, opt-in), and `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and
+Brave; the older file-window and layout tests pass there too, 39 in all). With real Gemini on the stand-in (`mail_back_english` in
+`scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
+with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.36 in all, with one run
+of the check's stand-in on the real text model.
+
+## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
+Status: Fixed (branch `claude/google-guests-39ee58`; reviewed twice, its findings fixed; merged into main in `f9c3643` and pushed; the fifth run in the real Google Calendar, on 24 Dec, was ok in 37 s: an event made, opened, renamed, moved, given a place and a description and deleted, and a made-up guest added and taken out at the first press, with nothing saved. Not yet tried by voice, and never with a guest that is saved).
+
+**Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
+new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
+change that event"). The screen job that took over ran 62 s, typed the address four times, added nobody, and the user stopped it.
+
+**Why.**
+- **A change knew only a new name and a new time.** `calendar_change._plan` answered "nothing to change" for a call with attendees.
+  Guests, the place, the description and "open it" all went to the screen job.
+- **The screen job never made a guest of the text.** In Google Calendar an address in the guests field becomes a guest only with
+  Enter or a pick from the list under the field. Nothing told the job so, and nothing told it where the page stood.
+- **Six of the 14 seconds were a wait on the wrong week.** After Save the calendar showed this week, the event was in the next one,
+  and `Page.find` waited `SAVED_S` (6 s) for it to appear there. Each look at whether the page had gone back to the calendar also
+  took two snapshots of the controls (about 0.7 s each on the real page).
+
+**What changed**
+- `skills/spoken_address.py` (new): "sam at example dot com", "s a m underscore lee at gmail dot com", the same words in Arabic,
+  Spanish, French and Dutch, become a written address. Anything that is not surely one address is not guessed: the user is asked once
+  to spell or type it, and the second time is told that Voxling did not catch it.
+- `office.calendar_event`: `action: change` takes `attendees` (guests to add), `remove_guests`, `location` and `details`;
+  `action: open` shows the event's card. A call with attendees for the event made a moment ago adds them to it, and makes no second
+  event. In Teams and Outlook the skill still moves and renames the event, and says which part is not done there (see the review
+  below).
+- `google_calendar.py`, on the event's own page: the address goes in the guests field; a pick from the list under it when that names
+  exactly this address, else Enter posted to the browser window, and only when the page says the focus is in that field (Enter in
+  the title would save the page); then the page is read until it lists the guest. A page that shows the text without having heard
+  of it gets the address typed key by key once more. Save, Google's question about emails answered as the user said, and the event's
+  card read again: the result names the address and says whether an email went out. The description is typed with posted keys: on
+  a stand-in with a box of rich text, what UI Automation puts in it shows there and the page never hears of it.
+- **A new guest is always asked about.** One question that names every address, also when everything is allowed and when the
+  user said "without sending an invitation": then it says that no invitation is emailed, and Google's question gets "Don't send".
+  Removing a guest sends nothing and asks nothing: only a guest with exactly that address is taken out.
+- **A failure that helps.** When the page does not do it, the result says what is missing and where the page stands ("its own page is
+  open and NOT saved, with the address typed in the guests field and not added"), and gives the screen job its steps: type the
+  address once, pick the suggestion or press Enter once, look that the guest is listed, Save once, which answer to give.
+- **Speed.** `Page.elsewhere`: a page that shows another week is not waited on, the event's day is opened. `back_there` reads the
+  page's items only. A snapshot of the controls that is still good is used again (`Page.own_fields(known=True)`): seven in a row
+  became two when a guest is added. The log now says where the time went: `google calendar: change: saved in 7.1 s (page open 1.2,
+  filled 3.9, saved 1.2, looked 0.8); guests +1 -0, email sent; fields 4 in 1.0 s, fill 1 in 1.5 s, ...` (counts and seconds only).
+- The stand-in page (`tests/google_page.py`, `fixtures/google_calendar.html`) has the guests field, the list under it, guests as
+  rows of a tree with a Remove each, Google's question about invitation emails, a place, a description as a box of rich text, and a
+  calendar that shows this week again after Save.
+- **Typed text and the key before it never wait together** (found with the check below, in Chrome on the stand-in). With a key,
+  Chromium takes every character that waits behind it as that key's own. On a page that had just opened, the text posted after
+  "select all" was still waiting when the browser read the Ctrl key: it took the text for keys pressed with Ctrl, and typed
+  nothing. `Hands.write` now asks the browser whether it is reading its messages (`READING`, one message with a time limit)
+  before a key and after it, and sends each line of a text by itself, with Enter between two lines read before the next goes.
+- **A description of two lines.** A box of rich text reads back as its lines one after the other, with nothing between them
+  ("Two linesof text"). The skill took the right text for a wrong one, typed it again and gave up. What a box holds is now compared
+  without spaces and line breaks, and the card is asked for the first line.
+- **Three faults of the stand-in page itself**, which hid or made up failures: an empty box held its own name as text (the reader
+  gives an empty box as its name, and the page had taken that for its content); Enter in the description emptied the box (it is a
+  new line there); and a press could reach the page's server before the last character typed. All three are fixed, and the real
+  browsers run two more cases: a description with nothing else to fill, and one of two lines typed over an old one.
+- **A check for the real Google Calendar**, `scripts/real_checks/google_calendar.py`: run by hand with `--real`, only with the
+  user's go-ahead. It makes one event called "Voxling test" with a random code, two weeks ahead, reads it, opens it, changes its
+  name, time, place and description, deletes it and reads the day again. It stops when anything else than exactly one event carries
+  its title, says no to every question but the one that deletes its own event, never types a guest (unless `--guest-field` is
+  given: a made-up address, removed again, never saved), ends within three minutes, and writes counts, kinds, states and seconds
+  to a JSON file: nothing of the calendar or the screen. `tests/test_real_check_google.py` holds it to that on the stand-in.
+
+**The review of 24 Dec** (an independent reading of the branch before the merge; every finding was first made to fail in a test):
+- **A guest was saved with no question** when the words read as "no email": the address made from speech was never shown, and the
+  event went on that person's calendar. "Don't forget to send him the invite" read as "no email" too. Now every new guest is asked
+  about (`calendar_change.risk`), and `says_no_email` only chooses the answer to Google's question. The plan's key for it was
+  also the new-event path's (`invite`), so `events._risk` answered for it; it is `email` now.
+- **A guest was told by part of an address.** "ann@example.com" was found in the line of "joann@example.com": that person's Remove
+  was pressed, and an add was told as "was a guest already". `google_calendar.addresses_in`: the whole address, as a word of its own.
+- **Any new line with an emptied field counted as the guest.** A note of the page, or another person whom Enter took from the list
+  under the field, was told as "added", checked, with the invitation sent. Now only the exact address counts, or the line of the
+  entry that was picked because it held exactly that address. Enter is not pressed while the list offers other entries. When
+  something else got in, nothing is saved and no screen job goes on from that page.
+- **"Checked" for what was not seen.** A guest the page lists by name was "not among its guests"; a place that the card did not
+  show after Save was "its place is now". The first is now "can't be told"; the second is "saved, but the card does not show
+  it", not done.
+- **Teams and Outlook.** A call with a guest, a place or a description was refused whole, also the move it had always done, and
+  the screen worker got steps that ended in "click Send", which nobody had been asked about. The skill does its part again and
+  says what is left (`_with_left`). No job is told to send, in any calendar: with guests the form stays open for the user, and
+  Google's question about an email is left open when an email was asked for (`_last_step`). The user's yes is not handed on.
+- **A spoken address.** A written address is taken alone ("to sam@example.com" was tosam@example.com), two addresses are never
+  one, a name that begins with "to" or "add" and goes on is not read, a digit between the words of a name is not read, and a
+  digit's name counts in the language the signs were said in ("ms dos at ..." was ms2).
+- **Keys after the focus has left.** Each further line of a description begins with Enter: before it the focus and the time left
+  are read again, and the typing ends there (`Hands.write`, `go_on`).
+- **"Open" without the runner's tidying** made a second event: `events._event` knows it now, and refuses an action it does not know.
+- **The question shows every address** (three and "+2" before), says when the guests the event has may hear of the change, and
+  the spelling question is asked again for a later address (once per session before).
+- **The check for the real calendar**: `--browser` is required, the skill is given only that browser's windows whose title says
+  Google Calendar, no titles of tabs are read, nothing reaches the guests field without `--guest-field`, and a line for the result
+  is cut down to the skills' own words, this run's own title, day and times (single quotes were kept before).
+- **The check looked for its window once.** It is given a window only while the window's title says Google Calendar, and in
+  Chrome the title came up to a second after the page it names. Right after its event was made, one look found no window, the
+  check said "the calendar could not be read" and stopped, with its event left behind (the stand-in in Chrome, 3 of 5 runs
+  under pytest). It now waits for its window, 10 s at most (`WINDOW_S`), and writes how long it waited. It also knows a window
+  whose title carries the calendar's name elsewhere than at the start (how the real page of one event is titled is not
+  known), and says so. With no calendar open and another tab in front (the PC of the first real run) it opens its own tabs:
+  the tab that was there is not read, loaded again or closed (pinned in memory and in a real Chrome).
+- **A test nobody had run on this branch** (`tests/test_job_followups.py`) pins the words "with action delete or change" of the
+  prompt's bullet about corrections, which this branch had changed to "delete, change or open". The bullet keeps the pinned
+  words now: "with action delete or change (open: to show it)".
+- Left as it is: the month view opens the day's page in a new tab when the event's line is not on it, because "not there" is only
+  true of a day's own page.
+
+Measured after the review (the same stand-in page in Chrome, one to three runs each): a guest added 9.1 to 9.8 s (the change
+itself 7.4 s by the log, 7.1 s before; the rest is finding the event before the question), from the list under the field 6.9 to
+7.1 s, a guest taken out 5.1 to 5.4 s, place and description 9.0 s, a description alone 7.0 s, two lines typed over an old one
+8.4 to 8.8 s (one more read of the page before its second line), open 2.3 s, the whole check 50.8 to 53.6 s. As before the
+review, within the spread of one run. What is new for the user: "add a guest without an invitation" now waits for their yes.
+
+**The first run on the real Google Calendar** (24 Dec, the check, by the main session with the user away; it made one event
+"Voxling test ...", read it, opened it, changed its name, time, place and description, deleted it: all ten steps done, 77 s,
+nothing sent, nothing else touched). What the real page showed that the stand-in did not have:
+- **The guests and place boxes open a list, and read with their state.** The app's reader gives such a combo box as
+  "collapsed" when it is empty and as "its text, expanded" while its list is open. The check read both, empty, as a text that
+  was not their name (the stand-in's read as nothing, and as their own name). To the skill an address with its list open,
+  "sam@example.com, expanded", was not that address: it would have typed it again and given up, so no guest would have been
+  added whenever Google showed its suggestions. Made to fail first: with the stand-in's boxes reading as the real ones, 8
+  tests failed. `google_calendar.text_in` reads a box without the reader's state, for the guests, the place and the
+  description. Both stand-ins now have such boxes (in a real Chrome the check reports them as it did on the real page).
+- After Save of a new event the address names no view and no day (`/r?...`). The skill found the event all the same (the
+  day's page was opened); the stand-in has that address now (`after_save="bare"`), and a test for it.
+- The description reads as nothing when it is empty; the two dates are plain boxes, the two times combo boxes.
+- As on the stand-in: the titles (the page of one event too begins with "Google Calendar"), the addresses (`/u/N/r/day/Y/M/D`,
+  `/r/eventedit/ID`, `/r/trash`), an event's line (a button of six parts), the card's Edit, Delete and Close, the names of
+  the three boxes in English, UI Automation filling the title and the place, and posted keys typing the description.
+- The window's title came 0.6 s after its page there too (the wait of `d10a74d` was used).
+- **Where 9 to 12 s of a change go** (the real log; a rename, 11.4 s): finding the event on the calendar 1.2 s; opening its card
+  once for the question (guests? a series?) 3.1 s; its own page 1.8 s; filling 2.6 s; Save until the calendar is back 2.2 s;
+  the look afterwards 0.6 s (2.4 s when the card is opened again to read a place or a description). One read of the real page
+  takes 0.5 s and one snapshot of its boxes 0.43 s (0.15 s and 0.25 s on the stand-in): 14 reads are 6.6 s of the 7.1 s a
+  rename takes on its own page. Setting the focus takes 0.1 s on the real desktop (1.5 s on the hidden one). Nothing was
+  changed for speed.
+- Still not seen on the real page: whether Enter makes a guest of the address, what the list under the guests field offers,
+  how a guest's line reads, and Google's question about an email. The check never adds a guest.
+
+**The second run, with the guests field** (24 Dec, by the main session, the user having allowed it: a made-up address at
+example.com on the check's own event, never saved). Every other step done; the guest was added and could not be taken out.
+- **Adding works.** The address was put in the box, the list under it offered exactly one entry with that address, that entry
+  was pressed, and the guest was listed by the address. Enter was not needed, and nothing was typed key by key.
+- **What names a guest:** three kinds of things, a button, a row and a text. The stand-in had the row only.
+- **Why the guest stayed:** the file cannot say which button got the press, only this. No control of the page was named just
+  "Remove" at any read. A button whose name begins with a word for Remove was found at the first look, at the guest's height
+  (the focus was never put on the line), and pressed. Google's own button that takes the video meeting off (`xRemRtcBu`) was
+  on the page only after the guest was added: Google puts a meeting on an event that gets a guest. On the last read the page
+  still had its list of guests with two lines. The skill took the nearest button at that height that begins with Remove,
+  measured from whatever named the guest first, within a line's height above or below: that reaches a button of the other
+  column. So either the meeting's Remove was pressed (most likely), or the guest's own was and went unheard.
+- **Fixed for all three ways it can have been.** The Remove must be on the guest's own line (inside the row that names them,
+  or at its height a little beyond an end), and never one of the page's fixed controls (Google's own id). With none there, the
+  focus is put on the line and the line is read again. A press that leaves the guest listed is given once more with the focus
+  read to be on the line. And a guest whose line was a row is listed while a row names them: a note that says who was taken
+  out, with an Undo, is not the guest. Made to fail first: with the stand-in as the real page showed it, 15 tests failed on
+  `f869427` (13 new, 2 that were there).
+- **The page's Close** was not found by name (three presses in the step: Edit, the list's entry, Remove), so the page stayed
+  open. It is known by Google's own id (`xCancelBu`) now, before its name. Whether the page asks to discard when it is closed
+  the file cannot show: Close was never pressed. The stand-in can ask, and the check then answers Discard, on its own event's
+  page only.
+- **In a real Chrome** (the stand-in page): the focus that is put on a guest's line landed after a press that followed it at
+  once, so the second press waits until the snapshot of the controls says the focus is there (1.5 s at most).
+- **The check records next time**, as counts, kinds and sizes: what names the guest in the page's order, the line's size, and
+  of every button that begins with Remove where it is, whether it names the guest and whether it has a Google id; which one
+  the skill takes and which the rule before took; what still names the guest afterwards and the kinds of what is new on the
+  page; how the page's Close is known and what came up when it was pressed; of every control with a Google id whether
+  Voxling knows its name; and the roles of each kind of page.
+- Measured (Chrome, the stand-in, one run each): a guest taken out 5.8 s (5.2 to 5.4 before); with the Remove showing only
+  with the focus on the line 8.8 s; with a first press that goes unheard 10.4 s; the check with its guests step 66 s.
+- Not known still: which button the real page's guest has for Remove and what it is called, whether a press on it is heard
+  without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
+  to the user (it is not, today).
+
+**The second review** (24 Dec, an independent one, of the commits up to `eec9501`; stand-ins only). One blocker and six
+more points, each made to fail first.
+- **A Remove outside the guest's row could still be pressed, and the next press hid it (blocker).** The rule reached up to
+  four line heights beyond a row's end, and took any button without one of Google's ids whose name began with a word for
+  Remove. The real page has such a button for every notification of an event ("Remove notification"). With the guest's own
+  Remove not on the page yet, that button was the only candidate: it was pressed, the guest stayed, the guest's own was
+  pressed next, and the page was saved without its notification, told as "removed the guest", verified. Now a guest's Remove
+  is a button with its middle inside the guest's own row, named by a word for Remove alone or with nothing more than this
+  guest, with none of Google's ids, and the only such button in that row. A row that names other people too is nobody's own
+  line. When a press leaves the guest listed, the press that follows goes only to the very same button (its name, its id and
+  its place); when the line's Remove is another button by then, the first press went to something else, nothing more is
+  pressed and nothing is saved.
+- **After a Remove that did not take the guest out, no job goes on from that page.** It was handed to a screen job with
+  "click Save once": in the state of the second real run, a page without its video meeting or its notification.
+- **The stand-in pinned neither half of the rule.** Its lines were 24 px high with every other button far away. It has
+  lines 48 px high now, the notification's own Remove 80 px from the first guest's row at its height, a guest's Remove that
+  is on the page only while the focus is on the line (no control of the real page was named just "Remove"), the list under
+  the guests field lying over the guests, the page's boxes as things of the page, and the description's text on it. Each
+  half is pinned by itself: with Google's ids not looked at 4 tests fail, with no limit on the distance 4, with any name
+  that begins with Remove 8.
+- **What lists a guest** is a row of the page that is not inside one of its boxes. Any text that held the address counted:
+  with the address in the event's description, a new guest "was a guest already" and was never added.
+- **A job that goes on always says what to do.** For an event whose card did not open, a new guest went to the screen
+  worker as "Change the event ... in the calendar in Google Calendar: ." with no guest in it. It names every change now;
+  and since the skill's own question about the guest was never put, that job presses no Save and answers no question.
+- **Words said before a spoken name** were written into the address ("please add bob at example dot com" gave
+  pleaseaddbob@example.com). Every word that asks for a guest refuses the name now, wherever it stands before the name's
+  last word; "and" only at its start ("sandy and co" stays a name).
+- **The check for the real calendar.** A guests step that ran out of time ended as "timeout" with the page of its event
+  open, unsaved, and named nowhere: that page is closed without saving now, once the step's own hands are off it, and a
+  step of the skill's own that is cut off names its open page. A fact that cannot be worked out, or any other error, never
+  skips Close or the deletion, and a check that breaks says so and names what may be left. Without `--guest-field` the
+  card's Delete was refused as a guest's Remove in Spanish, French and Arabic (the same word), and the check's event was
+  left behind: a guest's Remove is a button of an event's own page. With the flag the guests field is open in the guests
+  step only, and a press on Save is refused in that step.
+- Smaller: the guests are read once more before Save (gone at one reading is not gone); Enter is pressed only with the
+  focus read anew; a place of the one word "collapsed" is not told as set already; a Close that takes longer than a card
+  takes to open is not a page left open; a lone new button called like Discard is not pressed.
+- Not known then: whether the real Remove is inside the guest's row, what it is called, and whether the focus that UI
+  Automation puts on a line shows it. The third real run told all three (below).
+
+**The third real run** (24 Dec, on `58aba26`, with the guests field). Every step came out but the guests step, and that one
+failed without touching anything: the rule looked for a guest's Remove inside the guest's row only, and on the real page
+it stands beyond the row's end. "No Remove on their own line that Voxling knows"; nothing was pressed for it, the page was
+closed without saving (Close by its name and by Google's id, the question answered with Discard), the event deleted.
+- **What the run read of the line** (counts and sizes only): a row 440 x 40 px; the guest named by a row, two buttons and a
+  text, one of them inside the row; five buttons that begin with a word for Remove, of which the guest's own stands at the
+  row's height 40 px beyond its end, named in five words with the whole address, with no id. The four others are not at its
+  height (one of seven words 26 px above it, the meeting's with its id, two more). The same five before and after the focus
+  was asked onto the line, and the focus was never read to be on the line.
+- **The rule now** (`Page.remove_of`, `remove_kind`): a guest's own Remove is a button whose name begins or ends with a word
+  for Remove and names this guest and nobody else, at the height of their row, wherever along it; or a button that is only
+  called Remove, inside their row. As before: none of Google's ids, the only such button, never another guest's and never
+  the Remove of anything else. Each half is pinned by itself (a Remove that names the guest above or below their row, one
+  that is only called Remove beyond the row's end, one with an id, two of them, one for another guest at this height).
+- **A press that leaves the guest listed.** Both earlier rules would have taken this same button on this page, so the one
+  press of the second real run probably went to the right button and was not heard, or the list was still being drawn. So
+  such a press is followed by the same button once more (for a Remove that names the guest: the same name, wherever the
+  page has moved it), then by the Enter key with the focus on that very button, and then by one more reading of the page
+  (a line that goes late). Enter is posted only when the focus is read to be on a button that names this guest's Remove:
+  Enter anywhere else can save the page. From the first press that left the guest listed, no job goes on from that page and
+  nothing is saved, until one of these tries takes the guest out.
+- **The check** records each try (`removal`): how (a press, a press with the focus asked onto the line, Enter with the
+  focus on the button), whether the line went, after how many seconds, whether the press went out without an error from
+  the app, and whether the focus was read on the button. It also tells the page's rows by sizes and counts (the run read one row on a page with no guest and three with one guest:
+  what the two others are is not known). Its guard reads the focus before any Enter in the guests step, and refuses the key
+  when the focus is on a Save or can't be read.
+- **Stand-in first:** `tests/google_page.py` has the real line now (440 x 40, the Remove 40 px beyond its end and named with
+  the guest, on the page with or without the focus), and can list the organizer above the guests by a name with a Remove of
+  their own. On `58aba26` it fails as the real page did, with the same words and nothing pressed; 33 of the 41 new tests in
+  `tests/test_google_review2.py` fail there. A Remove that hears no press and hears Enter is a case of the stand-in in
+  memory and in a real Chrome (there, the focus put by UI Automation was read on the button, and the posted key reached it).
+- Not known still: whether the real Remove hears a press that UI Automation makes, or the Enter key (the next run says which
+  try took the guest out); how the page lists a guest whom the account knows by a name (if their row carries no address,
+  the skill says that it can't tell who is who, and saves nothing); and what the rows without an address are. With such a
+  row on the page, "take out X" for somebody who is no guest ends with "it can't be told whether they are one of them",
+  not with "not among its guests".
+
+**The fifth real run** (24 Dec, on `65e9205`, with the guests field): "ok" in 37 s. The made-up guest was added and
+**taken out at the first press**: the real Remove hears a press that UI Automation makes (one try, the line gone after
+0.2 s). The second press and the Enter key were not needed there. One fault was left, in the check only: it left the
+page of its own (deleted) event open, and named it.
+- **Why.** Close brought up Google's question whether to discard. The check presses Discard only when it is the one
+  Discard among 2 to 4 answers of the question, and it took every button for an answer that was new on the page since
+  its reading before Close. The page had drawn itself anew after the guest's line went, so 19 of its own buttons were
+  new by their places.
+- **The check now** (`scripts/real_checks/google_calendar.py`): Close starts from a page that draws itself no more
+  (`steady`: three readings in a row the same, 0.3 s apart, 2 s at most), and the answers of a question are the new
+  buttons of its own window (`question_answers`): after that window in the page's order and inside its place. A window
+  without a size has them after it; only a page that shows no such window has every new button for an answer, as
+  before. When that still leaves more than four (a window as large as the page), the buttons the page had before under
+  the same name are left out. Still one Discard among 2 to 4 answers, or nothing is pressed and the page is named.
+- **Stand-in first:** a question of the stand-in is a window of its own now, with its text and buttons inside, as the
+  real page reads; `redraw_s` draws the rest of the page anew after a guest's line went, and gives it the toolbar of
+  the description's box. On `65e9205` the check ends there as the real run did: "ok", ten answers, no Discard pressed,
+  the page named in `open_pages`.
+- **The skill itself** counts nothing and answers no question about discarding: it closes an event's page in one place
+  only (`Page.leave_page`, when the page was like that already), and leaves a page that asks as it is. After Save it
+  takes Google's answers by their whole names among what is new since its reading before Save (`Page.questions`); a page
+  that draws itself anew in that gap adds its own controls to what is new, and the answer is still the question's own
+  (two tests, for a new guest in five languages and for a guest taken out). Only a control of the event's own page
+  whose whole name is one of those answers could be mistaken there; none is known.
+- **What the run also told:** the row above the guest's is the organizer's (Google's id `xDtlDlgOrg`, five words, no
+  address), and an event's page has one more row with no address even with no guest on it. So "take out X" for
+  somebody who is no guest still ends with "it can't be told whether they are one of them" on the real page.
+
+**The sixth real run** (24 Dec, on `8ddbf66`, with the guests field): "ok" in 39.2 s, and nothing left open. Every step
+done: made 6.7 s, read 0.2, opened 0.9, renamed 3.3, moved 3.6, place 3.7, description 4.6, the guests step 8.1, deleted
+2.0, read to be gone 1.3, the bin read 3.4. In the guests step the made-up guest was added, and taken out at the first
+press again (the line gone after 0.2 s). The page was steady after 1.1 s; Close brought up the question as a window of
+its own; four buttons were new on the page by then, two of them inside that window; Discard was known among those two
+and pressed, and the page closed. Nothing was saved in that step, and no invitation can have gone out.
+
+So on the real page, with a made-up address: a guest is added by the skill, listed by the address, and taken out by a
+press on the button that names them. Still not tried there, since the check never saves a guest: Save with a new guest
+and Google's question about the invitation, and a guest whom the account knows by a name.
+
+**Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
+
+| | before | after |
+|---|---|---|
+| New event, this week | 2.7 s | 2.7 s |
+| New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
+| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 9.0 s |
+| Guest taken out | screen job | 5.5 s (after the third real run: 2.5 s; 11.7 s when only the Enter key is heard) |
+| Place and description set | screen job | 9.0 to 9.3 s |
+| Description alone; two lines typed over an old one | screen job | 7.1 to 7.8 s; 8.5 to 9.0 s |
+| Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
+| Move to another day and time | 14.1 s | 12.5 to 13.4 s |
+| The whole check: made, read, opened, four changes, deleted, read again | | 51 to 57 s |
+
+All 29 cases of the stand-in pass in Chrome; the new ones, and the check, also in Edge and Brave. With two browsers and a test run
+started at the same moment, the first read of a page in a browser that had just started took 27 s once, and a move failed once
+for it: one browser at a time, four runs in a row were as in the table.
+
+On the hidden desktop every "set the focus" takes 1.5 s (the window can never be the active one there): that is 1.5 s of each guest,
+3 s of the place and description, and 6 s of the move. Whether it is so on the user's own desktop is not known; the new log line
+tells after one real try.
+
+With the real voice model (`scripts/job_brain_bench.py`, the made-up page in memory, seven runs, $0.50): a guest by a spoken
+address, a guest without an invitation, a guest the page offers in its list, a guest taken out, "open the event" and a new place
+were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to 11.9 s after it. No screen job in any of them.
+
+**Not known without the real Google Calendar**
+- The names of the guests, place and description fields and of a guest's Remove outside English (English: from public code that runs
+  on the page; the other four: the words of Google's help pages).
+- Whether the real guests field hears what UI Automation puts in it. If not, the skill types it with posted keys; that works on the
+  stand-in in Chrome, Edge and Brave, and was never tried on Google's own page. The same goes for the description.
+- How the real page lists a guest it knows by name, whether it drops a guest again while it looks the address up (the skill reads
+  the list again before Save, and the card after it), and what a Workspace account asks about guests outside the organisation
+  (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
+- Where the page lands after Save of a new event. Both ways are handled.
+
+Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_google_guests_review.py`
+and `tests/test_calendar_change_more.py` (the review), `tests/test_real_check_google.py`,
+and the cases "guest", "place and description", "description", "open" and "make, next week" of
+`tests/test_google_calendar_real.py`, which also runs the check (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
+`google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
+
+---
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 

@@ -5508,6 +5508,12 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         _ready_to_write(target[0])
 
     into = _str(args, "document")
+    if args.get("file_only") is True and target and target[1] == "docx" and not into:
+        written = await _word_file(paras, target[0], str(args.get("title") or ""))
+        if written is not None:
+            return written
+        # Voxling may not write there itself (Windows' controlled folder access lets Word write on the Desktop
+        # and no program it does not know): Word makes this one, as it made every document before.
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=not into)
@@ -5549,6 +5555,67 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     elif data.get("path"):
         said += f", saved to {data['path']}"
     return SkillResult(True, said + ".", data, **back)
+
+
+FILE_WRITE_TIMEOUT_S = 20.0  # one document written as its file (a slow or sleeping disk)
+
+
+async def _word_file(paras: list[tuple[int | str | None, str]], path: Path, title: str) -> SkillResult | None:
+    """The document written as its ``.docx`` file, without Word (``docx_write``), and read back from the file:
+    every paragraph is there as written, the Arabic or Hebrew ones right to left. Used for several documents made
+    in one go (``office.word_many``): Word took about 2.4 s for each on 24 Dec 2026, this takes hundredths.
+
+    None when the file cannot be written here (the folder refuses this program, or something holds the file): the
+    caller makes the document through Word. Undo moves the file to the Recycle Bin while it is unchanged."""
+    import threading
+
+    from . import docx_write
+    from .undo import stamp, step
+
+    texts = [docx_write.clean(t) for _style, t in paras]
+    rtl = _rtl_paragraphs(texts)
+    since = time.time()
+    give_up = threading.Event()
+    made: list[list[int]] = []
+
+    def work() -> tuple[bool | None, str]:
+        docx_write.write(path, paras, rtl, title, give_up=give_up)
+        try:
+            made.append(stamp(path))
+        except OSError:
+            pass
+
+        def read() -> tuple[bool | None, str]:
+            back = docx_write.read_paragraphs(path)
+            tidy = lambda t: " ".join(t.split())  # noqa: E731
+            same = len(back) == len(paras) and all(tidy(b[1]) == tidy(t) for b, t in zip(back, texts))
+            seen = (f"{path.name} has {len(back)} paragraph{'s' if len(back) != 1 else ''}; the last reads "
+                    f"{_excerpt(back[-1][1] if back else '')!r}")
+            if same and any(rtl):
+                wrong = [i + 1 for i, (b, r) in enumerate(zip(back, rtl)) if b[2] != r]
+                if wrong:
+                    same = False
+                    seen += f"; paragraph {wrong[0]} does not read in the direction of its language"
+                else:
+                    n = sum(rtl)
+                    seen += f"; {n} paragraph{'s' if n != 1 else ''} read{'s' if n == 1 else ''} right to left"
+            written, where = _file_written(path, since)
+            return same and written, f"{seen}; {where}"
+
+        return _look("office.word_new", read)
+
+    try:
+        verified, seen = await asyncio.wait_for(asyncio.to_thread(work), FILE_WRITE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        give_up.set()  # the thread may still be at it: from now on it leaves no file
+        raise OfficeError(fmt("Saving {file} took too long.", file=path.name)) from None
+    except OSError as exc:
+        log.info("office.word_new: the file could not be written as a file (%s); Word makes it", type(exc).__name__)
+        return None
+    data = {"document": path.name, "paragraphs": len(paras), "path": str(path), "format": "docx", "file_only": True}
+    undo = [step("undo.recycle_created", paths=[str(path)], stamps=[made[0]])] if made else None
+    return SkillResult(True, f"Created {path.name} with {len(paras)} paragraphs, saved to {path} (written as a "
+                             "file: it is not open in Word).", data, verified=verified, seen=seen, undo=undo)
 
 
 _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
@@ -5751,7 +5818,10 @@ _add("office.word_new",
                                                    "a bare name goes in Documents."},
          "document": {"type": "string", "x-unlisted": True,
                       "description": "Voxling's own: an open document whose text is replaced instead of making a "
-                                     "new one (set by the runner for the document this conversation made)."}}},
+                                     "new one (set by the runner for the document this conversation made)."},
+         "file_only": {"type": "boolean", "x-unlisted": True,
+                       "description": "Voxling's own: with path, write the .docx file itself and do not open it "
+                                      "in Word (several documents made in one go)."}}},
      _word_new,
      lambda a: (f"Replace the text of {a['document']} with {len(_safe_paras(a))} paragraphs" if a.get("document")
                 else f"Create a Word document with {len(_safe_paras(a))} paragraphs")

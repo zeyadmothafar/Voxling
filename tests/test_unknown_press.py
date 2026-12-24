@@ -591,7 +591,7 @@ def test_attaching_waits_for_the_file_window_after_a_press_that_raised(monkeypat
     from voxling.skills import webmail
 
     waits = []
-    monkeypatch.setattr(webmail, "_wait", lambda ready, seconds: waits.append(seconds) or "dialog")
+    monkeypatch.setattr(webmail, "_wait", lambda ready, seconds, *step: waits.append(seconds) or "dialog")
     ui = SimpleNamespace(act=lambda *a: ActionResult(False, error="failed", sent=True), top_windows=lambda: set())
     control = SimpleNamespace(screen_rect=(0, 0, 0, 0))
     assert webmail.press(ui, 5, control, lambda: None, "attach button") == "dialog"

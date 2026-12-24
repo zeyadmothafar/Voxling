@@ -20,6 +20,16 @@ Times come from the session's clock, as the session sees them:
 - in between, each moment counts once: in a tool (``tool_s``), waiting for the user (a question waiting
   for their yes, or the user speaking: ``user_s``), playing Voxling's audio (``audio_s``), or else waiting
   for the model (``model_s``). Audio playback is estimated from what was queued, and cut when it is flushed.
+
+Three fields say where the fixed waiting around a job went (24 Dec 2026: 3 to 6.5 s passed before the first step of
+every job, and 2 s and more after its last):
+
+- ``first_step_s``: from the start of the request to the start of its first step, whoever called it: a skill, an
+  action on the screen or a look at it; handing the job over (``task``) is not a step;
+- ``job_model_s``: the seconds a job's worker waited for its own model (they are inside ``tool_s``);
+- ``told_s``: from the end of the request's last step to Voxling's first audio after it: the spoken result.
+
+A job's own line, ``job timing:``, is written by ``LiveTools._worker_job`` when the job ends (``JOB_PREFIX``).
 """
 from __future__ import annotations
 
@@ -27,10 +37,12 @@ import re
 from typing import Any
 
 PREFIX = "request timing:"
+JOB_PREFIX = "job timing:"  # first_step_s, model_s, tail_s, look_s, calls, steps, hedges, quick, end (``parse_job``)
 FIELDS = (
     "id", "how", "end", "engine", "model", "total_s", "first_audio_s", "first_tool_s", "tools", "failed",
     "invalid", "retries", "retry_s", "asks", "answers", "early_stops", "reminders", "unanswered", "turn_ends",
     "empty_turns", "own_jobs", "lang_fixes", "done_fixes", "reconnects", "stall_s", "remind_wait_s", "tool_s", "model_s", "audio_s", "user_s", "slowest", "slowest_s",
+    "first_step_s", "job_model_s", "told_s",
 )
 # How a request ended. From the run history (``history.END_STATES``): done, unconfirmed (a change nothing
 # confirmed), gave_up (every reminder used), failed, interrupted, waiting; and from here: stopped (Esc
@@ -64,13 +76,18 @@ def classify(result: Any) -> str:
     return "ok" if ok else "failed"
 
 
-def parse(line: str) -> dict[str, str]:
+def parse_job(line: str) -> dict[str, str]:
+    """The fields of a ``job timing:`` line."""
+    return parse(line, JOB_PREFIX)
+
+
+def parse(line: str, prefix: str = PREFIX) -> dict[str, str]:
     """The fields of a ``request timing:`` line (anything before the prefix is ignored)."""
-    at = line.find(PREFIX)
+    at = line.find(prefix)
     if at < 0:
         return {}
     out: dict[str, str] = {}
-    for pair in line[at + len(PREFIX):].split():
+    for pair in line[at + len(prefix):].split():
         key, sep, value = pair.partition("=")
         if sep and key:
             out[key] = value
@@ -111,6 +128,10 @@ class RequestTiming:
         self._marks: list[tuple[float, str]] = [(self.start, "idle")]
         self._audio: list[list[float]] = []  # [start, end] of Voxling's audio, as queued
         self.slowest, self.slowest_s = "-", 0.0
+        self.first_step: float | None = None  # its first step started
+        self.last_step_end: float | None = None  # its last step ended
+        self.told: float | None = None  # Voxling's first audio after that
+        self.job_model_s = 0.0  # what its jobs' worker waited for its own model
         self.mark(now, state)
 
     # ------------------------------------------------------------------ what happened
@@ -141,6 +162,8 @@ class RequestTiming:
         """The model said or did something: ``audio``, ``text`` or ``tool``."""
         if kind == "audio" and self.first_audio is None:
             self.first_audio = t
+        if kind == "audio" and self.told is None and self.last_step_end is not None and t >= self.last_step_end:
+            self.told = t
         if kind == "tool" and self.first_tool is None:
             self.first_tool = t
         if self._remind_at is not None:
@@ -171,6 +194,18 @@ class RequestTiming:
         if self.slowest == "-" or took > self.slowest_s:
             self.slowest, self.slowest_s = safe_name(name), max(0.0, took)
         self.touch(t)
+
+    def step_started(self, t: float) -> None:
+        """A step of the request starts: a skill, an action on the screen, a look at it."""
+        if self.first_step is None:
+            self.first_step = max(t, self.start)
+
+    def step_ended(self, t: float) -> None:
+        self.last_step_end, self.told = t, None
+
+    def job(self, model_s: float) -> None:
+        """A worker's job of this request ended: the seconds it waited for its model."""
+        self.job_model_s += max(0.0, model_s)
 
     def turn_ended(self, t: float) -> None:
         self.turn_open = False
@@ -290,5 +325,8 @@ class RequestTiming:
             "stall_s": secs(self.stall_s), "remind_wait_s": secs(self.remind_wait_s),
             **{k: secs(v) for k, v in split.items()},
             "slowest": self.slowest, "slowest_s": secs(self.slowest_s) if self.slowest != "-" else "-",
+            "first_step_s": secs(None if self.first_step is None else self.first_step - self.start),
+            "job_model_s": secs(self.job_model_s),
+            "told_s": secs(None if self.told is None or self.last_step_end is None else self.told - self.last_step_end),
         }
         return PREFIX + " " + " ".join(f"{k}={values[k]}" for k in FIELDS)
