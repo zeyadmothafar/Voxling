@@ -492,3 +492,73 @@ def test_without_real_it_only_prints_and_under_pytest_it_refuses(capsys, monkeyp
     assert "Without --real nothing is touched" in capsys.readouterr().out
     assert mod.main(["--real", "--only", "pick"]) == 2  # never from a test run
     assert "does not run under pytest" in capsys.readouterr().out
+
+
+# =========================================================================== after the first run against the real Teams
+
+
+def test_a_form_that_teams_link_left_open_in_the_app_is_named(monkeypatch, tmp_path):
+    """The first real run: the form was opened in the Teams app, could not be read, and stayed open, not saved. Nothing
+    had been pressed or filled in, so the result named nothing as left."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", cut_form=True)
+    app = Both(desktop)
+    app.value = lambda item: None  # and its fields can't be asked what they hold
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert got["app_make"] == "failed" and got["app_form_facts"] == "ok" and "app_delete" not in got, got
+    assert desktop.new is not None and "Save" not in desktop.pressed and "Calendar" not in desktop.pressed
+    (left,) = result["left_behind"]
+    assert left["what"] == mod.FORM and left["where"] == "teams" and left["title"].startswith(mod.PREFIX)
+    assert any("in the Teams app" in what for what in result["left_open"]), result["left_open"]
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_make"]["facts"]["acts"] == {"presses": 0, "fills": 0, "save_presses": 0, "form_links": 1}
+    facts = by["app_form_facts"]["facts"]
+    assert facts["controls"]["whole"] is False and facts["controls"]["form"] is None
+    assert facts["page"]["fields"]["title"] == {"n": 1, "in_view": 1} and facts["page"]["form_open"] is True
+    assert facts["page"]["save_like"] == [{"role": "button", "enabled": True, "in_view": True, "name": "exact"}]
+    assert by["app_look"]["facts"]["state"] == "unknown"  # a form is open: the calendar's button is not pressed
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Budget" not in text and text.count(mod.PREFIX) == 1  # its own title once, in what is left
+
+
+def test_the_facts_of_a_form_whose_save_is_not_known_say_what_kind_it_is(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", save_name="Save and close", save_role="menuitem")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_make"]["state"] == "failed" and "Save" not in desktop.pressed
+    facts = by["app_form_facts"]["facts"]
+    assert facts["controls"]["form"]["title_filled"] is True and facts["controls"]["form"]["shown_as"] == "field"
+    assert facts["page"]["save_like"] == [{"role": "menuitem", "enabled": True, "in_view": True, "name": "3 words"}]
+    assert facts["save_control"] == {"found": False, "role": "", "seen": "named like Save on the page: nothing"}
+    assert any(line.split("s  ", 1)[-1].startswith("before Save: no Save control") for line in by["app_make"]["log"])
+
+
+def test_a_save_that_is_a_menu_item_counts_as_a_press_on_save(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", save_role="menuitem", save_name="Save (Ctrl+S)")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_make"]["facts"]["acts"]["save_presses"] == 1 and "app_form_facts" not in got
+    assert desktop.entries == [THEIRS] and result["left_behind"] == []
+
+
+def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_path):
+    """The first real run made its event ten seconds after it had started Teams, which was still loading."""
+    mod = load()
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    app, desktop, tab = pc(monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    facts = result["steps"][0]["facts"]
+    assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 3

@@ -214,6 +214,15 @@ draft releases.
   pressing Save, Voxling always waits to see the form close. When it stays open
   you hear that it is not known whether it saved, and the event is never made a
   second time.
+- **A Teams form that is slow to read is still read, and its Save is found.**
+  A first check against the real Teams showed two things the test pages did not
+  have. In the Teams app the form could not be read at all, because the window
+  was too big to read in the time allowed. And in a browser the form read right,
+  but no button called Save was found, and Voxling gave up at once. Now a window
+  like that is read from its page instead, Save is also found when it is a menu
+  item, has a shortcut after its name or shows a moment after the fields, and
+  Voxling looks for it for a few seconds. The Calendar button is no longer
+  pressed while a new event's form is open. Not yet confirmed on the real Teams.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in

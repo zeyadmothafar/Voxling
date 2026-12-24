@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.teams_page import TeamsApp, TeamsWindow
+from tests.teams_page import LABELS, TeamsApp, TeamsWindow
 from tests.test_calendar_check import WORDS, at
 from tests.test_calendar_events import zone
 from voxling.core.config import Settings
@@ -66,14 +66,25 @@ class Window(TeamsWindow):
     happens; ``new_button``: the calendar's own button for a new event ("" = none); ``read_s``: how long one reading takes;
     ``launcher``: the tab shows Teams' launcher page first; ``sign_in``: or its sign-in page; ``closes_after``: the form
     closes so many seconds after Save was pressed (Teams saving slowly); ``fill_s``: how long filling in one field takes;
-    ``save_keeps``: Save leaves a form open that reads differently (the event is not stored)."""
+    ``save_keeps``: Save leaves a form open that reads differently (the event is not stored).
+
+    As the real Teams was on 24 Dec 2026, in the first check against it: ``cut_form``: with the form open, the window's
+    controls only come in part and without the form (nine readings out of nine in the Teams app); ``save_role``,
+    ``save_name``: what the form's Save is (its fields read right in a browser, and no button called Save was there);
+    ``unnamed_save``: its Save has no name of its own, so the page lists only the text inside it; ``save_after``: its
+    Save shows so many seconds after its fields; ``two_saves``: a second Save in view; ``unnamed_title``: the page does
+    not list the title field (the form shows in the window's controls only)."""
 
     def __init__(self, entries=(), *, dead_calendar=False, new_button="New event", read_s=0.0, url="https://teams.microsoft.com/v2/",
-                 closes_after=0.0, fill_s=0.0, save_keeps=False, **kw):
+                 closes_after=0.0, fill_s=0.0, save_keeps=False, cut_form=False, save_role="button", save_name="",
+                 unnamed_save=False, save_after=0.0, two_saves=False, unnamed_title=False, **kw):
         kw = {"at": TODAY, **kw}
         super().__init__(entries, **kw)
         self.dead_calendar, self.new_button, self.read_s, self.url = dead_calendar, new_button, read_s, url
         self.closes_after, self.fill_s, self.save_keeps = closes_after, fill_s, save_keeps
+        self.cut_form, self.save_role, self.save_name, self.unnamed_save = cut_form, save_role, save_name, unnamed_save
+        self.save_after, self.two_saves, self.unnamed_title = save_after, two_saves, unnamed_title
+        self.cut_now, self.opened = False, 0.0
         self.closing: float | None = None
         self.launcher = self.sign_in = False
         self.waiting: str | None = None  # a link whose form shows once the launcher page is left
@@ -82,6 +93,22 @@ class Window(TeamsWindow):
         if self.closing is not None and time.monotonic() >= self.closing and self.new is not None:
             self.closing = None
             self._store()
+
+    def put(self, *a, **k):
+        self.opened = time.monotonic()
+        return super().put(*a, **k)
+
+    def _form(self):
+        rows = super()._form()
+        role, name, value, rect, ref = rows[-1]  # its Save, or its Send
+        if self.guests_in:
+            return rows
+        if self.save_after and time.monotonic() < self.opened + self.save_after:
+            return rows[:-1]
+        rows[-1] = (self.save_role, self.save_name or name, value, rect, ref)
+        if self.two_saves:
+            rows.append((self.save_role, self.save_name or name, value, (700, 500, 80, 32), "another Save"))
+        return rows
 
     def page(self, hwnd=0, page_only=False):
         self._tick()
@@ -97,6 +124,13 @@ class Window(TeamsWindow):
             out.url = LAUNCHER if self.launcher else "https://login.microsoftonline.com/common/oauth2/authorize"
             return out
         out = super().page(hwnd, page_only)
+        if self.new is not None:
+            title = LABELS[self.lang][0]
+            if self.unnamed_title:
+                out.items = [i for i in out.items if i.name != title]
+            for i in out.items:
+                if self.unnamed_save and i.ref[1] == "Save":
+                    i.role = "text"  # the control has no name of its own: the page lists the text inside it
         if self.new is None and self.showing and self.new_button and not out.error:
             out.items.append(Element(len(out.items) + 2000, "button", self.new_button, rect=(260, 5, 120, 30),
                                      screen_rect=(260, 5, 120, 30), ref=(self, "new event")))
@@ -107,10 +141,18 @@ class Window(TeamsWindow):
         self._tick()
         if self.read_s:
             time.sleep(self.read_s)
+        self.cut_now = bool(self.cut_form and self.new is not None)
+        if self.cut_now:  # the reading ran out of time before it came to the form
+            return [Element(i, role, name, rect=r, screen_rect=r, ref=(self, ref))
+                    for i, (role, name, _v, r, ref) in enumerate(self._behind(), 1)]
         return [] if self.launcher or self.sign_in else super().fields(hwnd)
 
     def press(self, item):
         _window, ref = item.ref
+        if ref == "another Save":
+            raise AssertionError("with two Save controls in view, neither may be pressed")
+        if ref == "Save":
+            assert item.role in ("button", "menuitem"), "a bare text can't be pressed"
         if self.new is not None and ref == "Save" and (self.closes_after or self.save_keeps):
             self.pressed.append("Save")
             if self.save_keeps:
@@ -176,8 +218,11 @@ class App(TeamsApp):
             self.partials += 1
             self.last_stats = {"partial": "time", "truncated": True, "elements": 0}
             return []
-        self.last_stats = {"partial": "", "truncated": False}
-        return super().fields(hwnd)
+        out = super().fields(hwnd)
+        cut = getattr(self.of(hwnd), "cut_now", False)
+        self.last_stats = {"partial": "time" if cut else "", "truncated": cut}
+        self.partials += bool(cut)
+        return out
 
     def front(self, hwnd):
         self.fronted += 1
@@ -656,6 +701,7 @@ def test_a_window_that_only_reads_in_part_ends_as_not_saved_and_says_so(monkeypa
         return fields(hwnd)
 
     app.fields = never_whole
+    app.value = lambda item: None  # and what its fields hold can't be asked of them either
     out = desk.say()
     assert "Save" not in window.pressed and "could not be read in time" in out["summary"], out
 
@@ -1015,3 +1061,151 @@ def test_a_form_open_in_another_teams_window_is_known_before_teams_link_is_opene
     out = desk.say("on my Teams calendar in the browser", app="teams_web")
     assert second.new["title"] == "Their own" and not second.pressed and "Save" not in second.pressed, out
     assert out["verified"] is True and len(app.launched) == 1
+
+
+# =========================================================================== what the real Teams showed (24 Dec 2026)
+#
+# The first check against the real Teams (scripts/real_checks/teams_calendar.py, run by the user's main session):
+# * the Teams app: the form was opened, the window's controls were read nine times in 13.7 s and every reading came in
+#   part, without the form: "could not read the form back", nothing pressed;
+# * Teams in Chrome: the form that Teams' link opened read right ("title right, start 21:00, shown as field", its day
+#   written in numbers alone), and the one reading made after it named no Save: "unsaved" 1.6 s later;
+# * the look after it pressed the Calendar button with that form open, because the page did not name it as a form.
+# The stand-ins had a form that always read whole, with a button called Save that was there with its fields.
+
+
+def test_a_form_whose_controls_only_come_in_part_is_read_from_its_page_and_saved(monkeypatch, caplog):
+    window = Window(kind="fields", cut_form=True)
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert out.get("verified") is True and MADE in window.entries, out
+    assert window.pressed.count("Save") == 1 and "its page shows the form" in caplog.text
+    assert app.partials == 1, app.partials  # the reading that only comes in part is made once, not before every step
+    assert TITLE not in caplog.text
+
+
+def test_such_a_form_whose_fields_can_not_be_asked_is_left_unsaved_and_said_so(monkeypatch):
+    window = Window(kind="fields", cut_form=True)
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    app.value = lambda item: None
+    out = desk.say()
+    assert "Save" not in window.pressed and window.new is not None and "could not read" in out["summary"], out
+
+
+@pytest.mark.parametrize("how", [{"save_role": "menuitem"}, {"save_name": "Save (Ctrl+S)"}, {"unnamed_save": True},
+                                 {"save_after": 0.15}, {"save_role": "menuitem", "save_after": 0.15}],
+                         ids=["menu item", "shortcut", "named by its text", "a moment later", "both"])
+@pytest.mark.parametrize("where", ["app", "link"])
+def test_the_forms_save_is_found_whatever_kind_of_control_it_is(monkeypatch, how, where, caplog):
+    """In a browser the real form's fields read right and no button called Save was found in the one reading made."""
+    if where == "app":
+        window = Window(kind="fields", **how)
+        app = App(window)
+        desk = Desk(app, monkeypatch)
+        with caplog.at_level(logging.INFO, logger="voxling"):
+            out = desk.say()
+    else:
+        app = App(browser="")
+        app.windows = []
+        launch = app.launch
+
+        def launched(browser, url):
+            got = launch(browser, url)
+            for key, value in how.items():
+                setattr(app.windows[0], key, value)
+            app.windows[0].opened = time.monotonic()
+            return got
+
+        monkeypatch.setattr(app, "launch", launched)
+        desk = Desk(app, monkeypatch, front=chrome("Inbox - Mail - Google Chrome"), others=[chrome("Inbox - Mail - Google Chrome")])
+        with caplog.at_level(logging.INFO, logger="voxling"):
+            out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+        window = app.windows[0]
+    assert out.get("verified") is True and out["data"]["saved"] is True and MADE in window.entries, (out, caplog.text[-600:])
+    assert window.pressed.count("Save") == 1
+
+
+def test_with_two_save_controls_in_view_none_is_pressed(monkeypatch, caplog):
+    window = Window(kind="fields", two_saves=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert "Save" not in window.pressed and window.new is not None and "no Save button" in out["summary"], out
+    assert "named like Save on the page: 2 button" in caplog.text
+
+
+def test_a_form_without_a_save_says_what_is_named_like_it_and_never_a_name(monkeypatch, caplog):
+    window = Window(kind="fields", save_name="Save draft now")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert "Save" not in window.pressed and "no Save button" in out["summary"], out
+    assert "before Save: no Save control, named like Save on the page: nothing" in caplog.text
+
+
+def test_a_day_written_in_numbers_alone_is_right_and_the_log_says_both_readings(monkeypatch, caplog):
+    """The real form: "title right, day two, start 21:00, shown as field". A day like 1/7/2027 is the 7th of January or
+    the 1st of July; it is right when one of them is the day asked for and the other is not today."""
+    window = Window(kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say("Create a new event for Thursday the 7th of January at 9 pm on my Teams calendar and name it dummy event",
+                       when="Thursday 7 January at 9 pm")
+    assert out.get("verified") is True and at(date(2027, 1, 7), "21:00", "22:00") in window.entries, out
+    assert "day 2027-01-07 or 2027-07-01, start 21:00, shown as field" in caplog.text
+
+
+@pytest.mark.parametrize("how", [{"unnamed_title": True}, {"unnamed_save": True}, {"save_role": "menuitem"}],
+                         ids=["only the controls show it", "save named by its text", "save a menu item"])
+def test_the_calendar_button_is_never_pressed_while_a_form_is_open(monkeypatch, caplog, how):
+    """The look after the real web run pressed the Calendar button with the check's own form open in that tab."""
+    window = Window(showing=False, kind="fields", **how)
+    window.put(TITLE, DAY, 19 * 60, 20 * 60)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check(title=TITLE, when=WHEN)
+    assert "Calendar" not in window.pressed and window.new is not None, window.pressed
+    assert "step form" in looks(caplog)[0] and out.get("verified") is not True, (looks(caplog), out)
+
+
+def test_a_calendar_that_did_not_open_says_what_the_page_has_instead(monkeypatch, caplog):
+    window = Window(showing=False, dead_calendar=True, kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        desk.check(title=TITLE, when=WHEN)
+    line = looks(caplog)[0]
+    assert "nav_like 0" in line and "nav 0" in line and "date_names" in line and "press_via" in line, line
+
+
+def test_form_open_knows_the_real_forms_kinds():
+    from voxling.win.uia import PageItems
+
+    def page(*rows):
+        out = PageItems()
+        out.items = [Element(n, role, name, screen_rect=(10, 10 * n, 80, 20)) for n, (role, name) in enumerate(rows, 1)]
+        return out
+
+    form = (("field", "Add title"), ("combobox", "Start date"), ("combobox", "Start time"))
+    assert cc.form_open(page(*form))  # its title, its day and its time: a form, whatever its Save is
+    assert cc.form_open(page(*form[:2], ("menuitem", "Save")))
+    assert cc.form_open(page(*form[:2], ("text", "Save")))
+    assert cc.form_open(page(*form[:2], ("button", "Save (Ctrl+S)")))
+    assert not cc.form_open(page(("field", "Search by title"), ("button", "Save")))
+    assert not cc.form_open(page(*form[1:], ("button", "Save")))
+    assert events.save_button(page(("menuitem", "Save")).items) is not None
+    assert events.save_button(page(("button", "Send")).items) is None
+    assert events.save_button(page(("button", "Save as template")).items) is None
+
+
+def test_in_the_tab_a_form_whose_controls_only_come_in_part_is_filled_in_and_saved(monkeypatch, caplog):
+    """A real Chrome with every such reading cut short: the form was read from its page and then not filled in, because
+    the steps that fill it asked for the controls the other way and got nothing."""
+    page = Window(kind="fields", cut_form=True)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams_web")
+    assert out.get("verified") is True and MADE in page.entries and not desk.app.launched, (out, caplog.text[-500:])
+    assert "its page shows the form" in caplog.text and page.pressed.count("Save") == 1
