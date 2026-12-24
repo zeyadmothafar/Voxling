@@ -79,8 +79,9 @@ class GooglePage:
                  focus_lag: int = 0, list_slow: int = 0, list_restless: bool = False,
                  row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "",
                  account: str = "", own_mark: bool = False, own_name: str = "", blank_asks: bool = False,
-                 row_h: int = 48, remove_says: str = "word", remove_at: str = "inside",
-                 notification: bool | None = None, list_over: bool | None = None) -> None:
+                 row_h: int = 40, remove_says: str | None = None, remove_at: str | None = None,
+                 notification: bool | None = None, list_over: bool | None = None, row_w: int = 440, organizer: str = "",
+                 remove_lag_s: float = 0.0) -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
@@ -158,7 +159,19 @@ class GooglePage:
         #   ``states``.
         # ``list_over``: the list under the guests field lies over the guests' lines, as on the real page; False: far
         #   below them, as the stand-in drew it. None: as ``states``.
-        self.row_h, self.remove_says, self.remove_at = row_h, remove_says, remove_at
+        # The third real run (24 Dec 2026, on ``58aba26``) read a guest's line as it is: a row 440 x 40 px, named with two
+        # buttons and a text of which one is inside the row; and the guest's own Remove as a button at the row's height,
+        # 40 px beyond its end, named in five words with the guest's whole address, on the page whether or not the focus
+        # is on the line. So with ``states`` that is the page now: ``remove_at`` "beyond", ``remove_says`` "who",
+        # ``remove_shows`` "always", and beside the Remove a second button that names the guest (to mark them optional).
+        # ``organizer``: the event's own organizer is listed above its guests by a name, with a Remove of their own (the
+        #   real page had one row without an address, and a Remove of seven words 26 px above the guest's height).
+        # ``remove_lag_s``: the guest's line goes so long after the press that was heard.
+        # ``remove_needs`` "keys": a press on the Remove does nothing; Enter with the focus on that button takes the guest out.
+        self.row_h, self.row_w, self.organizer, self.remove_lag_s = row_h, row_w, organizer, remove_lag_s
+        self.remove_says = ("who" if states else "word") if remove_says is None else remove_says
+        self.remove_at = ("beyond" if states else "inside") if remove_at is None else remove_at
+        self.going: list[tuple[float, str]] = []  # (when, who): guests whose Remove was heard and whose line goes later
         self.notification = states if notification is None else notification
         self.list_over = states if list_over is None else list_over
         self.notified = self.notification  # the notification is on the page that is open
@@ -166,7 +179,7 @@ class GooglePage:
         # ``remove_shows``: "focus" = a guest's Remove is there only while the focus is on that guest; "never" = not at all;
         # ``drops``: a new guest is listed for so many reads of the page and then dropped again; ``row_names``: a guest
         # the account knows reads as "name, how they answered".
-        self.remove_shows = ("focus" if states else "always") if remove_shows is None else remove_shows
+        self.remove_shows = "always" if remove_shows is None else remove_shows
         self.drops, self.row_names = drops, row_names
         # What is put in a box through accessibility shows there, and the page has not heard of it; typed with keys it has.
         # ``hears``: "keys" = the description is such a box (rich text, as on the real page), the other fields hear both;
@@ -345,7 +358,8 @@ class GooglePage:
                 if self.reads_left[person] < 0:
                     self.people.remove(person)  # the page showed it, and drops it again
             h, pitch = self.row_h, self.row_h + 8
-            mid = 200 + (h - 24) // 2  # where a small button stands at the first guest's height
+            top = 200 + (pitch if self.organizer and self.people else 0)  # the organizer's line comes before the guests'
+            mid = top + (h - 24) // 2  # where a small button stands at the first guest's height
             if self.meeting_on:
                 add("button", w("remove_meeting"), (560, mid, 24, 24), "unmeet", aid="xRemRtcBu")
             if self.notified:
@@ -358,20 +372,34 @@ class GooglePage:
             for n, line in enumerate(self.unheard.get("description", self.form["description"]).splitlines()[:8]):
                 if line.strip():
                     add("row" if line.startswith(("- ", "• ")) else "text", line.lstrip("-• "), (110, 390 + 22 * n, 400, 20), ("says", n))
+            import time as _time
+
+            for when, person in [g for g in self.going if g[0] <= _time.monotonic()]:
+                self.going.remove((when, person))
+                self._goes(person)
+            wide, beyond = self.row_w, self.remove_at == "beyond"
+            if self.organizer and self.people:  # listed by a name, above the guests, with a Remove of their own
+                add("row", self.organizer, (700, 200, wide, h), ("organizer", "row"))
+                add("button", w("remove_who").format(who=f"{self.organizer} ({w('organizer')})"),
+                    (700 + wide + 28, 200 + (h - 24) // 2, 24, 24), ("organizer", "remove"))
             for i, person in enumerate(self.people):
                 # an item of a list or of a tree, and an option of the list under a field, all read as a row (``win/uia.py``)
-                name, y = self.shown_as(person), 200 + pitch * i
-                for kind in self.guest_line:
+                name, y = self.shown_as(person), top + pitch * i
+                shows = self.remove_shows == "always" or (self.remove_shows == "focus" and self.focus in (("guest", person),
+                                                                                                         ("unguest", person)))
+                for kind in self.guest_line if "remove" in self.guest_line else (*self.guest_line, "remove"):
                     if kind == "row":
                         add("row", f"{name}, {w('awaiting')}" if self.row_names and person in self.contacts else name,
-                            (700, y, 240, h), ("guest", person))
+                            (700, y, wide, h), ("guest", person))
                     elif kind == "text":
-                        add("text", name, (730, y + (h - 20) // 2, 160, 20), ("names", person))
-                    else:  # the guest's picture: a button that names them, and is not their Remove
-                        add("button", name, (702, y + (h - 24) // 2, 24, 24), ("picture", person))
-                if self.remove_shows == "always" or (self.remove_shows == "focus" and self.focus == ("guest", person)):
-                    says = w("remove_guest") if self.remove_says == "word" else f"{w('remove_guest')} {name}"
-                    add("button", says, (910 if self.remove_at == "inside" else 948, y + (h - 24) // 2, 24, 24), ("unguest", person))
+                        add("text", name, (740, y + (h - 20) // 2, 300, 20), ("names", person))
+                    elif kind == "remove":
+                        if shows:
+                            add("button", self.remove_name(person), (700 + wide + (28 if beyond else -30), y + (h - 24) // 2, 24, 24),
+                                ("unguest", person))
+                    else:  # another button that names the guest and is not their Remove: their picture, or "mark as optional"
+                        add("button", w("mark_optional").format(who=name) if self.remove_says == "who" else name,
+                            (700 + wide if beyond else 702, y + (h - 24) // 2, 24, 24), ("picture", person))
             for k, person in enumerate(self.taken_out):
                 add("text", w("guest_removed").format(who=self.shown_as(person)), (700, 660 + 24 * k, 260, 20), ("names", person))
                 add("button", w("undo"), (970, 660 + 24 * k, 60, 20), "undo")
@@ -491,12 +519,11 @@ class GooglePage:
             if kind == "pick":
                 self._guest(person, picked=True)
             elif kind == "unguest":
-                heard = self.remove_needs != "never" and (self.remove_needs != "focus" or self.focus == ("guest", person))
-                if heard:
-                    self.people.remove(person)
-                    if self.after_remove == "note":
-                        self.taken_out.append(person)
-            elif kind in ("picture", "names", "box", "says"):
+                # "focus": heard only with the focus on the guest's line, or on this very button (a browser can put the
+                # focus on a button as it presses it for a reader).
+                if self.remove_needs == "" or (self.remove_needs == "focus" and self.focus in (("guest", person), ("unguest", person))):
+                    self._remove(person)
+            elif kind in ("picture", "names", "box", "says", "organizer"):
                 raise AssertionError(f"{item.name!r} must never be pressed")
             return True
         if isinstance(ref, Event):
@@ -603,6 +630,28 @@ class GooglePage:
         self.unheard = {}
         self.meeting_on, self.taken_out = self.meeting and bool(e.people), []
         self.notified = self.notification
+        self.going = []
+
+    def remove_name(self, person: str) -> str:
+        """What a guest's own Remove is called: the word alone, or a line that names the guest."""
+        return self.w("remove_guest") if self.remove_says == "word" else self.w("remove_who").format(who=self.shown_as(person))
+
+    def _goes(self, person: str) -> None:
+        if person in self.people:
+            self.people.remove(person)
+            if self.after_remove == "note":
+                self.taken_out.append(person)
+            if self.focus in (("guest", person), ("unguest", person)):
+                self.focus = ""
+
+    def _remove(self, person: str) -> None:
+        """A guest's Remove was heard: their line goes, now or a while later."""
+        import time as _time
+
+        if self.remove_lag_s:
+            self.going.append((_time.monotonic() + self.remove_lag_s, person))
+        else:
+            self._goes(person)
 
     def shown_as(self, person: str) -> str:
         """A guest as the page shows them: someone the account knows by their name, anyone else by their address."""
@@ -648,6 +697,11 @@ class GooglePage:
             return True
         if self.focus == "guests":
             self._guest(self.form["guests"])
+        elif isinstance(self.focus, tuple) and self.focus[0] == "unguest" and self.focus[1] in self.people:
+            if self.remove_needs != "never":  # the key is heard on the button that has the focus, as on any button
+                self._remove(self.focus[1])
+        elif isinstance(self.focus, tuple) or self.focus not in ("", "title", "location", "description"):
+            raise AssertionError(f"Enter was pressed with the focus on {self.focus!r}")
         elif self.focus == "title":
             self.press(SimpleNamespace(ref="save", name=self.w("save")))
         return True
@@ -722,6 +776,8 @@ class GooglePage:
         self._lands()
         if isinstance(self.focus, tuple) and self.focus[0] == "guest" and self.focus[1] in self.people:
             out.append(Element(30, "row", self.shown_as(self.focus[1]), focused=True, ref=self.focus))  # the line with the focus
+        if isinstance(self.focus, tuple) and self.focus[0] == "unguest" and self.focus[1] in self.people:
+            out.append(Element(31, "button", self.remove_name(self.focus[1]), focused=True, ref=self.focus))  # the Remove with it
         return out + [Element(9, "button", self.w("save"), screen_rect=(900, 10, 80, 40), ref="save")]
 
     def fill(self, item: Any, text: str) -> None:

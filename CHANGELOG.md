@@ -34,30 +34,9 @@ draft releases.
   offered on the card for you to choose, never taken. A single word that is
   not someone's first name ("Omar" for Sara Omar) is offered, not taken. The
   card's "Yes" can be pressed a moment after it comes up, so a click meant
-  for the app underneath approves nothing. Tried on stand-in pages only so
-  far, not in the real apps.
-- **Guests, place and description of a Google Calendar event by asking.** "Add
-  name at example dot com to the dummy event" now adds the guest on the event's
-  own page in a few seconds, instead of clicking through the screen for a
-  minute. An address you say aloud is written out ("at", "dot", "underscore",
-  "dash", in all five languages) and read back to you. When Voxling is not sure
-  of it, it asks you once to spell or type it, and it never guesses. Before a
-  guest is added, Voxling asks you once, with every address in the question,
-  also when everything is allowed: the event goes on that person's calendar.
-  The question says whether an invitation is emailed; say "without sending an
-  invitation" and none goes. Taking a guest out, setting the place or the
-  description, and "open the event" work the same way. To take a guest out,
-  only the Remove inside that guest's own line is pressed, never a button
-  beside it; when a press leaves the guest listed, nothing is saved and
-  Voxling tells you that the event's page is open. Words said before a spoken
-  address ("please add bob at example dot com") are never written into it:
-  Voxling asks you to spell it. A guest is told by the
-  whole address, and only that address on the event's page counts as added. A
-  description of several lines is typed line by line, and the typing ends when
-  the focus has left its box. In Teams and Outlook the event is still moved or
-  renamed by Voxling, which says that guests, place and description are not
-  done there yet; no screen job is ever told to press Send.
-
+  for the app underneath approves nothing. Tried on stand-in pages; in the
+  real Google Calendar only the look-up of a made-up name was tried, and
+  nothing with a guest was saved there.
 - **Summaries in Word documents, and the email after them, take seconds.** "Open
   the top six news articles, summarise each into its own Word document, then
   email them" took 47 seconds for the documents and 19 more before the email
@@ -73,6 +52,29 @@ draft releases.
   in one question; when only the place is missing, it already reads and
   summarises while you answer, and stops that at once if you say stop or ask
   for something else.
+- **Guests, place and description of a Google Calendar event by asking.** "Add
+  name at example dot com to the dummy event" now adds the guest on the event's
+  own page in a few seconds, instead of clicking through the screen for a
+  minute. An address you say aloud is written out ("at", "dot", "underscore",
+  "dash", in all five languages) and read back to you. When Voxling is not sure
+  of it, it asks you once to spell or type it, and it never guesses. Before a
+  guest is added, Voxling asks you once, with every address in the question,
+  also when everything is allowed: the event goes on that person's calendar.
+  The question says whether an invitation is emailed; say "without sending an
+  invitation" and none goes. Taking a guest out, setting the place or the
+  description, and "open the event" work the same way. To take a guest out,
+  only that guest's own Remove is pressed: the button on their line that
+  names them, never one beside it that takes something else off the event.
+  When a press leaves the guest listed, Voxling tries that same button once
+  more and then the Enter key on it; if the guest is still there, nothing is
+  saved and Voxling tells you that the event's page is open. Words said before a spoken
+  address ("please add bob at example dot com") are never written into it:
+  Voxling asks you to spell it. A guest is told by the
+  whole address, and only that address on the event's page counts as added. A
+  description of several lines is typed line by line, and the typing ends when
+  the focus has left its box. In Teams and Outlook the event is still moved or
+  renamed by Voxling, which says that guests, place and description are not
+  done there yet; no screen job is ever told to press Send.
 
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
@@ -260,10 +262,6 @@ draft releases.
 
 ### Fixed
 
-- **A new Google Calendar event in another week is confirmed at once.** After
-  Save, Voxling waited six seconds on this week's page for an event that was in
-  next week. It now goes straight to the event's day.
-
 - **Less waiting before and after a job.** When you ask for something that one
   skill makes (an event, an email with its files, documents from articles), the
   work now starts as soon as Voxling has understood you: in trials about 0.3
@@ -314,6 +312,40 @@ draft releases.
   or mail app it is asked as before, and an Enter that only picked a name no
   longer makes Voxling forget the message it typed, so sending it is still
   asked about.
+
+- **Changing an open email works the first time, and in seconds.** "Translate this
+  email to Arabic" could end with "could not be copied", the text of a new email
+  could need two pastes before it was right and still be called "not confirmed",
+  and attaching six files took 39 seconds. Voxling now waits until no other program
+  is at the clipboard before it copies or pastes, has a second way of copying, and
+  can still work from what the page shows when an email cannot be copied at all
+  (it then tells you that pictures, tables and colours are not kept). All the
+  files go in through one file window. The text a draft held before is kept for
+  the conversation, so "bring back the English one" or "undo that" puts it back
+  in a few seconds, without reading a file or asking a model. Reading an
+  email back from the page is much faster, and an Arabic numbered list is read
+  right. Voxling also reads the whole mail page far less often while it changes
+  an email (three or four times, not nine to thirteen), which was most of the
+  wait in Gmail.
+- **Reading a Gmail draft names the right recipients.** An email with nobody in
+  its To box was read as one to "collapsed" (the state of that box, not a
+  name), and your own address above the To line could be taken for a
+  recipient. Both are read as what they are now.
+- **Changing an email never costs you its text.** If you add to a draft after
+  Voxling changed it and then ask for another change, Voxling works from the
+  email as it is now: your words are translated with the rest, and "undo that"
+  brings your own text back. A text kept from one email never goes into another
+  one, also in the same browser window. When a change goes wrong and cannot be
+  undone, the text from before is kept and can be put back. An email with
+  pictures, tables or a quoted message that cannot be copied is left as it is,
+  not written again without them. A new email no longer lands in a draft you
+  already had open in another window. Two files with names alike are never
+  both called attached when one arrived. Your clipboard is put back after a
+  copy that brought no formatted text too, and nothing is typed into the
+  browser after a job ran out of time.
+- **A new Google Calendar event in another week is confirmed at once.** After
+  Save, Voxling waited six seconds on this week's page for an event that was in
+  next week. It now goes straight to the event's day.
 
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said

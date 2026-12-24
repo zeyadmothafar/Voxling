@@ -29,6 +29,13 @@ BRAVE = browsers.Browser("brave", "Brave", r"C:\Browsers\brave.exe")
 ID = "dQw4w9WgXcQ"
 
 
+# A new email was asked for and the browser has not been given its address yet: the page of that email is not there.
+# ``FakeMail`` stands for the page the address opens. Until 24 Dec 2026 it was there from the start, so nothing told
+# a new email from one that was open before. Set while the skill looks at what is open before the launch (a fixture
+# in ``conftest.py`` does that, whichever way a test runs the skill).
+NOT_YET = [False]
+
+
 @pytest.fixture
 def launched(monkeypatch) -> list[tuple[str, str]]:
     """Browsers started: (browser key or "default", url)."""
@@ -253,6 +260,9 @@ class FakeMail:
     attached: list[str] = field(default_factory=list)
     acted: list[tuple[str, str]] = field(default_factory=list)
     presses: int = 0
+    one_at_a_time: bool = False  # the file window takes one name only
+    dialogs_used: int = 0  # file windows that took a name and closed
+    open_before: bool = False  # an email of the user's that was open before a new one is asked for
 
     def __enter__(self):
         return self
@@ -261,7 +271,7 @@ class FakeMail:
         return None
 
     def windows(self):
-        return [window(self.hwnd, self.app, self.title)]
+        return [] if NOT_YET[0] and not self.open_before else [window(self.hwnd, self.app, self.title)]
 
     def elements(self, hwnd):
         if hwnd == self.dialog_hwnd:
@@ -293,7 +303,7 @@ class FakeMail:
         elif element.automation_id == "1148":
             return ActionResult(False, error="needs_drive", detail="did not accept the text")
         elif element.automation_id == "1" and self.dialog_takes_file:
-            self.attached.append(Path(self.typed).name)
+            self.attached += self._named()
             self.dialog_open = False
         elif element.automation_id == "2":
             self.dialog_open = False
@@ -312,9 +322,20 @@ class FakeMail:
         assert dialog == self.dialog_hwnd and self.dialog_open
         self.acted.append(("Open", "invoke"))
         if self.dialog_takes_file and self.typed:
-            self.attached.append(Path(self.typed).name)
+            self.dialogs_used += 1
+            self.attached += self._named()
             self.dialog_open = False
         return True
+
+    def _named(self):
+        """The files the File name box names: one path, or several in quotes (taken all at once, unless
+        ``one_at_a_time``: then the window takes none of them, as an older file window does)."""
+        import re as _re
+
+        many = _re.findall(r'"([^"]+)"', self.typed)
+        if many and self.one_at_a_time:
+            return []
+        return [Path(x).name for x in (many or [self.typed])]
 
     def cancel_dialog(self, dialog):
         self.acted.append(("Cancel", "invoke"))

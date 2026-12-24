@@ -148,10 +148,23 @@ _TAIL_CLASS = re.compile(r"\b(?:gmail_signature|gmail_signature_prefix|gmail_quo
 _TAIL_ID = re.compile(r"^(?:x_)*(?:signature|appendonsend|divrplyfwdmsg|ms-outlook-mobile-signature)$", re.I)
 
 
+_QUOTE_CLASS = re.compile(r"\b(?:gmail_quote|gmail_quote_container|gmail_attr|gmail_extra|moz-cite-prefix)\b")
+_QUOTE_ID = re.compile(r"^(?:x_)*(?:appendonsend|divrplyfwdmsg)$", re.I)
+
+
 def _starts_tail(node: Node) -> bool:
     return bool(_TAIL_CLASS.search(node.attrs.get("class", "")) or _TAIL_ID.match(node.attrs.get("id", ""))
                 or node.attrs.get("data-smartmail") == "gmail_signature"
                 or (node.tag == "blockquote" and node.attrs.get("type") == "cite"))
+
+
+def tail_marked(css_class: str, ident: str) -> str:
+    """What a part of a mail page is by the class and id its page gives it, for a reader that sees the page and not
+    its HTML (``win.uia_text``): "quote" (a quoted message), "signature", or "" (text of the email). The same marks
+    as ``split_tail`` cuts at."""
+    if _QUOTE_CLASS.search(css_class or "") or _QUOTE_ID.match(ident or ""):
+        return "quote"
+    return "signature" if _TAIL_CLASS.search(css_class or "") or _TAIL_ID.match(ident or "") else ""
 
 
 def split_tail(root: Node) -> tuple[Node, Node]:
@@ -211,19 +224,20 @@ def _runs(node: Node) -> Iterator[tuple[Node, int, int]]:
 def blocks(root: Node) -> list[Block]:
     """The body's lines as the page shows them: headings, list points, paragraphs and blank lines, plain words."""
     out: list[Block] = []
+    points = [0]  # list points so far: each line says which one it is part of (``Block.item``)
 
-    def line(words: str, kind: str, level: int, number: int) -> None:
+    def line(words: str, kind: str, level: int, number: int, item: int) -> None:
         if flat(words):
-            out.append(Block(kind, " ".join(words.split()), level, number))
+            out.append(Block(kind, " ".join(words.split()), level, number, item))
 
-    def visit(node: Node, kind: str, level: int, depth: int, number: int) -> None:
+    def visit(node: Node, kind: str, level: int, depth: int, number: int, item: int = 0) -> None:
         words: list[str] = []
 
         def end(broken: bool) -> None:
             text = "".join(words)
             words.clear()
             for part in text.split("\n"):  # a <br> inside bold or a link ends a line too
-                line(part, kind, level, number)
+                line(part, kind, level, number, item)
             if not flat(text) and (broken or "\u00a0" in text):
                 out.append(Block(BLANK))
 
@@ -241,13 +255,14 @@ def blocks(root: Node) -> list[Block]:
                     for item in c.children:
                         if isinstance(item, Node) and item.tag == "li":
                             count += 1
-                            visit(item, BULLET if c.tag == "ul" else NUMBER, depth, depth + 1, count)
+                            points[0] += 1
+                            visit(item, BULLET if c.tag == "ul" else NUMBER, depth, depth + 1, count, points[0])
                         elif isinstance(item, Node):  # a list right inside a list
                             visit(Node("", {}, [item]), kind, level, depth + 1, 0)
                 elif re.fullmatch(r"h[1-6]", c.tag):
                     visit(c, HEADING, min(3, int(c.tag[1])), depth, 0)
                 else:
-                    visit(c, kind, level, depth, number)
+                    visit(c, kind, level, depth, number, item)
         end(False)
 
     visit(root, PARA, 0, 0, 0)
