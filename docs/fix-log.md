@@ -72,6 +72,20 @@ browser tab in front:
 - **Filling a form in a browser**: the day, the start and the name are filled in one after the other, each field left by
   filling the next, and only what did not take is done again. While a link's page loads, a browser window that stays as it was
   is not read.
+- **A "next week" button that was drawn anew** (`calendar_check._Looker.go_to_day`). Right after Save the calendar behind
+  the form is drawn again, and the button that was read a moment before is gone. A press on it is refused, or raises an
+  error and moves nothing. The look then waited for a change that could not come and ended "did not go to that day", and
+  since a look that fails is no longer repeated, that became "could not look at the calendar". Now the page is read again
+  and its own button pressed: up to three times for a refused press, once more for a press that moved nothing. Found by
+  rehearsing the real-app check on the stand-in page, with the event two weeks ahead: two of its first three runs ended
+  that way, and the three runs after the change all found the event.
+- **A check for the real Teams** (`scripts/real_checks/teams_calendar.py`), to be run by hand with `--real` when the user
+  is away. It asks `pick` which Teams it takes with each in front, makes one event in the Teams app and one in Teams in a
+  browser, confirms each, shows the day, deletes each and looks whether it is gone. It only touches the event it made
+  ("Voxling test" and a random code, two weeks ahead, no attendees), refuses a press on any other event or on Send,
+  deletes only when exactly one event has its title, and names what it could not see gone. Its result has counts, kinds,
+  states and times, and no text of the calendar. `tests/test_real_check_teams_calendar.py` runs it on the tests' Teams.
+  **It has not been run on the real Teams yet.**
 
 **Measured**
 The stand-in is a page in a real browser (Chrome / Edge) out of sight, with the names the real Teams gave its controls. Times
