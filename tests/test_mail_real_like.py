@@ -358,3 +358,35 @@ def test_a_real_click_is_not_remembered_between_runs(monkeypatch):
     monkeypatch.setitem(webmail._PRESS_WORKED, ("chrome", "gmail", "attach button"), "mouse_click")
     webmail._save_presses()
     assert json.loads(webmail._presses_path().read_text(encoding="utf-8")) == {}
+
+
+def test_a_file_window_that_is_just_opening_is_waited_for(monkeypatch, fast, deck, tmp_path, caplog):
+    """A page that keeps a press until its scripts are ready answers it late; while its file window opens, the page
+    shows no attach button for a moment. Voxling gave up right there ("the attach button is gone"), with the file
+    window about to show: Chrome, on a page whose scripts were ready 12.5 s after it loaded."""
+    class Late(FakeMail):
+        gone, looks = False, 0
+
+        def _press(self, how):
+            self.presses += 1  # no press opens anything by itself
+
+        def elements(self, hwnd):
+            out = super().elements(hwnd)
+            if self.presses >= 2 and hwnd == self.hwnd and not self.dialog_open and not self.attached:
+                self.gone = True
+                return [e for e in out if e.name != "Attach files"]
+            return out
+
+        def file_dialogs(self, hwnd):
+            if self.gone and not self.attached:
+                self.looks += 1
+                self.dialog_open = self.dialog_open or self.looks >= 3
+            return super().file_dialogs(hwnd)
+
+    fake = Late(on_screen=True)
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    with caplog.at_level("INFO", logger="voxling.skills.webmail"):
+        result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
+    assert result.ok and result.verified is True and fake.attached == [deck.name], result.summary
+    assert [how for name, how in fake.acted if name == "Attach files"] == ["invoke", "invoke"], "no press on top of it"
+    assert "came late" in caplog.text and "is gone" not in caplog.text
