@@ -6,6 +6,8 @@
     python scripts/real_checks/teams_calendar.py --real --only web --browser chrome
     python scripts/real_checks/teams_calendar.py --real --out result.json
     python scripts/real_checks/teams_calendar.py --real --only app --clean-title "Voxling test 1A2B3C" --day 2027-01-07
+    python scripts/real_checks/teams_calendar.py --real --only app --probe    # reads the Calendar view; makes nothing
+    python scripts/real_checks/teams_calendar.py --real --only app --watch    # the app part, its first look only reading
 
 It calls the calendar skills themselves (``office.calendar_event``, ``office.calendar_check``) through the skill runner:
 no voice, no Gemini Live, no screen job. What it does, in this order:
@@ -24,6 +26,20 @@ left is not its business. The mode below is off unless it is given, and needs th
 the check's own ("Voxling test" and six characters of 0-9 and A-F), given exactly. It looks at that day; with exactly one
 event of that title there it deletes that one and looks whether it is gone; with none, or more than one, it changes
 nothing. ``--only app`` (the default) or ``--only web`` says in which Teams.
+
+``--probe`` makes nothing and presses nothing but the Calendar button, when another view than the calendar shows
+(once, the way the skill does). It reads the Calendar view as it is found, then at the stops a look scrolls its day
+through (the hours are scrolled as a look scrolls them, and put back where they were), and writes what is there in
+kinds and counts (``*_probe``): every name that says events are hidden ("+2 more"): what kind of control it is, how
+big, where it lies against the hour scale, the day headings and the events, what form its text has, and what kinds of
+things it is inside of where the app tells; the hour scale and what scrolls; and which of a fixed list of words the
+controls of the calendar's toolbar are made of ("week", "switch calendar view"). Of a name only words of those lists
+are ever written, a word that is not in them as "?".
+
+``--watch`` runs a part as always, but the skill's first look after Save only reads for ``WATCH_S`` seconds: it goes to
+the event's week and presses nothing more. The log line "calendar watch:" of that step then says, second by second,
+whether the event was on the page: an event that shows there came by itself, with time; one that shows only in the
+looks after it needed the calendar drawn anew.
 
 The user's limits, and how they are kept:
 
@@ -110,10 +126,13 @@ PARTS = ("pick", "app", "web")
 START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
-          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0}
+          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
 OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
+WATCH_S = 12.0  # --watch: so long the first look after Save only reads
+STOPS = 4  # --probe: places in the day's hours that are read, at most, besides the one found
+PROBE_ONLY = "anything but a press on the Calendar button, in a run that only reads"
 NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
                "nothing was made")
 NOT_CALENDAR = "a click on a control that is not the Calendar button, next, previous or one of the calendar's views"
@@ -155,6 +174,13 @@ it did not make. After a make that did not end saved it writes what the window s
   --clean-title "{PREFIX} <code>" --day <yyyy-mm-dd>   makes nothing: looks at that day in the Teams of --only (app,
          or web) and deletes the one event with exactly that title; with none or more than one it changes nothing.
          Off unless given: a run without it touches only the event it made itself. Ask the user before each use.
+
+  --probe   makes nothing and deletes nothing: shows the Calendar view (its Calendar button only, when another view
+         shows), reads it as it is and at the stops a look scrolls its day through (the scroll is put back), and
+         writes what kinds of controls say "+N more", where they lie, the hour scale, and which known words the
+         toolbar's controls are made of. Parts: app, web.
+  --watch   a part as above, but the first look after Save only reads for {WATCH_S:.0f} s (nothing pressed once the
+         event's week shows), and the step's log says each second whether the event was on the page.
 """
 
 # What a skill's summary says, as marks of the check's own: the summary itself is not written (it can quote a form).
@@ -172,7 +198,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
              "list_left_open", "drifted", "steps_away")
-KEEP = ("calendar look:", "calendar view:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
+KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
 # Names a button for a new event may have: which of them the page has is reported, never a name that is not in this list.
@@ -186,6 +212,309 @@ DISCARD = frozenset(("discard", "discard changes", "discard draft", "descartar",
                      "تجاهل", "تجاهل التغييرات"))
 _SENDS = re.compile(r"\b(?:send|cancel meeting|cancel event|cancel the meeting|cancellation|forward|reply|invite)\b|"
                     r"إرسال|ارسال|enviar|envoyer|verzenden|versturen", re.I)
+
+# --probe. Of a control's name only these words are ever written, each as it is here; any other word is "?", a number
+# "<n>", a weekday "<weekday>". What a name that says "more are not shown" may go on with, what a calendar calls its
+# views and the control that switches them, and what the parts of a calendar are called.
+WORDS = frozenset("""
+more mas autres autre meer اخري المزيد event events evento eventos evenement evenements gebeurtenis gebeurtenissen حدث احداث
+meeting meetings reunion reuniones reunions vergadering vergaderingen اجتماع اجتماعات item items elemento elementos
+element elements appointment appointments cita citas afspraak afspraken others other otros otras andere
+above below earlier later before after up down top bottom arriba abajo antes despues haut bas avant apres boven onder
+eerder later اعلي اسفل قبل بعد hidden not shown show shows showing visible view views vista vistas vue vues weergave
+weergaven عرض switch change select choose options option menu calendar calendario calendrier agenda kalender التقويم تقويم
+day dia jour dag يوم اليوم week semana semaine اسبوع الاسبوع work working laboral travail werkweek العمل month mes mois
+maand شهر الشهر today hoy aujourd'hui vandaag list lista liste lijst schedule board split layout display filter filters
+filtro filtre current selected is your the this that these those of in on for to a an and all whole full time scale
+hours hour grid table row column cell header toolbar region section panel pane group timeline surface main content
+navigation picker date range el la los las de del le les du des het een en van op voor naar في من الي على هذا
+saved save time days number selected expanded collapsed pressed button dropdown drop selector tab settings customize
+print share new now meet multi density compact arrow open close with by
+""".split())
+# The new Teams' calendar has Day (with a number of days), Work week, Week, Month and Agenda, a "Saved views" menu, a
+# time scale and a filter (Microsoft's own help pages, read 24 Dec 2026): a control with one of these words is told.
+VIEW_KEYS = frozenset("""view views vista vistas vue vues weergave weergaven عرض switch day days dia jour dag يوم week semana
+semaine اسبوع الاسبوع werkweek month mes mois maand شهر agenda today hoy vandaag اليوم show filter filters filtro filtre
+layout schedule list lista liste lijst display split board saved scale selector density""".split())
+TOOL_ROLES = ("button", "combobox", "menuitem", "tab", "radio", "checkbox", "splitbutton", "list", "toolbar", "group")
+
+
+def _tokens(name: Any) -> list[str]:
+    from voxling.skills import calendar_check as cc
+
+    return [t for t in re.split(r"[^\w+']+", cc._flat(str(name or ""))) if t]
+
+
+def _spelled(tokens: list[str], limit: int = 8) -> str:
+    """A name as the words of ``WORDS`` it is made of; whatever else it has shows as a kind, never as itself."""
+    from voxling.skills import calendar_check as cc
+
+    out = []
+    for token in tokens[:limit]:
+        bare = token.strip("+")
+        out.append("<n>" if bare.isdigit() else token if token in WORDS else
+                   "<weekday>" if re.fullmatch(cc._WEEKDAY, token) else "?")
+    return " ".join(out) + (" ..." if len(tokens) > limit else "")
+
+
+def name_kind(role: str, name: Any, today: date) -> str:
+    """What kind of name a control has: never the name."""
+    from types import SimpleNamespace
+
+    from voxling.skills import calendar_check as cc
+
+    text = str(name or "")
+    if not text.strip():
+        return "unnamed"
+    item = SimpleNamespace(role=role, name=text, enabled=True)
+    try:
+        if cc.is_entry(item):
+            return "event"
+        if cc.only_dates(item, today):
+            return "date"
+        if cc._hour_mark(item):
+            return "hour"
+        if cc._MORE.match(cc._flat(text)):
+            return "more"
+    except Exception:  # noqa: BLE001 - a name that can't be judged is told by its length alone
+        pass
+    tokens = _tokens(text)
+    if tokens and len(tokens) <= 8 and all(t in WORDS for t in tokens):
+        return "words: " + " ".join(tokens)
+    return f"{len(tokens)} word(s)" + (", with a date" if cc.dates_of(text, today)[0] else "")
+
+
+def is_calendar_button(item: Any) -> bool:
+    """The app's own Calendar button: the one control a run that only reads may press."""
+    from types import SimpleNamespace
+
+    from voxling.skills import calendar_check as cc
+
+    try:
+        found = cc.calendar_buttons(SimpleNamespace(items=[item], offscreen=set()))
+        return bool(found) and (found[0][1] == "id" or getattr(item, "role", "") in ("button", "tab", "radio"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _where(rect: tuple, heads: list[tuple], area: Any) -> str:
+    """Where a control lies against the calendar's days (their headings) or, without headings, what scrolls its hours."""
+    x, y, w, h = rect
+    if w <= 0 or h <= 0:
+        return "no place"
+    if heads:
+        left, top = min(r[0] for r in heads), min(r[1] for r in heads)
+        right = max(r[0] + r[2] for r in heads)
+        return "above the days" if y + h <= top + 2 else "left of the days" if x + w <= left + 2 else \
+            "right of the days" if x >= right - 2 else "in the days"
+    if area is not None:
+        ax, ay, aw, ah = area.screen_rect
+        return "above the hours" if y + h <= ay + 2 else "below the hours" if y >= ay + ah - 2 else \
+            "left of the hours" if x + w <= ax + 2 else "right of the hours" if x >= ax + aw - 2 else "in the hours"
+    return "not known"
+
+
+def fold_facts(page: Any, hands: Any, today: date) -> list[dict[str, Any]]:
+    """Every name on the page that says events are hidden ("+2 more"), in kinds and counts."""
+    from voxling.skills import calendar_check as cc
+
+    hidden = set(getattr(page, "offscreen", ()) or ())
+    scale = cc.hour_scale(page)
+    area = cc._hours(page)
+    heads = sorted((i.screen_rect for i in page.items if i.n not in hidden and i.screen_rect[2] > 0
+                    and len(cc.only_dates(i, today)) == 1), key=lambda r: r[0])
+    boxes = [i.screen_rect for i in page.items if cc.is_entry(i) and len(cc.clocks_of(i.name)) > 1]
+    marks_in_view = [m for _t, m in scale if m.n not in hidden]
+    tell = getattr(hands, "parents", None)
+    out: list[dict[str, Any]] = []
+    for item in page.items:
+        flat = cc._flat(item.name)
+        hit = cc._MORE.match(flat)
+        if hit is None:
+            continue
+        x, y, w, h = item.screen_rect
+        mid_x, mid_y = x + w / 2, y + h / 2
+        tokens = _tokens(flat[hit.end():])
+        number = re.search(r"\d+", hit.group(0))
+        fact: dict[str, Any] = {
+            "role": str(item.role), "w": int(w), "h": int(h), "in_view": item.n not in hidden,
+            "enabled": bool(getattr(item, "enabled", True)),
+            "form": "+N word" if flat.startswith("+") else "N word" if flat[:1].isdigit() else "word N",
+            "n": int(number.group(0)) if number else 0, "text": _spelled(_tokens(hit.group(0))),
+            "goes_on": _spelled(tokens), "words_after": len(tokens),
+            "has_date": bool(cc.dates_of(item.name, today)[0]), "has_clock": bool(cc.clocks_of(item.name)),
+            "where": _where(item.screen_rect, heads, area),
+            "column": next((n for n, r in enumerate(heads) if r[0] <= mid_x < r[0] + r[2]), -1),
+            "in_an_event_box": any(b[0] <= mid_x < b[0] + b[2] and b[1] <= mid_y < b[1] + b[3] for b in boxes),
+            "above_hours_proven": bool(cc.above_hours(page, item.screen_rect))}
+        if marks_in_view and w > 0:
+            first, last = marks_in_view[0].screen_rect, marks_in_view[-1].screen_rect
+            fact["against_scale"] = "above its first line in view" if y + h <= first[1] + 2 else \
+                "below its last line in view" if y >= last[1] + last[3] - 2 else "among its lines"
+        if area is not None and w > 0:
+            ax, ay, aw, ah = area.screen_rect
+            inside = ax <= mid_x < ax + aw and ay <= mid_y < ay + ah
+            fact["in_what_scrolls"] = inside
+            if inside:  # at the upper or lower edge of what shows of the hours: a sign of "more above / below"
+                fact["edge"] = "top" if mid_y - ay <= 32 else "bottom" if ay + ah - mid_y <= 32 else ""
+        if callable(tell):
+            try:
+                fact["inside_of"] = [f"{role}: {name_kind(role, name, today)}" for role, name in list(tell(item, 5))[:5]]
+            except Exception:  # noqa: BLE001 - the app does not tell
+                fact["inside_of"] = []
+        out.append(fact)
+        if len(out) >= 12:
+            break
+    return out
+
+
+def day_facts(page: Any, hands: Any, today: date) -> dict[str, Any]:
+    """What one reading of the Calendar view has: its events, its hour scale and its "+N more", in kinds and counts."""
+    from voxling.skills import calendar_check as cc
+
+    hidden = set(getattr(page, "offscreen", ()) or ())
+    facts: dict[str, Any] = {"error": bool(getattr(page, "error", "")), "cut": bool(getattr(page, "cut", False)),
+                             "items": len(getattr(page, "items", ()) or ()), "out_of_view": len(hidden)}
+    if facts["error"] or not facts["items"]:
+        return facts
+    entries = [i for i in page.items if cc.is_entry(i)]
+    marks = [i for i in page.items if cc._hour_mark(i)]
+    scale = cc.hour_scale(page)
+    facts["events"] = {"n": len(entries), "in_view": sum(1 for i in entries if i.n not in hidden),
+                       "out_of_view": sum(1 for i in entries if i.n in hidden),
+                       "with_start_and_end": sum(1 for i in entries if len(cc.clocks_of(i.name)) > 1),
+                       "roles": dict(Counter(str(i.role) for i in entries).most_common(4))}
+    facts["hours"] = {"lines": len(marks), "in_view": sum(1 for i in marks if i.n not in hidden),
+                      "out_of_view": sum(1 for i in marks if i.n in hidden),
+                      "roles": dict(Counter(str(i.role) for i in marks).most_common(4)),
+                      "scale": len(scale), "first": f"{scale[0][0] // 60:02}:00" if scale else "",
+                      "last": f"{scale[-1][0] // 60:02}:00" if scale else "",
+                      "midnight_in_view": bool(scale and scale[0][0] == 0 and scale[0][1].n not in hidden)}
+    facts["more"] = fold_facts(page, hands, today)
+    return facts
+
+
+def tool_facts(page: Any, today: date) -> list[dict[str, Any]]:
+    """The controls whose name has a word a calendar uses for its views ("week", "view", "today"): what kind each is,
+    where it lies, and which words of ``WORDS`` its name is made of. A name with any other word in it is not spelled
+    out: only how many words it has, and which of ``VIEW_KEYS``."""
+    from types import SimpleNamespace
+
+    from voxling.skills import calendar_check as cc
+
+    hidden = set(getattr(page, "offscreen", ()) or ())
+    area = cc._hours(page)
+    heads = sorted((i.screen_rect for i in page.items if i.n not in hidden and i.screen_rect[2] > 0
+                    and len(cc.only_dates(i, today)) == 1), key=lambda r: r[0])
+    out: list[dict[str, Any]] = []
+    seen: set[tuple] = set()
+    for item in page.items:
+        role = str(item.role)
+        if role not in TOOL_ROLES and not (role == "text" and cc.view_control(
+                SimpleNamespace(n=0, role="button", name=item.name, enabled=True))):
+            continue  # a bare text only when it is the whole name of a view ("Week"): what a button may show inside it
+        try:
+            if cc.is_entry(item) or cc.only_dates(item, today) or cc._nav(item, today) is not None:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        tokens = _tokens(item.name)
+        keys = [t for t in tokens if t in VIEW_KEYS]
+        if not tokens or not keys or len(tokens) > 12:
+            continue
+        whole = all(t in WORDS for t in tokens) and len(tokens) <= 8
+        fact = {"role": role, "name": " ".join(tokens) if whole else "has: " + " ".join(dict.fromkeys(keys)),
+                "words": len(tokens), "in_view": item.n not in hidden, "enabled": bool(getattr(item, "enabled", True)),
+                "w": int(item.screen_rect[2]), "h": int(item.screen_rect[3]), "where": _where(item.screen_rect, heads, area),
+                "taken_as_a_view": bool(cc.view_control(item))}
+        key = (fact["role"], fact["name"], fact["where"], fact["in_view"])
+        if key not in seen:
+            seen.add(key)
+            out.append(fact)
+        if len(out) >= 40:
+            break
+    return out
+
+
+def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Callable[[], bool]) -> dict[str, Any]:
+    """The Calendar view as it is found, and at the stops a look scrolls its day through. Reads, and scrolls what
+    scrolls the hours the way a look does (it is put back where it was). Nothing is pressed."""
+    from voxling.skills import calendar_check as cc
+
+    page = hands.page(hwnd, page_only)
+    facts: dict[str, Any] = {"as_found": day_facts(page, hands, today)}
+    if page.error or not page.items:
+        return facts
+    view = cc.view_of(page, today)
+    hidden = set(page.offscreen)
+    facts["view"] = {"unit": "none" if view is None else (view.unit or "?"), "dated": bool(view is not None and view.first),
+                     "shows_today": bool(view is not None and view.covers(today)),
+                     "next": view is not None and view.next is not None, "previous": view is not None and view.prev is not None}
+    heads = [i for i in page.items if i.n not in hidden and i.screen_rect[2] > 0 and len(cc.only_dates(i, today)) == 1]
+    day = today if view is None or view.first is None or view.covers(today) else view.first
+    facts["day_headings"] = {"n": len(heads), "roles": dict(Counter(str(i.role) for i in heads).most_common(4)),
+                             "in_one_row": len(cc.day_heads(page, day)),
+                             "tops": len({i.screen_rect[1] // 8 for i in heads})}
+    facts["views_the_skill_takes"] = {unit: len(cc.unit_controls(page, unit)) for unit, _words in cc._UNITS}
+    facts["toolbar"] = tool_facts(page, today)
+    marks = [i for i in page.items if cc._hour_mark(i)]
+    area = cc._hours(page)
+    scrollers = []
+    for a in list(page.scrollers)[:6]:
+        ax, ay, aw, ah = a.screen_rect
+        at = hands.scroll(a)
+        scrollers.append({"role": str(a.role), "w": int(aw), "h": int(ah), "is_the_hours": a is area,
+                          "hour_lines_inside": sum(1 for m in marks if ax <= m.screen_rect[0] < ax + aw
+                                                   and ay <= m.screen_rect[1] < ay + ah),
+                          "events_inside": sum(1 for i in page.items if cc.is_entry(i) and ax <= i.screen_rect[0] < ax + aw
+                                               and ay <= i.screen_rect[1] < ay + ah),
+                          "scrolled_to": None if at is None else round(at[0], 1),
+                          "shows_percent": None if at is None else round(at[1], 1)})
+    facts["scrollers"] = scrollers
+    facts["stops"] = []
+    start = hands.scroll(area) if area is not None else None
+    if start is None or start[1] >= 99.5:
+        facts["scrolled"] = "nothing scrolls the hours" if area is None else "what scrolls shows all of it, or does not say"
+        return facts
+    size, top = start[1], 0.0
+
+    def listed(of: Any) -> Counter:
+        return Counter((str(i.role), str(i.name)) for i in getattr(of, "items", ()) or () if cc.is_entry(i))
+
+    found = listed(page)  # kept here only: what is written is how many a stop lists that were not listed before it
+    try:
+        for _ in range(STOPS):
+            if stop():
+                break
+            want = min(100.0, top / (100.0 - size) * 100.0)
+            hands.scroll(area, want)
+            now = None
+            for _ in range(5):  # a smooth scroll is on its way for a moment: read once it is there
+                time.sleep(0.25)
+                now = hands.scroll(area)
+                if now is None or abs(now[0] - want) <= 5.0:
+                    break
+            read = hands.page(hwnd, page_only)
+            there, now_listed = day_facts(read, hands, today), listed(read)
+            # A page that lists an event only once its hours are in view needs the look's scroll; one that lists the
+            # same events wherever it is scrolled does not.
+            facts["stops"].append({"asked_percent": round(want, 1), "at_percent": None if now is None else round(now[0], 1),
+                                   "events_not_listed_before": sum((now_listed - found).values()),
+                                   "events_no_longer_listed": sum((found - now_listed).values()), **there})
+            if top >= 100.0 - size:
+                break
+            top = min(100.0 - size, top + size * 0.8)
+    finally:
+        back = None
+        for n in range(8):  # back where the user had it: asked for twice at most, and seen to be there
+            if n % 4 == 0:
+                hands.scroll(area, start[0])
+            time.sleep(0.25)
+            back = hands.scroll(area)
+            if back is not None and abs(back[0] - start[0]) <= 5.0:
+                break
+        facts["scrolled"] = "put back" if back is not None and abs(back[0] - start[0]) <= 5.0 else "NOT put back"
+    return facts
 
 
 def view_control(item: Any) -> bool:
@@ -430,6 +759,8 @@ class Guard:
         if self._late() or self._old_tab(item):
             return False
         why = allowed_press(item, check.titles(), cc.is_entry)
+        if not why and check.probe and not is_calendar_button(item):
+            why = PROBE_ONLY
         if why:
             check.refused[why] += 1
             return False
@@ -451,6 +782,9 @@ class Guard:
         if not calendar_control(item, check.today):
             check.refused[NOT_CALENDAR] += 1
             return False
+        if check.probe and not is_calendar_button(item):
+            check.refused[PROBE_ONLY] += 1
+            return False
         check.acts["click"] = check.acts.get("click", 0) + 1
         at, out = time.perf_counter(), False
         try:
@@ -465,8 +799,8 @@ class Guard:
         check = self._check
         if self._late() or self._old_tab(item):
             return None
-        if not check.may_fill:
-            check.refused["a fill outside making the event"] += 1
+        if not check.may_fill or check.probe:
+            check.refused[PROBE_ONLY if check.probe else "a fill outside making the event"] += 1
             return None
         if getattr(item, "secure", False) or not ch.field_key(item):
             check.refused[NOT_FORM] += 1  # only an event form's title, day and times are ever typed into
@@ -474,8 +808,13 @@ class Guard:
         check.acts["fill"] = check.acts.get("fill", 0) + 1
         return self._timed("fill", lambda: self._inner.fill(item, text))
 
+    def parents(self, item: Any, limit: int = 6) -> Any:
+        """What a control is inside of, where the hands tell (reads only)."""
+        tell = getattr(self._inner, "parents", None)
+        return self._timed("parents", lambda: list(tell(item, limit))) if callable(tell) else []
+
     def leave(self, *a: Any, **k: Any) -> Any:
-        if self._late() or any(self._old_tab(x) for x in a[-1:]):
+        if self._late() or self._check.probe or any(self._old_tab(x) for x in a[-1:]):
             return None
         return self._timed("leave", lambda: self._inner.leave(*a, **k))
 
@@ -498,11 +837,17 @@ class Check:
 
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
                  use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
-                 clean: dict[str, str] | None = None) -> None:
+                 clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False) -> None:
         if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
                                   or len([p for p in parts if p in ("app", "web")]) != 1):
             raise ValueError("clean: a title of the check's own, and one of app and web")
+        if probe and (clean is not None or watch):
+            raise ValueError("probe: it only reads, so it goes with neither clean nor watch")
+        if watch and clean is not None:
+            raise ValueError("watch: for a run that makes its own event")
         self.clean = clean  # {"title", "day", "at"}: delete that one event of an earlier run, and make nothing
+        self.probe = probe  # read the Calendar view and write what is there: nothing is made, nothing pressed but its button
+        self.watch = watch  # the first look after Save only reads, for ``WATCH_S``
         self.out, self.parts, self.browser = out, parts, browser
         self.use_open_tab, self.via_link, self.no_start = use_open_tab, via_link, no_start
         self.tabs_before: dict[int, str] = {}  # browser windows in which nothing is done while they show this title; never written
@@ -524,9 +869,13 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 6, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 7, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
+        if probe:
+            self.result["probe"] = True
+        if watch:
+            self.result["watch"] = {"seconds": WATCH_S}
 
     # -- the clock
 
@@ -671,7 +1020,16 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     cc.READER = lambda: Guard(check, reader())
     ch.HANDS = lambda: Guard(check, hands())
 
+    def no_form(uri: Any) -> bool:
+        """A run that only reads opens no form, by a link either."""
+        if check.probe and "/l/meeting/new" in str(uri):
+            check.refused[PROBE_ONLY] += 1
+            return True
+        return False
+
     def guarded_launch(browser: Any, url: str) -> tuple[bool, str]:
+        if no_form(url):
+            return False, "refused by the check"
         if not check.may_open(url):
             check.refused[NOT_TEAMS if STEP.get() == check.step_open and STEP.get() else AFTER] += 1
             return False, "refused by the check"
@@ -681,6 +1039,8 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
         return launch(browser, url)
 
     def guarded_opener(uri: str) -> tuple[bool, str]:
+        if no_form(uri):
+            return False, "refused by the check"
         if str(uri).startswith("msteams:") and STEP.get() and STEP.get() == check.step_open:
             return opener(uri)  # the Teams app's own link
         if not check.may_open(uri):
@@ -692,6 +1052,8 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     in_teams = events.OPEN_IN_TEAMS
 
     def guarded_in_teams(uri: str, progid: str) -> tuple[bool, str]:
+        if no_form(uri):
+            return False, "refused by the check"
         if not (STEP.get() and STEP.get() == check.step_open):
             check.refused[AFTER] += 1
             return False, "refused by the check"
@@ -831,6 +1193,12 @@ async def run(check: Check) -> dict[str, Any]:
     logger.setLevel(logging.INFO)
     back = _guard_and_time(check)
     kept = cc.KEEP_S
+    waits = cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S
+    if check.watch:
+        # The first look after Save goes to the event's week and then only reads, for WATCH_S: no turn away and back.
+        # "calendar watch:" in the step's log says when the event was on the page. The job has that much more time, so
+        # that the looks after it (another day, its own day once more) are made as in any other run.
+        cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S = False, 2 * WATCH_S, WATCH_S + 2.5, events.TOTAL_S + WATCH_S
     runner, shower = SkillRunner(Settings()), SkillRunner(Settings())  # the second one knows of no event that was made
 
     async def call(with_: Any, name: str, words: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1068,6 +1436,12 @@ async def run(check: Check) -> dict[str, Any]:
                 fronted = to_front(window)
                 reader = cc.READER()
                 try:
+                    if check.probe:  # the Calendar view as it is: its button when another view shows, and no other day
+                        page, why = cc.show_calendar(reader, window.hwnd, page_only=page_only,
+                                                     seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
+                        if page is None:
+                            return "failed", {"fronted": fronted, "state": "not shown", "why": check.scrub(why, 200)}
+                        return "ok", {"fronted": fronted, "state": "shown"}
                     got = cc.look(reader, window.hwnd, "", check.today, page_only=page_only, show_only=True,
                                   seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
                 finally:
@@ -1079,6 +1453,32 @@ async def run(check: Check) -> dict[str, Any]:
 
             try:
                 return await asyncio.to_thread(show)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def probe() -> tuple[str, dict[str, Any]]:
+            """``--probe``: what the Calendar view has, in kinds and counts. Reads, and scrolls the hours as a look
+            does (put back afterwards). Nothing is pressed."""
+            stop = threading.Event()
+
+            def read() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                hands = ch.HANDS()
+                try:
+                    facts = probe_facts(hands, window.hwnd, page_only, check.today, stop.is_set)
+                finally:
+                    hands.close()
+                if facts["as_found"].get("error") or not facts["as_found"].get("items"):
+                    return "failed", {**facts, "why": "the window could not be read"}
+                if facts.get("view", {}).get("unit") == "none":
+                    return "failed", {**facts, "why": "the window shows no calendar"}
+                return ("ok" if facts.get("scrolled") != "NOT put back" else "failed"), facts
+
+            try:
+                return await asyncio.to_thread(read)
             except asyncio.CancelledError:
                 stop.set()
                 raise
@@ -1276,7 +1676,12 @@ async def run(check: Check) -> dict[str, Any]:
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
         if shown["state"] != "ok":
             return
-        opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar, keep=0.0 if clean else CLEANUP_S)
+        opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar,
+                                  keep=0.0 if clean or check.probe else CLEANUP_S)
+        if check.probe:
+            if opened["state"] == "ok":
+                await check.step(f"{place}_probe", LIMITS["probe"], probe)
+            return  # nothing is made
         if clean:
             await cleaning(opened["state"] == "ok")
             return
@@ -1344,7 +1749,7 @@ async def run(check: Check) -> dict[str, Any]:
 
     try:
         check.result["windows"]["teams_route"] = (await asyncio.to_thread(events._teams_app))[0] or "none"
-        if "pick" in check.parts and not check.clean:
+        if "pick" in check.parts and not check.clean and not check.probe:
             await pick("web", web_window, [
                 ("teams, no place said", "teams", "create an event on my Teams calendar", "teams_web"),
                 ("teams, 'in the Teams app'", "teams", "create an event in the Teams app", "teams"),
@@ -1358,6 +1763,7 @@ async def run(check: Check) -> dict[str, Any]:
                 await part(place)
     finally:
         cc.KEEP_S = kept
+        cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S = waits
         back()
         logger.removeHandler(check.tap)
         logger.setLevel(level)
@@ -1394,6 +1800,10 @@ def main(argv: list[str] | None = None) -> int:
                         "one of the check's own from an earlier run (with --day; --only app or web, app when left out)")
     parser.add_argument("--day", default="", help="with --clean-title: the day that event is on, yyyy-mm-dd")
     parser.add_argument("--at", default="", help="with --clean-title: its start time, hh:mm (left out: any time)")
+    parser.add_argument("--probe", action="store_true", help="make nothing: read the Calendar view and write what kinds of "
+                        "controls it has (\"+N more\", the hour scale, the toolbar); presses its Calendar button at most")
+    parser.add_argument("--watch", action="store_true", help=f"the first look after Save only reads, for {WATCH_S:.0f} s: "
+                        "the step's log says each second whether the event was on the page")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
@@ -1414,9 +1824,20 @@ def main(argv: list[str] | None = None) -> int:
         if opts.only.strip() not in ("", "app", "web"):
             parser.error("with --clean-title, --only is app or web")
         clean = {"title": title, "day": day, "at": opts.at}
+    if opts.probe and (clean or opts.watch):
+        parser.error("--probe only reads: it goes with neither --clean-title nor --watch")
+    if opts.watch and clean:
+        parser.error("--watch is for a run that makes its own event, not for --clean-title")
+    if opts.probe:
+        parts = tuple(p for p in parts if p != "pick")
+        if not parts:
+            parser.error("--probe reads the Calendar view of the app or of the browser: --only app or web")
     if not opts.real:
         print(PLAN)
-        if clean:
+        if opts.probe:
+            print("This run: read the Calendar view (" + ", ".join(parts) + "), make nothing, press nothing but the "
+                  "Calendar button. Add --real to run it.")
+        elif clean:
             print(f'This run: delete the one event "{clean["title"]}" on {clean["day"]} in Teams ({parts[0]}), and make '
                   "nothing. Add --real to run it.")
         else:
@@ -1430,7 +1851,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["VOXLING_HOME"] = str(home)  # none of Voxling's own data is read or written
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
-                  via_link=opts.via_link, no_start=opts.no_start, clean=clean)
+                  via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

@@ -299,6 +299,19 @@ draft releases.
   view it had (the week, say), unless the Day view is what shows your event,
   and tells you in a few words when the view stays changed. Not yet tried on
   the real Teams.
+- **Deleting a Teams event takes fewer steps.** A fourth check against the real
+  Teams made an event, confirmed it and deleted it. The deletion took almost
+  11 seconds: Voxling pressed the event three times where once is enough,
+  waited more than a second for a Delete in a menu that has none, and pressed
+  the word "Delete" once more after Teams had already taken the answer. All
+  three are gone, which should take about four seconds off; that has not been
+  timed on the real Teams yet. A new event was not on the Teams calendar for
+  about ten seconds, and it is not known yet whether it comes by itself or
+  only when the week is shown again. Voxling now notes, second by second, when
+  it first sees the event, so the next check can tell, and when it looks at
+  the day once more it waits for the event instead of reading once. The check
+  can also read the Teams calendar without making or pressing anything, to
+  find out why its weeks read as if they hid events.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **Less waiting before and after a job.** When you ask for something that one

@@ -22,8 +22,13 @@ in a browser has not been tried at all. An independent review of the branch foun
 it; they are fixed on the branch (below). A second independent review, of what the second and third run had changed
 (`8d9b691..2d63725`), found four blockers and six more faults before the next run: a click that was not checked against
 what lies on top of the button, "not there" for an event folded behind another one, "is gone" said too early on a day
-with a "+N more", and an answer read from the next week. They are fixed on the branch (below), on stand-ins only: the
-PC was locked, and nothing of this round has been tried on the real Teams.
+with a "+N more", and an answer read from the next week. They are fixed on the branch (below). The fourth run (the
+Teams app, `a2f92d6`, 36.8 s) had nine of ten steps right: the click-first order opened the Calendar view with one click,
+the make was confirmed (13.0 s, three looks) and the event deleted (10.8 s); only the check's own look after Delete
+still said "not known", because every week of the real Teams reads as one that may hide events. What changed for it
+(below) is on stand-ins only: three things the deletion did for nothing are gone, and the check has a run that only
+reads (`--probe`) and one that watches a new event without pressing (`--watch`), so that the next change to the look
+is made from what the real Teams has and not from a guess. Teams in a browser met a sign-in page and stopped there.
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -408,6 +413,89 @@ branch as it was)
   - *Not done.* The way that worked is kept while Voxling runs, not between runs: a Calendar button that is known by
     its name alone and takes only the click costs 1.5 s once in each run. Deleting through `calendar_change` tells
     a view that was kept only through what the look says (`seen`); its own summary was not changed.
+- **The fourth check against the real Teams (24 Dec, commit `a2f92d6`, the app part, run by the main session, 36.8 s):
+  nine of ten steps right, and what changed for it.**
+  - *What it showed.* The Calendar view opened with one click (0.29 s), so "what is at this point" answers for the
+    real Teams' web view. The make was "saved" and verified, in 13.0 s and three looks: Save at 1.3 s, the form shut
+    1.5 s later, the event not on its week through 10.4 s (with one turn to the next week and back at 5.8 s), and
+    there at 12.9 s, after the look had gone to today's week and come back. The deletion worked and was verified, in
+    10.8 s. The check's own look after it said "not known": in that week four names read as "+N more" and none could
+    be placed, so with the stricter rule of the last review no look there can say "not there", and there is no way
+    to the Day view (no Day button, no control named for the view that shows).
+  - *Delete, wait by wait* (the step's presses with their seconds; 49 readings of the page took 6.1 s of it):
+    0.47 s the event is pressed for its card (the facts for the question: guests, a series; needed). 1.10 s it is
+    pressed again: the card was open, and Voxling did not know it again, because it had read it the moment it showed
+    and compared it thing by thing at the very pixel. That press shut the card; 2.5 s went by waiting for a card;
+    3.95 s the third press opened it. 4.45 s More: its menu has no Delete, and the wait for one ran to its end
+    (1.25 s). 5.94 s the event's own page is opened, 6.62 s Delete there, 7.54 s Delete in Teams' own question.
+    7.82 s the text "Delete" inside that button, which the page lists as a thing of its own, was taken for one more
+    answer and pressed while the question was closing: the app gave an error, and the deletion counted as one that
+    may not have worked (it was then confirmed by the look, 1.9 s). Not needed: the second and third press with
+    their 2.85 s, about 1 s of the wait at the menu, and the last press. What changed, in `calendar_change._Window`
+    (not this session's file; the main session asked for it): a card is read until two readings show the same
+    (`CARD_S`, 0.6 s at most) and is known again by its controls and four in five of its other things within 12
+    pixels of where they were against the event (`CARD_DRIFT`); when it is not known again, the log says how much
+    of it was there ("N of M of it"). A menu whose items are the same in two readings and have no Delete is not
+    waited for any longer, and the log says how many items it had. An answer that was pressed is not pressed again
+    as the text inside it (`answered`). On the real Teams that should leave about 6.5 s of the 10.8 s; it could not
+    be timed there.
+  - *A new event took ten seconds to show: time, or the redraw?* The run can not say. The event was not there 4.5 s
+    after Save when the week was drawn anew, and was there 11.6 s after Save when it was drawn anew again; whether
+    it would have shown by itself in between is not known. So the look now writes its own timeline for a look after
+    Save or Delete, one log line ("calendar watch: 0.2-6 1.3-6 2.9> 3.0> 3.1+7"): a reading of the asked day's view
+    about every second, the first after each press and every change ("-" not on the page, "+" on it, then how many
+    events the page had), and every press or click the look sent (">"). Times, counts and signs only. And the turn
+    away and back can be switched off (`calendar_check.FRESH_TURN`): the check's `--watch` does that for one run and
+    lets the first look only read for 12 s, with 12 s more on the job's clock so that the looks after it are made as
+    always. If the event comes with a "+" while nothing was pressed, it is time, and waiting and reading is enough
+    (two presses instead of eight); if it stays "-" for the 12 s and comes after the next look went away and back,
+    it is the redraw, and the turn has to come later than it does now.
+  - *The scroll through a week that can not say "not there" stays.* The first look scrolled the event's week through
+    three stops (about 1.8 s of its 7.6 s) and ended "not known", and the look at today's week did the same (about
+    1.4 s). Leaving the scroll out where the view is known to hide events and has no Day view was written and taken
+    back out: "not known" is not the only answer such a scroll can end in. On a page that lists an event only once
+    its hours are in view, the scroll is what finds it, and without it "it is there" would have become "not known"
+    (`test_a_view_that_hides_events_of_the_day_is_still_scrolled_through_...`). Whether the real Teams is such a
+    page is one of the things the probe says (`events_not_listed_before` at each stop): if no stop ever lists an
+    event that was not listed before it, the scroll shows nothing in Teams and can go for it, which would also keep
+    the four names out of the look, since they seem to show only once the hours are scrolled (in both looks of the
+    event's week the scroll came before they were counted; in today's week they were there before it). What did
+    change: the look at its own day once more, after another day showed nothing new, is a look for an event that may
+    still be on its way. It waits and turns once, where it read once and ended.
+  - *The check* (result version 7). `--probe` makes nothing and presses nothing: its steps are start, controls,
+    calendar (the Calendar button, as always, when another view shows) and probe. The guard refuses every other
+    press and click, every fill and every link that opens a form in such a run. The probe reads the Calendar view
+    as it is found, and at the stops a look scrolls the hours through (at most four), and puts the scroll back
+    where it was (seen to be back, or the step fails with "NOT put back"). It writes kinds and counts: the view
+    (unit, whether dated, next and previous); the day headings (how many, their kind, how many in one row); the
+    events and the hour lines (how many, in and out of view, their kinds, the first and last hour), and at each stop
+    how many events it lists that were not listed before the scroll and how many it no longer lists; what scrolls
+    (kind, size, whether it is the hours, where it stands); for every name the skill takes as "+N more": its kind,
+    width and height, in view or not, its form ("+N word", "N word", "word N"), the number, the words of a fixed
+    list it is made of and how many others follow, where it lies against the day headings (which column, above,
+    left) and against the hour scale (above its first line in view, among its lines, below), whether it is in an
+    event's box, in what scrolls, at an edge of it, and what it is inside of where the reader tells (up to five
+    kinds outward: "group: unnamed", "button: event", "group: date", "list: words: calendar grid"); and for the
+    toolbar every control whose name has a word a calendar uses for its views (view, switch, day, work week, week,
+    month, agenda, today, show, filter, saved, scale, in the five languages): its kind, size, where it lies, whether
+    the skill takes it as a view control, and its name only when every word of it is on the fixed list (otherwise
+    how many words and which of the view words). No title, no name of a person, no date of the user's.
+    For "what it is inside of" the reader got one more question to UI Automation (`UIAElements.parents`, read-only,
+    nothing of a password field; `win/uia.py` is not this session's file, the method is new and nothing else there
+    changed).
+  - *Tests.* `tests/test_teams_calendar_fourth.py` (9 tests), `tests/test_teams_calendar_delete.py`
+    (7) and 7 more for the check: 20 of the 23 fail on the code
+    as it was (`a2f92d6`); the others pin what must not be trimmed away (a menu that gets its Delete a moment later
+    is still waited for; a look that is not after Save writes no timeline; a view that hides events is still
+    scrolled through). 29 parts of what was added were then taken out one at a time, and each is noticed by a test. The tests' Teams got
+    `shows_after_s` (a saved event shows so many seconds after Save, whatever is pressed).
+  - *Measured.* All on stand-ins. The tests of what was touched and their neighbours: 707 and 611 passed. In a real Chrome out of sight the 21 cases came out as expected in 119 s; against the same cases on `a2f92d6`, run under the same load, every case is within 0.3 s (101.4 s in all, 100.6 s before). The whole check on the stand-in page: every step ok in 31.2 s (its make 10.1 s, its delete 5.1 s; 4.9 s before, the card is read twice now). With an event that shows 9 s after Save the make takes 19.3 s and three looks, as before; with `--watch` the first look found it while only reading, 8.9 s in ("... 7.8-0 8.9+1"), in 18.6 s and with two presses after Save where the turn makes eight. With an event that shows only once its week is drawn anew the make takes 12.7 s and one look, as before; with `--watch` the line stays "-" for 13.3 s and the event is found once the look had been to today's week and back (26.8 s). So the two cases read differently in the watch line. `--probe` on that page: four steps ok in 13.8 s, the probe itself 2.2 s (5 readings, 15 questions about the scroll, 10 about parents), nothing pressed, the scroll put back. On the tests' fakes: a card that went on loading costs one press of the event (three before); a More menu without Delete is left after under 0.4 s (0.8 s of the 1.6 s the test gives it before).
+  - *Not known.* Everything about the real Teams that the next two runs are for: what the four names are and when
+    they show; what its toolbar calls its views; whether a new event comes with time. Whether the card is known
+    again there now (if not, the next result's log says how much of it was found, and the three presses are as
+    before). Whether the More menu's items read as menu items (if not, the wait at the menu is as before and the
+    line about it is missing). Whether the real Teams puts a scroll back when asked (the probe says "put back" or
+    fails). Teams in a browser: the web part met a sign-in page and typed nothing.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).
