@@ -94,6 +94,10 @@
    "*": "guess"
   },
   "remove_meeting": "guess",
+  "remove_notification": {
+   "en": "known",
+   "*": "guess"
+  },
   "guest_removed": "guess",
   "ask_discard": {
    "en": "known",
@@ -174,6 +178,7 @@
   "bad_guest": "Invalid email address",
   "awaiting": "Awaiting",
   "remove_meeting": "Remove conferencing",
+  "remove_notification": "Remove notification",
   "guest_removed": "{who} removed",
   "ask_discard": "Discard unsaved changes?",
   "discard": "Discard"
@@ -248,6 +253,7 @@
   "bad_guest": "Dirección de correo no válida",
   "awaiting": "Pendiente",
   "remove_meeting": "Quitar la conferencia",
+  "remove_notification": "Eliminar notificación",
   "guest_removed": "Se quitó a {who}",
   "ask_discard": "¿Descartar los cambios sin guardar?",
   "discard": "Descartar"
@@ -322,6 +328,7 @@
   "bad_guest": "Adresse e-mail non valide",
   "awaiting": "En attente",
   "remove_meeting": "Supprimer la visioconférence",
+  "remove_notification": "Supprimer la notification",
   "guest_removed": "{who} a été retiré",
   "ask_discard": "Ignorer les modifications non enregistrées ?",
   "discard": "Ignorer"
@@ -396,6 +403,7 @@
   "bad_guest": "Ongeldig e-mailadres",
   "awaiting": "In afwachting",
   "remove_meeting": "Vergadering verwijderen",
+  "remove_notification": "Verwijderen melding",
   "guest_removed": "{who} verwijderd",
   "ask_discard": "Niet-opgeslagen wijzigingen negeren?",
   "discard": "Negeren"
@@ -470,6 +478,7 @@
   "bad_guest": "عنوان البريد الإلكتروني غير صالح",
   "awaiting": "في انتظار الرد",
   "remove_meeting": "إزالة مكالمة الفيديو",
+  "remove_notification": "حذف الإشعار",
   "guest_removed": "تمت إزالة {who}",
   "ask_discard": "هل تريد تجاهل التغييرات غير المحفوظة؟",
   "discard": "تجاهل"

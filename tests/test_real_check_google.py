@@ -385,7 +385,7 @@ def test_a_line_for_the_result_keeps_nothing_of_an_event_that_was_there_before(c
     assert check.shape("https://mail.example.com/inbox/secret") == "another site" and check.shape("") == "none"
 
 
-def test_without_its_flag_nothing_reaches_the_guests_field(check):
+def test_without_its_flag_nothing_reaches_the_guests_field(check, monkeypatch):
     """Whatever a step asks of the hands: no text in the guests field, no focus on it, no Enter, no address typed."""
     done = []
 
@@ -408,19 +408,47 @@ def test_without_its_flag_nothing_reaches_the_guests_field(check):
             done.append(("write", text))
             return True
 
+        def page(self, hwnd, page_only=False):
+            return PageItems(url=self.url)
+
     book = check.Book(Path("unused.json"), TITLE, DAY, True)
+    monkeypatch.setattr(book, "write", lambda: None)
     guests, place = Element(1, "combobox", "Add guests", ref="guests"), Element(2, "field", "Add location", ref="location")
-    hands = check.Watch(Inner(), book, None, False)
+    inner = Inner()
+    inner.url = "https://calendar.google.com/calendar/u/0/r/eventedit/M2E1"  # an event's own page is in front
+    hands = check.Watch(inner, book, None, False)
+    hands.page(7, True)
     hands.fill(guests, "x@example.com"), hands.leave(guests), hands.fill(place, "x@example.com")
     assert hands.enter(7) is False and hands.write(7, "x@example.com") is False
-    assert hands.press(Element(3, "button", "Remove guest", ref="x")) is False
+    for n, name in enumerate(("Remove guest", "Remove", "Remove x@example.com", "x@example.com verwijderen", "Eliminar")):
+        assert hands.press(Element(3 + n, "button", name, ref="x")) is False
     hands.fill(place, "Room 4"), hands.leave(place)
-    assert hands.write(7, "Made by Voxling's own check") is True and hands.press(Element(4, "button", "Save", ref="save")) is True
+    assert hands.write(7, "Made by Voxling's own check") is True and hands.press(Element(9, "button", "Save", ref="save")) is True
     assert done == [("fill", "Add location"), ("leave", "Add location"), ("write", "Made by Voxling's own check"), ("press", "Save")]
-    assert book.data["guest_steps_refused"] == 6
-    allowed = check.Watch(Inner(), book, None, True)
+    assert book.data["guest_steps_refused"] == 10 and len(book.data["notes"]) == 10
+    # The flag opens the guests field in the guests step, and in no other step.
+    allowed = check.Watch(inner, book, None, True)
+    allowed.page(7, True)
+    book.begin("place")
+    allowed.fill(guests, "x@example.com")
+    assert allowed.enter(7) is False and allowed.press(Element(3, "button", "Remove", ref="x")) is False and len(done) == 4
+    book.begin("guest field")
     allowed.fill(guests, "x@example.com")
     assert allowed.enter(7) is True and done[-2:] == [("fill", "Add guests"), ("enter", 7)]
+    assert allowed.press(Element(3, "button", "Remove", ref="x")) is True
+    # ... where nothing is ever saved, whatever asks for it.
+    assert allowed.press(Element(9, "button", "Save", ref="save")) is False and book.step["save_tried"] is True
+    assert done[-1] == ("press", "Remove")
+
+
+@pytest.mark.parametrize("lang", ["en", "es", "fr", "nl", "ar"])
+def test_without_its_flag_its_own_event_is_still_deleted_in_every_language(check, monkeypatch, tmp_path, lang):
+    """The card's Delete is called by a word that is also a guest's Remove in Spanish, French and Arabic. Refused as one,
+    it left the check's own event on the calendar. A guest's Remove is a button of an event's own page."""
+    page = calendar(lang=lang)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 0 and data["outcome"] == "ok" and states(data)["delete"] == "done" and states(data)["gone"] == "done", data
+    assert data["left_behind"] == [] and "guest_steps_refused" not in data and own(page) == []
 
 
 def test_a_field_it_does_not_know_is_told_by_kind_never_by_name(check, monkeypatch, tmp_path):
@@ -463,17 +491,17 @@ def test_the_guests_field_is_tried_only_with_its_flag_and_nothing_is_saved(check
     code, data, text, filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
     step = next(s for s in data["steps"] if s["step"] == "guest field")
     assert code == 0 and step["state"] == "done", data
-    assert step["facts"]["added"] and step["facts"]["removed"] and step["facts"]["page_closed"] and not step["facts"]["saved"]
+    assert step["facts"]["added"] and step["facts"]["removed"] and step["facts"]["page_closed"] and "save_tried" not in step["facts"]
     typed = [value for ref, value in filled if ref == "guests"]
     assert len(typed) == 1 and typed[0].endswith("@example.com") and typed[0] not in text  # a made-up address, never a real one
     assert saved and not any(saved)  # no page was ever saved with a guest on it
     assert page.emails == [] and page.invited == [] and page.events == before
 
 
-def guest_step(check, monkeypatch, tmp_path, **kw):
+def guest_step(check, monkeypatch, tmp_path, cls=GooglePage, **kw):
     saved = []
 
-    class Watched(GooglePage):
+    class Watched(cls):
         def _do(self):
             if self.job == "save":
                 saved.append(tuple(self.people))
@@ -492,53 +520,77 @@ def guest_step(check, monkeypatch, tmp_path, **kw):
 
 def test_the_guest_step_tells_where_each_remove_is_and_which_one_it_took(check, monkeypatch, tmp_path):
     """What the second real run could not tell (24 Dec 2026): which button named Remove got the press. The page here is
-    as that run showed it: a guest named by a button, a row and a text, a Remove that is on the line only with the focus
-    there, the meeting's own Remove at that height in the other column, and a Close known only by Google's id."""
-    page, code, data, step = guest_step(check, monkeypatch, tmp_path, guest_line=("button", "row", "text"),
-                                        remove_shows="focus", asks_discard=True)
+    as that run and the review of it showed it: a guest named by a button, a row and a text, a Remove that is on the line
+    only with the focus there, the meeting's and the notification's own Remove at that height in the other column, and a
+    Close known only by Google's id."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, guest_line=("button", "row", "text"), asks_discard=True)
     facts = step["facts"]
-    assert code == 0 and step["state"] == "done" and facts["added"] and facts["removed"] and not facts["saved"], data
-    assert facts["before"] == {"rows_on_the_page": 0, "removes": 0, "meeting_button": False}
+    assert code == 0 and step["state"] == "done" and facts["added"] and facts["removed"] and "save_tried" not in facts, data
+    assert facts["before"] == {"rows_on_the_page": 0, "removes": 1, "meeting_button": False}  # the notification's
     line = facts["line"]
-    assert line["named_by"] == ["button", "row", "text"] and line["line"] == {"role": "row", "width": 240, "height": 24}
+    assert line["named_by"] == ["button", "row", "text"] and line["line"] == {"role": "row", "width": 240, "height": 48}
     assert line["named_inside_the_line"] == 2 and line["rows_on_the_page"] == 1 and line["rows_with_an_address"] == 1
+    assert line["rows_that_can_be_a_guests"] == 1
     assert line["meeting_button"] is True and line["takes"] is None  # no Remove on the line before the focus is there
-    assert line["removes"] == [{"where": "at its height, beyond an end", "px": 128, "whole_name": False, "words": 2,
-                                "names_the_guest": False, "google_id": "xRemRtcBu"}]
-    assert line["the_rule_before_took"] == 0  # the meeting's: what the skill pressed until then
-    assert facts["took_out"] == "with the focus on the line" and "unmeet" not in page.pressed
-    assert facts["after"]["still_named_by"] == [] and facts["after"]["rows_on_the_page"] == 0
+    assert line["removes"] == [
+        {"where": "at its height, beyond an end", "px": 128, "whole_name": False, "words": 2, "names_the_guest": False,
+         "counts_as_theirs": False, "google_id": "xRemRtcBu"},
+        {"where": "at its height, beyond an end", "px": 80, "whole_name": False, "words": 2, "names_the_guest": False,
+         "counts_as_theirs": False, "google_id": ""}]
+    # What each earlier rule pressed on such a page: the notification's own Remove, the nearest at that height.
+    assert line["the_rule_before_took"] == 1 and line["the_second_rule_took"] == 1
+    assert facts["took_out"] == "with the focus on the line" and not {"unmeet", "unnotify"} & set(page.pressed)
+    assert facts["after"]["still_named_by"] == [] and facts["after"]["rows_on_the_page"] == 0 and facts["after"]["still_listed"] is False
+    assert "line_after" not in facts
     # The meeting that came with the guest is still on the page, so it asks whether to discard: the check says Discard.
     assert facts["close_by_name"] is False and facts["close_by_id"] is True and facts["after"]["meeting_button"] is True
-    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1}, "discard_known": True}
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1}, "discard_known": True, "answers": 2}
     assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
     assert page.pressed.count("discard") == 1 and page.form is None
     seen = step["page"]
     assert seen["id_names"]["xCancelBu"] == ["", 0, 0] and seen["id_names"]["xRemRtcBu"][0] == ""
     assert seen["id_names"]["xSaveBu"] == ["save", 4, 1]
-    assert seen["removes"] == {"named_so": 1, "begin_so": 1, "with_a_google_id": 1} and "eventedit" in seen["roles_of"]
+    assert seen["removes"] == {"named_so": 1, "begin_so": 2, "with_a_google_id": 1} and "eventedit" in seen["roles_of"]
 
 
 def test_a_guest_that_stays_listed_is_told_by_counts_and_its_page_is_discarded(check, monkeypatch, tmp_path):
-    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_needs="never", asks_discard=True)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_shows="always", remove_needs="never",
+                                        asks_discard=True)
     facts = step["facts"]
     assert code == 1 and step["state"] == "failed" and facts["added"] and not facts["removed"], data
     assert "still listed after their own Remove was pressed" in facts["why"] and facts["took_out"] == ""
-    theirs, own_one = facts["line"]["removes"]  # the meeting's, in the other column, and the guest's own
-    assert theirs["google_id"] == "xRemRtcBu" and theirs["px"] == 128 and facts["line"]["takes"] == 1
-    assert own_one == {"where": "at its height, beyond an end", "px": 22, "whole_name": True, "words": 1,
-                       "names_the_guest": False, "google_id": ""}
-    assert facts["line"]["the_rule_before_took"] == 1  # with the Remove on the line from the start, the old rule took it too
-    assert facts["after"]["still_named_by"] == ["row"] and facts["after"]["rows_on_the_page"] == 1
+    meeting, notification, own_one = facts["line"]["removes"]  # two in the other column, and the guest's own
+    assert meeting["google_id"] == "xRemRtcBu" and meeting["px"] == 128 and notification["px"] == 80
+    assert own_one == {"where": "inside the line", "px": 0, "whole_name": True, "words": 1, "names_the_guest": False,
+                       "counts_as_theirs": True, "google_id": ""}
+    assert facts["line"]["takes"] == 2 and facts["line"]["the_rule_before_took"] == 2 and facts["line"]["the_second_rule_took"] == 2
+    assert facts["after"]["still_named_by"] == ["row"] and facts["after"]["rows_on_the_page"] == 1 and facts["after"]["still_listed"]
+    # The line as it reads after the try, and whether the focus was read to be on it.
+    assert facts["line_after"]["takes"] == 2 and facts["focus_on_the_line"] is True
     assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
-    assert states(data)["delete"] == "done" and data["left_behind"] == [] and "unmeet" not in page.pressed
+    assert states(data)["delete"] == "done" and data["left_behind"] == [] and not {"unmeet", "unnotify"} & set(page.pressed)
+
+
+def test_a_remove_that_the_skill_does_not_take_is_told_by_where_it_is(check, monkeypatch, tmp_path):
+    """Should the real Remove stand beyond the end of the guest's row, the skill leaves it alone, and the result says
+    where it is and how it is named, in counts: enough to settle the rule after one run."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_at="beyond", remove_says="who", asks_discard=True)
+    facts = step["facts"]
+    assert code == 1 and not facts["removed"] and "no Remove on their own line" in facts["why"], data
+    assert facts["line"]["takes"] is None and len(facts["line"]["removes"]) == 2  # before the focus was on the line
+    after = facts["line_after"]
+    assert after["takes"] is None and facts["focus_on_the_line"] is True
+    assert after["removes"][-1] == {"where": "at its height, beyond an end", "px": 20, "whole_name": False, "words": 2,
+                                    "names_the_guest": True, "counts_as_theirs": True, "google_id": ""}
+    assert not [p for p in page.pressed if "unguest" in p] and facts["page_closed"] is True and data["open_pages"] == []
 
 
 def test_a_note_of_who_was_taken_out_is_told_by_its_kinds(check, monkeypatch, tmp_path):
-    _page, code, _data, step = guest_step(check, monkeypatch, tmp_path, after_remove="note")
+    _page, code, _data, step = guest_step(check, monkeypatch, tmp_path, after_remove="note", remove_shows="always")
     facts = step["facts"]
     assert code == 0 and facts["removed"] and facts["took_out"] == "at once", step
     assert facts["after"]["still_named_by"] == ["text"] and facts["after"]["new_on_the_page"] == {"button": 1, "text": 1}
+    assert facts["after"]["still_listed"] is False
 
 
 def test_a_question_on_close_that_has_no_discard_is_left_as_it_is(check, monkeypatch, tmp_path):
@@ -547,6 +599,168 @@ def test_a_question_on_close_that_has_no_discard_is_left_as_it_is(check, monkeyp
     facts = step["facts"]
     assert facts["removed"] and facts["asked_on_close"]["discard_known"] is False and "discarded" not in facts
     assert facts["page_closed"] is False and data["open_pages"] == ["guest field"] and "discard" not in page.pressed
+
+
+def test_a_lone_new_button_called_like_discard_is_not_pressed(check, monkeypatch, tmp_path):
+    """"Ignorer" and "Negeren" also mean Dismiss. A question has two answers: one new button of that name is a note's."""
+
+    class Noted(GooglePage):
+        def page(self, hwnd=7, page_only=True):
+            out = super().page(hwnd, page_only)
+            if self.asking == "discard":  # the question shows one button only
+                out.items = [i for i in out.items if i.ref != "back"]
+            return out
+
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Noted, asks_discard=True, lang="fr")
+    facts = step["facts"]
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 1, "text": 1}, "discard_known": False, "answers": 1}
+    assert "discard" not in page.pressed and facts["page_closed"] is False and data["open_pages"] == ["guest field"]
+
+
+def test_a_close_that_takes_its_time_is_not_a_page_left_open(check, monkeypatch, tmp_path):
+    """A Close slower than a card takes to open (2.5 s on the real page) was told as a page left open."""
+    import time
+
+    class Slow(GooglePage):
+        closes_at = 0.0
+
+        def press(self, item):
+            if item.ref == "leave" and self.form is not None and not self.new:
+                self.pressed.append("leave")
+                self.closes_at = time.monotonic() + 0.5  # the page goes a while after the press
+                return True
+            return super().press(item)
+
+        def page(self, hwnd=7, page_only=True):
+            if self.closes_at and time.monotonic() >= self.closes_at and self.form is not None:
+                self.closes_at = 0.0
+                self.form, self.editing, self.people, self.focus = None, None, [], ""
+                self.meeting_on = False
+            return super().page(hwnd, page_only)
+
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Slow)
+    facts = step["facts"]
+    assert code == 0 and facts["closed_late"] is True and facts["page_closed"] is True and data["open_pages"] == [], data
+
+
+# =========================================================================== a step that is cut off, or fails
+
+
+def test_a_guest_step_that_runs_out_of_time_still_closes_its_page(check, monkeypatch, tmp_path):
+    """With a slow Remove the step ended as "timeout": exit 1 and "nothing is left", while the page of the check's event
+    was open with the made-up guest on it, unsaved, and named nowhere."""
+    import time
+
+    class Slow(GooglePage):
+        def press(self, item):
+            if isinstance(item.ref, tuple) and item.ref[0] == "unguest":
+                time.sleep(5.6)  # longer than the step may take
+                if self.form is None:
+                    return True
+            return super().press(item)
+
+    monkeypatch.setattr(check, "STEP_S", 1.0)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Slow, remove_needs="never", asks_discard=True)
+    facts = step["facts"]
+    assert step["state"] == "timeout" and code == 1 and facts["added"] and not facts["removed"], data
+    assert facts["page_closed"] is True and facts["discarded"] is True and data["open_pages"] == [] and page.form is None
+    assert page.pressed.count("leave") == 1 and page.pressed.count("discard") == 1 and "save" not in page.pressed[-6:]
+    assert states(data)["delete"] == "done" and states(data)["gone"] == "done" and data["left_behind"] == []
+
+
+def test_a_guest_step_whose_page_can_not_be_closed_after_a_timeout_is_named(check, monkeypatch, tmp_path):
+    import time
+
+    class Slow(GooglePage):
+        def press(self, item):
+            if isinstance(item.ref, tuple) and item.ref[0] == "unguest":
+                time.sleep(5.6)
+                if self.form is None:
+                    return True
+            return super().press(item)
+
+    monkeypatch.setattr(check, "STEP_S", 1.0)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Slow, remove_needs="never", asks_discard=True,
+                                        names={"discard": "Leave"})
+    assert step["state"] == "timeout" and step["facts"]["page_closed"] is False and data["open_pages"] == ["guest field"], data
+    assert "discard" not in page.pressed and states(data)["delete"] == "done" and data["left_behind"] == []
+
+
+@pytest.mark.parametrize("where", ["line_facts", "after_facts"])
+def test_a_fact_that_can_not_be_worked_out_never_skips_close_or_the_deletion(check, monkeypatch, tmp_path, where):
+    """Only ``Stuck`` was caught around the facts of the guests step: anything else skipped Close and the deletion, named
+    nothing, and left the result file saying "running"."""
+    def broken(*_a, **_kw):
+        raise KeyError("a fact")
+
+    monkeypatch.setattr(check, where, broken)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, asks_discard=True)
+    facts = step["facts"]
+    assert facts["line" if where == "line_facts" else "after"] == {"failed": "KeyError"}
+    assert step["state"] == "done" and facts["added"] and facts["removed"] and facts["page_closed"] is True, data
+    assert data["outcome"] == "ok" and code == 0 and states(data)["delete"] == "done" and data["left_behind"] == []
+
+
+def test_a_guest_step_that_fails_in_any_other_way_still_closes_its_page(check, monkeypatch, tmp_path):
+    def broken(self, address):
+        self.hands.fill(self.named(gc._GUEST_FIELD), address)  # the made-up address is typed, and then it breaks
+        raise RuntimeError("not a Stuck")
+
+    monkeypatch.setattr(gc.Page, "add_guest", broken)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, asks_discard=True)
+    assert step["state"] == "error" and step["why"] == "RuntimeError" and code == 1, data
+    assert step["facts"]["page_closed"] is True and step["facts"]["page_was_open"] is True and page.form is None
+    assert data["open_pages"] == [] and states(data)["delete"] == "done" and data["left_behind"] == []
+    assert data["outcome"].startswith("not all steps came out")
+
+
+def test_a_place_step_that_runs_out_of_time_names_its_open_page(check, monkeypatch, tmp_path):
+    """The same gap for a step of the skill's own: its page stays open with what was typed, and the result says so."""
+    import time
+
+    class Slow(GooglePage):
+        def fill(self, item, text):
+            super().fill(item, text)
+            if item.ref == "location":
+                time.sleep(5.6)
+
+    monkeypatch.setattr(check, "STEP_S", 1.0)
+    page = calendar(cls=Slow)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    got = states(data)
+    assert got["place"] == "timeout" and "place" in data["open_pages"] and code == 1, data
+    assert got["delete"] == "done" and got["gone"] == "done" and data["left_behind"] == [] and own(page) == []
+
+
+def test_a_check_that_breaks_says_so_and_names_what_may_be_left(check, monkeypatch, tmp_path):
+    """``_run`` caught only a timeout: any other error left the result file saying "running", with nothing named."""
+    async def broken(self, guest_field, bin_):
+        self.book.begin("make")
+        raise ValueError("anything")
+
+    monkeypatch.setattr(check.Check, "run", broken)
+    page = calendar()
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 2 and data["outcome"] == "the check failed (ValueError)" and states(data) == {"make": "error"}, data
+    assert len(data["left_behind"]) == 1 and data["left_behind"][0].startswith(f'perhaps "{TITLE}"')
+
+
+def test_a_step_that_raises_is_named_and_the_deletion_still_comes(check, monkeypatch, tmp_path):
+    change = check.Check.change
+
+    async def broken(self, step):
+        if step == "move":
+            self.book.begin(step)
+            raise OSError("anything")
+        await change(self, step)
+
+    monkeypatch.setattr(check.Check, "change", broken)
+    page = calendar()
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    got = states(data)
+    assert got["move"] == "error" and got["place"] == "done" and got["delete"] == "done" and got["gone"] == "done", data
+    assert code == 1 and data["left_behind"] == [] and own(page) == []
+    assert next(s for s in data["steps"] if s["step"] == "move")["why"] == "OSError"
 
 
 # =========================================================================== Google's bin, read and never changed

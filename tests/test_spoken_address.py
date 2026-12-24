@@ -47,6 +47,11 @@ from voxling.skills.spoken_address import read_all, same, written
     ("sam at example dot com all lowercase", "sam@example.com"),
     ("sam at exam ple dot com", "sam@example.com"),  # a word cut in two is one
     ("sandy and co at example dot com", "sandyandco@example.com"),
+    # A word that can begin a name is part of it, and so is one that only ends it; letters said one by one are letters.
+    ("new man at example dot com", "newman@example.com"), ("the boss at example dot com", "theboss@example.com"),
+    ("de vries at example punt com", "devries@example.com"), ("bob mail at example dot com", "bobmail@example.com"),
+    ("a l i at example dot com", "ali@example.com"), ("y a n at example dot com", "yan@example.com"),
+    ("to dot sam at example dot com", "to.sam@example.com"), ("mail at example dot com", "mail@example.com"),
     # Spanish, French, Dutch, Arabic
     ("sam arroba example punto com", "sam@example.com"),
     ("juan guion bajo perez arroba example punto com", "juan_perez@example.com"),
@@ -100,6 +105,14 @@ def test_a_well_known_provider_is_written_whole(said, name, provider):
     "sam two lee at example dot com",  # sam2lee, or samtwolee?
     "number one fan at example dot com", "juan dos santos arroba example punto com", "one fan at example dot com",
     "sam at example dot com dot",
+    # The second review of 24 Dec 2026: every word that asks for a guest, not only "to", "add" and "invite", and wherever
+    # it stands before the end of the name ("please add bob at ..." was written pleaseaddbob@...).
+    "please add bob at example dot com", "with bob at example dot com", "and bob at example dot com",
+    "new participant bob at example dot com", "the guest bob at example dot com", "could you add bob at example dot com",
+    "also bob at example dot com", "a new attendee called bob at example dot com", "the address is bob at example dot com",
+    "invitar a bob arroba example punto com", "y bob arroba example punto com", "et bob arobase example point com",
+    "ajouter bob arobase example point com", "en bob at example punt com", "uitnodigen bob at example punt com",
+    "bob for sam at example dot com",
 ])
 def test_what_is_not_surely_an_address_is_none(said):
     assert written(said) == ""
@@ -120,6 +133,9 @@ def test_several_addresses_and_the_ones_that_are_not():
     assert read_all(["sam@example.com kim@example.com"]) == (["sam@example.com", "kim@example.com"], [])
     assert read_all(["add sam@example.com and kim@example.com"]) == (["sam@example.com", "kim@example.com"], [])
     assert read_all(["to sam at example dot com"]) == ([], ["to sam at example dot com"])
+    assert read_all(["please add bob at example dot com"]) == ([], ["please add bob at example dot com"])
+    # ... while the same words around an address that is written already are no part of it.
+    assert read_all(["please add bob@example.com", "with kim@example.com"]) == (["bob@example.com", "kim@example.com"], [])
 
 
 def test_capital_letters_make_no_other_address():
