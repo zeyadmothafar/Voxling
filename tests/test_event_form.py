@@ -184,7 +184,7 @@ def test_a_day_that_can_not_be_read_is_never_saved(monkeypatch):
 
 def test_a_meeting_with_attendees_is_put_right_and_never_sent(monkeypatch):
     window = TeamsWindow(opens_on=TODAY)
-    out = Desk(TeamsApp(window), monkeypatch).say(attendees=["sam@example.com"])
+    out = Desk(TeamsApp(window), monkeypatch).say(f"{SAID} and invite sam@example.com", attendees=["sam@example.com"])
     assert out["verified"] is True and "NOT sent" in out["summary"] and window.new["day"] == FRIDAY and "Save" not in window.pressed
 
 

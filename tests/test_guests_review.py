@@ -249,6 +249,38 @@ def test_a_yes_does_not_take_an_address_the_user_never_said(monkeypatch):
     assert out["ok"] and made(page).people == (SARA,) and page.invited == [SARA], out
 
 
+def test_an_address_only_the_voices_model_wrote_is_not_the_users_on_the_hand_over_path(monkeypatch):
+    """The user said a name. The model handed the request over with an address in its own words for the job and in
+    attendees: the request that counts is what the user said, so the address is offered, and a yes does not take it."""
+    page = page_of()
+    said = "Create an event called Budget review on Friday at 7 pm in my Google calendar and invite Sara"
+    wrote = f"{said} ({SARA})"
+    model = ScriptModel([])
+
+    async def main():
+        install(monkeypatch, page)
+        h, _judge = _brain(monkeypatch, model, skills())
+        await h.session.start()
+        await live.say_line(h, said)
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text=wrote, skill=events.NAME,
+                             args=json.dumps({**ARGS, "attendees": [SARA]}))
+        t = h.session.tools
+        await live.until(lambda: t.pending is not None, 8.0)
+        card = guest_card.of(t.pending.request)
+        what = t.pending.what
+        await answers(h, "yes")
+        await live.until(lambda: t.pending is None, 8.0)
+        await asyncio.sleep(0.3)
+        await h.session.stop()
+        return card, what
+
+    card, what = live.run(main())
+    assert [(g["address"], g["source"], g["state"]) for g in card["guests"]] == [("", "", "which")], card
+    assert card["guests"][0]["options"] == [{"name": "", "address": SARA, "source": "passed"}]
+    assert "you did not say this address" in what
+    assert nothing_with_guests(page) and made(page) is None
+
+
 def test_the_card_never_calls_such_an_address_the_one_you_gave(qapp):  # noqa: F811
     c = ui.GuestCard(ui_ctx())
     try:
@@ -705,9 +737,12 @@ def test_a_line_of_the_list_with_the_name_and_the_address_on_two_lines(monkeypat
 
 
 def test_the_list_is_read_once_it_has_been_the_same_for_a_second():
-    import importlib
+    """As the module is written (these tests run with far shorter waits)."""
+    import re
+    from pathlib import Path
 
-    assert importlib.reload(G).LIST_STEADY_S >= 1.0
+    written = re.search(r"^LIST_STEADY_S = ([0-9.]+)", Path(G.__file__).read_text(encoding="utf-8"), re.M)
+    assert written and float(written[1]) >= 1.0
 
 
 def test_an_entry_of_the_people_file_that_can_not_be_read_is_kept_in_the_file(tmp_path, caplog):

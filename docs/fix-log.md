@@ -14,8 +14,9 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` of 24 Dec merged in; not
-merged into `main`; tried on stand-ins only, never in the real Google Calendar, Teams or Outlook).
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` of 24 Dec and that branch's
+tip of the same day merged in; reviewed once, and the review's blocker and seven faults fixed; not merged into `main`; tried on
+stand-ins only, never in the real Google Calendar, Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
 list of names in the app or during the execution. Can the app type names and check the suggested names from Teams or Gmail calendar
@@ -68,9 +69,10 @@ It is never given to a model: the model passes the names as they were said, and 
 or an address; tests read the log for both. Every new string is in en, ar, es, fr and nl; an address reads left to right in a
 right-to-left window.
 
-**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (71: the resolver, the suggestion list, the whole request
-from the words to the saved event, the comparison after Save, the log), `test_guests_live.py` (27, the voice's paths),
-`test_guests_office.py` (9), `test_guest_card_ui.py` (15), `test_people_page.py` (10), `test_real_check_guest_names.py` (13). Each
+**Tested** (stand-ins only): `test_people.py` (59), `test_guests.py` (73: the resolver, the suggestion list, the whole request
+from the words to the saved event, the comparison after Save, the log), `test_guests_live.py` (28, the voice's paths),
+`test_guests_office.py` (9), `test_guest_card_ui.py` (15), `test_people_page.py` (10), `test_real_check_guest_names.py` (17),
+`test_guests_review.py` (124, the review of 24 Dec point by point). Each
 of the accuracy cases has a test: Ann and Joann, two Mohameds, Mohamed and Mohammed, Arabic and Latin spelling, a first name that
 fits two, a list that has not finished loading (and what a reader that believes the first line would have taken), and an address
 the page rewrote.
@@ -91,9 +93,64 @@ after the look-up "emptied" its box by putting an empty text in it: the box read
 emptied the way the name got in (`guests.clear_field`). The stand-in's boxes read as the real ones did on 24 Dec ("collapsed"
 when empty, the text and "expanded" while the list is open), and the look-up is tried on both kinds of box, hearing either way.
 
+**The review of 24 Dec** found one blocker and seven faults, and left twelve notes. Each fault has a test that failed on the
+reviewed commit (`test_guests_review.py`, run beside that commit's source: 121 of its 124 failed there; the other three are
+controls that must pass on both).
+1. *A yes to some of the guests invited all of them (the blocker).* A card's question holds every guest's name, and words after a
+   yes that stand in the question counted as a plain yes: "yes, just Sara", "sí, Sara", "oui, invite Sara" and "ja, Sara" saved
+   the event and invited Omar too. For a question with a card, a yes that names some of its guests and not every one is now a
+   change: nothing is saved, and the voice gets the user's words (`answers.fewer_guests`, `answer_to_card`). A yes that names
+   every guest, or none ("yes, invite them"), is judged as before.
+2. *Outlook failed, the meeting went on in Teams, and what was typed on the card was lost.* The card's answers are taken once;
+   the settled guests are now written into the plan before Teams is tried, as a change already did.
+3. *One word took a person by any word of their name* ("Omar" took Sara Omar, "Ali" took Mohammed Ali). A part of a name is
+   that person only when it begins the name. Anything else is offered to choose from, in the people list and in the calendar's
+   suggestions, whose list looks at every word.
+4. *An address the model passed was labelled "The address you gave".* It is given only when it stands in the user's own words
+   for the request, written or said. One that came with the call and is someone's in the people list is that person's. Any
+   other is offered on the card ("You did not say this address") and a yes does not take it. Where the user's words are not
+   known at all, the address is kept and nothing says where it is from.
+5. *"One extra address" after Save erred both ways.* An extra address is the organiser's own only where the card marks that
+   line ("Organizer", in the five languages) or the page names the account it is signed in to; every other address nobody
+   approved then fails the step. Where neither says whose calendar it is, one such address is told as "could not confirm":
+   never as the same list, and never as a stranger.
+6. *The voice was told the first 200 characters of the question, "in a few words".* The title of a card's question is no longer
+   cut (it was, at 200 characters, on every path). The voice is told to name every guest with the whole address (up to four),
+   or to say how many there are and that the card lists them, on its own call and on the hand-over path. A result now begins
+   with what the card says of the guests and the addresses the event was saved with, so that an address typed on the card is
+   the one confirmed aloud; the note after a spoken yes has room for it (1,400 characters where it had 600).
+7. *A longer card after a short one had its buttons below the screen.* Every question is sized and placed anew, on the screen
+   the pointer is on.
+8. *The look-up left its blank tab when the page showed no guests field.* It closes its own page again. One that does not
+   close, or that was opened and never seen, is said on the card ("A new-event tab … is still open … You can close it.").
+
+The notes. "Yes" can be pressed 0.6 s after the card comes up and not before; a spoken yes and "No" do not wait. One rule reads
+a box on the card and in the skill (`people.box_address`): "Sara Ahmed <sara@example.com>" is her address, an address with a
+space in it is none, so a spoken yes never passes a card whose "Yes" is off. A result that asks "which one?" no longer lists
+the people a name fits: they are on the card and in its question. The list under the guests field is read after one second
+unchanged (0.6 s before). The look-up opens its page in the browser the event is made in. A suggestion's name is cut at 80
+characters. The card's event line is in the interface's language. "Sara & Omar" and "Sara/Omar" are two people, and "سارة وعمر"
+when both are in the people list (many names begin with that letter themselves). Entries of `people.json` that can't be read
+stay in the file. Outlook on the web with guests is never saved by the model.
+
+Left as they were, on purpose. The look-up runs before the question: what it finds is what the card shows. Taking a guest out
+asks with the whole address in an ordinary question, and no card. What still reaches a job's history (`runs/*.jsonl`): the
+question's own words, which name every guest's address, and a report of a mismatch after Save, which names the addresses it is
+about. That file is written by the shared history code, which this branch does not change.
+
+After the fixes, on the tree with the Google guests branch's tip of 24 Dec merged in: the calendar, Google, guests, real-check,
+strings and budget tests (1,867 run; one of them, the slow list, failed once on a busy PC and was given waits that do not depend
+on the PC's speed); the voice, job, runner and question tests (1,753 passed); the interface and packaging tests (463 passed);
+the safety, consent, calendar-choice and verification tests (1,882 passed, 1 skipped). The whole suite was not run as one.
+Four neighbouring tests passed an address the request's words did not hold (three files); their requests now say it, as a
+user's would. The check for "did the user say this address" reads a request's lines once and keeps the answer.
+
 **Only the real apps can show**
 - Whether a blank new-event page opens at `/r/eventedit`, shows its guests field to UI Automation, and closes again without a
   question about discarding.
+- Whether the page names its account (the check with `--guest-field` now says yes or no, never the address), and how the
+  organiser's line reads on a saved event's card. No check can show the second without saving a guest, which no check does;
+  where neither is there, a guest list is told as "could not confirm" rather than as checked.
 - What the list under the guests field reads as: the role of a line, whether a line holds the address beside the name, and
   whether a name put in the field through accessibility opens the list at all or needs keys. The check
   (`scripts/real_checks/google_calendar.py --guest-field`) now counts that list for a made-up name, also when the guest's Remove

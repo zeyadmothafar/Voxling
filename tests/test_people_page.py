@@ -104,10 +104,10 @@ def test_a_person_is_changed_and_removed(page):
     row["edit"].click()
     assert page.editor_heading.text() == 'Edit "Sara Ahmed"' and page.address_field.text() == SARA
     assert page.remove_button.isVisibleTo(page.win)
-    page.address_field.setText("sara.ahmed@example.org")
+    page.address_field.setText("sara.ahmed@example.com")
     page.also_field.setText("Sarah")
     page.save_button.click()
-    assert rows(page) == [("Sara Ahmed", "sara.ahmed@example.org", ("Sarah",))] and list(page.list_rows) == [pid]
+    assert rows(page) == [("Sara Ahmed", "sara.ahmed@example.com", ("Sarah",))] and list(page.list_rows) == [pid]
     page.list_rows[pid]["edit"].click()
     page.remove_button.trigger.click()
     assert len(rows(page)) == 1  # asked first, in place

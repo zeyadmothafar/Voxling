@@ -28,7 +28,14 @@ draft releases.
   again and its guests are compared with what you approved; a difference is
   told plainly. The same list and the same card come before a meeting in
   Outlook or Teams, where you still press Send yourself. The people list stays
-  on this PC. Tried on stand-in pages only so far, not in the real apps.
+  on this PC. A yes that names only some of the guests ("yes, just Sara")
+  invites nobody: Voxling asks again with what you said. An address counts as
+  yours only when you said or typed it; one that came from anywhere else is
+  offered on the card for you to choose, never taken. A single word that is
+  not someone's first name ("Omar" for Sara Omar) is offered, not taken. The
+  card's "Yes" can be pressed a moment after it comes up, so a click meant
+  for the app underneath approves nothing. Tried on stand-in pages only so
+  far, not in the real apps.
 - **Guests, place and description of a Google Calendar event by asking.** "Add
   name at example dot com to the dummy event" now adds the guest on the event's
   own page in a few seconds, instead of clicking through the screen for a
