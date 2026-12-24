@@ -464,6 +464,50 @@ def test_from_another_view_the_calendar_opens_and_goes_to_the_week_after(monkeyp
     assert again["verified"] is True and window.reads == reads and "a moment ago" in again["summary"]
 
 
+def test_a_next_button_that_was_drawn_anew_is_read_again_and_pressed(monkeypatch, caplog):
+    """In a real browser right after Save: the calendar behind the form was drawn anew, the "next week" button read a
+    moment before took no press, and the look ended "did not go to that day" with the calendar in plain view."""
+    window = Window(kind="fields")
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    real, refused = app.press, []
+
+    def press(item):
+        if "Save" in window.pressed and not refused:  # the first press after Save: the look's, on a button that is gone
+            refused.append(1)
+            return False
+        return real(item)
+
+    monkeypatch.setattr(app, "press", press)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert refused and out["verified"] is True and out["data"]["saved"] is True, out
+    assert len(looks(caplog)) == 1 and "moves_refused 1" in looks(caplog)[0]
+    assert window.entries == [MADE] and window.at == date(2026, 12, 31)  # it went on one week, to the event's
+
+
+def test_a_press_that_raised_and_moved_nothing_is_made_once_more(monkeypatch, caplog):
+    """The same moment, the other way it went in a real browser: the press on the button that was gone raised an error
+    (so it may have worked), the calendar stayed on its week, and the look waited and gave up."""
+    window = Window(kind="fields")
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    real, raised = app.press, []
+
+    def press(item):
+        if "Save" in window.pressed and not raised:
+            raised.append(1)
+            return None  # the app had it and raised; nothing happened
+        return real(item)
+
+    monkeypatch.setattr(app, "press", press)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert raised and out["verified"] is True and out["data"]["saved"] is True, out
+    assert len(looks(caplog)) == 1 and "moves_lost 1" in looks(caplog)[0]
+    assert window.entries == [MADE] and window.at == date(2026, 12, 31)
+
+
 def test_a_second_button_that_can_be_the_calendar_is_tried_when_the_first_does_nothing():
     cal = Window([MADE], showing=False, dead_calendar=True)
     page = cal.page

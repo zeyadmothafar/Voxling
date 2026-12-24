@@ -720,16 +720,35 @@ class _Looker:
             if button is None or abs(steps) + f["moves"] > MAX_STEPS:
                 f["steps_away"] = steps
                 return f"{long_day(self.day)} is too far from the day the calendar shows"
-            pressed = 0
+            pressed, refused = 0, False
             for _ in range(min(abs(steps), 10)):
-                if self.left() < 0.5 or self.r.press(button) is False:
-                    break  # out of time, or the page drew its buttons anew: read it and go on
+                if self.left() < 0.5:
+                    break
+                if self.r.press(button) is False:
+                    refused = True
+                    break  # the page drew its buttons anew: read it and go on
                 pressed += 1
                 f["moves"] += 1
                 self.wait(0.05)
+            if refused and not pressed:
+                # Nothing was pressed: the calendar was drawn anew since it was read (behind a form that just closed,
+                # say), and the button read then is not there any more. Nothing can change by waiting: read the page
+                # again and press the button it has now. Seen in a real browser right after Save, where the look
+                # ended "did not go to that day" although the calendar was fine.
+                f["moves_refused"] = f.get("moves_refused", 0) + 1
+                if f["moves_refused"] > 3 or self.left() < 0.5:
+                    return f"the calendar's button to another day took no press, so it did not go to {long_day(self.day)}"
+                self.wait(READ_GAP_S)
+                self.until(lambda: self.view is not None, 1.0)
+                continue
             was, before = view.first, f["moves"] - pressed
             if not self.until(lambda: self.view is not None and self.view.first not in (None, was), MOVE_S):
-                return f"the calendar did not go to {long_day(self.day)}"
+                # A press on a button that was drawn anew can also raise an error and do nothing: the press counted, and
+                # the calendar stayed. Once more, with the button the page has now; the day it shows then decides.
+                f["moves_lost"] = f.get("moves_lost", 0) + 1
+                if f["moves_lost"] > 1 or self.left() < 0.5:
+                    return f"the calendar did not go to {long_day(self.day)}"
+                continue
             if pressed > 1:  # the last presses may still be on their way
                 self.until(lambda: self.view is not None and self.view.first is not None
                            and abs(self.steps(self.view)) <= abs(steps) - (f["moves"] - before), 0.6)

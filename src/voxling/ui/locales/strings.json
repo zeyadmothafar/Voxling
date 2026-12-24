@@ -4525,12 +4525,12 @@
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1302",
+    "where": "src/voxling/skills/calendar_check.py:1321",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1302"
+    "where": "src/voxling/skills/calendar_check.py:1321"
   },
   {
     "text": "Voxling could not find a file like that.",

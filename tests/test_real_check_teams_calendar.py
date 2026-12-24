@@ -1,0 +1,220 @@
+"""The real-app check for Teams events (``scripts/real_checks/teams_calendar.py``), run here on the tests' Teams.
+
+The check itself only ever runs with ``--real``, by hand, against the user's own Teams. What can be known before that
+is known here: that every step runs, that what it made is gone afterwards and nothing else is, that it does not delete
+when its title matches more than one event, that it names what it could not see gone, and that its result carries no
+text of the calendar. Nothing of the user's is touched: the windows are ``tests/teams_page.py``'s.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+from tests.test_calendar_check import at
+from tests.test_teams_calendar import CHROME, TODAY, App, Window, fast  # noqa: F401  (fast: the waits, and the clock)
+from voxling.core.types import Element
+from voxling.skills import calendar_change as ch
+from voxling.skills import calendar_check as cc
+from voxling.skills import events
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "real_checks" / "teams_calendar.py"
+DAY = TODAY + timedelta(days=14)
+THEIRS = at(DAY, "09:00", "10:00", "Budget")  # an event of the user's own on the day the check uses
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("real_check_teams_calendar", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Both(App):
+    """The Teams app (window 5) and a browser that shows Teams' page (any other window), a calendar each."""
+
+    def __init__(self, *windows, **kw):
+        super().__init__(*windows, **kw)
+        self.in_front = windows[0].hwnd if windows else 0
+
+    def list(self):
+        return [SimpleNamespace(hwnd=w.hwnd, app="ms-teams" if w.hwnd == 5 else "chrome", own=False,
+                                title="Calendar | Microsoft Teams" + ("" if w.hwnd == 5 else " - Google Chrome"))
+                for w in self.windows]
+
+    def front(self, hwnd):
+        self.in_front = hwnd
+        return super().front(hwnd)
+
+
+def wire(app: Both, monkeypatch) -> None:
+    monkeypatch.setattr(ch, "HANDS", lambda: app)
+    monkeypatch.setattr(cc, "READER", lambda: app)
+    monkeypatch.setattr(events.browsers, "WINDOWS", lambda: app.list())
+    monkeypatch.setattr(events, "FRONT", lambda: next((w for w in app.list() if w.hwnd == app.in_front), None))
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(new_progid="AppX" + "a" * 32))
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", app.open_link)
+    monkeypatch.setattr(events.browsers, "INSTALLED", lambda: [CHROME])
+    monkeypatch.setattr(events.browsers, "DEFAULT", lambda: "chrome")
+    monkeypatch.setattr(events.browsers, "LAUNCH", app.launch)
+
+
+def states(result: dict) -> dict[str, str]:
+    return {s["step"]: s["state"] for s in result["steps"]}
+
+
+def test_the_whole_check_makes_shows_and_deletes_only_its_own_events(monkeypatch, tmp_path):
+    mod = load()
+    desktop, tab = Window([THEIRS], hwnd=5, kind="fields"), Window([THEIRS], hwnd=9, kind="fields")
+    wire(Both(desktop, tab), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", mod.PARTS, today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
+    assert list(got) == ["pick_web_in_front", "pick_app_in_front",
+                         "app_controls", "app_make", "app_check_again", "app_show_today", "app_show_day", "app_look",
+                         "app_delete", "app_gone",
+                         "web_controls", "web_make", "web_check_again", "web_show_today", "web_show_day", "web_look",
+                         "web_delete", "web_gone"]
+    assert result["left_behind"] == [] and result["verdict"]["left_behind"] == 0 and not result["verdict"]["not_ok"]
+    assert desktop.entries == [THEIRS] and tab.entries == [THEIRS]  # what was there is there, and nothing else
+    assert desktop.new is None and tab.new is None  # no form left open
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_check_again"]["facts"]["looked_again"] == 0 and by["app_gone"]["facts"]["others_changed"] is False
+    assert by["web_make"]["facts"]["app"] == "teams_web" and by["web_controls"]["facts"]["new_event_known"] is True
+    assert [a["answered"] for a in result["asked"]] == ["yes", "yes"]  # the two deletions, and no other question
+    # The file: no text of the calendar or the screen, not even the check's own titles when nothing is left.
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert json.loads(text)["steps"] and "Budget" not in text and "Microsoft Teams" not in text and "Chrome" not in text
+    assert mod.PREFIX not in text
+
+
+def test_a_title_that_matches_two_events_is_not_deleted_and_is_named(monkeypatch, tmp_path):
+    """The user's limit: the check stops without deleting when its title matches more than one event."""
+    mod = load()
+    monkeypatch.setattr(mod.secrets, "token_hex", lambda n: "ab12cd")
+    twin = at(DAY, "10:00", "11:00", f"{mod.PREFIX} AB12CD")  # there before the check ran
+    desktop = Window([THEIRS, twin], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert "app_delete" not in got and "app_gone" not in got, got
+    assert THEIRS in desktop.entries and twin in desktop.entries  # neither was touched
+    assert not result["asked"]  # Delete was never asked for
+    left = result["left_behind"]
+    assert len(left) <= 1 and all(e["title"] == f"{mod.PREFIX} AB12CD" for e in left)
+    if at(DAY, "19:00", "20:00", f"{mod.PREFIX} AB12CD") in desktop.entries:  # it was made: then it is named
+        assert left and "not deleted" in left[0]["what"]
+
+
+def test_a_calendar_that_can_not_be_looked_at_leaves_the_event_and_says_so(monkeypatch, tmp_path):
+    """24 Dec 2026 on the real Teams: saved, and the Calendar view would not open. Nothing is deleted unseen."""
+    mod = load()
+    desktop = Window(hwnd=5, kind="fields", showing=False, dead_calendar=True)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert got["app_make"] == "unconfirmed" and got["app_check_again"] == "ok", got  # one look, and none in the check
+    assert got["app_show_day"] == "failed" and got["app_look"] == "unknown" and "app_delete" not in got, got
+    assert len(desktop.entries) == 1  # it is saved, and still there
+    left = result["left_behind"]
+    assert len(left) == 1 and left[0]["title"].startswith(mod.PREFIX) and left[0]["day"] == DAY.isoformat()
+    assert left[0]["what"] == "an event that may be on the calendar" and result["verdict"]["left_behind"] == 1
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_controls"]["facts"]["view"] == "none" and by["app_controls"]["facts"]["calendar_buttons"]
+    assert any("changed_after_press" in line for line in by["app_make"]["log"])  # the facts the real run is for
+
+
+def test_presses_on_other_events_and_on_send_are_refused():
+    mod = load()
+    own = [f"{mod.PREFIX} AB12CD"]
+
+    def button(name: str) -> Element:
+        return Element(1, "button", name)
+
+    assert mod.allowed_press(button("Budget, 9:00 AM to 10:00 AM, Thursday, January 7"), own, cc.is_entry) == "another event"
+    assert mod.allowed_press(button(f"{own[0]}, 7:00 PM to 8:00 PM, Thursday, January 7"), own, cc.is_entry) == ""
+    assert mod.allowed_press(button("Send"), own, cc.is_entry) == "would send"
+    assert mod.allowed_press(button("Cancel meeting"), own, cc.is_entry) == "would send"
+    for name in ("Save", "Delete", "Calendar", "New event", "Go to next week", "Use the web app instead", "More options"):
+        assert mod.allowed_press(button(name), own, cc.is_entry) == "", name
+
+
+def test_the_real_hands_are_guarded_and_timed(monkeypatch, tmp_path):
+    """With ``--real`` the skills' own hands are wrapped. Here they act on nothing: no window is read or pressed."""
+    mod = load()
+    monkeypatch.setattr(cc, "READER", cc.WindowReader)
+    monkeypatch.setattr(ch, "HANDS", ch.Hands)
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    title = f"{mod.PREFIX} AB12CD"
+    check.events["app"] = {"title": title, "day": DAY.isoformat(), "at": "19:00", "where": "teams", "status": "not made"}
+    acts: list[tuple] = []
+
+    class Uia:
+        last_stats = {"partial": "time"}
+
+        def act(self, item, action, text=""):
+            acts.append((item.name, action, text))
+            return SimpleNamespace(ok=True, sent=True)
+
+        def snapshot(self, frame, hwnd, limit=400):
+            return SimpleNamespace(elements=[])
+
+        def page_items(self, hwnd, page_only=False):
+            return SimpleNamespace(items=[], error="", cut=True, offscreen=set())
+
+    before = ch.Hands.fill, cc.WindowReader.press
+    back = mod._guard_and_time(check)
+    try:
+        hands = object.__new__(ch.Hands)
+        hands.uia = Uia()
+        ours = Element(2, "button", f"{title}, 7:00 PM to 8:00 PM")
+        assert hands.press(Element(1, "button", "Budget, 9:00 AM to 10:00 AM")) is False and not acts
+        assert hands.press(Element(3, "button", "Send")) is False and not acts
+        assert hands.press(ours) is True and acts == [(ours.name, "invoke", "")]
+        hands.fill(Element(4, "field", "Add title"), "anything")  # not while its own event is being made
+        assert len(acts) == 1
+        check.may_fill = True
+        hands.fill(Element(4, "field", "Add title"), title)
+        assert [a[1] for a in acts[1:]] == ["set_value", "focus"]
+        hands.fields(5)
+        hands.page(5)
+        assert dict(check.refused) == {"another event": 1, "would send": 1, "a fill outside making the event": 1}
+        assert check.spent["press"][0] == 1 and check.spent["press_ok"][0] == 1 and check.spent["fill"][0] == 1
+        assert check.spent["fields_in_part"][0] == 1 and check.spent["pages_cut"][0] == 1
+    finally:
+        back()
+    assert (ch.Hands.fill, cc.WindowReader.press) == before
+
+
+def test_a_yes_is_given_only_for_the_plain_deletion_of_its_own_event(tmp_path):
+    mod = load()
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    title = f"{mod.PREFIX} AB12CD"
+    plain = {"skill": events.NAME, "kind": "delete", "title": f'Delete "{title}", Thursday 7 January at 19:00',
+             "detail": ch.OFF_CALENDAR}
+
+    def answer(request: dict) -> bool:
+        return asyncio.run(check.confirm(request))
+
+    assert answer(plain) is False  # not while no deletion of the check's own runs
+    check.may_delete = title
+    assert answer(plain) is True
+    assert answer({**plain, "title": 'Delete "Budget", Thursday 7 January at 09:00'}) is False
+    assert answer({**plain, "detail": ch.GUESTS_TOLD}) is False  # other people would be told
+    assert answer({**plain, "detail": ch.WHOLE_SERIES}) is False
+    assert answer({**plain, "kind": "send"}) is False and answer({**plain, "skill": "mail.send"}) is False
+
+
+def test_without_real_it_only_prints_and_under_pytest_it_refuses(capsys, monkeypatch):
+    mod = load()
+    monkeypatch.setattr(mod, "run", lambda check: (_ for _ in ()).throw(AssertionError("it must not run")))
+    assert mod.main([]) == 0
+    assert "Without --real nothing is touched" in capsys.readouterr().out
+    assert mod.main(["--real", "--only", "pick"]) == 2  # never from a test run
+    assert "does not run under pytest" in capsys.readouterr().out
