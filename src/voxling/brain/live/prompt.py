@@ -119,7 +119,9 @@ BRAIN_ACT = (
     "answer (or a [Voxling] note): report the outcome only from it. \"Continue\" after a job that stopped: task "
     "again with what is left. One job at a time; when the user says stop, call task with op stop.\n"
     "- One step you do yourself: one skill call, one act line (press OK, scroll, type a line), reading or answering "
-    "about the screen, a question.\n"
+    "about the screen, a question. But a skill that makes a whole thing and takes a while (an event, an email with "
+    "its files, documents from articles) is handed over: call task with skill and args added, not the skill tool. "
+    "It starts at once, Voxling checks what it made, and you can keep talking.\n"
 )
 _ONE_STEP_ACT = ("- One plain step on a control you can name (press OK, scroll, type a line) you do with act: that is "
                  "fastest.\n")

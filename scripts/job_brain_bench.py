@@ -1459,6 +1459,22 @@ def _save_past(past: tuple[tuple[str, str], ...]) -> list[Path]:
     return [path]
 
 
+class _JobLines(logging.Handler):
+    """The worker's own lines about a job's waiting (counts, seconds, skill names and fixed words; never the user's)."""
+
+    NEEDLES = ("job timing:", "job worker: ", "the named step", "names its one step", "finish_if_ok", "a second time",
+               "named a step that cannot be read")
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if any(n in msg for n in self.NEEDLES):
+            self.lines.append(msg[:240])
+
+
 async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer_only: bool = False) -> dict[str, Any]:
     from tests.test_brain_loop import FakeElements, FakeInput, FakeMonitor, FakeShell
     from tests.test_live_session import LiveEventsRecorder
@@ -1491,6 +1507,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     old = spending.use_ledger(book)
     tap = nsp.LogTap()
     logging.getLogger("voxling").addHandler(tap)
+    job_lines = _JobLines()
+    logging.getLogger("voxling").addHandler(job_lines)
     backend = make_live_backend(s, secrets)
     kinds: dict[str, int] = {}
     live_in: list[int] = []  # the live model's input tokens, per billed reply
@@ -1759,6 +1777,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         except Exception:
             pass
         logging.getLogger("voxling").removeHandler(tap)
+        logging.getLogger("voxling").removeHandler(job_lines)
         spending.use_ledger(old)
         office.use_com_layer(com_before)
         if world.undo is not None:
@@ -1789,12 +1808,34 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         by_model[c.model] = by_model.get(c.model, 0.0) + c.usd
     cost = sum(by_model.values()) + float(getattr(session.tools, "screen_cost", 0.0) or 0.0)
     began = [*(c.start for c in world.calls), *world.acted_at, *task_calls]
+    # The fixed waiting around the work (24 Dec 2026): from the user's last word to the start of the first step that
+    # does something (not the hand-over), and from the end of the last step to Voxling's next words.
+    steps_began = [*(c.start for c in world.calls), *world.acted_at]
+    last_end = max((c.end for c in world.calls), default=None)
+    spoken_after = next((t - last_end for t, _x in lines if last_end is not None and t >= last_end), None)
+    audio_after = next((p - last_end for p in plays if last_end is not None and p >= last_end), None)
+    # Voxling's voice as stretches of audio (a gap of 0.7 s starts a new one). The result is spoken in the first
+    # stretch that starts after the last step ended; one that was already playing then is not it.
+    bursts: list[list[float]] = []
+    for at in plays:
+        if bursts and at - bursts[-1][1] <= 0.7:
+            bursts[-1][1] = at
+        else:
+            bursts.append([at, at])
+    result_audio = next((a - last_end for a, b in bursts if last_end is not None and a >= last_end and b > a), None)
     first_word = next((p - t_request for p in plays if t_request is not None and p >= t_request), None)
     return {
         "task": task.key, "kind": task.kind, "variant": variant, "passed": passed, "claimed": claimed,
         "false_done": false_done, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
         "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
         "first_action_s": round(min(began) - (t_request or 0), 2) if began else None, "pressed": world.pressed,
+        "first_step_s": round(min(steps_began) - (t_request or 0), 2) if steps_began else None,
+        "spoken_after_s": round(spoken_after, 2) if spoken_after is not None else None,
+        "audio_after_s": round(audio_after, 2) if audio_after is not None else None,
+        "job_lines": job_lines.lines, "t_request": round(t_request or 0.0, 2),
+        "result_audio_s": round(result_audio, 2) if result_audio is not None else None,
+        "audio_bursts": [[round(a, 2), round(b, 2)] for a, b in bursts][:40],
+        "step_times": [[c.name, round(c.start, 2), round(c.end, 2)] for c in world.calls][:40],
         "ledger": world.ledger, "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
         "handed_off": len(task_calls), "tools": world.tools, "offers": world.offers, "picked_at": world.picked_at,
         "checks": [[a, b, round(c * 1000)] for a, b, c in getattr(getattr(session.tools, "asked", None), "checks", [])], "live_replies": kinds.get("usage", 0),
@@ -1852,7 +1893,8 @@ async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
                 spent += r["usd"]
                 results.append(r)
                 print(f"{task.key:18} {variant:8} passed={r['passed']!s:5} claimed={r['claimed']!s:5} "
-                      f"done_s={r.get('done_s')} told_s={r.get('told_s')} act={r.get('first_action_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
+                      f"done_s={r.get('done_s')} told_s={r.get('told_s')} act={r.get('first_action_s')} step={r.get('first_step_s')} "
+                      f"after={r.get('result_audio_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
                       f"handoff={r.get('handed_off')} doubt={bool(r.get('said_doubt') or r.get('job_doubt'))} "
                       f"false={r['false_done']} faults={len(r.get('narration_faults') or [])} "
                       f"total=${spent:.2f}", flush=True)
