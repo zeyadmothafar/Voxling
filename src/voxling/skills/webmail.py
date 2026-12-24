@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import hashlib
 import logging
 import re
 import sys
@@ -1578,6 +1579,71 @@ def _field(elements: Iterable[Any], names: Iterable[str], roles: tuple[str, ...]
             and _starts(_name(e), names)]
 
 
+# What the app's reader (``win/uia.py``) gives as the value of a control that has no text: its state.
+_READER_STATES = ("collapsed", "expanded", "checked", "unchecked", "mixed", "selected")
+# How the pages name the signed-in account's own button and the sender's line: they hold the user's own address,
+# which is no recipient.
+ACCOUNT_NAMES = ("google account", "account manager", "from", "حساب google", "cuenta de google", "compte google",
+                 "google-account", "google-konto")
+
+
+def text_in(element: Any) -> str:
+    """The text a box holds, without what the reader adds to it. A box that opens a list reads as its state when it is
+    empty ("collapsed") and as "its text, expanded" while that list is open. Gmail's To box is such a box: in the real
+    Gmail (24 Dec 2026) an email with no recipient read as one to "collapsed". The stand-ins had plain boxes."""
+    value = " ".join(str(getattr(element, "value", "") or "").split())
+    if value and all(part in _READER_STATES for part in value.casefold().split(", ")):
+        return ""
+    return value[:-len(", expanded")] if value.casefold().endswith(", expanded") else value
+
+
+def own_addresses(elements: Iterable[Any], title: str = "") -> set[str]:
+    """The signed-in account's address, as the page's title names it ("Inbox - sam@example.com - Gmail"): the last
+    address in the title of the page, and of the window when the caller knows it."""
+    out = set()
+    for text in [title, *(str(getattr(e, "name", "") or "") for e in elements if getattr(e, "role", "") == "document")]:
+        found = _ADDRESS.findall(text)
+        if found:
+            out.add(found[-1].casefold())
+    return out
+
+
+def to_line(elements: Iterable[Any]) -> float | None:
+    """Where the To line starts on the screen, from its box (None: not known). Recipients stand in that line or under
+    it; the sender's line and the account's button stand above it."""
+    boxes = [e for e in _field(elements, RECIPIENT_NAMES["to"]) if _on_screen(e)]
+    return float(boxes[0].screen_rect[1]) if len(boxes) == 1 else None
+
+
+def _on_screen(element: Any) -> bool:
+    rect = tuple(getattr(element, "screen_rect", ()) or ())
+    return len(rect) == 4 and rect[2] > 0 and rect[3] > 0
+
+
+def sender_own(element: Any, own: set[str], line: float | None, seen: Iterable[str] = ()) -> str:
+    """Is this control the account's own, not a recipient? "name": the page names it as the account's button or the
+    sender's line. "title": every address it holds is the signed-in account's (``own_addresses``) and it stands above
+    the To line. "seen": its place is not known now (the page was scrolled, so it or the To box is out of sight), and
+    the caller saw this very control above the To line before (``seen``: the ``own_mark`` of each). "": none of these,
+    so it counts as a recipient; so does the user's own address in the To line (an email to oneself), and any address
+    where the place or the account is not known."""
+    if _name(element).startswith(ACCOUNT_NAMES):
+        return "name"
+    found = {a.casefold() for a in _ADDRESS.findall(str(getattr(element, "name", "") or ""))}
+    if not found or not found <= own:
+        return ""
+    if line is not None and _on_screen(element):
+        _x, y, _w, h = element.screen_rect
+        return "title" if y + h / 2 < line else ""
+    return "seen" if own_mark(element) in seen else ""
+
+
+def own_mark(element: Any) -> str:
+    """A mark to know a control by again: its kind and name as a digest, so no word of it is kept."""
+    said = f"{getattr(element, 'role', '')}\n{getattr(element, 'name', '')}"
+    return hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()[:20]
+
+
 # Marks a page may put in text that a reader cannot see (zero width, direction marks, soft hyphens).
 _INVISIBLE = markup.INVISIBLE
 BODY_MAX = 60_000  # characters of a body Voxling writes; a longer text belongs in a document
@@ -2957,12 +3023,14 @@ def read_compose(ui: Any, hwnd: int, kind: str, direction: bool = True, seen: li
     out: dict[str, Any] = {"service": SERVICES[kind][0]}
     for key in ("to", "cc", "bcc"):
         found = _field(elements, RECIPIENT_NAMES[key])
-        value = str(getattr(found[0], "value", "") or "").strip() if len(found) == 1 else ""
+        value = text_in(found[0]) if len(found) == 1 else ""
         if value or key == "to":
             out[key] = value
-    # Addresses Gmail and Outlook show as chips beside the To box (the box itself is then empty).
+    # Addresses Gmail and Outlook show as chips beside the To box (the box itself is then empty). Not the account's
+    # own button or the sender's line above it.
+    own, line = own_addresses(elements), to_line(elements)
     chips = [a for e in elements if getattr(e, "role", "") in ("option", "listitem", "button")
-             and not _name(e).startswith(("google account", "account manager", "from"))
+             and not sender_own(e, own, line)
              for a in _ADDRESS.findall(str(getattr(e, "name", "") or ""))]
     if chips:
         out["recipients_shown"] = list(dict.fromkeys(chips))[:20]

@@ -13,6 +13,46 @@ updated.
 
 ---
 
+## 2026-12-24: The first run in the real Gmail stopped at its first look: an empty To box read as "collapsed"
+Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; the second run in the real Gmail is still to come).
+
+**Seen.** The check for the real Gmail (`scripts/real_checks/gmail_draft.py`) ran once and stopped itself after
+14.5 s, before any key: "a recipient shows", as a To box and a button. The draft had no recipient. It was discarded
+and seen to be gone; the clipboard was as before.
+
+**Cause.**
+1. The app's reader (`win/uia.py`) gives a box that opens a list its state as its value when it holds no text:
+   "collapsed", and "its text, expanded" while the list is open. Gmail's To box is such a box. The stand-ins had a
+   plain box. The same was found for Google Calendar's guests box today. This is not only the check: the skill's own
+   reading (`webmail.read_compose`, behind `web.mail_read`) gave the model an email to "collapsed".
+2. Something above the subject held an address and was a button: the account's own (its button under a name not
+   known here, or the sender's line). The check and the skill knew the account's button only by three English names.
+   The skill's reading listed such a button under the recipients shown.
+
+**Changed.**
+- `webmail.text_in`: the text of a box without the reader's state. Used for To, Cc and Bcc, by the skill and the
+  check.
+- `webmail.sender_own`: the account's own is told from a recipient by what it is on the page. By name (the account's
+  button in five more languages, the sender's line), or: every address it holds is the signed-in account's, as the
+  page's title names it, and it stands above the To line. The user's own address in the To line (an email to
+  oneself) still counts, and so does any address where the place or the account is not known.
+- The check remembers a control it knew as the account's own by its place (as a digest), for when the page scrolls and
+  the place cannot be told: in a hidden Chrome the stand-in scrolled as the files were attached, and stopped for it.
+- When the check stops for a recipient it now says what each was, without a word of it: its kind, where it stood,
+  whether it held the account's address, what it can do. It also says how the To box read, when the body first
+  showed, and how many boxes stood under the subject when the draft was found (the first run found no body by its
+  name at 5.9 s; the file cannot tell whether it was not drawn yet).
+- The stand-in page has the To box and the two controls of the account as the real page has them.
+
+**Tests.** `test_real_check_gmail.py`: 11 new (9 failed first), 65 on a made-up screen. In a hidden Chrome the
+stand-in's To box reads as its state, the whole check passes (36 s), and a real recipient still stops it. The mail
+tests and their neighbours pass (892 in three parts).
+
+**Not known.** Which control the button was (the result keeps no names). If it was neither named as the account's
+nor holding the address the title names, the next run stops again and says what it was.
+
+---
+
 ## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
 Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
 

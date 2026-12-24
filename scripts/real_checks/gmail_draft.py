@@ -173,32 +173,60 @@ def matches(elements: Any, subjects: Any) -> list[Any]:
     return [e for e in elements if getattr(e, "role", "") in FIELD_ROLES and plain(getattr(e, "value", "")) in want]
 
 
-def recipients_in(elements: Any, subject_box: Any = None) -> list[str]:
-    """What shows as a recipient, as roles (never an address): a To, Cc or Bcc box with text in it, and anything on the
-    page above the subject that holds an address, whatever it is (the skill's own reading, ``webmail.read_compose``,
-    looks at fewer kinds of control). Not counted: the browser's own parts and the page's title (they may hold the
-    user's address), what stands under the subject (a signature may hold one), and the sender's own row."""
-    out = []
+def recipients_in(elements: Any, subject_box: Any = None, title: str = "", seen: set[str] | None = None) -> list[str]:
+    """What shows as a recipient, as roles (never an address): see ``who_in``."""
+    return who_in(elements, subject_box, title, seen)[0]
+
+
+def who_in(elements: Any, subject_box: Any = None, title: str = "", seen: set[str] | None = None
+           ) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+    """What shows as a recipient: a To, Cc or Bcc box with text in it (read without the state the app's reader adds to
+    a box that opens a list), and anything on the page above the subject that holds an address, whatever it is (the
+    skill's own reading, ``webmail.read_compose``, looks at fewer kinds of control). Not counted: the browser's own
+    parts and the page's title (they may hold the user's address), what stands under the subject (a signature may hold
+    one), and the account's own: its button or the sender's line by name, or the signed-in account's address above the
+    To line (``webmail.sender_own``). The same address in the To line counts. ``seen`` is the caller's memory of the
+    controls that were the account's own by their place: such a one stays that when the page is scrolled and its
+    place cannot be told (in a hidden Chrome the stand-in's own scrolled as the files were attached).
+
+    Three lists: the roles of what counts; what each of those is, without a word of it (for the result, when the check
+    stops for one); and how each of the account's own was known ("name" or "title")."""
+    out, what, passed = [], [], []
     for key in ("to", "cc", "bcc"):
         for box in webmail._field(elements, webmail.RECIPIENT_NAMES[key]):
-            if str(getattr(box, "value", "") or "").strip():
+            text = webmail.text_in(box)
+            if text:
                 out.append(f"{key} box")
+                what.append({"role": f"{key} box", "text_chars": len(text), "can": sorted(getattr(box, "actions", ()))[:6]})
     pages = [e for e in elements if getattr(e, "role", "") == "document" and _area(e)]
     page = max(pages, key=_area) if pages else None
     top = subject_box.screen_rect[1] if subject_box is not None and _area(subject_box) else None
+    own, line = webmail.own_addresses(elements, title), webmail.to_line(elements)
     for e in elements:
         role = str(getattr(e, "role", ""))
         if e is page or e is subject_box or (page is None and role in ("tab", "window", "document")):
             continue
-        text = str(getattr(e, "name", "") or "") + " " + (str(getattr(e, "value", "") or "") if role in FIELD_ROLES else "")
-        if not webmail._ADDRESS.search(text) or webmail._name(e).startswith(("google account", "account manager", "from")):
+        name = str(getattr(e, "name", "") or "")
+        text = name + " " + (str(getattr(e, "value", "") or "") if role in FIELD_ROLES else "")
+        if not webmail._ADDRESS.search(text):
             continue
         if _area(e):  # where it is: only the page's own parts, above the subject
             x, y = e.screen_center
             if (page is not None and not _inside(page.screen_rect, x, y)) or (top is not None and y >= top):
                 continue
+        how = webmail.sender_own(e, own, line, seen or ())
+        if how:
+            passed.append(how)
+            if how == "title" and seen is not None:
+                seen.add(webmail.own_mark(e))
+            continue
         out.append(role[:16] or "?")
-    return out
+        where = "not known" if line is None or not _area(e) else (
+            "above the To line" if e.screen_center[1] < line else "in or under the To line")
+        held = {a.casefold() for a in webmail._ADDRESS.findall(name)}
+        what.append({"role": role[:16] or "?", "where": where, "the_accounts_own_address": bool(held) and held <= own,
+                     "the_title_names_an_account": bool(own), "can": sorted(getattr(e, "actions", ()))[:6]})
+    return out, what, passed
 
 
 def _area(e: Any) -> int:
@@ -226,6 +254,7 @@ class Guard:
         self.depth = 0
         self.pinned = 0  # the browser window that shows this run's draft
         self.title: str | None = None  # its title when the draft was last seen in it (never written anywhere)
+        self.own_seen: set[str] = set()  # marks of the account's own controls seen above the To line (digests)
         self.seen_at = float("-inf")  # when its page last showed exactly one field with this run's subject
         self.phase = "steps"  # steps | cleanup | gone
         self.stopped = ""
@@ -368,9 +397,14 @@ class Guard:
         """Every look at the draft: nothing may show as a recipient."""
         self.facts["send_controls"] = max(self.facts["send_controls"], sum(
             send_like(getattr(e, "name", "")) and getattr(e, "role", "") in ("button", "menuitem") for e in elements))
-        who = recipients_in(elements, (self.hits(elements) or [None])[0])
+        who, what, passed = who_in(elements, (self.hits(elements) or [None])[0], self.title or "", self.own_seen)
+        self.facts["own_address_passed_over"] = max(self.facts.get("own_address_passed_over", 0), len(passed))
+        if passed:
+            self.facts["own_address_known_by"] = sorted(set(passed) | set(self.facts.get("own_address_known_by", ())))
+        if "body_first_shown_after_s" not in self.facts and webmail._field(elements, webmail.BODY_NAMES):
+            self.facts["body_first_shown_after_s"] = round(self.clock() - (self.launched_at or self.clock()), 1)
         if who:
-            raise self.stop("recipient", roles=sorted(set(who)), count=len(who))
+            raise self.stop("recipient", roles=sorted(set(who)), count=len(who), what=what)
 
     def _pin(self, hwnd: int, title: str, elements: list[Any]) -> None:
         self.pinned = int(hwnd)
@@ -380,6 +414,17 @@ class Guard:
         self.facts["attach_shown_at_pin"] = len(webmail.attach_controls(elements, "gmail"))
         self.facts["body_shown_at_pin"] = len(webmail._field(elements, webmail.BODY_NAMES))
         self.facts["subject_box_by_name"] = len(webmail._field(elements, webmail.SUBJECT_NAMES))
+        to = webmail._field(elements, webmail.RECIPIENT_NAMES["to"])
+        raw = str(getattr(to[0], "value", "") or "").strip() if len(to) == 1 else None
+        self.facts["to_box_reads_as"] = ("not found" if raw is None else "nothing" if not raw
+                                         else "its state" if not webmail.text_in(to[0]) else "text")
+        # With no body by its name: is there a box under the subject at all (then its name is not known here), or
+        # was the body not drawn yet (``body_first_shown_after_s`` says when it was)?
+        box = (self.hits(elements) or [None])[0]
+        under = box.screen_rect[1] + box.screen_rect[3] if box is not None and _area(box) else None
+        self.facts["fields_under_the_subject_at_pin"] = sum(
+            1 for e in elements if e is not box and getattr(e, "role", "") in FIELD_ROLES and _area(e)
+            and under is not None and e.screen_rect[1] >= under)
         self._watch(elements)
 
     # ------------------------------------------------------------------ opening an address
@@ -1342,7 +1387,8 @@ class Check:
         bodies = len(webmail._field(elements, webmail.BODY_NAMES))
         if len(buttons) != 1 or bodies > 1:
             return {**out, "state": "no_discard_button" if not buttons else "several_emails_in_the_window: nothing discarded"}
-        out["recipients_shown"] = len(recipients_in(elements, (guard.hits(elements) or [None])[0]))
+        out["recipients_shown"] = len(recipients_in(elements, (guard.hits(elements) or [None])[0], guard.title or "",
+                                                    guard.own_seen))
         guard.pinned = int(window.hwnd)
         guard._seen()  # read a moment ago, with exactly one field that holds this run's subject
         guard.known.update((id(e), e) for e in elements)
@@ -1539,12 +1585,14 @@ def real_env() -> Any:
 
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", "--window-size=1100,900",
          "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows")
-COMPOSE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compose Mail - Gmail</title>
+COMPOSE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compose Mail - voxling.check@example.com - Gmail</title>
 <style>#body{font-family:Arial,Helvetica,sans-serif;font-size:small;width:700px;min-height:240px;max-height:380px;
 overflow-y:auto}.b{display:inline-block;width:22px;height:22px;margin-right:8px}</style></head><body>
 <div id="form" role="dialog" aria-label="New Message" style="width:760px">
+<div class="b" role="button" tabindex="0" aria-label="&#x62d;&#x633;&#x627;&#x628; Google: Check (voxling.check@example.com)" style="background:#ccc"></div>
+<div class="b" role="button" tabindex="0" aria-haspopup="true" aria-label="Check &lt;voxling.check@example.com&gt;" style="background:#ddd"></div>
 <div id="who" role="listbox" aria-label="To"></div>
-<input aria-label="To recipients" role="combobox" type="text"><input aria-label="Subject" id="subject" type="text">
+<input aria-label="To recipients" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" type="text"><input aria-label="Subject" id="subject" type="text">
 <div role="textbox" aria-label="Message Body" aria-multiline="true" contenteditable="true" id="body" tabindex="1"><div><br></div></div>
 <div id="chips"></div>
 <div class="b" role="button" tabindex="0" id="send" aria-label="Send &#x202a;(Ctrl-Enter)&#x202c;" style="background:#36c"></div>
