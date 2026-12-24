@@ -389,81 +389,114 @@ def spoken_answer(text: str) -> str | None:
     return kind if kind in (YES, NO) else None
 
 
-# --------------------------------------------------------------------------- a yes to a guest card
+# --------------------------------------------------------------------------- an answer to a guest card
 
-_BEFORE_ARABIC = ("وال", "بال", "لل", "ال", "و", "ف", "ب", "ل", "ك")  # written onto the word after them: "وعمر" is "and Omar"
-_no_names: frozenset[str] | None = None
+# "All of them", beside a yes: the only words about the guests that leave it a plain yes.
+_EVERYONE = _phrases(
+    "all of them, them all, all, everyone, everybody, every one of them, all the guests, to all of them, to all, "
+    "to everyone, to everybody, for all of them, for everyone",
+    "todos, todas, a todos, a todas, todos ellos, todo el mundo, a todo el mundo",
+    "tous, toutes, tout le monde, à tout le monde, eux tous",
+    "allemaal, iedereen, ze allemaal, hen allemaal",
+    "كلهم, الكل, الجميع",
+)
+# "Both" is everyone only on a card of two, and "all three" only on a card of three: who says "both" to three guests
+# has two of them in mind.
+_BOTH = _phrases(
+    "both, both of them, the both of them, the two of them, them both, both guests, to both, to both of them, for both",
+    "los dos, las dos, a los dos, a las dos, ambos, ambas, a ambos, a ambas",
+    "les deux, tous les deux, toutes les deux",
+    "allebei, beide, beiden, alle twee, ze allebei, hen allebei",
+    "الاثنين, الاتنين, التنين, كلاهما",
+)
+_HOW_MANY = {3: "three, tres, trois, drie, ثلاثه, تلاته", 4: "four, cuatro, quatre, vier, اربعه",
+             5: "five, cinco, cinq, vijf, خمسه", 6: "six, seis, zes, سته"}
+_COUNTED = ("all {n}, all {n} of them, the {n} of them, all the {n}, los {n}, las {n}, a los {n}, a las {n}, les {n}, "
+            "tous les {n}, toutes les {n}, alle {n}, ال{n}")
+# The step itself, as it is said to a card: "yes, invite them". (The other verbs of a step are ``_VERBS``.)
+_INVITE = _set("invite", _spanish("invita", "invitar", "invite"), "invitez inviter", "nodig uitnodigen",
+               _arabic("ادع", "اعزم"))
+_CARD_STEP = "save, add and invite"  # what a guest card asks about, for the verbs that are its own (``_families``)
+_NOBODY = _set("anyone anybody nobody none", "nadie ninguno ninguna", "personne aucun aucune", "niemand", "احد حد")  # in a no
+_AND = _set("and", "y", "et", "en")
+# Words that narrow a yes down. Most are left over anyway; "just" is a polite word to an ordinary question ("yes, just
+# send it"), and beside a card it is how "yes, just Sara" begins.
+_LIMITS = _set("just only except but without", "solo sólo solamente salvo excepto menos", "seulement juste sauf uniquement",
+               "alleen enkel slechts behalve zonder", "فقط الا ماعدا عدا بدون")
 
 
-def _not_a_name() -> frozenset[str]:
-    """The words of a yes itself, folded as names are: a guest is never named by "yes", "sure" or "send"."""
-    global _no_names
-    if _no_names is None:
-        from voxling.core import people as P
-
-        own = [*_YES, *_GLUE, *_NOUNS, *_OBJECTS, *_FILLER, *_FAMILY, *(w for p in (*_YES_PHRASES, *_FILLER_PHRASES) for w in p)]
-        _no_names = frozenset(w for word in own for w in P.words(word))
-    return _no_names
+def _everyone(guests: int) -> tuple[tuple[str, ...], ...]:
+    """The phrases that mean every guest of a card with so many guests, longest first."""
+    counted = [_COUNTED.replace("{n}", word.strip()) for word in _HOW_MANY.get(guests, "").split(",") if word.strip()]
+    found = set(_EVERYONE) | (set(_BOTH) if guests == 2 else set()) | (set(_phrases(*counted)) if counted else set())
+    return tuple(sorted(found, key=len, reverse=True))
 
 
-def _said_names(text: str) -> list[str]:
-    """The words of a line that could be someone's name, with an Arabic word also without what is written onto it."""
+def _names_a_guest(text: str, card: dict) -> bool:
+    """A word of the line may be what a guest of the card is called: their name as it was said and as it is written, or
+    the part of their address before the @. Such a line is never a plain yes, whatever else the word can mean ("yes,
+    Dale" where Dale is a guest; "dale" is also "go ahead" in Spanish). It only ever takes a yes away."""
     from voxling.core import people as P
 
-    out: list[str] = []
-    for word in P.words(text):
-        if word in _not_a_name():
+    said = P.words(text)
+    for guest in card.get("guests") or ():
+        if not isinstance(guest, dict):
             continue
-        out.append(word)
-        if any("\u0600" <= c <= "\u06ff" for c in word):
-            out += [word[len(p):] for p in _BEFORE_ARABIC if word.startswith(p) and len(word) - len(p) >= 2]
-    return out
-
-
-def _marks(guest: dict) -> list[str]:
-    """The words a guest on the card may be called by: their name as it was said and as it is written, and the part of
-    their address before the @."""
-    from voxling.core import people as P
-
-    texts = [str(guest.get("name") or "")]
-    said, address = str(guest.get("said") or ""), str(guest.get("address") or "")
-    if "@" not in said and guest.get("source") != "given":  # a name; an address that was said in words is no name
-        texts.append(said)
-    texts.append(re.sub(r"[._+\-]+", " ", address.partition("@")[0]))
-    return [w for text in texts for w in P.words(text) if len(w) >= 2 and not w.isdigit() and w not in _not_a_name()]
-
-
-def fewer_guests(text: str, card: Any) -> bool:
-    """A line that names some of the guests of a guest card (``core.guest_card``) and not every one of them: "yes, just
-    Sara" to a card that lists Sara and Omar.
-
-    24 Dec 2026, review: words after a yes that stand in the question count as a plain yes ("yes, send it to Sam" to
-    "Send an email to Sam"), and a guest card's question holds every guest's name. So "yes, Sara" was a yes to all of
-    them, and Omar got an invitation the user had just left out. A guest counts as named by a word that is theirs
-    alone on this card, as a transcript may write it (``people.may_be``); a line that names every guest so stays a
-    yes, and so does one that names nobody ("yes, invite them")."""
-    from voxling.core import people as P
-
-    guests = [g for g in (card.get("guests") if isinstance(card, dict) else None) or () if isinstance(g, dict)]
-    said = _said_names(text) if guests else []
-    if not said:
-        return False
-    marks = [_marks(g) for g in guests]
-
-    def named(by: list[str]) -> bool:
-        return any(P.may_be(word, mark) for word in said for mark in by)
-
-    if not any(named(by) for by in marks):
-        return False
-    for i, by in enumerate(marks):
-        others = [mark for j, other in enumerate(marks) if j != i for mark in other]
-        if not named([mark for mark in by if not any(P.may_be(mark, o) for o in others)]):
-            return True  # this guest was not named, or only by a word that is also another guest's
+        texts = [str(guest.get("name") or ""), str(guest.get("said") or "").partition("@")[0],
+                 str(guest.get("address") or "").partition("@")[0]]
+        texts += [str(o.get("name") or "") for o in guest.get("options") or () if isinstance(o, dict)]
+        marks = {w for t in texts for w in P.words(re.sub(r"[._+\-]+", " ", t))}
+        if any(P.may_be(word, mark) for word in said for mark in marks):
+            return True
     return False
 
 
 def answer_to_card(text: str, question: str, card: Any, *, fresh: bool = True) -> str | None:
-    """``answer_kind`` for a question that carries a guest card: a yes to fewer guests than the card lists is a change,
-    so nothing is saved and the user's words go to the model. ``card`` None: an ordinary question."""
-    kind = answer_kind(text, question, fresh=fresh)
-    return CHANGED if kind == YES and card is not None and fewer_guests(text, card) else kind
+    """What a line means to a question that carries a guest card (``core.guest_card``). ``card`` None: an ordinary
+    question, judged by ``answer_kind``.
+
+    A yes to a card invites every guest on it, so only a plain yes is one: the yes itself, polite words, the step's own
+    verb ("yes, invite them", "send it") and "all of them" in a few fixed forms. Nothing in the line is weighed as a
+    guest's name: a name, an address, a word of the title, a time, "just", "only", "except" or "but" beside a yes all
+    make it ``CHANGED``, and so does any other line that says something. The card is then taken away and nothing is
+    saved; only a new card can be approved. A plain no is ``NO``. None: polite words alone, which leave the card up.
+
+    Review of 24 Dec 2026, twice. First a yes that named one guest invited all of them, because the question holds
+    every name. Then the fix weighed the names in the line: "Just Sara." left the question open for the next "yes",
+    a guest called May or Dale was not heard as a name, a word of the title counted as the other guest, and "yes,
+    both" was refused. So names decide nothing here any more; naming every guest costs one more question."""
+    if not isinstance(card, dict):
+        return answer_kind(text, question, fresh=fresh)
+    raw = (text or "").strip()
+    words = _words(raw)
+    if not words:
+        return None
+    if raw.endswith(("?", "؟", "¿")) or raw.startswith("¿"):
+        return CHANGED  # a question about the card is no yes to it
+    words = _without(words, _NEUTRAL)
+    if not words:
+        return None  # "no problem" alone says neither
+    said_no = _holds(words, _NO_PHRASES) or any(w in _NO or _NO_ARABIC.fullmatch(w) for w in words)
+    rest = [w for w in _without(words, _NO_PHRASES) if not (w in _NO or _NO_ARABIC.fullmatch(w))]
+    count = sum(1 for g in card.get("guests") or () if isinstance(g, dict))
+    before = len(rest)
+    rest = _without(rest, _everyone(count))
+    of_all = len(rest) != before  # "all of them", in one of its fixed forms
+    if "nodig" in rest and "uit" in rest:  # Dutch: "nodig ze uit" is one verb, in two places
+        rest.remove("uit")
+    rest = ["send" if w in _INVITE else w for w in rest]  # a verb of the step, like "send" and "save"
+    # "Yes, save it and invite them" is the question's own two verbs: the word between them joins, and adds nothing.
+    rest = [w for i, w in enumerate(rest) if not (w in _AND and 0 < i < len(rest) - 1 and _FAMILY.get(rest[i + 1]))]
+    said_yes, said_verb, left = _after_yes(rest, _CARD_STEP, fresh)
+    named = len(words) > MAX_WORDS or _names_a_guest(raw, card) or any(w in _LIMITS for w in rest)
+    more = bool(left) or named
+    if said_no:
+        # "No, don't invite anyone" says no. "Not Omar" changes the list: the card goes, and the model gets the words.
+        return CHANGED if named or any(w not in _NOBODY for w in left) else NO
+    if more:
+        return CHANGED
+    if said_yes or (said_verb and _on_its_own(rest, _CARD_STEP)):
+        return None if words[-1] in _GOING_ON else YES
+    # "Both." with no yes is something said about the guests, and no plain yes: the card goes, like for any other line.
+    return CHANGED if of_all else None
+

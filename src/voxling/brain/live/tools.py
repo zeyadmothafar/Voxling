@@ -706,12 +706,39 @@ def guests_ask(n: int) -> str:
     if n <= GUESTS_EACH:
         return ("Ask the user aloud now, before saying or doing anything else: name every guest of this question, each "
                 "with the whole address as it is written here (or say that it has none yet), then wait for their "
-                "answer. Leave nobody out: their yes covers exactly the guests on the card on their screen. Ask once: "
-                "never say the question again while you wait.")
+                "answer. Leave nobody out: their yes covers exactly the guests on the card on their screen. "
+                + GUESTS_PLAIN + " Ask once: never say the question again while you wait.")
     return (f"Ask the user aloud now, before saying or doing anything else: say that this has {n} guests, that the card "
             "on their screen lists every one with the address, and ask whether to go on. Name all of them or none of "
-            "them, never only some: their yes covers every guest on the card. Ask once: never say the question again "
-            "while you wait.")
+            "them, never only some: their yes covers every guest on the card. " + GUESTS_PLAIN + " Ask once: never say "
+            "the question again while you wait.")
+
+
+# How an answer to a guest card is taken (``answers.answer_to_card``), so that the question is asked as one for a yes or no.
+GUESTS_PLAIN = ("Only a plain yes invites them: any other answer (a name, \"only\", a question) takes the card away, "
+                "nothing is saved, and you are told their words.")
+
+
+def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
+    """(a question's words for a note that tells the voice to ask it, how to ask it or ""). An ordinary question is cut
+    at ``limit`` and asked in a sentence. A guest card's question is never cut: the yes covers every guest in it, so a
+    reminder that ended in the middle of the list asked about fewer people than the card holds (review of 24 Dec 2026)."""
+    from voxling.core import guest_card
+
+    what = " ".join(str(pc.what or "").split()).replace('"', "'")
+    card = guest_card.of(pc.request)
+    if card is None:
+        return what[:limit], ""
+    return what[:4000], guests_ask(sum(1 for g in card.get("guests") or () if isinstance(g, dict)))
+
+
+def step_words(pc: "Pending", limit: int = 160) -> str:
+    """A step's own words for a note about it: cut at ``limit``, and whole for a guest card's step, whose words are its
+    guests (a list cut in the middle names fewer people than were asked about)."""
+    from voxling.core import guest_card
+
+    what = _scrub(pc.what)
+    return " ".join(what.split())[:4000] if guest_card.of(pc.request) is not None else clip(what, limit)
 
 
 def _asking(pc: "Pending", quick: bool = False) -> dict:
@@ -804,6 +831,13 @@ def _no_reason(pc: Pending) -> str:
     """Why a question's step was not done, for the model."""
     said = clip(pc.said, 300).replace('"', "'")
     if pc.how == "changed":
+        from voxling.core import guest_card
+
+        if guest_card.of(pc.request) is not None:
+            # The card is gone with this answer: nothing on it can be approved any more, by this line or a later yes.
+            return (f'the user answered "{said}", which is not a plain yes, so the guest card was taken away and nobody '
+                    "was invited. Do what they said: call the step again with exactly the guests they want now (or wait "
+                    "until they are ready). Only their plain yes to that new card invites anyone")
         return (f'the user answered "{said}", which is not a plain yes. Do what they said (change it, or wait until '
                 "they are ready), then do the step again so Voxling asks them again")
     if pc.how == "voice" and len(said.split()) > 3:
@@ -3321,7 +3355,7 @@ class LiveTools:
         """The user answered and the step is over: the work, the job and its record it belongs to no longer wait for them.
         (On 23 Dec 2026 a deletion the user had allowed still counted as open, and the model made the call again.)"""
         end = self._end_of(pc, out)
-        what = clip(_scrub(pc.what), 160)
+        what = step_words(pc)
         said = {silent.CONFIRMED: f"{what} is done", silent.DECLINED: f"{what} was not done, because {_no_reason(pc)}",
                 silent.UNCONFIRMED: f"{what} was run, but nothing could confirm that it worked",
                 silent.FAILED: f"{what} did not work{f' ({end.why})' if end.why else ''}"}[end.state]
@@ -3416,7 +3450,7 @@ class LiveTools:
                 await asyncio.sleep(self.long_step_first_s)
                 if job.done():
                     return
-            what = clip(_scrub(pc.what), 160)
+            what = step_words(pc)
             how = {"click": " on the screen", "voice": " aloud"}.get(pc.how, "")
             told = await self._progress_note(
                 lambda: STARTED_NOTE.format(how=how, what=what, example=self._step_example(pc)),
@@ -3630,17 +3664,23 @@ class LiveTools:
             return
         from voxling.core import guest_card
 
-        # A guest card's question names every guest: a yes that names only some of them is a change, not a yes to all.
-        answer = answer_to_card(words, f"{pc.what} {pc.why}", guest_card.of(pc.request), fresh=when == "after")
+        # A guest card is approved by a plain yes only; any other line that says something takes it away
+        # (``answers.answer_to_card``).
+        card = guest_card.of(pc.request)
+        answer = answer_to_card(words, f"{pc.what} {pc.why}", card, fresh=when == "after")
         if answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:
             pc.said = words
             self._decide(pc, False, "voice")
-        elif answer == CHANGED and when == "after":
+        elif answer == CHANGED and (when == "after" or card is not None):
             # "Yes, but change the subject first": nothing runs, and the question goes, or the next yes ("to
-            # 'Budget'?" "yes") would allow the step as it was.
+            # 'Budget'?" "yes") would allow the step as it was. A guest card goes also when it is not sure that the
+            # line was said after it came up: "Just Sara." left open, the next "yes" invited everyone on it (review of
+            # 24 Dec 2026). What was typed on the card is kept for the next one (``guest_card.withdraw``).
             pc.said = words
+            if card is not None and not pc.decision.done():
+                guest_card.withdraw(card)
             self._decide(pc, False, "changed")
 
     def _said_since(self, pc: Pending, text: str) -> tuple[str, str]:
@@ -3988,7 +4028,7 @@ class LiveTools:
             if not done:
                 pc.model_waiting = False  # ``_continue`` sends the outcome as a note
                 out = {"ok": True, "id": pc.id, "running": True, "status": "running",
-                       "note": f"The user said yes to: {clip(_scrub(pc.what), 160)}. "
+                       "note": f"The user said yes to: {step_words(pc)}. "
                                + RUNNING_NOTE.format(example=self._step_example(pc))}
                 if pc.skill:
                     out["skill"] = pc.skill

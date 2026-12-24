@@ -77,7 +77,7 @@ from .prompt import (DialectTrack, asked_language, done_question, language_code,
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
 from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, TOOL_CALL, LiveTools, close_camera,
-                    tool_specs)
+                    question_for_voice, tool_specs)
 
 log = logging.getLogger("voxling.live")
 
@@ -231,6 +231,10 @@ TURN_END_HOLD_S = 6.0  # ... and the room's noise goes out as silence this long 
 LINE_NOISE_S = 5.0  # after a finished line, "speaking" with no new word this long is the room, not the user
 ASK_TEXT = ("(Voxling: a step is waiting for the user's answer: \"{what}\". Ask them now, aloud, in one short "
             "sentence, and wait for their answer. Do not answer for them.)")
+# ... and one with a guest card: the whole question, and how its guests are to be said (``tools.guests_ask``).
+ASK_GUESTS_TEXT = "(Voxling: a step is waiting for the user's answer: \"{what}\". {how} Do not answer for them.)"
+
+
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take before the conversation ends
 LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
@@ -3444,8 +3448,10 @@ class LiveSession:
         self._owed_report = None
         self._stall_checked = self._progress
         if self._asked() is not None:  # the question is on the orb already: only the voice is still to ask it
-            self._spawn(self._send_text_safe(ASK_TEXT.format(what=str(self._asked().what or "")[:200].replace('"', "'"))
-                                             + self._language_reminder(), turn=True))
+            # A guest card's question goes whole, with how its guests are to be said (``tools.question_for_voice``).
+            what, how = question_for_voice(self._asked())
+            text = ASK_TEXT.format(what=what) if not how else ASK_GUESTS_TEXT.format(what=what, how=how)
+            self._spawn(self._send_text_safe(text + self._language_reminder(), turn=True))
             return
         self._spawn(self._show_instead(note, woke))
 
@@ -3561,8 +3567,9 @@ class LiveSession:
             self._last_activity = now
             self._timing_reminded()
             asked = self._asked()
-            self._spawn(self._send_text_safe(silent.tell_text(self._ends, str(asked.what or "") if asked is not None else "")
-                                             + self._language_reminder(), turn=True))
+            # A guest card's question goes whole, with how its guests are to be said: never the first 200 characters.
+            what, how = question_for_voice(asked, 4000) if asked is not None else ("", "")
+            self._spawn(self._send_text_safe(silent.tell_text(self._ends, what, how) + self._language_reminder(), turn=True))
             return
         self._show_ends(self._take_ends(), "the voice said nothing")
         self._answer_owed = self._awaiting = self._empty_due = False
@@ -4292,8 +4299,10 @@ class LiveSession:
             return
         log.info("live: a step waits for the user's answer and the model has not asked; telling it to ask now")
         self._timing_reminded()
-        await self._send_text_safe(ASK_TEXT.format(what=str(pc.what or "")[:200].replace('"', "'"))
-                                   + self._language_reminder())
+        # Cut at 200 characters and asked "in one short sentence", this named five of the six guests of a card.
+        what, how = question_for_voice(pc)
+        text = ASK_TEXT.format(what=what) if not how else ASK_GUESTS_TEXT.format(what=what, how=how)
+        await self._send_text_safe(text + self._language_reminder())
 
     async def _nudge_owed(self, progress: int) -> None:
         """The model owes the next step of the job (``step_answered``) and has said and done nothing

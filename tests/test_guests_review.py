@@ -55,40 +55,29 @@ SOME = ["yes, just Sara", "yes, invite Sara", "yes, Sara", "yes, send it to Sara
         "oui, Sara", "oui, invite Sara", "oui, seulement Omar",
         "ja, Sara", "ja, nodig Sara uit", "ja, alleen Omar",
         "نعم، سارة", "نعم ادع سارة", "نعم، عمر فقط"]
+# A yes that names every guest was a yes after the first review. Since the second one no name in a line is weighed, so it
+# is a change like any other line with a name in it: it costs one more question, and can invite nobody by mistake.
 EVERYONE = ["yes, invite Sara and Omar", "yes, Sara and Omar", "yes, sara@example.com and omar@example.com",
             "sí, Sara y Omar", "oui, Sara et Omar", "ja, Sara en Omar", "نعم، سارة وعمر"]
 NOBODY = ["yes", "yes, invite them", "yes, save it", "go ahead", "send it", "ok", "sí", "oui", "ja", "نعم"]
 
 
-@pytest.mark.parametrize("said", SOME)
-def test_a_yes_that_names_only_some_of_the_guests_is_no_yes_to_all_of_them(said):
+@pytest.mark.parametrize("said", SOME + EVERYONE)
+def test_a_yes_with_a_guests_name_in_it_is_no_yes_to_the_card(said):
     """In all five languages: the question holds every guest's name, so "yes, Sara" read as a plain yes to it."""
-    assert A.fewer_guests(said, CARD)
     assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.CHANGED
 
 
-@pytest.mark.parametrize("said", EVERYONE + NOBODY)
-def test_a_yes_that_names_every_guest_or_none_stays_what_it_was(said):
-    assert not A.fewer_guests(said, CARD)
-    assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.answer_kind(said, ASKED, fresh=True)
-
-
-@pytest.mark.parametrize("said", ["yes, invite Sara and Omar", "yes, Sara and Omar", "sí, Sara y Omar", "oui, Sara et Omar",
-                                  "ja, Sara en Omar", *NOBODY])
+@pytest.mark.parametrize("said", NOBODY)
 def test_a_plain_yes_to_the_card_is_still_a_yes(said):
     assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.YES
 
 
-def test_a_yes_that_names_the_only_guest_is_a_yes_and_an_ordinary_question_is_judged_as_before():
-    one = {"kind": "guests", "guests": CARD["guests"][:1]}
-    assert A.answer_to_card("yes, Sara", ASKED, one, fresh=True) == A.YES
-    assert A.answer_to_card("yes, invite Sara", ASKED, one, fresh=True) == A.YES
+def test_an_ordinary_question_is_judged_as_before():
     assert A.answer_to_card("yes, send it to Sam", "Send an email to Sam", None, fresh=True) == A.YES
-    # Two guests of one first name: the name alone is neither of them, the family name is one of them.
-    both = {"kind": "guests", "guests": [{"said": "Sara Ahmed", "address": SARA, "source": "list", "name": "Sara Ahmed"},
-                                         {"said": "Sara Khan", "address": "s.khan@example.com", "source": "list", "name": "Sara Khan"}]}
-    assert A.fewer_guests("yes, Sara", both) and A.fewer_guests("yes, Sara Khan", both)
-    assert not A.fewer_guests("yes, Sara Ahmed and Sara Khan", both)
+    assert A.answer_to_card("yes, Sara", ASKED, None, fresh=True) == A.answer_kind("yes, Sara", ASKED, fresh=True)
+    one = {"kind": "guests", "guests": CARD["guests"][:1]}  # also the only guest's name is not weighed
+    assert A.answer_to_card("yes, Sara", ASKED, one, fresh=True) == A.CHANGED
 
 
 @pytest.mark.parametrize("said", ["yes, just Sara", "yes, invite Sara", "yes, Sara", "yes, send it to Sara", "oui, Sara"])
@@ -114,7 +103,7 @@ def test_a_spoken_yes_to_one_guest_invites_nobody(monkeypatch, said):
     assert told and any(said in t for t in told), "the voice is told what the user said instead of a plain yes"
 
 
-def test_a_spoken_yes_that_names_both_guests_invites_both(monkeypatch):
+def test_a_plain_spoken_yes_invites_both(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
 
@@ -122,7 +111,7 @@ def test_a_spoken_yes_that_names_both_guests_invites_both(monkeypatch):
         h = await talking(monkeypatch, page)
         await live.say_line(h, SAID)
         await call_skill(h, name=events.NAME, args=json.dumps(ARGS))
-        await answers(h, "yes, invite Sara and Omar")
+        await answers(h, "yes, invite them both")
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await h.session.stop()
 
@@ -227,9 +216,10 @@ def test_an_address_the_model_passed_is_offered_and_never_called_the_users():
     # ... unless it is someone's in the people list: then it is theirs by the list, with their name.
     known, = G.resolve(["lee@example.com"], lines=["invite Lee"])
     assert (known.address, known.source, known.name) == ("lee@example.com", "list", "Lee Park")
-    # Where the user's words are not known at all, the address is kept, and nothing says where it comes from.
-    kept, = G.resolve([SARA])
-    assert (kept.address, kept.source, kept.state) == (SARA, "", "ok")
+    # Where none of the user's words are known, no address is theirs either (the second review: it was kept then, with
+    # no word on where it came from, and a plain yes saved it).
+    unsaid, = G.resolve([SARA])
+    assert not unsaid.address and G.passed_only(unsaid)
 
 
 def test_a_yes_does_not_take_an_address_the_user_never_said(monkeypatch):
@@ -281,7 +271,8 @@ def test_an_address_only_the_voices_model_wrote_is_not_the_users_on_the_hand_ove
     assert nothing_with_guests(page) and made(page) is None
 
 
-def test_the_card_never_calls_such_an_address_the_one_you_gave(qapp):  # noqa: F811
+def test_the_card_never_calls_such_an_address_the_one_you_gave(qapp, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ui, "ARM_MS", 0)  # the moment in which nothing on a new card can be pressed is another test's
     c = ui.GuestCard(ui_ctx())
     try:
         c.ask(question(guest(SARA, options=[{"name": "", "address": SARA, "source": "passed"}]), guest(OMAR, OMAR, "")))
@@ -304,7 +295,7 @@ def test_the_card_never_calls_such_an_address_the_one_you_gave(qapp):  # noqa: F
 def test_a_stranger_is_not_passed_off_as_the_organiser():
     """The review's first case: an approved guest, a stranger, and the organiser shown by a name. Never "the same"."""
     got = G.compare([SARA], ["2 guests", SARA, "zed@example.com", "Test User", "Organizer"])
-    assert not got.same and got.differs and got.strangers == ["zed@example.com"] and not got.may_be_own
+    assert not got.same and got.unsure == ["zed@example.com"] and not got.organiser  # no line names whose address is whose
     got = G.compare([SARA], ["2 guests", SARA, "zed@example.com"], own=ME)  # the page names the account
     assert got.differs and got.strangers == ["zed@example.com"]
     # Nothing says whose calendar it is: one address nobody approved is not confirmed either way.
@@ -326,12 +317,14 @@ def test_the_users_own_address_is_never_named_as_a_guest_nobody_approved(lines, 
     got = G.compare([SARA], lines, own=own)
     assert not got.strangers and not got.differs and not got.same and got.missing == [SARA]
     assert "NOT approved" not in G.told(got)
-    assert (got.organiser == [ME]) is bool(own or len(lines) > 3 or "Organizer" in lines[-1])
+    # The organiser's own: the account's address, or the one address that stands with the mark on one line. A mark on
+    # the line under an address says nothing of that address (the second review: a stranger above it passed for it).
+    assert (got.organiser == [ME]) is bool(own or "@" in lines[-1] and "Organizer" in lines[-1])
 
 
 def test_a_saved_event_whose_card_lists_the_user_beside_a_guest_by_name_is_not_called_wrong(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
-    page = page_of(contacts={SARA: "Sara Ahmed"}, card_own=ME, own_mark=True)
+    page = page_of(contacts={SARA: "Sara Ahmed"}, card_own=ME, own_mark="line")
     _desk, out = make(page, monkeypatch, attendees=["Sara"])
     assert out["ok"] and out.get("verified") is None and made(page).people == (SARA,), out
     assert "NOT approved" not in out["summary"] and ME not in out["summary"]

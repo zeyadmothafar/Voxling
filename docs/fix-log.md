@@ -15,8 +15,8 @@ updated.
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `fa5c771` merged in,
-which holds that branch at `65e9205` and the Gmail draft fixes; reviewed once, and the review's blocker and seven faults fixed;
-not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
+which holds that branch at `65e9205` and the Gmail draft fixes; reviewed twice, and what both reviews found is fixed; not
+merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
@@ -100,8 +100,8 @@ controls that must pass on both).
 1. *A yes to some of the guests invited all of them (the blocker).* A card's question holds every guest's name, and words after a
    yes that stand in the question counted as a plain yes: "yes, just Sara", "sí, Sara", "oui, invite Sara" and "ja, Sara" saved
    the event and invited Omar too. For a question with a card, a yes that names some of its guests and not every one is now a
-   change: nothing is saved, and the voice gets the user's words (`answers.fewer_guests`, `answer_to_card`). A yes that names
-   every guest, or none ("yes, invite them"), is judged as before.
+   change: nothing is saved, and the voice gets the user's words. (This fix weighed the names in the line, and the second
+   review found it open in two ways; the rule that replaced it is below: only a plain yes approves a card.)
 2. *Outlook failed, the meeting went on in Teams, and what was typed on the card was lost.* The card's answers are taken once;
    the settled guests are now written into the plan before Teams is tried, as a change already did.
 3. *One word took a person by any word of their name* ("Omar" took Sara Omar, "Ali" took Mohammed Ali). A part of a name is
@@ -109,12 +109,12 @@ controls that must pass on both).
    suggestions, whose list looks at every word.
 4. *An address the model passed was labelled "The address you gave".* It is given only when it stands in the user's own words
    for the request, written or said. One that came with the call and is someone's in the people list is that person's. Any
-   other is offered on the card ("You did not say this address") and a yes does not take it. Where the user's words are not
-   known at all, the address is kept and nothing says where it is from.
+   other is offered on the card ("You did not say this address") and a yes does not take it. (Changed again after the
+   second review, F6 and F9 below: an address no longer picks a person, and with no words known it is not the user's.)
 5. *"One extra address" after Save erred both ways.* An extra address is the organiser's own only where the card marks that
    line ("Organizer", in the five languages) or the page names the account it is signed in to; every other address nobody
    approved then fails the step. Where neither says whose calendar it is, one such address is told as "could not confirm":
-   never as the same list, and never as a stranger.
+   never as the same list, and never as a stranger. (Which line counts as marked was narrowed after the second review, F8.)
 6. *The voice was told the first 200 characters of the question, "in a few words".* The title of a card's question is no longer
    cut (it was, at 200 characters, on every path). The voice is told to name every guest with the whole address (up to four),
    or to say how many there are and that the card lists them, on its own call and on the hand-over path. A result now begins
@@ -135,9 +135,9 @@ when both are in the people list (many names begin with that letter themselves).
 stay in the file. Outlook on the web with guests is never saved by the model.
 
 Left as they were, on purpose. The look-up runs before the question: what it finds is what the card shows. Taking a guest out
-asks with the whole address in an ordinary question, and no card. What still reaches a job's history (`runs/*.jsonl`): the
-question's own words, which name every guest's address, and a report of a mismatch after Save, which names the addresses it is
-about. That file is written by the shared history code, which this branch does not change.
+asks nothing and has no card: nobody is invited by it and no email goes (the Google guests branch's rule, which is the one
+meant; this entry said that it asks, and that was wrong). What reached a job's history (`runs/*.jsonl`) then, the question's
+own words and the results, which name every guest's address, is masked since the second review (below).
 
 After the fixes, on the tree with the Google guests branch's tip of 24 Dec merged in: the calendar, Google, guests, real-check,
 strings and budget tests (1,867 run; one of them, the slow list, failed once on a busy PC and was given waits that do not depend
@@ -151,6 +151,73 @@ calendar, Google, guests, real-check, strings and budget tests (1,975 passed, 13
 tests (1,753 passed); the interface and packaging tests (463 passed); the safety, consent, calendar-choice and verification
 tests (1,882 passed, 1 skipped); and the mail, screen-typing and other files that merge changed (913 passed). The whole suite
 was not run as one.
+
+**The second review of 24 Dec** read the fixes above and found the blocker still open in two ways, and full yeses refused.
+Decided with it: nothing in a spoken answer is weighed as a guest's name any more. `test_guests_review2.py` holds each point
+(142 tests; beside the reviewed commit's source 95 of them fail, the others are controls; and each part, taken out of a copy
+of the source one at a time, fails a test).
+- *F1 to F4, the answer to a card.* A spoken answer to a question with a guest card is a yes only when it is a plain yes: the
+  yes itself, polite words, the step's own verb ("yes, invite them", "send it"), and "all of them" in a few fixed forms in the
+  five languages ("both" only on a card of two, "all three" only on a card of three). Anything else beside a yes makes it a
+  change: a name, an address, a word of the title, a time, "just", "only", "except", "without", "but". Any other line that
+  says something ("Just Sara.", "Only Sara.", a question, "Both." with no yes) takes the card away: nothing is saved, the voice
+  is told the user's words and that only a new card can be approved, and a later "yes" finds no question. A plain no is a no.
+  Polite words alone ("thanks", "um") leave the card up. A word that may be a guest's name (as it was said, as it is written,
+  or the part of the address before the @) is never part of a plain yes, whatever else it can mean: "yes, May", "sí, dale",
+  "نعم، تمام" on a card with a guest so called. Naming every guest ("yes, Sara and Omar") is a change too, and costs one more
+  question. Before: "Just Sara." was no answer and left the card for the next "Yes.", which invited both; a guest called May,
+  Dale or زين was dropped as a word of an answer; a word of the title counted as the other guest; "yes, both" was refused.
+- *No loop.* When the voice passes the same guests again after such an answer, the next question begins "These are the same
+  guests as before (N). Say only "yes" to go on with all of them, or say who to take out or add." The card's own Yes works as
+  before. What was typed on the card that was taken away is in the box of the next card for a guest who is on both (kept for
+  three minutes, in memory only).
+- *A line said as the card came up.* Within the first seconds it is not sure that a line was said after the card. Such a line
+  takes the card away too when it is no plain yes or no (to an ordinary question it is no answer). The request's own words
+  written out late, after the user had stopped speaking, still leave the card up.
+- *F5.* The three reminders that tell the voice to ask a waiting question pass a guest question on whole, with how its guests
+  are to be said. An ordinary question is still cut at 200 characters. The notes that name a card's step name it whole.
+- *F6.* With none of the user's words known, an address that came with the call is not theirs: it is offered on the card ("You
+  did not say this address") and a yes does not take it. Taking a guest out still goes by the address that came.
+- *F9.* An address that came with the call and is someone's in the people list no longer picks that person. The user's own
+  words do: when they name that person so that the name alone gives exactly them, they are taken; when the name fits others
+  too ("Sara", two in the list), the user is asked which one; when they do not name that person ("Sam", and Samir Khan's
+  address came), the address is only offered. "We meet at zoom dot us" is no mailbox the user gave: a spoken address is not
+  read right after "we", "I", "they" and the like. That narrows it; it is no proof against every sentence.
+- *F7.* A change that added a guest, where the card then lists another address and not the approved one, said "added the
+  guest" with the approved address. It now says that the approved address is NOT on the card and which one is, as a new event
+  does, and that it must not be called added.
+- *F8.* The organiser's own address is taken only from a line of the card that holds exactly one address and, beside it,
+  nothing but the word for the organiser: never from the line above or below, a line with other words, or a line with two
+  addresses. The account is read only from the account control ("Google Account: …" and its forms in the other languages),
+  not from any button or link with "google" and an address in its name (a guest whose address has that word in it passed for the account).
+  The event's own title, description and place are no rows of its guest list: an address written there neither stands for a
+  guest nor is one. Where the mark stands on a line of its own, the address above it is told as "could not confirm"; the
+  account control, which the real page was seen to have, settles it.
+- *F10.* A Teams result names the guests by the whole address, also on the way from Outlook to Teams, whose result now says
+  why Teams was used. The people to choose from on a card are held for the first 0.6 s, like "Yes". Whatever in `people.json`
+  is no person (a string, a number) stays in the file. "R&D team" and "AT&T" are one guest each; "Sara & Omar" and "Sara/Omar"
+  are still two. A change looks a name up in the browser it works in. Two neighbouring tests passed an address with no words
+  of the user's at all; their requests now say it.
+- *F11.* Tests now hold the parts that could be taken out unnoticed: a change passing the user's lines on, the room for the
+  result after a yes, the card giving its list less room under a long notice, a new event's look-up going to the browser the
+  event is made in, and an unsaid address chosen on the card being "from the card". The Arabic prefixes went with the name
+  matching.
+- *The history of jobs.* `runs/*.jsonl` no longer holds the part before the @ of a guest's address in Voxling's own rows. In
+  a row that names the calendar skill (a step, its result) every address is written as `***@domain`. In its other rows (what
+  it said, a receipt, the end of the job) the addresses that stood on a card or on an event's page are. The user's own request
+  and lines are stored as they said them, with an address they gave: they are theirs, and the app reads them back to do a job
+  again. A workflow saved from a finished job keeps the user's request in place of a calendar call whose address was masked.
+  Known cost: an address that was a calendar guest's is masked in later rows too while the app runs, so an email sent to it
+  afterwards reads `***@domain` in the history.
+
+After these fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
+Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
+failed; with their requests saying the address they pass, run again with their file); the voice, job, runner and question
+tests (1,762 passed); the interface and packaging tests (463 passed); the safety, consent, verification, workflow and history tests
+(2,321 passed, 1 skipped); the mail, screen-typing and remaining history tests (1,221 passed). Strings 3,161 in the five
+languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,143 of 25,200, both
+as before. Not tried in any real app: the next real run's `account_named` shows whether the real page's account control fits
+the narrower rule; where it does not, the organiser's address is told as "could not confirm", never as checked.
 
 **The first real run** (24 Dec, by the main session, with `--guest-field --guest-lookup`; the user allowed the made-up name).
 Nothing was saved, the check's event was deleted and read as gone, and no page was left open; 50.6 s in all.

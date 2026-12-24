@@ -43,7 +43,7 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -70,6 +70,7 @@ PLAN = "_plan"  # in prepared arguments: a new event whose guests the user was a
 
 NO_WHEN = N_("Voxling could not tell the day and time of the event from those words. Nothing was opened.")
 NOT_OPENED = N_("The calendar's new event form could not be opened.")
+OUTLOOK_FAILED = "Outlook on this PC could not make it, so Teams is used"  # why, in a result (the model's English)
 OTHER_DAY = N_("The calendar shows that event on another day or time than you asked for.")
 INVITES = N_("Google Calendar emails them the invitation when it is saved.")  # tr: under the question "Save "Lunch", ..., and invite sam@example.com?"
 # Questions before any other calendar is used (21 Dec: Google Calendar opened while Teams was in front).
@@ -731,6 +732,8 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     log.info("%s: %s (%s), %d min, %d attendee(s)", NAME, app or "none", why,
              minutes, len(attendees))
     kept = {"minutes": minutes, "location": location, "details": details}  # for "the same event"
+    # The guests by the whole address, for a result: what the card held at the yes, which may not be what the question named.
+    who = guests.named(attendees, approved)
     if not app:  # nothing named, nothing in front, no calendar app: never Google Calendar without asking
         instead, question = _alternative("")
         return _ask(data, why, question, instead)
@@ -743,12 +746,13 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         except office.OfficeError as exc:
             log.info("%s: classic Outlook failed (%s)", NAME, "OfficeError")
             if why == "classic Outlook is set up on this PC" and _teams_app()[0]:
-                # Nothing named and nothing in front: Outlook was only Voxling's first guess, so Teams is no switch.
-                again = {**args, "app": "teams"}
+                # Nothing named and nothing in front: Outlook was only Voxling's first guess, so Teams is no switch. Why
+                # it is Teams is said as it is: the result used to go on saying "(classic Outlook is set up on this PC)".
+                again = {**args, "app": "teams", PLAN: {**plan, "why": OUTLOOK_FAILED}}
                 if approved:
                     # The card's answers are taken once (``guests.settle``): the guests go on as they were settled, or an
                     # address typed on the card would be lost on the way to Teams (as ``calendar_change.run`` keeps them).
-                    again[PLAN] = {**plan, guests.KEY: [g.to_dict() for g in people]}
+                    again[PLAN][guests.KEY] = [g.to_dict() for g in people]
                 return await _event(again, ctx)
             instead, question = _alternative("outlook")
             return _ask({**data, "saved": False}, f"Outlook could not make it ({exc.message})", question, instead)
@@ -763,15 +767,16 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        "open for the user to see. It has no attendees, so nothing was sent.")
         else:
             summary = (f"Opened the meeting {echo} in Outlook on this PC ({why}) with {len(attendees)} attendee(s). "
-                       "It is NOT sent: the user checks it and presses Send.")
-            if approved:  # what the card held at the yes, which may not be what the question named
-                summary += " " + guests.with_whom(attendees)
+                       f"It is NOT sent: the user checks it and presses Send. {who}").rstrip()
         return SkillResult(True, summary + say, data, verified=out.verified, seen=out.seen)
 
     data["saved"] = False
     try:
         if app == "teams" and not personal:
-            return await _teams(title, when, zoned, details, location, attendees, why, data, guess, ctx)
+            out = await _teams(title, when, zoned, details, location, attendees, why, data, guess, ctx)
+            # A meeting with guests is told with their addresses, as the card held them at the yes: "with 1 attendee(s)"
+            # named nobody, and an address typed on the card is not the one the question had.
+            return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
         if app == "teams_web":
             where, extra = await asyncio.to_thread(_browser, teams_link(title, zoned, details, attendees, app=False),
                                                    args, ctx)
@@ -780,7 +785,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return SkillResult(True, f"Opened Teams' filled new meeting form on the web{where} ({why}) for {echo}. "
                                "Voxling cannot read web forms back, so it is unchecked and NOT saved: the user checks "
                                "its title, day and start time and presses Save (Send when it has attendees). Never "
-                               "type into its fields or open it again." + say, data, verified=None)
+                               "type into its fields or open it again." + (f" {who}" if who else "") + say, data, verified=None)
         if app in ("outlook_web", "teams"):
             if app == "teams":  # Teams (free) keeps its calendar in Outlook.com, which has a compose link
                 why = "Teams (free) keeps its calendar in Outlook.com"
@@ -806,7 +811,8 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if invite and got is not None and got.state == "saved":
                 # The event is opened again, and its guest list is held against what was approved, by whole address.
                 lines = await guests.saved_card(title, when.start)
-                out = guests.after_new(out, guests.compare(attendees, lines, shown_as=guests.shown_names(people)), attendees)
+                out = guests.after_new(out, guests.compare(attendees, lines, shown_as=guests.shown_names(people),
+                                                           beside=(title, details, location)), attendees)
             return out
     except web.AskBrowser as exc:
         return exc.result()
@@ -819,7 +825,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         # when they asked for the event to be saved.
         summary += (f"it has {len(attendees)} guest(s) in it, so saving it emails them. The user checks its title, day, start "
                     "time and guests and presses Send themselves: never press Send or Save on it, never type into its "
-                    "fields, and never open the calendar or the form again (it is open).")
+                    f"fields, and never open the calendar or the form again (it is open). {who}")
     else:
         summary += ("the user checks its title, day and start time and saves it. "
                     "Only if the user asked you to save it: look at the form and click its Save button once when it shows "

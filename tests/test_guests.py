@@ -52,8 +52,10 @@ def fast(monkeypatch, tmp_path):
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
     monkeypatch.setattr(P, "store_path", lambda: tmp_path / "people.json")  # the people list of this test, and no other
     consent.drop()
+    guest_card.forget()  # no card that an earlier test's answer took away, and no address of an earlier test to mask
     yield
     consent.drop()
+    guest_card.forget()
 
 
 def people(*lines: str) -> P.PeopleStore:
@@ -525,13 +527,23 @@ def test_an_address_the_page_rewrote_is_told_and_never_called_done(monkeypatch):
     assert out["data"]["guests_checked"] is False and out["data"]["guests_not_approved"] == 1 and out["data"]["saved"] is True
 
 
-@pytest.mark.parametrize("how", [{"own_mark": True}, {"account": "me@example.com"}, {"own_mark": True, "lang": "ar"}])
+@pytest.mark.parametrize("how", [{"own_mark": "line"}, {"account": "me@example.com"}, {"own_mark": "line", "lang": "ar"}])
 def test_the_organisers_own_address_on_the_card_is_no_stranger(monkeypatch, how):
-    """Where the card marks the organiser's line, or the page names the account: that address is no guest."""
+    """Where the card marks the organiser's address on its own line, or the page names the account: that address is no
+    guest."""
     page = page_of(card_own="me@example.com", **how)
     _desk, out = make(page, monkeypatch, attendees=[OMAR])
     assert out["verified"] is True and "Its card also lists the organiser's own address" in out["summary"], out
     assert out["data"]["guests_checked"] is True and out["data"]["guests_unsure"] == 0
+
+
+def test_a_mark_on_the_line_under_an_address_does_not_make_it_the_organisers(monkeypatch):
+    """The second review of 24 Dec: the mark was read with the line above it, so any address that stood there passed
+    for the organiser's own. Such a card is told as not confirmed."""
+    page = page_of(card_own="me@example.com", own_mark=True)
+    _desk, out = make(page, monkeypatch, attendees=[OMAR])
+    assert out["ok"] and out.get("verified") is None and out["data"]["guests_unsure"] == 1, out
+    assert "could not confirm its guest list" in out["summary"]
 
 
 def test_guests_the_card_lists_by_a_name_are_saved_and_not_called_checked(monkeypatch):

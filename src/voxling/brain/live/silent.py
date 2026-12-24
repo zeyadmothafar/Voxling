@@ -149,14 +149,16 @@ def asks_for_more(words: str) -> bool:
     return sum(asked.kind_of(p) in (asked.REQUEST, asked.LOOK) for p in parts if p.strip()) > 1
 
 
-def tell_text(ends: Iterable[StepEnd], ask: str = "") -> str:
-    """The note that asks the voice once more to say how these steps ended. ``ask``: a question that waits as well."""
+def tell_text(ends: Iterable[StepEnd], ask: str = "", how: str = "") -> str:
+    """The note that asks the voice once more to say how these steps ended. ``ask``: a question that waits as well.
+    ``how``: what to say of the guests of a question with a guest card (``tools.guests_ask``); such a question is passed
+    on whole, because the user's yes covers every guest in it."""
     ends = list(ends)
     why = " ".join(e.why for e in ends if e.why).replace('"', "'")
-    ask = " ".join(ask.split())[:200].replace('"', "'")
+    ask = " ".join(ask.split())[:4000 if how else 200].replace('"', "'")
+    asking = f" A step is waiting for their answer too, so ask them: \"{ask}?\"" + (f" {how}" if how else "") if ask else ""
     return TELL_TEXT.format(text=" ".join(str(e.shown()) for e in ends).replace('"', "'"),
-                            why=f" (What went wrong: {why})" if why else "",
-                            ask=f" A step is waiting for their answer too, so ask them: \"{ask}?\"" if ask else "")
+                            why=f" (What went wrong: {why})" if why else "", ask=asking)
 
 
 def step_keys(name: str, args: Any) -> set[str]:

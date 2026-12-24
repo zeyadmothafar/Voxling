@@ -371,7 +371,9 @@ def test_classic_outlook_saves_an_event_without_attendees_and_reads_it_back(outl
 
 
 def test_classic_outlook_meeting_with_attendees_is_shown_unsent_for_the_user(outlook, launched):
-    r = _run({"title": "Review", "when": "next Monday 10 to 11", "attendees": ["sam@example.com"]})
+    # The request says the address: one that only came with the call is not the user's (``skills.guests.resolve``).
+    said = SkillContext(settings=settings(), request="Set up a review next Monday 10 to 11 with sam@example.com")
+    r = _run({"title": "Review", "when": "next Monday 10 to 11", "attendees": ["sam@example.com"]}, said)
     item, = outlook.items
     assert item.MeetingStatus == 1 and item.RequiredAttendees == "sam@example.com"
     assert not item.saved and item.shown and not item.sent
@@ -546,7 +548,8 @@ def test_teams_that_does_not_open_the_link_asks_and_never_falls_back(monkeypatch
 
 def test_a_meeting_with_attendees_is_checked_and_left_for_the_user_to_send(monkeypatch, clock, launched):
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (True, "the form's title reads 'Review', its start time 10:00"))
-    r = _run({"title": "Review", "when": "next Monday 10am", "app": "teams", "attendees": ["sam@example.com"]})
+    said = SkillContext(settings=settings(), request="Schedule a review in Teams next Monday at 10 with sam@example.com")
+    r = _run({"title": "Review", "when": "next Monday 10am", "app": "teams", "attendees": ["sam@example.com"]}, said)
     assert r.ok and r.verified is True and r.data["saved"] is False and "NOT sent" in r.summary  # TEAMS_SAVE untouched
     assert "attendees=sam@example.com" in clock[0][1]
 

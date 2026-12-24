@@ -124,7 +124,10 @@ class _Row(QWidget):
                 choice.clicked.connect(lambda _=False, a=str(option["address"]): self.box.setText(a))
                 self.choices.append(choice)
                 lay.addWidget(choice)
-        self.box = W.GlassLineEdit(self.first)
+        # What the user typed for this guest on the card before this one, which a spoken answer took away: it is in the
+        # box again (``skills.guests.found``), and counts as typed here.
+        start = " ".join(str(guest["typed"]).split()) if isinstance(guest.get("typed"), str) else self.first
+        self.box = W.GlassLineEdit(start)
         self.box.setPlaceholderText(tr(TYPE_IT))
         self.box.setMaxLength(254)
         # An address reads left to right in every language; in a right-to-left window it stands at the leading (right) side.
@@ -133,7 +136,7 @@ class _Row(QWidget):
         self.box.setAccessibleName(tr("Email address of {name}", name=shown or said))  # tr: the name of an address box for screen readers; {name} is a guest
         self.box.textChanged.connect(self._on_text)
         lay.addWidget(self.box)
-        self._on_text(self.first, tell=False)
+        self._on_text(start, tell=False)
 
     def text(self) -> str:
         return " ".join(self.box.text().split())
@@ -331,6 +334,9 @@ class GuestCard(W.Window):
 
     def _update(self) -> None:
         self.yes.setEnabled(self.ready() and self._armed)
+        for row in self.rows:
+            for choice in row.choices:  # a person to choose is held as long as "Yes": a stray click picks nobody
+                choice.setEnabled(self._armed)
         missing = sum(1 for row in self.rows if not row.ok())
         if missing:
             self.hint.setText(tr("Type the missing address, or say it."))  # tr: on the guest card, while a guest has no email address yet

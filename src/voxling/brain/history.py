@@ -52,6 +52,18 @@ def _clean(value: Any) -> Any:
     return value
 
 
+def _guests_out(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A row without the part before the @ of an address that a calendar step had to do with: a guest is someone else,
+    and the history is a file on the disk (``core.guest_card.for_history``). The user's own request and lines stay as
+    they said them. The row as it is when that fails."""
+    try:
+        from ..core import guest_card
+
+        return guest_card.for_history(data, kind)
+    except Exception:  # noqa: BLE001 - history must never break a task
+        return data
+
+
 def _small_jpeg(jpeg: bytes) -> bytes | None:
     """A copy of a JPEG at most ``SHOT_EDGE`` pixels on its longest side; None if it cannot be read."""
     try:
@@ -114,7 +126,7 @@ class RunLog:
         if private.active():  # turned private while it ran: what it wrote goes, nothing more is written
             self._drop()
             return
-        row = {"kind": kind, "t": round(time.time(), 3), **_clean(data)}
+        row = {"kind": kind, "t": round(time.time(), 3), **_guests_out(kind, _clean(data))}
         try:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")

@@ -78,7 +78,7 @@ class GooglePage:
                  after_remove: str = "", close_named: bool | None = None, asks_discard: bool = False,
                  focus_lag: int = 0, list_slow: int = 0, list_restless: bool = False,
                  row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "",
-                 account: str = "", own_mark: bool = False, own_name: str = "", blank_asks: bool = False,
+                 account: str = "", own_mark: Any = False, own_name: str = "", blank_asks: bool = False,
                  row_h: int = 40, remove_says: str | None = None, remove_at: str | None = None,
                  notification: bool | None = None, list_over: bool | None = None, row_w: int = 440, organizer: str = "",
                  remove_lag_s: float = 0.0) -> None:
@@ -111,7 +111,8 @@ class GooglePage:
         self.rewrites, self.card_own = rewrites or {}, card_own
         # ``account``: the address of the account the page is signed in to, named by its account button as Google's
         # pages do; "" (the default): the page does not name it. ``own_mark``: the organiser's line on an event's card
-        # has "Organizer" under it; ``own_name``: the organiser is listed there by this name, not by an address.
+        # has "Organizer" under it (True), or beside the address in the same text ("line"); ``own_name``: the organiser
+        # is listed there by this name, not by an address.
         # ``blank_asks``: Close on a blank new-event page in whose guests box something was typed asks whether to
         # discard, also when the box is empty again (the real page may count it as a change).
         self.account, self.own_mark, self.own_name, self.blank_asks = account, own_mark, own_name, blank_asks
@@ -462,8 +463,10 @@ class GooglePage:
                     add("text", self.shown_as(person), (440, 362 + 20 * i, 300, 20))
                 y = 362 + 20 * len(e.people)
                 if self.card_own or self.own_name:  # the organiser, listed with the guests
-                    add("text", self.own_name or self.card_own, (440, y, 300, 20))
-                    if self.own_mark or self.own_name:
+                    one_line = self.own_mark == "line" and not self.own_name  # "me@example.com, Organizer" as one text
+                    add("text", f"{self.card_own}, {ORGANISER[lang]}" if one_line else self.own_name or self.card_own,
+                        (440, y, 300, 20))
+                    if (self.own_mark or self.own_name) and not one_line:
                         add("text", ORGANISER[lang], (440, y + 20, 300, 20))
             elif e.guests:
                 add("text", w("guests"), (440, 340, 200, 20))
