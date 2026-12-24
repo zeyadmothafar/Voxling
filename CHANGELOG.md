@@ -13,6 +13,17 @@ draft releases.
 
 ### Added
 
+- **Guests, place and description of a Google Calendar event by asking.** "Add
+  name at example dot com to the dummy event" now adds the guest on the event's
+  own page in a few seconds, instead of clicking through the screen for a
+  minute. An address you say aloud is written out ("at", "dot", "underscore",
+  "dash", in all five languages) and read back to you. When Voxling is not sure
+  of it, it asks you once to spell or type it, and it never guesses. An
+  invitation is emailed only after your yes to one question that names the
+  address; say "without sending an invitation" and none goes. Taking a guest
+  out, setting the place or the description, and "open the event" work the
+  same way.
+
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
   voice pauses or you talk over it, words already there stay where they are,
@@ -198,6 +209,10 @@ draft releases.
   safety check fails is not done.
 
 ### Fixed
+
+- **A new Google Calendar event in another week is confirmed at once.** After
+  Save, Voxling waited six seconds on this week's page for an event that was in
+  next week. It now goes straight to the event's day.
 
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said

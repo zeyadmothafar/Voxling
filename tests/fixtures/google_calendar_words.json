@@ -1,5 +1,5 @@
 {
- "_about": "What the stand-in Google Calendar (google_calendar.html, tests/google_page.py) says. 'from' tells where each text comes from: docs = Google's public help pages (support.google.com/calendar/answer/37113 and 37115, read on 22 Dec 2026 in the five languages); code = seen by public open-source code that reads the page (event lines in many languages, addresses); known = commonly known English names of the page; guess = the likely translation. The user's own calendar was never opened for this.",
+ "_about": "What the stand-in Google Calendar (google_calendar.html, tests/google_page.py) says. 'from' tells where each text comes from: docs = Google's public help pages (support.google.com/calendar/answer/37113 and 37115, read on 22 Dec 2026 in the five languages; for the guests, the place and the description 37161 and 6101541, read on 24 Dec 2026); code = seen by public open-source code that reads the page (event lines in many languages, addresses); known = commonly known English names of the page; guess = the likely translation. The user's own calendar was never opened for this.",
  "from": {
   "line": {
    "en": "code",
@@ -67,6 +67,31 @@
   "toast": {
    "en": "known",
    "*": "guess"
+  },
+  "guest_field": {
+   "en": "code",
+   "*": "docs"
+  },
+  "place_field": {
+   "en": "known",
+   "*": "docs"
+  },
+  "notes_field": {
+   "en": "known",
+   "*": "docs"
+  },
+  "remove_guest": {
+   "en": "code",
+   "*": "docs"
+  },
+  "guests_n": {
+   "en": "known",
+   "*": "guess"
+  },
+  "bad_guest": "guess",
+  "awaiting": {
+   "en": "known",
+   "*": "guess"
   }
  },
  "en": {
@@ -129,7 +154,15 @@
   "save": "Save",
   "deleted": "Event deleted",
   "undo": "Undo",
-  "saved": "Event updated"
+  "saved": "Event updated",
+  "guest_field": "Guests",
+  "place_field": "Location",
+  "notes_field": "Description",
+  "remove_guest": "Remove",
+  "guests_n": "{n} guests",
+  "guests_1": "1 guest",
+  "bad_guest": "Invalid email address",
+  "awaiting": "Awaiting"
  },
  "es": {
   "app": "Google Calendar",
@@ -191,7 +224,15 @@
   "save": "Guardar",
   "deleted": "Evento eliminado",
   "undo": "Deshacer",
-  "saved": "Evento actualizado"
+  "saved": "Evento actualizado",
+  "guest_field": "Invitados",
+  "place_field": "Ubicación",
+  "notes_field": "Descripción",
+  "remove_guest": "Quitar",
+  "guests_n": "{n} invitados",
+  "guests_1": "1 invitado",
+  "bad_guest": "Dirección de correo no válida",
+  "awaiting": "Pendiente"
  },
  "fr": {
   "app": "Google Agenda",
@@ -253,7 +294,15 @@
   "save": "Enregistrer",
   "deleted": "Événement supprimé",
   "undo": "Annuler",
-  "saved": "Événement modifié"
+  "saved": "Événement modifié",
+  "guest_field": "Invités",
+  "place_field": "Lieu",
+  "notes_field": "Description",
+  "remove_guest": "Exclure",
+  "guests_n": "{n} invités",
+  "guests_1": "1 invité",
+  "bad_guest": "Adresse e-mail non valide",
+  "awaiting": "En attente"
  },
  "nl": {
   "app": "Google Agenda",
@@ -315,7 +364,15 @@
   "save": "Opslaan",
   "deleted": "Afspraak verwijderd",
   "undo": "Ongedaan maken",
-  "saved": "Afspraak bijgewerkt"
+  "saved": "Afspraak bijgewerkt",
+  "guest_field": "Gasten",
+  "place_field": "Locatie",
+  "notes_field": "Beschrijving",
+  "remove_guest": "Verwijderen",
+  "guests_n": "{n} gasten",
+  "guests_1": "1 gast",
+  "bad_guest": "Ongeldig e-mailadres",
+  "awaiting": "In afwachting"
  },
  "ar": {
   "app": "تقويم Google",
@@ -377,6 +434,14 @@
   "save": "حفظ",
   "deleted": "تم حذف الحدث",
   "undo": "تراجع",
-  "saved": "تم تعديل الحدث"
+  "saved": "تم تعديل الحدث",
+  "guest_field": "المدعوون",
+  "place_field": "الموقع الجغرافي",
+  "notes_field": "الوصف",
+  "remove_guest": "إزالة",
+  "guests_n": "{n} ضيوف",
+  "guests_1": "ضيف واحد",
+  "bad_guest": "عنوان البريد الإلكتروني غير صالح",
+  "awaiting": "في انتظار الرد"
  }
 }
