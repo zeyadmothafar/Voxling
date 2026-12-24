@@ -132,6 +132,7 @@ PRESS_WAITS: dict[str, float] = {"invoke": 5.0, "invoke_again": 4.0, "post_click
 PRESSES = ("invoke", "invoke_again", "post_click", "mouse_click")
 DIALOG_CLOSE_S = 8.0  # the file dialog closing after Open
 DIALOG_STEP_S = 0.15  # between looks for the file dialog (a look at the windows, not at the page)
+GONE_WAIT_S = 3.0  # the file window showing when the page has stopped showing its attach button
 CHIP_WAIT_S = 30.0  # the attachment chip appearing (the upload starts)
 STEP_S = 0.4
 ASK_MOUSE_S = 120.0  # the user answering "may Voxling use the mouse?"
@@ -944,8 +945,17 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
                 return found
             fresh = refind() if refind is not None else control
             if fresh is None:
-                log.info("attach: the %s is gone before %s", what, how)
-                break
+                # The page shows no such control for a moment while a file window opens over it: the last press was
+                # answered late (a page that keeps a press until its scripts are ready). Wait for it; never give up
+                # on a window that is just coming.
+                found = _wait(opened, GONE_WAIT_S, DIALOG_STEP_S)
+                if found:
+                    log.info("attach: the %s was not there before %s: what an earlier press opened came late", what, how)
+                    return found
+                fresh = refind() if refind is not None else None
+                if fresh is None:
+                    log.info("attach: the %s is gone before %s", what, how)
+                    break
             control = fresh
         if how in ("invoke", "invoke_again"):
             got = ui.act(control, "invoke")

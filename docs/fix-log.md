@@ -70,6 +70,9 @@ Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the
   `translate_to: "previous"` puts back the text before the last change; a language whose text is kept ("English")
   puts that one back: one paste, no model, no file. "Undo that" does the same: a changed body now has an undo step.
   Another text in that language is not taken for a translation, and a kept text never goes into another email.
+- **A file window that is just opening is waited for.** A page that answers a press late shows no attach button for a
+  moment while its file window opens; Voxling gave up right there ("the attach button is gone"). Found when the faster
+  start moved the presses: on a page whose scripts are ready 12.5 s after it loads, main fails the same way.
 - **Stand-ins fail like the real page**: `RichMail` (`busy`, `copy_fails`, `splits`), `FakeMail` (`one_at_a_time`,
   several names in the file window), and the bench's page has them on (`bench_mail_page.REAL_LIKE`).
 
@@ -85,6 +88,9 @@ change; "before" is main at `542b990` on the same page.
 | Translate 37 lines, without the model | failed twice | failed ("could not be copied") | 2.9 to 3.8 s |
 | The same when the page cannot be copied | | failed | 5.6 to 6.0 s |
 | Bring the earlier text back | 27 s | not there | 1.7 to 2.1 s |
+| The whole new email: that text, six files, read back | 64.5 s | 40.6 s; 29.2 s once the click was known | 5.8 to 6.1 s; 17.7 s the first time in a browser |
+
+The last row has no loading of Gmail in it (about 11 s that morning): the stand-in page is there at once.
 
 The model's part of a translation of that size, with real Gemini on the page in memory: 5.2 to 5.5 s of 7.1 to 7.4 s
 (four runs). So about 8.5 to 9.5 s in a browser. Sharing the lines over four calls instead of two was tried and is not
@@ -98,8 +104,9 @@ not show); how long Gmail takes to load. The first email with files after this u
 that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
 stand-in but is not used: Gmail puts pasted pictures into the text.
 
-**Tests.** `test_mail_real_like.py` (30), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`, and
-`test_webmail_clipboard_real.py` (opt-in, real browsers). With real Gemini on the stand-in (`mail_back_english` in
+**Tests.** `test_mail_real_like.py` (31), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`, and
+`test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and Brave; the 15 older file-window
+tests pass there too). With real Gemini on the stand-in (`mail_back_english` in
 `scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
 with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.35 in all.
 
