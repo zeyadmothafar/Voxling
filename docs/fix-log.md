@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-24: Six summaries in six Word documents took 47 seconds after two questions, and the email wrote them again
-Status: Fixed (on branch `claude/docs-speed-2230b0`, not merged; not yet tried with a real news site, the Word window or Gmail).
+Status: Fixed (branch `claude/docs-speed-2230b0`; reviewed, its twelve findings fixed; merged into main in `d9b340a` and pushed; not yet tried with a real news site, the Word window or Gmail).
 
 **Seen.** "Open the top six news articles, summarise each into its own Word document, then email them." Voxling asked which
 news site, then, in a second question, where to save, although the user had said so in the first answer (the end of that
@@ -91,7 +91,7 @@ mode nothing tells the runner that a question was closed without an answer, so t
 ---
 
 ## 2026-12-24: Every job waited seconds before its first step and after its last; a dropped connection took 18 s
-Status: Fixed on branch `claude/job-latency-aea579` (not merged; tried with real Gemini on stand-ins, not in the real apps).
+Status: Fixed (branch `claude/job-latency-aea579`; reviewed, its ten findings fixed; merged into main in `7094834` and pushed; tried with real Gemini on stand-ins, not in the real apps).
 A review of the branch found two blockers and eight more points; all are fixed on the branch (see "After the review").
 
 **Seen.** In the voice test of 24 Dec the user said that everything was slow. The log of 08:55 to 09:08 (`python
@@ -241,7 +241,7 @@ a job that needed the list of controls in its first reply (the job's log line sa
 ---
 
 ## 2026-12-24: On-screen jobs typed the same address again and again, took a minute and more, and asked "Press Enter?" without saying what for
-Status: Open (branch `claude/screen-steps-6518b2`, not merged; tried on stand-in pages only, not in the real Teams or Google Calendar).
+Status: Fixed (branch `claude/screen-steps-6518b2`; reviewed, its nine findings fixed; merged into main in `4bde62f` and pushed; tried on stand-in pages only, not in the real Teams or Google Calendar).
 
 **Seen.** In the app's log of 24 Dec: making an event in Teams in the browser took 14 actions and 83 s and was stopped by the user;
 adding a guest by e-mail on a Google Calendar event page took 19 actions and 62 s and was stopped. Four turns in a row were "select
