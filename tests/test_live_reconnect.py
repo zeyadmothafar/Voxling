@@ -203,16 +203,27 @@ def test_1006_then_already_connected_goes_to_a_fresh_session_at_once_with_the_re
     assert "reconnecting" in h.ev.state_names
 
 
+def after(seconds: float, handler):
+    """A connection that takes a while to be set up (a fresh session took 0.75 s on 24 Dec 2026)."""
+
+    async def delayed(s: Session) -> None:
+        await asyncio.sleep(seconds)
+        await handler(s)
+
+    return delayed
+
+
 def test_a_resume_that_does_not_answer_gets_a_fresh_session_beside_it_as_on_24_dec():
     """24 Dec 2026, scaled to a tenth: the refusal comes 0.25 s after the resume is asked (2.5 s then), and a fresh
-    session is set up at once when asked. The conversation is back before the refusal has even come."""
+    session takes 0.075 s to set up (0.75 s). The fresh session starts beside the resume after 0.12 s and is ready at
+    about 0.2 s; it is used the moment the refusal comes, with no wait and no further try (17.9 s that day)."""
     seen: dict[str, Any] = {}
 
     async def main():
-        async with FakeGemini(first_job(seen), busy_after(0.25, seen), back_handler(seen, "fresh")) as srv:
+        async with FakeGemini(first_job(seen), busy_after(0.25, seen), after(0.075, back_handler(seen, "fresh"))) as srv:
             h = make()
             be = backend(srv)
-            be.RESUME_HEDGE_S = 0.12  # 1.2 s, scaled like the refusal
+            be.RESUME_HEDGE_S, be.RESUME_GRACE_S = 0.12, 0.3  # 1.2 s and more than the refusal needs here
             waits = with_waits(be)
             h.deps.backend = be
             h.session.d.decider = lambda: _AnnouncedDecider(0.1)
@@ -228,7 +239,96 @@ def test_a_resume_that_does_not_answer_gets_a_fresh_session_beside_it_as_on_24_d
     assert be.fresh_sessions == 1 and waits.waits == []
     assert attempts == 3, "the resume, the fresh session beside it, and no try after"
     assert seen["fresh"]["setup"]["sessionResumption"] == {}
-    assert back_at < seen["refused_at"], "back before Google's refusal came"
+    assert back_at - seen["refused_at"] < 0.15, "back as soon as Google's refusal came"
+
+
+def test_a_resume_that_is_slow_but_good_is_used_and_the_fresh_session_beside_it_is_let_go():
+    """Review, 24 Dec 2026: a fresh session that was ready first won over a resume that answered a moment later, and
+    the conversation went on from a summary. The resume knows everything: it gets ``RESUME_GRACE_S`` more."""
+    seen: dict[str, Any] = {}
+
+    async def slow_resume(s: Session) -> None:
+        seen["resumed"] = await s.recv()
+        await asyncio.sleep(0.25)
+        await s.send({"setupComplete": {}})
+        await s.hold()
+
+    async def main():
+        async with FakeGemini(first_job(seen), slow_resume, back_handler(seen, "fresh")) as srv:
+            be = backend(srv)
+            be.RESUME_HEDGE_S, be.RESUME_GRACE_S = 0.08, 0.5
+            await be.connect("", TOOLS)
+            events: list[LiveEvent] = []
+            async for ev in be.events():
+                events.append(ev)
+                if ev.kind == "tool_call":
+                    await be.send_tool_result("c1", "look", {"ok": True})
+                if ev.kind == "ready" and len([e for e in events if e.kind == "ready"]) == 2:
+                    break
+            attempts = srv.attempts
+            await be.close()
+            return be, events, attempts
+
+    be, events, attempts = run(main())
+    assert attempts == 3, "the fresh session was started beside it"
+    assert [e.fresh for e in events if e.kind == "ready"] == [False, False], "and the resumed session is the one used"
+    assert be.reconnects == 1 and be.fresh_sessions == 0
+
+
+def test_a_resume_that_stays_silent_past_the_grace_leaves_the_conversation_to_the_fresh_session():
+    seen: dict[str, Any] = {}
+
+    async def main():
+        async with FakeGemini(first_job(seen), silent, back_handler(seen, "fresh")) as srv:
+            be = backend(srv)
+            be.RESUME_HEDGE_S, be.RESUME_GRACE_S = 0.05, 0.1
+            await be.connect("", TOOLS)
+            events: list[LiveEvent] = []
+            began = None
+            async for ev in be.events():
+                events.append(ev)
+                if ev.kind == "tool_call":
+                    await be.send_tool_result("c1", "look", {"ok": True})
+                if ev.kind == "reconnecting":
+                    began = asyncio.get_running_loop().time()
+                if ev.kind == "ready" and len([e for e in events if e.kind == "ready"]) == 2:
+                    break
+            took = asyncio.get_running_loop().time() - began
+            await be.close()
+            return be, events, took
+
+    be, events, took = run(main())
+    assert [e.fresh for e in events if e.kind == "ready"] == [False, True]
+    assert be.fresh_sessions == 1 and 0.12 <= took < 1.0, "after the wait for the resume, and no longer"
+
+
+def test_a_second_fresh_session_starts_when_the_first_failed_and_the_resume_is_then_refused():
+    """Review, 24 Dec 2026: the fresh session started beside a silent resume failed, the resume was then refused, and
+    no fresh session was started for the refusal: the try was lost and the waits between tries came back."""
+    seen: dict[str, Any] = {}
+
+    async def no_fresh(s: Session) -> None:
+        await s.recv()
+        await s.conn.close(1011, "Internal error")
+
+    async def main():
+        async with FakeGemini(first_job(seen), busy_after(0.2, seen), no_fresh, back_handler(seen, "fresh")) as srv:
+            h = make()
+            be = backend(srv)
+            be.RESUME_HEDGE_S, be.RESUME_GRACE_S = 0.05, 0.1
+            waits = with_waits(be)
+            h.deps.backend = be
+            h.session.d.decider = lambda: _AnnouncedDecider(0.1)
+            await h.session.start()
+            await until(lambda: be.reconnects == 1, timeout=8.0)
+            attempts = srv.attempts
+            await h.session.stop()
+            return be, waits, attempts
+
+    be, waits, attempts = run(main())
+    assert be.fresh_sessions == 1 and waits.waits == [], "no wait between tries: the second fresh session is the try"
+    assert attempts == 4, "the resume, the fresh session that failed, and the one that worked"
+    assert seen["fresh"]["setup"]["sessionResumption"] == {}
 
 
 def test_a_slow_resume_is_used_when_the_fresh_session_beside_it_fails():

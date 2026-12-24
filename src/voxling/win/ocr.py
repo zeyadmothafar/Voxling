@@ -29,6 +29,7 @@ import queue
 import re
 import sys
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -222,6 +223,7 @@ MAX_STUCK = 2
 _engines: dict[str, Any] = {}  # recognizer tag -> OcrEngine; touched only on the worker thread
 _profile: list[str] | None = None  # the user's languages, read once (worker thread)
 _available: bool | None = None
+_ask_again_at = 0.0  # not before then (``available``)
 
 
 def _join_mta() -> None:
@@ -280,11 +282,15 @@ def _still_out() -> int:
     return len(_left)
 
 
+class NotAnswering(RuntimeError):
+    """Windows holds ``MAX_STUCK`` recognition workers and has let none of them go yet."""
+
+
 def _worker() -> _Worker:
     global _current
     with _worker_lock:
         if _still_out() >= MAX_STUCK:
-            raise RuntimeError("Windows text recognition is not answering.")
+            raise NotAnswering("Windows text recognition is not answering.")
         if _current is None:
             _current = _Worker()
         return _current
@@ -382,21 +388,40 @@ def _check() -> bool:
         return False
 
 
+AVAILABLE_AGAIN_S = 20.0  # asked again this long after Windows did not answer the question in time
+
+
 def available() -> bool:
-    """Whether Windows can read text in at least one language here. Never raises."""
-    global _available
+    """Whether Windows can read text in at least one language here. Never raises.
+
+    The answer is kept for the run once Windows has given one. When it did not answer in time (the first call of a
+    conversation can come while Windows is still starting its recognizer), that is no answer: False for now, and it is
+    asked again after ``AVAILABLE_AGAIN_S`` (24 Dec 2026 review: one slow answer at start-up switched text recognition
+    off until Voxling was started again)."""
+    global _available, _ask_again_at
     if _available is None:
         if sys.platform != "win32":
             _available = False
-        else:
-            try:
-                import winrt.windows.media.ocr  # noqa: F401
-                import winrt.windows.graphics.imaging  # noqa: F401
-
-                _available = bool(_run(_check))
-            except Exception:  # noqa: BLE001 - not installed, too old a Windows, a stuck worker
-                _available = False
-    return _available
+            return False
+        if time.monotonic() < _ask_again_at:
+            return False
+        try:
+            import winrt.windows.media.ocr  # noqa: F401
+            import winrt.windows.graphics.imaging  # noqa: F401
+        except Exception:  # noqa: BLE001 - not installed, too old a Windows
+            _available = False
+            return False
+        try:
+            _available = bool(_run(_check))
+        except (concurrent.futures.TimeoutError, TimeoutError, NotAnswering):
+            # No answer in time, or the worker is stuck: not known yet.
+            _ask_again_at = time.monotonic() + AVAILABLE_AGAIN_S
+            log.info("Windows text recognition did not say in time whether it is there; asked again in %.0f s",
+                     AVAILABLE_AGAIN_S)
+            return False
+        except Exception:  # noqa: BLE001 - it answered, with an error: not there
+            _available = False
+    return bool(_available)
 
 
 def profile_languages() -> list[str]:

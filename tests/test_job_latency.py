@@ -42,11 +42,17 @@ def made(summary: str = MADE, **more) -> dict:
     return {"ok": True, "status": "done", "skill": "cal.make", "summary": summary, "verified": True, **more}
 
 
-def worker_with(model, step, *, whole=None, names=("cal.make", "mail.draft", "files.find")) -> job_worker.JobWorker:
+async def covered(begun, job, end) -> bool:
+    """The decision model, asked whether what was read back at the end is all the request asks for: yes."""
+    return True
+
+
+def worker_with(model, step, *, whole=None, covers=covered,
+                names=("cal.make", "mail.draft", "files.find")) -> job_worker.JobWorker:
     skills = {n: _skill(n, SkillResult(True, "x")) for n in names}
     w = job_worker.JobWorker(model, system="S", tools=TOOL_SPECS, step=step, skills=skills,
                              describe=lambda n, a: f"Use {n}")
-    w.whole = whole
+    w.whole, w.covers = whole, covers
     return w
 
 
@@ -375,10 +381,10 @@ def test_a_request_sent_twice_is_booked_twice():
     worker = worker_with(model, step)
     worker.book = lambda m, u, usd: booked.append(usd)
     out = asyncio.run(worker.run("make an event"))
-    assert out.hedges == 1 and len(booked) == 2
     one = worker._cost(Usage(input_tokens=1000, output_tokens=50, cached_tokens=800))
-    twin = worker._cost(Usage(input_tokens=1000, cached_tokens=800))
-    assert booked[0] == pytest.approx(one + twin) and booked[1] == pytest.approx(one)
+    # The request that was let go is booked like the one that answered: its input and its output, tokens and all.
+    assert out.hedges == 1 and booked == [pytest.approx(one)] * 3, "the first reply twice, the second once"
+    assert out.usd == pytest.approx(3 * one) and out.usage.input_tokens == 3000 and out.usage.output_tokens == 150
 
 
 def test_the_connection_is_opened_ahead_once_with_a_free_read_and_never_stops_anything():
@@ -428,6 +434,7 @@ def _brain(monkeypatch, model, registry, *, whole: float | None = 0.95, **settin
     h = live.make(skills=registry, live_job_brain=True, **settings)
     h.deps.secrets = {"gemini": "key"}
     monkeypatch.setattr(job_worker, "GeminiWorkerModel", lambda key, name, **kw: model)
+    monkeypatch.setattr(live_tools, "NAMED_SKILLS", live_tools.NAMED_SKILLS | {"cal.make"})  # this test's event skill
     judge = live._AnnouncedDecider(whole) if whole is not None else None
     if judge is not None:
         h.deps.decider = lambda: judge
@@ -473,8 +480,11 @@ def test_a_hand_over_that_names_its_one_skill_starts_it_at_once_and_tells_the_en
     with caplog.at_level("INFO"):
         h, judge = live.run(main())
     assert calls == [{"title": "Standup"}] and model.seen == []
-    assert len(judge.asked) == 1 and "The one step: Create the event Standup" in judge.asked[0]
+    # Two questions to the decision model: is the one step the whole request (beside the step), and is everything the
+    # request asks for among what was read back (after it).
+    assert len(judge.asked) == 2 and "The one step: Create the event Standup" in judge.asked[0]
     assert "Make an event called Standup on Friday at 10" in judge.asked[0]
+    assert "What is there now, read back by Voxling" in judge.asked[1]
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith(JOB_PREFIX))
     f = parse_job(line)
     assert f["calls"] == "0" and f["steps"] == "1" and f["quick"] == "named" and f["end"] == "verified"
@@ -596,7 +606,8 @@ def test_a_job_that_ended_while_the_connection_was_away_is_not_also_called_unfin
     """24 Dec 2026: the job ended during the drop. Back in a fresh session the model got the job's end and, beside it,
     a reminder that the request was not finished; the user's next words then ran the job's last step a second time."""
     calls: list = []
-    model = ScriptModel([])
+    model = ScriptModel([[call("cal.make", title="Standup")],
+                         [call(job_worker.FINISH, ok=True, summary="Made the event Standup.")]])
 
     async def main():
         h, _judge = _brain(monkeypatch, model, {"cal.make": _event_skill(calls, took=0.15)})
@@ -606,8 +617,7 @@ def test_a_job_that_ended_while_the_connection_was_away_is_not_also_called_unfin
         h.deps.decider = lambda: judge
         await h.session.start()
         await live.say_line(h, "Make an event called Standup on Friday at 10")
-        await live.call_tool(h, "task", call_id="d1", op="delegate", text="Make an event called Standup on Friday at 10",
-                             skill="cal.make", args='{"title": "Standup"}')
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="Make an event called Standup on Friday at 10")
         h.backend.push(LiveEvent("reconnecting"))  # the line drops while the job runs
         await live.until(lambda: not h.session.tools.job_running)
         assert h.session._owed_report is not None, "its end waits for the connection"
@@ -740,6 +750,7 @@ def test_ui_automation_is_started_again_when_windows_refuses_it_once(monkeypatch
     from voxling.win import uia
 
     monkeypatch.setattr(uia, "START_PAUSES_S", (0.0, 0.0))
+    monkeypatch.setattr(uia, "_start_failed_at", 0.0)
     tries: list[int] = []
 
     class Ctx:
@@ -763,6 +774,17 @@ def test_ui_automation_is_started_again_when_windows_refuses_it_once(monkeypatch
     with pytest.raises(OSError):
         uia._start_ctx()
     assert len(tries) == uia.START_TRIES, "bounded: three tries, then the caller hears of it as before"
+    # A PC where it fails every time: the next calls get one try each, not three (review, 24 Dec 2026).
+    tries.clear()
+    for _ in range(4):
+        with pytest.raises(OSError):
+            uia._start_ctx()
+    assert len(tries) == 4
+    monkeypatch.setattr(uia, "_start_failed_at", time.monotonic() - uia.START_QUIET_S - 1)  # ... for a while
+    tries.clear()
+    with pytest.raises(OSError):
+        uia._start_ctx()
+    assert len(tries) == uia.START_TRIES
 
     class NotHere:
         def __init__(self):
