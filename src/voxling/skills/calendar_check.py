@@ -5,9 +5,11 @@ On 22 Dec 2026 an event saved in Teams for 22:00 was "not confirmed", and "go to
 visible hours. A snapshot of a window (``UIAElements.snapshot``) lists only what is in view, so it could not tell
 "not there" from "further down", and nothing went to the calendar, to the day or to the hour.
 
-``look`` does, with the controls the window exposes (UI Automation), never the pointer or a key:
+``look`` does, with the controls the window exposes (UI Automation), never the user's pointer or a key:
 
-1. opens the Calendar view with the app's own Calendar button when another view is showing;
+1. opens the Calendar view with the app's own Calendar button when another view is showing: by the button's own action,
+   and when the window stays as it was, by a click sent to that window alone (the real Teams' button took the press and
+   did nothing, 24 Dec 2026);
 2. goes to the event's day with the calendar's "Go to next/previous day (week, month)" buttons, whose names say
    which day they lead to ("Go to next day December 22, 2026"): that is also how it knows which day is showing;
 3. reads every entry of the page, in view or not (``UIAElements.page_items``), and looks for the title, the day and
@@ -17,8 +19,8 @@ visible hours. A snapshot of a window (``UIAElements.snapshot``) lists only what
 
 It answers found, at another time, not there (only after the whole day was read) or unknown, with why. The only
 controls it ever presses are the Calendar button, next / previous and the Day view, each matched on its whole name,
-so an event called "Next week planning" is never one of them; an entry is only ever scrolled into view. While a new
-event's form is open it presses nothing.
+so an event called "Next week planning" is never one of them; an entry is only ever scrolled into view. A click is
+only ever sent to the Calendar button and to next / previous. While a new event's form is open it presses nothing.
 
 The same page is behind Teams, Teams on the web, the new Outlook and Outlook on the web. Google Calendar is left as it
 was (the user is happy with it), and classic Outlook draws its calendar itself, without these controls.
@@ -30,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import sys
 import threading
 import time
 from collections import Counter
@@ -47,7 +50,8 @@ log = logging.getLogger("voxling.skills.calendar_check")
 
 NAME = "office.calendar_check"
 LOOK_S = 16.0  # the whole look, at most
-OPEN_S = 4.0  # the Calendar view opening after its button was pressed
+OPEN_S = 4.0  # the Calendar view showing its days once the window has changed for its button
+WAY_S = 1.5  # one way of pressing the Calendar button: the window changes within this when it worked
 KEEP_S = 30.0  # a look that has just ended is not made again for so long: its answer is given
 MOVE_S = 2.5  # the calendar showing the day after its buttons were pressed
 SETTLE_S = 1.2  # entries load a moment after the day: how long to wait for one before scrolling through the day
@@ -515,6 +519,62 @@ class Look:
     facts: dict[str, Any] = field(default_factory=dict)  # structure for the log
 
 
+def _post_click(hwnd: int, x: int, y: int) -> str:
+    """A left click at screen ``(x, y)`` sent to window ``hwnd`` alone, as window messages: the pointer stays where it
+    is, and no other window gets it. A web page makes real mouse events of these, as of a click by hand. It goes to the
+    window that takes the mouse there: the innermost Chromium window under the point (an app that shows a web view
+    has one inside its own window), else ``hwnd`` itself. "inner" or "window": where it went; "": it was not sent."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes as W
+
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    proc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    u.IsWindow.argtypes = u.IsIconic.argtypes = u.IsWindowVisible.argtypes = [W.HWND]
+    u.GetWindowRect.argtypes = u.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
+    u.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
+    u.GetParent.argtypes, u.GetParent.restype = [W.HWND], W.HWND
+    u.EnumChildWindows.argtypes = [W.HWND, proc, W.LPARAM]
+    u.ScreenToClient.argtypes = [W.HWND, ctypes.POINTER(W.POINT)]
+    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+
+    def holds(h: int) -> bool:
+        r = W.RECT()
+        return bool(u.GetWindowRect(h, ctypes.byref(r))) and r.left <= x < r.right and r.top <= y < r.bottom
+
+    def depth(h: int) -> int:
+        n = 0
+        while h and int(h) != int(hwnd) and n < 16:
+            h, n = u.GetParent(h), n + 1
+        return n
+
+    if not u.IsWindow(hwnd) or u.IsIconic(hwnd) or not holds(hwnd):
+        return ""
+    inner: list[int] = []
+
+    def visit(h: int, _lparam: int) -> bool:
+        name = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, name, 64)
+        if name.value.startswith("Chrome_WidgetWin_") and u.IsWindowVisible(h) and holds(h):
+            inner.append(int(h))
+        return True
+
+    u.EnumChildWindows(hwnd, proc(visit), 0)
+    target = max(inner, key=depth) if inner else int(hwnd)
+    point, area = W.POINT(int(x), int(y)), W.RECT()
+    if not u.ScreenToClient(target, ctypes.byref(point)) or not u.GetClientRect(target, ctypes.byref(area)) \
+            or not (0 <= point.x < area.right and 0 <= point.y < area.bottom):
+        return ""
+    at = (point.y & 0xFFFF) << 16 | (point.x & 0xFFFF)
+    sent = [u.PostMessageW(target, 0x0200, 0, at)]  # the mouse moves there,
+    time.sleep(0.03)
+    sent.append(u.PostMessageW(target, 0x0201, 0x0001, at))  # its left button goes down,
+    time.sleep(0.06)
+    sent.append(u.PostMessageW(target, 0x0202, 0, at))  # and up
+    return ("inner" if inner else "window") if all(sent) else ""
+
+
 class WindowReader:
     """The window through UI Automation: read, press, scroll. Tests replace it."""
 
@@ -522,6 +582,7 @@ class WindowReader:
         from voxling.win.uia import UIAElements
 
         self.uia = UIAElements()
+        self.last_via = self.last_to = ""
 
     def page(self, hwnd: int, page_only: bool = False) -> Any:
         return self.uia.page_items(hwnd, page_only=page_only)
@@ -532,6 +593,17 @@ class WindowReader:
         got = self.uia.act(item, "invoke")
         self.last_via = str(getattr(got, "via", "") or "")  # which way it was pressed (a kind), for the log
         return True if got.ok else None if getattr(got, "sent", False) else False
+
+    def click(self, hwnd: int, item: Any) -> bool:
+        """A left click in the middle of ``item``, sent to its window alone (``_post_click``): for a control whose own
+        action does nothing. Only while the control is still where it was read (``UIAElements.is_current``), so the
+        click can land on nothing else. False: it was not sent."""
+        self.last_to = ""
+        x, y, w, h = item.screen_rect
+        if w <= 0 or h <= 0 or not self.uia.is_current(item):
+            return False
+        self.last_to = _post_click(int(hwnd), int(x + w // 2), int(y + h // 2))
+        return bool(self.last_to)
 
     def fields(self, hwnd: int) -> list[Any]:
         """The window's controls as UI Automation numbers them, with what each field holds: only what is in view, and
@@ -558,6 +630,10 @@ class WindowReader:
 
 
 READER: Callable[[], Any] = WindowReader
+# The way that opened the Calendar view ("calendar") or moved it to another day ("move") last, when it was not the
+# control's own action, by where the calendar is (True: a page in a browser). It comes first the next time, while
+# Voxling runs: the press that does nothing costs ``WAY_S`` each time.
+_WORKED: dict[tuple[bool, str], str] = {}
 
 
 class _Stopped(Exception):
@@ -577,6 +653,7 @@ class _Looker:
         self.page: Any = None
         self.view: View | None = None
         self.pressed_day_view = False
+        self.move_ways = self.ways("move")
 
     # -- small steps
 
@@ -621,6 +698,41 @@ class _Looker:
     def out(self, state: str, why: str = "", match: Match | None = None, in_view: bool = False) -> Look:
         self.facts["entries"] = len(self.entries)
         return Look(state, why, match, in_view, len(self.entries), self.facts)
+
+    def ways(self, what: str) -> list[str]:
+        """How a control of the calendar can be pressed here, the way that worked last first: "press" (its own action),
+        "click" (a click sent to the window, where the reader can)."""
+        out = ["press"] + (["click"] if callable(getattr(self.r, "click", None)) else [])
+        first = _WORKED.get((self.page_only, what))
+        if first in out:
+            out.remove(first)
+            out.insert(0, first)
+        return out
+
+    def hit(self, item: Any, way: str) -> bool | None:
+        """One press of the Calendar button or of next / previous, the way asked. As ``WindowReader.press`` answers."""
+        if way != "click":
+            return self.r.press(item)
+        sent = bool(self.r.click(self.hwnd, item))
+        self.facts["click_to"] = str(getattr(self.r, "last_to", "") or "?") if sent else "not sent"
+        return True if sent else False
+
+    def worked(self, what: str, way: str) -> None:
+        if way == "press":
+            _WORKED.pop((self.page_only, what), None)
+        else:
+            _WORKED[(self.page_only, what)] = way
+
+    def steady(self) -> None:
+        """Until two readings in a row show the same, ``WAY_S`` at most. Right after Save the window is still drawing: on
+        24 Dec 2026 the real Teams' form was closing while its Calendar button was pressed, and that was taken for the
+        button's doing ("its Calendar view opened"), with the window on its chat all along."""
+        end = time.monotonic() + min(WAY_S, OPEN_S)
+        while self.view is None and time.monotonic() < end and self.left() > 1.0:
+            was = _shape(self.page)
+            self.wait(READ_GAP_S)
+            if not self.read() or not _changed(was, _shape(self.page)):
+                return
 
     # -- the look
 
@@ -677,40 +789,59 @@ class _Looker:
 
     def open_calendar(self) -> str:
         """The Calendar view from whatever view the app shows, with its own Calendar button: "" when a calendar shows,
-        else why not. A press is only believed when the window changed: on 24 Dec 2026 the button was pressed five times,
-        the window stayed as it was, and each time five seconds were waited for a calendar. So the first press that
-        changes nothing ends it, after one more button when the window has two that can be it."""
+        else why not, in one sentence. A way of pressing is only believed when the window changed: on 24 Dec 2026 the
+        button was pressed five times, the window stayed as it was, and each time five seconds were waited for a
+        calendar. The real Teams' button takes the press of UI Automation and does nothing, in its app and in a browser
+        (the first two checks against it), as Gmail's attach button does. So each way gets ``WAY_S`` to change the
+        window: the button's own action, on a second button too when the window has two that can be it, then a click
+        sent to the window. A window that changed is given ``OPEN_S`` to show its days, and nothing more is pressed
+        in it. "Opened" is only ever said of a reading that shows a calendar."""
         f = self.facts
-        found = calendar_buttons(self.page)
-        f["calendar_button"] = bool(found)
-        if not found:
+        f["calendar_button"] = bool(calendar_buttons(self.page))
+        if not f["calendar_button"]:
             return "its Calendar view is not showing, and Voxling found no Calendar button to open it"
-        was = _shape(self.page)
-        pressed = changed = False
-        for tries, (button, how) in enumerate(found[:2], 1):
-            if self.left() < 1.0:
-                break
-            f.update(calendar_tries=tries, calendar_by=how, calendar_role=button.role,
-                     calendar_in_view=button.n not in self.page.offscreen)
-            got = self.r.press(button)
-            f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
-            f["press_via"] = str(getattr(self.r, "last_via", "") or "?")
-            if got is False:
-                continue
-            pressed = True
-            if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), OPEN_S) and (
-                    self.view is not None or self.until(lambda: self.view is not None, OPEN_S)):
+        if self.fresh:
+            self.steady()
+            if self.view is not None:
                 return ""
-            changed = changed or _changed(was, _shape(self.page))
-            f["changed_after_press"] = changed
-            f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
-            if changed:
-                break  # something opened: another press could close it again
-        if not pressed:
+        tried: list[str] = []
+        done: list[str] = []  # the ways that went through to the app
+        changed = False
+        for way in self.ways("calendar"):
+            for index in (0, 1):
+                found = calendar_buttons(self.page)  # as the window has them now: what was read before may be gone
+                if index >= len(found) or self.left() < 1.0 or changed:
+                    break
+                button, how = found[index]
+                was = _shape(self.page)
+                f.update(calendar_tries=len(tried) + 1, calendar_by=how, calendar_role=button.role,
+                         calendar_in_view=button.n not in self.page.offscreen)
+                got = self.hit(button, way)
+                if way == "press":
+                    f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
+                    f["press_via"] = str(getattr(self.r, "last_via", "") or "?")
+                if got is False:
+                    tried.append(f"{way}:refused")
+                    continue
+                done.append(way)
+                if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), min(WAY_S, OPEN_S)) \
+                        and self.view is None:
+                    self.until(lambda: self.view is not None, OPEN_S)
+                if self.view is not None:
+                    f.update(calendar_ways="+".join([*tried, f"{way}:view"]), calendar_way=way)
+                    self.worked("calendar", way)
+                    return ""
+                changed = _changed(was, _shape(self.page))
+                tried.append(f"{way}:{'changed' if changed else 'same'}")
+        f.update(calendar_ways="+".join(tried), changed_after_press=changed)
+        f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
+        if not done:
             return "its Calendar view could not be opened: the Calendar button could not be pressed"
+        how = " and ".join(dict.fromkeys("pressed" if way == "press" else "clicked" for way in done))
         if not changed:
-            return "its Calendar button was pressed, but the window stayed as it was, so the Calendar view did not open"
-        return "its Calendar view opened, but its day could not be told"
+            return f"its Calendar view did not open: its Calendar button was {how}, and the window stayed as it was"
+        return (f"its Calendar view did not open: the window changed after its Calendar button was {how}, but it shows no "
+                "calendar that Voxling can read")
 
     def left_its_place(self) -> bool:
         """The very view of the event before Delete was pressed (``Spot``) still shows, with every other event in it, and the
@@ -768,10 +899,11 @@ class _Looker:
                 f["steps_away"] = steps
                 return f"{long_day(self.day)} is too far from the day the calendar shows"
             pressed, refused = 0, False
+            way = self.move_ways[min(f.get("moves_lost", 0), len(self.move_ways) - 1)]
             for _ in range(min(abs(steps), 10)):
                 if self.left() < 0.5:
                     break
-                if self.r.press(button) is False:
+                if self.hit(button, way) is False:
                     refused = True
                     break  # the page drew its buttons anew: read it and go on
                 pressed += 1
@@ -791,11 +923,15 @@ class _Looker:
             was, before = view.first, f["moves"] - pressed
             if not self.until(lambda: self.view is not None and self.view.first not in (None, was), MOVE_S):
                 # A press on a button that was drawn anew can also raise an error and do nothing: the press counted, and
-                # the calendar stayed. Once more, with the button the page has now; the day it shows then decides.
+                # the calendar stayed. Once more, with the button the page has now, and the other way of pressing it
+                # where there is one (a button that takes the press and does nothing); the day it shows then decides.
                 f["moves_lost"] = f.get("moves_lost", 0) + 1
                 if f["moves_lost"] > 1 or self.left() < 0.5:
                     return f"the calendar did not go to {long_day(self.day)}"
                 continue
+            if way != "press" or (self.page_only, "move") in _WORKED:
+                f["moves_way"] = way
+                self.worked("move", way)
             if pressed > 1:  # the last presses may still be on their way
                 self.until(lambda: self.view is not None and self.view.first is not None
                            and abs(self.steps(self.view)) <= abs(steps) - (f["moves"] - before), 0.6)
@@ -952,6 +1088,35 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
     log.info("calendar look: %s in %.1f s (%s)", out.state, time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in out.facts.items()))
     return out
+
+
+def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: float = 0.0, today: date | None = None,
+                  stop: threading.Event | None = None) -> tuple[Any, str]:
+    """The Calendar view of window ``hwnd``, opened with its own Calendar button when another view is showing, every way
+    ``look`` has (``_Looker.open_calendar``). It goes to no day. (the page that shows the calendar, "") or (None, why
+    not). Never raises."""
+    looker = _Looker(reader, hwnd, "", today or events.NOW().date(), "", page_only=page_only,
+                     seconds=seconds or 2 * WAY_S + OPEN_S + 2.0, fresh=False, today=today or events.NOW().date(),
+                     stop=stop, show_only=True)
+    started = time.monotonic()
+    try:
+        if not looker.read():
+            why = "the calendar's window could not be read"
+        elif looker.view is not None:
+            why = ""
+        elif form_open(looker.page):
+            why = "a new event's form is open there, and leaving it could lose what is in it"
+        else:
+            looker.facts["step"] = "open"
+            why = looker.open_calendar()
+    except _Stopped:
+        why = "it was stopped"
+    except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
+        log.info("calendar view failed (%s)", type(exc).__name__)
+        why = "the calendar could not be read"
+    log.info("calendar view: %s in %.1f s (%s)", "not showing" if why else "showing", time.monotonic() - started,
+             ", ".join(f"{k} {v}" for k, v in looker.facts.items()))
+    return (None if why else looker.page), why
 
 
 def reached(found: Look) -> bool:

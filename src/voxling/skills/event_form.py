@@ -655,7 +655,7 @@ def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place:
 def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, place: Place, until: float) -> tuple:
     windows = place.windows(new_only=True)
     if not windows:
-        return "unseen", "the form closed after Save, but no Teams window is left to look at the calendar in"
+        return "unseen", "no Teams window is left to look at the calendar in"
     # The window the form was in, unless it was a window of its own that is gone now.
     hwnd = hwnd if any(w.hwnd == hwnd for w in windows) else windows[0].hwnd
     day, at = start.date(), f"{start:%H:%M}"
@@ -674,8 +674,9 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
         if found.facts.get("out_of_time"):
             # The look had what was left of the time, and it was not enough: a look with its own time can still tell.
             return "unconfirmed", f"the form closed after Save, but there was no time left to look at the calendar ({seen})"
-        # No calendar to read: every other look would end the same way (24 Dec 2026: five of them, 41 seconds).
-        return "unseen", f"the form closed after Save, but {seen}"
+        # No calendar to read: every other look would end the same way (24 Dec 2026: five of them, 41 seconds). Why
+        # it could not be read, and nothing else: who tells it says that Save was pressed and the form closed, once.
+        return "unseen", seen
     new, unsure = _strays(hands, hwnd, subject, start, was, place, until, found)
     if len(new) == 1:
         (d, t), = new
@@ -869,11 +870,11 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
     if hwnd in was.forms:  # the user's own, not saved: never filled in, never saved, and no second one beside it
         return Web("left", was.forms[hwnd].judge(subject, start)[1], "tab", hwnd=hwnd)
     if cc.view_of(page, today) is None:  # its chat, or another view: the calendar first
-        button = cc.calendar_button(page)
-        if button is None or hands.press(button) is False:
+        if cc.calendar_button(page) is None:
             log.info("teams in the browser: the tab shows no calendar and no Calendar button")
             return None
-        page = _page_until(hands, hwnd, lambda p: cc.view_of(p, today) is not None, cc.OPEN_S, stop)
+        # Every way the look has: on 24 Dec 2026 the real Teams' button took one press in a tab and nothing happened.
+        page, _why = cc.show_calendar(hands, hwnd, page_only=True, today=today, stop=stop)
         if page is None:
             log.info("teams in the browser: the Calendar view did not open in the tab")
             return None

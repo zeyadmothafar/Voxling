@@ -7,12 +7,17 @@
      &open=chat      Teams shows its chat, not its calendar
      &after=chat     ... and goes back to it when the form closes (Teams started by its link, 24 Dec 2026)
      &deadcal=1      the Calendar button takes the press and nothing happens
+     &deadcal=press  ... and opens only for a click that came after the pointer moved onto it (the real Teams, 24 Dec
+                     2026: UI Automation's press did nothing);  &deadnav=press  the same of previous and next
      &new=0          the calendar has no New event button
      &formdelay=900  a link's form shows after so long;  &savedelay=2500  the saved event shows after so long
      &launcher=1     Teams' launcher page first, with "Use the web app instead"
      &lands=2026-12-24  Teams puts the saved event on this day
      A link: #/l/meeting/new?subject=..&startTime=..&endTime=.. in the address, or written into the "Link" box (the
-     test's way of sending the app a link). The note at the end says what was saved and what was pressed. -->
+     test's way of sending the app a link). The note at the end says what was saved and what was pressed.
+     An event that is pressed shows its card (its name, its times, Edit, Delete, More options); Delete asks "Delete
+     event?" with Delete and Cancel. What the real Teams shows there is not known to this page: it is the card that
+     tests/test_calendar_change.py has. -->
 <html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
 <style>
   body { margin: 0; font: 14px "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden }
@@ -22,6 +27,7 @@
   #grid { position: relative; height: 1920px }
   .hour { position: absolute; left: 0; width: 60px }
   .event { position: absolute; text-align: left; background: #dde; overflow: hidden }
+  #card { position: fixed; left: 320px; top: 220px; background: #fff; border: 1px solid #888; padding: 10px; z-index: 5 }
   form input { display: block; margin: 6px 0; width: 260px }
   #link { position: fixed; right: 0; bottom: 0; width: 60px; opacity: .3 }
 </style></head><body>
@@ -42,13 +48,47 @@ const mins = s => { const [h, m] = s.split(":").map(Number); return h * 60 + m; 
 const readClock = t => { const m = /^(\d+):(\d\d) ?(AM|PM)$/i.exec(t.trim()); return m ? (m[1] % 12 + (m[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + Number(m[2]) : NaN; };
 const events = q.getAll("event").map(e => e.split("|")).map(([title, day, a, b]) => ({title, day, a: mins(a), b: mins(b)}));
 const today = D(q.get("today")), main = document.getElementById("main"), pressed = [];
+// What a page can tell a press by UI Automation from, measured in Chrome on 24 Dec 2026: nothing in the click itself
+// (trusted, at the control's place, from a mouse, with pointerdown to mouseup before it), only that the pointer never
+// came onto the control first: no pointerover, pointerenter, mouseover or mousemove. A click sent to the window brings
+// all of them. So a control that goes by where the pointer is takes the press and does nothing.
+// The control knows the pointer is on it from when it came until it leaves, and goes by that when the button goes down.
+const over = new WeakSet(), armed = new WeakSet();
+document.addEventListener("pointerover", e => over.add(e.target), true);
+document.addEventListener("pointerout", e => over.delete(e.target), true);
+document.addEventListener("pointerdown", e => { if (over.has(e.target)) armed.add(e.target); else armed.delete(e.target); }, true);
+const byMouse = e => { const yes = armed.has(e.currentTarget); armed.delete(e.currentTarget); return yes; };
+const dead = (name, mouse) => q.get(name) === "1" || (q.get(name) === "press" && !mouse);
 let day = today, view = q.get("open") === "chat" ? "chat" : "calendar", form = null;
 const note = () => document.getElementById("log").setAttribute("aria-label",
   `saved ${events.map(e => `${e.title} ${e.day} ${clock(e.a)}-${clock(e.b)}`).join("; ")} | pressed ${pressed.join(",")}`);
 const start = () => add(day, -((day.getDay() + 6) % 7));
 
+// ---- an event's card, and the question before it is deleted
+function closeCard() { const c = document.getElementById("card"); if (c) c.remove(); }
+function card(e) {
+  closeCard();
+  const c = document.createElement("div");
+  c.id = "card";
+  c.innerHTML = `<div></div><div>${clock(e.a)} - ${clock(e.b)}</div><button>Edit</button><button id="del">Delete</button>
+    <button aria-label="More options">...</button>`;
+  c.firstChild.textContent = e.title;
+  document.body.append(c);
+  document.getElementById("del").onclick = () => {
+    pressed.push("delete"); note(); closeCard();
+    const a = document.createElement("div");
+    a.id = "card"; a.setAttribute("role", "alertdialog"); a.setAttribute("aria-label", "Delete event?");
+    a.innerHTML = `<div>Delete event?</div><button id="yes">Delete</button><button id="no">Cancel</button>`;
+    document.body.append(a);
+    document.getElementById("no").onclick = closeCard;
+    document.getElementById("yes").onclick = () => { pressed.push("deleted"); events.splice(events.indexOf(e), 1);
+      closeCard(); if (view === "calendar") calendar(); note(); };
+  };
+}
+
 function calendar() {
   view = "calendar";
+  closeCard();
   const s = start();
   main.innerHTML = `<div role="toolbar"><button id="todayb">Today</button>
     <button id="prev" aria-label="Go to previous week ${long(add(s, -7))}">&lt;</button>
@@ -58,8 +98,10 @@ function calendar() {
     <div id="scroll" tabindex="0" role="region" aria-label="Calendar grid"><div id="grid"></div></div>`;
   for (let i = 0; i < 7; i++)
     heads.insertAdjacentHTML("beforeend", `<div role="heading" aria-level="2" style="flex:1">${full(add(s, i))}</div>`);
-  prev.onclick = () => { pressed.push("prev"); day = add(day, -7); calendar(); note(); };
-  next.onclick = () => { pressed.push("next"); day = add(day, 7); calendar(); note(); };
+  prev.onclick = e => { const m = byMouse(e); pressed.push(m ? "prev by click" : "prev"); note(); if (dead("deadnav", m)) return;
+    day = add(day, -7); calendar(); note(); };
+  next.onclick = e => { const m = byMouse(e); pressed.push(m ? "next by click" : "next"); note(); if (dead("deadnav", m)) return;
+    day = add(day, 7); calendar(); note(); };
   const fresh = document.getElementById("new");
   if (fresh) fresh.onclick = () => { pressed.push("new"); note(); const now = new Date();
     const a = Math.min(22 * 60, (now.getHours() + 1) * 60); open({title: "", day: iso(today), a, b: a + 30}, 150); };
@@ -73,13 +115,14 @@ function calendar() {
     b.style = `top:${e.a / 60 * H}px;height:${Math.max(24, (e.b - e.a) / 60 * H)}px;left:${60 + i * w}px;width:${w - 6}px`;
     b.setAttribute("aria-label", `Event icon, ${e.title}, ${clock(e.a)} to ${clock(e.b)}, ${full(D(e.day))}`);
     b.innerHTML = `<span>${e.title}</span>`;
-    b.onclick = () => { pressed.push("event"); note(); };
+    b.onclick = () => { pressed.push("event"); note(); card(e); };
     grid.append(b);
   }
   document.getElementById("scroll").scrollTop = 8 * H;
 }
 function chat() {
   view = "chat";
+  closeCard();
   main.innerHTML = "<h1>Chat</h1>" + Array.from({length: 40}, (_, i) => `<p>Message ${i + 1}</p>`).join("");
 }
 function show() { view === "chat" ? chat() : calendar(); }
@@ -121,7 +164,8 @@ function link(text) {
   return true;
 }
 document.getElementById("link").oninput = ev => { if (link(ev.target.value)) { pressed.push("link"); ev.target.value = ""; note(); } };
-document.getElementById("cal").onclick = () => { pressed.push("calendar"); note(); if (!q.get("deadcal") && !form) calendar(); };
+document.getElementById("cal").onclick = e => { const m = byMouse(e); pressed.push(m ? "calendar by click" : "calendar"); note();
+  if (!dead("deadcal", m) && !form) calendar(); };
 document.getElementById("chatb").onclick = () => { if (!form) chat(); };
 
 if (q.get("launcher")) {

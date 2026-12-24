@@ -53,7 +53,8 @@ def fast(monkeypatch):
     for module, values in ((ef, {"GAP_S": 0.001, "STEADY_S": 0.02, "SET_S": 2.0, "STRAY_S": 1.0, "READ_S": 0.3, "LOOK_S": 2.0,
                                  "SPARE_S": 0.05, "NEW_FORM_S": 0.3, "LOAD_S": 0.5, "WEB_SAVE_S": 0.3, "BEFORE_S": 0.5}),
                            (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
-                           (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001}),
+                           (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001,
+                                 "_WORKED": {}}),
                            (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW})):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value, raising=False)
@@ -73,11 +74,17 @@ class Window(TeamsWindow):
     ``save_name``: what the form's Save is (its fields read right in a browser, and no button called Save was there);
     ``unnamed_save``: its Save has no name of its own, so the page lists only the text inside it; ``save_after``: its
     Save shows so many seconds after its fields; ``two_saves``: a second Save in view; ``unnamed_title``: the page does
-    not list the title field (the form shows in the window's controls only)."""
+    not list the title field (the form shows in the window's controls only).
+
+    As it was in the second check against it, the same day: ``dead_calendar`` with ``click_opens``: the Calendar button
+    takes the press of UI Automation and nothing happens, and a click in the window opens the view; ``dead_moves``: the
+    same of next and previous; ``settles``: so many readings after the form closed the window is still drawing, each
+    one different from the last."""
 
     def __init__(self, entries=(), *, dead_calendar=False, new_button="New event", read_s=0.0, url="https://teams.microsoft.com/v2/",
                  closes_after=0.0, fill_s=0.0, save_keeps=False, cut_form=False, save_role="button", save_name="",
-                 unnamed_save=False, save_after=0.0, two_saves=False, unnamed_title=False, **kw):
+                 unnamed_save=False, save_after=0.0, two_saves=False, unnamed_title=False, click_opens=False,
+                 dead_moves=False, settles=0, **kw):
         kw = {"at": TODAY, **kw}
         super().__init__(entries, **kw)
         self.dead_calendar, self.new_button, self.read_s, self.url = dead_calendar, new_button, read_s, url
@@ -85,6 +92,8 @@ class Window(TeamsWindow):
         self.cut_form, self.save_role, self.save_name, self.unnamed_save = cut_form, save_role, save_name, unnamed_save
         self.save_after, self.two_saves, self.unnamed_title = save_after, two_saves, unnamed_title
         self.cut_now, self.opened = False, 0.0
+        self.click_opens, self.dead_moves, self.settles, self.drawing = click_opens, dead_moves, settles, 0
+        self.clicked: list[str] = []
         self.closing: float | None = None
         self.launcher = self.sign_in = False
         self.waiting: str | None = None  # a link whose form shows once the launcher page is left
@@ -97,6 +106,29 @@ class Window(TeamsWindow):
     def put(self, *a, **k):
         self.opened = time.monotonic()
         return super().put(*a, **k)
+
+    def _store(self):
+        super()._store()
+        self.drawing = self.settles
+
+    def _moves(self, item) -> bool:
+        _cal, nxt, prv = WORDS[self.lang][:3]
+        return item.name.startswith((nxt.split("{")[0], prv.split("{")[0]))
+
+    def click(self, hwnd, item):
+        """A click sent to the window at the control's place: what a click by hand does there."""
+        assert self.new is None, "nothing is clicked while a form is open"
+        assert item.name == WORDS[self.lang][0] or self._moves(item), "only the Calendar button, next and previous are clicked"
+        self.clicked.append(item.name)
+        if item.name == WORDS[self.lang][0]:
+            self.showing = self.showing or self.click_opens
+            return True
+        was, self.dead_moves = self.dead_moves, False
+        try:
+            return bool(self.press(item))
+        finally:
+            self.dead_moves = was
+            self.pressed.pop()  # it was clicked, not pressed
 
     def _form(self):
         rows = super()._form()
@@ -134,6 +166,10 @@ class Window(TeamsWindow):
         if self.new is None and self.showing and self.new_button and not out.error:
             out.items.append(Element(len(out.items) + 2000, "button", self.new_button, rect=(260, 5, 120, 30),
                                      screen_rect=(260, 5, 120, 30), ref=(self, "new event")))
+        if self.new is None and self.drawing > 0 and not out.error:  # still drawing: fewer of these with every reading
+            out.items += [Element(3000 + i, "text", f"row {i}", screen_rect=(100, 300 + i, 200, 1), ref=(self, "row"))
+                          for i in range(self.drawing * 40)]
+            self.drawing -= 1
         out.url = self.url
         return out
 
@@ -171,6 +207,9 @@ class Window(TeamsWindow):
             self.put("", TODAY, 9 * 60 + 30, 10 * 60)  # as Teams opens it: no title, today, half an hour
             return True
         if self.new is None and self.dead_calendar and item.name == WORDS[self.lang][0]:
+            self.pressed.append(item.name)
+            return True
+        if self.new is None and self.dead_moves and self._moves(item):
             self.pressed.append(item.name)
             return True
         return super().press(item)
@@ -227,6 +266,9 @@ class App(TeamsApp):
     def front(self, hwnd):
         self.fronted += 1
         return True
+
+    def click(self, hwnd, item):
+        return item.ref[0].click(hwnd, item)
 
     def launch(self, _browser, url):
         """A link opened in the browser: a new tab, in front, which is all the window shows then."""
@@ -1209,3 +1251,137 @@ def test_in_the_tab_a_form_whose_controls_only_come_in_part_is_filled_in_and_sav
         out = desk.say(app="teams_web")
     assert out.get("verified") is True and MADE in page.entries and not desk.app.launched, (out, caplog.text[-500:])
     assert "its page shows the form" in caplog.text and page.pressed.count("Save") == 1
+
+
+# =========================================================================== 6. the second check against the real Teams
+#
+# 24 Dec 2026, 18:06 (the Teams app, started by the check, the PC unattended): the form opened, read right and was saved,
+# and the form closed. Teams showed its chat again. Its Calendar button, known by its id, took the press of UI Automation
+# ("press ok", by Invoke) and the window stayed as it was, in that look and in the three after it. The first look said
+# "its Calendar view opened, but its day could not be told": the window had still been drawing when the button was
+# pressed. So nothing could be confirmed or deleted, and the check's own event stayed on the calendar.
+
+
+def test_a_calendar_button_that_takes_the_press_and_does_nothing_is_clicked_and_the_event_is_found(monkeypatch, caplog):
+    window = Window(showing=False, dead_calendar=True, click_opens=True, kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert out["verified"] is True and out["data"]["saved"] is True, out
+    assert window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar"], (window.pressed, window.clicked)
+    assert MADE in window.entries and window.pressed.count("Save") == 1
+    look = looks(caplog)[0]
+    assert len(looks(caplog)) == 1 and "calendar_ways press:same+click:view" in look and "calendar_way click" in look, look
+
+
+def test_the_way_that_opened_the_calendar_comes_first_the_next_time(monkeypatch, caplog):
+    """The press that does nothing costs its wait each time: after a click opened the view, the next look clicks."""
+    window = Window([MADE], showing=False, dead_calendar=True, click_opens=True)
+    desk = Desk(App(window), monkeypatch)
+    assert desk.check("is the dummy event on my calendar on Friday the 1st at 7 pm", title=TITLE, when=WHEN)["verified"] is True
+    window.showing = False  # the user went back to the chat
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        again = desk.check("and now?", title=TITLE, when=WHEN)
+    assert again["verified"] is True, again
+    assert window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar", "Calendar"], (window.pressed, window.clicked)
+    assert "calendar_ways click:view" in looks(caplog)[-1]
+    # ... and a button whose own press works again is pressed, with nothing kept
+    window.showing, window.dead_calendar = False, False
+    monkeypatch.setattr(window, "click_opens", False)
+    assert desk.check("once more", title=TITLE, when=WHEN)["verified"] is True and not cc._WORKED
+
+
+def test_when_no_way_opens_the_calendar_it_is_said_once_and_never_as_opened(monkeypatch, caplog):
+    """"the form closed after Save, but its Calendar view opened, but its day could not be told", next to three looks that
+    said it did not open: the user would have heard both."""
+    window = Window(showing=False, dead_calendar=True, kind="fields", settles=3)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    text = out["summary"]
+    assert MADE in window.entries and out["data"].get("unconfirmed") and "verified" not in out, out
+    assert window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar"]  # each way once, and no more
+    assert "its Calendar view did not open: its Calendar button was pressed and clicked, and the window stayed as it was" in text
+    assert text.count("the form closed") == 1 and "view opened" not in text and "could not be told" not in text, text
+    look = looks(caplog)[0]
+    assert "calendar_ways press:same+click:same" in look and "changed_after_press False" in look, look
+    # ... and the check right after says the same thing, once
+    again = desk.check()
+    assert "did not open" in again["summary"] and "view opened" not in again["summary"], again
+    assert " but " not in again["data"]["why"] and again["summary"].count("did not open") == 1, again
+
+
+def test_a_window_that_is_still_drawing_is_not_a_calendar_button_that_worked(monkeypatch, caplog):
+    """The form was closing while the button was pressed: the window changed, and not for the button. It is waited for
+    first, so the press is judged by what it changed, and the click still gets its turn."""
+    window = Window(showing=False, dead_calendar=True, click_opens=True, kind="fields", settles=3)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert out["verified"] is True and window.clicked == ["Calendar"], (out, looks(caplog))
+    assert "press:same+click:view" in looks(caplog)[0]
+
+
+def test_a_window_that_changed_and_shows_no_calendar_is_never_told_as_opened():
+    """The button opened something Voxling can't read as a calendar: said as that, and nothing more is pressed in it."""
+    cal = Window([MADE], showing=False, dead_calendar=True)
+    page, real = cal.page, cal.press
+
+    def other(*a, **k):
+        out = page(*a, **k)
+        if "Calendar" in cal.pressed:  # something else shows now
+            out.items += [Element(4000 + i, "text", f"panel {i}", screen_rect=(300, 300 + i, 200, 1), ref=(cal, "panel"))
+                          for i in range(60)]
+        return out
+
+    cal.page, cal.press = other, real
+    got = cc.look(cal, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "unknown" and "did not open" in got.why and "the window changed" in got.why, got.why
+    assert "opened" not in got.why.replace("did not open", "") and cal.clicked == [] and cal.pressed.count("Calendar") == 1
+    assert got.facts["calendar_ways"] == "press:changed" and got.facts["changed_after_press"] is True
+
+
+def test_next_and_previous_that_take_the_press_and_do_nothing_are_clicked(monkeypatch, caplog):
+    """What holds for the Calendar button can hold for the calendar's own buttons: the day is still got to."""
+    window = Window([MADE], dead_moves=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my calendar on Friday the 1st at 7 pm", title=TITLE, when=WHEN)
+    assert out["verified"] is True and window.at == date(2026, 12, 31), (out, looks(caplog))
+    assert len(window.clicked) == 1 and "moves_lost 1" in looks(caplog)[0] and "moves_way click" in looks(caplog)[0]
+    window.at = TODAY
+    assert desk.check("and again", title=TITLE, when=WHEN)["verified"] is True
+    assert len(window.clicked) == 2 and len(window.pressed) == 1, "the way that moved it comes first the next time"
+
+
+def test_show_me_that_day_opens_the_calendar_by_a_click_when_the_press_does_nothing(monkeypatch):
+    window = Window(showing=False, dead_calendar=True, click_opens=True)
+    out = Desk(App(window), monkeypatch).check("open my Teams calendar on Friday the 1st, I want to see it", when="Friday 1 January")
+    assert out["ok"] and out["data"]["shown"] is True and window.clicked == ["Calendar"], out
+
+
+def test_a_click_goes_to_the_window_alone_and_only_while_the_control_is_where_it_was(monkeypatch):
+    """``WindowReader.click``: nothing is sent for a control that moved or is gone since it was read, or that has no
+    place on the screen."""
+    sent = []
+    reader = cc.WindowReader.__new__(cc.WindowReader)
+    reader.uia = SimpleNamespace(is_current=lambda item: item.name != "moved")
+    monkeypatch.setattr(cc, "_post_click", lambda hwnd, x, y: sent.append((hwnd, x, y)) or "inner")
+    there = Element(1, "button", "Calendar", screen_rect=(10, 100, 80, 50))
+    assert reader.click(5, there) is True and sent == [(5, 50, 125)] and reader.last_to == "inner"
+    assert reader.click(5, Element(2, "button", "moved", screen_rect=(10, 100, 80, 50))) is False
+    assert reader.click(5, Element(3, "button", "Calendar", screen_rect=(0, 0, 0, 0))) is False and len(sent) == 1
+
+
+def test_in_the_tab_a_calendar_button_that_ignores_the_press_is_clicked_and_the_event_is_made_there(monkeypatch, caplog):
+    """The first check against the real Teams, in Chrome: one press, "the Calendar view did not open in the tab", and the
+    event went through Teams' link into one more tab."""
+    page = Window(hwnd=9, kind="fields", showing=False, dead_calendar=True, click_opens=True)
+    desk = Desk(App(page, browser="chrome"), monkeypatch, front=chrome())
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams_web")
+    assert out["verified"] is True and MADE in page.entries and not desk.app.launched, (out, desk.app.launched)
+    assert page.clicked == ["Calendar"] and page.pressed[:2] == ["Calendar", "new event"], (page.clicked, page.pressed)
+    seen = [r.getMessage() for r in caplog.records if r.getMessage().startswith("calendar view:")]
+    assert len(seen) == 1 and "showing" in seen[0] and "calendar_ways press:same+click:view" in seen[0], seen
+    assert TITLE not in seen[0]

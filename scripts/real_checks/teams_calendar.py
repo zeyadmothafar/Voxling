@@ -5,14 +5,22 @@
     python scripts/real_checks/teams_calendar.py --real --only app    # one part: pick, app or web (comma-separated)
     python scripts/real_checks/teams_calendar.py --real --only web --browser chrome
     python scripts/real_checks/teams_calendar.py --real --out result.json
+    python scripts/real_checks/teams_calendar.py --real --only app --clean-title "Voxling test 1A2B3C" --day 2027-01-07
 
 It calls the calendar skills themselves (``office.calendar_event``, ``office.calendar_check``) through the skill runner:
 no voice, no Gemini Live, no screen job. What it does, in this order:
 
 1. **pick**: which Teams ``events.pick`` chooses with a Teams page in a browser in front, and with the Teams app in front.
-2. **app**: makes one event in the Teams app, asks the check right after (it must not look again), shows today and then
-   the event's day, looks the event up on its day, deletes it, and looks whether it is gone.
+2. **app**: shows the Calendar view (``app_calendar``: when that can't be done, nothing is made, because an event made
+   then could not be looked up or deleted), makes one event in the Teams app, asks the check right after (it must not
+   look again), shows today and then the event's day, looks the event up on its day, deletes it, and looks whether it
+   is gone.
 3. **web**: the same in Teams in a browser (in the Teams tab that is open; through Teams' link when there is none).
+
+``--clean-title`` with ``--day`` makes nothing: it deletes one event an earlier run left behind. The title must be one of
+the check's own ("Voxling test" and six characters of 0-9 and A-F), given exactly. It looks at that day; with exactly one
+event of that title there it deletes that one and looks whether it is gone; with none, or more than one, it changes
+nothing. ``--only app`` (the default) or ``--only web`` says in which Teams.
 
 The user's limits, and how they are kept:
 
@@ -27,7 +35,9 @@ The user's limits, and how they are kept:
   and when one shows an event form or a draft the check did not make, the part is not run (``blocked``), and nothing
   in that Teams is pressed.
 * The check stands between the skills and their hands (``Guard``): what a skill presses or fills in after its step was
-  ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow.
+  ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow. A
+  click sent to a window (the skills' way for a button whose own press does nothing) goes through for the Calendar
+  button and the calendar's next and previous only; the pointer is never moved.
 * What it made it deletes, and looks whether it is gone. Whether something was made is decided from what was pressed
   and filled in, not from what the skill answered: a skill that pressed Save and then failed has its event looked for
   all the same. What it could not see gone is named in ``left_behind``, by its own title, day and time only.
@@ -95,10 +105,14 @@ PARTS = ("pick", "app", "web")
 # The most a step may take. The skills have their own, shorter, limits; these only stop a step that hangs.
 START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
-LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "make": 45.0, "facts": 14.0, "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0,
-          "gone": 13.0}
+LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
+          "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
+OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
+NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
+               "nothing was made")
+NOT_CALENDAR = "a click on a control that is not the Calendar button, next or previous"
 SAVE_PRESSED = "an event that Save was pressed for (the skill did not say how it ended)"
 # The step a thread was started in (``asyncio.to_thread`` carries it along): 0 = none.
 STEP: contextvars.ContextVar[int] = contextvars.ContextVar("voxling_real_check_step", default=0)
@@ -116,9 +130,10 @@ PLAN = f"""Without --real nothing is touched. With --real, against the Teams tha
 
   pick   bring a browser window that shows Teams to the front and ask events.pick which Teams it takes; the same with
          the Teams app in front. Nothing is made.
-  app    start the Teams app when it is not running; make one event "{PREFIX} <code>" on the day {DAYS_AHEAD} days ahead
-         at {AT['app']} in it, no attendees; ask the check right after (no second look); show today, then that day;
-         look the event up on its day; delete it (only when exactly one event has that title); look whether it is gone.
+  app    start the Teams app when it is not running; show its Calendar view (when that can't be done, nothing is made);
+         make one event "{PREFIX} <code>" on the day {DAYS_AHEAD} days ahead at {AT['app']} in it, no attendees; ask the
+         check right after (no second look); show today, then that day; look the event up on its day; delete it (only
+         when exactly one event has that title); look whether it is gone.
   web    the same at {AT['web']} in Teams in a browser, in a tab of its own that it opens with Teams' address
          (--browser). A Teams tab that was open before is not used (--use-open-tab: it is the check's own).
          --via-link: through Teams' link, in one more tab.
@@ -131,6 +146,9 @@ It never has attendees, never presses Send, never opens an event without the che
 part presses anything it reads its Teams windows, and does not run when an event form or a draft is open there that
 it did not make. After a make that did not end saved it writes what the window shows of a form, in kinds
 ("*_form_facts", reads only). The result is a JSON file (--out), with no text of the calendar or the screen.
+
+  --clean-title "{PREFIX} <code>" --day <yyyy-mm-dd>   makes nothing: looks at that day in the Teams of --only (app,
+         or web) and deletes the one event with exactly that title; with none or more than one it changes nothing.
 """
 
 # What a skill's summary says, as marks of the check's own: the summary itself is not written (it can quote a form).
@@ -141,7 +159,12 @@ MARKS = ("NOT made", "NOT saved", "NOT sent", "Not done", "Not shown", "Not know
          "Nothing was pressed")
 DATA_KEYS = ("app", "saved", "opened", "date", "start", "teams", "shown", "deleted", "sent", "ask_user", "instead", "reason",
              "unconfirmed", "browser", "why", "state")
-KEEP = ("calendar look:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
+# Of a calendar look's own facts (``calendar_check.Look.facts``): counts, kinds and states, never a name.
+LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated", "cut", "form_in_controls", "calendar_button",
+             "calendar_tries", "calendar_by", "calendar_role", "calendar_in_view", "calendar_press", "press_via",
+             "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
+             "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time")
+KEEP = ("calendar look:", "calendar view:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
 # Names a button for a new event may have: which of them the page has is reported, never a name that is not in this list.
@@ -155,6 +178,18 @@ DISCARD = frozenset(("discard", "discard changes", "discard draft", "descartar",
                      "تجاهل", "تجاهل التغييرات"))
 _SENDS = re.compile(r"\b(?:send|cancel meeting|cancel event|cancel the meeting|cancellation|forward|reply|invite)\b|"
                     r"إرسال|ارسال|enviar|envoyer|verzenden|versturen", re.I)
+
+
+def calendar_control(item: Any, today: date) -> bool:
+    """The Calendar button, or the calendar's next or previous: the only controls a click is ever sent to."""
+    from types import SimpleNamespace
+
+    from voxling.skills import calendar_check as cc
+
+    try:
+        return bool(cc.calendar_buttons(SimpleNamespace(items=[item], offscreen=set()))) or cc._nav(item, today) is not None
+    except Exception:  # noqa: BLE001 - a control that can't be judged is not one of them
+        return False
 
 
 def allowed_press(item: Any, titles: list[str], is_entry: Callable[[Any], bool]) -> str:
@@ -311,6 +346,8 @@ class Guard:
             elif name == "press":
                 kind = "press_ok" if out is True else "press_raised" if out is None else "press_refused"
                 check.spent.setdefault(kind, [0, 0.0])[0] += 1
+            elif name == "click":
+                check.spent.setdefault("click_sent" if out else "click_not_sent", [0, 0.0])[0] += 1
 
     def page(self, hwnd: Any = 0, *a: Any, **k: Any) -> Any:
         out = self._timed("page", lambda: self._inner.page(hwnd, *a, **k))
@@ -342,6 +379,17 @@ class Guard:
         if events.save_like(getattr(item, "name", "")):
             check.acts["save"] = check.acts.get("save", 0) + 1
         return self._timed("press", lambda: self._inner.press(item))
+
+    def click(self, hwnd: Any, item: Any) -> Any:
+        """A click sent to the window at a control's place: for the Calendar button, next and previous only."""
+        check = self._check
+        if self._late() or self._old_tab(item):
+            return False
+        if not calendar_control(item, check.today):
+            check.refused[NOT_CALENDAR] += 1
+            return False
+        check.acts["click"] = check.acts.get("click", 0) + 1
+        return self._timed("click", lambda: self._inner.click(hwnd, item))
 
     def fill(self, item: Any, text: str) -> Any:
         from voxling.skills import calendar_change as ch
@@ -381,14 +429,19 @@ class Check:
     """One run: its clock, its steps, its events, and the result as it stands."""
 
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
-                 use_open_tab: bool = False, via_link: bool = False, no_start: bool = False) -> None:
+                 use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
+                 clean: dict[str, str] | None = None) -> None:
+        if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
+                                  or len([p for p in parts if p in ("app", "web")]) != 1):
+            raise ValueError("clean: a title of the check's own, and one of app and web")
+        self.clean = clean  # {"title", "day", "at"}: delete that one event of an earlier run, and make nothing
         self.out, self.parts, self.browser = out, parts, browser
         self.use_open_tab, self.via_link, self.no_start = use_open_tab, via_link, no_start
         self.tabs_before: dict[int, str] = {}  # browser windows in which nothing is done while they show this title; never written
         self.opened = 0  # tabs the check opened, with Teams' own address
         self.began = time.monotonic()
         self.today = today or date.today()
-        self.day = self.today + timedelta(days=DAYS_AHEAD)
+        self.day = date.fromisoformat(clean["day"]) if clean else self.today + timedelta(days=DAYS_AHEAD)
         self.tap = Tap()
         self.spent: dict[str, list] = {}  # what the skills' hands did in the step: [how often, seconds]
         self.acts: dict[str, int] = {}  # what went through to the app in the step: press, save (a press on Save), fill
@@ -401,7 +454,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 3, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 4, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
 
@@ -445,7 +498,7 @@ class Check:
 
     def left_behind(self) -> list[dict[str, str]]:
         return [{"title": e["title"], "day": e["day"], "at": e["at"], "where": e["where"], "what": e["status"]}
-                for e in self.events.values() if e["status"] not in ("not made", "gone")]
+                for e in self.events.values() if e["status"] not in ("not made", "gone", "not there")]
 
     def write(self, stopped: str = "") -> None:
         with self.lock:
@@ -782,8 +835,12 @@ async def run(check: Check) -> dict[str, Any]:
         find = app_window if place == "app" else web_window
         every = app_windows if place == "app" else web_windows
         page_only = place == "web"
-        title = f"{PREFIX} {secrets.token_hex(3).upper()}"
+        clean = check.clean
+        title = clean["title"] if clean else f"{PREFIX} {secrets.token_hex(3).upper()}"
         ev = {"title": title, "day": check.day.isoformat(), "at": AT[place], "where": app, "status": "not made"}
+        if clean:  # an event an earlier run left: named until it is seen gone, or seen not to be on that day
+            ev.update(day=clean["day"], at=clean.get("at") or "", status="an event that may be on the calendar")
+            check.result["clean"] = {"title": title, "day": ev["day"], "state": "not looked at"}
         check.events[place] = ev
         more: dict[str, Any] = {"browser": check.browser} if check.browser and place == "web" else {}
         if check.via_link and place == "web":
@@ -793,7 +850,7 @@ async def run(check: Check) -> dict[str, Any]:
             if not (check.use_open_tab and events._front_calendar(w)[0] == "teams_web")}
 
         def when() -> str:
-            return f"{ev['day']} {ev['at']}"
+            return f"{ev['day']} {ev['at']}".strip()
 
         def read_once(window: Any) -> Any:
             reader = cc.READER()
@@ -924,6 +981,34 @@ async def run(check: Check) -> dict[str, Any]:
 
             return await asyncio.to_thread(read)
 
+        async def calendar() -> tuple[str, dict[str, Any]]:
+            """Before anything is made: can the Calendar view be shown? On 24 Dec 2026 an event was made in the real
+            Teams, its Calendar view would not open, and the event stayed on the user's calendar. Presses (and, when a
+            press changes nothing, clicks) the Calendar button and next or previous only."""
+            stop = threading.Event()
+
+            def show() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                fronted = to_front(window)
+                reader = cc.READER()
+                try:
+                    got = cc.look(reader, window.hwnd, "", check.today, page_only=page_only, show_only=True,
+                                  seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
+                finally:
+                    reader.close()
+                facts = {"fronted": fronted, "state": got.state, **{k: got.facts[k] for k in LOOK_KEYS if k in got.facts}}
+                if got.state != "shown":
+                    return "failed", {**facts, "why": check.scrub(got.why, 200)}
+                return "ok", facts
+
+            try:
+                return await asyncio.to_thread(show)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
         async def make() -> tuple[str, dict[str, Any]]:
             ev["status"] = "an event that may be on the calendar"  # named from here on, until it is seen to be gone
             mark = len(check.tap.lines)
@@ -1023,6 +1108,8 @@ async def run(check: Check) -> dict[str, Any]:
                         facts: dict[str, Any] = {"state": got.state, "why": check.scrub(got.why, 200), "in_view": got.in_view,
                                                  "entries": got.entries,
                                                  "copies": got.match.copies if got.match is not None else 0}
+                        if got.match is not None and re.fullmatch(r"\d\d:\d\d", str(got.match.time or "")):
+                            facts["at"] = got.match.time  # the check's own event: when the calendar shows it
                         if got.state in ("found", "absent", "other_time"):
                             page = reader.page(window.hwnd, page_only)
                             view = None if page.error else cc.view_of(page, check.today)
@@ -1052,6 +1139,43 @@ async def run(check: Check) -> dict[str, Any]:
             return ("ok" if facts.get("deleted") is True else "unconfirmed" if facts.get("deleted") is None and facts["ok"]
                     else "failed"), facts
 
+        async def cleaning(calendar_shows: bool) -> None:
+            """``--clean-title``: the one event of that title on that day is deleted, and seen to be gone. None there, or
+            more than one: nothing is changed. Nothing is made, and no field is typed into."""
+            told = check.result["clean"]
+            cc.KEEP_S = 0.0
+            if not calendar_shows:
+                told["state"] = "the Calendar view could not be shown: nothing was changed"
+                return
+            seen = await check.step(f"{place}_look", LIMITS["look"], look(False, "found"),
+                                    keep=LIMITS["delete"] + LIMITS["gone"])
+            facts = seen["facts"]
+            if facts.get("state") == "absent":
+                ev["status"], told["state"] = "not there", "none of that title on that day: nothing was changed"
+                return
+            if facts.get("state") != "found":
+                told["state"] = "that day could not be read: nothing was changed"
+                return
+            if facts.get("copies") != 1 or facts.get("own_title") != 1:
+                ev["status"] = "an event on the calendar (not deleted: its title did not match exactly one event)"
+                told["state"] = "more than one of that title on that day: nothing was changed"
+                return
+            ev["status"] = "an event on the calendar"
+            ev["at"] = facts.get("at") or ev["at"]
+            before = facts.get("on_page")
+            await check.step(f"{place}_delete", LIMITS["delete"], delete, keep=LIMITS["gone"])
+            gone = await check.step(f"{place}_gone", LIMITS["gone"], look(False, "absent"))
+            if gone["facts"].get("state") == "absent":
+                ev["status"], told["state"] = "gone", "deleted"
+                after = gone["facts"].get("on_page")
+                if isinstance(before, int) and isinstance(after, int):
+                    gone["facts"]["others_changed"] = after != before - 1
+            elif gone["facts"].get("state") == "found":
+                ev["status"], told["state"] = "an event on the calendar (Delete did not remove it)", "not deleted"
+            else:
+                ev["status"] = "an event that may still be on the calendar (it could not be looked at after Delete)"
+                told["state"] = "Delete was asked for, and the day could not be read afterwards"
+
         window = await asyncio.to_thread(find)
         check.result["windows"][place] = 0 if window is None else 1
         cc.KEEP_S = kept
@@ -1064,6 +1188,15 @@ async def run(check: Check) -> dict[str, Any]:
         if shown["state"] in ("blocked", "sign_in"):
             check.result.setdefault("blocked", {})[place] = shown["facts"].get("signs", [])
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
+        if shown["state"] != "ok":
+            return
+        opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar, keep=0.0 if clean else CLEANUP_S)
+        if clean:
+            await cleaning(opened["state"] == "ok")
+            return
+        if opened["state"] != "ok":
+            check.result.setdefault("blocked", {})[place] = [NO_CALENDAR]
+            return  # nothing is made that could not be looked up and deleted afterwards
         made = await check.step(f"{place}_make", LIMITS["make"], make, keep=CLEANUP_S, whole=True)
         if made["facts"].get("said") is False:  # ended by the clock, or it raised: the acts say what may be there
             done = made.get("acts", {})
@@ -1087,6 +1220,15 @@ async def run(check: Check) -> dict[str, Any]:
         # Whatever the skill said: is it on its day? (A form that stayed open may have been saved all the same.)
         seen = await check.step(f"{place}_look", LIMITS["look"], look(True, "found"),
                                 keep=LIMITS["delete"] + LIMITS["gone"])
+        if seen["facts"].get("state") not in ("found", "absent", "other_time") and ev["status"] != FORM:
+            # The calendar could not be read. Before the event is given up as left behind: the window to the front,
+            # a moment for it, and every way of opening its Calendar view once more.
+            window = await asyncio.to_thread(find)
+            if window is not None:
+                await asyncio.to_thread(to_front, window)
+                await asyncio.sleep(2.0)
+            seen = await check.step(f"{place}_look_again", LIMITS["look"], look(True, "found"),
+                                    keep=LIMITS["delete"] + LIMITS["gone"])
         facts = seen["facts"]
         if facts.get("state") == "absent":
             if ev["status"] != FORM:
@@ -1116,7 +1258,7 @@ async def run(check: Check) -> dict[str, Any]:
 
     try:
         check.result["windows"]["teams_route"] = (await asyncio.to_thread(events._teams_app))[0] or "none"
-        if "pick" in check.parts:
+        if "pick" in check.parts and not check.clean:
             await pick("web", web_window, [
                 ("teams, no place said", "teams", "create an event on my Teams calendar", "teams_web"),
                 ("teams, 'in the Teams app'", "teams", "create an event in the Teams app", "teams"),
@@ -1162,14 +1304,37 @@ def main(argv: list[str] | None = None) -> int:
                         help="web: work in the Teams tab that is in front already (it is the check's own, from an earlier run)")
     parser.add_argument("--via-link", action="store_true", help="web: make the event through Teams' link, in one more tab")
     parser.add_argument("--no-start", action="store_true", help="start nothing: a Teams that is not open is skipped")
+    parser.add_argument("--clean-title", default="", help="make nothing: delete the one event with exactly this title, "
+                        "one of the check's own from an earlier run (with --day; --only app or web, app when left out)")
+    parser.add_argument("--day", default="", help="with --clean-title: the day that event is on, yyyy-mm-dd")
+    parser.add_argument("--at", default="", help="with --clean-title: its start time, hh:mm (left out: any time)")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
     if not parts:
         parser.error("--only takes pick, app and web")
+    clean = None
+    if opts.clean_title or opts.day or opts.at:
+        title = " ".join(opts.clean_title.split())
+        if not OWN_TITLE.fullmatch(title):
+            parser.error(f'--clean-title takes only a title this check made: "{PREFIX}" and six of 0-9 and A-F')
+        try:
+            day = date.fromisoformat(opts.day).isoformat()
+        except ValueError:
+            parser.error("--clean-title needs --day as yyyy-mm-dd")
+        if opts.at and not re.fullmatch(r"[0-2]\d:[0-5]\d", opts.at):
+            parser.error("--at is hh:mm")
+        parts = ("web",) if opts.only.strip() == "web" else ("app",)
+        if opts.only.strip() not in ("", "app", "web"):
+            parser.error("with --clean-title, --only is app or web")
+        clean = {"title": title, "day": day, "at": opts.at}
     if not opts.real:
         print(PLAN)
-        print("Parts of this run: " + ", ".join(parts) + ". Add --real to run it.")
+        if clean:
+            print(f'This run: delete the one event "{clean["title"]}" on {clean["day"]} in Teams ({parts[0]}), and make '
+                  "nothing. Add --real to run it.")
+        else:
+            print("Parts of this run: " + ", ".join(parts) + ". Add --real to run it.")
         return 0
     if "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules:
         print("This check does not run under pytest.")
@@ -1179,7 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["VOXLING_HOME"] = str(home)  # none of Voxling's own data is read or written
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
-                  via_link=opts.via_link, no_start=opts.no_start)
+                  via_link=opts.via_link, no_start=opts.no_start, clean=clean)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing
@@ -1193,6 +1358,8 @@ def main(argv: list[str] | None = None) -> int:
         result = asyncio.run(run(check))
         left = result["left_behind"]
         code = 2 if left else 0 if not result["verdict"]["not_ok"] else 1
+        if clean and not left:  # none of that title on that day is an end of its own: nothing was to be done
+            code = 0 if check.events[parts[0]]["status"] in ("gone", "not there") else 1
     except Exception as exc:  # noqa: BLE001 - the result says so, and what may be left
         check.write(f"the check itself raised {type(exc).__name__}")
         code = 2 if check.left_behind() else 1
@@ -1206,6 +1373,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  LEFT BEHIND: {event['what']}: \"{event['title']}\" on {event['day']} at {event['at']} ({event['where']})")
     for what in check.result.get("left_open", []):
         print(f"  LEFT OPEN: {what}")
+    if clean:
+        print(f"  CLEAN: {check.result.get('clean', {}).get('state', 'not run')}")
     for place, signs in check.result.get("blocked", {}).items():
         print(f"  NOT RUN ({place}): {'; '.join(signs)}")
     sys.stdout.flush()
