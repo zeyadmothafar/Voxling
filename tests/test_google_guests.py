@@ -21,6 +21,7 @@ from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import events
 from voxling.skills import google_calendar as gc
+from voxling.skills import guests
 from voxling.skills.base import SkillContext
 from voxling.skills.spoken_address import ASK
 
@@ -43,6 +44,8 @@ def fast(monkeypatch):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(events, "NOW", lambda: NOW)
+    for name, value in (("LIST_S", 0.03), ("LIST_STEADY_S", 0.02), ("LIST_MAX_S", 0.2)):
+        monkeypatch.setattr(guests, name, value)
     consent.drop()
     yield
     consent.drop()
@@ -197,15 +200,16 @@ def test_a_calendar_that_does_not_ask_about_an_email_is_said_so(monkeypatch):
 
 
 def test_an_address_that_can_not_be_read_is_asked_for_once(monkeypatch):
-    page = page_of()
-    desk, out = change(page, monkeypatch, "Add my brother to the dummy event", attendees=["my brother"])
+    """Of a guest to take out. A name to ADD is looked up and asked about on the guest card (``test_guests``)."""
+    page = page_of(SAM)
+    desk, out = change(page, monkeypatch, "Take my brother out of the dummy event", remove_guests=["my brother"])
     assert not out["ok"] and out["data"]["ask_user"] is True and out["data"]["question"] == ASK and out["error"] == ASK, out
     assert "spell or type" in out["summary"] and "Never guess" in out["summary"] and not desk.asked and page.reads == 0
-    again = desk.say("Add my brother to the dummy event bro at home", action="change", when=WHEN, attendees=["bro at home"])
+    again = desk.say("Take my brother out of the dummy event bro at home", action="change", when=WHEN, remove_guests=["bro at home"])
     assert not again["ok"] and not again["data"].get("ask_user") and "Do not ask again" in again["summary"]
     assert "type it in Voxling's window" in again["summary"]
-    spelled = desk.say("s a m at example dot com", action="change", when=WHEN, attendees=["s a m at example dot com"])
-    assert spelled["verified"] is True and the_event(page).people == (SAM,)
+    spelled = desk.say("s a m at example dot com", action="change", when=WHEN, remove_guests=["s a m at example dot com"])
+    assert spelled["verified"] is True and the_event(page).people == ()
 
 
 def test_a_new_event_takes_its_guests_as_they_were_said(monkeypatch):
@@ -219,7 +223,9 @@ def test_a_new_event_takes_its_guests_as_they_were_said(monkeypatch):
     assert out["verified"] is True and the_event(page).people == (SAM,) and page.invited == [SAM], out
     unclear = desk.say("Create an event on 2 January 2027 at 7 pm called Lunch and invite my brother", action="make", title="Lunch",
                        when="2 January 2027 at 7 pm", attendees=["my brother"])
-    assert not unclear["ok"] and unclear["data"]["question"] == ASK and len(page.opened) == 1
+    # A name nobody knows: asked for, and no event is opened for it (``test_guests`` has the card and the people list).
+    assert not unclear["ok"] and unclear["data"]["reason"] == "guest_address" and unclear["data"]["ask_user"] is True
+    assert sum("action=TEMPLATE" in url for url in page.opened) == 1 and [e.title for e in page.events].count("Lunch") == 0
 
 
 def test_a_guest_for_the_event_made_a_moment_ago_makes_no_second_event(monkeypatch):
@@ -348,11 +354,14 @@ def test_the_log_has_counts_and_times_and_never_an_address_or_a_name(monkeypatch
     with caplog.at_level(logging.DEBUG, logger="voxling"):
         change(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=[SAM, KIM], location="Room 4")
         change(page_of(guest_way="none"), monkeypatch, attendees=[SAM])
-        change(page_of(), monkeypatch, attendees=["my brother"])
+        change(page_of(), monkeypatch, attendees=["my brother"])  # a name nobody knows: looked up, then asked for
+        change(page_of(SAM), monkeypatch, remove_guests=["my brother"])
         Desk(page_of(SAM), monkeypatch).say("Open the dummy event", action="open", when=WHEN)
     text = caplog.text
     for part in ("google calendar: change: saved in", "guests +2 -0, email sent", "google calendar: change: stuck after",
-                 "1 address(es) could not be read: asking", "google calendar: the event's card is open"):
+                 "1 address(es) could not be read: asking", "google calendar: the event's card is open",
+                 "guests: a change: 2 guest(s): 2 given", "guests: looked up 1 name(s) in the calendar: 0 taken",
+                 "1 guest(s) without an address after the question"):
         assert part in text, part
     for private in ("example.com", "sam@", "Kim", "Room 4", "dummy", "brother", "Budget"):
         assert private not in text, private

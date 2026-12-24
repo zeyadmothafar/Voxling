@@ -355,15 +355,15 @@ def test_no_job_is_ever_told_to_send(app, more):
 
 def test_an_address_that_can_not_be_read_is_asked_for_again_on_another_day(monkeypatch):
     """The user was asked to spell an address once in the whole session; the next unclear one was only told."""
-    page = page_of()
+    page = page_of(SAM)  # of a guest to take out: a name to add goes to the guest card (``test_guests``)
     desk = Desk(page, monkeypatch)
-    first = desk.say("Add my brother to the dummy event", action="change", when=WHEN, attendees=["my brother"])
+    first = desk.say("Take my brother out of the dummy event", action="change", when=WHEN, remove_guests=["my brother"])
     assert first["data"]["question"] == ASK
-    done = desk.say("s a m at example dot com", action="change", when=WHEN, attendees=["s a m at example dot com"])
-    assert done["verified"] is True and the_event(page).people == (SAM,)
-    later = desk.say("Add my sister to the dummy event too", action="change", when=WHEN, attendees=["my sister"])
+    done = desk.say("s a m at example dot com", action="change", when=WHEN, remove_guests=["s a m at example dot com"])
+    assert done["verified"] is True and the_event(page).people == ()
+    later = desk.say("Take my sister out of the dummy event too", action="change", when=WHEN, remove_guests=["my sister"])
     assert later["data"].get("ask_user") is True and later["data"]["question"] == ASK, later
-    told = desk.say("Add my sister to the dummy event too, sis at home", action="change", when=WHEN, attendees=["sis at home"])
+    told = desk.say("Take my sister out of the dummy event too, sis at home", action="change", when=WHEN, remove_guests=["sis at home"])
     assert not told["data"].get("ask_user") and "Do not ask again" in told["summary"]
-    again = desk.say("And add my cousin", action="change", when=WHEN, attendees=["my cousin"])
+    again = desk.say("And take my cousin out", action="change", when=WHEN, remove_guests=["my cousin"])
     assert again["data"].get("ask_user") is True  # told once: the next one is asked for again

@@ -275,9 +275,11 @@ def test_words_without_a_time_open_nothing(monkeypatch, clock, launched):
     assert not r.ok and not launched and "No start time" in r.summary and r.error == events.NO_WHEN
 
 
-def test_attendees_must_be_email_addresses(monkeypatch, clock, launched):
+def test_a_guest_without_an_address_opens_nothing(monkeypatch, clock, launched):
+    """A name that is in nobody's list: asked for, never guessed (``test_guests`` has the people list and the card)."""
     r = _run({"title": "Plan", "when": "tomorrow at 4pm", "attendees": ["Sam"]})
-    assert not r.ok and not launched and "not an email address" in r.summary
+    assert not r.ok and not launched and "no email address for \"Sam\"" in r.summary and "Never guess" in r.summary
+    assert r.data["reason"] == "guest_address" and r.data["ask_user"] is True
 
 
 def test_the_skill_never_needs_a_yes_and_describes_itself():

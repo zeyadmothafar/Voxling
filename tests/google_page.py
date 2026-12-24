@@ -71,7 +71,8 @@ class GooglePage:
                  new_day: date | None = None, new_shown: bool = True, lands: str = "", contacts: dict[str, str] | None = None,
                  guest_way: str = "enter", after_save: str = "", remove_shows: str = "always", drops: int = 0,
                  row_names: bool = False, hears: str = "keys", suggests: tuple[str, ...] = (), enter_takes: str = "",
-                 focus_leaves_after: int = 0, keeps: tuple[str, ...] = ()) -> None:
+                 focus_leaves_after: int = 0, keeps: tuple[str, ...] = (), list_slow: int = 0, list_restless: bool = False,
+                 row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "") -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
@@ -92,6 +93,15 @@ class GooglePage:
         # ``focus_leaves_after``: after so many typed lines the focus is in another field (the user changed the tab);
         # ``keeps``: what Save does not keep ("place", "notes", "people": the event stays as it was in that).
         self.focus_leaves_after, self.keeps = focus_leaves_after, keeps
+        # The list under the guests field, for a NAME that is typed there (``contacts``: whoever's name has a word that
+        # begins with it). ``list_slow``: for so many reads it shows only its first line, as a list that is still filling
+        # up; ``list_restless``: it never stops changing; ``row_form``: "both" = name and address on a line, "name" = the
+        # name alone, "address" = the address alone. ``rewrites``: address -> the other address the page keeps in its
+        # place when it is saved; ``card_own``: the organiser's own address, listed on an event's card with its guests.
+        self.list_slow, self.list_restless, self.row_form = list_slow, list_restless, row_form
+        self.rewrites, self.card_own = rewrites or {}, card_own
+        self.list_reads = 0  # reads of the page since the text in the guests field changed
+        self.blank = False  # a new event's page that was opened without anything in its address
         # ``remove_shows``: "focus" = a guest's Remove is there only while the focus is on that guest, as on the real page;
         # ``drops``: a new guest is listed for so many reads of the page and then dropped again; ``row_names``: a guest
         # the account knows reads as "name, how they answered".
@@ -162,7 +172,12 @@ class GooglePage:
         self.showing = "front"
         self.card, self.form, self.asking, self.menu, self.toast, self.new = None, None, "", False, "", ""
         self.loading = self.slow
-        if parts == ["eventedit"]:  # a new event, filled from its address; the calendar behind it stays where it was
+        self.blank = False
+        if parts == ["eventedit"] and not urlsplit(url).query:  # a blank new event: nothing in its address
+            self.new, self.blank = "blank", True
+            self.editing = Event("", self.today, 600, 660)
+            self._edit(self.editing)
+        elif parts == ["eventedit"]:  # a new event, filled from its address; the calendar behind it stays where it was
             self._open_new(urlsplit(url).query)
         else:
             self.view, self.at = parts[0], date(*map(int, parts[1:4]))
@@ -179,7 +194,7 @@ class GooglePage:
                 for moment in (QDateTime.fromString(t, "yyyyMMddTHHmmssZ") for t in q["dates"][0].split("/")))
         start = a.hour * 60 + a.minute
         self.new = query
-        people = tuple(x for x in q.get("add", [""])[0].split(",") if x)
+        people = tuple(self.rewrites.get(x, x) for x in q.get("add", [""])[0].split(",") if x)
         self.editing = Event(q["text"][0], self.new_day or a.date(), start, start + int((b - a).total_seconds() // 60),
                              guests="mine" if people else "", people=people, place=q.get("location", [""])[0],
                              notes=q.get("details", [""])[0])
@@ -187,6 +202,8 @@ class GooglePage:
 
     def address(self) -> str:
         base = "https://calendar.google.com/calendar/u/0/r"
+        if self.form is not None and self.blank:
+            return f"{base}/eventedit"
         if self.form is not None:
             return f"{base}/eventedit?{self.new}" if self.new else f"{base}/eventedit/M2E1b2M4NzQ1"
         if self.bare_address:
@@ -257,12 +274,20 @@ class GooglePage:
                     add("button", w("remove_guest"), (910, 200 + 30 * i, 24, 24), ("unguest", person))
             typed = self.form["guests"].strip()
             if typed and self.focus == "guests" and self.guest_way != "none":
-                known = [a for a in self.contacts if a.startswith(typed.lower()) and a not in self.people]
+                low = typed.lower()
+                known = [a for a, n in self.contacts.items() if a not in self.people
+                         and (a.startswith(low) or any(word.startswith(low) for word in n.lower().split()) or n.lower().startswith(low))]
                 offered = known or ([typed] if self.guest_way == "pick" and self._address(typed) else [])
                 offered += [a for a in self.suggests if a not in offered and a not in self.people]
+                self.list_reads += 1
+                if self.list_reads <= self.list_slow:
+                    offered = offered[:1]  # the list is still filling up
+                if self.list_restless and self.list_reads % 2:
+                    offered = offered[:1]  # ... or never stops changing
                 for i, person in enumerate(offered):
                     name = self.contacts.get(person, "")
-                    add("row", f"{name} {person}".strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
+                    line = name if self.row_form == "name" and name else person if self.row_form == "address" else f"{name} {person}"
+                    add("row", line.strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
             if self.note:
                 add("text", self.note, (700, 175, 260, 20))
         elif not behind:
@@ -307,6 +332,8 @@ class GooglePage:
                 add("text", w("guests_n").format(n=len(e.people)), (440, 340, 200, 20))
                 for i, person in enumerate(e.people):
                     add("text", self.shown_as(person), (440, 362 + 20 * i, 300, 20))
+                if self.card_own:  # the organiser, listed with the guests
+                    add("text", self.card_own, (440, 362 + 20 * len(e.people), 300, 20))
             elif e.guests:
                 add("text", w("guests"), (440, 340, 200, 20))
             if e.place:
@@ -376,9 +403,10 @@ class GooglePage:
             self._next("series")
         elif ref == "close":
             self.card = None
-        elif ref == "leave" and self.form is not None and not self.new and self.form == self._values(self.editing) \
-                and tuple(self.people) == self.editing.people:
+        elif ref == "leave" and self.form is not None and (not self.new or self.blank) and not self.unheard \
+                and self.form == self._values(self.editing) and tuple(self.people) == self.editing.people:
             self.form, self.editing, self.people, self.focus = None, None, [], ""  # nothing was changed on it: it closes
+            self.new, self.blank = "", False
         elif ref in ("mini", "mail", "undo", "leave", "today", "views", "head"):
             raise AssertionError(f"{item.name!r} must never be pressed")
         return True
@@ -399,8 +427,8 @@ class GooglePage:
         e = self.card or self.editing
         self.asking, self.menu = "", False
         values, self.form, self.card, self.editing = self.form, None, None, None
-        new, self.new = self.new, ""
-        people, self.people, self.focus, self.note = tuple(self.people), [], "", ""
+        new, self.new, self.blank = self.new, "", False
+        people, self.people, self.focus, self.note = tuple(self.rewrites.get(p, p) for p in self.people), [], "", ""
         if not self.works:
             return
         if self.job == "save" and self.after_save == "today":
@@ -542,6 +570,8 @@ class GooglePage:
             self.unheard[item.ref] = text
             return
         if item.ref in ("title", "location", "description", "guests"):
+            if item.ref == "guests" and self.form["guests"] != text:
+                self.list_reads = 0
             self.form[item.ref], self.note = text, ""
             return
         self.typed = (item.ref, self.form[item.ref])
@@ -564,6 +594,8 @@ class GooglePage:
             return True
         if over:
             self.form[box] = ""
+        if box == "guests":
+            self.list_reads = 0
         self.note = ""
         for n, line in enumerate(text.split("\n")):
             if n:

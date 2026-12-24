@@ -3163,7 +3163,10 @@ class LiveTools:
         self._decide(pc, bool(approved), "click")
 
     async def _timeout(self, pc: Pending) -> None:
-        await asyncio.sleep(max(0.0, float(self.settings.confirm_timeout_s)))
+        from voxling.core import guest_card
+
+        # A guest card (``skills.guests``) has a box to type an address in: it waits longer.
+        await asyncio.sleep(guest_card.seconds(pc.request, max(0.0, float(self.settings.confirm_timeout_s))))
         self._decide(pc, False, "timeout")
 
     @staticmethod
