@@ -1,6 +1,9 @@
-"""What a spoken (or typed) line means to a guest card: a yes only when the whole line is a line of one table.
+"""What a spoken (or typed) line means to a guest card. Since 25 Dec 2026 it is never an approval (``SPOKEN_YES``): only
+the card's own Yes button invites anyone. The table below still tells a plain yes from a plain no and from anything else,
+so that a yes leaves the card up (and Voxling says to press Yes), a no takes it away, and other words go to the model.
 
-A yes to a guest card invites every guest on it, and an invitation emails a real person. Three reviews on 24 Dec 2026
+What the table was built for, and may be used for again once ``SPOKEN_YES`` can be turned on: a yes only when the whole
+line is a line of one table. A yes to a guest card invites every guest on it, and an invitation emails a real person. Three reviews on 24 Dec 2026
 each found a line that meant one guest and invited all of them, because the answer was worked out from its words: the
 yes word was found, the step's verb and its object were taken out, polite words were skipped, and what was left over
 decided. "Sí, invítala." ("yes, invite her") left nothing over. So nothing is worked out here any more:
@@ -34,6 +37,41 @@ from voxling.core import people as P
 
 YES, NO, CHANGED = "yes", "no", "changed"
 QUIET = "quiet"  # polite words alone (inside this module; ``judge`` gives None for it)
+
+# Does a spoken or typed yes approve a guest card? No: by decision, after four reviews (24 and 25 Dec 2026) each found a
+# way to save an event with guests, and email real people, on words that were no yes to all of them. A guest card is
+# approved only by its own Yes button (``ui.guest_card`` -> ``guest_card.press``), and the skill takes guests from no
+# card without that press (``skills.guests.settle``). With this False a line of the table leaves the card up and
+# Voxling says once to press Yes on it (``brain.live.tools._card_line``).
+#
+# It may be set to True only when every one of these findings of the fourth review is closed, each with a test that runs
+# through the live conversation and the real skill:
+#   1  a guest's name that is also a filler ("Ben", "Um", "Bon", "So", "Oh", "Tja") is judged as a filler first, so the
+#      name rule never sees it: "Ben." left the card up and the next "Yes." invited both;
+#   2  lines of the table that mean a change or fewer guests: Arabic "أجل" (also "postpone") and "الاثنين" (also
+#      "Monday"), Spanish "a las dos" / "a las tres" (clock times), a feminine "invítalas" / "toutes" on a mixed card;
+#   3  the hold looks only for speech that began after the yes line was written out: "Just Sara." said before that and
+#      written out after the hold invited both;
+#   4  a yes begun before the card came up can count (``_speech_at`` is the last start of any sound: a cough after the
+#      card moves it), and "No wait, just Sara." said across the card is dropped while a later yes is taken;
+#   6  ``guest_card.SHOWN_S`` (0.6 s): a yes to the question before approves the card that took its place;
+#   7  a sound after the yes ends the hold after about 11 s with the wrong reason, and ``confirm`` waits only 6 s;
+#   10 folding drops what changes the meaning: "Yes?!", a thumbs-down after "yes", "Si…";
+#   11 names that sound like a yes within one script (Jess, Wes, Tess; نعيم, كمال) are not caught.
+# (Findings 5, 8, 9 and 12 of that review were closed with this decision.) And two gaps in the tests of the hold that
+# the review named: ``tools.CARD_HOLD_S`` set to 0 fails no test (the guest tests always replace it with a short one),
+# and the check ``spoke >= pc.raised_at`` in ``tools._after_card`` can be taken out unnoticed.
+SPOKEN_YES = False
+
+# A line that takes a card away and says no, or that something is wrong: what was typed on that card is then not carried
+# to the next one (``guest_card.withdraw``). Finding 12 of the fourth review: an address typed with a slip, then "No
+# wait, use Sara's usual address", was named once more on the next card. Any word of these, in any of the languages:
+# losing what was typed costs the user a few keys, and keeping an address they turned down names it to them again.
+_WRONG = ("no nope nah not don't wrong mistake typo incorrect instead other another different usual "
+          "mal equivocado equivocada incorrecto incorrecta error otro otra "
+          "non pas faux fausse erreur mauvais mauvaise autre "
+          "nee niet fout verkeerd andere ander "
+          "لا لأ مش غلط خطأ ليس غير ثاني تاني")
 
 
 @dataclass(frozen=True)
@@ -189,6 +227,9 @@ def fold(text: Any) -> str:
     said three times or more written once ("yesss")."""
     flat = P.fold(_APOSTROPHES.sub("", str(text or "")))
     return re.sub(r"([^\W\d_])\1{2,}", r"\1", flat)
+
+
+WRONG = frozenset(fold(w) for w in _WRONG.split())  # folded as a line is
 
 
 def _phrases(text: str) -> tuple[str, ...]:
@@ -411,7 +452,12 @@ def _guests(card: Any) -> int:
     return sum(1 for g in (card.get("guests") if isinstance(card, dict) else None) or () if isinstance(g, dict))
 
 
-def _one(text: str, card: Any) -> str:
+def rejects(said: Any) -> bool:
+    """Does this line say no, or that something is wrong (``WRONG``)?"""
+    return any(w in WRONG for w in fold(said).split())
+
+
+def _one(text: str, card: Any, names: bool = True) -> str:
     raw = str(text or "").strip()
     words = fold(raw).split()
     if not words:
@@ -424,22 +470,24 @@ def _one(text: str, card: Any) -> str:
     if any(all(w in f.quiet for w in words) for f in _LANGS.values()):
         return QUIET
     if _is_yes_line(words, _guests(card)):
-        # A name of the card beats the list.
-        return CHANGED if collides(line, card) else YES
+        # A name of the card beats the list (only where a yes can approve: ``names``).
+        return CHANGED if names and collides(line, card) else YES
     return CHANGED
 
 
-def judge(said: Any, card: Any) -> str | None:
+def judge(said: Any, card: Any, *, names: bool = True) -> str | None:
     """What the user said to a guest card: ``YES``, ``NO``, ``CHANGED`` (anything else that says something: the card is
     taken away), or None (polite words alone: the card stays). ``said``: the line, or the lines said one after another
     while a yes was held (``tools``): they are a yes when the whole is a line of the table or each of them is one, and a
-    no when the newest is one."""
+    no when the newest is one. ``names`` False: a word that may be a guest's name does not turn a yes into a change.
+    That rule guards a yes that approves; where none does (``SPOKEN_YES``), it would only take a card away for "okay"
+    because a guest is called Okan."""
     pieces = [said] if isinstance(said, str) else [str(p) for p in said or ()]
     pieces = [p for p in pieces if fold(p)]
     if not pieces:
         return None
-    kinds = [_one(p, card) for p in pieces]
-    whole = _one(" ".join(pieces), card) if len(pieces) > 1 else kinds[0]
+    kinds = [_one(p, card, names) for p in pieces]
+    whole = _one(" ".join(pieces), card, names) if len(pieces) > 1 else kinds[0]
     if kinds[-1] == NO or whole == NO:
         return NO
     if whole == YES or (YES in kinds and all(k in (YES, QUIET) for k in kinds)):

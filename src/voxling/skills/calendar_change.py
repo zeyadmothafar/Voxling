@@ -1903,7 +1903,10 @@ async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         from . import guests
 
         # The guests as the card held them at the user's yes. One who still has no address: nothing is changed.
-        people, missing = guests.settle(plan)
+        try:
+            people, missing = guests.settle(plan)
+        except guests.NotPressed:  # the card's own Yes button was not pressed: no guest is added
+            return guests.unpressed(NAME, "Nothing was changed")
         if missing:
             return guests.unsettled(missing, NAME, "Nothing was changed")
         add = [g.address for g in people]

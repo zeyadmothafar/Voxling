@@ -15,8 +15,8 @@ updated.
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
-which holds that branch and the Gmail draft fixes; reviewed three times, and what the reviews found is fixed; not
-merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
+which holds that branch and the Gmail draft fixes; reviewed four times; since the fourth review a guest card is approved
+only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
@@ -280,6 +280,122 @@ not caught; a card with an Anderson or a Dana names its own words, because "and"
 After the third review's fixes, with `main` at `d12209a` in the branch (stand-ins only; the whole suite as one run): 14,607
 passed, 33 skipped, none failed. Strings 3,167 in the five languages, `--check --strict` clean; the catalogue at 7,797 of
 7,797 bytes and the live instruction at 25,143 of 25,200, both as before. Nothing of this ran in a real app.
+
+**The fourth review of 25 Dec** (of `7748837`) still found five ways an event with guests is saved and emailed without a
+real yes to all of them: a guest called Ben ("ben" is a French filler, judged before the name rule: "Ben." left the card
+up and "Yes." invited both); lines of the table that mean a change or fewer guests (Arabic "أجل" is also "postpone" and
+"الاثنين" is Monday, "a las dos" is a clock time); a hold that looked only for speech begun after the yes was written
+out; a yes begun before the card; and, not about speech at all, an `act` line that names the skill, whose question to
+the voice was the line's own label ("...without sending anything") and named nobody, while "Yes." saved the event and
+emailed both. Four rounds of weighing speech each left holes, and an invitation emails a real person. So the decision
+changed, and **spoken approval of guests is off, by decision, after four reviews**:
+
+- **Only the card's own Yes button approves a guest card.** `core.card_answer.SPOKEN_YES` is False, and its comment
+  names the findings (1 to 4, 6, 7, 10, 11) that must be closed, each with a test through the live conversation and the
+  real skill, before it may ever be True. The table and the timing code stay; they are never an approval.
+- **The skill takes guests from no card whose button was not pressed.** The press leaves a mark under the card's token
+  (`guest_card.press`, called by `ui.guest_card` at the press of Yes and by nothing else), and the one place that turns
+  a card into guests (`skills.guests.settle`) takes that mark, once, or raises `NotPressed`: nothing is opened or
+  changed, and the result says why ("guests are invited only when the user presses the Yes button on the guest card").
+  So no route around the card reaches a guest, the ones listed below and any that nobody has thought of yet.
+- **A plain yes, said or typed, keeps the card up.** Nothing is saved, and Voxling says once, in the user's language:
+  "To invite them, press Yes on the card." A second yes gets no second sentence. The model's own `confirm` for a card
+  is answered at once with the same, and waits for no spoken yes. A plain no takes the card away; polite words and
+  fillers alone leave it up; anything else takes it away, nothing is saved, and the words go to the model, which is
+  told to call the step again and, if they only meant yes, to send them to the button.
+- **The name rule is dropped from the answer.** It guarded a yes that approves, and there is none: now it would only
+  take a card away for "okay" because a guest is called Okan. A yes that sounds like a guest's name is a yes like any
+  other (the card stays, press Yes); a filler that is a guest's name ("Ben.") leaves the card up, and harms nothing.
+  The rule itself stays in `card_answer` for the day `SPOKEN_YES` may be turned on.
+- **The question and the card send the user to the button.** The voice names every guest by the whole address and
+  ends with pressing Yes on the card; it is no longer told that a "plain yes" invites, nor given words to say. The
+  card's hint is "To invite them, press Yes." (or "To go on, press Yes."), never "You can also say yes or no", and
+  the line under a card asked again no longer says 'Say only "yes"'. The live instruction has one sentence for it.
+- **An `act` line that names the skill gets the runner's own question.** Its label was made before the guests were
+  looked up; for a guest card the question's words, the request's title and the line's result are now the runner's
+  question, with every guest. A screen job's question for a card is whole too (it was cut at 160 characters), and
+  the hand-over note no longer says "after a yes call confirm".
+- **An address the user turned down in words is not carried** (finding 12). What was typed on a card still goes to
+  the next card of the same event and request, but not when the line that took the card away has a word that says no
+  or that something is wrong (`card_answer.WRONG`: no, not, wrong, other, usual, and the like in the five languages).
+  My choice: the wider rule of the two the review offered. Losing what was typed costs a few keys; keeping an address
+  they turned down names it to them again.
+
+The routes to a step with guests, found by reading every caller of the skill and of the approval machinery. Every one
+ends in `SkillRunner.call` (nothing else runs the calendar skill), which asks through `SkillRunner._ask`
+(`skills/runner.py` 2426) with the card, and every one ends in `guests.settle` (`skills/guests.py` 819; called at
+`skills/events.py` 700 and `skills/calendar_change.py` 1907), which takes the press. Each has a test in
+`tests/test_guests_review4.py` through the real skill on the made-up calendar (lines as of this commit):
+
+1. The voice's own `skill` call: `brain/live/tools.py` 2780, question raised at 3240 (`_raise_confirm`). A yes said or
+   typed (`on_user_line` 3725, `session.py` 2862 for the chat, `_card_line` 3782) keeps the card; the button
+   (`_pill` 3326) saves. `test_route_the_voices_own_skill_call`.
+2. An `act` line that names the skill (`do office.calendar_event {...}`): `brain/executor.py` 689 and 701, through
+   `_ConfirmingEvents.confirm` (`tools.py` 872) to the same `_raise_confirm`. Its question was the line's label; it
+   is the runner's now (3145 and 3252). `test_route_an_act_line_that_names_the_skill`.
+3. The model's `confirm` tool (`tools.py` `confirm`): never approves by itself; for a card it answers at once that
+   only the button invites. `test_the_models_own_confirm_sends_the_user_to_the_button`,
+   `test_route_the_models_confirm_for_a_card_that_was_answered`.
+4. The job worker's own step (a hand-over that names the skill, `job_worker.IN_WORKER`): the same `_raise_confirm`;
+   its note to the voice at `brain/live/job_worker.py` 1333. `test_route_the_job_workers_own_step`.
+5. A screen job's step, a question nobody parks (`_ask_in_place`, `tools.py` 3302; its note `_screen_question` 623).
+   `test_route_a_step_of_a_screen_job`.
+6. The classic brain (typed or held-to-talk, no conversation): `Executor._skill` (`brain/executor.py` 689) to
+   `controller._confirm` (`controller.py` 1087), the overlay (`ui/overlay.py` 1159) and the card, whose Yes leaves the
+   mark (`ui/guest_card.py` 358). `test_route_any_yes_that_is_not_the_cards_button`,
+   `test_only_the_cards_yes_button_leaves_the_mark`.
+7. A workflow's run: `brain/workflows.py` 1170 and 1173 run each step through the classic brain, so route 6.
+   `test_route_a_step_of_a_workflow`.
+8. Allow everything, and "Ask before risky actions" off: `SkillRunner._question` (`skills/runner.py` 2403) still
+   asks for a card, and without the press nothing is saved either way. `test_route_allow_everything_and_no_questions`.
+9. A step of a whole-job skill (a chain): `skills/chains.py` 123 through `SkillRunner._nested` (`runner.py` 1102).
+   No chain names the calendar skill today. `test_route_a_step_of_a_whole_job_skill`.
+10. A step with no way to ask (`confirm` None, or a quiet whole-job step): refused before anything opens.
+    `test_route_a_step_with_no_way_to_ask`.
+11. An approval played again: a press is used once, for one card (`guest_card.pressed`, `core/guest_card.py` 94); a
+    card taken away or dropped loses it; a plan and a token that come with the call approve nothing; the same call
+    again in one request gives the earlier result back and does nothing twice (`runner.py` 1072).
+    `test_route_an_approval_played_again`, `test_a_press_goes_with_its_card`.
+12. An unattended run that answers every question with yes (`bench/run.py` 54): no event with guests is made by it.
+    `test_route_an_unattended_run_that_answers_every_question_with_yes`.
+13. A change that adds a guest to an event that is there: `skills/calendar_change.py` 1907.
+    `test_a_change_that_adds_a_guest_needs_the_button_too`.
+
+Not a route: `connections/skills.py` 600 runs a connected app's own tool, never a skill of the registry; and
+`SkillRunner.read_only` (`runner.py` 1053) runs only skills that read.
+
+Found sound by the review and unchanged: rule E in the skill (a press invites exactly what the card shows and its
+question names), the count rules, stops and replacements, an address the model passes, the history.
+
+Not closed, and named in the comment of `SPOKEN_YES`: findings 1 to 4, 6, 7, 10 and 11, and two gaps in the tests of
+the hold that the review named (`CARD_HOLD_S` set to 0 fails nothing, because the guest tests always replace it; the
+check `spoke >= pc.raised_at` can be taken out unnoticed). They are about a spoken yes, which approves nothing now.
+
+The test that failed once in the main session's run at midnight (`tests/test_work_goes_on.py`, the Dutch case of
+`test_a_line_heard_before_the_job_ends_is_done_by_that_job`): it does not depend on the day or the time. Nothing under
+it reads either; "vrijdag 25" is only words for the stand-in skill. It read the voice's texts right when the job's
+task ended, and the job's report is sent by a task of its own a moment later: one more turn of the loop in the sender
+makes it fail every time, with exactly the reported empty text. It now waits for the report, as its neighbour already
+did; the test beside it, which read the texts the same way, waits too.
+
+After the fourth review's fixes (stand-ins only, `main` at `d12209a` in the branch). `tests/test_guests_review4.py` has
+87 tests in 36 functions. Written first and run on a copy of `7748837`: the pin of the switch and the 15 runs of every
+phrase of the table failed there, the five runs of the whole table never ended there (the first yes line approved the
+card) and were stopped, and of the other 33 functions 29 failed; four held already and are kept as controls (a plain
+no, polite words alone, a step with no way to ask, `confirm` for a card that was answered). Each of 31 parts of the
+new code, taken out of a copy one at a time, fails a test (one did not at first: what was typed on a card that was not
+approved is now held by a test). The whole suite as one run: 14,688 passed, 33 skipped, 6 failed. Two of the six were
+the new rule reaching tests of other files (a stand-in that answered yes without the card's button in
+`tests/test_event_form.py`, and a question without a request in `tests/test_one_yes.py`): both fixed after that run,
+and every test file those two fixes can reach was run again on the final code (3,998 passed, 6 skipped, none failed).
+The other four are the DXGI tests of `tests/test_gpu_capture.py`, which fail the same way on a copy of `7748837` on
+this PC tonight (its GPU picture was not to be had; they passed in the run of the evening before), and have nothing
+to do with guests. The whole suite was not run a second time as one. Strings 3,166 in the five languages,
+`--check --strict` clean; the catalogue at 7,797 of 7,797 bytes, the live instruction at 25,176 of 25,200. Nothing of
+this ran in a real app, and nothing with `--real`. The older tests of the spoken yes (`test_guests_review2.py`,
+`test_guests_review3.py`) run with the switch turned on by a fixture, so the code that is kept stays as it was; the
+stand-ins that answer a guest card with yes (`LiveEventsRecorder`, the desks of `test_google_calendar.py`,
+`test_calendar_change.py` and `test_event_form.py`, `Asked`, `Asking`) press the card's button, as the card does.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above

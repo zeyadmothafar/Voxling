@@ -62,6 +62,13 @@ def nothing_with_guests(page) -> bool:
     return made(page) is None and not page.invited and not page.emails
 
 
+async def presses_yes(h) -> None:
+    """The user presses Yes on the card: since the fourth review (25 Dec 2026) the one thing that approves a guest card
+    (``core.card_answer.SPOKEN_YES``; the recorder leaves the card's own mark, as ``ui.guest_card`` does)."""
+    await live.until(lambda: h.ev.pill is not None and not h.ev.pill.done(), 8.0)
+    h.ev.click(True)
+
+
 async def answers(h, words: str) -> None:
     """The user answers a few seconds after the question went up, as people do: the line is then surely an answer
     to it, and not the request itself written out late (``LiveTools._said_since``)."""
@@ -72,7 +79,7 @@ async def answers(h, words: str) -> None:
 # =========================================================================== the voice calls the skill itself
 
 
-def test_the_voice_asks_once_with_the_card_and_a_spoken_yes_saves_what_it_listed(monkeypatch):
+def test_the_voice_asks_once_with_the_card_and_its_yes_button_saves_what_it_listed(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
 
@@ -82,7 +89,7 @@ def test_the_voice_asks_once_with_the_card_and_a_spoken_yes_saves_what_it_listed
         out = await call_skill(h, name=events.NAME, args=json.dumps(ARGS))
         asked = out["needs_confirmation"]
         before = nothing_with_guests(page)
-        await answers(h, "yes, invite them")
+        await presses_yes(h)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await live.until(lambda: any("guest list is the one the user approved" in t for t in h.backend.texts), 8.0)
         await h.session.stop()
@@ -166,9 +173,9 @@ def test_a_yes_kept_from_a_dropped_connection_does_not_invite_anyone(monkeypatch
         await asyncio.sleep(0.2)
         waiting = t.pending is not None and not t.pending.decision.done()
         kept = nothing_with_guests(page)
-        # Their own yes, once the card could be seen and the question heard, is the answer.
+        # Their own yes, once the card could be seen and the question heard, is the answer: its Yes button.
         h.clock.advance(20.0)
-        await live.say_line(h, "yes, invite them")
+        await presses_yes(h)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await h.session.stop()
         return waiting, kept
@@ -262,7 +269,7 @@ def test_a_hand_over_that_names_the_event_with_guests_still_stops_at_the_card(mo
         told = [x for x in h.backend.texts if "needs the user's yes" in x]
         before = nothing_with_guests(page)
         asked_model = list(model.seen)
-        await answers(h, "yes, invite them")
+        await presses_yes(h)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await asyncio.sleep(0.1)
         await h.session.stop()

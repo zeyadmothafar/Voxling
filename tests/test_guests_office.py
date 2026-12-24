@@ -46,6 +46,8 @@ class Asking:
             self.cards.append(card)
             if card is not None and self.on_card:
                 guest_card.put(card["token"], self.on_card)
+            if card is not None and answer is True:
+                guest_card.press(card["token"])  # the card's own Yes button
             return answer
 
         self.runner.drafts = DraftTracker(words)

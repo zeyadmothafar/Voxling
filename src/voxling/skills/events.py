@@ -669,7 +669,7 @@ def _alternative(failed: str) -> tuple[str, str]:
     return "", NO_CALENDAR
 
 
-async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None = None) -> SkillResult:
     from . import calendar_check, web
 
     if args.get("action") not in (None, "", "make", "delete", "change"):
@@ -694,8 +694,11 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     plan = args.get(PLAN) or {}  # an event with guests: who they are, and the user's yes to the card that listed them
     try:
         # Each guest by one address: as the card held them at the user's yes, else as said or from the people list.
-        people, without = guests.settle(plan) if plan.get(guests.KEY) else (
-            guests.resolve(args.get("attendees"), lines=guests.said_lines(ctx)), None)
+        if _settled is not None:  # on its way from Outlook to Teams: the card was settled, once, before the first try
+            people, without = _settled, []
+        else:
+            people, without = guests.settle(plan) if plan.get(guests.KEY) else (
+                guests.resolve(args.get("attendees"), lines=guests.said_lines(ctx)), None)
         approved = without is not None
         missing = [g for g in people if not g.address]
         if missing:
@@ -703,6 +706,8 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         attendees = [g.address for g in people]
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         zoned = _Zoned(when, ZONE())
+    except guests.NotPressed:  # the card's own Yes button was not pressed: nothing with a guest is made
+        return guests.unpressed(NAME, "Nothing was opened")
     except AddressUnclear as exc:  # before ValueError, which it is one of: an address is never told as a wrong time
         from .calendar_change import unclear_address
 
@@ -753,7 +758,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     # The card's answers are taken once (``guests.settle``): the guests go on as they were settled, or an
                     # address typed on the card would be lost on the way to Teams (as ``calendar_change.run`` keeps them).
                     again[PLAN][guests.KEY] = [g.to_dict() for g in people]
-                return await _event(again, ctx)
+                return await _event(again, ctx, people if approved else None)
             instead, question = _alternative("outlook")
             return _ask({**data, "saved": False}, f"Outlook could not make it ({exc.message})", question, instead)
         data["saved"] = out.data.get("saved", False)

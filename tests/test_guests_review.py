@@ -24,7 +24,8 @@ from tests.test_calendar_events import _runner, clock, launched, outlook  # noqa
 from tests.test_guest_card_ui import ctx as ui_ctx
 from tests.test_guest_card_ui import guest, question
 from tests.test_guests import AT, INVITES, KIM, OMAR, SAID, SARA, TITLE, change, fast, made, make, page_of, people, states, week_of  # noqa: F401
-from tests.test_guests_live import ARGS, QUESTION, _home, answers, card_of, nothing_with_guests, skills, talking  # noqa: F401
+from tests.test_guests_live import (ARGS, QUESTION, _home, answers, card_of, nothing_with_guests, presses_yes,  # noqa: F401
+                                    skills, talking)
 from tests.test_guests_office import Asking
 from tests.test_job_latency import _brain
 from tests.test_live_job_worker import ScriptModel
@@ -103,7 +104,8 @@ def test_a_spoken_yes_to_one_guest_invites_nobody(monkeypatch, said):
     assert told and any(said in t for t in told), "the voice is told what the user said instead of a plain yes"
 
 
-def test_a_plain_spoken_yes_invites_both(monkeypatch):
+def test_a_plain_spoken_yes_leaves_the_card_up_and_its_button_invites_both(monkeypatch):
+    """Since the fourth review (25 Dec 2026) no spoken yes approves a guest card, however plain."""
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
 
@@ -112,10 +114,14 @@ def test_a_plain_spoken_yes_invites_both(monkeypatch):
         await live.say_line(h, SAID)
         await call_skill(h, name=events.NAME, args=json.dumps(ARGS))
         await answers(h, "yes, invite them both")
+        await asyncio.sleep(0.4)
+        before = h.session.tools.pending is not None and made(page) is None and not page.invited
+        await presses_yes(h)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await h.session.stop()
+        return before
 
-    live.run(main())
+    assert live.run(main()), "a spoken yes invited someone"
     assert made(page).people == (SARA, OMAR) and page.invited == [SARA, OMAR]
 
 
@@ -258,7 +264,7 @@ def test_an_address_only_the_voices_model_wrote_is_not_the_users_on_the_hand_ove
         await live.until(lambda: t.pending is not None, 8.0)
         card = guest_card.of(t.pending.request)
         what = t.pending.what
-        await answers(h, "yes")
+        await presses_yes(h)
         await live.until(lambda: t.pending is None, 8.0)
         await asyncio.sleep(0.3)
         await h.session.stop()
@@ -384,7 +390,10 @@ def handed_over(monkeypatch, page, attendees, said, answer="yes"):
         await live.until(lambda: any("needs the user's yes" in x for x in h.backend.texts), 8.0)
         told = [x for x in h.backend.texts if "needs the user's yes" in x]
         what = t.pending.what
-        await answers(h, answer)
+        if answer == "yes":
+            await presses_yes(h)  # the card's Yes button: nothing said approves a guest card
+        else:
+            await answers(h, answer)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await asyncio.sleep(0.1)
         await h.session.stop()
@@ -411,8 +420,9 @@ def test_a_short_card_is_asked_with_every_guest_by_the_whole_address(monkeypatch
     page = page_of()
     _h, told, _what = handed_over(monkeypatch, page, ARGS["attendees"], SAID)
     assert QUESTION in told[0] and "name every guest of this question, each with the whole address" in told[0]
-    assert T.guests_ask(4).startswith("Ask the user aloud now") and "4 guests" not in T.guests_ask(4)
+    assert T.guests_ask(4).startswith("Tell the user aloud now") and "4 guests" not in T.guests_ask(4)
     assert "say that this has 5 guests" in T.guests_ask(5)
+    assert all("press Yes on the card" in T.guests_ask(n) for n in (1, 4, 5, 40))
 
 
 def test_the_voices_own_call_is_told_how_to_ask_about_the_guests(monkeypatch):
@@ -443,7 +453,7 @@ def test_the_result_names_the_address_the_event_was_saved_with_and_not_the_one_t
                                      "address: sara.ahmed@example.com.")
 
 
-def test_after_a_spoken_yes_the_voice_hears_what_the_card_says_of_the_guests(monkeypatch):
+def test_after_the_yes_the_voice_hears_what_the_card_says_of_the_guests(monkeypatch):
     """The result is cut for the voice: what was saved and how it compares comes first, and fits."""
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
@@ -452,7 +462,7 @@ def test_after_a_spoken_yes_the_voice_hears_what_the_card_says_of_the_guests(mon
         h = await talking(monkeypatch, page)
         await live.say_line(h, SAID)
         await call_skill(h, name=events.NAME, args=json.dumps(ARGS))
-        await answers(h, "yes")
+        await presses_yes(h)
         await live.until(lambda: made(page) is not None and bool(page.emails), 8.0)
         await live.until(lambda: any("It is done." in t for t in h.backend.texts), 8.0)
         await h.session.stop()
@@ -671,6 +681,7 @@ def test_the_card_and_the_skill_read_a_box_the_same_way(qapp, typed, address):  
     token = guest_card.new_token()
     plan = {G.KEY: [G.Guest("Sara").to_dict()], G.TOKEN: token}
     guest_card.put(token, {0: typed})
+    guest_card.press(token)  # the card's Yes button
     settled, missing = G.settle(plan)
     assert settled[0].address == address and bool(missing) is not bool(address)
 

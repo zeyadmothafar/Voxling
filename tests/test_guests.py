@@ -83,6 +83,7 @@ class Asked(Desk):
         super().__init__(page, monkeypatch, **kw)
         self.cards: list[dict | None] = []
         self.on_card: dict[int, str] = {}
+        self.button = True  # False: a yes that did not come from the card's Yes button
 
     def say(self, words, answer=True, **args):
         async def confirm(request):
@@ -91,6 +92,8 @@ class Asked(Desk):
             self.cards.append(card)
             if card is not None and self.on_card:
                 guest_card.put(card["token"], self.on_card)
+            if card is not None and answer is True and self.button:
+                guest_card.press(card["token"])  # the answer is the card's own Yes button: nothing else invites anyone
             self.page.lose_focus()
             return answer
 

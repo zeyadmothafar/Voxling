@@ -43,6 +43,17 @@ from voxling.skills import guests as G
 from voxling.ui import guest_card as ui
 from voxling.ui import i18n
 
+
+@pytest.fixture(autouse=True)
+def spoken_yes(monkeypatch):
+    """These tests hold the table and the timing of a spoken yes. Since the fourth review (25 Dec 2026) a spoken yes
+    approves no guest card (``core.card_answer.SPOKEN_YES`` is False: tests/test_guests_review4.py). They run with the
+    switch on, so that the code which is kept for the day it may be turned on stays as this review left it."""
+    from voxling.core import card_answer
+
+    monkeypatch.setattr(card_answer, "SPOKEN_YES", True)
+
+
 REQ = "Create an event called Budget review on Friday at 7 pm in my Google calendar and invite "
 BOTH = ("Sara Ahmed <sara@example.com>", "Omar Hassan <omar@example.com>")
 LANGS = ("en", "es", "fr", "nl", "ar")
@@ -281,20 +292,19 @@ def test_the_question_of_such_a_card_names_the_words_that_count(monkeypatch):
     assert "press Yes on the card" in T.yes_words({"yes": {"en": ""}}) and T.GUESTS_PLAIN in ask
 
 
-def test_the_card_itself_shows_the_words_that_count(qapp, monkeypatch):  # noqa: F811
+def test_the_card_itself_names_no_words_to_say(qapp, monkeypatch):  # noqa: F811
+    """Until the fourth review the card showed the words that count as its yes. It shows its Yes button now, whatever
+    words a card may carry (``card_answer.SPOKEN_YES``; tests/test_guests_review4.py)."""
     monkeypatch.setattr(ui, "ARM_MS", 0)
     c = asked_card(qapp)
     try:
         q = question(guest("Okan", "okan@example.com", "list", "Okan Demir"))
-        q["card"]["yes"] = {"en": "yes", "ar": "نعم"}
-        c.ask(q)
-        assert c.hint.text() == 'To say yes to this card, say "yes".'
-        q["card"]["yes"] = {"en": "", "ar": ""}
-        c.ask({**q, "id": "c-2"})
-        assert c.hint.text() == "For this card, press Yes: a spoken yes does not count here."
-        q["card"].pop("yes")
-        c.ask({**q, "id": "c-3"})
-        assert c.hint.text() == "You can also say yes or no."
+        for n, words in enumerate(({"en": "yes", "ar": "نعم"}, {"en": "", "ar": ""}, None)):
+            q["card"].pop("yes", None)
+            if words is not None:
+                q["card"]["yes"] = words
+            c.ask({**q, "id": f"c-{n}"})
+            assert c.hint.text() == "To invite them, press Yes."
     finally:
         shut(c)
 
@@ -639,7 +649,7 @@ def test_a_spoken_yes_after_typing_on_the_card_asks_again_and_names_what_was_typ
     assert gone, "a yes to a question that did not name the typed address saved something"
     assert f"{zed} (you typed this on the card before)" in what
     assert asked_about == shown == set(made(page).people) == {SARA, zed}
-    assert str(i18n.tr(G.SAME_AGAIN, n=2)) not in again["needs_confirmation"]["why"]  # its question names another address now
+    assert str(i18n.tr(G.SAME_GUESTS, n=2)) not in again["needs_confirmation"]["why"]  # its question names another address now
 
 
 def test_the_yes_button_takes_what_the_card_shows(monkeypatch):
@@ -675,7 +685,10 @@ def test_what_is_typed_after_a_spoken_yes_was_taken_reaches_nobody():
 
 def test_a_mistyped_address_is_never_invited_by_a_yes_to_a_question_that_names_another(monkeypatch):
     """Finding 4, run: a mistyped address typed on card 1, then "No wait, use Sara's usual address"; card 2 asked about
-    sara@example.com and "the same guests as before", and "Yes." saved the mistyped one from behind its box."""
+    sara@example.com and "the same guests as before", and "Yes." saved the mistyped one from behind its box.
+
+    Since the fourth review (its finding 12) a typed address that the user turned down in words is not carried at
+    all: card 2 names the usual address, and that is what the yes invites."""
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
     typo = "sarra@example.com"
@@ -699,7 +712,7 @@ def test_a_mistyped_address_is_never_invited_by_a_yes_to_a_question_that_names_a
     asked_about, shown, behind, typed, why = live.run(main())
     assert behind == {} and typed == [None], "nothing stands behind a box of the new card"
     assert asked_about == shown == set(made(page).people) == set(page.invited)  # whichever it names, it is what is invited
-    assert asked_about == {typo} and "the same guests as before" not in why.lower()
+    assert asked_about == {SARA} and typo not in why
 
 
 def bound(event: str, job: str, *guests: G.Guest, typed: dict[int, str] | None = None) -> None:
@@ -871,8 +884,9 @@ def test_the_draft_keeps_what_was_said_in_answer_to_a_card():
     assert len(drafts.lines) == len(before) + 1
 
 
-def test_say_only_yes_stands_only_on_a_card_that_a_yes_can_approve():
-    """Finding 7: 'Say only "yes" to go on with all of them' was put on a card that a yes could not approve."""
+def test_the_line_under_a_card_asked_again_never_says_that_a_yes_can_be_said():
+    """Finding 7: 'Say only "yes" to go on with all of them' was put on a card that a yes could not approve. Since the
+    fourth review no card says it: only the Yes button approves one."""
     sara, omar = G.Guest("Sara", SARA, "list", "Sara Ahmed"), G.Guest("Omar", OMAR, "list", "Omar Hassan")
     okan = G.Guest("Okan", "okan@example.com", "list", "Okan Demir")
 
@@ -882,10 +896,8 @@ def test_say_only_yes_stands_only_on_a_card_that_a_yes_can_approve():
         assert plan.get("guest_again") is True
         return str(G.reason(plan))
 
-    assert str(i18n.tr(G.SAME_AGAIN, n=2)) in again(sara, omar)
-    for text in (again(sara, ZED), again(okan, omar)):  # one has no address yet; one is called like a yes
-        assert str(i18n.tr(G.SAME_AGAIN, n=2)) not in text and str(i18n.tr(G.SAME_GUESTS, n=2)) in text
-        assert '"yes"' not in text
+    for text in (again(sara, omar), again(sara, ZED), again(okan, omar)):
+        assert str(i18n.tr(G.SAME_GUESTS, n=2)) in text and "yes" not in text.lower()
 
 
 def test_the_voice_is_told_why_a_line_of_the_table_took_the_card_away(monkeypatch):
@@ -910,7 +922,7 @@ def test_the_voice_is_told_why_a_line_of_the_table_took_the_card_away(monkeypatc
     assert gone and '"موافق" (ar)' in first["ask"] and '"yes" (en)' in first["ask"]
     note = next(x for x in h.backend.texts if "may be the name of a guest" in x)
     assert "its question names the exact words that count for this card" in note
-    assert str(i18n.tr(G.SAME_GUESTS, n=2)) in again["why"] and str(i18n.tr(G.SAME_AGAIN, n=2)) not in again["why"]
+    assert str(i18n.tr(G.SAME_GUESTS, n=2)) in again["why"]
     assert set(made(page).people) == {"naeem@example.com", OMAR}
 
 
@@ -1200,6 +1212,7 @@ def test_every_place_that_learns_an_address_keeps_it_out_of_the_history(where):
     elif where == "settle":
         plan = G.found([G.Guest("Kim")], emails=True)
         guest_card.put(plan[G.TOKEN], {0: secret})
+        guest_card.press(plan[G.TOKEN])  # the card's Yes button
         assert [g.address for g in G.settle(plan)[0]] == [secret]
     else:
         G.compare([SARA], ["2 guests", SARA, secret])
@@ -1214,6 +1227,7 @@ def test_an_address_chosen_on_the_card_keeps_the_name_of_the_person_it_is():
     assert G.passed_only(got) and got.options[0]["name"] == "Sara Ahmed"
     plan = G.found([got], emails=True)
     guest_card.put(plan[G.TOKEN], {0: SARA})
+    guest_card.press(plan[G.TOKEN])
     chosen, = G.settle(plan)[0]
     assert (chosen.address, chosen.source, chosen.name) == (SARA, G.TYPED, "Sara Ahmed")
 
@@ -1443,14 +1457,14 @@ def test_a_wait_that_breaks_approves_nothing(monkeypatch):
     assert live.run(main()) == (False, None, []) and nothing_with_guests(page)
 
 
-def test_the_cards_hint_is_in_english_where_the_table_has_no_such_language(qapp, monkeypatch):  # noqa: F811
+def test_the_cards_hint_depends_on_whether_an_invitation_is_emailed(qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ui, "ARM_MS", 0)
-    monkeypatch.setattr(ui, "current", lambda: "de")
     c = asked_card(qapp)
     try:
-        q = question(guest("Okan", "okan@example.com", "list", "Okan Demir"))
-        q["card"]["yes"] = {"en": "yes", "ar": "نعم"}
-        c.ask(q)
-        assert '"yes"' in c.hint.text()
+        sara = guest("Sara", SARA, "list", "Sara Ahmed")
+        c.ask(question(sara, emails=True))
+        invite = c.hint.text()
+        c.ask(question(sara, cid="c-2", emails=None))
+        assert (invite, c.hint.text()) == ("To invite them, press Yes.", "To go on, press Yes.")
     finally:
         shut(c)
