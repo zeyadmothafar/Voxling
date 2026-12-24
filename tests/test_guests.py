@@ -346,8 +346,8 @@ def test_the_box_on_the_card_takes_the_address_during_the_job(monkeypatch):
 def test_a_wrong_address_is_put_right_on_the_card_and_what_is_no_address_saves_nothing(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
     page = page_of()
-    _desk, out = make(page, monkeypatch, on_card={0: "sara.ahmed@example.org"}, attendees=["Sara"])
-    assert out["verified"] is True and made(page).people == ("sara.ahmed@example.org",), out
+    _desk, out = make(page, monkeypatch, on_card={0: "sara.ahmed@example.com"}, attendees=["Sara"])
+    assert out["verified"] is True and made(page).people == ("sara.ahmed@example.com",), out
     page = page_of()
     for typed in ("not an address", ""):
         _desk, out = make(page, monkeypatch, on_card={0: typed}, attendees=["Sara"])
@@ -402,6 +402,11 @@ def test_a_list_that_has_not_finished_loading_is_not_read_as_all_of_it(monkeypat
     """Its first line comes first: taken then, the other Sara would never be seen."""
     contacts = {SARA: "Sara Ahmed", "s.khan@example.com": "Sara Khan"}
     page = page_of(contacts=contacts, list_slow=6)
+    # The list must be the same for a quarter of a second here: the six reads that show its first line alone take
+    # far less, also on a PC that is busy (with the other tests' 0.03 s, a slow moment made this test read like the
+    # hasty reader below, once in the runs of 24 Dec).
+    monkeypatch.setattr(G, "LIST_STEADY_S", 0.25)
+    monkeypatch.setattr(G, "LIST_MAX_S", 2.0)
     desk, _out = make(page, monkeypatch, attendees=["Sara"])
     assert states(desk.cards[0]) == [("Sara", "which", "", "")] and len(desk.cards[0]["guests"][0]["options"]) == 2
     # The same page read at once, as a list that is believed at first sight: one line, and the wrong certainty.
@@ -511,12 +516,12 @@ def test_every_name_is_looked_up_on_one_page_and_the_field_is_emptied_between_th
 
 def test_an_address_the_page_rewrote_is_told_and_never_called_done(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
-    page = page_of(rewrites={SARA: "sara.a@example.org"}, account="me@example.com")  # the page says whose calendar it is
+    page = page_of(rewrites={SARA: "sara.a@example.com"}, account="me@example.com")  # the page says whose calendar it is
     _desk, out = make(page, monkeypatch, attendees=["Sara"])
     assert not out["ok"] and out["verified"] is False and out["error"] == G.NOT_AS_APPROVED, out
     text = out["summary"]
     assert "its guest list is NOT what the user approved" in text and f"NOT listed on its card: {SARA}" in text
-    assert "listed on its card and NOT approved by the user: sara.a@example.org" in text and "never say that the guests are done" in text
+    assert "listed on its card and NOT approved by the user: sara.a@example.com" in text and "never say that the guests are done" in text
     assert out["data"]["guests_checked"] is False and out["data"]["guests_not_approved"] == 1 and out["data"]["saved"] is True
 
 
@@ -612,10 +617,10 @@ def test_a_guest_is_taken_out_by_a_name_from_the_list(monkeypatch):
 
 
 def test_an_address_on_the_card_that_nobody_approved_is_not_called_done(monkeypatch):
-    page = week_of(rewrites={OMAR: "omar.k@example.org"}, account="me@example.com")
+    page = week_of(rewrites={OMAR: "omar.k@example.com"}, account="me@example.com")
     _desk, out = change(page, monkeypatch, "Add omar@example.com to the dummy event", attendees=[OMAR])
     assert not out["ok"] and out["verified"] is False, out
-    assert "its card now lists omar.k@example.org, which the user did not approve" in out["summary"]
+    assert "its card now lists omar.k@example.com, which the user did not approve" in out["summary"]
 
 
 # =========================================================================== privacy: the log
@@ -627,14 +632,14 @@ def test_the_log_has_counts_and_kinds_and_never_a_name_or_an_address(monkeypatch
         make(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=["Lee", "omar@example.com", "Kim"])
         make(page_of(), monkeypatch, on_card={0: "s.khan@example.com", 1: "zed@example.com"}, attendees=["Sara", "Zed"])
         make(page_of(), monkeypatch, attendees=["Zed", "sam two lee at example dot com"])
-        make(page_of(rewrites={OMAR: "omar.k@example.org"}, account="me@example.com"), monkeypatch, attendees=[OMAR])
+        make(page_of(rewrites={OMAR: "omar.k@example.com"}, account="me@example.com"), monkeypatch, attendees=[OMAR])
     text = caplog.text
     for part in ("guests: a new event: 3 guest(s): 1 given, 1 list, 1 suggestion", "guests: looked up 1 name(s) in the calendar: 1 taken",
                  "guests: suggestions for a name: 1 line(s) with an address, 0 without, settled", "1 which, 1 unknown",
                  "guests: the card gave 2 answer(s): 1 typed address(es)", "1 unknown, 1 unclear",
                  "guests: after Save: same; 2 of 3 approved listed, 1 by name", "guests: after Save: differs"):
         assert part in text, part
-    for private in ("example.com", "example.org", "@", "Sara", "Khan", "Lee", "Kim", "Park", "Zed", "omar", "sam two", "Budget review"):
+    for private in ("example.com", "@", "Sara", "Khan", "Lee", "Kim", "Park", "Zed", "omar", "sam two", "Budget review"):
         assert private not in text, private
 
 

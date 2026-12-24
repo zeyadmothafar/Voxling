@@ -1187,7 +1187,8 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     watchdog.start()
     check = Check(book, SkillRunner(settings or Settings()), day, title, browser)
     try:
-        await asyncio.wait_for(check.run(guest_field, bin_, guest_lookup), LIMIT_S)
+        # The look-up is named only when it is asked for: a run without it is called as before it came.
+        await asyncio.wait_for(check.run(guest_field, bin_, **({"guest_lookup": True} if guest_lookup else {})), LIMIT_S)
     except asyncio.TimeoutError:
         book.data["outcome"] = "timed out"
         book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')

@@ -31,6 +31,7 @@ PC. The log gets counts and kinds only: never a name or an address.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import re
 import threading
@@ -151,28 +152,40 @@ def said_lines(ctx: Any) -> tuple[str, ...] | None:
     return lines or None
 
 
-def in_words(address: str, lines: Any) -> bool:
-    """Did the user give this address themselves: written in one of their lines, or said in words there ("omar at
-    example dot com")?"""
+@functools.lru_cache(maxsize=16)
+def _said_in(lines: tuple[str, ...]) -> frozenset[str]:
+    """Every address that stands in these lines, written or said in words, folded. Kept for the lines of one request:
+    it is asked for each guest, when the question is made and again when the step runs."""
     from .google_calendar import addresses_in
 
-    want = address.strip().casefold()
-    for line in lines or ():
-        line = " ".join(str(line).split())
-        written = {a.rstrip(".!?'’‘،؛؟").casefold() for a in re.findall(r"[^\s<>,;:\"()\[\]\\]+@[^\s<>,;:\"()\[\]\\]+", line)}
-        if want in written | addresses_in(line):
-            return True
+    out: set[str] = set()
+    for line in dict.fromkeys(" ".join(line.split()) for line in lines):
+        out |= {a.rstrip(".!?'’‘،؛؟").casefold() for a in re.findall(r"[^\s<>,;:\"()\[\]\\]+@[^\s<>,;:\"()\[\]\\]+", line)}
+        out |= addresses_in(line)
         if not spoken_address._AT_WORD.search(normalize(line)):
             continue
-        words = line.split()
+        words = line.split()[:200]
+        # Where an "at" stands (one word, or two): only words around one can say an address. None found although the
+        # line has one (a form of more words): every stretch is read.
+        ats = [i for i in range(len(words)) if spoken_address._AT_WORD.search(normalize(" ".join(words[i:i + 2])))]
         for start in range(len(words)):
             for end in range(start + 3, min(len(words), start + 16) + 1):  # "sam at example.com" is the shortest
+                if ats and not any(start <= i < end - 1 for i in ats):
+                    continue
                 piece = " ".join(words[start:end])
                 # One guest's words only: "sara and omar at example dot com" gives Omar's address, and never one that
                 # has Sara's name written into it (``split``).
-                if len([p for p in _BETWEEN.split(piece) if p.strip()]) == 1 and spoken_address.written(piece).casefold() == want:
-                    return True
-    return False
+                if len([p for p in _BETWEEN.split(piece) if p.strip()]) == 1:
+                    said = spoken_address.written(piece)
+                    if said:
+                        out.add(said.casefold())
+    return frozenset(out)
+
+
+def in_words(address: str, lines: Any) -> bool:
+    """Did the user give this address themselves: written in one of their lines, or said in words there ("omar at
+    example dot com")?"""
+    return address.strip().casefold() in _said_in(tuple(str(line) for line in lines or ()))
 
 
 def resolve(values: Any, *, store: P.PeopleStore | None = None, lines: Any = None) -> list[Guest]:

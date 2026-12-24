@@ -352,7 +352,8 @@ def test_in_teams_the_job_goes_to_the_screen_worker_with_every_step():
 
 def test_the_log_has_counts_and_times_and_never_an_address_or_a_name(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG, logger="voxling"):
-        change(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=[SAM, KIM], location="Room 4")
+        change(page_of(contacts={KIM: "Kim Park"}), monkeypatch, f"{SAID} and kim@example.com", attendees=[SAM, KIM],
+               location="Room 4")  # both addresses in the user's own words: only those count as given
         change(page_of(guest_way="none"), monkeypatch, attendees=[SAM])
         change(page_of(), monkeypatch, attendees=["my brother"])  # a name nobody knows: looked up, then asked for
         change(page_of(SAM), monkeypatch, remove_guests=["my brother"])

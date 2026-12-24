@@ -120,8 +120,8 @@ def test_a_name_that_fits_two_people_is_chosen_on_the_card(card):
 def test_a_wrong_address_can_be_put_right_and_an_emptied_box_stops_the_yes(card):
     card.ask(question(guest("Sara", SARA, "list", "Sara Ahmed")))
     row = card.rows[0]
-    row.box.setText("sara.ahmed@example.org")
-    assert row.source.text() == "Typed here" and card.answers() == {0: "sara.ahmed@example.org"}
+    row.box.setText("sara.ahmed@example.com")
+    assert row.source.text() == "Typed here" and card.answers() == {0: "sara.ahmed@example.com"}
     row.box.setText("")
     assert not card.yes.isEnabled() and row.source.text() == "No address yet" and guest_card.take("t-1") == {0: ""}
     row.box.setText(SARA)
