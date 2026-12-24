@@ -537,7 +537,7 @@ def test_after_save_not_found_says_what_was_read(teams):
 def test_a_form_that_stays_open_is_unsaved_and_left_alone(teams):
     cal = teams(Teams([], saves=False))
     state, seen = events._teams_save_windows(TITLE, datetime(2026, 12, 22, 22, 0), 0.6)
-    assert (state, seen) == ("unsaved", "the form is still open after pressing Save") and cal.pressed == ["Save"]
+    assert state == "unsaved" and seen.startswith("the form is still open after pressing Save") and cal.pressed == ["Save"]
 
 
 def test_the_old_classic_teams_is_never_looked_at(teams):

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!-- A stand-in for Teams with its calendar and the form of a new event (tests/test_teams_calendar_real.py), in a real
+     browser, so UI Automation reads and presses it as it does Teams (the Teams app is the same engine in a window).
+     Control names as Teams gave them on 21 to 24 Dec 2026: "Calendar", "Go to next week January 4, 2027", "Event icon, X,
+     7:00 PM to 8:00 PM, Friday, January 1, 2027", a form with "Add title", "Start date", "Start time", "End time", "Save".
+     ?today=2026-12-24&event=title|day|hh:mm|hh:mm (repeat)
+     &open=chat      Teams shows its chat, not its calendar
+     &after=chat     ... and goes back to it when the form closes (Teams started by its link, 24 Dec 2026)
+     &deadcal=1      the Calendar button takes the press and nothing happens
+     &new=0          the calendar has no New event button
+     &formdelay=900  a link's form shows after so long;  &savedelay=2500  the saved event shows after so long
+     &launcher=1     Teams' launcher page first, with "Use the web app instead"
+     &lands=2026-12-24  Teams puts the saved event on this day
+     A link: #/l/meeting/new?subject=..&startTime=..&endTime=.. in the address, or written into the "Link" box (the
+     test's way of sending the app a link). The note at the end says what was saved and what was pressed. -->
+<html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden }
+  nav { width: 68px; background: #eee } nav button { display: block; width: 68px; height: 56px }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+  #scroll { flex: 1; overflow-y: auto; position: relative }
+  #grid { position: relative; height: 1920px }
+  .hour { position: absolute; left: 0; width: 60px }
+  .event { position: absolute; text-align: left; background: #dde; overflow: hidden }
+  form input { display: block; margin: 6px 0; width: 260px }
+  #link { position: fixed; right: 0; bottom: 0; width: 60px; opacity: .3 }
+</style></head><body>
+<nav aria-label="Apps"><button>Activity</button><button id="chatb">Chat</button><button id="cal">Calendar</button></nav>
+<main id="main"></main>
+<input id="link" aria-label="Link">
+<div id="log" role="note" aria-label="saved | pressed"></div>
+<script>
+const q = new URLSearchParams(location.search), H = 80;
+const D = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const us = d => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+const long = d => d.toLocaleDateString("en-US", {month: "long", day: "numeric", year: "numeric"});
+const full = d => d.toLocaleDateString("en-US", {weekday: "long", month: "long", day: "numeric", year: "numeric"});
+const clock = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, "0")} ${m % 1440 < 720 ? "AM" : "PM"}`;
+const mins = s => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+const readClock = t => { const m = /^(\d+):(\d\d) ?(AM|PM)$/i.exec(t.trim()); return m ? (m[1] % 12 + (m[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + Number(m[2]) : NaN; };
+const events = q.getAll("event").map(e => e.split("|")).map(([title, day, a, b]) => ({title, day, a: mins(a), b: mins(b)}));
+const today = D(q.get("today")), main = document.getElementById("main"), pressed = [];
+let day = today, view = q.get("open") === "chat" ? "chat" : "calendar", form = null;
+const note = () => document.getElementById("log").setAttribute("aria-label",
+  `saved ${events.map(e => `${e.title} ${e.day} ${clock(e.a)}-${clock(e.b)}`).join("; ")} | pressed ${pressed.join(",")}`);
+const start = () => add(day, -((day.getDay() + 6) % 7));
+
+function calendar() {
+  view = "calendar";
+  const s = start();
+  main.innerHTML = `<div role="toolbar"><button id="todayb">Today</button>
+    <button id="prev" aria-label="Go to previous week ${long(add(s, -7))}">&lt;</button>
+    <button id="next" aria-label="Go to next week ${long(add(s, 7))}">&gt;</button>
+    ${q.get("new") === "0" ? "" : '<button id="new">New event</button>'}</div>
+    <div id="heads" style="display:flex;margin-left:60px"></div>
+    <div id="scroll" tabindex="0" role="region" aria-label="Calendar grid"><div id="grid"></div></div>`;
+  for (let i = 0; i < 7; i++)
+    heads.insertAdjacentHTML("beforeend", `<div role="heading" aria-level="2" style="flex:1">${full(add(s, i))}</div>`);
+  prev.onclick = () => { pressed.push("prev"); day = add(day, -7); calendar(); note(); };
+  next.onclick = () => { pressed.push("next"); day = add(day, 7); calendar(); note(); };
+  const fresh = document.getElementById("new");
+  if (fresh) fresh.onclick = () => { pressed.push("new"); note(); const now = new Date();
+    const a = Math.min(22 * 60, (now.getHours() + 1) * 60); open({title: "", day: iso(today), a, b: a + 30}, 150); };
+  for (let h = 0; h < 24; h++) grid.insertAdjacentHTML("beforeend", `<div class="hour" style="top:${h * H}px">${clock(h * 60)}</div>`);
+  const w = (grid.clientWidth - 60) / 7;
+  for (const e of events) {
+    const i = Math.round((D(e.day) - s) / 864e5);
+    if (i < 0 || i >= 7) continue;
+    const b = document.createElement("button");
+    b.className = "event";
+    b.style = `top:${e.a / 60 * H}px;height:${Math.max(24, (e.b - e.a) / 60 * H)}px;left:${60 + i * w}px;width:${w - 6}px`;
+    b.setAttribute("aria-label", `Event icon, ${e.title}, ${clock(e.a)} to ${clock(e.b)}, ${full(D(e.day))}`);
+    b.innerHTML = `<span>${e.title}</span>`;
+    b.onclick = () => { pressed.push("event"); note(); };
+    grid.append(b);
+  }
+  document.getElementById("scroll").scrollTop = 8 * H;
+}
+function chat() {
+  view = "chat";
+  main.innerHTML = "<h1>Chat</h1>" + Array.from({length: 40}, (_, i) => `<p>Message ${i + 1}</p>`).join("");
+}
+function show() { view === "chat" ? chat() : calendar(); }
+
+// ---- the form of a new event
+function open(e, delay) {
+  const back = q.get("after") || view;
+  setTimeout(() => {
+    form = e;
+    main.innerHTML = `<form onsubmit="return false"><button id="save" type="button">Save</button>
+      <button id="close" type="button">Close</button></form>`;
+    const f = {}, box = main.firstChild;
+    for (const [label, value] of [["Add title", e.title], ["Start date", us(D(e.day))], ["Start time", clock(e.a)],
+                                  ["End date", us(D(e.day))], ["End time", clock(e.b)]]) {
+      const i = document.createElement("input"); i.setAttribute("aria-label", label); i.value = value; f[label] = i; box.append(i); }
+    f["Start time"].oninput = () => { const a = readClock(f["Start time"].value);  // the end moves with the start
+      if (!isNaN(a)) { f["End time"].value = clock(a + e.b - e.a); e.b = a + e.b - e.a; e.a = a; } };
+    f["Start date"].oninput = () => { f["End date"].value = f["Start date"].value; };
+    document.getElementById("close").onclick = () => { form = null; view = back; show(); };
+    document.getElementById("save").onclick = () => {
+      pressed.push("save");
+      const [m, d, y] = f["Start date"].value.split("/").map(Number);
+      const made = {title: f["Add title"].value, day: q.get("lands") || iso(new Date(y, m - 1, d)),
+                    a: readClock(f["Start time"].value), b: readClock(f["End time"].value)};
+      form = null; view = back; show(); note();
+      setTimeout(() => { events.push(made); if (view === "calendar") calendar(); note(); }, Number(q.get("savedelay") || 0));
+    };
+  }, delay);
+}
+function link(text) {
+  const at = text.indexOf("/l/meeting/new?");
+  if (at < 0) return false;
+  const p = new URLSearchParams(text.slice(at + 15));
+  const a = new Date(p.get("startTime")), b = new Date(p.get("endTime"));
+  // the wall clock the link says, whatever this PC's zone is
+  const wall = s => { const m = /T(\d\d):(\d\d)/.exec(s); return Number(m[1]) * 60 + Number(m[2]); };
+  open({title: p.get("subject") || "", day: p.get("startTime").slice(0, 10), a: wall(p.get("startTime")),
+        b: wall(p.get("startTime")) + Math.round((b - a) / 6e4)}, Number(q.get("formdelay") || 0));
+  return true;
+}
+document.getElementById("link").oninput = ev => { if (link(ev.target.value)) { pressed.push("link"); ev.target.value = ""; note(); } };
+document.getElementById("cal").onclick = () => { pressed.push("calendar"); note(); if (!q.get("deadcal") && !form) calendar(); };
+document.getElementById("chatb").onclick = () => { if (!form) chat(); };
+
+if (q.get("launcher")) {
+  document.title = "Join conversation";
+  main.innerHTML = `<h1>Stay better connected with the Teams desktop app</h1><button id="web">Use the web app instead</button>`;
+  document.getElementById("web").onclick = () => { pressed.push("web app"); document.title = "Calendar | Microsoft Teams";
+    view = "calendar"; show(); link(location.hash); note(); };
+} else {
+  show();
+  link(location.hash);
+}
+note();
+</script></body></html>

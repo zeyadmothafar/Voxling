@@ -13,9 +13,17 @@ left open, unsaved, two minutes earlier. So here:
   never filled in and never saved in its place.
 * **A wrong day is put right** in the new form (``calendar_change._Window.set_start``), and read back; else nothing is
   saved.
-* **After Save the calendar decides** (``save``): the event is looked for on its day. When it is not there, the days it
-  can have landed on are looked at. Only an event that was surely not there before is told as the new one, so an older
-  event of the same name is never moved.
+* **After Save the form says first what came of it, then the calendar** (``save``): the form closes, or it stays open
+  (not saved). A window that was read only in part says neither (24 Dec 2026: one such reading was "no Save button", the
+  next "the form has closed"). Then the event is looked for on its day, once; when it is not there, the days it can have
+  landed on are looked at. A look that could not get to the calendar at all is never made again: on 24 Dec the Calendar
+  view did not open, and five looks of eight seconds each said so. Only an event that was surely not there before is told
+  as the new one, so an older event of the same name is never moved.
+* **Teams in a browser is the same page** (``web_make``): in the Teams tab the user has open, the calendar's own "New
+  event" button opens the form, which is filled in its own fields, read back, saved and looked up like the app's. No tab
+  is opened for it. Without such a tab (or with attendees or details, which that form's fields can't take this way) the
+  web app's own address of Teams' "new meeting" link is opened; Teams' launcher page, if it shows, is left through its
+  "Use the web app instead" button, never the last thing the user sees.
 
 The log gets the day and time that were read, and structure: never a title, a name or another event.
 """
@@ -23,11 +31,13 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from . import calendar_change as ch
 from . import calendar_check as cc
@@ -39,8 +49,17 @@ log = logging.getLogger("voxling.skills.event_form")
 GAP_S = 0.4  # between two reads while the form opens or closes
 STEADY_S = 1.5  # a form that reads the same for so long has finished loading
 SET_S = 12.0  # putting the day and the time right
-STRAY_S = 7.0  # looking at one more day for an event that is not on its own
-MAX_STRAYS = 3  # days looked at then
+STRAY_S = 5.0  # looking at one more day for an event that is not on its own
+MAX_STRAYS = 2  # days looked at then
+READ_S = 3.0  # a window that was read only in part is read again for so long before Save counts as not there
+BEFORE_S = 1.2  # a window that takes longer to read once is not read a second time before the form opens
+LOOK_S = 9.0  # looking for the saved event on the calendar, at most
+SPARE_S = 3.0  # with less time left than this, no other day is looked at
+NEW_FORM_S = 5.0  # the form showing after the calendar's New event button was pressed
+LOAD_S = 15.0  # Teams' page loading in a tab that was opened for the form
+NO_PAGE_S = 6.0  # ... given up sooner when no browser window shows a page of Teams at all
+WIDE_S = 3.0  # ... and with none in a browser window that is new or changed for so long, every browser window is read
+WEB_SAVE_S = 6.0  # the form closing after Save, in a browser
 
 _SHORT_WEEKDAYS = {w: i for i, words in enumerate((
     "mon lun ma", "tue tues mar di", "wed mie mer wo", "thu thur thurs jue jeu do", "fri vie ven vr", "sat sab sam za",
@@ -222,59 +241,33 @@ def read(elements: Iterable[Any], near: date) -> Form | None:
     return out if titles or out.starts else None
 
 
-# --------------------------------------------------------------------------- what was there before
+# --------------------------------------------------------------------------- where Teams is
 
 
-@dataclass
-class Before:
-    """What Teams showed before the new form was opened."""
+@dataclass(frozen=True)
+class Place:
+    """Where Teams is: its own windows (the app), or its page in one browser window (``hwnd``)."""
 
-    forms: dict[int, Form] = field(default_factory=dict)  # open event forms by window
-    entries: list[tuple[date, str]] = field(default_factory=list)  # (day, start) of the events with exactly that name
-    first: date | None = None  # the days whose events were read
-    last: date | None = None
-    whole: bool = False  # events out of view were listed too
+    hwnd: int = 0
 
-    def leftover(self, hwnd: int, form: Form) -> bool:
-        """The very form that was open there before."""
-        old = self.forms.get(hwnd)
-        return old is not None and old.mark == form.mark
+    @property
+    def web(self) -> bool:
+        return bool(self.hwnd)
 
-    def knows(self, day: date) -> bool:
-        return self.first is not None and self.last is not None and self.first <= day <= self.last
+    def windows(self, *, new_only: bool = False) -> list[Any]:
+        if self.hwnd:
+            return [w for w in events.browsers.WINDOWS() if w.hwnd == self.hwnd]
+        return events.new_teams_windows() if new_only else events._teams_windows()
 
 
-def before(subject: str, start: datetime) -> Before:
-    """The event forms that are open in Teams, and the events called ``subject`` on the days its calendar shows. One
-    read of each window: nothing is pressed or scrolled."""
-    out = Before()
-    windows = events.new_teams_windows()
-    if not windows:
-        return out
-    hands = ch.HANDS()
-    try:
-        for w in windows:
-            try:
-                form = read(hands.fields(w.hwnd), start.date())
-                if form is not None and (form.days or form.starts):
-                    out.forms[w.hwnd] = form
-                page = hands.page(w.hwnd)
-                view = cc.view_of(page, events.NOW().date()) if not page.error else None
-                if view is None or view.first is None or view.unit not in ("day", "week", "work week") or page.cut:
-                    continue
-                named = cc.entries_of(page, view, subject)
-                if out.first is None and all(day is not None for day, _at in named):
-                    out.first, out.last = view.first, view.last
-                    out.entries = [(day, at) for day, at in named if day is not None]
-                    out.whole = any(i.n in page.offscreen and cc.is_entry(i) for i in page.items)
-            except Exception as exc:  # noqa: BLE001 - a window that went away, or does not answer
-                log.info("a Teams window could not be read before (%s)", type(exc).__name__)
-    finally:
-        _close(hands)
-    log.info("before the form: %d open form(s)%s, %d event(s) of that name on %s", len(out.forms),
-             "".join(f" [{f.logged(subject)}]" for f in out.forms.values()), len(out.entries),
-             f"{out.first} to {out.last}" if out.first else "no day that was read")
-    return out
+APP = Place()
+
+
+def _whole(hands: Any) -> bool:
+    """Was the window's last reading all of it? One that ran out of time (``UIAElements.last_stats``) shows some of its
+    controls or none, and proves nothing about the ones it does not show."""
+    stats = getattr(getattr(hands, "uia", None), "last_stats", None)
+    return not (isinstance(stats, dict) and (stats.get("partial") or stats.get("error")))
 
 
 def _close(hands: Any) -> None:
@@ -291,57 +284,132 @@ def _fields(hands: Any, hwnd: int) -> list[Any]:
         return []
 
 
-# --------------------------------------------------------------------------- the new form
+def _fields_whole(hands: Any, hwnd: int) -> tuple[list[Any], bool]:
+    """(the window's controls, whether that is all of them)."""
+    elements = _fields(hands, hwnd)
+    return elements, _whole(hands)
 
 
-def check(subject: str, start: datetime, seconds: float, was: Before | None = None) -> tuple:
-    """Wait for the new form, read it, and put a wrong day or start time right in it: (right, seen) as ``Form.judge``
-    says it. A third value "before": the only form there is one that was open before."""
-    was = was or Before()
-    deadline = time.monotonic() + seconds
+# --------------------------------------------------------------------------- what was there before
+
+
+@dataclass
+class Before:
+    """What Teams showed before the new form was opened."""
+
+    forms: dict[int, Form] = field(default_factory=dict)  # open event forms by window
+    entries: list[tuple[date, str]] = field(default_factory=list)  # (day, start) of the events with exactly that name
+    first: date | None = None  # the days whose events were read
+    last: date | None = None
+    whole: bool = False  # events out of view were listed too
+    until: float = 0.0  # ``time.monotonic()`` by which the user is to hear how it ended; 0: no such limit
+
+    def leftover(self, hwnd: int, form: Form) -> bool:
+        """The very form that was open there before."""
+        old = self.forms.get(hwnd)
+        return old is not None and old.mark == form.mark
+
+    def knows(self, day: date) -> bool:
+        return self.first is not None and self.last is not None and self.first <= day <= self.last
+
+
+def before(subject: str, start: datetime, place: Place = APP) -> Before:
+    """The event forms that are open in Teams, and the events called ``subject`` on the days its calendar shows. One
+    read of each window: nothing is pressed or scrolled."""
+    if not place.windows(new_only=True):
+        return Before()
     hands = ch.HANDS()
-    steady, since, told = None, 0.0, None
     try:
-        while True:
-            now = time.monotonic()
-            new = old = None
-            for w in events._teams_windows():
-                form = read(_fields(hands, w.hwnd), start.date())
-                if form is None or not (form.days or form.starts or form.title_right(subject)):
-                    continue
-                right, seen = form.judge(subject, start)
-                if (w.hwnd, form.mark) != told:
-                    told = w.hwnd, form.mark
-                    log.info("the form reads: %s%s", form.logged(subject), " (open before)" if was.leftover(w.hwnd, form) else "")
-                if right is True:
-                    return True, seen
-                if was.leftover(w.hwnd, form):
-                    old = seen
-                else:
-                    new = w, form, right, seen
-            if new is None:
-                steady = None
-            elif (new[0].hwnd, new[1].mark) != steady:
-                steady, since = (new[0].hwnd, new[1].mark), now
-            loaded = new is not None and bool(new[1].days or new[1].starts) and now - since >= STEADY_S
-            if loaded or now >= deadline:
-                break
-            time.sleep(GAP_S)
-        if new is None:
-            return (False, old, "before") if old else (None, "")
-        return _put_right(hands, new[0].hwnd, subject, start, *new[1:])
+        return _before(hands, subject, start, place)
     finally:
         _close(hands)
 
 
-def _put_right(hands: Any, hwnd: int, subject: str, start: datetime, form: Form, right: bool | None, seen: str) -> tuple:
+def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
+    out = Before()
+    slow = 0
+    for w in place.windows(new_only=True):
+        try:
+            began = time.monotonic()
+            form = read(hands.fields(w.hwnd), start.date())
+            if form is not None and (form.days or form.starts):
+                out.forms[w.hwnd] = form
+            if time.monotonic() - began > BEFORE_S:
+                slow += 1  # a window this slow is not read once more: what was there before stays unknown
+                continue
+            page = hands.page(w.hwnd, place.web)
+            view = cc.view_of(page, events.NOW().date()) if not page.error else None
+            if view is None or view.first is None or view.unit not in ("day", "week", "work week") or page.cut:
+                continue
+            named = cc.entries_of(page, view, subject)
+            if out.first is None and all(day is not None for day, _at in named):
+                out.first, out.last = view.first, view.last
+                out.entries = [(day, at) for day, at in named if day is not None]
+                out.whole = any(i.n in page.offscreen and cc.is_entry(i) for i in page.items)
+        except Exception as exc:  # noqa: BLE001 - a window that went away, or does not answer
+            log.info("a Teams window could not be read before (%s)", type(exc).__name__)
+    log.info("before the form: %d open form(s)%s, %d event(s) of that name on %s%s", len(out.forms),
+             "".join(f" [{f.logged(subject)}]" for f in out.forms.values()), len(out.entries),
+             f"{out.first} to {out.last}" if out.first else "no day that was read",
+             f", {slow} slow window(s) read once" if slow else "")
+    return out
+
+
+# --------------------------------------------------------------------------- the new form
+
+
+def check(subject: str, start: datetime, seconds: float, was: Before | None = None, place: Place = APP) -> tuple:
+    """Wait for the new form, read it, and put a wrong day or start time right in it: (right, seen) as ``Form.judge``
+    says it. A third value "before": the only form there is one that was open before."""
+    hands = ch.HANDS()
+    try:
+        return _check(hands, subject, start, seconds, was or Before(), place)
+    finally:
+        _close(hands)
+
+
+def _check(hands: Any, subject: str, start: datetime, seconds: float, was: Before, place: Place) -> tuple:
+    deadline = time.monotonic() + seconds
+    steady, since, told = None, 0.0, None
+    while True:
+        now = time.monotonic()
+        new = old = None
+        for w in place.windows():
+            form = read(_fields(hands, w.hwnd), start.date())
+            if form is None or not (form.days or form.starts or form.title_right(subject)):
+                continue
+            right, seen = form.judge(subject, start)
+            if (w.hwnd, form.mark) != told:
+                told = w.hwnd, form.mark
+                log.info("the form reads: %s%s", form.logged(subject), " (open before)" if was.leftover(w.hwnd, form) else "")
+            if right is True:
+                return True, seen
+            if was.leftover(w.hwnd, form):
+                old = seen
+            else:
+                new = w, form, right, seen
+        if new is None:
+            steady = None
+        elif (new[0].hwnd, new[1].mark) != steady:
+            steady, since = (new[0].hwnd, new[1].mark), now
+        loaded = new is not None and bool(new[1].days or new[1].starts) and now - since >= STEADY_S
+        if loaded or now >= deadline:
+            break
+        time.sleep(GAP_S)
+    if new is None:
+        return (False, old, "before") if old else (None, "")
+    return _put_right(hands, new[0].hwnd, subject, start, *new[1:], place=place)
+
+
+def _put_right(hands: Any, hwnd: int, subject: str, start: datetime, form: Form, right: bool | None, seen: str,
+               place: Place = APP) -> tuple:
     """The new form's day and start time, set in its own controls and read back."""
     if form.title_right(subject) is not True or (form.days and form.day is None) or (form.starts and not form.start):
         return right, seen  # not surely the new form, or two forms at once
     plan = {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}
     why = ""
     try:
-        ch._Window(hands, hwnd, plan, seconds=SET_S).set_start(start)
+        ch._Window(hands, hwnd, plan, place.web, seconds=SET_S).set_start(start)
     except ch.Stuck as exc:
         why = f"; {exc}"
     form = read(_fields(hands, hwnd), start.date()) or form
@@ -353,61 +421,112 @@ def _put_right(hands: Any, hwnd: int, subject: str, start: datetime, form: Form,
 # --------------------------------------------------------------------------- saving
 
 
-def save(subject: str, start: datetime, seconds: float, was: Before | None = None) -> tuple:
-    """Press the Save button of the Teams form that reads right, then look for the event the way a person would:
-    ("saved", seen) only when the calendar shows it; ("unsaved", why) when the form could not be saved (it is still
-    open); ("elsewhere", seen, (day, start)) when the calendar shows the new event, surely this one, at another day or
-    time; ("unconfirmed", seen) when the form closed but the event was not found, with what was looked at."""
-    was = was or Before()
+def save(subject: str, start: datetime, seconds: float, was: Before | None = None, place: Place = APP) -> tuple:
+    """Press the Save button of the Teams form that reads right, see the form close, then look for the event the way a
+    person would: ("saved", seen) only when the calendar shows it; ("unsaved", why) when the form could not be saved (it
+    is still open); ("elsewhere", seen, (day, start)) when the calendar shows the new event, surely this one, at another
+    day or time; ("unconfirmed", seen) when the form closed and the calendar was read without finding the event;
+    ("unseen", why) when the form closed and the calendar could not be got to: nothing more is known then, and another
+    look would not know more. ``seconds``: how long the form may take to close."""
     hands = ch.HANDS()
     try:
-        ready = []
-        for w in events._teams_windows():
-            elements = _fields(hands, w.hwnd)
-            form = read(elements, start.date())
-            if form is None or form.judge(subject, start)[0] is not True:
-                continue
-            button = events.save_button(elements)
-            if button is not None:
-                ready.append((was.leftover(w.hwnd, form), w, form, button))
-        if not ready:
-            return "unsaved", "the Teams form shows no Save button Voxling can press"
-        _old, window, form, button = min(ready, key=lambda r: r[0])  # the new one before one that was open already
-        pressed = hands.press(button)
-        if pressed is False:
-            return "unsaved", "pressing Save did not work"
-        if pressed is None:  # the app raised for it, and it may have worked: the form and the calendar tell, never a second Save
-            log.info("the app gave an error for Save; looking whether it worked")
-        deadline = time.monotonic() + seconds
-        while True:
-            time.sleep(GAP_S)
-            now = read(_fields(hands, window.hwnd), start.date())  # another window can keep a form of its own
-            if now is None or now.mark != form.mark:
-                break
-            if time.monotonic() >= deadline:
-                return "unsaved", "the form is still open after pressing Save"
-        return _look(hands, window.hwnd, subject, start, was)
+        return _save(hands, subject, start, seconds, was or Before(), place)
     finally:
         _close(hands)
 
 
-def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before) -> tuple:
-    windows = events.new_teams_windows()
+def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before, place: Place) -> tuple:
+    began = time.monotonic()
+    until = was.until or began + READ_S + seconds + LOOK_S + MAX_STRAYS * STRAY_S
+    ready, partial = _ready(hands, subject, start, was, place)
+    if not ready:
+        return "unsaved", ("the Teams window could not be read in time, so Save was not pressed" if partial else
+                           "the Teams form shows no Save button Voxling can press")
+    _old, window, form, button = min(ready, key=lambda r: r[0])  # the new one before one that was open already
+    pressed = hands.press(button)
+    if pressed is False:
+        return "unsaved", "pressing Save did not work"
+    if pressed is None:  # the app raised for it, and it may have worked: the form and the calendar tell, never a second Save
+        log.info("the app gave an error for Save; looking whether it worked")
+    at = time.monotonic()
+    closed = _closed(hands, window.hwnd, form, start.date(), max(GAP_S, min(seconds, until - at - SPARE_S)), place)
+    log.info("after Save: the form %s after %.1f s", "closed" if closed else "is still open", time.monotonic() - at)
+    if not closed:
+        return "unsaved", "the form is still open after pressing Save: Teams may be showing an error or a question on it"
+    return _look(hands, window.hwnd, subject, start, was, place, until)
+
+
+def _ready(hands: Any, subject: str, start: datetime, was: Before, place: Place) -> tuple[list[tuple], bool]:
+    """(the forms that read right and show their Save button, whether a window was read only in part). The form was read
+    right a moment ago, so a reading that ran out of time is made again, for ``READ_S``: on 24 Dec 2026 one such reading,
+    with no control in it, ended a job as "no Save button", and the form stayed open."""
+    end = time.monotonic() + READ_S
+    told = False
+    while True:
+        ready, partial = [], False
+        for w in place.windows():
+            elements, whole = _fields_whole(hands, w.hwnd)
+            partial = partial or not whole
+            form = read(elements, start.date())
+            if form is None or form.judge(subject, start)[0] is not True:
+                continue
+            button = _save_button(hands, w.hwnd, elements, place)
+            if button is not None:
+                ready.append((was.leftover(w.hwnd, form), w, form, button))
+        if ready or not partial or time.monotonic() >= end:
+            return ready, partial
+        if not told:
+            told = True
+            log.info("before Save: the window was read only in part; reading it again")
+        time.sleep(GAP_S)
+
+
+def _save_button(hands: Any, hwnd: int, elements: list[Any], place: Place) -> Any:
+    if not place.web:
+        return events.save_button(elements)
+    page = hands.page(hwnd, True)  # from the page alone: a browser can have a Save of its own
+    return events.save_button(page.items) if not page.error else None
+
+
+def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place: Place) -> bool:
+    """After Save was pressed: has the form closed? A whole reading of the window without the form says so, or the window
+    being gone. A reading that ran out of time does not: the page is then asked whether it still shows a form."""
+    end = time.monotonic() + seconds
+    while True:
+        time.sleep(GAP_S)
+        if not any(w.hwnd == hwnd for w in place.windows()):
+            return True  # the form had a window of its own, which closed
+        elements, whole = _fields_whole(hands, hwnd)
+        now = read(elements, day)
+        if now is None or now.mark != form.mark:
+            if whole:
+                return True
+            page = hands.page(hwnd, place.web)
+            if not page.error and page.items and not cc.form_open(page):
+                return True
+        if time.monotonic() >= end:
+            return False
+
+
+def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, place: Place, until: float) -> tuple:
+    windows = place.windows(new_only=True)
     if not windows:
-        return "unconfirmed", "the form closed after Save, but no Teams window is left to look at the calendar in"
+        return "unseen", "the form closed after Save, but no Teams window is left to look at the calendar in"
     # The window the form was in, unless it was a window of its own that is gone now.
     hwnd = hwnd if any(w.hwnd == hwnd for w in windows) else windows[0].hwnd
     day, at = start.date(), f"{start:%H:%M}"
-    found = cc.look(hands, hwnd, subject, day, at, fresh=True)
+    found = cc.look(hands, hwnd, subject, day, at, fresh=True, page_only=place.web,
+                    seconds=max(SPARE_S, min(LOOK_S, until - time.monotonic())))
     seen = cc.seen_text(found, subject, day)
     there = was.entries.count((day, at))
     if found.state == "found" and (not there or (found.match is not None and found.match.copies > there)):
         return "saved", seen + (f" ({there} of them was there before)" if there else "")
     if found.state == "found":
         seen += ", but that one was there before"
-    elif found.why and "form is open" in found.why:
-        return "unconfirmed", f"the form closed after Save, but {seen}"
-    new, unsure = _strays(hands, hwnd, subject, start, was)
+    elif not cc.reached(found):
+        # No calendar to read: every other look would end the same way (24 Dec 2026: five of them, 41 seconds).
+        return "unseen", f"the form closed after Save, but {seen}"
+    new, unsure = _strays(hands, hwnd, subject, start, was, place, until, found)
     if len(new) == 1:
         (d, t), = new
         return "elsewhere", f"the calendar shows {subject[:60]!r} on {long_day(d)} at {t}", new[0]
@@ -418,26 +537,378 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before) -> 
     return "unconfirmed", f"the form closed after Save, but {seen}"
 
 
-def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before) -> tuple[list, list]:
+def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, place: Place, until: float,
+            first: cc.Look) -> tuple[list, list]:
     """Events of that name on the days the new one can have landed on: its own day at another time, today, and the days
-    of forms that were open before. (the ones that surely were not there before, the ones it can't be told of)."""
+    of forms that were open before. (the ones that surely were not there before, the ones it can't be told of). Its own
+    day was read by the look before this (``first``); another day is looked at only while there is time, and no more
+    once the calendar stops coming."""
     today = events.NOW().date()
     days = [start.date(), today, *(f.day for f in was.forms.values() if f.day)]
     new: list[tuple[date, str]] = []
     unsure: list[tuple[date, str]] = []
-    for day in list(dict.fromkeys(days))[:MAX_STRAYS]:
-        got = cc.look(hands, hwnd, subject, day, "", seconds=STRAY_S)
-        if got.state != "found" or got.match is None:
+    looks = 0
+    for day in dict.fromkeys(days):
+        if day == start.date():
+            got = first
+        else:
+            if looks >= MAX_STRAYS or until - time.monotonic() < SPARE_S:
+                break
+            looks += 1
+            got = cc.look(hands, hwnd, subject, day, "", page_only=place.web,
+                          seconds=min(STRAY_S, until - time.monotonic()))
+            if not cc.reached(got):
+                break
+        if got.state not in ("found", "other_time") or got.match is None:
             continue
-        # A page that names what is out of view would have named an older event before as well.
-        whole = was.whole or (got.facts.get("was_in_view") is False and not got.facts.get("stops"))
-        page = hands.page(hwnd)
+        page = hands.page(hwnd, place.web)
         view = cc.view_of(page, today)
+        # A page that names what is out of view would have named an older event before as well.
+        whole = was.whole or (got.facts.get("was_in_view") is False and not got.facts.get("stops")) or any(
+            i.n in page.offscreen and cc.is_entry(i) for i in page.items)
         there = [e for e in cc.entries_of(page, view, subject) if e[0] == day] if view is not None else []
         there = there or [(day, got.match.time)]
         for spot in dict.fromkeys(there):
             if there.count(spot) > was.entries.count(spot) and spot != (start.date(), f"{start:%H:%M}"):
                 (new if whole and was.knows(day) else unsure).append(spot)
-    log.info("not on its day: %d new one(s)%s, %d that may be older", len(new),
-             "".join(f" {d} {t}" for d, t in new), len(unsure))
+    log.info("not on its day: %d new one(s)%s, %d that may be older, %d more look(s)", len(new),
+             "".join(f" {d} {t}" for d, t in new), len(unsure), looks)
     return new, unsure
+
+
+# --------------------------------------------------------------------------- Teams in a browser
+
+WEB_HOSTS = ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft")
+SIGN_IN_HOSTS = ("login.microsoftonline.com", "login.live.com", "login.microsoft.com")
+WEB_PAGES: tuple[str, ...] = ()  # tests: the address of a page of their own that stands in for Teams
+# The calendar's own button for a new event, by its whole name. "Create a new event" is what Teams' calendar gave on
+# 21 Dec 2026; the others are what Teams and Outlook are known to call it, or the likely translation.
+NEW_EVENT = ch._words(
+    "new event|new meeting|create a new event|create new event|new calendar event|schedule a meeting",
+    "حدث جديد|اجتماع جديد|إنشاء حدث جديد|إنشاء حدث|جدولة اجتماع",
+    "nuevo evento|nueva reunión|crear un evento nuevo|crear un nuevo evento|crear evento|programar una reunión",
+    "nouvel événement|nouvelle réunion|créer un événement|créer un nouvel événement|planifier une réunion",
+    "nieuwe gebeurtenis|nieuwe vergadering|nieuwe afspraak|een nieuwe gebeurtenis maken|vergadering plannen")
+# Teams' launcher page (https://teams.microsoft.com/dl/launcher/launcher.html), as that page words it itself in each
+# language (read from it on 24 Dec 2026, signed out).
+USE_WEB_APP = ch._words("use the web app instead", "استخدام تطبيق الويب بدلاً من ذلك", "usar la aplicación web en su lugar",
+                        "utiliser l'application web à la place", "de web-app gebruiken")
+
+
+@dataclass
+class Web:
+    """What came of a new event in Teams in a browser. ``state``: saved | elsewhere | unconfirmed | unseen | unsaved (as
+    ``save`` says them) | open (it reads right and has attendees: the user sends it) | wrong (it reads differently) |
+    unread (no form that could be read) | left (a form that was open before is there, and was left alone) | sign_in |
+    stopped."""
+
+    state: str
+    seen: str = ""
+    how: str = ""  # "tab": in the Teams tab that was open; "link": in a tab that Teams' own link opened
+    spot: tuple | None = None  # elsewhere: (day, "HH:MM")
+    lost: str = ""  # what the form's own fields did not take, for the user
+    hwnd: int = 0
+
+
+def _host(url: Any) -> str:
+    try:
+        return (urlsplit(str(url or "")).hostname or "").casefold()
+    except ValueError:
+        return ""
+
+
+def _is(host: str, hosts: tuple[str, ...]) -> bool:
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
+def _kind(url: Any) -> str:
+    """What a page's address says it is: "teams", "sign_in", "other", or "" when it has none that could be read."""
+    text = str(url or "")
+    if not text:
+        return ""
+    if any(text.startswith(page) for page in WEB_PAGES):
+        return "teams"
+    host = _host(text)
+    return "teams" if _is(host, WEB_HOSTS) else "sign_in" if _is(host, SIGN_IN_HOSTS) else "other"
+
+
+def _browsers() -> list[Any]:
+    """The browser windows the user's settings let Voxling look at, front first."""
+    return [w for w in events.browsers.WINDOWS() if str(getattr(w, "app", "")).lower() in events.browsers.WINDOW_APPS
+            and cc._allowed(w)]
+
+
+def teams_tabs() -> list[Any]:
+    """The browser windows whose tab in front is Teams, front first."""
+    return [w for w in _browsers() if events._front_calendar(w)[0] == "teams_web"]
+
+
+async def web_make(subject: str, start: datetime, minutes: int, *, plain: bool, sends: bool, open_link: Callable[[], Any],
+                   until: float) -> Web:
+    """A new event in Teams in a browser: in the Teams tab that is open when the event is ``plain`` (a name, a day and
+    its times), else through Teams' own link (``open_link`` opens it; what it raises comes out of this). ``sends``: it has
+    attendees, so it is read back and left for the user to send. ``until``: by when the user is to hear how it ended."""
+    return await ch._in_window(lambda hands, stop: _web(hands, stop, subject, start, minutes, plain, sends, open_link, until))
+
+
+def _web(hands: Any, stop: threading.Event, subject: str, start: datetime, minutes: int, plain: bool, sends: bool,
+         open_link: Callable[[], Any], until: float) -> Web:
+    tabs = teams_tabs()
+    began = time.monotonic()
+    if plain and tabs:
+        out = _in_tab(hands, stop, tabs[0], subject, start, minutes, until)
+        if out is not None:
+            log.info("teams in the browser: in its own tab: %s in %.1f s", out.state, time.monotonic() - began)
+            return out
+    out = _by_link(hands, stop, tabs, subject, start, sends, open_link, until)
+    log.info("teams in the browser: by its link: %s in %.1f s", out.state, time.monotonic() - began)
+    return out
+
+
+def _page_until(hands: Any, hwnd: int, ready: Callable[[Any], Any], seconds: float, stop: threading.Event) -> Any:
+    """Read the page until ``ready`` says so: the page, or None when the time is up."""
+    end = time.monotonic() + seconds
+    while True:
+        page = hands.page(hwnd, True)
+        if not page.error and page.items and ready(page):
+            return page
+        if time.monotonic() >= end or stop.is_set():
+            return None
+        time.sleep(GAP_S)
+
+
+def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start: datetime, minutes: int,
+            until: float) -> Web | None:
+    """The event in the Teams tab the user has open: the calendar's own New event button, the form's own fields, Save and
+    the calendar. None while nothing that stays was pressed and it can't be done this way (no calendar, no button Voxling
+    knows, no form that showed): Teams' link is used then."""
+    hwnd, today = window.hwnd, events.NOW().date()
+    place = Place(hwnd)
+    try:
+        hands.front(hwnd)  # a page that is covered exposes nothing to read
+    except Exception:  # noqa: BLE001
+        pass
+    page = hands.page(hwnd, True)
+    if page.error or not page.items or _kind(page.url) not in ("teams", ""):
+        log.info("teams in the browser: the tab in front could not be read as Teams' page")
+        return None
+    was = _before(hands, subject, start, place)
+    was.until = until
+    if hwnd in was.forms:  # the user's own, not saved: never filled in, never saved, and no second one beside it
+        return Web("left", was.forms[hwnd].judge(subject, start)[1], "tab", hwnd=hwnd)
+    if cc.view_of(page, today) is None:  # its chat, or another view: the calendar first
+        button = cc.calendar_button(page)
+        if button is None or hands.press(button) is False:
+            log.info("teams in the browser: the tab shows no calendar and no Calendar button")
+            return None
+        page = _page_until(hands, hwnd, lambda p: cc.view_of(p, today) is not None, cc.OPEN_S, stop)
+        if page is None:
+            log.info("teams in the browser: the Calendar view did not open in the tab")
+            return None
+    new = ch._pick(page.items, NEW_EVENT)
+    if new is None or hands.press(new) is False:
+        log.info("teams in the browser: the calendar shows no New event button Voxling %s", "knows" if new is None else "can press")
+        return None
+    end = time.monotonic() + NEW_FORM_S
+    while True:
+        form = read(_fields(hands, hwnd), start.date())
+        if form is not None and form.titles and (form.days or form.starts):
+            break
+        if time.monotonic() >= end or stop.is_set():
+            log.info("teams in the browser: New event was pressed, and no form that can be read showed")
+            return None
+        time.sleep(GAP_S)
+    log.info("teams in the browser: the calendar's own form opened: %s", form.logged(subject))
+    setter = ch._Window(hands, hwnd, {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}, True, stop,
+                        SET_S)
+    lost, why, took = "", "", [time.monotonic()]
+    try:
+        _fill_at_once(hands, hwnd, subject, start)
+        took.append(time.monotonic())
+        form = read(_fields(hands, hwnd), start.date())
+        if form is None or form.judge(subject, start)[0] is not True:  # what did not take, one field at a time
+            _fill_title(hands, hwnd, setter, subject)
+            _set_start(hands, hwnd, setter, start)
+        took.append(time.monotonic())
+        lost = _set_end(hands, hwnd, setter, start, minutes)
+    except ch.Stuck as exc:
+        why = f"; {exc}"
+    took.append(time.monotonic())
+    form = read(_fields(hands, hwnd), start.date())
+    right, seen = form.judge(subject, start) if form is not None else (None, "the form can't be read any more")
+    log.info("teams in the browser: the form was filled in: %s, in %s s (at once, one field at a time, its end), it reads: %s",
+             "yes" if right is True else "no", ", ".join(f"{b - a:.1f}" for a, b in zip(took, took[1:])),
+             form.logged(subject) if form is not None else "nothing")
+    if right is not True:
+        return Web("wrong" if right is False else "unread", seen + why, "tab", lost=lost, hwnd=hwnd)
+    return _as_web(_save(hands, subject, start, WEB_SAVE_S, was, place), "tab", lost, hwnd)
+
+
+def _fill_at_once(hands: Any, hwnd: int, subject: str, start: datetime) -> None:
+    """The day, the start time and the name, one after the other with nothing read in between. A page reads a day or a
+    time when its field is left, and filling in the next field leaves it: so the name comes last, and no field is left
+    in a step of its own (each such step took 1.5 s in a browser out of sight). What did not take is put right
+    afterwards, one field at a time."""
+    from .google_calendar import clock_ways
+
+    try:
+        fields = _fields(hands, hwnd)
+        form, known = read(fields, start.date()), ch._form_fields(fields)
+        if form is None:
+            return
+        filled, midnight = False, datetime.min.time()
+        if form.kind == "field" and form.day_control is not None and form.day is not None and form.day != start.date():
+            text = ch._like(str(form.day_control.value or ""), datetime.combine(form.day, midnight),
+                            datetime.combine(start.date(), midnight), True)
+            if text:
+                hands.fill(form.day_control, text)
+                filled = True
+        clock = known.get("start time")
+        if clock is not None and form.start and form.start_right(f"{start:%H:%M}") is not True:
+            value = str(clock.value or "")
+            was = datetime.combine(start.date(), datetime.strptime(form.start, "%H:%M").time())
+            text = next(filter(None, [ch._like(value, was, start, False), *clock_ways(value, start)]), "")
+            if text:
+                hands.fill(clock, text)
+                filled = True
+        title = known.get("title")
+        if title is None:
+            return
+        if " ".join(str(title.value or "").split()) != " ".join(subject.split()):
+            hands.fill(title, subject)
+        elif filled:
+            hands.leave(title)
+    except ch.Stuck:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the careful steps after this one say what is wrong
+        log.info("teams in the browser: filling the form in at once stopped (%s)", type(exc).__name__)
+
+
+def _fill_title(hands: Any, hwnd: int, setter: Any, subject: str) -> None:
+    item = ch._form_fields(_fields(hands, hwnd)).get("title")
+    if item is None:
+        raise ch.Stuck("the form shows no title field Voxling can fill in")
+    if " ".join(str(item.value or "").split()) == " ".join(subject.split()):
+        return
+    hands.fill(item, subject)
+    if not setter._holds("title", subject):
+        raise ch.Stuck("the form did not take the title")
+
+
+def _set_start(hands: Any, hwnd: int, setter: Any, start: datetime) -> None:
+    """The day and the start time in a form that opened empty, with its own controls, until it reads so. The day as
+    ``calendar_change`` puts it (typed in its field, or picked in the small month); the time written the way the field
+    shows its own, also "7:00 م". Raises ``ch.Stuck``."""
+    for _ in range(3):
+        fields = _fields(hands, hwnd)
+        form = read(fields, start.date())
+        if form is None:
+            raise ch.Stuck("the form can't be read any more")
+        if form.day_right(start.date()) is not True:
+            setter.set_day(start.date())
+            continue
+        if form.start_right(f"{start:%H:%M}") is True:
+            return
+        if not _set_clock(hands, setter, fields, "start time", form.start, start):
+            raise ch.Stuck("the form did not take the start time")
+    raise ch.Stuck("the form did not keep the day and the start time")
+
+
+def _set_clock(hands: Any, setter: Any, fields: list[Any], key: str, shown: str, moment: datetime) -> bool:
+    """Write ``moment``'s time in a field that shows ``shown`` (HH:MM) now, the way the field writes it, and read it
+    back."""
+    from .google_calendar import clock_ways
+
+    clock = ch._form_fields(fields).get(key)
+    if clock is None or not shown:
+        return False
+    value = str(clock.value or "")
+    was = datetime.combine(moment.date(), datetime.strptime(shown, "%H:%M").time())
+    for text in dict.fromkeys(filter(None, [ch._like(value, was, moment, False), *clock_ways(value, moment)])):
+        hands.fill(clock, text)
+        setter._leave(fields, clock)
+        if setter._holds(key, text):
+            return True
+    return False
+
+
+def _set_end(hands: Any, hwnd: int, setter: Any, start: datetime, minutes: int) -> str:
+    """The event's end, when the form's own length is another one: "" when it reads as asked, else what to tell the
+    user. Its name, day and start are what make it the right event; its length is told when it could not be set."""
+    end = start + timedelta(minutes=minutes)
+    fields = _fields(hands, hwnd)
+    form = read(fields, start.date())
+    shown = form.ends[0] if form is not None and len(set(form.ends)) == 1 else ""
+    if shown == f"{end:%H:%M}" and end.date() == start.date():
+        return ""
+    if end.date() == start.date() and _set_clock(hands, setter, fields, "end time", shown, end):
+        return ""
+    return (f" Its end could not be set to {end:%H:%M} in the form, so it ends when Teams says"
+            + (f" ({shown})." if shown else "."))
+
+
+def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, start: datetime, sends: bool,
+             open_link: Callable[[], Any], until: float) -> Web:
+    """The event through the web app's own address of Teams' "new meeting" link, in a tab that it opens: the filled form is
+    waited for, read back, saved and looked up. Teams' launcher page is left through its own button for the web app."""
+    was = _before(hands, subject, start, Place(tabs[0].hwnd)) if tabs else Before()
+    was.until = until
+    # A browser window that stays as it was is not where the link opened: its page, which can be a long one, is not read.
+    ours, titles = {t.hwnd for t in tabs}, {w.hwnd: getattr(w, "title", "") for w in _browsers()}
+    open_link()  # raises what ``web`` raises for a browser that has to be asked about, or that did not open: nothing is open then
+    began = time.monotonic()
+    end = min(began + LOAD_S, until - WEB_SAVE_S - SPARE_S)
+    target, pressed, sign_in, any_page = None, False, False, False
+    while target is None:
+        if stop.is_set():
+            return Web("stopped", how="link")
+        every = _browsers()
+        near = [w for w in every if w.hwnd in ours or titles.get(w.hwnd) != getattr(w, "title", "")]
+        if not any_page and time.monotonic() - began >= WIDE_S:
+            near = every
+        for w in near[:3]:
+            page = hands.page(w.hwnd, True)
+            if page.error or not page.items:
+                continue
+            kind = _kind(page.url)
+            if kind == "sign_in":
+                sign_in = any_page = True
+                continue
+            if kind == "other":
+                continue
+            if not kind and events._front_calendar(w)[0] != "teams_web" and ch._pick(page.items, USE_WEB_APP) is None:
+                continue  # a page without an address that does not say it is Teams
+            any_page = True
+            button = None if pressed else ch._pick(page.items, USE_WEB_APP)
+            if button is not None:
+                pressed = hands.press(button) is not False
+                log.info("teams in the browser: Teams' launcher page showed; its button for the web app was %s",
+                         "pressed" if pressed else "not pressed")
+                break
+            form = read(_fields(hands, w.hwnd), start.date())
+            if form is not None and (form.days or form.starts or form.title_right(subject)) and not was.leftover(w.hwnd, form):
+                target, sign_in = w, False
+                break
+        if target is None:
+            now = time.monotonic()
+            if now >= end or (not any_page and now - began >= NO_PAGE_S):
+                break
+            time.sleep(GAP_S)
+    if target is None:
+        return Web("sign_in", how="link") if sign_in else \
+            Web("unread", "Teams' new meeting form did not show in a browser window Voxling can read" if any_page else
+                "no browser window that Voxling can read shows Teams", "link")
+    place = Place(target.hwnd)
+    right, seen, *left = _check(hands, subject, start, max(GAP_S, end - time.monotonic()), was, place)
+    if left:
+        return Web("left", seen, "link", hwnd=target.hwnd)
+    if right is not True:
+        return Web("wrong" if right is False else "unread", seen, "link", hwnd=target.hwnd)
+    if sends:
+        return Web("open", seen, "link", hwnd=target.hwnd)
+    return _as_web(_save(hands, subject, start, WEB_SAVE_S, was, place), "link", "", target.hwnd)
+
+
+def _as_web(got: tuple, how: str, lost: str, hwnd: int) -> Web:
+    state, seen, *spot = got
+    return Web(state, seen, how, spot[0] if spot else None, lost, hwnd)

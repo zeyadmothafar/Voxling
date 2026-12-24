@@ -13,6 +13,108 @@ updated.
 
 ---
 
+## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
+Status: Open (branch `claude/teams-calendar-a6ad32`, not merged; tried on stand-ins only, not in the real Teams).
+
+**Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
+browser tab in front:
+1. The form opened in the Teams app, behind the browser, and ended "not saved" after 13.4 s.
+2. Told "it is in the browser", Voxling opened a new tab with a link and asked the user to press Save. The tab showed a Teams
+   landing page. "Why you open the new tab? It's in front of you on this screen."
+3. The job fell back to clicking through the screen: 83 s and 14 actions (the screen-steps session has that part).
+4. In the Teams app the form read right and Save was pressed. Then Voxling looked at the calendar five times, about 8 s each, and
+   every look ended the same way: the Calendar view did not open. "Could not confirm" after 33.9 s, a second check failed the same
+   way after 16.7 s, and the job took 58.6 s.
+5. "Can you open the calendar for that day? I want to see it" was answered with "not while the job runs".
+
+**Why**
+- **The name won over what was in front.** "Teams" from the model meant the Teams app, whatever the user was looking at. Teams is
+  one calendar in two places, and nothing asked which of them was showing.
+- **Teams in a browser was only a link.** Voxling did not fill, save or read anything there. And the link was the wrong one:
+  `teams.microsoft.com/l/meeting/new` in a browser is Teams' launcher page, which tries to start the app and offers "Use the web
+  app instead".
+- **A window that was read only in part counted as an answer.** Teams was starting up, and UI Automation gave up after 1.5 s with
+  20 of its controls. Voxling read that as "the form has no Save button" (attempt 1). After Save, the same kind of reading was
+  taken for "the form closed" (attempt 4).
+- **The Calendar button was pressed and nothing changed, five times.** The log shows the same page before and after each press
+  (535 controls, no calendar view). One reading of that page took about 2.5 s, so each look used its whole 8 s. Nothing compared
+  the page before and after the press, and nothing remembered that the same look had just failed. Why the real button did
+  nothing is not known: the log did not say which control was pressed or what the press answered. It does now.
+- **The check after it started from nothing**, although the answer was seconds old.
+- **"Show me that day"** had no path of its own: it needed a job on the screen, and a second job does not start while one runs.
+
+**What changed**
+- **The Teams in front is the one meant** (`events.in_front`, `events.pick`). Asked for Teams with a Teams page in front in a
+  browser, the browser is used; asked for Teams on the web with the Teams app in front and no word about the web, the app. The
+  same for Outlook. The user's words still decide: "in the Teams app", "the desktop one", "on the web", "in the browser", in the
+  five languages. An event called "app review" names no app. A yes to "open it on the web instead?" means the web.
+- **Teams in a browser is a real route** (`event_form.web_make`). With a Teams tab in front and an event of a name, a day and
+  its times, no tab is opened: Voxling opens the Calendar view if another one shows, presses the calendar's own "New event",
+  fills the form in, reads it back, presses Save, and finds the event on its day. A form the user left open is left alone. An
+  event with a description or attendees, or a page whose "New event" button Voxling does not know, goes through the link
+  instead: now the web app's own address (`/v2/#/l/meeting/new`), and when the launcher page shows all the same, its "Use the
+  web app instead" button is pressed (five languages). A sign-in page ends with "Teams asks you to sign in first". With
+  attendees the form is read back and left for the user to send, as in the app.
+- **A window read in part is not an answer** (`event_form._ready`, `_closed`). Before Save it is read again for up to 3 s, and
+  then the result is "the window could not be read in time, so Save was not pressed". After Save, "the form closed" needs a whole
+  reading without the form, or the page saying so.
+- **One look, and a reason** (`calendar_check._Looker.open_calendar`). A press on the Calendar button counts only when the
+  window changes. A second control that can be the button is tried once. Then the look ends, after about 5 s, with what happened:
+  no button found, the press refused, pressed and nothing changed, or opened and not readable. The log has the control's kind,
+  whether it was in view, and what the press answered. A look that did not reach the calendar is not repeated: the result is a
+  new one, "the form closed as it does after a save, and the calendar could not be looked at: (why)".
+- **A check right after uses that answer** (`calendar_check._looked`, kept for 30 s). It does not look again.
+- **25 s at most** (`events.TOTAL_S`). The steps share one clock; the look for the event and the looks at other days get what
+  is left. The wait for the form to close is 6 s (was 10 s).
+- **"Open the calendar on Friday", "show me that day"** (`office.calendar_check` with a day and no name): Teams, in its app or
+  in a browser, and Outlook on the web go to that week with their own buttons, Google Calendar by its address. A few seconds,
+  no job on the screen. Classic Outlook says that it can't.
+- **Filling a form in a browser**: the day, the start and the name are filled in one after the other, each field left by
+  filling the next, and only what did not take is done again. While a link's page loads, a browser window that stays as it was
+  is not read.
+
+**Measured**
+The stand-in is a page in a real browser (Chrome / Edge) out of sight, with the names the real Teams gave its controls. Times
+run from the call of the skill to its answer.
+
+| Case | Before (`542b990`) | After |
+|---|---|---|
+| The real Teams app on 24 Dec (the log) | 13.4 s "not saved"; then 33.9 s "could not confirm" and 16.7 s for the check, five looks, 58.6 s for the job | not measured: the real Teams was not opened |
+| Stand-in: the app on its calendar | 6.5 s, saved, 1 look | 6.4 / 7.1 s, saved and found, 1 look |
+| Stand-in: the app on another view, its Calendar button works | 14.6 s, "could not confirm", 3 looks | 5.4 / 5.7 s, saved and found, 1 look |
+| Stand-in: the app, its Calendar button does nothing | 20.3 s, "could not confirm", 3 looks, and 2 more in the check after it | 7.8 / 8.6 s, "the form closed, the calendar could not be looked at" and why, 1 look; none in the check after it |
+| Stand-in: a Teams tab in front, on its calendar | a link in a new tab, not saved | 13.5 / 13.1 s, saved and found in that tab |
+| Stand-in: a Teams tab in front, on its chat | the same | 13.3 / 13.2 s, saved and found in that tab |
+| Stand-in: no Teams tab, the link | a new tab, left for the user to save | 4.8 / 5.3 s, saved and found |
+| Stand-in: the link ends on the launcher page | the user was left on it | 5.3 / 5.5 s, saved and found |
+| Stand-in: a tab whose "New event" button is not known | | 5.9 / 6.0 s, by the link |
+| Stand-in: "show me that day" | a job on the screen | 1.3 s |
+
+In the tab, 7.7 of the 13 s are five moves to a field of 1.5 s each (seven moves and 17.2 s before the fields were filled in
+one after the other). While a link's page loaded, reading a browser window that had nothing to do with it took most of the wait:
+10.7 s and 14.4 s for the two link cases before that window was left out.
+
+**Not covered**
+- **The real Teams was not opened.** Everything above ran against stand-ins: a page in a real browser out of sight
+  (`tests/fixtures/teams_event.html`, `tests/test_teams_calendar_real.py`) and fakes in the tests. Stand-ins have passed
+  before while the real app failed.
+- **Why the real Calendar button did nothing on 24 Dec** is not known. The next run's log will say (`calendar_press`,
+  `calendar_by`, `calendar_role`, `calendar_in_view`, `changed_after_press`). Until then the gain is one look and a clear
+  answer, not a confirmed event, whenever Teams is on another view.
+- **Teams in a browser.** The name of the calendar's "New event" button today and in other languages is a guess (a list of
+  likely names). Whether its form takes a title, a day and a time through UI Automation is not known. Whether
+  `/v2/#/l/meeting/new` skips the launcher for a signed-in user and fills the form comes from reading Teams' own launcher script,
+  not from trying it. Organisations that send Teams to another address are not covered. Only a Teams tab that is in front is
+  used, not one behind another tab.
+- **Times.** The real Teams took about 2.5 s for one reading of its page that morning; the stand-in takes 0.2 s. Loading Teams
+  in a new tab can take longer than the whole stand-in run; it is cut off so that the user hears an answer within 25 s.
+  In the stand-in, moving to a field took 1.5 s each time, which may only be so for a browser out of sight.
+- **"Show me that day" while a job runs.** The path is there and takes a few seconds, but whether the voice may call it while a
+  job runs is decided in `brain/live`, which this fix did not touch.
+- **Deleting and changing** (`calendar_change._calendar_of`) do not ask yet which Teams is in front.
+
+---
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 

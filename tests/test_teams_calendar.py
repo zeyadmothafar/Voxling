@@ -1,0 +1,644 @@
+"""A new event in Teams works the first time, in the Teams the user has in front, and says quickly how it ended.
+
+24 Dec 2026, four things in one morning (from the app's log, which holds no titles):
+
+1. "On my Teams calendar", said with the Teams calendar open in a browser tab, in front: the form opened in the Teams
+   app, because a named calendar won over the window in front.
+2. "No, on this calendar that's open in the browser": a NEW tab opened with Teams' "new meeting" link, which is Teams'
+   launcher page in a browser, and the user was told to press Save.
+3. With the Teams app in front, not on its Calendar view: the form was read right and saved, then five looks of eight
+   seconds each pressed the Calendar button, waited, and said "its Calendar view could not be opened": 58.6 seconds.
+4. Before that, one reading of the Teams window ran out of time with no control in it, which was "no Save button".
+
+Stand-ins only (``teams_page.py`` and the ones below): nothing of the user's Teams, browser or calendar is touched. The
+same against a real browser's accessibility tree: ``tests/test_teams_calendar_real.py``.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import date, datetime
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from tests.teams_page import TeamsApp, TeamsWindow
+from tests.test_calendar_check import WORDS, at
+from tests.test_calendar_events import zone
+from voxling.core.config import Settings
+from voxling.core.types import Element
+from voxling.skills import browsers, events, office
+from voxling.skills import calendar_change as ch
+from voxling.skills import calendar_check as cc
+from voxling.skills import event_form as ef
+from voxling.skills.base import load_all
+from voxling.skills.runner import DraftTracker, SkillRunner
+
+NOW = datetime(2026, 12, 24, 8, 59)  # a Thursday
+TODAY = NOW.date()
+START = datetime(2027, 1, 1, 19, 0)  # the Friday of the week after
+DAY = START.date()
+TITLE = "dummy event"
+MADE = at(DAY, "19:00", "20:00")
+WHEN = "Friday 1 January at 7 pm"
+SAID = "Create a new event for Friday the 1st of January at 7 pm on my Teams calendar and name it dummy event"
+CHROME = browsers.Browser("chrome", "Google Chrome", r"C:\Browsers\chrome.exe")
+LAUNCHER = "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmeeting%2Fnew&type=meeting"
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    for module, values in ((ef, {"GAP_S": 0.001, "STEADY_S": 0.02, "SET_S": 2.0, "STRAY_S": 1.0, "READ_S": 0.3, "LOOK_S": 2.0,
+                                 "SPARE_S": 0.05, "NEW_FORM_S": 0.3, "LOAD_S": 0.5, "WEB_SAVE_S": 0.3, "BEFORE_S": 0.5}),
+                           (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
+                           (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001}),
+                           (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW})):
+        for name, value in values.items():
+            monkeypatch.setattr(module, name, value, raising=False)
+    monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: False)
+    monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
+
+
+class Window(TeamsWindow):
+    """Teams' window, or its page in a browser tab. ``dead_calendar``: the Calendar button takes the press and nothing
+    happens; ``new_button``: the calendar's own button for a new event ("" = none); ``read_s``: how long one reading takes;
+    ``launcher``: the tab shows Teams' launcher page first; ``sign_in``: or its sign-in page."""
+
+    def __init__(self, entries=(), *, dead_calendar=False, new_button="New event", read_s=0.0, url="https://teams.microsoft.com/v2/",
+                 **kw):
+        kw = {"at": TODAY, **kw}
+        super().__init__(entries, **kw)
+        self.dead_calendar, self.new_button, self.read_s, self.url = dead_calendar, new_button, read_s, url
+        self.launcher = self.sign_in = False
+        self.waiting: str | None = None  # a link whose form shows once the launcher page is left
+
+    def page(self, hwnd=0, page_only=False):
+        if self.read_s:
+            time.sleep(self.read_s)
+        if self.launcher or self.sign_in:
+            from voxling.win.uia import PageItems
+
+            out = PageItems()
+            name = "Use the web app instead" if self.launcher else "Sign in"
+            out.items = [Element(1, "text", "Join conversation" if self.launcher else "Pick an account", screen_rect=(100, 100, 300, 30)),
+                         Element(2, "button", name, screen_rect=(100, 200, 200, 40), ref=(self, "web app"))]
+            out.url = LAUNCHER if self.launcher else "https://login.microsoftonline.com/common/oauth2/authorize"
+            return out
+        out = super().page(hwnd, page_only)
+        if self.new is None and self.showing and self.new_button and not out.error:
+            out.items.append(Element(len(out.items) + 2000, "button", self.new_button, rect=(260, 5, 120, 30),
+                                     screen_rect=(260, 5, 120, 30), ref=(self, "new event")))
+        out.url = self.url
+        return out
+
+    def fields(self, hwnd):
+        if self.read_s:
+            time.sleep(self.read_s)
+        return [] if self.launcher or self.sign_in else super().fields(hwnd)
+
+    def press(self, item):
+        _window, ref = item.ref
+        if ref == "web app":
+            self.pressed.append("web app")
+            if self.launcher:
+                self.launcher = False
+                self.link(self.waiting)
+            return True
+        if self.new is None and ref == "new event":
+            self.pressed.append("new event")
+            self.put("", TODAY, 9 * 60 + 30, 10 * 60)  # as Teams opens it: no title, today, half an hour
+            return True
+        if self.new is None and self.dead_calendar and item.name == WORDS[self.lang][0]:
+            self.pressed.append(item.name)
+            return True
+        return super().press(item)
+
+    def fill(self, item, text):
+        ref = item.ref[1] if isinstance(item.ref, tuple) else item.ref
+        if self.new is not None and ref == "title":
+            self.new["title"] = text
+        elif self.new is not None and ref == "b":
+            from tests.test_calendar_check import clock
+
+            self.new["b"] = next(m for m in range(1440) if clock(m, self.lang).replace(" ", "") == text.replace(" ", ""))
+        else:
+            super().fill(item, text)
+
+
+class App(TeamsApp):
+    """Teams (the app or a browser with its page) and the hands. ``partial``: so many readings of a window's controls come
+    back in part, with nothing in them, as UI Automation gives them when it runs out of time."""
+
+    def __init__(self, *windows, browser="", **kw):
+        super().__init__(*windows, **kw)
+        self.browser, self.partial, self.partials = browser, 0, 0
+        self.last_stats: dict = {}
+        self.launched: list[str] = []
+        self.opens_launcher = self.opens_sign_in = False
+        self.fronted = 0
+        self.read: list[int] = []  # the windows whose page was read, in order
+
+    def page(self, hwnd=0, page_only=False):
+        self.read.append(hwnd)
+        return super().page(hwnd, page_only)
+
+    def list(self):
+        if self.browser:
+            return [SimpleNamespace(hwnd=w.hwnd, app=self.browser, title="Calendar | Microsoft Teams - Google Chrome", own=False)
+                    for w in self.windows]
+        return super().list()
+
+    def fields(self, hwnd):
+        if self.partial:
+            self.partial -= 1
+            self.partials += 1
+            self.last_stats = {"partial": "time", "truncated": True, "elements": 0}
+            return []
+        self.last_stats = {"partial": "", "truncated": False}
+        return super().fields(hwnd)
+
+    def front(self, hwnd):
+        self.fronted += 1
+        return True
+
+    def launch(self, _browser, url):
+        """A link opened in the browser: a new tab, in front, which is all the window shows then."""
+        self.launched.append(url)
+        tab = Window(self.windows[0].entries if self.windows else (), hwnd=7, kind="fields")
+        tab.entries = self.windows[0].entries if self.windows else tab.entries  # one calendar behind every tab
+        if self.opens_sign_in:
+            tab.sign_in = True
+        elif self.opens_launcher or "/v2/#/l/meeting/new" not in url:
+            tab.launcher, tab.waiting = True, url.replace("/v2/#/l/", "/l/")
+        else:
+            tab.link(url.replace("/v2/#/l/", "/l/"))
+        self.windows.insert(0, tab)
+        self.browser = self.browser or "chrome"
+        return True, "Opened"
+
+
+class Desk:
+    """One conversation. ``front``: the window in front (the first of the app's own when left out)."""
+
+    def __init__(self, app: App, monkeypatch, *, front=None, others=()) -> None:
+        self.app, self.asked, self.opened_in_teams = app, [], []
+        monkeypatch.setattr(ch, "HANDS", lambda: app)
+        monkeypatch.setattr(cc, "READER", lambda: app)
+        monkeypatch.setattr(events.browsers, "WINDOWS", lambda: [*app.list(), *others])
+        monkeypatch.setattr(events, "FRONT", lambda: front or app.list()[0])
+        monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(new_progid="AppX" + "a" * 32))
+        monkeypatch.setattr(events, "OPEN_IN_TEAMS", self._open)
+        monkeypatch.setattr(events.browsers, "INSTALLED", lambda: [CHROME])
+        monkeypatch.setattr(events.browsers, "DEFAULT", lambda: "chrome")
+        monkeypatch.setattr(events.browsers, "LAUNCH", app.launch)
+        load_all()
+        self.runner = SkillRunner(Settings())
+
+    def _open(self, uri, progid):
+        self.opened_in_teams.append(uri)
+        return self.app.open_link(uri, progid)
+
+    def call(self, name, words, **args):
+        async def confirm(request):
+            self.asked.append(request)
+            return True
+
+        self.runner.drafts = DraftTracker(words)
+        return asyncio.run(self.runner.call(name, args, mode="background", confirm=confirm))
+
+    def say(self, words=SAID, **args):
+        return self.call(events.NAME, words, **{"title": TITLE, "when": WHEN, "action": "make", **args})
+
+    def check(self, words="Go to the calendar and verify it", **args):
+        return self.call(cc.NAME, words, **args)
+
+
+def looks(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("calendar look:")]
+
+
+def chrome(title="Calendar | Microsoft Teams - Google Chrome", hwnd=9):
+    return SimpleNamespace(hwnd=hwnd, app="chrome", title=title, own=False)
+
+
+TEAMS = SimpleNamespace(hwnd=5, app="ms-teams", title="Calendar | Microsoft Teams", own=False)
+
+
+# =========================================================================== 1. which Teams
+
+
+@pytest.mark.parametrize("asked,front,words,want", [
+    ("teams", chrome(), SAID, "teams_web"),  # 24 Dec 2026
+    ("teams", chrome(), "put it in the Teams app, not the browser one", "teams"),
+    ("teams", chrome(), "create an event in my Teams desktop app", "teams"),
+    ("teams", chrome(), "أنشئ حدثا في تطبيق تيمز", "teams"),
+    ("teams", chrome("Inbox - Gmail - Google Chrome"), SAID, "teams"),  # another page in front: the app, as before
+    ("teams", TEAMS, SAID, "teams"),
+    ("teams_web", TEAMS, "on my Teams calendar on the web", "teams_web"),
+    ("teams_web", TEAMS, "no, I want it on the calendar that's open in the browser", "teams_web"),
+    ("teams_web", TEAMS, SAID, "teams"),  # the model wrote "on the web", the user did not, and the app is in front
+    ("teams_web", chrome(), SAID, "teams_web"),
+    ("outlook", chrome("Calendar - Sam - Outlook - Google Chrome"), "add it to my Outlook calendar", "outlook_web"),
+    ("outlook", chrome("Calendar - Sam - Outlook - Google Chrome"), "add it in the Outlook app", "outlook"),
+    ("google", chrome(), "on my Gmail calendar", "google"),
+    ("teams", chrome("Google Calendar - Week of December 20, 2026 - Google Chrome"), SAID, "teams"),
+])
+def test_teams_and_outlook_mean_the_one_in_front_unless_the_words_say_which(monkeypatch, asked, front, words, want):
+    monkeypatch.setattr(events, "FRONT", lambda: front)
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(new_progid="AppX" + "a" * 32))
+    monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: True)
+    assert events.pick(asked, words)[0] == want
+
+
+def test_a_yes_to_teams_on_the_web_is_teams_on_the_web_whatever_is_in_front(monkeypatch):
+    """The app could not be used, Voxling offered the web, and the user said yes: that is not "the app is in front"."""
+    monkeypatch.setattr(events, "FRONT", lambda: TEAMS)
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(new_progid="AppX" + "a" * 32))
+    assert events.pick("teams_web", SAID, offered="teams_web")[0] == "teams_web"
+
+
+def test_an_event_named_like_an_app_names_no_app(monkeypatch):
+    monkeypatch.setattr(events, "FRONT", lambda: chrome())
+    ctx = SimpleNamespace(lines=("create an event called app review on my teams calendar",), request="")
+    assert events.pick("teams", events._said(ctx, "app review"))[0] == "teams_web"
+
+
+def test_on_my_teams_calendar_with_teams_open_in_the_browser_is_made_there(monkeypatch):
+    """24 Dec 2026, 08:56: the form opened in the Teams app, behind the browser the user was looking at."""
+    page = Window(hwnd=9, kind="fields")
+    desk = Desk(App(page, browser="chrome"), monkeypatch, others=[TEAMS])
+    out = desk.say(app="teams")
+    assert not desk.opened_in_teams, "the form must not open in the Teams app"
+    assert out["data"]["app"] == "teams_web" and out["ok"] and out["verified"] is True, out
+    assert MADE in page.entries and not desk.app.launched
+
+
+# =========================================================================== 2. Teams in a browser
+
+
+def test_teams_in_the_browser_is_made_in_the_tab_that_is_open_and_no_tab_is_opened(monkeypatch):
+    """24 Dec 2026, 08:56:32: a new tab with Teams' link, and "the user presses Save". "Why you open the new tab? It's
+    in front of you on this screen." """
+    page = Window([at(TODAY, "09:00", "10:00", "Budget")], hwnd=9, kind="fields")
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("no, I want it on this calendar that's open in the browser", app="teams_web")
+    assert not desk.app.launched, "no tab may be opened: the calendar is in front"
+    assert out["ok"] and out["verified"] is True and out["data"]["saved"] is True, out
+    assert page.entries.count(MADE) == 1 and page.new is None  # the right day, start and length, once
+    assert "in the Teams tab that is open" in out["summary"] and "found the event there" in out["summary"]
+    assert page.pressed[0] == "new event" and "Save" in page.pressed
+    assert page.at == date(2026, 12, 31)  # the calendar went on one week, to the event's
+
+
+@pytest.mark.parametrize("kind", ["fields", "button"])
+@pytest.mark.parametrize("lang", ["en", "fr", "ar"])
+def test_the_form_in_the_tab_is_filled_in_each_kind_and_language(monkeypatch, kind, lang):
+    from tests.teams_page import LABELS
+
+    names = {"en": "New event", "fr": "Nouvel événement", "ar": "حدث جديد"}
+    page = Window(hwnd=9, kind=kind, lang=lang, new_button=names[lang])
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("put it on the Teams calendar in my browser", app="teams_web")
+    assert out["ok"] and out["verified"] is True, out
+    assert page.entries == [MADE] and LABELS[lang][0]
+
+
+def test_from_teams_chat_in_the_tab_it_opens_the_calendar_first(monkeypatch):
+    page = Window(hwnd=9, kind="fields", showing=False)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("on my Teams calendar in the browser", app="teams_web")
+    assert out["verified"] is True and page.pressed[:2] == ["Calendar", "new event"] and not desk.app.launched, out
+
+
+def test_a_form_that_does_not_take_the_day_is_never_saved(monkeypatch):
+    page = Window(hwnd=9, kind="fields", dead_fields=True)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("on my Teams calendar in the browser", app="teams_web")
+    assert "Save" not in page.pressed and not page.entries, out
+    assert "verified" not in out or out["verified"] is not True
+    assert "NOT saved" in out["summary"] and not desk.app.launched
+
+
+def test_a_form_the_user_left_open_in_the_tab_is_left_alone(monkeypatch):
+    page = Window(hwnd=9, kind="fields").put("Their own", TODAY, 600, 630)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("on my Teams calendar in the browser", app="teams_web")
+    assert page.new["title"] == "Their own" and not page.pressed and not desk.app.launched
+    assert "NOT made" in out["summary"] and "left it as it is" in out["summary"]
+
+
+def test_without_a_teams_tab_the_web_apps_own_address_is_opened_and_the_form_saved(monkeypatch):
+    """Teams' "new meeting" link in a browser is its launcher page; the address that page's own button goes to is not."""
+    app = App(browser="")
+    app.windows = []
+    desk = Desk(app, monkeypatch, front=chrome("Inbox - Gmail - Google Chrome"), others=[chrome("Inbox - Gmail - Google Chrome")])
+    out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+    assert len(app.launched) == 1 and app.launched[0].startswith("https://teams.microsoft.com/v2/#/l/meeting/new?subject=dummy%20event")
+    q = parse_qs(urlsplit(app.launched[0].replace("/v2/#/", "/")).query)
+    assert q["startTime"] == ["2027-01-01T19:00:00+03:00"] and q["endTime"] == ["2027-01-01T20:00:00+03:00"]
+    assert out["ok"] and out["verified"] is True and out["data"]["saved"] is True, out
+    assert app.windows[0].entries == [MADE] and "in a new tab" in out["summary"]
+
+
+def test_a_browser_window_that_stays_as_it_was_is_not_read_while_the_link_opens(monkeypatch):
+    """In a real browser most of the wait went into reading, round after round, a window the link did not open in."""
+    app = App(browser="")
+    app.windows = []
+    mail = chrome("Inbox - Gmail - Google Chrome")
+    desk = Desk(app, monkeypatch, front=mail, others=[mail])
+    out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+    assert out["verified"] is True, out
+    assert mail.hwnd not in app.read and 7 in app.read
+
+
+def test_a_tab_that_opens_under_the_title_that_was_there_is_still_found(monkeypatch):
+    """No window is new and no title changed: after a moment every browser window is read."""
+    app = App(browser="")
+    app.windows = []
+    same = SimpleNamespace(hwnd=7, app="chrome", title="New Tab - Google Chrome", own=False)
+    desk = Desk(app, monkeypatch, front=same, others=[same])
+    monkeypatch.setattr(ef, "_browsers", lambda: [same])
+    monkeypatch.setattr(ef, "WIDE_S", 0.2)
+    out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+    assert out["verified"] is True and app.windows[0].entries == [MADE], out
+
+
+def test_the_launcher_page_is_left_through_its_own_button(monkeypatch):
+    """24 Dec 2026: "The link landed on a Teams landing page, not the form." Should the address still end there."""
+    app = App(browser="")
+    app.windows, app.opens_launcher = [], True
+    desk = Desk(app, monkeypatch, front=chrome("Inbox - Gmail - Google Chrome"), others=[chrome("Inbox - Gmail - Google Chrome")])
+    out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+    tab = app.windows[0]
+    assert tab.pressed[0] == "web app" and not tab.launcher
+    assert out["verified"] is True and tab.entries == [MADE], out
+
+
+def test_a_sign_in_page_is_said_and_nothing_is_pressed(monkeypatch):
+    app = App(browser="")
+    app.windows, app.opens_sign_in = [], True
+    desk = Desk(app, monkeypatch, front=chrome("Inbox - Gmail - Google Chrome"), others=[chrome("Inbox - Gmail - Google Chrome")])
+    out = desk.say("put it on my Teams calendar on the web", app="teams_web")
+    assert not out["ok"] and "sign in" in out["summary"] and not app.windows[0].pressed, out
+
+
+def test_with_attendees_the_form_opens_by_the_link_and_is_never_sent(monkeypatch):
+    page = Window(hwnd=9, kind="fields")
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("on my Teams calendar in the browser, and invite sam@example.com", app="teams_web",
+                   attendees=["sam@example.com"])
+    tab = desk.app.windows[0]
+    assert len(desk.app.launched) == 1 and "attendees=sam@example.com" in desk.app.launched[0]
+    assert tab.new is not None and "Save" not in tab.pressed and not page.pressed  # open, for the user to send
+    assert "NOT sent" in out["summary"] and out["data"]["sent"] is False and out["data"]["saved"] is False
+
+
+def test_the_event_that_landed_on_another_day_in_the_browser_is_told(monkeypatch):
+    page = Window(hwnd=9, kind="fields", lands=TODAY)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.say("on my Teams calendar in the browser", app="teams_web")
+    assert out["data"].get("saved") is True and (out.get("verified") is True) == (MADE in page.entries), out
+
+
+# =========================================================================== 3. the calendar that did not open
+
+
+def test_a_calendar_view_that_does_not_open_ends_the_look_once_and_says_why(monkeypatch, caplog):
+    """24 Dec 2026, 08:59: the form closed, Teams showed another view, and its Calendar button did nothing. Five looks,
+    41 seconds, then "saved, but I could not confirm" after 58.6 seconds."""
+    window = Window(showing=False, dead_calendar=True, kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert MADE in window.entries and window.pressed.count("Save") == 1  # it was saved, once
+    assert len(looks(caplog)) == 1, looks(caplog)  # one look, not three
+    assert window.pressed.count("Calendar") == 1  # and its button pressed once
+    assert "verified" not in out and out["data"].get("unconfirmed"), out  # the runner tells the model it was not seen
+    assert "the form closed" in out["summary"] and "the window stayed as it was" in out["summary"]
+    assert "Do not call office.calendar_check" in out["summary"]
+    assert "calendar_press ok" in looks(caplog)[0] and "changed_after_press False" in looks(caplog)[0]
+    for private in ("dummy", TITLE):
+        assert private not in "\n".join(looks(caplog))
+
+
+def test_a_check_right_after_gives_that_answer_again_without_looking(monkeypatch, caplog):
+    """24 Dec 2026, 08:59:47: office.calendar_check right after, two more looks, 16.7 seconds for the same answer."""
+    window = Window(showing=False, dead_calendar=True, kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    desk.say()
+    reads, pressed = window.reads, list(window.pressed)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check()
+    assert not looks(caplog) and window.reads == reads and window.pressed == pressed, "nothing may be looked at again"
+    assert out["ok"] and "Not known" in out["summary"] and "looked a moment ago" in out["summary"]
+    assert "Never say it is not there" in out["summary"]
+    # ... once: when the user asks again, the calendar is looked at
+    window.dead_calendar = False
+    again = desk.check("check again please")
+    assert again["verified"] is True and "Yes, it is on the calendar" in again["summary"], again
+
+
+def test_a_check_looks_once_when_the_calendar_does_not_open(monkeypatch, caplog):
+    """The two looks of 24 Dec were one for "dummy event" and one for "dummy": another name changes nothing."""
+    window = Window([MADE], showing=False, dead_calendar=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my calendar on Friday the 1st at 7 pm", title="dummy", when=WHEN)
+    assert len(looks(caplog)) == 1 and "Not known" in out["summary"], looks(caplog)
+
+
+def test_from_another_view_the_calendar_opens_and_goes_to_the_week_after(monkeypatch, caplog):
+    """The same morning with a Calendar button that works: the event is in the week after this one."""
+    window = Window(showing=False, kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert out["verified"] is True and out["data"]["saved"] is True, out
+    assert len(looks(caplog)) == 1 and "moves 1" in looks(caplog)[0] and "calendar_button True" in looks(caplog)[0]
+    assert window.at == date(2026, 12, 31)  # one week on from the day it showed
+    # ... and a check right after tells what was seen, without another look
+    reads = window.reads
+    again = desk.check()
+    assert again["verified"] is True and window.reads == reads and "a moment ago" in again["summary"]
+
+
+def test_a_second_button_that_can_be_the_calendar_is_tried_when_the_first_does_nothing():
+    cal = Window([MADE], showing=False, dead_calendar=True)
+    page = cal.page
+
+    def two(*a, **k):
+        out = page(*a, **k)
+        if not cal.showing:
+            out.items.insert(0, Element(900, "button", "Calendar", automation_id="app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c",
+                                        screen_rect=(0, 300, 60, 50), ref=(cal, "by id")))
+        return out
+
+    real = cal.press
+
+    def press(item):
+        if item.ref[1] == "by id":
+            cal.pressed.append("by id")
+            return True
+        if item.name == "Calendar":
+            cal.pressed.append("by name")
+            cal.showing = True
+            return True
+        return real(item)
+
+    cal.page, cal.press = two, press
+    got = cc.look(cal, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "found" and cal.pressed[:2] == ["by id", "by name"] and got.facts["calendar_tries"] == 2
+
+
+def test_a_press_that_changes_the_window_is_believed_and_waited_for():
+    """The Calendar view can take longer than one reading to show its days."""
+    cal = Window([MADE], showing=False)
+    page, late = cal.page, [3]
+
+    def slow(*a, **k):
+        out = page(*a, **k)
+        if cal.showing and late[0]:
+            late[0] -= 1
+            out.items = [i for i in out.items if "Go to" not in i.name]  # the calendar is drawing: no days yet
+        return out
+
+    cal.page = slow
+    got = cc.look(cal, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "found" and cal.pressed.count("Calendar") == 1
+
+
+# =========================================================================== 4. a window that was read in part
+
+
+def test_a_window_read_in_part_before_save_is_read_again(monkeypatch, caplog):
+    """24 Dec 2026, 08:56:22: {'ms': 1545.9, 'elements': 0, 'truncated': True, 'partial': 'time'}, and with that "the
+    Teams form shows no Save button": the form stayed open, not saved, after 13.4 seconds."""
+    window = Window(kind="fields")
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    real = app.open_link
+
+    def open_then_slow(uri, progid):
+        out = real(uri, progid)
+        app.partial = 0
+        return out
+
+    desk.app.open_link = open_then_slow
+    calls = {"n": 0}
+    fields = app.fields
+
+    def partial_at_save(hwnd):
+        calls["n"] += 1
+        if calls["n"] == 3:  # before the form, the form itself, then the reading before Save
+            app.partial = 1
+        return fields(hwnd)
+
+    app.fields = partial_at_save
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    assert app.partials == 1 and "read only in part" in caplog.text
+    assert out["verified"] is True and MADE in window.entries, out
+
+
+def test_a_window_read_in_part_after_save_does_not_count_as_a_form_that_closed(monkeypatch):
+    """A reading with nothing in it is no "the form has closed": the form is still open, and that is what is said."""
+    window = Window(kind="fields", saves=False)
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    fields = app.fields
+
+    def partial_after_save(hwnd):
+        if "Save" in window.pressed:
+            app.partial = 1
+        return fields(hwnd)
+
+    app.fields = partial_after_save
+    out = desk.say()
+    assert window.new is not None and not window.entries
+    assert "could not save it" in out["summary"] and "still open" in out["summary"], out
+    assert "pressed Save; the form closed" not in out["summary"]
+
+
+def test_a_window_that_only_reads_in_part_ends_as_not_saved_and_says_so(monkeypatch):
+    window = Window(kind="fields")
+    app = App(window)
+    desk = Desk(app, monkeypatch)
+    fields, calls = app.fields, {"n": 0}
+
+    def never_whole(hwnd):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            app.partial = 1
+        return fields(hwnd)
+
+    app.fields = never_whole
+    out = desk.say()
+    assert "Save" not in window.pressed and "could not be read in time" in out["summary"], out
+
+
+# =========================================================================== how long it may take
+
+
+def test_a_slow_teams_still_answers_in_time(monkeypatch, caplog):
+    """Readings of 2.5 s each, as on 24 Dec, scaled down by ten: the user hears how it ended inside the limit."""
+    monkeypatch.setattr(events, "TOTAL_S", 2.5)
+    for module, values in ((ef, {"LOOK_S": 0.9, "STRAY_S": 0.5, "SPARE_S": 0.3, "READ_S": 0.3, "BEFORE_S": 0.12}),
+                           (cc, {"OPEN_S": 0.4}), (events, {"TEAMS_FORM_WAIT_S": 1.2, "TEAMS_SAVE_WAIT_S": 0.6})):
+        for name, value in values.items():
+            monkeypatch.setattr(module, name, value)
+    window = Window(showing=False, dead_calendar=True, kind="fields", read_s=0.25)
+    desk = Desk(App(window), monkeypatch)
+    began = time.monotonic()
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say()
+    took = time.monotonic() - began
+    assert took < 2.5 + 0.6, took
+    assert MADE in window.entries and "the form closed" in out["summary"] and len(looks(caplog)) == 1
+
+
+def test_the_form_closing_is_what_is_waited_for_not_a_fixed_time(monkeypatch):
+    window = Window(kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    monkeypatch.setattr(events, "TEAMS_SAVE_WAIT_S", 5.0)
+    began = time.monotonic()
+    out = desk.say()
+    assert out["verified"] is True and time.monotonic() - began < 2.0
+
+
+# =========================================================================== "show me that day"
+
+
+def test_show_me_that_day_brings_the_calendar_to_it(monkeypatch):
+    """24 Dec 2026: "Can you open the calendar for that day? I want to see it." """
+    window = Window([MADE], showing=False)
+    desk = Desk(App(window), monkeypatch)
+    out = desk.check("Can you open the calendar for Friday the 1st of January? I want to see it", when="Friday 1 January")
+    assert out["ok"] and out["verified"] is True and out["data"]["shown"] is True, out
+    assert window.showing and window.at == date(2026, 12, 31) and "shows Friday 1 January 2027 now" in out["summary"]
+    assert not window.shown and "event" not in " ".join(window.pressed)  # nothing was opened or scrolled to
+
+
+def test_that_day_after_an_event_was_made_shows_the_event(monkeypatch):
+    window = Window(kind="fields")
+    desk = Desk(App(window), monkeypatch)
+    desk.say()
+    time.sleep(0.01)
+    monkeypatch.setattr(cc, "KEEP_S", 0.0)  # later, not right after
+    out = desk.check("open the calendar for that day, I want to see it", when="Friday 1 January")
+    assert out["verified"] is True and "Yes, it is on the calendar" in out["summary"], out
+
+
+def test_a_day_that_can_not_be_shown_says_why(monkeypatch):
+    window = Window(showing=False, dead_calendar=True)
+    desk = Desk(App(window), monkeypatch)
+    out = desk.check("show me next Friday on my calendar", when="Friday 1 January")
+    assert not out["ok"] and "Not shown" in out["summary"] and "stayed as it was" in out["summary"], out
+
+
+def test_show_a_day_in_teams_in_the_browser(monkeypatch):
+    page = Window([MADE], hwnd=9)
+    desk = Desk(App(page, browser="chrome"), monkeypatch)
+    out = desk.check("show me Friday the 1st of January on the calendar", when="Friday 1 January")
+    assert out["data"]["app"] == "teams_web" and out["data"]["shown"] is True and page.at == date(2026, 12, 31), out
