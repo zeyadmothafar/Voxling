@@ -262,6 +262,34 @@ closed without saving (Close by its name and by Google's id, the question answer
   row on the page, "take out X" for somebody who is no guest ends with "it can't be told whether they are one of them",
   not with "not among its guests".
 
+**The fifth real run** (24 Dec, on `65e9205`, with the guests field): "ok" in 37 s. The made-up guest was added and
+**taken out at the first press**: the real Remove hears a press that UI Automation makes (one try, the line gone after
+0.2 s). The second press and the Enter key were not needed there. One fault was left, in the check only: it left the
+page of its own (deleted) event open, and named it.
+- **Why.** Close brought up Google's question whether to discard. The check presses Discard only when it is the one
+  Discard among 2 to 4 answers of the question, and it took every button for an answer that was new on the page since
+  its reading before Close. The page had drawn itself anew after the guest's line went, so 19 of its own buttons were
+  new by their places.
+- **The check now** (`scripts/real_checks/google_calendar.py`): Close starts from a page that draws itself no more
+  (`steady`: three readings in a row the same, 0.3 s apart, 2 s at most), and the answers of a question are the new
+  buttons of its own window (`question_answers`): after that window in the page's order and inside its place. A window
+  without a size has them after it; only a page that shows no such window has every new button for an answer, as
+  before. When that still leaves more than four (a window as large as the page), the buttons the page had before under
+  the same name are left out. Still one Discard among 2 to 4 answers, or nothing is pressed and the page is named.
+- **Stand-in first:** a question of the stand-in is a window of its own now, with its text and buttons inside, as the
+  real page reads; `redraw_s` draws the rest of the page anew after a guest's line went, and gives it the toolbar of
+  the description's box. On `65e9205` the check ends there as the real run did: "ok", ten answers, no Discard pressed,
+  the page named in `open_pages`.
+- **The skill itself** counts nothing and answers no question about discarding: it closes an event's page in one place
+  only (`Page.leave_page`, when the page was like that already), and leaves a page that asks as it is. After Save it
+  takes Google's answers by their whole names among what is new since its reading before Save (`Page.questions`); a page
+  that draws itself anew in that gap adds its own controls to what is new, and the answer is still the question's own
+  (two tests, for a new guest in five languages and for a guest taken out). Only a control of the event's own page
+  whose whole name is one of those answers could be mistaken there; none is known.
+- **What the run also told:** the row above the guest's is the organizer's (Google's id `xDtlDlgOrg`, five words, no
+  address), and an event's page has one more row with no address even with no guest on it. So "take out X" for
+  somebody who is no guest still ends with "it can't be told whether they are one of them" on the real page.
+
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
 | | before | after |
