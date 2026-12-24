@@ -13,6 +13,82 @@ updated.
 
 ---
 
+## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never
+in the real Google Calendar, Teams or Outlook).
+
+**Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
+list of names in the app or during the execution. Can the app type names and check the suggested names from Teams or Gmail calendar
+and double check with the user? And sometimes the names might not be one of the names suggested by the apps. They might be just
+external emails." Before this, `attendees` took addresses only: a name was refused ("not an email address"), or a model made an
+address up.
+
+**How a name becomes an address** (`skills/guests.py`, new). Each entry of `attendees` is settled in this order, and an address is
+never guessed:
+1. **An address the user gave**, said ("omar at example dot com") or typed. "Sara and omar at example dot com" in one breath is
+   two guests: read whole, the words would have made one glued address.
+2. **The user's own people list** (`core/people.py`, new; Settings > People). A name is taken only when exactly one person fits
+   it by whole words: "Ann" is not "Joann". Two people who fit ("Mohamed"), or a name that is only alike ("Mohamed" and
+   "Mohammed", a name in Arabic script and its Latin spelling), are offered to choose from and never taken. A person can have
+   other names (a nickname, the other script): with those it is the same name, and taken.
+3. **Google Calendar's own suggestions.** The name is typed in the guests field of a blank new-event page, the list under it is
+   read once it has stopped changing, the field is emptied and the page closed again; nothing is picked and Enter is not pressed.
+   A line is taken only when exactly one fits the name, with the address that stands on that line. Several that fit are offered
+   with name and address; a line without an address is never built into one; a list that is still filling up or never settles
+   takes nobody.
+4. **Otherwise the user is asked** for the address.
+
+**One guest card before anything with a guest is saved** (`core/guest_card.py`, `ui/guest_card.py`, new). The question carries a
+card, shown in place of the small pill: the event (title, day and time, which calendar) and every guest with the name that was
+said, the whole address, where it comes from (given, people list, suggested by the calendar) and whether an invitation is
+emailed. It comes also when everything is allowed. Each guest's address stands in a box: one that is unknown or wrong is typed or
+pasted there during the job, and a name that fits several has their names and addresses to press. "Yes" can be pressed once every
+guest has an address. A spoken yes counts with what the card holds at that moment; a yes while a guest has no address saves
+nothing, and the user is asked for the address. The card waits two minutes (a yes-or-no question waits `confirm_timeout_s`). It
+does not take the keyboard from the app Voxling is working in: it shows without activating, its buttons take no focus, and only
+a click into an address box gives it the keyboard.
+
+**After Save** a new Google event is opened again and its guest list is held against what was approved, by whole address. The
+same: "done". An approved address that is not listed, or an address on the card that nobody approved: the result says which, is
+marked not verified, and the user is told that the guest list is not what they approved. A guest the card lists by a name is
+only called checked when that name is the one the calendar itself showed beside that address. For a change, an address on the
+card that was neither there before nor approved fails the step the same way. Where Google asks whether to email the guests, the
+card's answer decides; nothing is sent without the yes.
+
+**Teams and Outlook.** What Voxling does there with attendees is as it was: classic Outlook shows the meeting unsent with the
+addresses in it, the Teams app opens its form with them, and guests for a meeting that is there go to the screen job, which is
+never told to send. New is what comes before: the same resolution (the people list; no directory is read) and the same card, with
+"Voxling sends nothing: the meeting opens with them, and you press Send."
+
+**Settings > People** (`ui/people_page.py`, new): add, change, remove, and paste several lines at once ("Name <address>" or
+"name, address"; lines that can't be read stay in the box). The list is `people.json` in Voxling's data folder, on this PC only.
+It is never given to a model: the model passes the names as they were said, and the skill looks them up here.
+
+**Privacy.** The log has counts and kinds only ("guests: a new event: 3 guest(s): 1 given, 1 list, 1 suggestion"), never a name
+or an address; tests read the log for both. Every new string is in en, ar, es, fr and nl; an address reads left to right in a
+right-to-left window.
+
+**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (45: the resolver, the suggestion list, the whole request
+from the words to the saved event, the comparison after Save, the log), `test_guests_office.py` (9), `test_guest_card_ui.py` (14),
+`test_people_page.py` (10), `test_real_check_guest_names.py` (5). Each of the accuracy cases has a test: Ann and Joann, two
+Mohameds, Mohamed and Mohammed, Arabic and Latin spelling, a first name that fits two, a list that has not finished loading (and
+what a reader that believes the first line would have taken), and an address the page rewrote.
+
+**Only the real apps can show**
+- Whether a blank new-event page opens at `/r/eventedit`, shows its guests field to UI Automation, and closes again without a
+  question about discarding.
+- What the list under the guests field reads as: the role of a line, whether a line holds the address beside the name, and
+  whether a name put in the field through accessibility opens the list at all or needs keys. The check
+  (`scripts/real_checks/google_calendar.py --guest-field`) now counts that list for a made-up name; it was not run with `--real`.
+  For nobody's name the list is most likely empty: the shape of a real line shows only with a name of someone the account knows.
+- How a saved event's card lists its guests (by address or by name, and the organiser's own line).
+- Whether the card window keeps the keyboard where it was on a real desktop, and takes it on a click into a box.
+
+**Left for Teams**: the skill does not fill in guests in a Teams or Outlook form for a meeting that is there, and reads no
+suggestions of Teams' people picker; both wait for the session that owns the Teams form.
+
+---
+
 ## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
 Status: Open (branch `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never in the real Google Calendar).
 

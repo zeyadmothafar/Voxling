@@ -66,6 +66,7 @@ def test_the_card_lists_the_event_and_every_guest_by_the_whole_address(card):
     sara, omar = card.rows
     assert (sara.name.text(), sara.box.text(), sara.source.text()) == ("Sara Ahmed", SARA, "From your people list")
     assert (omar.name.text(), omar.box.text(), omar.source.text()) == ("", OMAR, "The address you gave")  # the address once
+    assert not omar.name.isVisibleTo(card) and sara.name.isVisibleTo(card)  # and no empty room where a name would be
     assert card.notice.text() == INVITES and card.yes.text() == "Yes, invite" and card.yes.isEnabled()
     assert card.answers() == {} and guest_card.take("t-1") == {}
 
@@ -103,7 +104,9 @@ def test_a_name_that_fits_two_people_is_chosen_on_the_card(card):
                {"name": "Sara Khan", "address": "s.khan@example.com", "source": "suggestion"}]
     card.ask(question(guest("Sara", options=options)))
     row = card.rows[0]
-    assert [c.text() for c in row.choices] == [f"Sara Ahmed  <{SARA}>", "Sara Khan  <s.khan@example.com>"]
+    # The address stands in its brackets as one piece that reads left to right, whatever the line around it does.
+    assert [c.text() for c in row.choices] == [f"Sara Ahmed  \u2066<{SARA}>\u2069", "Sara Khan  \u2066<s.khan@example.com>\u2069"]
+    assert ui.option_text({"name": "", "address": SARA}) == f"\u2066{SARA}\u2069"
     assert not card.yes.isEnabled()
     row.choices[1].click()
     assert row.box.text() == "s.khan@example.com" and row.source.text() == "Suggested by the calendar" and card.yes.isEnabled()
@@ -189,6 +192,15 @@ def test_enter_and_esc_answer_while_the_user_types_in_a_box(card):
     assert card.said == [("c-1", True), ("c-2", False)]
 
 
+def test_a_guest_without_an_address_is_in_sight_in_a_long_list(card, qapp):  # noqa: F811
+    card.ask(question(*[guest(f"g{i}@example.com", f"g{i}@example.com", "given") for i in range(12)], guest("Zed")))
+    qapp.processEvents()
+    last = card.rows[-1]
+    assert card.area.height() <= ui.MAX_LIST_H < card.list.sizeHint().height()  # the list scrolls
+    top = last.mapTo(card.area.viewport(), last.rect().topLeft()).y()
+    assert 0 <= top < card.area.viewport().height()  # and the one who needs an address is shown
+
+
 def test_the_card_stands_at_the_side_of_the_screen_and_stays_on_it():
     area, size, m = (0, 0, 1920, 1040), (480 + 60, 400 + 60), 30
     x, y = ui.side_place(area, size, m, rtl=False)
@@ -214,6 +226,7 @@ def test_arabic_reads_right_to_left_and_an_address_stays_left_to_right(qapp):  #
         assert row.box.layoutDirection() == Qt.LayoutDirection.LeftToRight  # sara@example.com is never mirrored
         assert row.box.alignment() & Qt.AlignmentFlag.AlignRight  # and stands at the leading side, the right
         assert row.isRightToLeft() and row.name.isRightToLeft()
+        assert c.about.alignment() & Qt.AlignmentFlag.AlignRight  # the event's line too, though its title is in Latin letters
         for text in (c.heading.text(), row.source.text(), c.rows[1].source.text(), c.yes.text(), c.no.text(), c.hint.text(),
                      c.rows[1].box.placeholderText()):
             assert text and not any("a" <= ch.lower() <= "z" for ch in text), text  # every word of it is in Arabic

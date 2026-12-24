@@ -13,6 +13,22 @@ draft releases.
 
 ### Added
 
+- **Invite people by name.** "Create an event called Budget review on Friday
+  at 7 pm and invite Sara and omar at example dot com": Voxling takes an
+  address you gave as it is, looks a name up in your own people list
+  (Settings > People: add, change, remove, or paste several lines at once),
+  then in Google Calendar's own suggestions, and otherwise asks you. It never
+  makes an address up, and a name that fits two people is never taken
+  silently. Before anything with a guest is saved you get one card with the
+  event and every guest: the name you said, the whole address, where it comes
+  from, and whether an invitation is emailed. You can type or paste an address
+  on the card for a guest who is unknown or wrong, without starting again. The
+  card comes even when everything is allowed, and it does not take the
+  keyboard from the app Voxling is working in. After saving, the event is read
+  again and its guests are compared with what you approved; a difference is
+  told plainly. The same list and the same card come before a meeting in
+  Outlook or Teams, where you still press Send yourself. The people list stays
+  on this PC. Tried on stand-in pages only so far, not in the real apps.
 - **Guests, place and description of a Google Calendar event by asking.** "Add
   name at example dot com to the dummy event" now adds the guest on the event's
   own page in a few seconds, instead of clicking through the screen for a
