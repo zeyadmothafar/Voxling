@@ -391,12 +391,21 @@ def test_the_model_is_told_when_the_button_is_still_held():
 
 
 def test_steps_that_change_nothing_get_a_warning_and_then_end_the_job_honestly():
-    turns = [[Action("click", {"x": 10, "y": 10})] for _ in range(8)]
+    turns = [[Action("click", {"x": 10 + 30 * i, "y": 10})] for i in range(8)]  # another dead place each time
     w, inp, _, _, client, _ = make(turns)
     out = run(w.run("click the dead button"))
     assert out.state == "failed" and "Nothing on the screen changed" in out.summary
     assert out.turns == 5
     assert "changed nothing on the screen" in client.seen[3][0]
+
+
+def test_the_same_dead_click_is_not_made_a_third_time():
+    turns = [[Action("click", {"x": 10, "y": 10})] for _ in range(8)]
+    w, inp, _, _, client, _ = make(turns)
+    out = run(w.run("click the dead button"))
+    assert out.state == "failed" and out.ended == "gave_up" and "same steps" in out.summary
+    assert out.turns == 4 and len([e for e in inp.events if e.kind == "mouse_down"]) == 2
+    assert "not done a third time" in client.seen[3][0]
 
 
 # --------------------------------------------------------------------------- the live screen_job tool
@@ -527,7 +536,8 @@ def _chat_job(monkeypatch, *, answer, value="On my way", fails=False, last=()):
 @pytest.mark.parametrize("fails", [False, True], ids=["filled", "reported a failure"])
 def test_enter_in_a_chat_asks_after_the_box_was_filled_through_its_control(monkeypatch, fails):
     keys, asked = _chat_job(monkeypatch, answer=False, fails=fails)
-    assert not keys and len(asked) == 1 and "may send" in asked[0]["detail"]
+    assert not keys and len(asked) == 1 and "sends the message" in asked[0]["detail"]
+    assert asked[0]["title"] == 'Send the message in "WhatsApp"'  # what would happen and where, never "Press Enter"
 
 
 def test_a_yes_sends_it_and_a_later_enter_does_not_ask_again(monkeypatch):

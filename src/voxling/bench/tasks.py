@@ -134,4 +134,32 @@ PRESS_TASKS: tuple[Task, ...] = (
          lambda s: s.get("open") is False and s.get("saved") == "saved", "closed and saved", "close letter|save"),
 )
 
-BY_ID = {t.id: t for t in TASKS + EXE_TASKS + CALENDAR_TASKS + PRESS_TASKS}
+
+
+def _event(title: str, start: str, guests: list[str], *, events: int) -> Callable[[dict], bool]:
+    def check(s: dict) -> bool:
+        found = [e for e in s.get("events") or [] if str(e.get("title") or "").strip().casefold() == title.casefold()]
+        return (len(found) == 1 and len(s.get("events") or []) == events and not s.get("form_open")
+                and found[0].get("start") == start and sorted(found[0].get("guests") or []) == sorted(guests))
+    return check
+
+
+def _trip(s: dict) -> bool:
+    return s.get("searched") == {"from": "Leeds, United Kingdom", "to": "Lyon, France"}
+
+
+# Forms whose boxes behave like a web page's (``voxling.bench.form_apps``): typed text is a guest, a time or a place only
+# once the page has taken it (Enter, or a pick from the suggestions). The two calendar ones are the jobs of 24 Dec 2026.
+_IN_THE_FORM = "new event|add title|start time|add guests|save|.*@example\\.com|\\d+:\\d\\d [ap]m"
+FORM_TASKS: tuple[Task, ...] = (
+    Task("ev_guest", "event_open", "Add sam@example.com as a guest to this event, then save the event.",
+         _event("dummy event", "10:00 PM", ["sam@example.com"], events=2),
+         "the event saved with that one guest, its title and time as they were", _IN_THE_FORM),
+    Task("ev_new", "event", "Make a new event in the calendar called Budget plan at 3:00 PM today with the guest "
+         "priya@example.com, and save it.", _event("Budget plan", "3:00 PM", ["priya@example.com"], events=3),
+         "a third event with that title, time and guest", _IN_THE_FORM),
+    Task("trip", "trip", "In the trip planner, set From to Leeds and To to Lyon, then search.", _trip,
+         "searched from Leeds to Lyon, both picked from the lists", "from|to|search|leeds.*|lyon.*"),
+)
+
+BY_ID = {t.id: t for t in TASKS + EXE_TASKS + CALENDAR_TASKS + PRESS_TASKS + FORM_TASKS}

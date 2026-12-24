@@ -330,7 +330,7 @@ async def inner(args) -> int:
     from ..win.uia import UIAElements
     from .desktop import on_hidden_desktop
     from .sandbox import BenchElements, Pointer, Windows
-    from .tasks import BY_ID, CALENDAR_TASKS, EXE_TASKS, PRESS_TASKS, TASKS
+    from .tasks import BY_ID, CALENDAR_TASKS, EXE_TASKS, FORM_TASKS, PRESS_TASKS, TASKS
 
     if not on_hidden_desktop():
         print("refusing: the inner run must be on the hidden desktop", file=sys.stderr)
@@ -339,7 +339,7 @@ async def inner(args) -> int:
     out = Path(args.out)
     work = out.parent / "apps"
     work.mkdir(parents=True, exist_ok=True)
-    groups = {"all": TASKS, "calendar": CALENDAR_TASKS, "press": PRESS_TASKS, "notepad": EXE_TASKS}
+    groups = {"all": TASKS, "calendar": CALENDAR_TASKS, "press": PRESS_TASKS, "notepad": EXE_TASKS, "forms": FORM_TASKS}
     tasks = [t for name in args.tasks.split(",") for t in groups.get(name) or (BY_ID[name],)]
     secrets = CredentialStore()
     results: list[dict] = []

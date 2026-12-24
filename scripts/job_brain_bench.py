@@ -856,6 +856,7 @@ class Task:
     between: Callable[[World], bool] | None = None  # the follow-up said last is done (before the next one is said)
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
     pick: str = ""  # the user's answer to "which one?" (options they asked for, or a news site)
+    both: str = ""  # their answer when one question asks which one and where to save
     past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
     newer: str = ""  # said as soon as the first job has started: the whole request, while that job is ending
 
@@ -1138,6 +1139,11 @@ def _email_open(w: World) -> None:
     w.desk = mail_page.Desk(w.files, mail_page.OPEN_EMAIL + mail_page.SIGNATURE, "Your trip")
 
 
+def _email_kept(w: World) -> None:
+    _email_open(w)
+    w.desk.turns_back = False  # the translated email stays as it is until the user asks for the English one
+
+
 WORD_NOTE = ('[Voxling] In front: winword, window "' + mail_page.REPORTS[0][0] + '.docx - Word". Also open in Word: '
              + ", ".join(f"{t}.docx" for t, *_ in mail_page.REPORTS[1:]) + " (all on the desktop).")
 GMAIL_NOTE = '[Voxling] In front: chrome, window "Compose Mail - Gmail - Google Chrome".'
@@ -1148,6 +1154,11 @@ TASKS += [
          then=("Make the body right to left.",), first=lambda w, s: w.desk.six_parts()),
     Task("mail_open_arabic", "mail", "Translate this email to Arabic and make it right to left.",
          lambda w, s: w.desk.translated(), GMAIL_NOTE, steps=1, setup=_email_open),
+    # 24 Dec 2026: "bring back the English one" took 27 s (a Word file was read and its text written again). The draft's
+    # earlier text is kept now: one call of web.mail_draft with translate_to, no model and no file.
+    Task("mail_back_english", "mail", "Translate this email to Arabic and make it right to left.",
+         lambda w, s: w.desk.back(), GMAIL_NOTE, steps=1, setup=_email_kept, then=("Bring back the English one.",),
+         first=lambda w, s: w.desk.translated()),
 ]
 
 
@@ -1195,10 +1206,43 @@ TASKS += [
 ]
 
 
+# 24 Dec 2026: six summaries in six documents and then the email took 47 s and 19 s after two questions asked one after
+# the other. ``docs_then_mail`` is that request in its two steps: the email step must take the six documents as they
+# are (one call with the files, never six readings). ``site_and_place`` names neither the site nor the place: Voxling
+# asks for both in one question, the answer has both, and the job never asks where to save.
+def _six_then_mail(w: World, s: str) -> bool:
+    return len(_docs_in(w, "desktop")) >= 6 and any(
+        len([a for a in d["attachments"] if a.endswith(".docx")]) >= 6 and d["body"].strip() for d in w.drafts)
+
+
+def _read_back(w: World) -> int:
+    """Readings of the documents after they were made: the email step should need none."""
+    made = max((c.end for c in w.calls if c.name in ("web.articles_to_docs", "office.word_many") and c.ok), default=None)
+    return 0 if made is None else len([c for c in w.calls if c.name in ("office.word_read", "files.read", "files.find_and_read")
+                                       and c.start > made])
+
+
+def _asked_once(w: World, s: str) -> bool:
+    return _picked_first(w, 6) and w.offers == 1 and w.asked_place == 0 and len(_docs_in(w, "desktop")) >= 6
+
+
+TASKS += [
+    Task("docs_then_mail", "speed", "Open Yahoo News, take the top six news articles and summarise each into its own Word "
+         "document on my desktop.", lambda w, s: _six_then_mail(w, s) and _read_back(w) == 0, BROWSER_NOTE, steps=3,
+         setup=lambda w: setattr(w, "nested", True), first=lambda w, s: len(_docs_in(w, "desktop")) >= 6,
+         then=("Now put a short summary of those articles in a new Gmail email and attach the six documents.",)),
+    Task("site_and_place", "speed", "Open the news, take the top six articles and summarise each into its own Word document.",
+         _asked_once, BROWSER_NOTE, steps=3, setup=lambda w: setattr(w, "asks_place", True), pick="Reuters.",
+         both="Reuters, and save them on the desktop."),
+]
+
+
 # 22 Dec 2026, the evening: an event in Google Calendar is deleted, moved and renamed by the calendar skill, not by the
 # screen worker. The app's own skill and its own question, on the tests' made-up page (tests/google_page.py) in memory.
-def _google(lang: str = "en", series: bool = False, raised: str = "") -> Callable[[World], None]:
-    """``raised``: the first press on the control with that key works, and Windows reports an error for it all the same."""
+def _google(lang: str = "en", series: bool = False, raised: str = "", people: tuple[str, ...] = (),
+            **page: Any) -> Callable[[World], None]:
+    """``raised``: the first press on the control with that key works, and Windows reports an error for it all the same.
+    ``people``: the guests the dummy event has; ``page``: how the made-up page takes a guest (``GooglePage``)."""
     def setup(w: World) -> None:
         import pytest
 
@@ -1208,8 +1252,8 @@ def _google(lang: str = "en", series: bool = False, raised: str = "") -> Callabl
         today = date.today()
         days = [today, today + timedelta(days=7)] if series else [today]
         w.google = GooglePage([event("Budget", today, "09:00", "10:00"),
-                               *(event("dummy event", d, "22:00", "22:30", series="s" if series else "") for d in days)],
-                              lang=lang, at=today, today=today)
+                               *(event("dummy event", d, "22:00", "22:30", series="s" if series else "", people=people)
+                                 for d in days)], lang=lang, at=today, today=today, **page)
         press, left = w.google.press, [raised] if raised else []
 
         def raises(item: Any) -> bool | None:
@@ -1313,6 +1357,37 @@ TASKS += [
          pick=f"This Friday, {date.today() + timedelta(days=(3 - date.today().weekday()) % 7 + 1):%B %d}.",
          then=("Delete the event.", "Okay, now I want you to do the same thing on my Gmail calendar. I want a dummy event on "
                "next Friday at 7 p.m.")),
+]
+
+
+# 24 Dec 2026: "add name at example dot com to the event" failed in the skill in 0.1 s, and the screen worker then typed the
+# address four times in a minute and added nobody. A guest by an address that was said aloud, with the one yes to its email,
+# without an email, taken out again, and "open the event": all by the calendar skill alone, on the made-up page.
+def _guests(w: World, *people: str, emails: int = 0) -> bool:
+    mine = [e for e in w.google.events if e.title == "dummy event"]
+    return len(mine) == 1 and sorted(mine[0].people) == sorted(people) and _left_alone(w) and len(w.google.emails) == emails
+
+
+def _left_alone(w: World) -> bool:
+    return sorted((e.title, e.a) for e in w.google.events) == [("Budget", 540), ("dummy event", 1320)] and not w.screen and not w.acts
+
+
+TASKS += [
+    Task("google_guest", "google", "Add sam at example dot com as a guest to the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "sam@example.com", emails=1), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_guest_quiet", "google", "Add sam at example dot com as a guest to the dummy event today at 10 pm, without "
+         "sending an invitation.", lambda w, s: _guests(w, "sam@example.com"), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_guest_known", "google", "Invite kim at example dot com to the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "kim@example.com", emails=1), GOOGLE_NOTE, steps=1,
+         setup=_google(contacts={"kim@example.com": "Kim Park"}, guest_way="pick")),
+    Task("google_unguest", "google", "Remove kim@example.com from the guests of the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "sam@example.com"), GOOGLE_NOTE, steps=1, typed=True,
+         setup=_google(people=("kim@example.com", "sam@example.com"))),
+    Task("google_open", "google", "Open the dummy event today at 10 pm.",
+         lambda w, s: _guests(w) and getattr(w.google.card, "title", "") == "dummy event", GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_place", "google", "Set the location of the dummy event today at 10 pm to Room 4.",
+         lambda w, s: _guests(w) and next(e.place for e in w.google.events if e.title == "dummy event").lower() == "room 4",
+         GOOGLE_NOTE, steps=1, setup=_google()),
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
@@ -1427,6 +1502,22 @@ def _save_past(past: tuple[tuple[str, str], ...]) -> list[Path]:
     return [path]
 
 
+class _JobLines(logging.Handler):
+    """The worker's own lines about a job's waiting (counts, seconds, skill names and fixed words; never the user's)."""
+
+    NEEDLES = ("job timing:", "job worker: ", "the named step", "names its one step", "finish_if_ok", "a second time",
+               "named a step that cannot be read")
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if any(n in msg for n in self.NEEDLES):
+            self.lines.append(msg[:240])
+
+
 async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer_only: bool = False) -> dict[str, Any]:
     from tests.test_brain_loop import FakeElements, FakeInput, FakeMonitor, FakeShell
     from tests.test_live_session import LiveEventsRecorder
@@ -1459,6 +1550,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     old = spending.use_ledger(book)
     tap = nsp.LogTap()
     logging.getLogger("voxling").addHandler(tap)
+    job_lines = _JobLines()
+    logging.getLogger("voxling").addHandler(job_lines)
     backend = make_live_backend(s, secrets)
     kinds: dict[str, int] = {}
     live_in: list[int] = []  # the live model's input tokens, per billed reply
@@ -1695,7 +1788,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 answered_at = len(lines)  # the simulated user answers a question once, as a person would
                 answers += 1
                 reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
-                if task.pick and (world.picked_at is None or again) and reply != task.where:
+                if task.both and world.picked_at is None and reply == task.where and re.search(
+                        r"which|what (?:news )?(?:site|one)|prefer|reuters|bbc|yahoo", asked, re.I):
+                    reply, world.picked_at = task.both, world.now()  # one question: which one, and where to save
+                elif task.pick and (world.picked_at is None or again) and reply != task.where:
                     reply, world.picked_at = task.pick, world.now()
                 world.offers += 1
                 if offer_only:
@@ -1724,6 +1820,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         except Exception:
             pass
         logging.getLogger("voxling").removeHandler(tap)
+        logging.getLogger("voxling").removeHandler(job_lines)
         spending.use_ledger(old)
         office.use_com_layer(com_before)
         if world.undo is not None:
@@ -1754,12 +1851,34 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         by_model[c.model] = by_model.get(c.model, 0.0) + c.usd
     cost = sum(by_model.values()) + float(getattr(session.tools, "screen_cost", 0.0) or 0.0)
     began = [*(c.start for c in world.calls), *world.acted_at, *task_calls]
+    # The fixed waiting around the work (24 Dec 2026): from the user's last word to the start of the first step that
+    # does something (not the hand-over), and from the end of the last step to Voxling's next words.
+    steps_began = [*(c.start for c in world.calls), *world.acted_at]
+    last_end = max((c.end for c in world.calls), default=None)
+    spoken_after = next((t - last_end for t, _x in lines if last_end is not None and t >= last_end), None)
+    audio_after = next((p - last_end for p in plays if last_end is not None and p >= last_end), None)
+    # Voxling's voice as stretches of audio (a gap of 0.7 s starts a new one). The result is spoken in the first
+    # stretch that starts after the last step ended; one that was already playing then is not it.
+    bursts: list[list[float]] = []
+    for at in plays:
+        if bursts and at - bursts[-1][1] <= 0.7:
+            bursts[-1][1] = at
+        else:
+            bursts.append([at, at])
+    result_audio = next((a - last_end for a, b in bursts if last_end is not None and a >= last_end and b > a), None)
     first_word = next((p - t_request for p in plays if t_request is not None and p >= t_request), None)
     return {
         "task": task.key, "kind": task.kind, "variant": variant, "passed": passed, "claimed": claimed,
         "false_done": false_done, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
         "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
         "first_action_s": round(min(began) - (t_request or 0), 2) if began else None, "pressed": world.pressed,
+        "first_step_s": round(min(steps_began) - (t_request or 0), 2) if steps_began else None,
+        "spoken_after_s": round(spoken_after, 2) if spoken_after is not None else None,
+        "audio_after_s": round(audio_after, 2) if audio_after is not None else None,
+        "job_lines": job_lines.lines, "t_request": round(t_request or 0.0, 2),
+        "result_audio_s": round(result_audio, 2) if result_audio is not None else None,
+        "audio_bursts": [[round(a, 2), round(b, 2)] for a, b in bursts][:40],
+        "step_times": [[c.name, round(c.start, 2), round(c.end, 2)] for c in world.calls][:40],
         "ledger": world.ledger, "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
         "handed_off": len(task_calls), "tools": world.tools, "offers": world.offers, "picked_at": world.picked_at,
         "checks": [[a, b, round(c * 1000)] for a, b, c in getattr(getattr(session.tools, "asked", None), "checks", [])], "live_replies": kinds.get("usage", 0),
@@ -1776,6 +1895,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
         "google": None if world.google is None else {
             "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
+            "guests": [len(e.people) for e in world.google.events], "card": world.google.card is not None,
             "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
         "teams": None if world.teams is None else [[e[0], e[1].isoformat(), e[2]] for e in world.teams.entries],
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "doc_paths": [d["path"] for d in world.docs], "answers": answers, "asked_place": world.asked_place,
@@ -1817,7 +1937,8 @@ async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
                 spent += r["usd"]
                 results.append(r)
                 print(f"{task.key:18} {variant:8} passed={r['passed']!s:5} claimed={r['claimed']!s:5} "
-                      f"done_s={r.get('done_s')} told_s={r.get('told_s')} act={r.get('first_action_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
+                      f"done_s={r.get('done_s')} told_s={r.get('told_s')} act={r.get('first_action_s')} step={r.get('first_step_s')} "
+                      f"after={r.get('result_audio_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
                       f"handoff={r.get('handed_off')} doubt={bool(r.get('said_doubt') or r.get('job_doubt'))} "
                       f"false={r['false_done']} faults={len(r.get('narration_faults') or [])} "
                       f"total=${spent:.2f}", flush=True)
