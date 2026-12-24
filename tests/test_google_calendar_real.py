@@ -49,6 +49,7 @@ LATER = ("Create an event called Lunch in my Google calendar on Friday 1 January
          {"action": "make", "title": "Lunch", "when": "Friday 1 January 2027 at 7 pm"})
 BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
 CHECK = "--the-check"
+CHECK_CLOSED = "--the-check-closed"  # ... with another page in front of the browser's one window, and no calendar open
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
     "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
@@ -114,10 +115,13 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("mode", [CHECK, CHECK_CLOSED])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
-def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_path, key, exe):
+def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_path, key, exe, mode):
     """``scripts/real_checks/google_calendar.py`` as it is run on the user's own calendar, here on the stand-in page: its
-    own event is made, opened, changed and taken away, and the two events that were there are as they were."""
+    own event is made, opened, changed and taken away, and the two events that were there are as they were. With
+    ``CHECK_CLOSED`` the browser's window shows another page and no calendar: the check opens its own tabs, and the tab
+    that was there is neither loaded again nor closed."""
     from voxling.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
@@ -125,7 +129,7 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]), "VOXLING_HOME": str(tmp_path / "home")}
     env.pop("PYTEST_CURRENT_TEST", None)  # the check refuses to run on real hands under pytest; these are a stand-in's
     with HiddenDesktop(f"VoxlingCheck{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), key, exe, CHECK], env=env, timeout_s=280)
+        code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=280)
     got = json.loads(out.read_text(encoding="utf-8"))
     print(f"\n[{key}] " + json.dumps({k: v for k, v in got.items() if k != "result"}, ensure_ascii=False))
     assert code == 0 and "error" not in got, got
@@ -136,6 +140,10 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
                      "description": "done", "delete": "done", "gone": "done", "bin": "skipped"}, steps
     assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
     assert got["s"] < 170  # the check gives itself three minutes on the real calendar
+    if mode == CHECK_CLOSED:
+        assert result["windows"]["with_a_calendar_title"] == 0 and result["tabs_opened"] >= 2, result
+        # The tab that was open: loaded once, still there, and the only tabs beside it are the ones the check opened.
+        assert got["blank_loads"] == 1 and got["blank_tabs"] == 1 and got["tabs"] == 1 + result["tabs_opened"], got
 
 
 # --------------------------------------------------------------------------- the inner run (hidden desktop)
@@ -156,6 +164,7 @@ class Shop:
         self.emails: list[str] = []
         self.kw: dict = {}
         self.open: list[Tab] = []
+        self.blank = 0  # how often the page that is not the calendar was asked for: once, when its tab was opened
         self.lock = threading.Lock()
 
     def new_tab(self, address: str) -> int:
@@ -229,6 +238,7 @@ def _serve(shop: Shop) -> tuple[int, http.server.ThreadingHTTPServer]:
 
         def do_GET(self) -> None:  # noqa: N802
             if "/r/" not in self.path:
+                shop.blank += self.path == "/nothing"
                 return self.send("text/html", "<title>Nothing here</title>")
             with shop.lock:
                 n = shop.new_tab(self.path)
@@ -282,8 +292,9 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
         browsers.DEFAULT, browsers.LAUNCH, browsers.SAVE = (lambda: key), launch, (lambda s: None)
         web.OPENER = lambda url: launch(None, url)
         listed = browsers.WINDOWS
-        if only == [CHECK]:
-            report.update(_the_check(out, key, shop, listed, lambda pages: started.append(subprocess.Popen([*base, *pages]))))
+        if only in ([CHECK], [CHECK_CLOSED]):
+            report.update(_the_check(out, key, shop, listed, lambda pages: started.append(subprocess.Popen([*base, *pages])),
+                                     closed=only == [CHECK_CLOSED]))
             code = 0
             return code
         for name, (page, says, _asked, _left) in CASES.items():
@@ -354,8 +365,9 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
     return code
 
 
-def _the_check(out: Path, key: str, shop: Shop, listed, start) -> dict:
-    """The check for the real calendar, on the stand-in page: what came of it, and whether the other events are as they were."""
+def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = False) -> dict:
+    """The check for the real calendar, on the stand-in page: what came of it, and whether the other events are as they were.
+    ``closed``: the browser's one window shows another page, and no calendar is open (the PC of the first real run)."""
     import importlib.util
     from datetime import timedelta
 
@@ -371,13 +383,14 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start) -> dict:
     before = facts()
     shop.emails, shop.open, shop.kw = [], [], {}
     known = {w.hwnd for w in listed()}
-    start(["--new-window", f"{gc.HOME}/u/0/r/week/2026/12/22"])
+    blank = gc.HOME.rsplit("/calendar", 1)[0] + "/nothing"
+    start(["--new-window", blank if closed else f"{gc.HOME}/u/0/r/week/2026/12/22"])
     mine: list = []
     end = time.monotonic() + 25
-    while time.monotonic() < end and not any(gc.is_calendar_title(w.title) for w in mine):
+    while time.monotonic() < end and not (shop.blank and mine if closed else any(gc.is_calendar_title(w.title) for w in mine)):
         time.sleep(0.2)
         mine = [w for w in listed() if w.hwnd not in known and w.app == key]
-    time.sleep(0.6)
+    time.sleep(1.5 if closed else 0.6)
     browsers.WINDOWS = lambda: [w for w in listed() if w.hwnd not in known and w.app == key]
     events.FRONT = lambda: (browsers.WINDOWS() or [None])[0]
     script = Path(__file__).resolve().parents[1] / "scripts" / "real_checks" / "google_calendar.py"
@@ -387,8 +400,12 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start) -> dict:
     result = out.with_name("check.json")
     t = time.monotonic()
     code = asyncio.run(check.run(real=True, out=result, settings=Settings(), browser=key))
+    # This test's own look at its own browser, after the check: the tab that was open is still one of the window's tabs.
+    tabs = [t for w in listed() if w.hwnd not in known and w.app == key for t in gc.Hands().tabs(w.hwnd)]
     return {"code": code, "s": round(time.monotonic() - t, 1), "result": json.loads(result.read_text(encoding="utf-8")),
-            "theirs": facts() == before, "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails}
+            "theirs": facts() == before, "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails,
+            "blank_loads": shop.blank, "blank_tabs": sum("nothing here" in t.casefold() for t in tabs), "tabs": len(tabs),
+            "windows": len([w for w in listed() if w.hwnd not in known and w.app == key])}
 
 
 if __name__ == "__main__":
