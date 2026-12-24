@@ -233,7 +233,10 @@ class Seen:
                 value, name = " ".join(str(e.value or "").split()), " ".join(str(e.name or "").split())
                 fact = self.fields.setdefault(key, {"role": e.role, "had_focus": False})
                 fact["had_focus"] = fact["had_focus"] or bool(getattr(e, "focused", False))
-                fact["reads"] = "nothing" if not value else "its own name" if value == name else "a text"
+                # "its state": a combo box that opens a list reads, empty, as "collapsed" (``google_calendar.text_in``). The
+                # real guests and place boxes read so on 24 Dec 2026, when this still said "a text" of them.
+                fact["reads"] = "nothing" if not value else "its own name" if value == name else \
+                    "its state" if not gc.text_in(e) else "a text"
             elif e.role in gc._FIELD_ROLES:
                 # Not its name: how long it is, in which script, and which of Voxling's own words for a field it holds
                 flat = ch._flat(e.name)

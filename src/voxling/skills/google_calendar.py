@@ -258,6 +258,21 @@ def addresses_in(line: str) -> set[str]:
     return {word.strip(".'’‘").casefold() for word in _BETWEEN.split(_bare(line)) if "@" in word}
 
 
+_STATES = frozenset({"collapsed", "expanded", "checked", "unchecked", "mixed", "selected"})  # as ``win/uia.py`` writes them
+
+
+def text_in(item: Any) -> str:
+    """The text a box holds, without what the reader adds to it. A combo box that opens a list reads as its state when
+    it is empty ("collapsed"), and as "its text, expanded" while that list is open (``win/uia.py``). The guests and place
+    boxes of the real page are such boxes: in the check of 24 Dec 2026 they read, empty, as a text that was not their
+    name, where the stand-in's plain boxes read as nothing. An address in the guests field with its list open was
+    "sam@example.com, expanded" to the skill, which is not that address: the guest was never added."""
+    value = " ".join(str(getattr(item, "value", "") or "").split())
+    if value and all(part in _STATES for part in value.casefold().split(", ")):
+        return ""
+    return value[:-len(", expanded")] if value.casefold().endswith(", expanded") else value
+
+
 def names_guest(line: str, address: str, also: str = "") -> bool:
     """Does a line of the page name that guest: by the whole address, or by the name of the entry that was picked for them
     (``also``)? A guest's row reads as the name, then how they answered ("Kim Park, Awaiting"). Until the review of
@@ -1025,8 +1040,13 @@ class Page(ch._Window):
         want = "".join(text.split())
 
         def holds(item: Any) -> str | None:
-            """What the box holds; None: nothing (an empty box reads as its own name in Chromium)."""
+            """What the box holds; None: nothing (an empty box reads as its own name in Chromium, and one that opens a
+            list as its state)."""
             value = "".join(str(item.value or "").split())
+            if value == want:
+                return value
+            if item.role == "combobox":  # only such a box reads with a state: a description of the one word "expanded" is a text
+                value = "".join(text_in(item).split())
             return value if value and (value == want or value != "".join(str(item.name or "").split())) else None
 
         ended: list[str] = []
@@ -1094,7 +1114,7 @@ class Page(ch._Window):
 
         def typed() -> Any:
             now = self.named(_GUEST_FIELD)
-            return now if now is not None and same_address(str(now.value or ""), address) else None
+            return now if now is not None and same_address(text_in(now), address) else None
 
         box = self.wait(typed, FILL_S)
         if box is not None and self.becomes_guest(address, before, box, typed, ("pick", "enter")):
@@ -1179,7 +1199,7 @@ class Page(ch._Window):
         took from that list, was told as the guest, with their name kept for the look afterwards."""
         fresh = [i for i in self.new(now, before) if i.role not in ("field", "combobox")]
         box = self.named(_GUEST_FIELD)
-        if box is None or same_address(str(box.value or ""), address):
+        if box is None or same_address(text_in(box), address):
             return False
         if self.listed(fresh, address):
             return True
@@ -1193,7 +1213,7 @@ class Page(ch._Window):
     def strays(self, now: list[Any], before: set[tuple], address: str) -> bool:
         """The guests field was emptied, and the page lists something new that is not this address."""
         box = self.named(_GUEST_FIELD)
-        value = " ".join(str(box.value or "").split()) if box is not None else ""
+        value = text_in(box) if box is not None else ""
         if box is None or (value and value != " ".join(str(box.name or "").split())):
             return False  # the address, or something else, is still text in the field
         fresh = [i for i in self.new(now, before) if i.role == "row" and i.name.strip() and ch._flat(i.name) not in _REMOVE_GUEST]

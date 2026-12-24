@@ -123,6 +123,32 @@ itself 7.4 s by the log, 7.1 s before; the rest is finding the event before the 
 8.4 to 8.8 s (one more read of the page before its second line), open 2.3 s, the whole check 50.8 to 53.6 s. As before the
 review, within the spread of one run. What is new for the user: "add a guest without an invitation" now waits for their yes.
 
+**The first run on the real Google Calendar** (24 Dec, the check, by the main session with the user away; it made one event
+"Voxling test ...", read it, opened it, changed its name, time, place and description, deleted it: all ten steps done, 77 s,
+nothing sent, nothing else touched). What the real page showed that the stand-in did not have:
+- **The guests and place boxes open a list, and read with their state.** The app's reader gives such a combo box as
+  "collapsed" when it is empty and as "its text, expanded" while its list is open. The check read both, empty, as a text that
+  was not their name (the stand-in's read as nothing, and as their own name). To the skill an address with its list open,
+  "sam@example.com, expanded", was not that address: it would have typed it again and given up, so no guest would have been
+  added whenever Google showed its suggestions. Made to fail first: with the stand-in's boxes reading as the real ones, 8
+  tests failed. `google_calendar.text_in` reads a box without the reader's state, for the guests, the place and the
+  description. Both stand-ins now have such boxes (in a real Chrome the check reports them as it did on the real page).
+- After Save of a new event the address names no view and no day (`/r?...`). The skill found the event all the same (the
+  day's page was opened); the stand-in has that address now (`after_save="bare"`), and a test for it.
+- The description reads as nothing when it is empty; the two dates are plain boxes, the two times combo boxes.
+- As on the stand-in: the titles (the page of one event too begins with "Google Calendar"), the addresses (`/u/N/r/day/Y/M/D`,
+  `/r/eventedit/ID`, `/r/trash`), an event's line (a button of six parts), the card's Edit, Delete and Close, the names of
+  the three boxes in English, UI Automation filling the title and the place, and posted keys typing the description.
+- The window's title came 0.6 s after its page there too (the wait of `d10a74d` was used).
+- **Where 9 to 12 s of a change go** (the real log; a rename, 11.4 s): finding the event on the calendar 1.2 s; opening its card
+  once for the question (guests? a series?) 3.1 s; its own page 1.8 s; filling 2.6 s; Save until the calendar is back 2.2 s;
+  the look afterwards 0.6 s (2.4 s when the card is opened again to read a place or a description). One read of the real page
+  takes 0.5 s and one snapshot of its boxes 0.43 s (0.15 s and 0.25 s on the stand-in): 14 reads are 6.6 s of the 7.1 s a
+  rename takes on its own page. Setting the focus takes 0.1 s on the real desktop (1.5 s on the hidden one). Nothing was
+  changed for speed.
+- Still not seen on the real page: whether Enter makes a guest of the address, what the list under the guests field offers,
+  how a guest's line reads, and Google's question about an email. The check never adds a guest.
+
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
 | | before | after |
