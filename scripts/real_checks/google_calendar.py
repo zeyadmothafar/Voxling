@@ -1,7 +1,7 @@
 """A check of Voxling's own calendar skill in the user's REAL Google Calendar: one event of its own, made and taken away.
 
-    python scripts/real_checks/google_calendar.py                        says what it would do, and touches nothing
-    python scripts/real_checks/google_calendar.py --real --out r.json    does it (about a minute and a half, 3 minutes at most)
+    python scripts/real_checks/google_calendar.py                                         says what it would do, and touches nothing
+    python scripts/real_checks/google_calendar.py --real --browser Chrome --out r.json    does it (about a minute, 3 at most)
 
 Run it only when the user has said so and is away from the PC: it works in their own browser, signed in as them.
 No voice and no Gemini Live: the skill's code is called as the app calls it (``SkillRunner.call``), step by step:
@@ -30,14 +30,18 @@ The user's limits, and how they are kept:
   that a step left open without saving.
 
 The result is a JSON file: each step's state and seconds, and facts about the page as counts and kinds (roles of the
-controls, which of the names Voxling knows were there, Google's own ``x...`` ids, and of a field Voxling does not know its
-role, the length of its name and which of Voxling's own words that name holds). Never a text of the calendar or the
-screen: no title but its own, no address of a page, no name of a control Voxling does not know.
+controls, which of the names Voxling knows were there, Google's own ``x...`` ids, the shapes of the page's addresses, and
+of a field Voxling does not know its role, the length of its name and which of Voxling's own words that name holds). Never
+a text of the calendar or the screen: no title but its own, no address of a page, no name of a control Voxling does not
+know. A line of the skill's own goes into it only cleaned (``Book.clean``): what it quotes, a day or a time that is not
+this run's own, and every word that is not a word of the skills' own source are cut, so that nothing of an event that
+was there before can be in it, whatever page was in front.
 
 It runs outside the app, in a folder of its own (``VOXLING_HOME`` is a throwaway one unless it is set): the app's settings,
 logs and history are neither read nor written. So the app's rules for which windows Voxling may look at are not applied
-here (the user's go-ahead for this check stands in for them), and the browser is the one named with ``--browser``, else
-the one that has Google Calendar open. Have Google Calendar open in that browser, signed in, before it starts.
+here, and the check has a narrower one of its own: ``--browser`` is required, and the only windows the skill is given are
+that browser's windows whose title says Google Calendar. No other window's page is read, and no titles of tabs are read
+at all. Have Google Calendar open and in front in that browser, signed in, before it starts.
 
 Exit code: 0 all steps done and nothing left (the bin aside); 1 a step did not come out, and nothing is left on the
 calendar; 2 something is, or may be, left on the calendar (its title and day are named); 3 it ran out of time. Never collected by pytest; ``tests/test_real_check_google.py``
@@ -80,6 +84,43 @@ CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
 IN_BIN = "is in Google's bin (it empties itself after 30 days)"
 _XID = re.compile(r"x[A-Za-z]{3,24}")  # Google Calendar's own ids of its controls (xSaveBu, xTiIn): no text of the user's
+# What a line of the skill's can quote: a title, a place, a name. One of these that holds anything else than this run's own
+# title is cut whole.
+_QUOTED = re.compile(r'"[^"\n]{0,400}"|“[^”\n]{0,400}”|«[^»\n]{0,400}»|`[^`\n]{0,400}`|(?<!\w)\'(?:[^\'\n]|\'(?=\w)){0,400}\'(?!\w)')
+_OWN = "\x00"  # stands for this run's own title while a line is cleaned
+_PATH_WORDS = frozenset("calendar u b r day week month year agenda customday customweek eventedit trash search settings".split())
+_SOURCES = ("calendar_change", "calendar_check", "google_calendar", "events", "event_form", "event_words", "spoken_address",
+            "when", "web", "browsers", "runner", "base")
+_vocabulary: frozenset[str] | None = None
+
+
+def vocabulary() -> frozenset[str]:
+    """Every word of the skills' own source. A line of theirs is made of these words and of what the page said: a word that
+    is in none of the source came from the page, so it is cut."""
+    global _vocabulary
+    if _vocabulary is None:
+        import voxling.skills as skills
+
+        words = {"title", "address", "link", "another", "day", "time"}
+        for name in _SOURCES:
+            text = (Path(skills.__file__).parent / f"{name}.py").read_text(encoding="utf-8")
+            words.update(w.casefold() for w in re.findall(r"[^\W\d_]+", text))
+        _vocabulary = frozenset(words)
+    return _vocabulary
+
+
+def shape(url: str) -> str:
+    """How an address of the page is built, without anything it holds: "calendar/u/N/r/week/N/N/N", "calendar/u/N/r/eventedit/ID"."""
+    from voxling.skills import google_calendar as gc
+
+    m = re.match(r"https?://([^/?#]+)([^?#]*)(\?)?", str(url or ""))
+    if not m:
+        return "none"
+    if m[1].casefold() != gc.HOST:
+        return "another site"
+    parts = [p for p in m[2].split("/") if p]
+    out = ["N" if p.isdigit() else p if p in _PATH_WORDS else "ID" for p in parts]
+    return "/".join(out) + ("?…" if m[3] else "")
 
 
 def new_title() -> str:
@@ -105,6 +146,8 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
     lines += ["delete it (yes only to the question that names this title), and read the day again",
               "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
+              "read only the windows of the browser named with --browser whose title says Google Calendar: no other window, "
+              "and no titles of tabs",
               f"end within {int(HARD_S)} seconds, and name what is left behind"]
     return lines
 
@@ -125,6 +168,7 @@ class Seen:
         self.known: dict[str, bool] = {}
         self.ids: dict[str, str] = {}
         self.views: list[str] = []
+        self.shapes: list[str] = []
         self.fields: dict[str, dict[str, Any]] = {}
         self.unknown: list[list[Any]] = []
 
@@ -152,6 +196,9 @@ class Seen:
         view = "not the calendar" if place is None else place.kind or "calendar"
         if not self.views or self.views[-1] != view:
             self.views.append(view)
+        built = shape(str(getattr(got, "url", "") or ""))
+        if built not in self.shapes and len(self.shapes) < 8:
+            self.shapes.append(built)
 
     def controls(self, got: list[Any]) -> None:
         from voxling.skills import calendar_change as ch
@@ -181,21 +228,87 @@ class Seen:
                     self.unknown.append(what)
 
     def told(self) -> dict[str, Any]:
-        return {"reads": self.reads, "views": self.views[-8:], "roles": dict(sorted(self.roles.items())),
+        return {"reads": self.reads, "views": self.views[-8:], "addresses": self.shapes, "roles": dict(sorted(self.roles.items())),
                 "known": {k: v for k, v in sorted(self.known.items()) if v}, "ids": dict(sorted(self.ids.items())),
                 "fields": self.fields, "other_fields": self.unknown}
 
 
 class Watch:
-    """The skill's own hands, with every reading of the page counted for the result."""
+    """The skill's own hands, with every reading of the page counted for the result. They read and touch only the
+    windows the check may use (``allowed``: the named browser's windows whose title says Google Calendar), and never
+    the titles of a window's tabs."""
 
-    def __init__(self, inner: Any, book: "Book") -> None:
-        self._inner, self._book = inner, book
+    def __init__(self, inner: Any, book: "Book", allowed: Any = None, guests: bool = False) -> None:
+        self._inner, self._book, self._allowed, self._guests = inner, book, allowed, guests
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
+    def _mine(self, hwnd: int) -> bool:
+        ok = self._allowed is None or hwnd in self._allowed()
+        if not ok:
+            self._book.data["refused_windows"] = self._book.data.get("refused_windows", 0) + 1
+        return ok
+
+    def tabs(self, hwnd: int) -> list[str]:
+        return []  # no titles of tabs, of any window
+
+    def to_tab(self, hwnd: int, fits: Any) -> bool:
+        return False  # the calendar is in front in its window, or the check does not use that window
+
+    def front(self, hwnd: int) -> Any:
+        return self._inner.front(hwnd) if self._mine(hwnd) else False
+
+    # Without ``--guest-field`` nothing reaches the guests field, whatever a step asks for: no text is put in it, the
+    # focus is not put on it, Enter (which the skill presses for a guest only) is not pressed, and no address is typed.
+
+    def _no_guest(self, what: str) -> bool:
+        if self._guests:
+            return False
+        self._book.data["guest_steps_refused"] = self._book.data.get("guest_steps_refused", 0) + 1
+        self._book.data.setdefault("notes", []).append(f"a step for a guest was refused ({what}): --guest-field was not given")
+        return True
+
+    def _guest_field(self, item: Any) -> bool:
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import google_calendar as gc
+
+        return ch._flat(str(getattr(item, "name", "") or "")) in gc._GUEST_FIELD
+
+    def fill(self, item: Any, text: str) -> Any:
+        if (self._guest_field(item) or "@" in str(text)) and self._no_guest("fill"):
+            return None
+        return self._inner.fill(item, text)
+
+    def leave(self, item: Any) -> Any:
+        if self._guest_field(item) and self._no_guest("focus"):
+            return None
+        return self._inner.leave(item)
+
+    def press(self, item: Any, *args: Any, **kw: Any) -> Any:
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import google_calendar as gc
+
+        flat = ch._flat(str(getattr(item, "name", "") or ""))
+        if any(flat == word or flat.startswith(word + " ") for word in gc._REMOVE_GUEST) and self._no_guest("Remove"):
+            return False  # a guest's own Remove: the check takes nobody out of an event
+        return self._inner.press(item, *args, **kw)
+
+    def enter(self, hwnd: int) -> bool:
+        if self._no_guest("Enter"):
+            return False
+        return bool(self._mine(hwnd) and self._inner.enter(hwnd))
+
+    def write(self, hwnd: int, text: str, *args: Any, **kw: Any) -> bool:
+        if "@" in str(text) and self._no_guest("keys"):
+            return False
+        return bool(self._mine(hwnd) and self._inner.write(hwnd, text, *args, **kw))
+
     def page(self, hwnd: int, page_only: bool = False) -> Any:
+        if not self._mine(hwnd):
+            from voxling.win.uia import PageItems
+
+            return PageItems(error="not a window of this check")
         got = self._inner.page(hwnd, page_only)
         try:
             self._book.seen.page(got)
@@ -204,6 +317,8 @@ class Watch:
         return got
 
     def fields(self, hwnd: int) -> list[Any]:
+        if not self._mine(hwnd):
+            return []
         got = self._inner.fields(hwnd)
         try:
             self._book.seen.controls(list(got))
@@ -217,10 +332,11 @@ class Book:
 
     def __init__(self, out: Path, title: str, day: date, real: bool) -> None:
         self.out, self.names, self.begun = out, [title, title + " B"], time.monotonic()
+        self.day = day
         self.seen = Seen()
         self.step: dict[str, Any] = {}
         self.data: dict[str, Any] = {
-            "check": "google_calendar", "format": 1, "real": real, "started": datetime.now().isoformat(timespec="seconds"),
+            "check": "google_calendar", "format": 2, "real": real, "started": datetime.now().isoformat(timespec="seconds"),
             "title": title, "day": day.isoformat(), "outcome": "running", "seconds": 0.0, "browser": "", "tabs_opened": 0,
             "steps": [], "left_behind": [], "open_pages": [], "log": []}
         self._lock = threading.Lock()
@@ -243,13 +359,26 @@ class Book:
         self.write()
 
     def clean(self, text: Any) -> str:
-        """A line of the skill's own for the result: this run's title as <title>, and nothing of an event's card."""
+        """A line of the skill's own for the result, with nothing in it that an event which was there before could have
+        given: this run's title as <title>; nothing of an event's card; nothing that the line quotes (in any kind of
+        quotes) but this run's own title; no address and no link; no day and no time but this run's own; and no word
+        that is not a word of the skills' own source (``vocabulary``)."""
+        from voxling.skills.when import long_day
+
         text = str(text or "").split(" It says:")[0]
         for name in sorted(self.names, key=len, reverse=True):
-            text = re.sub(re.escape(name), "<title>", text, flags=re.I)
-        text = re.sub(r'"[^"<]+"', '"..."', text)  # nothing that a line quotes, but this run's own title
+            text = re.sub(re.escape(name), _OWN, text, flags=re.I)
+        text = _QUOTED.sub(lambda m: m[0] if m[0][1:-1] == _OWN else "…", text)
         text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<address>", text)
-        return re.sub(r"https?://\S+", "<link>", text)[:400]
+        text = re.sub(r"https?://\S+", "<link>", text)
+        own_day = long_day(self.day)
+        text = re.sub(r"\b[^\W\d_]+ \d{1,2} [^\W\d_]+ \d{4}\b", lambda m: m[0] if m[0] == own_day else "<another day>", text)
+        text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", lambda m: m[0] if m[0] == self.day.isoformat() else "<another day>", text)
+        text = re.sub(r"\b\d{1,2}:\d{2}\b", lambda m: m[0] if m[0] in (START, LATER) else "<another time>", text)
+        known = vocabulary()
+        text = re.sub(r"[^\W\d_]+", lambda m: m[0] if m[0].casefold() in known else "…", text)
+        text = re.sub(r"…(?:[\s,;:'’\"-]*…)+", "…", text)
+        return text.replace(_OWN, "<title>")[:400]
 
     def write(self) -> None:
         with self._lock:
@@ -348,6 +477,10 @@ class Check:
             for name in (self.second, self.first):  # the longer one first: an event is counted once
                 for e in page.entries(name, self.day):
                     out.setdefault((e.at, tuple(e.item.screen_rect)), (name, e.at))
+                    # How its own line is built (its own event's line only): its role, how many parts, which of them were read.
+                    self.book.data["own_line"] = {"role": e.item.role, "parts": len(re.split(r"[,،]", e.item.name)),
+                                                  "start_read": bool(e.at), "day_read": e.day is not None,
+                                                  "minutes_read": bool(e.minutes)}
             return list(out.values())
 
         try:
@@ -576,7 +709,11 @@ def _outcome(book: Book) -> tuple[str, int]:
 
 async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = True, browser: str = "",
               settings: Any = None) -> int:
-    """The whole check. Without ``real`` it prints what it would do and touches nothing."""
+    """The whole check. Without ``real`` it prints what it would do and touches nothing. With it, ``browser`` is required:
+    the check reads only that browser's windows that show Google Calendar."""
+    if real and not browser.strip():
+        print("Nothing was touched: name the browser Google Calendar is open in with --browser (Chrome, Edge or Brave).")
+        return 1
     own_home = None
     if real and not any(os.environ.get(name) for name in ("VOXLING_HOME", "VAYKE_HOME")):
         own_home = os.environ["VOXLING_HOME"] = tempfile.mkdtemp(prefix="voxling-real-check-")
@@ -588,7 +725,7 @@ async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = 
             shutil.rmtree(own_home, ignore_errors=True)
 
 
-async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any) -> int:
+async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any) -> int:  # noqa: C901
     from voxling.skills import events
 
     day = events.NOW().date() + timedelta(days=AHEAD_DAYS)
@@ -606,6 +743,11 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
 
     if os.environ.get("PYTEST_CURRENT_TEST") and gc.HANDS is gc.Hands:
         raise RuntimeError("the real check never runs under pytest")
+    key = browsers.known_key(browser)  # a browser's own name, whole: never a guess from part of one
+    chosen = next((b for b in browsers.installed() if b.key == key), None) if key else None
+    if chosen is None:
+        print(f"Nothing was touched: {browser[:40]!r} is not a browser Voxling finds on this PC (Chrome, Edge or Brave).")
+        return 1
     load_all()
     out.parent.mkdir(parents=True, exist_ok=True)
     title = new_title()
@@ -615,7 +757,22 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     level = root.level
     root.addHandler(lines)
     root.setLevel(logging.INFO if level in (logging.NOTSET, logging.WARNING) or level > logging.INFO else level)
-    make_hands, save, launch, opener = gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER
+    make_hands, save, launch, opener, windows = gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER, browsers.WINDOWS
+    front = events.FRONT
+
+    def calendar_windows() -> list[Any]:
+        """The only windows the skill is given: the named browser's, with Google Calendar in front in them."""
+        return [w for w in windows() if str(getattr(w, "app", "")).lower() == chosen.key and gc.is_calendar_title(getattr(w, "title", ""))]
+
+    def window_facts() -> dict[str, Any]:
+        """Counts only: how many windows that browser has, and how many of their titles say Google Calendar in words Voxling knows."""
+        of_it = [w for w in windows() if str(getattr(w, "app", "")).lower() == chosen.key]
+        mine = [w for w in of_it if gc.is_calendar_title(getattr(w, "title", ""))]
+        return {"of_this_browser": len(of_it), "with_a_calendar_title": len(mine),
+                "title_scripts": sorted({_script(str(getattr(w, "title", ""))) for w in mine})}
+
+    book.data["browser"] = chosen.key
+    book.data["windows"] = window_facts()
 
     def counted(which: Any, url: str) -> tuple[bool, str]:
         book.data["tabs_opened"] += 1
@@ -625,9 +782,10 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
         book.data["tabs_opened"] += 1
         return opener(url)
 
-    gc.HANDS = lambda: Watch(make_hands(), book)
+    gc.HANDS = lambda: Watch(make_hands(), book, lambda: {w.hwnd for w in calendar_windows()}, guest_field)
     browsers.SAVE = lambda _settings: None  # the check never writes the user's settings
-    browsers.LAUNCH, web.OPENER = counted, counted_default
+    browsers.LAUNCH, web.OPENER, browsers.WINDOWS = counted, counted_default, calendar_windows
+    events.FRONT = lambda: (calendar_windows() or [None])[0]  # "the window in front" is never another app's window here
 
     def hard() -> None:  # whatever hangs: the result is written, and the process ends
         book.data["outcome"] = "timed out"
@@ -648,7 +806,12 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
         book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')
     finally:
         watchdog.cancel()
-        gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER = make_hands, save, launch, opener
+        gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER, browsers.WINDOWS = make_hands, save, launch, opener, windows
+        events.FRONT = front
+        try:
+            book.data["windows_at_the_end"] = window_facts()
+        except Exception:  # noqa: BLE001 - a count that fails never loses the result
+            pass
         root.removeHandler(lines)
         root.setLevel(level)
     word, code = _outcome(book)
@@ -669,8 +832,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--guest-field", action="store_true", help="also type a made-up address in the guests field of its own "
                    "event and remove it again, without saving (only when the user has allowed it)")
     p.add_argument("--no-bin", action="store_true", help="do not read Google's bin at the end")
-    p.add_argument("--browser", default="", help="the browser the calendar is signed in to, as the user would name it "
-                   "(Chrome, Edge, Brave); left out: the one Voxling would use")
+    p.add_argument("--browser", default="", help="required with --real: the browser Google Calendar is open in, as the user "
+                   "would name it (Chrome, Edge, Brave). Only its windows that show Google Calendar are read")
     p.add_argument("--out", default="", help="the JSON result (default: a file in the temporary folder)")
     args = p.parse_args(argv)
     out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "voxling-real-check-google-calendar.json"

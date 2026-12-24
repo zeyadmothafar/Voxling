@@ -249,11 +249,21 @@ class Found:
         return cc.Look(self.state, self.why, match)
 
 
+_BETWEEN = re.compile(r"[\s<>(),;:\"«»“”\[\]{}|،؛]+")
+
+
+def addresses_in(line: str) -> set[str]:
+    """The email addresses a line of the page holds, each as a whole word: "joann@example.com" does not hold
+    "ann@example.com"."""
+    return {word.strip(".'’‘").casefold() for word in _BETWEEN.split(_bare(line)) if "@" in word}
+
+
 def names_guest(line: str, address: str, also: str = "") -> bool:
-    """Does a line of the page name that guest: by the address, or by the name the page listed them under (``also``)? A
-    guest's row reads as the name, then how they answered ("Kim Park, Awaiting")."""
+    """Does a line of the page name that guest: by the whole address, or by the name of the entry that was picked for them
+    (``also``)? A guest's row reads as the name, then how they answered ("Kim Park, Awaiting"). Until the review of
+    24 Dec 2026 an address that was part of another one counted, and the other person's Remove was pressed."""
     flat, name = normalize(line), normalize(also)
-    return address.casefold() in line.casefold() or bool(name) and (flat == name or flat.startswith((name + ",", name + " (")))
+    return address.strip().casefold() in addresses_in(line) or bool(name) and (flat == name or flat.startswith((name + ",", name + " (")))
 
 
 class Hands(ch.Hands):
@@ -282,12 +292,16 @@ class Hands(ch.Hands):
         return bool(webmail._post_keys_windows(hwnd, [(msg, vk, webmail._key_lparam(vk, msg == webmail.WM_KEYUP))
                                                       for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)], ()))
 
-    def write(self, hwnd: int, text: str, over: bool = True) -> bool:
+    def write(self, hwnd: int, text: str, over: bool = True, go_on: Callable[[], bool] | None = None) -> bool:
         """Type ``text`` in the box that has the focus, with keys posted to the browser window: no real keyboard, and only
         that window gets them. A box of rich text follows what is typed in it and never hears of what UI Automation puts
         there. ``over``: all it holds is selected first, so the text takes its place; never for an empty box, where the
         keys for "select all" take the whole page and what is typed then goes nowhere (seen in Chrome, 24 Dec 2026).
         The caller reads first that the focus is in that box.
+
+        ``go_on``: asked before every further line, which begins with Enter: is the focus still in that box, and is
+        there time left? The keys go to whatever has the focus in that window, and after a change of tab Enter would
+        send a line in a chat. False ends the typing there, and the result is False.
 
         A key and the text after it are never left waiting together: with a key, Chromium takes every character that
         waits behind it as that key's own. Text posted before it had read "select all" was taken for keys pressed with
@@ -309,6 +323,8 @@ class Hands(ch.Hands):
         enter = [(msg, 0x0D, webmail._key_lparam(0x0D, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)]
         for n, line in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
             if n:
+                if go_on is not None and not go_on():
+                    return False
                 READING(hwnd)
                 if not webmail._post_keys_windows(hwnd, enter, ()):
                     return False
@@ -395,6 +411,9 @@ class Page(ch._Window):
     send: bool | None = None  # the answer to Google's question about an email, when it is not ``plan["tell"]``
     asked: bool = False  # Google asked about an email
     stands: str = ""  # where the page stands, for a job that goes on from here
+    has_guests: bool = False  # its card said that other people are in it
+    picked: str = ""  # the words beside the address in the entry that was picked for a guest, while that guest is looked for
+    final: bool = False  # the page may hold something nobody asked for, or can't be told: no job goes on from it
 
     @property
     def place(self) -> Place | None:
@@ -898,6 +917,7 @@ class Page(ch._Window):
         found = self.facts(card)
         if found.series and not self.plan.get("which"):
             return "series"
+        self.has_guests = found.guests
         self.stands = "its card is open on the calendar"
         form = self.to_form(card)
         self.stands = "its own page is open, with nothing changed on it"
@@ -974,10 +994,7 @@ class Page(ch._Window):
     def rest(self) -> bool:
         """The place, the description and the guests the plan asks for. True when the page was changed by it."""
         changed = False
-        for what, names, key in (("place", _PLACE_FIELD, "new_place"), ("description", _NOTES_FIELD, "new_details")):
-            if self.plan.get(key) is not None:
-                # The description is a box of rich text on the real page: it takes what is typed, key by key.
-                changed = self.put(what, names, str(self.plan[key]), keys=what == "description") or changed
+        # The guests first: when one of them can't be told on the page, nothing else was put on it yet.
         self.done = {"added": [], "there": [], "removed": [], "absent": []}
         for address in self.plan.get("remove") or ():
             self.done["removed" if self.remove_guest(address) else "absent"].append(address)
@@ -985,6 +1002,10 @@ class Page(ch._Window):
         for address in self.plan.get("add") or ():
             self.done["added" if self.add_guest(address) else "there"].append(address)
             changed = changed or bool(self.done["added"])
+        for what, names, key in (("place", _PLACE_FIELD, "new_place"), ("description", _NOTES_FIELD, "new_details")):
+            if self.plan.get(key) is not None:
+                # The description is a box of rich text on the real page: it takes what is typed, key by key.
+                changed = self.put(what, names, str(self.plan[key]), keys=what == "description") or changed
         return changed
 
     def focus_on(self, names: frozenset[str]) -> Any:
@@ -1008,6 +1029,20 @@ class Page(ch._Window):
             value = "".join(str(item.value or "").split())
             return value if value and (value == want or value != "".join(str(item.name or "").split())) else None
 
+        ended: list[str] = []
+
+        def go_on() -> bool:
+            """Before each further line: the focus is read again, and the time that is left."""
+            if self.stop is not None and self.stop.is_set():
+                ended.append("it was stopped")
+            elif time.monotonic() >= self.end:
+                ended.append("the time for it ran out")
+            else:
+                now = self.named(names)
+                if now is None or not now.focused:
+                    ended.append("the focus left its box")
+            return not ended
+
         item = self.named(names, known=True)
         if item is None:
             raise ch.Stuck(f"{self.stands}: it shows no {what} field that Voxling knows")
@@ -1016,8 +1051,13 @@ class Page(ch._Window):
         for _ in range(2):
             if keys:
                 box = self.focus_on(names)
-                if box is None or not self.hands.write(self.hwnd, text, holds(box) is not None):
+                if box is None:
                     raise ch.Stuck(f"{self.stands}: the {what} did not take the focus, so nothing was typed in it")
+                if not self.hands.write(self.hwnd, text, holds(box) is not None, go_on):
+                    self.stands = "its own page is open and NOT saved"
+                    raise ch.Stuck(f"its own page is open and NOT saved: typing the {what} ended before its last line "
+                                   f"({ended[0]}), so that no key goes anywhere else" if ended else
+                                   f"its own page is open and NOT saved: the keys for the {what} did not reach the browser")
             else:
                 self.hands.fill(item, text)
             self.stands = "its own page is open and NOT saved"
@@ -1048,7 +1088,7 @@ class Page(ch._Window):
         items = self.read()
         if self.listed(items, address):
             return False
-        before = self.keys(items)
+        before, self.picked = self.keys(items), ""
         self.hands.fill(box, address)
         self.stands = "its own page is open and NOT saved, with the address typed in the guests field and not added"
 
@@ -1064,9 +1104,18 @@ class Page(ch._Window):
             box = self.wait(typed, FILL_S)
             if box is not None and self.becomes_guest(address, before, box, typed, ("pick", "enter", "pick")):
                 return True
+        if typed() is not None and self.others(before, address):
+            raise ch.Stuck("its own page is open and NOT saved: the address is typed in the guests field, and the list under "
+                           "it offers other entries than this address, so Enter was not pressed (it could take one of them)")
         raise ch.Stuck("its own page is open and NOT saved: the address is typed in the guests field, but it did not "
                        "become a guest there" if typed() is not None else
                        "its own page is open and NOT saved: the guests field did not take the address")
+
+    def others(self, before: set[tuple], address: str) -> list[Any]:
+        """What the list under the guests field offers beside this address, on the page as last read: Enter can take the
+        one that is marked there, who is someone else."""
+        return [i for i in self.new(list(self.page.items), before) if i.role in ("row", "menuitem") and i.enabled
+                and address.casefold() not in addresses_in(i.name)]
 
     def becomes_guest(self, address: str, before: set[tuple], box: Any, typed: Callable[[], Any], ways: tuple[str, ...]) -> bool:
         """The address that is in the guests field becomes a guest: by a pick from the list under the field, else by
@@ -1081,8 +1130,11 @@ class Page(ch._Window):
                 name = " ".join(w for w in re.split(r"[\s<>(),;]+", option.name) if w and not same_address(w, address))
                 if name:
                     self.shown[address.casefold()] = name  # someone the account knows is listed by their name
+                self.picked = normalize(name)
                 box = None
             else:
+                if self.others(before, address):
+                    continue  # Enter would take what the list marks, and that is not this address
                 if box is None or not box.focused:
                     box = typed()  # the focus can come a moment after the text
                 if box is not None and not box.focused:
@@ -1095,6 +1147,13 @@ class Page(ch._Window):
             if self.until(lambda now: self.is_guest(now, before, address), GUEST_S):
                 self.stands = "its own page is open and NOT saved, with the guest added"
                 return True
+            if self.strays(self.read(), before, address):
+                # Something else got in: nothing more is typed or pressed, and no job goes on from this page.
+                self.final = True
+                self.stands = "its own page is open and NOT saved, and it lists something that was not asked for"
+                raise ch.Stuck("its own page is open and NOT saved: after the address was entered the guests field is empty, "
+                               "and what the page lists now is not this address (Google Calendar may have taken another "
+                               "entry from its list)")
         return False
 
     def wait(self, ready: Callable[[], Any], seconds: float) -> Any:
@@ -1110,30 +1169,51 @@ class Page(ch._Window):
         """The entry for exactly this address in the list that opened under the guests field."""
         key = address.casefold()
         fits = [i for i in fresh if i.role in ("row", "menuitem") and i.enabled  # an option of a list reads as a row
-                and key in re.split(r"[\s<>(),;]+", i.name.casefold())]
+                and key in addresses_in(i.name)]
         return fits[0] if len(fits) == 1 else None
 
     def is_guest(self, now: list[Any], before: set[tuple], address: str) -> bool:
-        """The address is out of the field, and the page shows something new for it: the address, or the name the account
-        knows it by (kept in ``shown``, to find the guest again on the event's card)."""
+        """The address is out of the field, and something new on the page holds exactly this address, or the name of the
+        entry that was picked for it from the list under the field (``shown``). Nothing else is proof: until the review
+        of 24 Dec 2026 any new line with an emptied field counted, so a note of the page, or another person whom Enter
+        took from that list, was told as the guest, with their name kept for the look afterwards."""
         fresh = [i for i in self.new(now, before) if i.role not in ("field", "combobox")]
-        named = self.listed(fresh, address)
-        rows = [i for i in fresh if i.role in ("row", "text", "link", "group") and i.name.strip()
-                and ch._flat(i.name) not in _REMOVE_GUEST]
-        if not named and not rows:
-            return False
         box = self.named(_GUEST_FIELD)
         if box is None or same_address(str(box.value or ""), address):
             return False
-        if not named:
-            self.shown.setdefault(address.casefold(), rows[0].name)
-        return True
+        if self.listed(fresh, address):
+            return True
+        for i in fresh:  # after a pick: the entry said more than the name ("Kim Park, press Tab"), the guest's line begins it
+            head = re.split(r",| \(", " ".join(i.name.split()))[0].strip()
+            if i.role == "row" and len(head) > 1 and self.picked and (self.picked + " ").startswith(normalize(head) + " "):
+                self.shown[address.casefold()] = head
+                return True
+        return False
+
+    def strays(self, now: list[Any], before: set[tuple], address: str) -> bool:
+        """The guests field was emptied, and the page lists something new that is not this address."""
+        box = self.named(_GUEST_FIELD)
+        value = " ".join(str(box.value or "").split()) if box is not None else ""
+        if box is None or (value and value != " ".join(str(box.name or "").split())):
+            return False  # the address, or something else, is still text in the field
+        fresh = [i for i in self.new(now, before) if i.role == "row" and i.name.strip() and ch._flat(i.name) not in _REMOVE_GUEST]
+        return bool(fresh) and not self.listed(fresh, address)
 
     def remove_guest(self, address: str) -> bool:
         """Press the guest's own Remove on the page. False when the page lists no guest with that address."""
         items = self.read()
         rows = self.listed(items, address)
         if not rows:
+            # "Not among its guests" is true only of a page that shows its guests by their addresses: one it lists by a
+            # name can be this very address (told as "not among its guests", checked, until the review of 24 Dec 2026).
+            lines = [i for i in items if i.role == "row" and i.name.strip()]
+            by_name = [i for i in lines if not addresses_in(i.name)]
+            if by_name or (self.has_guests and not lines):
+                self.final = True
+                raise ch.Stuck(f"{self.stands}: the page lists "
+                               + (f"{len(by_name)} of the people in it by a name and not by an address" if by_name else
+                                  "none of the people in it in a way Voxling can read")
+                               + ", so it can't be told whether the guest to take out is one of them")
             return False
         button = self.remove_of(items, rows[0])
         if button is None:  # on the real page it shows when the pointer or the focus is on the guest
@@ -1546,7 +1626,9 @@ class Edited:
     asked: bool = False  # Google asked it
     stands: str = ""
     card: list[str] | None = None  # what the event's card says afterwards; None: it was not read
-    shown: dict[str, str] = field(default_factory=dict)  # address -> the name the page lists that guest by
+    shown: dict[str, str] = field(default_factory=dict)  # address -> the name of the entry that was picked for that guest
+    final: bool = False  # stuck, and no job goes on from the page (``Page.final``)
+    names: list[str] = field(default_factory=list)  # the card's buttons and links: a place can be one of them
 
     def on_card(self, address: str) -> bool | None:
         """Does the card name that guest, by the address or by the name the page listed them under? None: not read."""
@@ -1560,7 +1642,7 @@ class Edited:
             return None
         first = next((line for line in text.splitlines() if line.strip()), "")  # a card shows each line by itself
         want = normalize(" ".join(first.split())[:80])
-        return any(want in normalize(line) for line in self.card) if want else None
+        return any(want in normalize(line) for line in [*self.card, *self.names]) if want else None
 
 
 async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
@@ -1574,7 +1656,7 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
         except ch.Stuck as exc:
             return Edited("stuck", str(exc), stands="the calendar was not touched")
         if plan_.get("add"):
-            page.send = bool(plan_.get("invite"))  # an invitation goes only after the user's yes to it
+            page.send = bool(plan_.get("email"))  # an invitation goes only after the user's yes, and never when they said no email
         why = ""
         try:
             try:
@@ -1592,7 +1674,10 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
                 if isinstance(out.look, str):
                     out.state = "stuck"
                 elif out.look.state == "found" and _more(plan_):
-                    out.card = _card_of(page, start, title)
+                    card = _card_of(page, start, title)
+                    if card is not None:
+                        out.card = page.texts(card)
+                        out.names = [" ".join(i.name.split()) for i in card if 0 < len(i.name.strip()) <= 300][:80]
             log.info("google calendar: change: %s in %.1f s (page open %.1f, filled %.1f, saved %.1f, looked %.1f); guests +%d -%d, "
                      "email %s; %s", out.state, time.monotonic() - t0, page.times.get("page", t0) - t0,
                      page.times.get("filled", t1) - page.times.get("page", t0), t1 - page.times.get("filled", t1),
@@ -1602,7 +1687,7 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
         except ch.Stuck as exc:
             log.info("google calendar: change: stuck after %.1f s, the page %s; %s", time.monotonic() - t0,
                      "was left open" if "page is open" in page.stands else "was not changed", page.hands.told())
-            return Edited("stuck", str(exc), page.done, page.emailed, page.asked, page.stands)
+            return Edited("stuck", str(exc), page.done, page.emailed, page.asked, page.stands, final=page.final)
 
     return await _with_hands(work)
 
@@ -1628,13 +1713,13 @@ def _after(page: Page, start: datetime, title: str, why: str) -> Any:
     return got.look()
 
 
-def _card_of(page: Page, start: datetime, title: str) -> list[str] | None:
+def _card_of(page: Page, start: datetime, title: str) -> list[Any] | None:
     """The saved event's card, opened once more to read what it says now."""
     page.title, page.day, page.at = title, start.date(), f"{start:%H:%M}"
     page.plan = {**page.plan, "title": title, "day": start.date().isoformat(), "at": page.at, "card": None}
     page.end = time.monotonic() + OPEN_S + SETTLE_S
     try:
-        return page.texts(page.open())
+        return page.open()
     except ch.Stuck:
         log.info("google calendar: the saved event's card did not open for the look")
         return None

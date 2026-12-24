@@ -386,7 +386,7 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start) -> dict:
     spec.loader.exec_module(check)
     result = out.with_name("check.json")
     t = time.monotonic()
-    code = asyncio.run(check.run(real=True, out=result, settings=Settings()))
+    code = asyncio.run(check.run(real=True, out=result, settings=Settings(), browser=key))
     return {"code": code, "s": round(time.monotonic() - t, 1), "result": json.loads(result.read_text(encoding="utf-8")),
             "theirs": facts() == before, "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails}
 

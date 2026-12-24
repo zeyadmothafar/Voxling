@@ -61,7 +61,8 @@ ASKED = (NAME, "asked")  # in SkillContext.opened_tabs: the question the user wa
 PRESSED = (NAME, "pressed")  # there too: the event Delete was pressed for without seeing it gone, for the next call
 SERVED = (NAME, "served")  # and the user's newest line when a call last ran: what they said later is new
 HELD = (NAME, "held")  # and the one for which a deletion was held up, since a new event was asked for before it
-SPELLED = (NAME, "spelled")  # and the request in which the user was asked to spell an address: asked once, not twice
+SPELLED = (NAME, "spelled")  # and the request in which the user was asked to spell an address, and when: asked once, not twice
+SPELLED_S = 180.0  # ... for so long: an address that can't be read later on is asked for again
 ACT_S = 12.0  # opening the event, pressing Delete and the app's own questions, at most
 OPEN_S = 2.5  # the event's card or page opening
 GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
@@ -84,6 +85,8 @@ GUESTS_TOLD = N_("Other people are in it: they are told that it is cancelled.") 
 MAYBE_TOLD = N_("Someone else made this meeting: they may be told that you took it off your calendar.")
 NO_EMAIL = N_("Other people are in it: it leaves their calendars too, and no email is sent.")  # tr: about a meeting that is deleted
 STAYS_THEIRS = N_("Someone else made this meeting: it only comes off your calendar.")
+NO_INVITE = N_("No invitation is emailed. The event may still show on their calendar.")  # tr: under the question "Add sam@example.com to "Lunch"?", when the user said that no email is to go
+ALSO_TOLD = N_("The guests it already has may get an email about the change too.")  # tr: under the same question, about an event that has guests already
 
 # --------------------------------------------------------------------------- the calendar's words
 
@@ -1114,9 +1117,12 @@ def tidy(args: dict[str, Any]) -> dict[str, Any]:
 def unclear_address(ctx: SkillContext, said: list[str], nothing: str = "Nothing was changed") -> dict[str, Any]:
     """An address that could not be read: the user is asked to spell or type it, once. The second time they are told."""
     heard = " ".join(str(getattr(ctx, "request", "") or "").split())
-    again = isinstance(ctx.opened_tabs, dict) and ctx.opened_tabs.get(SPELLED) not in (None, heard)
+    was = ctx.opened_tabs.get(SPELLED) if isinstance(ctx.opened_tabs, dict) else None
+    again = isinstance(was, tuple) and was[0] != heard and time.monotonic() - was[1] <= SPELLED_S
     if isinstance(ctx.opened_tabs, dict):
-        ctx.opened_tabs[SPELLED] = heard
+        ctx.opened_tabs[SPELLED] = (heard, time.monotonic())
+        if again:
+            del ctx.opened_tabs[SPELLED]  # told once: the next address that can't be read is asked for again
     shown_ = ", ".join(f'"{x[:80]}"' for x in said[:3])
     log.info("%s: %d address(es) could not be read: %s", NAME, len(said), "told" if again else "asking")
     if again:
@@ -1136,11 +1142,13 @@ def _more(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     remove, worse = spoken_address.read_all(args.get("remove_guests"))
     if bad or worse:
         return unclear_address(ctx, bad + worse)
+    if (add or remove) and isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs.pop(SPELLED, None)  # every address was read: the next one that is not is asked for again
     out: dict[str, Any] = {}
     if add:
-        # An invitation is an email to someone else: it goes only after the user's yes to the one question that says so,
-        # and never when they said that no email is to go.
-        out.update(add=add, invite=not says_no_email(ctx.request))
+        # A new guest is someone else's calendar, and an address that was spoken can be off by a letter: every one is asked
+        # about, with the address in the question (``risk``). "Without an email" only chooses Google's "Don't send".
+        out.update(add=add, email=not says_no_email(ctx.request))
     if remove:
         out["remove"] = [a for a in remove if not any(spoken_address.same(a, b) for b in add)]
     place, details = " ".join(str(args.get("location") or "").split())[:300], str(args.get("details") or "").strip()[:events.MAX_DETAILS]
@@ -1229,11 +1237,47 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
         plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=" ".join(
             str(args.get("new_title") or "").split())[:events.MAX_TITLE] or plan["title"], **more)
         if _more_of(plan) and plan["app"] != "google":
+            # Teams and Outlook: its name and time are changed all the same, as before guests, place and description
+            # came to this skill (a move that also named a place was refused whole, 24 Dec 2026).
             label = events.LABELS.get(plan["app"], "the calendar")
-            return _error(f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes guests, "
-                          f"the place and the description only in Google Calendar so far. {_by_screen(plan, label)}",
-                          NOT_CHANGED, app=plan["app"], found=True, reason="not_built")
+            left = {k: plan.pop(k) for k in LEFT_KEYS if k in plan}
+            if _unchanged(plan) and not plan.get("show"):
+                return _error(f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes "
+                              f"{ONLY_GOOGLE}. {_by_screen({**plan, **left}, label)}",
+                              NOT_CHANGED, app=plan["app"], found=True, reason="not_built")
+            plan["left"] = left
     return plan
+
+
+LEFT_KEYS = ("add", "email", "remove", "new_place", "new_details")
+ONLY_GOOGLE = "guests, the place and the description only in Google Calendar so far"
+
+
+def _unchanged(plan: dict[str, Any]) -> bool:
+    """Does the plan leave the event's name, start and length as they are?"""
+    longer = plan.get("new_minutes") and plan["new_minutes"] != plan["minutes"]
+    return datetime.fromisoformat(plan["new_start"]) == _start(plan) and plan["new_title"] == plan["title"] and not longer
+
+
+def _with_left(out: SkillResult, plan: dict[str, Any]) -> SkillResult:
+    """Teams and Outlook: what the skill did not change there (``plan["left"]``) is said, with how the job goes on."""
+    from dataclasses import replace
+
+    if out.data.get("ask_user"):
+        return out  # a question first: what is left is said with the answer to it
+    left, label = plan["left"], events.LABELS.get(plan["app"], "the calendar")
+    names = [name for name, keys in (("guests", ("add", "remove")), ("place", ("new_place",)), ("description", ("new_details",)))
+             if any(k in left for k in keys)]
+    more = f" NOT done: its {' and '.join(names)}. Voxling's calendar skill changes {ONLY_GOOGLE}: tell the user that this part is not done."
+    now = None
+    if out.ok and out.data.get("saved"):  # it is under its new name and time now
+        start = datetime.fromisoformat(plan["new_start"])
+        now = {**plan, "title": plan["new_title"], "day": start.date().isoformat(), "at": f"{start:%H:%M}"}
+    elif out.ok and out.data.get("shown"):
+        now = plan
+    if now is not None:
+        more += " " + _by_screen({**now, **left}, label)
+    return replace(out, summary=out.summary + more, data={**out.data, "not_done": names})
 
 
 async def _by_name(find: Callable[[dict[str, Any]], Any], base: dict[str, Any], request: str) -> dict[str, Any]:
@@ -1480,15 +1524,37 @@ def _steps(plan: dict[str, Any], done: dict[str, list[str]] | None = None) -> st
         steps.append(f"set its location field to '{plan['new_place']}'")
     if plan.get("new_details") is not None:
         steps.append(f"set its description to '{plan['new_details'][:300]}'")
+    google = plan.get("app", "google") == "google"
     for address in plan.get("remove") or ():
         if address not in [*(done.get("removed") or ()), *(done.get("absent") or ())]:
-            steps.append(f"remove the guest {address} (point at their row under Guests and click its X, 'Remove')")
+            steps.append(f"remove the guest {address} (point at their row under Guests and click its X, 'Remove')" if google else
+                         f"take {address} out of its attendees (the X or Remove beside exactly that address)")
     for address in plan.get("add") or ():
         if address not in [*(done.get("added") or ()), *(done.get("there") or ())]:
-            steps.append(f"add the guest {address}: click the guests field (Add guests), type the address ONCE, click the "
-                         "suggestion under it that names exactly this address (when there is none, press Enter once), and look "
-                         "that it is listed under Guests before anything else (if it is listed, never type it again)")
+            field_ = "the guests field (Add guests)" if google else "its attendees field"
+            steps.append(f"add the guest {address}: click {field_}, type the address ONCE, click the "
+                         "suggestion under it that names exactly this address (press Enter once only when no list is open under "
+                         "the field: Enter takes the entry a list has marked, who can be someone else), and look that exactly "
+                         f"this address is listed {'under Guests ' if google else ''}before anything else (if it is listed, "
+                         "never type it again; if someone else got in instead, remove them and stop)")
     return "; ".join(steps)
+
+
+def _last_step(plan: dict[str, Any]) -> str:
+    """How a screen job ends a change of guests, place or description. It is never told to send anything: an email to
+    other people goes by the skill itself after the user's yes to its own question, or by the user's own hand."""
+    people = bool(plan.get("add") or plan.get("remove"))
+    if plan.get("app", "google") != "google":
+        if people:
+            return ("Do NOT press Save, Send or Send update: stop with its form open, and tell the user to check the attendees "
+                    "and to send it themselves.")
+        return ("Then click Save once. When its button says Send or Send update instead (other people are in it), do NOT press "
+                "it: stop, and tell the user that its form is open for them.")
+    if (plan.get("add") and plan.get("email")) or plan.get("tell"):
+        return ("Then click Save once. When the calendar asks about emailing the guests, do NOT answer it: stop there, and tell "
+                "the user that Google Calendar's question about the email is open for them to answer.")
+    return ("Then click Save once; if the calendar asks about emailing the guests, click Don't send. Stop when the calendar "
+            "shows the event again.")
 
 
 def _by_screen(plan: dict[str, Any], label: str, *, allowed: bool = False, stands: str = "",
@@ -1500,10 +1566,7 @@ def _by_screen(plan: dict[str, Any], label: str, *, allowed: bool = False, stand
     elif _more_of(plan):
         where = f" Right now {stands}: go on from there, and do not open the event a second time." if stands else \
             " Open the event (click it, then Edit event) to get to its own page."
-        steps = _steps(plan, done)
-        mail = "Send" if plan.get("invite") and plan.get("add") else "Don't send"
-        job = (f"In {label}, the event {plan['title']} on {when}.{where} There, {steps}. Then click Save once; if the calendar asks "
-               f"about emailing the guests, click {mail}. Stop when the calendar shows the event again.")
+        job = f"In {label}, the event {plan['title']} on {when}.{where} There, {_steps(plan, done)}. {_last_step(plan)}"
     else:
         job = f'Change the event {plan["title"]} on {when} in the calendar in {label}: ' + " and ".join(
             p for p in (f"call it {plan['new_title']}" if plan.get("new_title", plan["title"]) != plan["title"] else "",
@@ -1729,19 +1792,23 @@ def describe(args: dict[str, Any]) -> str:
 
 
 def _people(addresses: list[str]) -> str:
-    return ", ".join(addresses[:3]) + (f" +{len(addresses) - 3}" if len(addresses) > 3 else "")
+    """Every address: the user says yes to each of them, so none is left out of the question."""
+    return ", ".join(addresses)
 
 
 def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     """Deleting asks, once, and says who would be told. Changing an event that has only the user in it does not ask:
-    it is what they asked for, and nothing is sent. A new guest gets an invitation by email: that is asked about once, with
-    the address in the question, even when everything is allowed (an address that was spoken can be off by a letter)."""
+    it is what they asked for, and nothing is sent. A new guest is asked about once, with every address in the question,
+    even when everything is allowed and when the user said that no email is to go: an address that was spoken can be off by
+    a letter, and Google Calendar puts the event on that person's calendar with or without an email. The question says
+    whether an invitation is emailed, and whether the guests the event has already may hear of the change."""
     plan = args.get(PLAN) or {}
     if args.get("action") != "delete":
-        if plan.get("add") and plan.get("invite") and "ask" not in plan and "error" not in plan:
+        if plan.get("add") and "ask" not in plan and "error" not in plan:
             from voxling.core import allow_all
 
-            return Risk("confirm", events.INVITES, "" if allow_all.active(ctx.settings) else "send")
+            told = NO_INVITE if not plan.get("email") else join(events.INVITES, ALSO_TOLD) if plan.get("guests") else events.INVITES
+            return Risk("confirm", told, "" if allow_all.active(ctx.settings) else "send")
         return SAFE
     if "ask" in plan or "error" in plan or plan.get("yes"):
         return SAFE  # nothing will be done; or the user's answer to the question before was their yes
@@ -1774,7 +1841,8 @@ async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _deleted(plan, ctx, _seen_gone(plan), " Voxling had pressed Delete for it a moment ago.")
     if plan["action"] == "delete":
         return await _delete(plan, ctx)
-    return await _change(plan, ctx)
+    out = await _change(plan, ctx)
+    return _with_left(out, plan) if plan.get("left") else out
 
 
 def _what(plan: dict[str, Any]) -> str:
@@ -2101,11 +2169,14 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
     data = {**data, "added": added, "removed": removed, "sent": bool(out.emailed)}
     log.info("%s: change (guests, place or description): %s in %.1f s", NAME, out.state, time.monotonic() - started)
     if out.state == "stuck":
-        if plan.get("add") and plan.get("invite"):  # the user's yes to the invitation goes on with the job
-            consent.hand_over("send", plan["title"], plan["at"], app=plan["app"], skill=NAME,
-                              step=str(describe({"action": "change", PLAN: plan})))
         told = " Nothing was saved, and no email was sent." if not out.emailed else ""
-        go_on = _by_screen(plan, label, allowed=bool(plan.get("invite")), stands=out.stands, done=done)
+        if out.final:  # the page may hold something nobody asked for: no job goes on from it
+            return SkillResult(False, f"Not changed: {out.look}.{told} Do NOT go on with a screen job for this and do not try "
+                               "again: tell the user what happened, and that the event's page is open for them to look at.",
+                               data, error=NOT_CHANGED)
+        # The user's yes was to this skill's own question: it does not go on with the job, which never answers Google's
+        # question about an email (``_last_step``).
+        go_on = _by_screen(plan, label, stands=out.stands, done=done)
         return SkillResult(False, f"Not changed: {out.look}.{told} {go_on}", data, error=NOT_CHANGED)
     if out.state == "series":
         question = _late_question(plan, "series")
@@ -2144,12 +2215,20 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
         return SkillResult(False, f"Saved the change to {_what(plan)} in {label}, but it does not show as asked: {seen}. Tell the "
                            "user what the calendar shows.", data, verified=False, seen=seen, error=NOT_CHANGED)
     cc.remember(ctx, plan["app"], title, start, minutes=int(plan.get("new_minutes") or plan["minutes"] or 0), saved=True)
-    # What the event's card says now: each guest by the address, or by the name the page listed them under.
+    # What the event's card says now: each guest by the address, or by the name of the entry that was picked for them.
     checks = [out.on_card(a) for a in added] + [None if out.card is None else not out.on_card(a) for a in removed]
+    not_shown = []  # what the card was read for and does not show: that is not "changed"
     if plan.get("new_place") is not None:
         checks.append(out.says(plan["new_place"]))
+        if checks[-1] is False:
+            not_shown.append(f"the place '{plan['new_place']}'")
     if plan.get("new_details") is not None:
         checks.append(out.says(plan["new_details"]))
+        if checks[-1] is False:
+            not_shown.append("the new description")
+    still = [a for a in removed if out.on_card(a)]
+    if still:
+        not_shown.append(f"{_listed(still)} out of its guests ({'they are' if len(still) > 1 else 'it is'} still listed)")
     no_guests = out.card is not None and not any("@" in line or _GUESTS.search(normalize(line)) for line in out.card)
     missing = [a for a in added if out.on_card(a) is False and no_guests]
     mail = (" The invitation was emailed, as the user agreed." if out.emailed else
@@ -2161,6 +2240,11 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
     if missing:
         return SkillResult(False, f"Saved {_what(plan)} in {label}, but its card shows no guests: {_listed(missing)} did not get "
                            f"in.{mail} Tell the user.", data, verified=False, seen="the event's card shows no guests", error=NOT_CHANGED)
+    if got.state == "found" and not_shown:
+        return SkillResult(False, f"Saved {_what(plan)} in {label}, but the event's card was read again and does not show "
+                           f"{'; '.join(not_shown)}. It was on the event's own page before Save.{mail} Never say that this part is "
+                           "done: tell the user that it does not show on the event, and that they can look at it.", data,
+                           verified=False, seen=f"the event's card does not show {'; '.join(not_shown)}", error=NOT_CHANGED)
     if got.state != "found" or out.card is None or not all(c is True for c in checks):
         why = seen if got.state != "found" else "its card did not open again" if out.card is None else \
             "its card does not show all of it by these words"

@@ -70,7 +70,8 @@ class GooglePage:
                  hidden_behind: bool = True, undated: bool = False, signed_in: bool = True, quiet_series: bool = False,
                  new_day: date | None = None, new_shown: bool = True, lands: str = "", contacts: dict[str, str] | None = None,
                  guest_way: str = "enter", after_save: str = "", remove_shows: str = "always", drops: int = 0,
-                 row_names: bool = False, hears: str = "keys") -> None:
+                 row_names: bool = False, hears: str = "keys", suggests: tuple[str, ...] = (), enter_takes: str = "",
+                 focus_leaves_after: int = 0, keeps: tuple[str, ...] = ()) -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
@@ -83,7 +84,14 @@ class GooglePage:
         self.new = ""  # the query of its address, while it is open
         # The guests field of an event's page. Text in it becomes a guest with Enter ("enter"), only with a pick from the
         # list under it ("pick"), or never ("none"); ``contacts``: address -> the name the page shows instead of it.
+        # "note": Enter empties the field and the page only says that it could not add that.
         self.contacts, self.guest_way = contacts or {}, guest_way
+        # ``suggests``: people the list under the field offers whatever is typed; ``enter_takes``: Enter makes a guest of
+        # this other person (the one the list has marked), and not of what was typed.
+        self.suggests, self.enter_takes = suggests, enter_takes
+        # ``focus_leaves_after``: after so many typed lines the focus is in another field (the user changed the tab);
+        # ``keeps``: what Save does not keep ("place", "notes", "people": the event stays as it was in that).
+        self.focus_leaves_after, self.keeps = focus_leaves_after, keeps
         # ``remove_shows``: "focus" = a guest's Remove is there only while the focus is on that guest, as on the real page;
         # ``drops``: a new guest is listed for so many reads of the page and then dropped again; ``row_names``: a guest
         # the account knows reads as "name, how they answered".
@@ -94,6 +102,7 @@ class GooglePage:
         self.hears = hears
         self.unheard: dict[str, str] = {}  # field -> the text it shows and the page has not heard of
         self.reads_left: dict[str, int] = {}
+        self.strayed: list[str] = []  # lines that were typed after the focus had left their box
         self.after_save = after_save  # "today": after Save the page shows today's week, whatever the event's day is
         self.people: list[str] = []  # the guests on the page that is open
         self.focus = ""  # the field the keys go to
@@ -250,6 +259,7 @@ class GooglePage:
             if typed and self.focus == "guests" and self.guest_way != "none":
                 known = [a for a in self.contacts if a.startswith(typed.lower()) and a not in self.people]
                 offered = known or ([typed] if self.guest_way == "pick" and self._address(typed) else [])
+                offered += [a for a in self.suggests if a not in offered and a not in self.people]
                 for i, person in enumerate(offered):
                     name = self.contacts.get(person, "")
                     add("row", f"{name} {person}".strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
@@ -416,8 +426,11 @@ class GooglePage:
             at = datetime.combine(x.day, datetime.min.time()) + timedelta(minutes=x.a) + moved
             x.title, x.day, x.a = values["title"], at.date(), at.hour * 60 + at.minute
             x.b = x.a + int(length.total_seconds() // 60)
-            x.place, x.notes = values["location"], values["description"]
-            if people != x.people:
+            if "place" not in self.keeps:
+                x.place = values["location"]
+            if "notes" not in self.keeps:
+                x.notes = values["description"]
+            if people != x.people and "people" not in self.keeps:
                 x.people = people
                 x.guests = "mine" if people else ""
         self.toast = self.w("saved")
@@ -449,6 +462,12 @@ class GooglePage:
         text = text.strip()
         if self.form is None or not text or self.guest_way == "none" or (self.guest_way == "pick" and not picked):
             return
+        if self.guest_way == "note" and not picked:
+            self.form["guests"], self.note = "", self.w("bad_guest")
+            self.unheard.pop("guests", None)
+            return
+        if self.enter_takes and not picked:
+            text = self.enter_takes  # the entry the list has marked, not what was typed
         if not self._address(text):
             self.note = self.w("bad_guest")
             return
@@ -532,16 +551,33 @@ class GooglePage:
         self.focus = item.ref
         self._read_typed()
 
-    def write(self, hwnd: int, text: str, over: bool = True) -> bool:
+    def write(self, hwnd: int, text: str, over: bool = True, go_on: Any = None) -> bool:
         """Keys to the box that has the focus. ``over``: all of it is selected first, and the text is typed over it; in an
-        empty box of rich text that selects the whole page instead, and what is typed goes nowhere (as in Chrome)."""
-        self.pressed.append(f"keys:{self.focus}")
-        if self.form is None or self.asking or self.focus not in ("title", "location", "description", "guests"):
-            raise AssertionError(f"keys were typed with the focus in {self.focus!r}")
-        held = self.unheard.pop(self.focus, self.form[self.focus])
-        if over and not held and self.focus == "description":
+        empty box of rich text that selects the whole page instead, and what is typed goes nowhere (as in Chrome).
+        Every line goes to the field that has the focus when it is typed, and each further one begins with Enter."""
+        box = self.focus
+        self.pressed.append(f"keys:{box}")
+        if self.form is None or self.asking or box not in ("title", "location", "description", "guests"):
+            raise AssertionError(f"keys were typed with the focus in {box!r}")
+        held = self.unheard.pop(box, self.form[box])
+        if over and not held and box == "description":
             return True
-        self.form[self.focus], self.note = text if over else self.form[self.focus] + text, ""
+        if over:
+            self.form[box] = ""
+        self.note = ""
+        for n, line in enumerate(text.split("\n")):
+            if n:
+                if go_on is not None and not go_on():
+                    return False
+                self.pressed.append(f"newline:{self.focus}")
+                if self.focus != box:  # the keys go where the focus is now: Enter there, and the line after it
+                    self.strayed.append(line)
+                    continue
+                self.form[box] += "\n"
+            if self.focus == box:
+                self.form[box] += line
+            if self.focus_leaves_after and n + 1 == self.focus_leaves_after:
+                self.focus = "title"
         return True
 
     def _read_typed(self) -> None:

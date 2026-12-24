@@ -35,15 +35,17 @@ change that event"). The screen job that took over ran 62 s, typed the address f
   to spell or type it, and the second time is told that Voxling did not catch it.
 - `office.calendar_event`: `action: change` takes `attendees` (guests to add), `remove_guests`, `location` and `details`;
   `action: open` shows the event's card. A call with attendees for the event made a moment ago adds them to it, and makes no second
-  event. Teams and Outlook get the same call and answer with a hand-over to the screen job that names every step.
+  event. In Teams and Outlook the skill still moves and renames the event, and says which part is not done there (see the review
+  below).
 - `google_calendar.py`, on the event's own page: the address goes in the guests field; a pick from the list under it when that names
   exactly this address, else Enter posted to the browser window, and only when the page says the focus is in that field (Enter in
   the title would save the page); then the page is read until it lists the guest. A page that shows the text without having heard
   of it gets the address typed key by key once more. Save, Google's question about emails answered as the user said, and the event's
   card read again: the result names the address and says whether an email went out. The description is typed with posted keys: on
   a stand-in with a box of rich text, what UI Automation puts in it shows there and the page never hears of it.
-- **The rule about emails is unchanged.** An invitation goes only after the user's yes to one question that names the address, also
-  when everything is allowed. "Without sending an invitation" adds the guest with "Don't send". Removing a guest sends nothing.
+- **A new guest is always asked about.** One question that names every address, also when everything is allowed and when the
+  user said "without sending an invitation": then it says that no invitation is emailed, and Google's question gets "Don't send".
+  Removing a guest sends nothing and asks nothing: only a guest with exactly that address is taken out.
 - **A failure that helps.** When the page does not do it, the result says what is missing and where the page stands ("its own page is
   open and NOT saved, with the address typed in the guests field and not added"), and gives the screen job its steps: type the
   address once, pick the suggestion or press Enter once, look that the guest is listed, Save once, which answer to give.
@@ -72,6 +74,47 @@ change that event"). The screen job that took over ran 62 s, typed the address f
   its title, says no to every question but the one that deletes its own event, never types a guest (unless `--guest-field` is
   given: a made-up address, removed again, never saved), ends within three minutes, and writes counts, kinds, states and seconds
   to a JSON file: nothing of the calendar or the screen. `tests/test_real_check_google.py` holds it to that on the stand-in.
+
+**The review of 24 Dec** (an independent reading of the branch before the merge; every finding was first made to fail in a test):
+- **A guest was saved with no question** when the words read as "no email": the address made from speech was never shown, and the
+  event went on that person's calendar. "Don't forget to send him the invite" read as "no email" too. Now every new guest is asked
+  about (`calendar_change.risk`), and `says_no_email` only chooses the answer to Google's question. The plan's key for it was
+  also the new-event path's (`invite`), so `events._risk` answered for it; it is `email` now.
+- **A guest was told by part of an address.** "ann@example.com" was found in the line of "joann@example.com": that person's Remove
+  was pressed, and an add was told as "was a guest already". `google_calendar.addresses_in`: the whole address, as a word of its own.
+- **Any new line with an emptied field counted as the guest.** A note of the page, or another person whom Enter took from the list
+  under the field, was told as "added", checked, with the invitation sent. Now only the exact address counts, or the line of the
+  entry that was picked because it held exactly that address. Enter is not pressed while the list offers other entries. When
+  something else got in, nothing is saved and no screen job goes on from that page.
+- **"Checked" for what was not seen.** A guest the page lists by name was "not among its guests"; a place that the card did not
+  show after Save was "its place is now". The first is now "can't be told"; the second is "saved, but the card does not show
+  it", not done.
+- **Teams and Outlook.** A call with a guest, a place or a description was refused whole, also the move it had always done, and
+  the screen worker got steps that ended in "click Send", which nobody had been asked about. The skill does its part again and
+  says what is left (`_with_left`). No job is told to send, in any calendar: with guests the form stays open for the user, and
+  Google's question about an email is left open when an email was asked for (`_last_step`). The user's yes is not handed on.
+- **A spoken address.** A written address is taken alone ("to sam@example.com" was tosam@example.com), two addresses are never
+  one, a name that begins with "to" or "add" and goes on is not read, a digit between the words of a name is not read, and a
+  digit's name counts in the language the signs were said in ("ms dos at ..." was ms2).
+- **Keys after the focus has left.** Each further line of a description begins with Enter: before it the focus and the time left
+  are read again, and the typing ends there (`Hands.write`, `go_on`).
+- **"Open" without the runner's tidying** made a second event: `events._event` knows it now, and refuses an action it does not know.
+- **The question shows every address** (three and "+2" before), says when the guests the event has may hear of the change, and
+  the spelling question is asked again for a later address (once per session before).
+- **The check for the real calendar**: `--browser` is required, the skill is given only that browser's windows whose title says
+  Google Calendar, no titles of tabs are read, nothing reaches the guests field without `--guest-field`, and a line for the result
+  is cut down to the skills' own words, this run's own title, day and times (single quotes were kept before).
+- **A test nobody had run on this branch** (`tests/test_job_followups.py`) pins the words "with action delete or change" of the
+  prompt's bullet about corrections, which this branch had changed to "delete, change or open". The bullet keeps the pinned
+  words now: "with action delete or change (open: to show it)".
+- Left as it is: the month view opens the day's page in a new tab when the event's line is not on it, because "not there" is only
+  true of a day's own page.
+
+Measured after the review (the same stand-in page in Chrome, one to three runs each): a guest added 9.1 to 9.8 s (the change
+itself 7.4 s by the log, 7.1 s before; the rest is finding the event before the question), from the list under the field 6.9 to
+7.1 s, a guest taken out 5.1 to 5.4 s, place and description 9.0 s, a description alone 7.0 s, two lines typed over an old one
+8.4 to 8.8 s (one more read of the page before its second line), open 2.3 s, the whole check 50.8 to 53.6 s. As before the
+review, within the spread of one run. What is new for the user: "add a guest without an invitation" now waits for their yes.
 
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
@@ -109,7 +152,8 @@ were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to
   (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
 - Where the page lands after Save of a new event. Both ways are handled.
 
-Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_real_check_google.py`,
+Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_google_guests_review.py`
+and `tests/test_calendar_change_more.py` (the review), `tests/test_real_check_google.py`,
 and the cases "guest", "place and description", "description", "open" and "make, next week" of
 `tests/test_google_calendar_real.py`, which also runs the check (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
 `google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
