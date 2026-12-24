@@ -25,7 +25,9 @@ The user's limits, and how they are kept:
   title of this run, the check stops and changes nothing more.
 - No guest is typed anywhere, unless ``--guest-field`` is given (not used unless the user allows it): then a made-up
   address at example.com is typed in the guests field of the check's own event, read, removed again, and the page is
-  left WITHOUT saving, so no invitation can be sent.
+  left WITHOUT saving, so no invitation can be sent. Then a made-up name is typed there, the list the calendar shows
+  under the field is counted (how many lines, how many with an address, of what kind: never a line's text), nothing in
+  it is picked, Enter is not pressed, and the field is emptied again before the page is left.
 - What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
   that a step left open without saving.
 
@@ -83,6 +85,7 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augus
           "December")
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PLACE = "Voxling test room"
+GUEST_NAME = "Zqxv Voxlingtest"  # a made-up name for the guests field (--guest-field): nobody is called that
 CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
 WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
@@ -157,6 +160,8 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
     if guest_field:
         lines.append("type a made-up address at example.com in its guests field, read whether it is listed, remove it "
                      "again, and leave the page WITHOUT saving (no invitation can be sent)")
+        lines.append(f'type the made-up name "{GUEST_NAME}" in that field, count the lines the calendar suggests under it '
+                     "(counts and kinds only, never a line's text), pick nothing, press no Enter, and empty the field again")
     lines += ["delete it (yes only to the question that names this title), and read the day again",
               "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
@@ -166,6 +171,21 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
               "read, switched to, reloaded or closed",
               f"end within {int(HARD_S)} seconds, and name what is left behind"]
     return lines
+
+
+def suggestions(page: Any, name: str) -> dict[str, Any]:
+    """What the list under the guests field is like for a made-up name, as ``skills.guests`` reads it: counts and kinds
+    only, never the text of a line. Nothing in the list is picked, Enter is not pressed, and the field is emptied again."""
+    from voxling.skills import guests
+
+    before = page.keys(page.read())
+    got = guests.offered(page, name)
+    roles: dict[str, int] = {}
+    for item in page.new(page.read(), before):
+        roles[str(item.role)] = roles.get(str(item.role), 0) + 1
+    return {"typed": got.typed or "no field", "held": bool(guests.field_holds(page)), "settled": bool(got.settled),
+            "with_address": len(got.rows), "without_address": int(got.nameless), "new_roles": dict(sorted(roles.items())),
+            "cleared": bool(guests.clear_field(page))}
 
 
 # --------------------------------------------------------------------------- what the page was like, in counts and kinds
@@ -574,6 +594,11 @@ class Check:
                 facts["removed"] = page.remove_guest(address)
             except ch.Stuck as exc:
                 facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
+            if facts["removed"]:  # the field is as it was: what the calendar suggests for a name, in counts and kinds
+                try:
+                    facts["suggestions"] = suggestions(page, GUEST_NAME)
+                except ch.Stuck:
+                    facts["suggestions"] = {"typed": "stuck"}
             try:
                 page.leave_page()  # Close, never Save: a page that asks whether to discard is left as it is
                 facts["page_closed"] = bool(page.left)

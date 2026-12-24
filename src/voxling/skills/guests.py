@@ -236,6 +236,82 @@ def judge(guest: Guest, offered: Offered) -> Guest:
     return replace(guest, options=[*guest.options, *options][:MAX_OPTIONS])
 
 
+def field_holds(page: Any) -> str:
+    """What the guests field of an event's page holds ("" for an empty one, which may read as its own name)."""
+    from . import google_calendar as gc
+
+    box = page.named(gc._GUEST_FIELD)
+    value = " ".join(str(box.value or "").split()) if box is not None else ""
+    return "" if box is None or value == " ".join(str(box.name or "").split()) else value
+
+
+def offered(page: Any, said: str) -> Offered:
+    """Type the name in the guests field of an event's page (a ``google_calendar.Page``) and read the list under it.
+    Nothing is picked and Enter is not pressed."""
+    from . import google_calendar as gc
+
+    box = page.named(gc._GUEST_FIELD, known=True)
+    if box is None:
+        return Offered(typed="")
+    before = page.keys(page.read())
+    page.hands.fill(box, said)
+    rows, settled = list_under(page, before)
+    typed = "fill"
+    if not rows:  # a page can show what was put in a field without having heard of it: typed key by key
+        if page.focus_on(gc._GUEST_FIELD) is not None and page.hands.write(page.hwnd, said, bool(field_holds(page))):
+            rows, settled = list_under(page, before)
+            typed = "keys"
+    out = Offered(settled=settled, typed=typed)
+    for item in rows:
+        got = read_row(item.name)
+        if got is not None:
+            out.rows.append(got)
+        else:
+            out.nameless += 1
+            head = re.split(r"[,;|،؛]", " ".join(item.name.split()))[0]
+            out.nameless_fit += bool(P.fits(said, head))
+    return out
+
+
+def list_under(page: Any, before: set) -> tuple[list[Any], bool]:
+    """(the lines of the list under the field, whether it had stopped changing). A list comes a moment after the name
+    and fills up while the calendar looks people up: one line that is there first is not all of it."""
+    from . import calendar_change as ch
+
+    start = since = time.monotonic()
+    last: tuple[str, ...] | None = None
+    while True:
+        rows = [i for i in page.new(page.read(), before) if i.role in ("row", "menuitem") and i.enabled and i.name.strip()]
+        key, now = tuple(sorted(i.name for i in rows)), time.monotonic()
+        if key != last:
+            last, since = key, now
+        if rows and now - since >= LIST_STEADY_S:
+            return rows, True
+        if not rows and now - start >= LIST_S:
+            return [], True
+        if now - start >= LIST_MAX_S or now >= page.end:
+            return rows, False
+        time.sleep(ch.GAP_S)
+
+
+def clear_field(page: Any) -> bool:
+    """Empty the guests field again. True once it reads empty."""
+    from . import google_calendar as gc
+
+    for keys in (False, True):
+        if not field_holds(page):
+            return True
+        box = page.named(gc._GUEST_FIELD)
+        if box is None:
+            return False
+        if not keys:
+            page.hands.fill(box, "")
+        elif page.focus_on(gc._GUEST_FIELD) is not None:
+            page.hands.write(page.hwnd, "", True)
+        page.wait(lambda: not field_holds(page), gc.FILL_S)
+    return not field_holds(page)
+
+
 def _finder(hands: Any, stop: threading.Event | None) -> Any:
     """A blank new-event page of Google Calendar, to read what its guests field suggests. Built here so that the calendar
     modules are loaded only when a name has to be looked up."""
@@ -264,67 +340,13 @@ def _finder(hands: Any, stop: threading.Event | None) -> Any:
             return False
 
         def holds(self) -> str:
-            """What the guests field holds ("" for an empty one, which may read as its own name)."""
-            box = self.named(gc._GUEST_FIELD)
-            value = " ".join(str(box.value or "").split()) if box is not None else ""
-            return "" if box is None or value == " ".join(str(box.name or "").split()) else value
+            return field_holds(self)
 
         def offered(self, said: str) -> Offered:
-            """Type the name in the guests field and read the list under it. Nothing is picked and Enter is not pressed."""
-            box = self.named(gc._GUEST_FIELD, known=True)
-            if box is None:
-                return Offered(typed="")
-            before = self.keys(self.read())
-            self.hands.fill(box, said)
-            rows, settled = self.list_under(before)
-            typed = "fill"
-            if not rows:  # a page can show what was put in a field without having heard of it: typed key by key
-                if self.focus_on(gc._GUEST_FIELD) is not None and self.hands.write(self.hwnd, said, bool(self.holds())):
-                    rows, settled = self.list_under(before)
-                    typed = "keys"
-            out = Offered(settled=settled, typed=typed)
-            for item in rows:
-                got = read_row(item.name)
-                if got is not None:
-                    out.rows.append(got)
-                else:
-                    out.nameless += 1
-                    head = re.split(r"[,;|،؛]", " ".join(item.name.split()))[0]
-                    out.nameless_fit += bool(P.fits(said, head))
-            return out
-
-        def list_under(self, before: set) -> tuple[list[Any], bool]:
-            """(the lines of the list under the field, whether it had stopped changing). A list comes a moment after the
-            name and fills up while the calendar looks people up: one line that is there first is not all of it."""
-            start = since = time.monotonic()
-            last: tuple[str, ...] | None = None
-            while True:
-                rows = [i for i in self.new(self.read(), before) if i.role in ("row", "menuitem") and i.enabled and i.name.strip()]
-                key, now = tuple(sorted(i.name for i in rows)), time.monotonic()
-                if key != last:
-                    last, since = key, now
-                if rows and now - since >= LIST_STEADY_S:
-                    return rows, True
-                if not rows and now - start >= LIST_S:
-                    return [], True
-                if now - start >= LIST_MAX_S or now >= self.end:
-                    return rows, False
-                time.sleep(ch.GAP_S)
+            return offered(self, said)
 
         def clear(self) -> bool:
-            """Empty the guests field again. True once it reads empty."""
-            for keys in (False, True):
-                if not self.holds():
-                    return True
-                box = self.named(gc._GUEST_FIELD)
-                if box is None:
-                    return False
-                if not keys:
-                    self.hands.fill(box, "")
-                elif self.focus_on(gc._GUEST_FIELD) is not None:
-                    self.hands.write(self.hwnd, "", True)
-                self.wait(lambda: not self.holds(), gc.FILL_S)
-            return not self.holds()
+            return clear_field(self)
 
     today = events.NOW().date().isoformat()
     return Finder(hands, 0, {"day": today, "title": "", "at": "00:00", "which": ""}, True, stop, seconds=LOOKUP_S)
@@ -686,5 +708,6 @@ def after_new(out: SkillResult, compared: Compared, approved: list[str]) -> Skil
 
 
 __all__ = ["Compared", "Guest", "KEY", "Looked", "Offered", "TOKEN", "addresses", "after_new", "card", "card_addresses",
-           "compare", "found", "judge", "log_found", "lookup", "notice_of", "of", "open_points", "people_text", "read_row", "reason",
-           "resolve", "saved_card", "settle", "shown_names", "split", "to_remove", "told", "unsettled"]
+           "clear_field", "compare", "field_holds", "found", "judge", "list_under", "log_found", "lookup", "notice_of", "of",
+           "offered", "open_points", "people_text", "read_row", "reason", "resolve", "saved_card", "settle", "shown_names",
+           "split", "to_remove", "told", "unsettled"]

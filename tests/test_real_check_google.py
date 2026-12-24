@@ -465,7 +465,8 @@ def test_the_guests_field_is_tried_only_with_its_flag_and_nothing_is_saved(check
     assert code == 0 and step["state"] == "done", data
     assert step["facts"]["added"] and step["facts"]["removed"] and step["facts"]["page_closed"] and not step["facts"]["saved"]
     typed = [value for ref, value in filled if ref == "guests"]
-    assert len(typed) == 1 and typed[0].endswith("@example.com") and typed[0] not in text  # a made-up address, never a real one
+    assert typed[0].endswith("@example.com") and typed[0] not in text  # a made-up address, never a real one
+    assert sum("@" in t for t in typed) == 1  # and no other: what comes after it is a made-up name, and the field emptied
     assert saved and not any(saved)  # no page was ever saved with a guest on it
     assert page.emails == [] and page.invited == [] and page.events == before
 
