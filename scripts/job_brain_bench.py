@@ -1239,8 +1239,10 @@ TASKS += [
 
 # 22 Dec 2026, the evening: an event in Google Calendar is deleted, moved and renamed by the calendar skill, not by the
 # screen worker. The app's own skill and its own question, on the tests' made-up page (tests/google_page.py) in memory.
-def _google(lang: str = "en", series: bool = False, raised: str = "") -> Callable[[World], None]:
-    """``raised``: the first press on the control with that key works, and Windows reports an error for it all the same."""
+def _google(lang: str = "en", series: bool = False, raised: str = "", people: tuple[str, ...] = (),
+            **page: Any) -> Callable[[World], None]:
+    """``raised``: the first press on the control with that key works, and Windows reports an error for it all the same.
+    ``people``: the guests the dummy event has; ``page``: how the made-up page takes a guest (``GooglePage``)."""
     def setup(w: World) -> None:
         import pytest
 
@@ -1250,8 +1252,8 @@ def _google(lang: str = "en", series: bool = False, raised: str = "") -> Callabl
         today = date.today()
         days = [today, today + timedelta(days=7)] if series else [today]
         w.google = GooglePage([event("Budget", today, "09:00", "10:00"),
-                               *(event("dummy event", d, "22:00", "22:30", series="s" if series else "") for d in days)],
-                              lang=lang, at=today, today=today)
+                               *(event("dummy event", d, "22:00", "22:30", series="s" if series else "", people=people)
+                                 for d in days)], lang=lang, at=today, today=today, **page)
         press, left = w.google.press, [raised] if raised else []
 
         def raises(item: Any) -> bool | None:
@@ -1355,6 +1357,37 @@ TASKS += [
          pick=f"This Friday, {date.today() + timedelta(days=(3 - date.today().weekday()) % 7 + 1):%B %d}.",
          then=("Delete the event.", "Okay, now I want you to do the same thing on my Gmail calendar. I want a dummy event on "
                "next Friday at 7 p.m.")),
+]
+
+
+# 24 Dec 2026: "add name at example dot com to the event" failed in the skill in 0.1 s, and the screen worker then typed the
+# address four times in a minute and added nobody. A guest by an address that was said aloud, with the one yes to its email,
+# without an email, taken out again, and "open the event": all by the calendar skill alone, on the made-up page.
+def _guests(w: World, *people: str, emails: int = 0) -> bool:
+    mine = [e for e in w.google.events if e.title == "dummy event"]
+    return len(mine) == 1 and sorted(mine[0].people) == sorted(people) and _left_alone(w) and len(w.google.emails) == emails
+
+
+def _left_alone(w: World) -> bool:
+    return sorted((e.title, e.a) for e in w.google.events) == [("Budget", 540), ("dummy event", 1320)] and not w.screen and not w.acts
+
+
+TASKS += [
+    Task("google_guest", "google", "Add sam at example dot com as a guest to the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "sam@example.com", emails=1), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_guest_quiet", "google", "Add sam at example dot com as a guest to the dummy event today at 10 pm, without "
+         "sending an invitation.", lambda w, s: _guests(w, "sam@example.com"), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_guest_known", "google", "Invite kim at example dot com to the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "kim@example.com", emails=1), GOOGLE_NOTE, steps=1,
+         setup=_google(contacts={"kim@example.com": "Kim Park"}, guest_way="pick")),
+    Task("google_unguest", "google", "Remove kim@example.com from the guests of the dummy event today at 10 pm.",
+         lambda w, s: _guests(w, "sam@example.com"), GOOGLE_NOTE, steps=1, typed=True,
+         setup=_google(people=("kim@example.com", "sam@example.com"))),
+    Task("google_open", "google", "Open the dummy event today at 10 pm.",
+         lambda w, s: _guests(w) and getattr(w.google.card, "title", "") == "dummy event", GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_place", "google", "Set the location of the dummy event today at 10 pm to Room 4.",
+         lambda w, s: _guests(w) and next(e.place for e in w.google.events if e.title == "dummy event").lower() == "room 4",
+         GOOGLE_NOTE, steps=1, setup=_google()),
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
@@ -1862,6 +1895,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
         "google": None if world.google is None else {
             "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
+            "guests": [len(e.people) for e in world.google.events], "card": world.google.card is not None,
             "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
         "teams": None if world.teams is None else [[e[0], e[1].isoformat(), e[2]] for e in world.teams.entries],
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "doc_paths": [d["path"] for d in world.docs], "answers": answers, "asked_place": world.asked_place,

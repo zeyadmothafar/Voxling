@@ -4423,129 +4423,158 @@
   },
   {
     "text": "Voxling did not find that event on the calendar.",
-    "where": "src/voxling/skills/calendar_change.py:72"
-  },
-  {
-    "text": "Voxling could not tell the new day and time from those words. Nothing was changed.",
-    "where": "src/voxling/skills/calendar_change.py:73"
-  },
-  {
-    "text": "Voxling could not delete that event.",
     "where": "src/voxling/skills/calendar_change.py:74"
   },
   {
-    "text": "Voxling could not change that event.",
+    "text": "Voxling could not tell the new day and time from those words. Nothing was changed.",
     "where": "src/voxling/skills/calendar_change.py:75"
   },
   {
-    "text": "Voxling pressed Delete, but could not see whether that event is gone.",
+    "text": "Voxling could not delete that event.",
     "where": "src/voxling/skills/calendar_change.py:76"
   },
   {
+    "text": "Voxling could not change that event.",
+    "where": "src/voxling/skills/calendar_change.py:77"
+  },
+  {
+    "text": "Voxling could not open that event.",
+    "where": "src/voxling/skills/calendar_change.py:78"
+  },
+  {
+    "text": "Voxling pressed Delete, but could not see whether that event is gone.",
+    "where": "src/voxling/skills/calendar_change.py:79"
+  },
+  {
     "text": "It comes off your calendar.",
-    "where": "src/voxling/skills/calendar_change.py:77",
+    "where": "src/voxling/skills/calendar_change.py:80",
     "note": "under the question \"Delete \"Lunch\"?\": what happens to an event"
   },
   {
     "text": "Outlook keeps it in Deleted Items.",
-    "where": "src/voxling/skills/calendar_change.py:78"
+    "where": "src/voxling/skills/calendar_change.py:81"
   },
   {
     "text": "Only this one goes; the others stay.",
-    "where": "src/voxling/skills/calendar_change.py:79",
+    "where": "src/voxling/skills/calendar_change.py:82",
     "note": "about one event of a repeating series"
   },
   {
     "text": "It repeats: every one of them goes.",
-    "where": "src/voxling/skills/calendar_change.py:80",
+    "where": "src/voxling/skills/calendar_change.py:83",
     "note": "about a repeating event that is deleted whole"
   },
   {
     "text": "Other people are in it: they are told that it is cancelled.",
-    "where": "src/voxling/skills/calendar_change.py:81",
+    "where": "src/voxling/skills/calendar_change.py:84",
     "note": "about a meeting that is deleted"
   },
   {
     "text": "Someone else made this meeting: they may be told that you took it off your calendar.",
-    "where": "src/voxling/skills/calendar_change.py:82"
+    "where": "src/voxling/skills/calendar_change.py:85"
   },
   {
     "text": "Other people are in it: it leaves their calendars too, and no email is sent.",
-    "where": "src/voxling/skills/calendar_change.py:83",
+    "where": "src/voxling/skills/calendar_change.py:86",
     "note": "about a meeting that is deleted"
   },
   {
     "text": "Someone else made this meeting: it only comes off your calendar.",
-    "where": "src/voxling/skills/calendar_change.py:84"
+    "where": "src/voxling/skills/calendar_change.py:87"
+  },
+  {
+    "text": "No invitation is emailed. The event may still show on their calendar.",
+    "where": "src/voxling/skills/calendar_change.py:88",
+    "note": "under the question \"Add sam@example.com to \"Lunch\"?\", when the user said that no email is to go"
+  },
+  {
+    "text": "The guests it already has may get an email about the change too.",
+    "where": "src/voxling/skills/calendar_change.py:89",
+    "note": "under the same question, about an event that has guests already"
   },
   {
     "text": "Which calendar is \"{title}\" in: {calendars}?",
-    "where": "src/voxling/skills/calendar_change.py:1125",
+    "where": "src/voxling/skills/calendar_change.py:1196",
     "note": "Placeholders {calendars}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:1150, src/voxling/skills/calendar_change.py:1814",
+    "where": "src/voxling/skills/calendar_change.py:1224, src/voxling/skills/calendar_change.py:2015",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{weekday} {day} {month} {year}",
-    "where": "src/voxling/skills/calendar_change.py:1266",
+    "where": "src/voxling/skills/calendar_change.py:1381",
     "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-    "where": "src/voxling/skills/calendar_change.py:1272",
+    "where": "src/voxling/skills/calendar_change.py:1387",
     "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
-    "where": "src/voxling/skills/calendar_change.py:1279",
+    "where": "src/voxling/skills/calendar_change.py:1394",
     "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Add {people} to \"{title}\", {when}",
+    "where": "src/voxling/skills/calendar_change.py:1790",
+    "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Remove {people} from \"{title}\", {when}",
+    "where": "src/voxling/skills/calendar_change.py:1792",
+    "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Open \"{title}\" on the calendar",
+    "where": "src/voxling/skills/calendar_change.py:1794",
+    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Change \"{title}\" to \"{new}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1608",
+    "where": "src/voxling/skills/calendar_change.py:1796",
     "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1610",
+    "where": "src/voxling/skills/calendar_change.py:1797",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" from the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1612",
+    "where": "src/voxling/skills/calendar_change.py:1799",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete all of \"{title}\"",
-    "where": "src/voxling/skills/calendar_change.py:1614",
+    "where": "src/voxling/skills/calendar_change.py:1801",
     "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", today at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1617",
+    "where": "src/voxling/skills/calendar_change.py:1804",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", tomorrow at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1619",
+    "where": "src/voxling/skills/calendar_change.py:1806",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1620",
+    "where": "src/voxling/skills/calendar_change.py:1807",
     "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\"?",
-    "where": "src/voxling/skills/calendar_change.py:1816",
+    "where": "src/voxling/skills/calendar_change.py:2017",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:1817",
+    "where": "src/voxling/skills/calendar_change.py:2018",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4962,20 +4991,20 @@
   },
   {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:597, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
+    "where": "src/voxling/skills/events.py:599, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:599, src/voxling/skills/google_calendar.py:1062"
+    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1739"
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:609, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:3377",
+    "where": "src/voxling/skills/events.py:611, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:3377",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1026",
+    "where": "src/voxling/skills/events.py:1050",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6857,6 +6886,14 @@
     "text": "Use {skill}",
     "where": "src/voxling/skills/runner.py:2752",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Voxling did not catch that email address. Please spell it, or type it.",
+    "where": "src/voxling/skills/spoken_address.py:35"
+  },
+  {
+    "text": "Voxling could not tell the email address from those words.",
+    "where": "src/voxling/skills/spoken_address.py:36"
   },
   {
     "text": "Windows did not answer in time.",

@@ -28,6 +28,29 @@ draft releases.
   in one question; when only the place is missing, it already reads and
   summarises while you answer, and stops that at once if you say stop or ask
   for something else.
+- **Guests, place and description of a Google Calendar event by asking.** "Add
+  name at example dot com to the dummy event" now adds the guest on the event's
+  own page in a few seconds, instead of clicking through the screen for a
+  minute. An address you say aloud is written out ("at", "dot", "underscore",
+  "dash", in all five languages) and read back to you. When Voxling is not sure
+  of it, it asks you once to spell or type it, and it never guesses. Before a
+  guest is added, Voxling asks you once, with every address in the question,
+  also when everything is allowed: the event goes on that person's calendar.
+  The question says whether an invitation is emailed; say "without sending an
+  invitation" and none goes. Taking a guest out, setting the place or the
+  description, and "open the event" work the same way. To take a guest out,
+  only that guest's own Remove is pressed: the button on their line that
+  names them, never one beside it that takes something else off the event.
+  When a press leaves the guest listed, Voxling tries that same button once
+  more and then the Enter key on it; if the guest is still there, nothing is
+  saved and Voxling tells you that the event's page is open. Words said before a spoken
+  address ("please add bob at example dot com") are never written into it:
+  Voxling asks you to spell it. A guest is told by the
+  whole address, and only that address on the event's page counts as added. A
+  description of several lines is typed line by line, and the typing ends when
+  the focus has left its box. In Teams and Outlook the event is still moved or
+  renamed by Voxling, which says that guests, place and description are not
+  done there yet; no screen job is ever told to press Send.
 
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
@@ -296,6 +319,10 @@ draft releases.
   both called attached when one arrived. Your clipboard is put back after a
   copy that brought no formatted text too, and nothing is typed into the
   browser after a job ran out of time.
+- **A new Google Calendar event in another week is confirmed at once.** After
+  Save, Voxling waited six seconds on this week's page for an event that was in
+  next week. It now goes straight to the event's day.
+
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
   "done" and had made nothing. What it did in one calendar no longer counts for
