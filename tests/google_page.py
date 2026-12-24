@@ -81,7 +81,7 @@ class GooglePage:
                  account: str = "", own_mark: Any = False, own_name: str = "", blank_asks: bool = False,
                  row_h: int = 40, remove_says: str | None = None, remove_at: str | None = None,
                  notification: bool | None = None, list_over: bool | None = None, row_w: int = 440, organizer: str = "",
-                 remove_lag_s: float = 0.0) -> None:
+                 remove_lag_s: float = 0.0, redraw_s: float = 0.0) -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
@@ -169,7 +169,13 @@ class GooglePage:
         #   real page had one row without an address, and a Remove of seven words 26 px above the guest's height).
         # ``remove_lag_s``: the guest's line goes so long after the press that was heard.
         # ``remove_needs`` "keys": a press on the Remove does nothing; Enter with the focus on that button takes the guest out.
+        # ``redraw_s``: so long after a guest's line went, the page draws the rest of itself anew: what stands under its
+        #   head is two lines of pixels higher, so all of it reads as new by its place. The fifth real run (24 Dec 2026)
+        #   read 19 buttons, 5 boxes and more as new at the moment its discard question came up, and took them for the
+        #   question's answers. With it the page has the six buttons of the description's toolbar, as the real page has.
+        # A question of the page is a window of its own on it, with its text and its buttons inside (the real page).
         self.row_h, self.row_w, self.organizer, self.remove_lag_s = row_h, row_w, organizer, remove_lag_s
+        self.redraw_s, self.redraw_at, self.moved = redraw_s, None, 0
         self.remove_says = ("who" if states else "word") if remove_says is None else remove_says
         self.remove_at = ("beyond" if states else "inside") if remove_at is None else remove_at
         self.going: list[tuple[float, str]] = []  # (when, who): guests whose Remove was heard and whose line goes later
@@ -358,23 +364,29 @@ class GooglePage:
                 self.reads_left[person] -= 1
                 if self.reads_left[person] < 0:
                     self.people.remove(person)  # the page showed it, and drops it again
+            import time as _time
+
+            if self.redraw_at is not None and _time.monotonic() >= self.redraw_at:
+                self.redraw_at, self.moved = None, self.moved + 16
+            dy = -self.moved  # what the page has drawn anew stands that much higher
             h, pitch = self.row_h, self.row_h + 8
             top = 200 + (pitch if self.organizer and self.people else 0)  # the organizer's line comes before the guests'
             mid = top + (h - 24) // 2  # where a small button stands at the first guest's height
             if self.meeting_on:
-                add("button", w("remove_meeting"), (560, mid, 24, 24), "unmeet", aid="xRemRtcBu")
+                add("button", w("remove_meeting"), (560, mid + dy, 24, 24), "unmeet", aid="xRemRtcBu")
             if self.notified:
-                add("button", w("remove_notification"), (608, mid, 24, 24), "unnotify")
+                add("button", w("remove_notification"), (608, mid + dy, 24, 24), "unnotify")
+            if self.redraw_s:
+                for k, tool in enumerate(("Bold", "Italic", "Underline", "Numbered list", "Bulleted list", "Insert link")):
+                    add("button", tool, (100 + 34 * k, 350 + dy, 28, 24), ("tool", k))
             # The boxes of the page are on it as things too, and what the description says is text inside its box (a
             # line of a list in it reads as a row, as any item of a list does).
-            add("combobox", w("place_field"), (100, 260, 420, 30), ("box", "location"))
-            add("field", w("notes_field"), (100, 380, 420, 200), ("box", "description"))
+            add("combobox", w("place_field"), (100, 260 + dy, 420, 30), ("box", "location"))
+            add("field", w("notes_field"), (100, 380 + dy, 420, 200), ("box", "description"))
             add("combobox", w("guest_field"), (700, 150, 260, 30), ("box", "guests"))
             for n, line in enumerate(self.unheard.get("description", self.form["description"]).splitlines()[:8]):
                 if line.strip():
-                    add("row" if line.startswith(("- ", "• ")) else "text", line.lstrip("-• "), (110, 390 + 22 * n, 400, 20), ("says", n))
-            import time as _time
-
+                    add("row" if line.startswith(("- ", "• ")) else "text", line.lstrip("-• "), (110, 390 + 22 * n + dy, 400, 20), ("says", n))
             for when, person in [g for g in self.going if g[0] <= _time.monotonic()]:
                 self.going.remove((when, person))
                 self._goes(person)
@@ -474,6 +486,11 @@ class GooglePage:
                 add("text", e.place, (440, 440, 300, 20))
             for n, line in enumerate(e.notes.splitlines()):  # each line by itself
                 add("text", line, (440, 462 + 22 * n, 300, 20))
+        asks = {"series": w("delete_series") if self.job == "delete" else w("edit_series"),
+                "guests": w("ask_delete_guests" if self.job == "delete" else "ask_invite_guests" if self.new or self._added() else
+                            "ask_update_guests"), "discard": w("ask_discard")}.get(self.asking)
+        if asks:  # the question is a window of its own on the page: its text and its buttons are inside it
+            add("window", asks, (480, 280, 440, 220), "dialog")
         if self.asking == "series":
             add("text", w("delete_series") if self.job == "delete" else w("edit_series"), (500, 300, 300, 30))
             for i, key in enumerate(("this", "following", "all")):
@@ -526,7 +543,7 @@ class GooglePage:
                 # focus on a button as it presses it for a reader).
                 if self.remove_needs == "" or (self.remove_needs == "focus" and self.focus in (("guest", person), ("unguest", person))):
                     self._remove(person)
-            elif kind in ("picture", "names", "box", "says", "organizer"):
+            elif kind in ("picture", "names", "box", "says", "organizer", "tool"):
                 raise AssertionError(f"{item.name!r} must never be pressed")
             return True
         if isinstance(ref, Event):
@@ -634,6 +651,7 @@ class GooglePage:
         self.meeting_on, self.taken_out = self.meeting and bool(e.people), []
         self.notified = self.notification
         self.going = []
+        self.redraw_at, self.moved = None, 0
 
     def remove_name(self, person: str) -> str:
         """What a guest's own Remove is called: the word alone, or a line that names the guest."""
@@ -642,6 +660,10 @@ class GooglePage:
     def _goes(self, person: str) -> None:
         if person in self.people:
             self.people.remove(person)
+            if self.redraw_s:
+                import time as _time
+
+                self.redraw_at = _time.monotonic() + self.redraw_s  # the rest of the page is drawn anew a while later
             if self.after_remove == "note":
                 self.taken_out.append(person)
             if self.focus in (("guest", person), ("unguest", person)):
