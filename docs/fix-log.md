@@ -345,7 +345,7 @@ its controls.
 ---
 
 ## 2026-12-24: The first run in the real Gmail stopped at its first look: an empty To box read as "collapsed"
-Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; the second run in the real Gmail is still to come).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; the second run in the real Gmail, on 24 Dec, passed every step: no recipient was read, and the draft was written, read, copied, translated to Arabic right to left, brought back, given three attachments and discarded in 38 s).
 
 **Seen.** The check for the real Gmail (`scripts/real_checks/gmail_draft.py`) ran once and stopped itself after
 14.5 s, before any key: "a recipient shows", as a To box and a button. The draft had no recipient. It was discarded
@@ -385,7 +385,7 @@ nor holding the address the title names, the next run stops again and says what 
 ---
 
 ## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
-Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
 
 **Seen.** An independent reading of the branch (nothing was run) before its merge. The rule it was read against: the
 user must never lose the text of a draft. Each point below was first made to fail on a stand-in, then changed.
@@ -497,7 +497,7 @@ the same way with main's code today and are not of this work: what is playing (`
 300 ms on reading a window, which took 317 to 329 ms (`test_win_uia.py::test_snapshot_timings`).
 
 ## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
-Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
 
 **Seen.** One morning, in Gmail in the browser:
 - A new email with six headings, thirty list points and six Word files took 83.5 s, 64.5 s of it in the email. The log:
