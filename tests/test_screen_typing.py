@@ -34,8 +34,9 @@ class Page:
 
     name = "fake"
 
-    def __init__(self, *, delay=0.05, offers=True, suggestion="{text}", refuses=True, window=WIN):
+    def __init__(self, *, delay=0.05, offers=True, suggestion="{text}", refuses=True, window=WIN, uia_focus=True):
         self.delay, self.offers, self.suggestion, self.refuses, self.window = delay, offers, suggestion, refuses, window
+        self.uia_focus = uia_focus  # does a "focus" through accessibility put the keyboard there?
         self.title = self.text = self.focus = ""
         self.guests: list[str] = []
         self.saved: list[str] | None = None
@@ -46,6 +47,7 @@ class Page:
         self.selected = False
         self.held: set[str] = set()
         self.row = 0  # a list in which the arrow keys move
+        self.pointer = (0, 0)
         self.released = 0
 
     # ---- the page itself
@@ -90,7 +92,8 @@ class Page:
                 return ActionResult(True, via="uia-set_value")
             return ActionResult(False, error="needs_drive", detail='"Add guests" did not accept the text; it has '
                                                                    "to be typed with the keyboard.")
-        self.press(element.name, element.role)
+        if action != "focus" or self.uia_focus:
+            self.press(element.name, element.role)
         return ActionResult(True, via="uia-" + action)
 
     def press(self, name, role):
@@ -107,8 +110,10 @@ class Page:
     def post(self, events):
         for e in events:
             self.events.append(e)
+            if e.kind.startswith("mouse") and e.x:  # a press by itself comes where the pointer was moved to
+                self.pointer = (e.x, e.y)
             if e.kind == "mouse_down":
-                at = (e.x - 100, e.y - 50)
+                at = (self.pointer[0] - 100, self.pointer[1] - 50)
                 hit = next((c for c in reversed(self.controls())
                             if c.rect[0] <= at[0] < c.rect[0] + c.rect[2] and c.rect[1] <= at[1] < c.rect[1] + c.rect[3]),
                            None)
@@ -167,12 +172,14 @@ def quick_pages(monkeypatch):
     """The waits of a real page, shortened: the page here offers after 50 ms."""
     monkeypatch.setattr(sw, "SETTLE_S", 0.02)
     monkeypatch.setattr(sw, "OFFER_QUIET_S", 0.12)
+    monkeypatch.setattr(sw, "FOCUS_S", 0.1)
 
 
-def form(turns, page=None, *, answer=True, window=WIN, check=("yes", "the guest is on the event"), decisions=None):
+def form(turns, page=None, *, answer=True, window=WIN, check=("yes", "the guest is on the event"), decisions=None,
+         mode="drive"):
     page = page or Page(window=window)
     s = Settings()
-    s.mode, s.drive_allowed, s.drive_fallback = "drive", True, "session"
+    s.mode, s.drive_allowed, s.drive_fallback = mode, True, "session"
     screen, events = PageScreen(page), Events(answer)
 
     class Front(Shell):
@@ -279,6 +286,30 @@ def test_a_box_that_takes_no_value_is_typed_into_without_another_reply():
     assert out.state == "done" and page.guests == [GUEST] and texts(page) == [GUEST]
     assert ("Add guests", "set_value", GUEST) in page.acts
     assert len(client.seen) == 2
+
+
+def test_in_the_background_the_box_is_clicked_for_real_when_accessibility_put_no_keyboard_there():
+    """"In the background" clicks through the app's accessibility first. Where that leaves the keyboard elsewhere,
+    typing at once sent the keys nowhere (or into the app's shortcuts). The real mouse clicks, and only then it types."""
+    w, page, client, events = form([[Action("control", {"id": "c2", "action": "set_value", "value": GUEST})], FINISH],
+                                   Page(uia_focus=False), mode="background")
+    out = run(w.run("add the guest"))
+    assert out.state == "done" and page.guests == [GUEST] and texts(page) == [GUEST]
+    assert ("Add guests", "focus", "") in page.acts  # tried without the mouse first
+    down = [i for i, e in enumerate(page.events) if e.kind == "mouse_down"]
+    typed = [i for i, e in enumerate(page.events) if e.kind == "text"]
+    assert down and down[0] < typed[0]
+    assert [c["title"] for c in events.confirms] == ["Use the mouse and keyboard for this job"]  # asked once
+
+
+def test_nothing_is_typed_when_the_keyboard_never_gets_into_the_box():
+    page = Page(uia_focus=False)
+    page.press = lambda name, role: None  # no click puts the keyboard there
+    w, page, client, _ = form([[Action("control", {"id": "c2", "action": "set_value", "value": GUEST})],
+                               [Action("finish", {"success": False, "summary": "no"})]], page)
+    run(w.run("add the guest"))
+    assert not texts(page) and not [e for e in page.events if e.kind == "key_down"]
+    assert "typed nothing" in client.seen[1][0]
 
 
 def test_typing_over_what_a_box_holds_selects_it_only_with_the_keyboard_seen_there():

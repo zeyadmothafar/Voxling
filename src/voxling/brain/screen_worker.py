@@ -98,6 +98,7 @@ STEPS_A_REPLY = 8  # steps of one reply that are carried out, each after a look 
 OFFER_S = 1.2  # after text went into a box: at most this long for the page to react (its suggestions come late)...
 OFFER_QUIET_S = 0.45  # ...and done once the window has held still this long
 CIRCLES_END = 2  # steps kept from going round once more before the job ends as not done
+FOCUS_S = 0.5  # after a click into a text box: at most this long for the keyboard to be seen in it
 
 STOPPED = N_("Stopped.")
 POINTER_QUESTION = N_("Use the mouse and keyboard for this job")  # tr: a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen
@@ -825,27 +826,46 @@ class ScreenWorker:
         return result
 
     async def _type_into(self, shot: Shot, box: Element, text: str) -> ActionResult:
-        """Put ``text`` into a text box with the mouse and keyboard: click it, and type over what it held. What it
-        held is selected only when the keyboard is seen to be in that very box: Ctrl+A anywhere else would select a
-        whole page."""
+        """Put ``text`` into a text box with the mouse and keyboard: click it, and type over what it held. Nothing is
+        typed before the keyboard is seen to be in that very box: keys that go anywhere else are shortcuts of the
+        app (a letter can archive a mail), and Ctrl+A there would select a whole page."""
         r = await self.hand.click(shot, *box.center)
         if not r.ok:
             return r
-        if str(box.value or "").strip():
-            await asyncio.sleep(0.12)
-            focus = await self._focus(shot.frame, shot.window, None)
-            if focus is None:  # the app does not say which control has the keyboard by itself: its list does
-                focus = await self._focus(shot.frame, shot.window, await self._snapshot(shot.frame, shot.window))
-            if focus is None or not _same_box(focus, box):
+        if not await self._keyboard_in(shot, box):
+            # A click made through the app's accessibility may put no keyboard there: the real mouse does.
+            r = await self.hand.press(shot, *box.center)
+            if r.ok:
+                r = await self.hand.release(shot, *box.center)
+            if not r.ok:
+                return r
+            if not await self._keyboard_in(shot, box):
                 return ActionResult(False, error="failed", detail=(
-                    f'"{(box.name or "")[:60]}" holds text already, and Voxling could not see the keyboard go into '
-                    "it to replace that. Click into the box, select what it holds, then type."))
+                    f'Voxling clicked into "{_short(box.name)}" and could not see the keyboard go into it, so it '
+                    "typed nothing. Click into the box yourself, see that it has the keyboard, then type."))
+        if str(box.value or "").strip():
             r = await self.run_command("press ctrl+a", shot)
             if not r.ok:
                 return r
         if not text:
             return await self.run_command("press delete", shot) if str(box.value or "").strip() else r
         return await self.run_command(f"type {_quote(text)}", shot)
+
+    async def _keyboard_in(self, shot: Shot, box: Element, most: float = FOCUS_S) -> bool:
+        """Is the keyboard in this text box? Looked at for up to ``most`` seconds: an app moves it a moment after the
+        click."""
+        end = time.monotonic() + most
+        asks = callable(getattr(self.elements, "focused_element", None))
+        while True:
+            if asks:
+                focus = await self._focus(shot.frame, shot.window, None)
+            else:  # the app's list of controls says which one has it
+                focus = await self._focus(shot.frame, shot.window, await self._snapshot(shot.frame, shot.window))
+            if focus is not None and _same_box(focus, box):
+                return True
+            if time.monotonic() >= end:
+                return False
+            await asyncio.sleep(0.05)
 
     # ------------------------------------------------------------ one action
 
@@ -1446,7 +1466,9 @@ class ScreenWorker:
                     if result.error in _ENDS:
                         return self._over(result, turn_no)
                     break
-                if put is not None:  # a page offers its suggestions a moment after the last key
+                if put is not None and (put[2] or (put[0] is not None and _one_line(put[0]))):
+                    # A page offers its suggestions a moment after the last key, and Enter is for what it offers.
+                    # (Text into a document or a box of many lines keeps the pace it had.)
                     await self._settle(shot, acted_at, quiet=OFFER_QUIET_S, most=OFFER_S)
                 else:
                     await self._settle(shot, acted_at)
