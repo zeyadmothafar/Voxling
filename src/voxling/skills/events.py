@@ -701,6 +701,11 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         attendees = [g.address for g in people]
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         zoned = _Zoned(when, ZONE())
+    except AddressUnclear as exc:  # before ValueError, which it is one of: an address is never told as a wrong time
+        from .calendar_change import unclear_address
+
+        ask = unclear_address(ctx, exc.said, "Nothing was opened")
+        return SkillResult(False, ask["summary"], ask["data"], error=ask["error"])
     except ValueError as exc:  # WhenError is one
         return SkillResult(False, f"{exc} Nothing was opened. Pass when with the user's own words for the day and "
                            "time.", {"reason": "when"}, error=NO_WHEN)

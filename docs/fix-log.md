@@ -304,6 +304,335 @@ and the cases "guest", "place and description", "description", "open" and "make,
 
 ---
 
+## 2026-12-24: Six summaries in six Word documents took 47 seconds after two questions, and the email wrote them again
+Status: Fixed (branch `claude/docs-speed-2230b0`; reviewed, its twelve findings fixed; merged into main in `d9b340a` and pushed; not yet tried with a real news site, the Word window or Gmail).
+
+**Seen.** "Open the top six news articles, summarise each into its own Word document, then email them." Voxling asked which
+news site, then, in a second question, where to save, although the user had said so in the first answer (the end of that
+sentence was not heard). The documents then took 47.3 s, and the email step 18.8 s more before the email opened.
+
+**Why.** The app's log has every part.
+- **Summaries, 22.3 s.** Each was asked of the user's main model, four at a time, with reasoning on.
+- **Word files, 21.0 s.** Each document was made, written, saved, shown and read back in Word, one after another: 8.4 s for
+  the first (Word starting), about 2.4 s for each of the others.
+- **The email, 18.8 s.** The six documents were read back through Word (3.5 s) and their summaries were asked of the model
+  a second time (15.3 s), a minute after they had been written.
+- **Two questions.** The news site is asked by one part of Voxling before anything starts, the place to save by the skill
+  once it runs. Neither knew of the other, and nothing was worked on while the second was open.
+
+**What changed**
+- **Summaries** (`skills/summarize.py`) of news stories and web pages are asked of the fast model of the user's own service
+  first (`fast_spec_for`: the fast model they chose, else the service's own, never another cloud service, and with OpenRouter
+  never another maker than their own model's), all of a job at once, with the least reasoning the model offers. One that does
+  not come within 12 s is asked of the main model once, four at a time. Measured on six made-up stories of ordinary length:
+  21.4 s on the main model before, 1.6 s now. No number in any summary was one its story did not have; the same held for two
+  Arabic stories, written in Arabic and not cut. The summary of a story is now three or four short paragraphs: what happened,
+  the figures, what is uncertain, what comes next. A spreadsheet's data and an attached file stay with the main model: on
+  three sheets the fast model only repeated the rows, and of four file summaries it left the figures out of two and worked
+  one number out itself. A model on this PC is asked for two at a time, and each summary's time limit starts with its turn.
+- **Word files** (`skills/docx_write.py`, `office.word_new` with `file_only`, `office.word_many`). The documents of
+  `office.word_many` are written as their files, without Word, and read back from the file: the paragraphs, and the direction
+  of Arabic ones. A file is the same as one Word saves for these paragraphs: compared paragraph by paragraph in a hidden Word
+  (style, fonts, sizes, colours, spacing, indents, list marks, reading order, page), no difference in 28 paragraphs. Six take
+  0.2 s (9.0 s in a hidden Word, 21.0 s in the user's). They are opened in Word only when the user asked to see them
+  (`chains.wants_shown`, five languages, also "...on my desktop. Then open them."), and the model is told that they are not
+  open. One document alone is made in Word and shown, as before. A folder that refuses a file from Voxling (controlled
+  folder access) gets its document through Word. The paper and the spelling language are the ones of the user's Windows
+  region (A4 in most of the world). A file written this way is on the receipt, and "Undo that" moves it to the Recycle Bin.
+  After such files, "make it shorter" no longer means an older document that is open in Word. No new dependency.
+- **The email step** (`chains._summary_body`). A summary is kept for the conversation with its page and its document
+  (`summarize.keep`, in memory, 30 minutes). `web.mail_with_files` with `summary` takes it from there: no file is read back
+  and no model is asked. Several documents give the start of each summary under its title; one document gives all of a
+  short summary and the start of a long one. A summary is kept only with a document written now, never with one made earlier
+  under the same title. With no language named, the language the documents were written in is used, and "english" is the
+  same language as "English". A document that changed since, another language, or a file Voxling never summarised goes the
+  old way, on the main model.
+- **One question** (`brain/live/asked.py`). When the request makes files of its own (a document for each of several, or a
+  document it says to save), names no place and the setting asks where to save, the news site and the place are asked
+  together, and "BBC, desktop" answers both. The place is read only from what is left of the answer once the choice is
+  taken out (`place_in_answer`): "the one open here" and "the one with videos" name a site and no folder. An answer that
+  is only a place is kept, and only the site is asked again.
+- **Work while the question is open** (`chains._prepare`). When only the place is missing, `web.articles_to_docs` asks at once
+  and meanwhile lists the stories, reads them and writes the summaries, for at most 60 s. Nothing the user can see changes
+  before the answer: no tab, no file. After it, the tabs are opened and the files written (2.8 s on the stand-ins). A step
+  that would need the user's yes is not done meanwhile (`runner.QUIET`); the call after the answer asks as always. The
+  runner holds that work (`SkillRunner.meanwhile`) and ends it when the user says stop, presses Esc twice, ends the
+  conversation or asks for something else; the answer to the question leaves it running. With a tab named nothing is done
+  meanwhile, because a tab is read by selecting it. When the 60 s run out, what is complete is kept: the list of stories,
+  the pages, and each summary that came.
+
+**Measured** (stand-in site and browser that take as long as the log says; real model; `scripts/docs_speed_bench.py`).
+
+| | 24 Dec, the app's log | Before, on stand-ins | Now, on stand-ins |
+|---|---|---|---|
+| Six summaries | 22.3 s | 21.1 s | 1.6 s |
+| Six Word files | 21.0 s | 10.3 s (hidden Word) | 0.2 s |
+| The whole job, site and place given | 47.3 s | 35.5 s | 5.9 s |
+| The email step before the email opens | 18.8 s | 39.8 s | 0.0 s |
+| After "where should I save them?" is answered | 47.3 s | 35.5 s | 2.8 s |
+
+**Not covered.** No real news site, browser, Word window or Gmail was used. A site that hands its pages only to the browser
+is read after the answer, from its tab. What the microphone does not hear cannot be asked for less often: a place lost from
+the answer is still asked for, once. Word older than the current one opens the files with the look written into them
+(Aptos, 12 pt), not with its own older default; margins are 2.54 cm, whatever the user's own Word template says. Controlled
+folder access was not turned on to try the way through Word: a test refuses the write instead. In the typed (non-voice)
+mode nothing tells the runner that a question was closed without an answer, so the work behind it ends by itself within
+60 s there. The timings above were measured before the review changes and were not measured again.
+
+---
+
+## 2026-12-24: Every job waited seconds before its first step and after its last; a dropped connection took 18 s
+Status: Fixed (branch `claude/job-latency-aea579`; reviewed, its ten findings fixed; merged into main in `7094834` and pushed; tried with real Gemini on stand-ins, not in the real apps).
+A review of the branch found two blockers and eight more points; all are fixed on the branch (see "After the review").
+
+**Seen.** In the voice test of 24 Dec the user said that everything was slow. The log of 08:55 to 09:08 (`python
+scripts/request_times.py --jobs 2026-12-24` prints this table from it) shows where the seconds of its 11 jobs went:
+
+| Where | Middle | Longest |
+| --- | --- | --- |
+| Reading the window in front before the worker's model was asked | 0.6 s | 2.0 s |
+| The worker's first reply (it names the first step) | 2.7 s | 3.8 s |
+| Hand-over to the first step, together | 3.6 s | 5.7 s |
+| After the last step: one more reply, only to say "finish" | 2.4 s | 3.5 s |
+| A check of the screen, the two times there was one | 2.9 s | 4.2 s |
+
+The voice hands a job over up to a second after the user's last word, so a first step began 4 to 5 s after it. Most of
+that day's requests were one skill's work (make an event, documents from articles, an email with its files). Once the connection
+dropped (1006) and was away for 17.9 s; the user spoke meanwhile and was not heard; the job ended meanwhile, and back in
+a fresh session its end was told and the request was also called unfinished, so the user's next words ran its last step
+again. Text recognition failed for the rest of that run after two slow answers, and UI Automation failed to start once.
+The spending ledger for those 680 s of conversation: $1.67, which is $8.83 an hour (voice $4.08, the worker $2.11, the
+screen worker $1.30, checks on the big model $1.29).
+
+**Why.**
+- **Before the first step.** Every hand-over went to the worker's model first, also when the request was one skill's job
+  and the voice could have named it. That model gets about 30,000 tokens (its instruction and 126 tools) and answers in
+  1.7 to 3.4 s; two of 16 measured replies took 5 and 13 s to start. The window in front was read to the end before the
+  model was asked, and the connection to Google had been closed again after 5 s without use (httpx's default), so each
+  job opened a new one (0.15 to 0.2 s more).
+- **After the last step.** The worker only ends a job when its model calls `finish`, which is one more reply after
+  results that already said "done, and read back".
+- **The drop.** Google had not noticed that the connection was gone, so each resume was refused 2.5 s after it was asked
+  ("already connected to an existing client"). Voxling tried four times with waits of 1, 2 and 4 s between, then a fresh
+  session, which took 0.75 s. Audio of the microphone was dropped while it was away. The fresh session knew the request
+  and its steps but not that a job was running, and the check after a reconnect ran although the job's end was about
+  to be told.
+- **Start-up.** "Workers left behind" in text recognition was a count for the whole run that never went down: at two,
+  nothing was read any more. UI Automation was made once per thread and not tried again.
+
+**What changed**
+- **The voice can name the one skill** (`task` takes `skill` and `args`; `LiveTools._named_step`, `JobWorker._begin`).
+  Only a skill that makes one whole thing and reads it back may be named (`NAMED_SKILLS`: an event, an email draft, an
+  email with files, documents from articles, several documents, a sheet into a document), never a call that deletes
+  or changes, and only when the step's own sentence is what the user asked for (judged against their words as a skill
+  call of the voice's own is). That step runs at once, through the same checks as any skill call. The job ends there
+  only when all of this holds: the skill says it read back what it made; Voxling's look at the end says verified with
+  something there and nothing missing; the decision model, asked while the step runs, says the step is the whole
+  request (`whole_request_done`, 0.9 and up); the decision model, asked after the result is in, says everything the
+  request asks for is among what was read back (`end_covers`, 0.85 and up, 2 s at most); and nothing was added and
+  nobody stopped it while that was checked. In every other case the worker's model gets the request with that step and
+  its result and goes on as before; a step that worked is never run a second time.
+- **The last steps can be declared** (`finish_if_ok`). The planner adds it to the reply with its last steps; it is read
+  after every other call of that reply has run. When each of them worked, at least one read back what it made, the look
+  at the end says verified and `end_covers` says yes, the job ends without another reply. Else the model gets the
+  results and decides, as before.
+- **The start of every job.** The window in front is read when the user starts to speak and again when they stop
+  (`read_ahead`), so at the hand-over the read is done or under way; the job waits half a second at most for what is
+  left (`BACKGROUND_S`), then takes controls read up to 10 s ago (said to be that old) or the window's name. The worker
+  keeps its connection for 90 s and opens it when a conversation starts and when the user starts to speak (a free read,
+  `GeminiWorkerModel.warm`). Its requests go out as a stream. One that fails before any answer (a cut connection, a
+  busy answer) is asked once more. One that has not started to answer after 4 s goes out a second time, on
+  gemini-4-hydrogen only, at most once in a job and once in ten requests of a conversation, and later on a day when
+  replies start slowly; both sends are booked in full.
+- **The drop** (`GeminiLiveBackend._resume_or_fresh`). A refused resume goes to a fresh session at once, and a resume
+  that has not answered after 1.2 s gets a fresh session started beside it. A fresh session that is ready first waits
+  one more second for a resume that has not been refused. The newest 10 s of the microphone are kept while the
+  connection is away and sent when it is back; a line written out of that audio answers no question that went up while
+  the voice was away (a step's question or the spending limit's). A fresh session is told when the worker is doing the
+  request right now, and nothing is checked or reminded while a job's end is still to be told.
+- **Start-up.** Text recognition counts the workers that are stuck now, not those that ever were, forgets one when
+  Windows lets it go (`ocr._still_out`), and asks again whether it is there after a first answer that came too late.
+  UI Automation is started up to three times (`uia._start_ctx`, 0.55 s at most), once per call while it keeps failing.
+- **Measuring.** The request line has `first_step_s`, `job_model_s` and `told_s`; each job writes a `job timing:` line;
+  `request_times.py --jobs` prints one row per job; `scripts/job_start_bench.py` times the worker's first reply and
+  `scripts/away_audio_probe.py` tries kept audio on the real service.
+
+**Measured** (real Gemini, stand-in skills that take 0.3 to 7 s; 28 runs of `job_brain_bench.py`, about $1.31 with the
+first-reply measurements).
+- **One-skill requests** (two event requests, 8 runs each side). Main: 5 went through the worker, 2.7 s from the
+  hand-over to the first step (2.0 to 3.1), two replies each, and the result was spoken 2.4 s after the step ended (2.3
+  to 2.7); 7 of 8 right. Branch: all 8 named their skill, 8 of 8 right. In 5 the step ran at once (0.01 to 0.11 s after
+  the hand-over, 0.2 to 0.9 s after the last word), with no reply of the worker's model, and the result was spoken 0.5 to
+  1.05 s after it ended. In 3 the skill refused the voice's arguments before doing anything and the planner made the
+  call (2.3 to 2.5 s), with one reply instead of two. A run cost $0.029 instead of $0.038.
+- **Several steps** (two requests, one run each side). Hand-over to first step 2.4 and 3.0 s on main, 3.3 and 2.7 s on
+  the branch: that is the planner's first reply, which this work does not shorten. One job declared its last step: two
+  replies instead of three, 11.8 s instead of 15.6 s, and the result spoken 0.7 s after the last step instead of 3.4 s.
+  The other asks for a number in words, so its model still has the last word (2.0 s).
+- **The drop.** Against a scripted service that refuses as Google did, the conversation is back before the refusal
+  comes; the tests of this fail on main the way the log shows (three waits, no fresh session, audio lost, the reminder
+  sent). On the real service, 4.6 s of speech sent in one burst was heard word for word and answered 1.7 s later.
+- **Cost.** The worker's share of 24 Dec ($2.11 an hour) comes to about $1.0 on that day's mix of jobs, the whole from
+  $8.83 to about $7.7 an hour. That is worked out from the trials and the ledger, not measured over an hour.
+
+**After the review** (the same day; `tests/test_job_latency_review.py` has a section per point. 39 of its 43 tests fail
+on the branch as it was, the ones for the two blockers in the way the review describes).
+1. **A "yes" kept from a drop could allow a step whose question the user never heard.** Held. Kept audio is written out
+   after the connection is back, so it counted as said after a question that went up meanwhile; the service also
+   reports speech for it then (1.4 s after the burst on the real service). Now the backend says how many seconds went
+   out (`kept_s`), the session marks every line that begins within that time plus 3 s (`_kept_from`), and such a line
+   answers no question raised since the voice went away: the question stays up and the voice asks it. The same for the
+   spending limit's question. A question asked before the drop is still answered by a yes said during it.
+2. **Words that joined the job while its quick end was checked were dropped.** Held, reproduced. The added words and a
+   stop are looked at again after everything that waits, for the named step and for a declared end.
+3. **A model error after a named step lost what the step made.** Held. The job ends with a look at what is there, and
+   the outcome keeps the worker's record and steps, also for any other error.
+4. **A kept connection cut by a network change failed the job within milliseconds.** Held. A send that fails before any
+   answer goes out once more; a busy answer (429, 500, 503) too, within 15 s; an error inside a stream is an error now.
+5. **Any skill could be named, and only the hand-over's words were judged.** Held. See "The voice can name" above.
+6. **An end without the planner rested on less than the notes said.** Held. `end_covers` is asked for both quick ends,
+   after the results; a call that follows `finish_if_ok` in a reply is run, not dropped; the notes now say what the look
+   at the end reads and counts.
+7. **A slow but good resume lost to the fresh session; a refused resume after a failed fresh one started nothing.**
+   Held. See "The drop" above.
+8. **Half a second was less than reading a window took in the middle.** Held. See "The start of every job" above.
+9. **A second send at 4 s for every model, with no limit and the second output not booked.** Held. Limits as above.
+   Expected on the 24 Dec mix of jobs: about $0.10 to $0.30 an hour more (one reply in eight started after 4 s when
+   it was measured; 7 second sends an hour at $0.017 to $0.048 each); at the most about $0.60 an hour (13 an hour, the
+   limit at that day's 127 requests, each at the price of a job's first request). Before: up to $2 an hour on hydrogen
+   and $4 on neon.
+10. **Text recognition's first answer at start-up, when it came too late, was kept as "not there".** Held.
+- Also: a PC where UI Automation never starts pays one try per call, not three; what the worker setting adds to the
+  voice's instruction (310 bytes) and the size of its task tool (1,422 bytes) are pinned by a test.
+
+**Measured after the review** (about $0.39 of real Gemini).
+- **Google still holding the session** (`scripts/reconnect_probe.py`, three runs, the first connection left open): the
+  resume was refused after 2.2 to 2.3 s, a fresh session was set up in 0.6 s, and the branch's code was back with the
+  fresh session 2.2 to 2.4 s after the drop; with a resume that stayed silent, after 2.8 s.
+- **Kept audio.** 9.2 s sent in one piece after a fresh session's notes: speech reported 1.4 s after it went out, the
+  line written word for word after 2.1 s, the answer after 2.3 s.
+- **The worker's connection** stayed open through 30, 60 and 85 s without use.
+- **When replies start**: flash-lite 0.7 to 1.8 s (8 replies), neon 2.7 and 5.2 s (2 replies, $0.09 each).
+- **One-skill requests again** (4 runs): 4 of 4 right. The step that ran by name started 0.36 s after the last word;
+  the two questions to the decision model took 0.21 s (beside the step) and 0.27 to 0.34 s (after it), so the job's own
+  end comes about 0.3 s later than before the review, and the result was spoken 0.4 to 0.7 s after the step ended.
+
+**Not done, and why.** Warming Google's cache for the worker when a conversation starts: a cached first reply was no
+faster than an uncached one, Gemini 4 caches by itself and Google says priming guarantees nothing, and it would cost
+$0.047 per conversation in which no job follows ($0.059 from 12 Jan 2027, when cache writes cost 1.25 times the input).
+Giving the planner fewer tools: 0.5 to 1 s faster, but it would no longer see every skill. Starting the first skill
+while the reply still streams: the call is complete 0.03 s before the reply ends.
+
+**Not checked.** The real apps: real skills took 8 to 83 s on 24 Dec. Whether the voice names its skill for emails and
+articles (only events were tried). A drop that Google does not notice cannot be made on purpose; what was tried is the
+same refusal with the first connection left open. Whether Google charges for a request that is given up after 4 s (it
+is booked in full). Reading a real window ahead: how often the screen changes between the read and the hand-over, and
+a job that needed the list of controls in its first reply (the job's log line says which it got).
+
+---
+
+## 2026-12-24: On-screen jobs typed the same address again and again, took a minute and more, and asked "Press Enter?" without saying what for
+Status: Fixed (branch `claude/screen-steps-6518b2`; reviewed, its nine findings fixed; merged into main in `4bde62f` and pushed; tried on stand-in pages only, not in the real Teams or Google Calendar).
+
+**Seen.** In the app's log of 24 Dec: making an event in Teams in the browser took 14 actions and 83 s and was stopped by the user;
+adding a guest by e-mail on a Google Calendar event page took 19 actions and 62 s and was stopped. Four turns in a row were "select
+all, delete, type" in the same box. Of 7 and 9 tries for a quick step, 1 and 2 were used; every other step was a reply of the screen
+model of 4 to 7 s. "Press Enter?" was asked twice with no word about what it would do. The log said "stopped after 0 turns, 14
+actions".
+
+**Why.**
+- **Enter went out together with the text.** A box of guests, times or places offers its suggestions a moment after the last key and
+  takes the text only at Enter or a pick *then*. `type` with Enter pressed it at once: the page had nothing to take yet. The text stayed
+  in the box, no guest came of it, and the look afterwards only said "the window changed". On a stand-in page that offers after 0.4 s,
+  the old worker did just what the log shows: typed four times, saved an event without the guest, 94 s, not done; a new event with a
+  time and a guest ran out of steps after 158 s and 54 actions.
+- **Nothing remembered a step.** The same text into the same box, or the same three steps on the same screen, were as new each time.
+  The only brake was "nothing changed five turns in a row", and typing always changes something.
+- **A box that takes no value cost a reply each time.** `control set_value` on such a box came back with "has to be typed with the
+  keyboard", and the model needed another reply of 5 s to click and type.
+- **A click into a text box could do nothing.** Some toolkits offer an "invoke" on a text box that does nothing. The click was taken as
+  that, the box never got the keyboard, and what was typed went nowhere (found on the stand-ins).
+- **Few quick steps, because the work was typing.** The decision model can only choose among controls to press; it rightly said
+  "other" (0.97 to 0.99) before every typing step, and "unsure" inside the loops, where no press was the right step. On a job of
+  presses only it takes every step.
+- **The Enter rule looked at the window alone.** Every Teams window counts as a chat, so Enter after typed text asked in its calendar
+  form and its search box too, with the title "Press Enter".
+- **The log line** took its count from a result that is made new when a job is cancelled.
+
+**What changed** (`brain/screen_worker.py`, `brain/typed.py`, `core/safety.py`)
+- **Typing that sticks.** After text went into a text box the page gets its moment (until the window is still for 0.45 s, 1.2 s at
+  most). Then Voxling looks: a suggestion that *is* the typed text (the same words, or the one contact line with the typed address)
+  is picked at once; the Enter the model asked for is pressed now, not before; and the step's result says what the box holds, what
+  new thing on the page shows the text, or that a list is still open. A box that refuses a value is clicked and typed into without
+  another reply. Nothing is typed, and nothing it held is selected, before the keyboard is seen to be in that box: in "In the
+  background" the first click goes through the app's accessibility, and where that left the keyboard elsewhere the keys went nowhere
+  (in a mail page they would have been its shortcuts). The real mouse clicks then, after the one question for the whole job.
+- **Not the same again.** The same text does not go into the same box while it is still there or once the page took it, a second
+  time only after it was seen not to work and the box was emptied, and never a third time. A run of steps (one to six) done twice in
+  a row on a screen that looks the same is not begun a third time. The model is told why; the second such step ends the job with what
+  is in the way. Keys and scrolling that change the picture each time may repeat.
+- **More from one look.** Up to eight steps of one reply are carried out, each with a look before and after. When a box's list needs a
+  choice, the rest of the reply waits; after the decision model has picked the line, those steps go on without a second reply.
+- **Enter says what for, and is left out only in a box that is surely harmless** (`safety.enter_box`, `unsent_after_enter`). In a
+  chat app or page and in a mail app, Enter after typed text is asked about as before. It is left out only where the control with
+  the keyboard is a text box and every word of its name is a known one of a search box, a recipients line, a subject, a calendar
+  form's title, place, time and attendees, or (in a mail app) the mail's own text. A row, a link, a button, "Invite someone",
+  "Channel name", "Add people", a status or a topic are asked about. The question is "Send the message to …" (the name only when
+  the message box itself says it, else "… in <window>"), or "Press Enter on …" where Voxling cannot tell what Enter does. With Ctrl
+  or Alt it is asked wherever the keyboard is. An Enter that sent nothing (a search, a picked mention, a recipient, Shift+Enter)
+  no longer makes Voxling forget what it typed, so the Enter that sends is still asked about. Every other rule of the gate is as it
+  was.
+- **A click into a text box** puts the keyboard there (`executor.choose_click_action`), and the job's last log line has the real
+  number of turns, followed by one line of counts and seconds (model, quick, look, settle, check), without any text of the job.
+
+**After a review of the first version** (the same day, before any merge). Each point was made to fail in a test first.
+- *A chat message could go out with no question, two ways.* The whole name of the focused box was read, search words first: Slack
+  and Discord name the message box after the chat, so "Message to #job-search" was a search box and "Type to Wedding Guests" a guests
+  box. And every Enter emptied the note of what was typed, so after an Enter that was not asked about (on a mention's line, in the
+  search box) the Enter that sent was not asked about either. Both are closed by the rule above; the first version also left out
+  the question for every plain Enter in a mail app and for rows, links and buttons, and that is taken back.
+- *A text longer than 200 characters* was read back cut, called "not in it", and typed again. All of the box is read now, and what
+  cannot be read is said so.
+- *Two refusals anywhere ended a job*, and a text the page had once taken was refused in that box for good ("Running late" to Sam,
+  then to Alex). The count starts again after a step that changed the screen, and what the page made of a text holds only while the
+  page still shows it, under the same window title.
+- *A third wait, Backspace, arrow key, Tab or volume key was refused.* One step by itself is "the same again" only when it changed
+  nothing in the picture at full size both times; waits and keys that show nothing in the window are left out.
+- *Keys were put after a value that landed late* ("a@b.coa@b.co"): what a box holds is always selected first, once the keyboard is
+  seen in it.
+- *64 px was "one line" at any scaling.* The limit follows the display's scaling and the picture's.
+- *Text and Enter planned for the page went to a question that came up* after an earlier step of the same reply. A new "OK",
+  "Cancel", "Yes", or two new buttons that name something risky, end the reply.
+- Voxling presses no Enter the model did not ask for; the focus is read again when a question had taken the window from the front.
+
+**Measured** on the stand-in pages (`python -m voxling.bench --agent worker --tasks forms`), the real models, one run each:
+
+| job | before | after |
+|---|---|---|
+| add a guest by address and save | not done, 94 s, 17 steps, 12 replies | done, 14 s, 3 steps, 1 reply |
+| new event with title, time and guest | not done, 158 s, 54 steps, 23 replies | done, 16 s, 7 steps, 1 reply |
+| two places from suggestion lists, then search | done, 56 s, 21 steps, 8 replies | done, 14 s, 5 steps, 1 reply |
+| a sign-up form | done, 13 s, 5 steps, 1 reply | done, 13 s, 5 steps, 1 reply |
+| three presses in a settings window | done, 6 s, all quick | done, 6 s, all quick |
+
+These are in "Use my mouse". In "In the background", the mode the app starts with, the three form jobs are done in 15 s, 21 s and
+19 s, with one question for the mouse and keyboard. The first try in that mode found the keys going nowhere (one job of three not
+done, one saved by the model's own second try), which is what the look at the keyboard before typing is for.
+
+**Not reached.** The aims were 60% of steps quick, 1.5 s for the middle step and 4 s for a reply. Typed steps still come from the
+screen model (now together in one reply): 39% of the steps of the five jobs needed no reply, a step takes 2 to 4.6 s, and a reply takes
+4.6 to 6.5 s as before. A third of the time is that one reply; the check at the end is 0.7 to 2.9 s.
+
+**Not covered.** No real app was opened. To be seen in the real apps: that suggestions are list or menu lines of the same window,
+among the first 160 controls, named exactly the text or holding the address as a word, within 1.2 s; that a click on a web option
+through UI Automation fires the page's own handler; that Chrome refuses a value set directly (if it takes it, the page may not
+react as to keys, and the result says "holds" where no guest was made); that the focus is told on the box itself and not on a
+wrapper or on the offered line (on the line, Enter in a chat app is asked about as "Press Enter on …"); the real names of message
+boxes and of the event form's boxes (WhatsApp, Teams channels, other languages: a name with a word that is not known is asked
+about); how long a reply takes for the picture of a maximised window. A box higher than one line is not watched for the same text
+twice. The same message to a third person is held back in an app whose title never changes and whose sent messages are not among
+its controls.
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 
