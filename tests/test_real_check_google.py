@@ -470,6 +470,85 @@ def test_the_guests_field_is_tried_only_with_its_flag_and_nothing_is_saved(check
     assert page.emails == [] and page.invited == [] and page.events == before
 
 
+def guest_step(check, monkeypatch, tmp_path, **kw):
+    saved = []
+
+    class Watched(GooglePage):
+        def _do(self):
+            if self.job == "save":
+                saved.append(tuple(self.people))
+            super()._do()
+
+    page = calendar(cls=Watched, **kw)
+    before = copy.deepcopy(page.events)
+    code, data, text, filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    step = next(s for s in data["steps"] if s["step"] == "guest field")
+    typed = [value for ref, value in filled if ref == "guests"]
+    assert len(typed) == 1 and typed[0].endswith("@example.com") and typed[0] not in text and "example.com" not in text
+    assert saved and not any(saved) and page.emails == [] and page.invited == [] and page.events == before
+    assert not [p for p in page.pressed if "kim@example.com" in p]  # nothing of the user's own event's guest
+    return page, code, data, step
+
+
+def test_the_guest_step_tells_where_each_remove_is_and_which_one_it_took(check, monkeypatch, tmp_path):
+    """What the second real run could not tell (24 Dec 2026): which button named Remove got the press. The page here is
+    as that run showed it: a guest named by a button, a row and a text, a Remove that is on the line only with the focus
+    there, the meeting's own Remove at that height in the other column, and a Close known only by Google's id."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, guest_line=("button", "row", "text"),
+                                        remove_shows="focus", asks_discard=True)
+    facts = step["facts"]
+    assert code == 0 and step["state"] == "done" and facts["added"] and facts["removed"] and not facts["saved"], data
+    assert facts["before"] == {"rows_on_the_page": 0, "removes": 0, "meeting_button": False}
+    line = facts["line"]
+    assert line["named_by"] == ["button", "row", "text"] and line["line"] == {"role": "row", "width": 240, "height": 24}
+    assert line["named_inside_the_line"] == 2 and line["rows_on_the_page"] == 1 and line["rows_with_an_address"] == 1
+    assert line["meeting_button"] is True and line["takes"] is None  # no Remove on the line before the focus is there
+    assert line["removes"] == [{"where": "at its height, beyond an end", "px": 128, "whole_name": False, "words": 2,
+                                "names_the_guest": False, "google_id": "xRemRtcBu"}]
+    assert line["the_rule_before_took"] == 0  # the meeting's: what the skill pressed until then
+    assert facts["took_out"] == "with the focus on the line" and "unmeet" not in page.pressed
+    assert facts["after"]["still_named_by"] == [] and facts["after"]["rows_on_the_page"] == 0
+    # The meeting that came with the guest is still on the page, so it asks whether to discard: the check says Discard.
+    assert facts["close_by_name"] is False and facts["close_by_id"] is True and facts["after"]["meeting_button"] is True
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1}, "discard_known": True}
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
+    assert page.pressed.count("discard") == 1 and page.form is None
+    seen = step["page"]
+    assert seen["id_names"]["xCancelBu"] == ["", 0, 0] and seen["id_names"]["xRemRtcBu"][0] == ""
+    assert seen["id_names"]["xSaveBu"] == ["save", 4, 1]
+    assert seen["removes"] == {"named_so": 1, "begin_so": 1, "with_a_google_id": 1} and "eventedit" in seen["roles_of"]
+
+
+def test_a_guest_that_stays_listed_is_told_by_counts_and_its_page_is_discarded(check, monkeypatch, tmp_path):
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_needs="never", asks_discard=True)
+    facts = step["facts"]
+    assert code == 1 and step["state"] == "failed" and facts["added"] and not facts["removed"], data
+    assert "still listed after their own Remove was pressed" in facts["why"] and facts["took_out"] == ""
+    theirs, own_one = facts["line"]["removes"]  # the meeting's, in the other column, and the guest's own
+    assert theirs["google_id"] == "xRemRtcBu" and theirs["px"] == 128 and facts["line"]["takes"] == 1
+    assert own_one == {"where": "at its height, beyond an end", "px": 22, "whole_name": True, "words": 1,
+                       "names_the_guest": False, "google_id": ""}
+    assert facts["line"]["the_rule_before_took"] == 1  # with the Remove on the line from the start, the old rule took it too
+    assert facts["after"]["still_named_by"] == ["row"] and facts["after"]["rows_on_the_page"] == 1
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
+    assert states(data)["delete"] == "done" and data["left_behind"] == [] and "unmeet" not in page.pressed
+
+
+def test_a_note_of_who_was_taken_out_is_told_by_its_kinds(check, monkeypatch, tmp_path):
+    _page, code, _data, step = guest_step(check, monkeypatch, tmp_path, after_remove="note")
+    facts = step["facts"]
+    assert code == 0 and facts["removed"] and facts["took_out"] == "at once", step
+    assert facts["after"]["still_named_by"] == ["text"] and facts["after"]["new_on_the_page"] == {"button": 1, "text": 1}
+
+
+def test_a_question_on_close_that_has_no_discard_is_left_as_it_is(check, monkeypatch, tmp_path):
+    """Only a button whose whole name is a word for Discard is pressed, and only one of the question that came up."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, asks_discard=True, names={"discard": "Leave"})
+    facts = step["facts"]
+    assert facts["removed"] and facts["asked_on_close"]["discard_known"] is False and "discarded" not in facts
+    assert facts["page_closed"] is False and data["open_pages"] == ["guest field"] and "discard" not in page.pressed
+
+
 # =========================================================================== Google's bin, read and never changed
 
 

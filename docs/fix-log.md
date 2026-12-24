@@ -149,6 +149,41 @@ nothing sent, nothing else touched). What the real page showed that the stand-in
 - Still not seen on the real page: whether Enter makes a guest of the address, what the list under the guests field offers,
   how a guest's line reads, and Google's question about an email. The check never adds a guest.
 
+**The second run, with the guests field** (24 Dec, by the main session, the user having allowed it: a made-up address at
+example.com on the check's own event, never saved). Every other step done; the guest was added and could not be taken out.
+- **Adding works.** The address was put in the box, the list under it offered exactly one entry with that address, that entry
+  was pressed, and the guest was listed by the address. Enter was not needed, and nothing was typed key by key.
+- **What names a guest:** three kinds of things, a button, a row and a text. The stand-in had the row only.
+- **Why the guest stayed:** the file cannot say which button got the press, only this. No control of the page was named just
+  "Remove" at any read. A button whose name begins with a word for Remove was found at the first look, at the guest's height
+  (the focus was never put on the line), and pressed. Google's own button that takes the video meeting off (`xRemRtcBu`) was
+  on the page only after the guest was added: Google puts a meeting on an event that gets a guest. On the last read the page
+  still had its list of guests with two lines. The skill took the nearest button at that height that begins with Remove,
+  measured from whatever named the guest first, within a line's height above or below: that reaches a button of the other
+  column. So either the meeting's Remove was pressed (most likely), or the guest's own was and went unheard.
+- **Fixed for all three ways it can have been.** The Remove must be on the guest's own line (inside the row that names them,
+  or at its height a little beyond an end), and never one of the page's fixed controls (Google's own id). With none there, the
+  focus is put on the line and the line is read again. A press that leaves the guest listed is given once more with the focus
+  read to be on the line. And a guest whose line was a row is listed while a row names them: a note that says who was taken
+  out, with an Undo, is not the guest. Made to fail first: with the stand-in as the real page showed it, 15 tests failed on
+  `f869427` (13 new, 2 that were there).
+- **The page's Close** was not found by name (three presses in the step: Edit, the list's entry, Remove), so the page stayed
+  open. It is known by Google's own id (`xCancelBu`) now, before its name. Whether the page asks to discard when it is closed
+  the file cannot show: Close was never pressed. The stand-in can ask, and the check then answers Discard, on its own event's
+  page only.
+- **In a real Chrome** (the stand-in page): the focus that is put on a guest's line landed after a press that followed it at
+  once, so the second press waits until the snapshot of the controls says the focus is there (1.5 s at most).
+- **The check records next time**, as counts, kinds and sizes: what names the guest in the page's order, the line's size, and
+  of every button that begins with Remove where it is, whether it names the guest and whether it has a Google id; which one
+  the skill takes and which the rule before took; what still names the guest afterwards and the kinds of what is new on the
+  page; how the page's Close is known and what came up when it was pressed; of every control with a Google id whether
+  Voxling knows its name; and the roles of each kind of page.
+- Measured (Chrome, the stand-in, one run each): a guest taken out 5.8 s (5.2 to 5.4 before); with the Remove showing only
+  with the focus on the line 8.8 s; with a first press that goes unheard 10.4 s; the check with its guests step 66 s.
+- Not known still: which button the real page's guest has for Remove and what it is called, whether a press on it is heard
+  without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
+  to the user (it is not, today).
+
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
 | | before | after |
