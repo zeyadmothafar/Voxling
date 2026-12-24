@@ -241,7 +241,7 @@ def field_holds(page: Any) -> str:
     from . import google_calendar as gc
 
     box = page.named(gc._GUEST_FIELD)
-    value = gc.text_in(box) if box is not None else ""  # without the state a box that opens a list reads with
+    value = gc.text_in(box).strip() if box is not None else ""  # without the state a box that opens a list reads with
     return "" if box is None or value == " ".join(str(box.name or "").split()) else value
 
 
@@ -294,11 +294,13 @@ def list_under(page: Any, before: set) -> tuple[list[Any], bool]:
         time.sleep(ch.GAP_S)
 
 
-def clear_field(page: Any) -> bool:
-    """Empty the guests field again. True once it reads empty."""
+def clear_field(page: Any, typed: str = "") -> bool:
+    """Empty the guests field again. True once it reads empty. ``typed``: how the name got in (``Offered.typed``)."""
     from . import google_calendar as gc
 
-    for keys in (False, True):
+    # The way the name got in first: a page that heard only the keys still holds the name after an empty text was put
+    # in its box, though the box then reads empty (and a page that holds something may ask before it closes).
+    for keys in ((True, False) if typed == "keys" else (False, True)):
         if not field_holds(page):
             return True
         box = page.named(gc._GUEST_FIELD)
@@ -345,8 +347,8 @@ def _finder(hands: Any, stop: threading.Event | None) -> Any:
         def offered(self, said: str) -> Offered:
             return offered(self, said)
 
-        def clear(self) -> bool:
-            return clear_field(self)
+        def clear(self, typed: str = "") -> bool:
+            return clear_field(self, typed)
 
     today = events.NOW().date().isoformat()
     return Finder(hands, 0, {"day": today, "title": "", "at": "00:00", "which": ""}, True, stop, seconds=LOOKUP_S)
@@ -370,6 +372,11 @@ class Looked:
     offered: int = 0  # names for which there is something to choose from
     page: str = "none"  # none (it did not open) | closed | open (it was left open, with nothing saved)
     why: str = ""
+    # What the lists under the field were like, over all the names: counts and kinds, for the real-calendar check.
+    rows: int = 0  # lines with an address
+    nameless: int = 0  # lines without one
+    restless: int = 0  # lists that were still changing when they were read
+    typed: tuple[str, ...] = ()  # how each name got into the field: fill | keys | "" (it did not)
 
 
 async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -> tuple[list[Guest], Looked]:
@@ -417,8 +424,10 @@ async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -
                 log.info("guests: suggestions for a name: %d line(s) with an address, %d without, %s, typed by %s",
                          len(offered.rows), offered.nameless, "settled" if offered.settled else "still changing",
                          offered.typed or "nothing")
+                looked.rows, looked.nameless = looked.rows + len(offered.rows), looked.nameless + offered.nameless
+                looked.restless, looked.typed = looked.restless + (not offered.settled), (*looked.typed, offered.typed)
                 out[i] = judge(out[i], offered)
-                if not finder.clear():
+                if not finder.clear(offered.typed):
                     looked.why = "the guests field could not be emptied"
                     return out  # its page stays open, not saved
             finder.leave_page()

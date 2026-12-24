@@ -30,6 +30,11 @@ The user's limits, and how they are kept:
   text), nothing in it is picked, Enter is not pressed, and the field is emptied again. When that page then asks whether
   to discard what was not saved, the check answers Discard (that step only, its own event's page only, and only a button
   of the question that came up).
+- ``--guest-lookup`` (only with ``--guest-field``, and only when the user allows it too) also does what the skill does
+  for a guest it has no address for (``skills.guests.lookup``), with the same made-up name: it opens a blank new-event
+  page, types the name in its guests field, counts the lines under it, empties the field and closes the page with its
+  own Close. No event is made, nothing is picked, Enter is not pressed and Save is never pressed. A blank page that
+  does not close is left open, unsaved, and named in the result; no Discard is pressed there, as the skill presses none.
 - What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
   that a step left open without saving.
 
@@ -157,7 +162,7 @@ def when_words(day: date, at: str) -> str:
     return f"{day.day} {MONTHS[day.month - 1]} {day.year} at {clock}"
 
 
-def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
+def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> list[str]:
     lines = [
         f'make one event called "Voxling test <code>" (a random code) on {when_words(day, START)}, with no guests',
         "read that day (exactly one event has that title?), and open its card (show the event)",
@@ -170,6 +175,11 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
         lines.append(f'before that page is left: type the made-up name "{GUEST_NAME}" in that field, count the lines the '
                      "calendar suggests under it (counts and kinds only, never a line's text), pick nothing, press no Enter, "
                      "and empty the field again")
+    if guest_field and guest_lookup:
+        lines.append('look that made-up name up as the skill does for a guest without an address: open a blank new-event '
+                     "page, type the name in its guests field, count the lines under it (counts and kinds only), empty the "
+                     "field and close the page; no event is made, nothing is picked, no Enter and no Save are pressed, and a "
+                     "page that does not close is left open, unsaved")
     lines += ["delete it (yes only to the question that names this title), and read the day again",
               "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
@@ -193,7 +203,7 @@ def suggestions(page: Any, name: str) -> dict[str, Any]:
         roles[str(item.role)] = roles.get(str(item.role), 0) + 1
     return {"typed": got.typed or "no field", "held": bool(guests.field_holds(page)), "settled": bool(got.settled),
             "with_address": len(got.rows), "without_address": int(got.nameless), "new_roles": dict(sorted(roles.items())),
-            "cleared": bool(guests.clear_field(page))}
+            "cleared": bool(guests.clear_field(page, got.typed))}
 
 
 # --------------------------------------------------------------------------- what the page was like, in counts and kinds
@@ -714,7 +724,10 @@ class Check:
             try:
                 if before is not None:
                     facts["after"] = after_facts(page, page.read(), address, before)
-                if facts["removed"]:  # the field is as it was: what the calendar suggests for a name, in counts and kinds
+                # What the calendar suggests for a name, in counts and kinds. Also when the guest's Remove did not work
+                # (24 Dec 2026, the first run with this flag): the field itself is empty again once the address is a
+                # guest, and the page is left without saving either way.
+                if facts["added"]:
                     try:
                         facts["suggestions"] = suggestions(page, GUEST_NAME)
                     except ch.Stuck:
@@ -735,6 +748,34 @@ class Check:
         if not facts["page_closed"]:
             self.book.data["open_pages"].append("guest field")
         self.book.end("done" if ok else "failed", facts=facts)
+
+    async def guest_lookup(self) -> None:
+        """Only with ``--guest-field --guest-lookup``: the skill's own look-up of a guest it has no address for
+        (``skills.guests.lookup``), with the made-up name. A blank new-event page is opened, the name is typed in its
+        guests field, the list under it is counted, the field is emptied and the page is closed. Nothing is saved."""
+        from voxling.core.config import Settings
+        from voxling.skills import guests
+        from voxling.skills.base import SkillContext
+
+        self.book.begin("guest lookup")
+        ctx = SkillContext(settings=getattr(self.runner, "settings", None) or Settings(), request="")
+        try:
+            out, looked = await asyncio.wait_for(guests.lookup([guests.Guest(GUEST_NAME)], {"app": "google"}, ctx),
+                                                 max(5.0, min(STEP_S, self.left())))
+        except asyncio.TimeoutError:
+            self.book.data["open_pages"].append("guest lookup")  # it may be: nobody saw it close
+            self.book.end("timeout")
+            await asyncio.sleep(2.0)
+            return
+        one = out[0]
+        facts = {"page": looked.page, "why": self.book.clean(looked.why), "typed": [t or "no field" for t in looked.typed],
+                 "with_address": looked.rows, "without_address": looked.nameless, "still_changing": looked.restless,
+                 "taken": looked.took, "to_choose_from": len(one.options), "state": one.state}
+        if looked.page == "open":
+            self.book.data["open_pages"].append("guest lookup")
+        # Done: the page came, showed its guests field, was emptied and closed again. Who a made-up name fits is told in
+        # the counts; nobody is called that, so on the real calendar nobody is taken.
+        self.book.end("done" if looked.page == "closed" and not looked.why else "failed", facts=facts)
 
     @staticmethod
     def _close(page: Any) -> dict[str, Any]:
@@ -802,7 +843,7 @@ class Check:
             self.book.data["left_behind"].append(f'"{self.title}" {IN_BIN}')
         self.book.end("done" if facts.get("read") else "not read", facts=facts)
 
-    async def run(self, guest_field: bool, bin_: bool) -> None:
+    async def run(self, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> None:
         from voxling.skills import events
 
         book, when = self.book, when_words(self.day, START)
@@ -836,8 +877,10 @@ class Check:
         again = await self.mine()
         book.end("done" if again == found and found[0] == (self.first, START) else "not as asked",
                  facts={"events_of_this_run": None if again is None else len(again), "at_the_asked_time": found[0][1] == START})
-        for step in ("open", *CHANGES, "guest field"):
+        for step in ("open", *CHANGES, "guest field", "guest lookup"):
             if step == "guest field" and not guest_field:
+                continue
+            if step == "guest lookup" and not (guest_field and guest_lookup):
                 continue
             if self.left() < 10.0:
                 book.skip(step, "no time left: the deletion comes first")
@@ -851,6 +894,8 @@ class Check:
                                 {"action": "open", "title": self.title, "when": when})
             elif step == "guest field":
                 await self.guest_field()
+            elif step == "guest lookup":
+                await self.guest_lookup()
             else:
                 await self.change(step)
         # The deletion: of exactly one event with a title of this run, or of none.
@@ -900,29 +945,33 @@ def _outcome(book: Book) -> tuple[str, int]:
 
 
 async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = True, browser: str = "",
-              settings: Any = None) -> int:
+              settings: Any = None, guest_lookup: bool = False) -> int:
     """The whole check. Without ``real`` it prints what it would do and touches nothing. With it, ``browser`` is required:
     the check reads only that browser's windows that show Google Calendar."""
     if real and not browser.strip():
         print("Nothing was touched: name the browser that is signed in to Google Calendar with --browser (Chrome, Edge or Brave).")
         return 1
+    if guest_lookup and not guest_field:
+        print("Nothing was touched: --guest-lookup is a part of --guest-field, and is not done without it.")
+        return 1
     own_home = None
     if real and not any(os.environ.get(name) for name in ("VOXLING_HOME", "VAYKE_HOME")):
         own_home = os.environ["VOXLING_HOME"] = tempfile.mkdtemp(prefix="voxling-real-check-")
     try:
-        return await _run(real, out, guest_field, bin_, browser, settings)
+        return await _run(real, out, guest_field, bin_, browser, settings, guest_lookup)
     finally:
         if own_home is not None:
             os.environ.pop("VOXLING_HOME", None)
             shutil.rmtree(own_home, ignore_errors=True)
 
 
-async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any) -> int:  # noqa: C901
+async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any,  # noqa: C901
+               guest_lookup: bool = False) -> int:
     from voxling.skills import events
 
     day = events.NOW().date() + timedelta(days=AHEAD_DAYS)
     print("Voxling's check of its calendar skill in Google Calendar" + ("" if real else " (NOT run: add --real)"))
-    for line in would_do(day, guest_field, bin_):
+    for line in would_do(day, guest_field, bin_, guest_lookup):
         print("  - " + line)
     if not real:
         return 0
@@ -998,7 +1047,7 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     watchdog.start()
     check = Check(book, SkillRunner(settings or Settings()), day, title, browser)
     try:
-        await asyncio.wait_for(check.run(guest_field, bin_), LIMIT_S)
+        await asyncio.wait_for(check.run(guest_field, bin_, guest_lookup), LIMIT_S)
     except asyncio.TimeoutError:
         book.data["outcome"] = "timed out"
         book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')
@@ -1020,7 +1069,8 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     for line in book.data["left_behind"]:
         print("left behind: " + line)
     for step in book.data["open_pages"]:
-        print(f"left open: a browser tab with the unsaved page of the check's own event (after: {step})")
+        what = "a blank new-event page, unsaved" if step == "guest lookup" else "the unsaved page of the check's own event"
+        print(f"left open: a browser tab with {what} (after: {step})")
     return code
 
 
@@ -1029,13 +1079,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--real", action="store_true", help="do it, in the user's real Google Calendar; without it nothing is touched")
     p.add_argument("--guest-field", action="store_true", help="also type a made-up address in the guests field of its own "
                    "event and remove it again, without saving (only when the user has allowed it)")
+    p.add_argument("--guest-lookup", action="store_true", help="with --guest-field: also look a made-up name up on a blank "
+                   "new-event page, as the skill does for a guest without an address; nothing is saved (only when the user "
+                   "has allowed it)")
     p.add_argument("--no-bin", action="store_true", help="do not read Google's bin at the end")
     p.add_argument("--browser", default="", help="required with --real: the browser that is signed in to Google Calendar, as the "
                    "user would name it (Chrome, Edge, Brave). Only its windows that show Google Calendar are read")
     p.add_argument("--out", default="", help="the JSON result (default: a file in the temporary folder)")
     args = p.parse_args(argv)
     out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "voxling-real-check-google-calendar.json"
-    return asyncio.run(run(real=args.real, out=out, guest_field=args.guest_field, bin_=not args.no_bin, browser=args.browser))
+    return asyncio.run(run(real=args.real, out=out, guest_field=args.guest_field, bin_=not args.no_bin, browser=args.browser,
+                           guest_lookup=args.guest_lookup))
 
 
 if __name__ == "__main__":

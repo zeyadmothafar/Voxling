@@ -14,8 +14,8 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never
-in the real Google Calendar, Teams or Outlook).
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` of 24 Dec merged in; not
+merged into `main`; tried on stand-ins only, never in the real Google Calendar, Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
 list of names in the app or during the execution. Can the app type names and check the suggested names from Teams or Gmail calendar
@@ -68,18 +68,38 @@ It is never given to a model: the model passes the names as they were said, and 
 or an address; tests read the log for both. Every new string is in en, ar, es, fr and nl; an address reads left to right in a
 right-to-left window.
 
-**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (47: the resolver, the suggestion list, the whole request
-from the words to the saved event, the comparison after Save, the log), `test_guests_office.py` (9), `test_guest_card_ui.py` (15),
-`test_people_page.py` (10), `test_real_check_guest_names.py` (5). Each of the accuracy cases has a test: Ann and Joann, two
-Mohameds, Mohamed and Mohammed, Arabic and Latin spelling, a first name that fits two, a list that has not finished loading (and
-what a reader that believes the first line would have taken), and an address the page rewrote.
+**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (71: the resolver, the suggestion list, the whole request
+from the words to the saved event, the comparison after Save, the log), `test_guests_live.py` (27, the voice's paths),
+`test_guests_office.py` (9), `test_guest_card_ui.py` (15), `test_people_page.py` (10), `test_real_check_guest_names.py` (13). Each
+of the accuracy cases has a test: Ann and Joann, two Mohameds, Mohamed and Mohammed, Arabic and Latin spelling, a first name that
+fits two, a list that has not finished loading (and what a reader that believes the first line would have taken), and an address
+the page rewrote.
+
+**After `main` of 24 Dec was merged in** (questions and consent, a step the voice names, steps that can't ask), the card was tried
+on each of those paths with the real skill on the stand-in page (`test_guests_live.py`):
+- The voice's own call: one question, the card on it with every whole address, saved only after a yes heard after it. "Yes,
+  invite them" is a yes; "yes, but only Sara", "yes and add kim at example dot com" and "not Omar" save nothing with the guests
+  as they stood, and the voice is told the words. A bare "invite them", with no yes in it, is no answer yet: the card stays up.
+- The card waits its two minutes where a plain question has given up, and an address typed on it then is the one invited.
+- A yes kept from a dropped connection does not answer a card that went up while the voice was away.
+- `office.calendar_event` is one of the skills the voice may name for a whole request. It then starts at once and still stops
+  at the card: the worker's model is not asked, and nothing is saved before the yes. A change of guests is never started by name.
+- A step that has no way to ask (`runner.QUIET`) makes no event with guests at all.
+
+**A fault the wider stand-in tests found.** A page that hears only keys (the name is typed key by key there) still held the name
+after the look-up "emptied" its box by putting an empty text in it: the box read empty, the page did not know. The box is now
+emptied the way the name got in (`guests.clear_field`). The stand-in's boxes read as the real ones did on 24 Dec ("collapsed"
+when empty, the text and "expanded" while the list is open), and the look-up is tried on both kinds of box, hearing either way.
 
 **Only the real apps can show**
 - Whether a blank new-event page opens at `/r/eventedit`, shows its guests field to UI Automation, and closes again without a
   question about discarding.
 - What the list under the guests field reads as: the role of a line, whether a line holds the address beside the name, and
   whether a name put in the field through accessibility opens the list at all or needs keys. The check
-  (`scripts/real_checks/google_calendar.py --guest-field`) now counts that list for a made-up name; it was not run with `--real`.
+  (`scripts/real_checks/google_calendar.py --guest-field`) now counts that list for a made-up name, also when the guest's Remove
+  did not work (as in the first real run with that flag); it was not run with `--real` from this branch. With `--guest-lookup`
+  beside it (off unless given, and only when the user allows it too) the check does the skill's own look-up of that made-up name
+  on a blank new-event page, which is closed again and never saved: the one run that shows the first point above.
   For nobody's name the list is most likely empty: the shape of a real line shows only with a name of someone the account knows.
 - How a saved event's card lists its guests (by address or by name, and the organiser's own line).
 - Whether the card window keeps the keyboard where it was on a real desktop, and takes it on a click into a box.
