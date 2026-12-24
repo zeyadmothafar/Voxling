@@ -129,6 +129,40 @@ branch as it was)
   a browser tab of its own, works only in that tab, and never closes, reloads or redirects a tab. In a browser window
   whose tab in front is the one that was there before, nothing is pressed. A sign-in ends the part, and nothing is
   typed: only the title, the day and the times of its own event form are ever filled in.
+- **The first check against the real Teams (24 Dec, commit `443dd1a`, run by the main session): which Teams was right,
+  and neither the app nor Chrome made an event.** What its result files show, and what changed:
+  - *The Teams app.* The form was opened, and the window's controls were read nine times in 13.7 s; every reading ran
+    into the 1.5 s limit and came in part, without the form. Cause: `event_form` read a form only from
+    `UIAElements.snapshot`, which reads every control with its value and stops at 1.5 s. Now a reading in part is
+    followed by the page's (`_from_page`: every name in one call, then the form's own five fields asked what they hold),
+    and a window whose page showed the form is read that way for the rest of the job (`_controls`, `Before.slow`). The
+    steps that fill a form in read it the same way (`_Read`). What is not known: whether the real form's fields have
+    names of their own on the page; if they do not, the page shows no form and the answer is "could not read" as before.
+  - *Teams in Chrome, by its link.* The form read right ("title right, day two, start 21:00, shown as field"), and 1.6 s
+    later the job ended "unsaved" with no press: the one reading made then named no Save button, and only a reading in
+    part was ever made again. Now whatever is missing is looked for again for `READ_S`; Save may be a menu item, carry a
+    shortcut after its name, or have no name of its own (it is then found by the text inside it and pressed as the
+    window's controls give it); two in view are never pressed (`events.save_button`, `event_form._save_control`). The log
+    says what is named like Save, in kinds. Which of these the real form is, is not known: the result had no such fact.
+  - *"day two"* was one field holding a day in numbers alone (1/7/2027), which is two days until the order is known. It
+    counts as right when one of them is the day asked for and the other is not today, as before; the log now says both.
+  - *The Calendar button.* In the tab it was pressed and no calendar that `view_of` knows showed within 4 s; in the look
+    afterwards it was pressed with the check's own form open, because the page did not name it as a form
+    (`form_open`). Now a form counts with a menu item or a bare text for Save, or with a start day and a start time
+    field, and before the button is pressed the window's controls are asked as well (`form_in_controls`). Whether the
+    press does nothing or the real calendar is not recognised is still not known: the look now logs how it was pressed
+    and what the page has instead (`press_via`, `nav_like`, `nav`, `date_names`, `typed`). In the morning's log the page
+    after Save had 535 items and no calendar, and the form's page in Chrome had 453: the same kind of page, so the
+    form may simply have been open still.
+  - *What the stand-ins had wrong:* a form that always read whole and at once, a button called Save that was there with
+    its fields, and a Calendar button that either opened a calendar Voxling knows or did nothing at all. The tests'
+    Teams now has each of these (`cut_form`, `save_role`, `save_name`, `unnamed_save`, `save_after`, `two_saves`,
+    `unnamed_title`): 19 tests failed on `443dd1a`. In a real Chrome with every reading of the controls cut short
+    (`HARD_BUDGET_S` 0.03 s) the event in the tab failed before ("the form was filled in: no") and is made in 15.6 s now.
+  - *The check.* A form that Teams' link left open in the app is named (the link counts as an act: nothing is pressed
+    for it); after a make that did not end saved a step that only reads writes what the window shows of a form
+    (`*_form_facts`: both readings, their seconds, the fields by kind, what is named like Save or Send); a Teams that
+    it started is given up to 15 s to settle before anything is made; result version 3.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

@@ -1193,11 +1193,27 @@ def read_form(elements: list[Any], subject: str, start: datetime) -> tuple[bool 
     return form.judge(subject, start) if form is not None else (None, "")
 
 
-def save_button(elements: list[Any]) -> Any:
-    """The form's Save button (enabled, named exactly Save in a language Voxling speaks), or None. Never Send."""
-    found = [e for e in elements if getattr(e, "role", "") == "button" and getattr(e, "enabled", True)
-             and " ".join(str(getattr(e, "name", "") or "").casefold().split()) in SAVE_NAMES]
-    return found[0] if len(found) == 1 else None
+_SHORTCUT = re.compile(r"\s*[(\[,]?\s*(?:ctrl|strg|alt|cmd)\s*\+\s*[^)\]]{1,12}[)\]]?\s*$", re.I)
+
+
+def plain_name(name: Any) -> str:
+    """A control's name in lower case, without the keyboard shortcut some pages write after it ("Save (Ctrl+S)")."""
+    return " ".join(_SHORTCUT.sub("", str(name or "")).casefold().split())
+
+
+def save_like(name: Any) -> bool:
+    return plain_name(name) in SAVE_NAMES
+
+
+def save_button(elements: list[Any], offscreen: Any = ()) -> Any:
+    """The form's Save control, or None: enabled, named exactly Save in a language Voxling speaks (a keyboard shortcut
+    after it or not), a button, or a menu item as a command bar has them. Never Send. ``offscreen``: the ``n`` of the
+    ones out of view (a page lists those too); one in view is taken before them. Two that can be it: none, so that
+    another form's Save is never pressed."""
+    found = [e for e in elements if getattr(e, "role", "") in ("button", "menuitem") and getattr(e, "enabled", True)
+             and save_like(getattr(e, "name", ""))]
+    seen = [e for e in found if getattr(e, "n", None) not in offscreen] or found
+    return seen[0] if len(seen) == 1 else None
 
 
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:

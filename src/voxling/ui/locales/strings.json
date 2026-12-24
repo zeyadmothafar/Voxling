@@ -4525,12 +4525,12 @@
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1331",
+    "where": "src/voxling/skills/calendar_check.py:1378",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1331"
+    "where": "src/voxling/skills/calendar_check.py:1378"
   },
   {
     "text": "Voxling could not find a file like that.",
@@ -4942,7 +4942,7 @@
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1245",
+    "where": "src/voxling/skills/events.py:1261",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {

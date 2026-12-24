@@ -173,6 +173,13 @@ class TeamsWindow(EventWindow):
     def show(self, item):
         return super().show(item)
 
+    def value(self, item):
+        """What one field of the form holds, asked of that field alone (``page`` gives names only)."""
+        if self.new is None:
+            return None
+        ref = item.ref[1] if isinstance(item.ref, tuple) else item.ref
+        return next((value for role, _name, value, _rect, key in self._form() if key == ref and role != "button"), None)
+
 
 class TeamsApp:
     """Teams with one or more windows; also the hands, which act in the window an item is from."""
@@ -218,6 +225,10 @@ class TeamsApp:
 
     def leave(self, item):
         (item.ref[0] if isinstance(item.ref, tuple) else self.windows[0]).leave(item)
+
+    def value(self, item):
+        window = item.ref[0] if isinstance(item.ref, tuple) else None
+        return window.value(item) if hasattr(window, "value") else None
 
     def show(self, item):
         return item.ref[0].show(item)

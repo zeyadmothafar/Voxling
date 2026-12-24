@@ -328,13 +328,28 @@ def day_view_button(page: Any) -> Any:
 
 
 def form_open(page: Any) -> bool:
-    """A new event's form is on the page: leaving it could lose what the user typed."""
+    """A new event's form is on the page: leaving it could lose what the user typed. Its title field with its start (a
+    field, or the quick form's one button) and its Save or Send, or with a start day and a start time field. On 24 Dec
+    2026 the real Teams' form, read right field by field, had no button a page calls Save: so a menu item counts, and
+    the bare text of a control that has no name of its own."""
     fields = [i for i in page.items if i.role in ("field", "combobox")]
-    return (any(i.role == "button" and _flat(i.name) in _FORM_BUTTONS for i in page.items)
-            and any(_FORM_TITLE.search(i.name) for i in fields)
-            and (any(_FORM_START.search(i.name) for i in fields)  # its start field, or the quick form's one button
-                 or any(i.role == "button" and dates_of(i.name, date(2000, 1, 1))[0] and len(clocks_of(i.name)) == 2
-                        and not is_entry(i) for i in page.items)))
+    if not any(_FORM_TITLE.search(i.name) for i in fields):
+        return False
+    starts = sum(1 for i in fields if _FORM_START.search(i.name))
+    quick = any(i.role == "button" and dates_of(i.name, date(2000, 1, 1))[0] and len(clocks_of(i.name)) == 2
+                and not is_entry(i) for i in page.items)
+    named = any(i.role in ("button", "menuitem", "text") and events.plain_name(i.name) in _FORM_BUTTONS for i in page.items)
+    return starts >= 2 or (named and (starts >= 1 or quick))
+
+
+def page_kinds(page: Any, near: date) -> dict[str, int]:
+    """Counts of what a page has that a calendar would have, for the log when none could be told: buttons that say next
+    or previous, how many of those ``view_of`` takes, names that are a date and nothing else, fields."""
+    like = [i for i in page.items if i.role in ("button", "link")
+            and (_cut(_NEXT, dates_of(i.name, near)[1])[1] or _cut(_PREV, dates_of(i.name, near)[1])[1])]
+    return {"nav_like": len(like), "nav": sum(1 for i in like if _nav(i, near) is not None),
+            "date_names": sum(1 for i in page.items if only_dates(i, near)),
+            "typed": sum(1 for i in page.items if i.role in ("field", "combobox"))}
 
 
 # --------------------------------------------------------------------------- the entry
@@ -515,7 +530,17 @@ class WindowReader:
         """True: pressed. False: refused before anything happened. None: the app had the press and raised an error, so it
         may have worked (23 Dec 2026: an event was gone, and the press "failed"): only the page can tell."""
         got = self.uia.act(item, "invoke")
+        self.last_via = str(getattr(got, "via", "") or "")  # which way it was pressed (a kind), for the log
         return True if got.ok else None if getattr(got, "sent", False) else False
+
+    def fields(self, hwnd: int) -> list[Any]:
+        """The window's controls as UI Automation numbers them, with what each field holds: only what is in view, and
+        cut when the window is too big to read in time (``uia.last_stats``)."""
+        return list(self.uia.snapshot(None, hwnd, limit=400).elements)
+
+    def value(self, item: Any) -> str | None:
+        """What one field holds, asked of that control alone (``page`` gives names only). None: it could not be read."""
+        return self.uia.full_text(item, 400)
 
     def show(self, item: Any) -> bool:
         return bool(self.uia.act(item, "scroll").ok)
@@ -607,6 +632,9 @@ class _Looker:
             f["step"] = "form"
             return self.out("unknown", "a new event's form is open there, and leaving it could lose what is in it")
         if self.view is None:
+            if self.form_in_controls():
+                f["step"] = "form"
+                return self.out("unknown", "a new event's form is open there, and leaving it could lose what is in it")
             f["step"] = "open"
             why = self.open_calendar()
             if why:
@@ -630,6 +658,23 @@ class _Looker:
                 return self.not_found(best, scanned)
         return self.show(best)
 
+    def form_in_controls(self) -> bool:
+        """A form that the page's names do not show (24 Dec 2026: the Calendar button was pressed with the form of a new
+        event open, which the page did not name as one): before that button is pressed, the window's controls are
+        asked as well, where the reader can read them."""
+        fields = getattr(self.r, "fields", None)
+        if fields is None:
+            return False
+        from . import event_form
+
+        try:
+            form = event_form.read(list(fields(self.hwnd)), self.today)
+        except Exception:  # noqa: BLE001 - a window that went away: the page was read, and says what it shows
+            return False
+        found = form is not None and bool(form.titles) and bool(form.days or form.starts)
+        self.facts["form_in_controls"] = found
+        return found
+
     def open_calendar(self) -> str:
         """The Calendar view from whatever view the app shows, with its own Calendar button: "" when a calendar shows,
         else why not. A press is only believed when the window changed: on 24 Dec 2026 the button was pressed five times,
@@ -649,6 +694,7 @@ class _Looker:
                      calendar_in_view=button.n not in self.page.offscreen)
             got = self.r.press(button)
             f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
+            f["press_via"] = str(getattr(self.r, "last_via", "") or "?")
             if got is False:
                 continue
             pressed = True
@@ -657,6 +703,7 @@ class _Looker:
                 return ""
             changed = changed or _changed(was, _shape(self.page))
             f["changed_after_press"] = changed
+            f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
             if changed:
                 break  # something opened: another press could close it again
         if not pressed:

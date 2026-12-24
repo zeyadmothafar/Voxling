@@ -33,8 +33,9 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -191,7 +192,10 @@ class Form:
     def logged(self, subject: str) -> str:
         """For the log: never the title."""
         title = {True: "right", False: "other", None: "unread"}[self.title_right(subject)]
-        return (f"title {title}, day {self.day or ('two' if self.days else 'unread')}, start "
+        # A day written in numbers alone ("1/7/2027") is two days until the order of its numbers is known.
+        day = self.day or ("unread" if not self.days else " or ".join(map(str, sorted(self.days[0]))) if len(self.days) == 1
+                           else f"{len(self.days)} controls that differ")
+        return (f"title {title}, day {day}, start "
                 f"{self.start or ('two' if self.starts else 'unread')}, shown as {self.kind or 'nothing known'}")
 
 
@@ -291,6 +295,84 @@ def _fields_whole(hands: Any, hwnd: int) -> tuple[list[Any], bool]:
     return elements, _whole(hands)
 
 
+def _from_page(hands: Any, hwnd: int, web: bool) -> tuple[list[Any], bool] | None:
+    """The window's controls from its page: every name in one call, and what the form's own fields hold asked of each of
+    them (a handful). What is in view only, as the other reading gives it; a field of the form that is out of view
+    counts when none in view is for the same thing. None: the page could not be read, or these hands can't ask a field."""
+    value = getattr(hands, "value", None)
+    if value is None:
+        return None
+    try:
+        page = hands.page(hwnd, web)
+    except Exception:  # noqa: BLE001 - a window that went away
+        return None
+    if page.error or not page.items:
+        return None
+    keys = {id(i): ch.field_key(i) for i in page.items
+            if i.role in ("field", "combobox") and not getattr(i, "secure", False)}
+    in_view = {key for i in page.items if (key := keys.get(id(i))) and i.n not in page.offscreen}
+    out, whole = [], not page.cut
+    for item in page.items:
+        key = keys.get(id(item))
+        if not key:
+            if item.n not in page.offscreen:
+                out.append(item)
+            continue
+        if item.n in page.offscreen and key in in_view:
+            continue
+        try:
+            text = value(item)
+        except Exception:  # noqa: BLE001
+            text = None
+        whole = whole and text is not None
+        out.append(replace(item, value=text or ""))
+    return out, whole
+
+
+def _controls(hands: Any, hwnd: int, web: bool = False, was: "Before | None" = None) -> tuple[list[Any], bool]:
+    """(the window's controls, whether that is all of them). First as UI Automation numbers them, which reads every
+    control with what it holds; a window too big for that in its time comes back in part. On 24 Dec 2026 the real Teams
+    app's did so nine times out of nine with a new event's form open, and none of the nine showed the form. So a
+    reading in part is followed by the page's (``_from_page``), and a window whose page showed the form that way is read
+    that way for the rest of the job (``was.slow``): the reading that only comes in part costs 1.5 s each time."""
+    hands = getattr(hands, "inner", hands)  # ``_Read``: these are the hands themselves
+    slow = was.slow if was is not None else None
+    elements: list[Any] = []
+    if slow is None or hwnd not in slow:
+        elements = _fields(hands, hwnd)
+        if _whole(hands):
+            return elements, True
+    paged = _from_page(hands, hwnd, web)
+    if paged is None:
+        return elements, False
+    if slow is not None and hwnd in slow:
+        return paged
+    form = read(paged[0], events.NOW().date())
+    if form is None or not (form.titles or form.starts):
+        return elements, False  # no form on the page either: what the reading in part gave, which proves nothing
+    if slow is not None:
+        slow.add(hwnd)
+    log.info("the window's controls were read only in part (%d of them); its page shows the form, and is read from here on",
+             len(elements))
+    return paged
+
+
+class _Read:
+    """The hands, whose ``fields`` reads a window the way that works for it (``_controls``): for the steps that fill a
+    form in, here and in ``calendar_change``, which ask for a window's fields and get them from its page when its
+    controls only come in part. In a real browser with every such reading cut short, the form was read and then not
+    filled in: the steps that fill it had asked the other way and got nothing."""
+
+    def __init__(self, hands: Any, web: bool, was: "Before | None") -> None:
+        self.inner, self._web, self._was = getattr(hands, "inner", hands), web, was
+
+    def fields(self, hwnd: int) -> list[Any]:
+        return _controls(self.inner, hwnd, self._web, self._was)[0]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
 # --------------------------------------------------------------------------- what was there before
 
 
@@ -305,6 +387,7 @@ class Before:
     whole: bool = False  # events out of view were listed too
     until: float = 0.0  # ``time.monotonic()`` by which the user is to hear how it ended; 0: no such limit
     stop: threading.Event | None = None  # the user's stop: nothing is pressed or filled in once it is set
+    slow: set[int] = field(default_factory=set)  # windows whose controls only come in part: their page is read (``_controls``)
 
     @property
     def stopped(self) -> bool:
@@ -336,7 +419,7 @@ def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
     began = time.monotonic()
     for w in place.windows(new_only=True):
         try:
-            form = read(hands.fields(w.hwnd), start.date())
+            form = read(_controls(hands, w.hwnd, place.web, out)[0], start.date())
             if form is not None and (form.days or form.starts):
                 out.forms[w.hwnd] = form
             # The calendar too, however slow the window is: without it an event that lands on today can't be told from
@@ -378,7 +461,7 @@ def _check(hands: Any, subject: str, start: datetime, seconds: float, was: Befor
         now = time.monotonic()
         new = old = None
         for w in place.windows():
-            form = read(_fields(hands, w.hwnd), start.date())
+            form = read(_controls(hands, w.hwnd, place.web, was)[0], start.date())
             if form is None or not (form.days or form.starts or form.title_right(subject)):
                 continue
             right, seen = form.judge(subject, start)
@@ -403,21 +486,21 @@ def _check(hands: Any, subject: str, start: datetime, seconds: float, was: Befor
         return (False, old, "before") if old else (None, "")
     if was.stopped:
         return new[2], new[3]  # as it reads: nothing is put right after the user's stop
-    return _put_right(hands, new[0].hwnd, subject, start, *new[1:], place=place, stop=was.stop)
+    return _put_right(hands, new[0].hwnd, subject, start, *new[1:], place=place, stop=was.stop, was=was)
 
 
 def _put_right(hands: Any, hwnd: int, subject: str, start: datetime, form: Form, right: bool | None, seen: str,
-               place: Place = APP, stop: threading.Event | None = None) -> tuple:
+               place: Place = APP, stop: threading.Event | None = None, was: "Before | None" = None) -> tuple:
     """The new form's day and start time, set in its own controls and read back."""
     if form.title_right(subject) is not True or (form.days and form.day is None) or (form.starts and not form.start):
         return right, seen  # not surely the new form, or two forms at once
     plan = {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}
     why = ""
     try:
-        ch._Window(hands, hwnd, plan, place.web, stop=stop, seconds=SET_S).set_start(start)
+        ch._Window(_Read(hands, place.web, was), hwnd, plan, place.web, stop=stop, seconds=SET_S).set_start(start)
     except ch.Stuck as exc:
         why = f"; {exc}"
-    form = read(_fields(hands, hwnd), start.date()) or form
+    form = read(_controls(hands, hwnd, place.web, was)[0], start.date()) or form
     right, seen = form.judge(subject, start)
     log.info("the form was put right: %s, it reads: %s", "yes" if right is True else "no", form.logged(subject))
     return right, seen + ("" if right is True else why)
@@ -446,12 +529,13 @@ def save(subject: str, start: datetime, seconds: float, was: Before | None = Non
 def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before, place: Place) -> tuple:
     began = time.monotonic()
     until = was.until or began + READ_S + seconds + LOOK_S + MAX_STRAYS * STRAY_S
-    ready, partial = _ready(hands, subject, start, was, place)
+    ready, why = _ready(hands, subject, start, was, place)
     if was.stopped:
         return "stopped", "it was stopped before Save was pressed"
     if not ready:
-        return "unsaved", ("the Teams window could not be read in time, so Save was not pressed" if partial else
-                           "the Teams form shows no Save button Voxling can press")
+        return "unsaved", {"partial": "the Teams window could not be read in time, so Save was not pressed",
+                           "form": "the Teams form did not read right any more, so Save was not pressed",
+                           "save": "the Teams form shows no Save button Voxling can press"}[why]
     _old, window, form, button = min(ready, key=lambda r: r[0])  # the new one before one that was open already
     pressed = hands.press(button)
     if pressed is False:
@@ -461,7 +545,7 @@ def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before
     at = time.monotonic()
     # All of ``seconds``, also when the time for the whole job is up. Cut to what the clock had left, a form that was
     # still closing was read once, 0.4 s after Save, and told as "open and NOT saved" of an event Teams saved a moment later.
-    closed = _closed(hands, window.hwnd, form, start.date(), seconds, place, was.stop)
+    closed = _closed(hands, window.hwnd, form, start.date(), seconds, place, was.stop, was)
     took = time.monotonic() - at
     log.info("after Save: the form %s after %.1f s%s", "closed" if closed else "is still open", took,
              ", %.1f s past the time for the job" % (time.monotonic() - until) if time.monotonic() > until else "")
@@ -471,40 +555,81 @@ def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before
     return _look(hands, window.hwnd, subject, start, was, place, until)
 
 
-def _ready(hands: Any, subject: str, start: datetime, was: Before, place: Place) -> tuple[list[tuple], bool]:
-    """(the forms that read right and show their Save button, whether a window was read only in part). The form was read
-    right a moment ago, so a reading that ran out of time is made again, for ``READ_S``: on 24 Dec 2026 one such reading,
-    with no control in it, ended a job as "no Save button", and the form stayed open."""
+def _ready(hands: Any, subject: str, start: datetime, was: Before, place: Place) -> tuple[list[tuple], str]:
+    """(the forms that read right and show their Save control, why there is none: "partial" a window was read only in
+    part, "form" no form reads right, "save" one does and shows no Save). The form was read right a moment ago, so
+    whatever is missing is looked for again, for ``READ_S``. On 24 Dec 2026 a reading that ran out of time, with no
+    control in it, ended a job as "no Save button"; and in a browser the real form's fields read right and the one
+    reading made right after named no Save, which ended it at once."""
     end = time.monotonic() + READ_S
-    told = False
+    told = None
     while True:
-        ready, partial = [], False
+        ready, why, seen = [], "", ""
         for w in place.windows():
-            elements, whole = _fields_whole(hands, w.hwnd)
-            partial = partial or not whole
+            elements, whole = _controls(hands, w.hwnd, place.web, was)
+            if not whole:
+                why = "partial"
             form = read(elements, start.date())
             if form is None or form.judge(subject, start)[0] is not True:
                 continue
-            button = _save_button(hands, w.hwnd, elements, place)
+            button, seen = _save_control(hands, w.hwnd, elements, place)
             if button is not None:
                 ready.append((was.leftover(w.hwnd, form), w, form, button))
-        if ready or not partial or time.monotonic() >= end or was.stopped:
-            return ready, partial
-        if not told:
-            told = True
-            log.info("before Save: the window was read only in part; reading it again")
+            elif not why:
+                why = "save"
+        why = "" if ready else why or "form"
+        said = {"partial": "the window was read only in part", "form": "no form reads right", "save": "no Save control",
+                "": ""}[why]
+        if ready or time.monotonic() >= end or was.stopped:
+            if not ready:
+                log.info("before Save: %s%s", said, seen)
+            return ready, why
+        if told != (why, seen):
+            told = why, seen
+            log.info("before Save: %s%s; reading it again", said, seen)
         time.sleep(GAP_S)
 
 
-def _save_button(hands: Any, hwnd: int, elements: list[Any], place: Place) -> Any:
-    if not place.web:
-        return events.save_button(elements)
-    page = hands.page(hwnd, True)  # from the page alone: a browser can have a Save of its own
-    return events.save_button(page.items) if not page.error else None
+def _kinds(items: list[Any], offscreen: Any = ()) -> str:
+    """"2 button, 1 text out of view": what kinds of controls these are, for the log. Never a name."""
+    kinds = Counter(f"{i.role}{'' if getattr(i, 'enabled', True) else ' off'}{' out of view' if i.n in offscreen else ''}"
+                    for i in items)
+    return ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items())) or "nothing"
+
+
+def _save_control(hands: Any, hwnd: int, elements: list[Any], place: Place) -> tuple[Any, str]:
+    """(the form's Save control or None, what there is that is named like Save: kinds, for the log). Looked for among
+    the window's controls and on its page. A page lists only what has a name of its own; a control that is named by
+    the text inside it shows there as that text alone, and is then pressed as the window's controls give it."""
+    if not place.web:  # a browser can have a Save of its own: there the page says which one is the form's
+        button = events.save_button(elements)
+        if button is not None:
+            return button, ""
+    try:
+        page = hands.page(hwnd, place.web)
+    except Exception:  # noqa: BLE001
+        return None, ", the page could not be read"
+    if page.error or not page.items:
+        return None, ", the page could not be read"
+    like = [i for i in page.items if events.save_like(i.name) and i.role not in ("field", "combobox")]
+    seen = f", named like Save on the page: {_kinds(like, page.offscreen)}"
+    button = events.save_button(page.items, page.offscreen)
+    if button is not None:
+        return button, seen
+    inside = [i for i in like if i.n not in page.offscreen and i.role not in ("button", "menuitem")]
+    if len(inside) == 1:
+        x, y, w, h = _rect(inside[0])
+        cx, cy = x + w / 2, y + h / 2
+        around = [e for e in _fields(hands, hwnd) if e.role in ("button", "menuitem") and getattr(e, "enabled", True)
+                  and events.save_like(e.name) and _rect(e)[0] <= cx <= _rect(e)[0] + _rect(e)[2]
+                  and _rect(e)[1] <= cy <= _rect(e)[1] + _rect(e)[3]]
+        if len(around) == 1:
+            return around[0], seen + ", pressed as the control around that text"
+    return None, seen
 
 
 def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place: Place,
-            stop: threading.Event | None = None) -> bool:
+            stop: threading.Event | None = None, was: "Before | None" = None) -> bool:
     """After Save was pressed: has the form closed? A whole reading of the window without the form says so, or the window
     being gone. A reading that ran out of time does not: the page is then asked whether it still shows a form."""
     end = time.monotonic() + seconds
@@ -515,7 +640,7 @@ def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place:
             time.sleep(GAP_S)
         if not any(w.hwnd == hwnd for w in place.windows()):
             return True  # the form had a window of its own, which closed
-        elements, whole = _fields_whole(hands, hwnd)
+        elements, whole = _controls(hands, hwnd, place.web, was)
         now = read(elements, day)
         if now is None or now.mark != form.mark:
             if whole:
@@ -740,6 +865,7 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
         return None
     was = _before(hands, subject, start, place)
     was.until, was.stop = until, stop
+    hands = _Read(hands, True, was)  # from here on a window's fields are read the way that works for it
     if hwnd in was.forms:  # the user's own, not saved: never filled in, never saved, and no second one beside it
         return Web("left", was.forms[hwnd].judge(subject, start)[1], "tab", hwnd=hwnd)
     if cc.view_of(page, today) is None:  # its chat, or another view: the calendar first
@@ -767,7 +893,7 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
         return None
     end = time.monotonic() + NEW_FORM_S
     while True:
-        form = read(_fields(hands, hwnd), start.date())
+        form = read(_controls(hands, hwnd, True, was)[0], start.date())
         if form is not None and form.titles and (form.days or form.starts):
             break
         if time.monotonic() >= end or stop.is_set():
@@ -784,7 +910,7 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
     try:
         _fill_at_once(hands, hwnd, subject, start, stop)
         took.append(time.monotonic())
-        form = read(_fields(hands, hwnd), start.date())
+        form = read(_controls(hands, hwnd, True, was)[0], start.date())
         if not stop.is_set() and (form is None or form.judge(subject, start)[0] is not True):
             _fill_title(hands, hwnd, setter, subject)  # what did not take, one field at a time
             _set_start(hands, hwnd, setter, start)
@@ -796,7 +922,7 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
     took.append(time.monotonic())
     if stop.is_set():  # the user's stop: the form stays as far as it got, and Save is never pressed
         return Web("stopped", how="tab", hwnd=hwnd)
-    form = read(_fields(hands, hwnd), start.date())
+    form = read(_controls(hands, hwnd, True, was)[0], start.date())
     right, seen = form.judge(subject, start) if form is not None else (None, "the form can't be read any more")
     log.info("teams in the browser: the form was filled in: %s, in %s s (at once, one field at a time, its end), it reads: %s",
              "yes" if right is True else "no", ", ".join(f"{b - a:.1f}" for a, b in zip(took, took[1:])),
@@ -962,7 +1088,7 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
                 log.info("teams in the browser: Teams' launcher page showed; its button for the web app was %s",
                          "pressed" if pressed else "not pressed")
                 break
-            form = read(_fields(hands, w.hwnd), start.date())
+            form = read(_controls(hands, w.hwnd, True, was)[0], start.date())
             if form is not None and (form.days or form.starts or form.title_right(subject)) and not was.leftover(w.hwnd, form):
                 target = w
                 break
