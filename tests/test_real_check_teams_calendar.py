@@ -614,7 +614,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 6
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 7
 
 
 # =========================================================================== after the second run against the real Teams
@@ -873,3 +873,227 @@ def test_a_more_that_hides_nothing_of_the_day_does_not_keep_the_check_from_seein
     assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][-1])
     assert result["left_behind"] == [] and desktop.entries == [THEIRS]
     assert any("more all 1 above 1" in line for line in result["steps"][-1]["log"]), result["steps"][-1]["log"]
+
+
+# =========================================================================== after the fourth run against the real Teams
+#
+# 24 Dec 2026, 22:54: nine of ten steps ok. In the real Teams' week four names read as "+N more" and none could be
+# placed, so no look there could say "not there"; and a new event was not on its week for ten seconds. Before any more
+# is guessed, the check tells what is there (--probe: it makes nothing and presses nothing but the Calendar button), and
+# whether an event comes with time or with the calendar drawn anew (--watch: the first look after Save only reads).
+
+
+class Told(Both):
+    """Hands that also say what a control is inside of, as the real reader does."""
+
+    def parents(self, item, limit=6):
+        return [("group", ""), ("button", "Standup with Sam, 9:00 AM to 10:00 AM"), ("group", "Thursday, January 7, 2027"),
+                ("list", "Calendar grid"), ("pane", "Private words here")][:limit]
+
+
+def test_the_probe_reads_the_calendar_makes_nothing_and_presses_nothing(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS, at(TODAY, "09:00", "10:00", "Standup with Sam"), at(TODAY, "09:00", "10:00", "Private words here")],
+                    hwnd=5, kind="fields", folds=True, heads=True, view_list=True)
+    app = Told(window)
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert got == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_probe": "ok"}, result["steps"]
+    assert window.pressed == [] and window.clicked == [] and window.new is None and len(window.entries) == 3
+    assert result["probe"] is True and result["left_behind"] == [] and not result["refused"] and result["asked"] == []
+    facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
+    assert facts["view"] == {"unit": "week", "dated": True, "shows_today": True, "next": True, "previous": True}
+    assert facts["day_headings"]["n"] == 7 and facts["day_headings"]["in_one_row"] == 7
+    assert facts["scrolled"] == "put back" and window.top == 800 and 2 <= len(facts["stops"]) <= mod.STOPS
+    found = facts["as_found"]
+    # Of the two events at one time only the first shows in a week; the other is behind the "+1 more".
+    assert found["events"]["n"] == 1 and found["hours"]["scale"] == 24 and found["hours"]["out_of_view"] > 0
+    (more,) = found["more"]
+    assert more["role"] == "button" and more["form"] == "+N word" and more["n"] == 1 and more["text"] == "<n> more"
+    assert more["goes_on"] == "" and more["column"] == 3 and more["where"] == "in the days" and more["in_view"] is True
+    assert more["in_what_scrolls"] is True and more["above_hours_proven"] is False
+    assert more["inside_of"] == ["group: unnamed", "button: event", "group: date", "list: words: calendar grid", "pane: 3 word(s)"]
+    assert facts["views_the_skill_takes"] == {"day": 0, "work week": 0, "week": 1, "month": 0}
+    assert {"role": "button", "name": "week", "words": 1, "in_view": True, "enabled": True, "w": 60, "h": 30,
+            "where": "above the days", "taken_as_a_view": True} in facts["toolbar"]
+    assert any(t["name"] == "today" and not t["taken_as_a_view"] for t in facts["toolbar"])
+    assert all(len(stop["more"]) <= 1 and "events" in stop for stop in facts["stops"])
+    # The tests' Teams lists its events wherever it is scrolled: no stop lists one that was not listed before it.
+    assert all(stop["events_not_listed_before"] == 0 and stop["events_no_longer_listed"] == 0 for stop in facts["stops"])
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    for private in ("Budget", "Standup", "Sam", "Private", "words here", "Microsoft Teams", "January", mod.PREFIX):
+        assert private not in text, private
+
+
+def test_the_probe_says_when_a_scroll_lists_events_that_were_not_listed_before(monkeypatch, tmp_path):
+    """A page that makes only the hours it shows: the look's scroll is what finds an event there. Whether the real
+    Teams is such a page is what these two counts say."""
+    mod = load()
+    window = Window([THEIRS, at(TODAY, "22:00", "22:30", "Late one")], hwnd=5, kind="fields", heads=True, virtual=True)
+    wire(Both(window), monkeypatch)
+    result = asyncio.run(mod.run(mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)))
+    facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
+    assert facts["scrolled"] == "put back" and window.pressed == []
+    found, stops = facts["as_found"]["events"]["n"], facts["stops"]
+    assert found == len([e for e in window.entries if e[1] == TODAY and 8 * 60 <= e[2] < 17 * 60])  # what 08:00 to 17:00 shows
+    assert max(stop["events_not_listed_before"] for stop in stops) == 1  # the one at 22:00, once its hour is in view
+    assert max(stop["events_no_longer_listed"] for stop in stops) == found
+    assert "Late one" not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
+def test_the_probe_opens_the_calendar_view_with_its_button_and_goes_to_no_other_day(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, at=TODAY + timedelta(days=21))
+    window.showing = False  # Teams shows its chat
+    wire(Both(window), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_probe": "ok"}
+    assert window.pressed == ["Calendar"] and window.clicked == [] and window.at == TODAY + timedelta(days=21)
+    facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
+    assert facts["view"]["shows_today"] is False and facts["view"]["unit"] == "week"
+
+
+def test_in_a_run_that_only_reads_the_guard_lets_nothing_through_but_the_calendar_button(monkeypatch, tmp_path):
+    from voxling.skills import web
+
+    mod = load()
+    sent: list[tuple] = []
+
+    class Hands:
+        uia = None
+
+        def press(self, item):
+            sent.append(("press", item.name))
+            return True
+
+        def click(self, hwnd, item):
+            sent.append(("click", item.name))
+            return True
+
+        def leave(self, item):
+            sent.append(("leave", item.name))
+
+        def fill(self, item, text):
+            sent.append(("fill", item.name))
+
+    monkeypatch.setattr(cc, "READER", Hands)
+    monkeypatch.setattr(ch, "HANDS", Hands)
+    for name in ("LAUNCH",):
+        monkeypatch.setattr(events.browsers, name, lambda *a: (sent.append(("launch", a[-1])), (True, "Opened"))[1])
+    monkeypatch.setattr(web, "OPENER", lambda uri: (sent.append(("open", uri)), (True, "Opened"))[1])
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda uri, progid: (sent.append(("in teams", uri)), (True, ""))[1])
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY, probe=True)
+    back = mod._guard_and_time(check)
+    try:
+        hands = cc.READER()
+        calendar = Element(1, "button", "Calendar", screen_rect=(0, 100, 80, 50))
+        with check.open_step():
+            for n, name in enumerate(("Go to next week January 4, 2027", "Go to previous week", "Week", "Day", "Today",
+                                      "New event", "Save", "Delete", "Budget, 9:00 AM to 10:00 AM", "More options")):
+                item = Element(10 + n, "button", name, screen_rect=(0, 0, 80, 30))
+                assert hands.press(item) is False and hands.click(5, item) is False, name
+            hands.leave(calendar)
+            assert sent == []
+            assert hands.press(calendar) is True and hands.click(5, calendar) is True
+            assert hands.press(Element(3, "link", "Calendar", screen_rect=(300, 400, 80, 20))) is False  # one in a message
+            assert hands.parents(calendar) == []  # hands that do not tell
+            # No form is opened, by a link either, and nothing is typed, whatever the step allows.
+            check.may_fill, check.step_open = True, mod.STEP.get()
+            form = "https://teams.microsoft.com/v2/#/l/meeting/new?subject=x"
+            assert events.browsers.LAUNCH(None, form)[0] is False and web.OPENER("msteams:/l/meeting/new?subject=x")[0] is False
+            assert events.OPEN_IN_TEAMS("msteams:/l/meeting/new?subject=x", "AppX")[0] is False
+            assert hands.fill(Element(30, "field", "Add title"), "anything") is None
+        assert sent == [("press", "Calendar"), ("click", "Calendar")]
+        assert check.refused[mod.PROBE_ONLY] == 18 and check.refused[mod.NOT_CALENDAR] == 6 and "form_link" not in check.acts
+    finally:
+        back()
+
+
+def test_of_a_name_only_the_words_of_the_fixed_list_are_ever_written():
+    mod = load()
+    assert mod._spelled(mod._tokens("+2 more events below")) == "<n> more events below"
+    assert mod._spelled(mod._tokens("3 more on Thursday with Zed")) == "<n> more on <weekday> with ?"
+    assert mod._spelled(mod._tokens("+12 más")) == "<n> mas"
+    assert mod.name_kind("button", "Budget with Sam, 9:00 AM to 10:00 AM", TODAY) == "event"
+    assert mod.name_kind("text", "Thursday, January 7, 2027", TODAY) == "date"
+    assert mod.name_kind("text", "7 PM", TODAY) == "hour"
+    assert mod.name_kind("button", "+2 more", TODAY) == "more"
+    assert mod.name_kind("group", "", TODAY) == "unnamed"
+    assert mod.name_kind("list", "Calendar grid, week view", TODAY) == "words: calendar grid week view"
+    assert mod.name_kind("group", "Lunch with Sam on January 7", TODAY) == "6 word(s), with a date"
+    assert mod.name_kind("group", "Secret project", TODAY) == "2 word(s)"
+
+    def page(*items):
+        return SimpleNamespace(items=[Element(n, role, name, screen_rect=rect) for n, (role, name, rect) in enumerate(items, 1)],
+                               offscreen=set(), scrollers=[])
+
+    tools = mod.tool_facts(page(("button", "Switch your calendar view", (700, 5, 60, 30)),
+                                ("combobox", "Week", (800, 5, 60, 30)),
+                                ("button", "Week of the secret launch", (100, 300, 200, 30)),
+                                ("button", "Weekly sync, 9:00 AM to 10:00 AM", (100, 400, 200, 30)),
+                                ("text", "Week", (800, 12, 40, 16)), ("text", "Day shift notes", (100, 500, 200, 16)),
+                                ("row", "Week view filter", (0, 600, 200, 30)),
+                                ("button", "Go to next week January 4, 2027", (300, 5, 30, 30)),
+                                ("text", "Thursday, January 7, 2027", (500, 62, 100, 16)),
+                                ("text", "Friday, January 8, 2027", (640, 62, 100, 16))), TODAY)
+    assert [(t["role"], t["name"], t["where"]) for t in tools] == [
+        ("button", "switch your calendar view", "above the days"), ("combobox", "week", "above the days"),
+        ("button", "has: week", "left of the days"), ("text", "week", "above the days")]
+    assert tools[2]["words"] == 5 and tools[1]["taken_as_a_view"] is True and tools[0]["taken_as_a_view"] is False
+
+    folded = page(("button", "2 more events below", (510, 880, 80, 16)), ("text", "Thursday, January 7, 2027", (500, 62, 100, 16)),
+                  ("text", "Friday, January 8, 2027", (640, 62, 100, 16)), ("button", "وَ 3 المزيد", (20, 300, 50, 16)),
+                  ("button", "+1 more with Zed", (650, 0, 0, 0)))
+    folded.scrollers = [Element(90, "group", "", screen_rect=(100, 100, 1000, 800))]
+    first, second, third = mod.fold_facts(folded, SimpleNamespace(), TODAY)
+    assert (first["form"], first["n"], first["text"], first["goes_on"], first["column"]) == ("N word", 2, "<n> more", "events below", 0)
+    assert first["where"] == "in the days" and first["edge"] == "bottom" and first["in_what_scrolls"] is True
+    assert "inside_of" not in first and "against_scale" not in first  # hands that do not tell; no hour scale was read
+    assert (second["form"], second["n"], second["where"], second["column"]) == ("word N", 3, "left of the days", -1)
+    assert (third["form"], third["goes_on"], third["where"], third["w"]) == ("+N word", "with ?", "no place", 0)
+    assert "zed" not in str([first, second, third]).casefold() and "secret" not in str(tools).casefold()
+
+
+def test_with_watch_the_first_look_after_save_only_reads_and_the_waits_are_put_back(monkeypatch, tmp_path):
+    mod = load()
+    monkeypatch.setattr(mod, "WATCH_S", 0.3)
+    window = Window([THEIRS], hwnd=5, kind="fields", shows_on_load=2)
+    wire(Both(window), monkeypatch)
+    was = cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S
+    seen: list[tuple] = []
+    look = cc.look
+    monkeypatch.setattr(cc, "look", lambda *a, **k: (seen.append((cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S)),
+                                                     look(*a, **k))[1])
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, watch=True)
+    result = asyncio.run(mod.run(check))
+    assert (cc.FRESH_TURN, cc.FRESH_S, ef.LOOK_S, events.TOTAL_S) == was and cc.FRESH_TURN is True
+    assert set(seen) == {(False, 0.6, 2.8, was[3] + 0.3)}  # while it ran: no turn, and the job had the watch's time more
+    got = states(result)
+    assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
+    assert result["watch"] == {"seconds": 0.3} and result["left_behind"] == [] and window.entries == [THEIRS]
+    made = {s["step"]: s for s in result["steps"]}["app_make"]
+    watch = [line.split("calendar watch: ")[1] for line in made["log"] if "calendar watch:" in line]
+    first_look = next(line for line in made["log"] if "calendar look:" in line)
+    # The first look went to the event's week (two presses) and then only read: the event did not show there.
+    assert "reloads off" in first_look and "unknown" not in first_look and watch[0].count(">") == 2 and "+" not in watch[0]
+    assert made["looks"] == 3 and watch[-1].rstrip().endswith("+2")  # found once the week was left and come back to
+
+
+def test_probe_goes_with_neither_clean_nor_watch_and_without_real_it_only_prints(monkeypatch, tmp_path, capsys):
+    mod = load()
+    monkeypatch.setattr(mod, "run", lambda check: (_ for _ in ()).throw(AssertionError("it must not run")))
+    for bad in (["--probe", "--watch"], ["--probe", "--clean-title", f"{mod.PREFIX} AB12CD", "--day", "2027-01-07"],
+                ["--watch", "--clean-title", f"{mod.PREFIX} AB12CD", "--day", "2027-01-07"], ["--probe", "--only", "pick"]):
+        with pytest.raises(SystemExit):
+            mod.main(bad)
+    capsys.readouterr()
+    assert mod.main(["--probe", "--only", "app"]) == 0
+    said = capsys.readouterr().out
+    assert "read the Calendar view (app), make nothing, press nothing but the Calendar button" in said and "--watch" in said
+    for clash in ({"probe": True, "watch": True}, {"probe": True, "clean": {"title": f"{mod.PREFIX} AB12CD", "day": "2027-01-07"}},
+                  {"watch": True, "clean": {"title": f"{mod.PREFIX} AB12CD", "day": "2027-01-07"}}):
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "r.json", ("app",), today=TODAY, **clash)

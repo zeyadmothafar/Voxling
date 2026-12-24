@@ -691,8 +691,9 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
     if not new and until - time.monotonic() >= SPARE_S:
         # Its own day once more. On 24 Dec 2026 the real Teams had the new event on its day a few seconds after this
         # job had said "could not be confirmed": it was not there for the seven seconds of the first look, and there
-        # once the week had been left (for today) and come back to.
-        again = cc.look(hands, hwnd, subject, day, at, page_only=place.web, show=False,
+        # once the week had been left (for today) and come back to. A look for an event that may still be on its way
+        # (``fresh``): it waits for it, and turns the calendar once more, where a plain look reads once and ends.
+        again = cc.look(hands, hwnd, subject, day, at, fresh=True, page_only=place.web, show=False,
                         seconds=min(AGAIN_S, until - time.monotonic()))
         log.info("its own day once more: %s", again.state)
         if again.state == "found" and (not there or (again.match is not None and again.match.copies > there)):

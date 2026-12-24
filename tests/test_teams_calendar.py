@@ -91,19 +91,23 @@ class Window(TeamsWindow):
     on the "day" itself. ``heads``: the days have headings. ``folds``: in a week, of events of one day at one time only
     the first shows, with a "+1 more" beside it; the Day view shows them all. ``view_list``: the views are in a list
     that a button named for the view showing opens; ``dead_views``: which takes the press and opens nothing, as a
-    button that opens a list does in a real browser, and opens for a click."""
+    button that opens a list does in a real browser, and opens for a click.
+
+    As it was in the fourth check against it: ``shows_after_s``: a saved event shows so many seconds after Save,
+    whatever is pressed meanwhile (it was not on its week for ten seconds)."""
 
     def __init__(self, entries=(), *, dead_calendar=False, new_button="New event", read_s=0.0, url="https://teams.microsoft.com/v2/",
                  closes_after=0.0, fill_s=0.0, save_keeps=False, cut_form=False, save_role="button", save_name="",
                  unnamed_save=False, save_after=0.0, two_saves=False, unnamed_title=False, click_opens=False,
                  dead_moves=False, settles=0, shows_on_load=0, shows_after_today=False, more_at="", heads=False,
-                 folds=False, view_list=False, dead_views=False, **kw):
+                 folds=False, view_list=False, dead_views=False, shows_after_s=0.0, **kw):
         kw = {"at": TODAY, **kw}
         super().__init__(entries, **kw)
         self.shows_on_load, self.shows_after_today, self.more_at, self.heads = shows_on_load, shows_after_today, more_at, heads
         self.folds, self.view_list, self.list_open, self.dead_views = folds, view_list, False, dead_views
         self.held: tuple | None = None  # the saved event, while the calendar does not show it yet
         self.loads = 0  # how often its week was drawn since Save
+        self.shows_after_s, self.stored_at = shows_after_s, 0.0
         self.dead_calendar, self.new_button, self.read_s, self.url = dead_calendar, new_button, read_s, url
         self.closes_after, self.fill_s, self.save_keeps = closes_after, fill_s, save_keeps
         self.cut_form, self.save_role, self.save_name, self.unnamed_save = cut_form, save_role, save_name, unnamed_save
@@ -119,6 +123,8 @@ class Window(TeamsWindow):
         if self.closing is not None and time.monotonic() >= self.closing and self.new is not None:
             self.closing = None
             self._store()
+        if self.held is not None and self.shows_after_s and time.monotonic() >= self.stored_at + self.shows_after_s:
+            self.held = None
 
     def put(self, *a, **k):
         self.opened = time.monotonic()
@@ -127,8 +133,9 @@ class Window(TeamsWindow):
     def _store(self):
         super()._store()
         self.drawing = self.settles
-        if self.shows_on_load or self.shows_after_today:
+        if self.shows_on_load or self.shows_after_today or self.shows_after_s:
             self.held, self.loads = self.entries[-1], int(self._week(self.at) == self._week(self.entries[-1][1]))
+            self.stored_at = time.monotonic()
 
     @staticmethod
     def _week(day):

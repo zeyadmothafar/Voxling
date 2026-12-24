@@ -1341,6 +1341,22 @@ class UIAElements:
         except Exception:  # noqa: BLE001 - "cannot tell" is "not on top"
             return False
 
+    def parents(self, element: Element, limit: int = 6) -> list[tuple[str, str]]:
+        """What ``element`` is inside of, the nearest first: (role, name) of up to ``limit`` of its parents in the raw
+        tree, as far as the app tells them. ``[]`` when that cannot be established.
+
+        Reads only. For telling what a control belongs to (an event's own box, a day's column) where its place on
+        the screen does not say. The names are for the caller's own judging, in memory: never log them. Nothing of
+        a password field is given.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return list(self._submit(lambda ctx: self._parents(ctx, ref, max(0, min(int(limit), 12))), 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell" is "none known"
+            return []
+
     def is_selected(self, element: Element) -> bool | None:
         """Is this radio button (or tab, or row) the chosen one now? None when it does not say."""
         ref = getattr(element, "ref", None)
@@ -2652,6 +2668,26 @@ class UIAElements:
         except (ctx.COMError, OSError, ValueError):
             return False
         return False
+
+    @staticmethod
+    def _parents(ctx: _Ctx, ref: _Ref, limit: int) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        try:
+            walker = ctx.auto.RawViewWalker
+            cursor = walker.GetParentElement(ref.el)
+            for _ in range(limit):
+                if not cursor:
+                    break
+                try:
+                    role = _ROLE_BY_TYPE.get(cursor.CurrentControlType, "group")
+                    name = "" if cursor.CurrentIsPassword else _WS.sub(" ", str(cursor.CurrentName or "")).strip()[:PAGE_NAME_MAX]
+                except (ctx.COMError, OSError, ValueError):
+                    role, name = "group", ""
+                out.append((role, name))
+                cursor = walker.GetParentElement(cursor)
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        return out
 
     def _focused(self, ctx: _Ctx, frame: Frame | None, hwnd: int | None) -> Element | None:
         w32 = _w32()

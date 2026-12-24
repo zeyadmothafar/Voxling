@@ -62,6 +62,10 @@ KEEP_S = 30.0  # a look that has just ended is not made again for so long: its a
 MOVE_S = 2.5  # the calendar showing the day after its buttons were pressed
 SETTLE_S = 1.2  # entries load a moment after the day: how long to wait for one before scrolling through the day
 FRESH_S = 5.0  # the same for an event saved a moment ago: half of it, a turn away and back, then the other half
+# The turn away and back in a look after Save. Off only where it is to be measured whether an app shows a new event by
+# itself (``scripts/real_checks/teams_calendar.py --watch``): the look then only reads, for all of its first wait.
+FRESH_TURN = True
+WATCH_MARKS = 48  # marks of one look's timeline (``_Looker.note``), at most
 CLICKS_AT = 3  # clicks sent to one place in one look, at most
 TIDY_S = 4.0  # shutting a list of views the look opened and putting its view back: its own time, after the look's
 KEPT_S = 90.0  # how long a view that was kept for the event it shows is remembered as changed, for the looks after it
@@ -802,6 +806,13 @@ class WindowReader:
         self.last_why = "" if self.last_to else "not sent"
         return bool(self.last_to)
 
+    def parents(self, item: Any, limit: int = 6) -> list[tuple[str, str]]:
+        """(role, name) of what ``item`` is inside of, the nearest first; [] when the app does not tell. Reads only."""
+        try:
+            return list(self.uia.parents(item, limit))
+        except Exception:  # noqa: BLE001
+            return []
+
     def fields(self, hwnd: int) -> list[Any]:
         """The window's controls as UI Automation numbers them, with what each field holds: only what is in view, and
         cut when the window is too big to read in time (``uia.last_stats``)."""
@@ -925,6 +936,9 @@ class _Looker:
         self.lost_at = 0.0  # when the last move was sent that the calendar was not seen to make
         self.unit_was = ""  # the view the look changed away from ("week"); "" when it changed none
         self.list: tuple | None = None  # the list of views the look opened and has not seen shut again
+        self.began = time.monotonic()
+        self.marks: list[str] = []  # the look's timeline (``note``): times, counts and signs, never a name
+        self.noted: tuple[float, bool | None] = (-9.0, None)  # the last reading that was noted: when, and what it showed
 
     # -- small steps
 
@@ -965,13 +979,39 @@ class _Looker:
             self.wait(READ_GAP_S)
 
     def match(self) -> Match | None:
-        self.entries.update((i.name, "") for i in self.page.items if is_entry(i))
+        on_page = [i.name for i in self.page.items if is_entry(i)]
+        self.entries.update((name, "") for name in on_page)
         if self.view is None:
             return None
         self.names.update(i.name for i in self.page.items if i.role not in ("field", "combobox", "document", "window"))
         for kind, count in folds(self.page, self.day, bool(self.at)).items():
             self.fold[kind] = max(self.fold.get(kind, 0), count)
-        return find_entry(self.page, self.view, self.title, self.day, self.at)
+        best = find_entry(self.page, self.view, self.title, self.day, self.at)
+        self.note(best is not None and best.kind == "found", len(on_page))
+        return best
+
+    def note(self, shown: bool | None, count: int = 0) -> None:
+        """One mark of the look's timeline, for the log of a look after Save or Delete (``look``): a reading of the
+        asked day's view as "2.4-6" (2.4 s into the look the event was not on the page, which had 6 events; "+" when
+        it was), a press or a click the look sent as "5.8>" (``shown`` None). Readings about a second apart, the first
+        one after every press, and every one that differs from the one before. On 24 Dec 2026 the real Teams showed a
+        new event about ten seconds after Save, after the week had been left and come back to twice: these marks say
+        whether an event comes with time or with the calendar being drawn anew."""
+        at = time.monotonic() - self.began
+        if shown is None:
+            mark = f"{at:.1f}>"
+            self.noted = (-9.0, None)
+        else:
+            if self.view is None or self.view.first is None or not self.view.covers(self.day):
+                return  # other days: not a reading of the asked day
+            if shown == self.noted[1] and at - self.noted[0] < 0.9:
+                return
+            mark = f"{at:.1f}{'+' if shown else '-'}{count}"
+            self.noted = (at, shown)
+        if len(self.marks) < WATCH_MARKS:
+            self.marks.append(mark)
+        elif len(self.marks) == WATCH_MARKS:
+            self.marks.append("...")
 
     def hides(self) -> bool:
         """Can an event of the day be one that this view does not show? A month hides them; so does a "+2 more" that
@@ -1012,7 +1052,10 @@ class _Looker:
         sent to one of the calendar's own controls (``may_click``), with nothing open over the calendar, and at most
         ``CLICKS_AT`` times at one place in a look; ``click_held`` says which of these kept one back (a kind)."""
         if way != "click":
-            return self.r.press(item)
+            got = self.r.press(item)
+            if got is not False:
+                self.note(None)
+            return got
         f = self.facts
         x, y, w, h = item.screen_rect
         at = (int(x + w // 2) // 8, int(y + h // 2) // 8)
@@ -1021,6 +1064,7 @@ class _Looker:
             if self.r.click(self.hwnd, item):
                 self.clicks[at] += 1
                 f["click_to"] = str(getattr(self.r, "last_to", "") or "?")
+                self.note(None)
                 return True
             held = str(getattr(self.r, "last_why", "") or "not sent")
         f["click_to"], f["click_held"] = "not sent", held
@@ -1128,6 +1172,9 @@ class _Looker:
                             continue
             unread = ""
             if best is None or best.kind != "found":
+                # Also in a view that may hide events of the day and has no Day view, where "not there" can not be
+                # the answer: an event that the page only lists once its hours are in view is found by this scroll
+                # and by nothing else.
                 unread, seen = self.scan()
                 if seen is not None and (best is None or seen.kind == "found"):
                     best = seen
@@ -1149,7 +1196,8 @@ class _Looker:
         week is drawn anew was found two looks later."""
         first = FRESH_S / 2 if self.fresh else SETTLE_S
         if self.fresh and not self.reloaded:
-            first = max(SETTLE_S, min(first, self.left() - 2 * MOVE_S))
+            # Without the turn (``FRESH_TURN``) only what comes after the wait keeps its time: a scroll through the day.
+            first = max(SETTLE_S, min(first, self.left() - (2 * MOVE_S if FRESH_TURN else 2.0)))
         return first
 
     def folded(self) -> bool:
@@ -1178,6 +1226,9 @@ class _Looker:
         "" when it is; whether it was turned and came back)."""
         view, f = self.view, self.facts
         if self.reloaded or view is None or view.first is None or view.unit not in ("day", "week", "work week", "month"):
+            return "", False
+        if not FRESH_TURN:
+            f["reloads"] = "off"
             return "", False
         if (view.next if view.next is not None else view.prev) is None:
             return "", False
@@ -1727,6 +1778,9 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
         out.facts["shown"] = f"{day} {out.match.time}"
     if out.state == "unknown" and looker.left() < 0.5:
         out.facts["out_of_time"] = True  # it had ``seconds``, and they were over: a look with more time can still tell
+    if (fresh or was is not None) and looker.marks:
+        # When the event was on the page and when the look pressed something: times, counts and signs only.
+        log.info("calendar watch: %s", " ".join(looker.marks))
     log.info("calendar look: %s in %.1f s (%s)", out.state, time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in out.facts.items()))
     return out
