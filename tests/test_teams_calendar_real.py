@@ -61,10 +61,11 @@ CASES = {
     # the third check against the real Teams: the saved event shows on its week only once the week was left and come
     # back to. One look, a turn away and back in it, and the event is confirmed
     "app_late": ("app", "&formdelay=900&savedelay=300&shows=2", {}, "saved", APP_S + 3.0),
-    # "is it there?" of an event that is not, with a "+1 more" over the hours of its day, or in the bar at the side:
-    # neither can hide an event that has a time, so the answer is "not there" (DAY: the day asked about)
+    # "is it there?" of an event that is not, with a "+1 more" over the hours of its day: it is proven to be above the
+    # hours that were read, where an event that has a time is not, so the answer is "not there" (DAY: the day asked
+    # about). One in the bar at the side is only drawn elsewhere, which proves nothing: "not known"
     "check_more_above": ("check", "&more=above&moreday=DAY", {}, "absent", CHECK_S),
-    "check_more_side": ("check", "&more=side", {}, "absent", CHECK_S),
+    "check_more_side": ("check", "&more=side", {}, "unknown", CHECK_S),
     # two events of that day at that time, of which the week shows one and "+1 more": found in the Day view, which the
     # list of views opens; and "not there" only once the Day view was read
     "check_folded": ("check", "&fold=1&views=list&event=Review%7CDAY%7C19:00%7C20:00&event=dummy%20event%7CDAY%7C19:00%7C20:00",
@@ -74,6 +75,11 @@ CASES = {
     # a new event behind another one of that time (what an earlier check left): confirmed in the Day view
     "app_behind_another": ("app", "&formdelay=900&savedelay=300&fold=1&views=list&event=Review%7CDAY%7C19:00%7C20:00", {},
                            "saved", APP_S),
+    # the review of 2d63725: a card lies over the Calendar button, which only a click opens: the click is not sent,
+    # the card gets nothing, and the answer says why
+    "show_covered": ("show", "&open=chat&deadcal=press&cover=1", {}, "not shown", SHOW_S + 2.0),
+    # ... and a Calendar button with the id the real Teams gives its own is clicked first: no press for nothing
+    "show_calendar_by_id": ("show", "&open=chat&deadcal=press&calid=1", {}, "shown", SHOW_S),
 }
 
 
@@ -269,7 +275,12 @@ def _inner(out: Path, key: str, exe: str) -> int:
                 state = "shown" if (got.get("data") or {}).get("shown") else "not shown"
             if where == "check":
                 state = {True: "found", False: "absent"}.get((got.get("data") or {}).get("found"), "unknown")
-            if "click" in name:  # the page itself says that the press came first, and that a click did it
+            if name == "show_covered":  # pressed once for nothing, and no click went anywhere: not to the card either
+                assert saved.split("| pressed ")[-1].split(",").count("calendar") == 1 and "by click" not in saved, (name, saved)
+                assert "the card" not in saved and "on top of it" in got["summary"], (name, saved, got["summary"])
+            elif name.endswith("_by_id"):  # the click came first: the page saw no press before it
+                assert "calendar by click" in saved and "calendar,calendar by click" not in saved, (name, saved)
+            elif "click" in name:  # the page itself says that the press came first, and that a click did it
                 assert "calendar,calendar by click" in saved, (name, saved)
             elif "dead" in name:  # a button that nothing works on: pressed once and clicked once, and no more
                 assert saved.split("|")[-1].count("calendar") == 2 and "calendar,calendar by click" in saved, (name, saved)
@@ -283,7 +294,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
                             "steps": [f"{at - t:5.1f} s  {line[:460]}" for at, line in zip(stamps, lines)
                                       if line.startswith(("calendar look:", "after Save", "before the form", "the form reads",
                                                           "teams in the browser", "office.calendar_event"))],
-                            "summary": got["summary"][:260]}
+                            "summary": got["summary"][:420]}
             for p in started:
                 p.kill()
             end = time.monotonic() + 5

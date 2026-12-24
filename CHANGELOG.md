@@ -277,10 +277,28 @@ draft releases.
   The new event did not show on its week for seven seconds, and the calendar
   has a "+N more" somewhere in every week. Now Voxling turns to the next week
   and back once while it waits, and looks at the day once more before it gives
-  up. A "+N more" that cannot hide the event (above the hours, at the side, on
-  another day) is left out of it. When events of that day really are folded
-  away, Voxling opens the Day view, which shows them all, before it says "not
-  there". Not yet confirmed on the real Teams.
+  up. A "+N more" that is proven not to hide the event (above the hours, under
+  another day) is left out of it. When events of that day may be folded away,
+  Voxling opens the Day view, which shows them all, before it says "not there".
+  Not yet confirmed on the real Teams.
+- **A click from Voxling lands only on the calendar's own buttons, and it
+  answers about an event only from the day you asked about.** An independent
+  review of the Teams calendar work found four ways it could go wrong, before
+  any of them was seen in the real Teams. The click that Voxling sends into
+  the Teams window, for a button that ignores a press, was not checked against
+  what lies on top of that button: a card or a question open there would have
+  got it. Now Voxling asks Windows what is at that very spot right before,
+  clicks only when it is the button itself, clicks nothing and changes no view
+  while a question or a form is open, and sends at most three clicks to one
+  place. An event behind "+1 more" could be called "not on the calendar" when
+  another meeting followed straight after it: now Voxling opens the Day view,
+  or says that it does not know. "It is gone" after Delete waits its moment
+  also on a day that has a "+N more". And after turning to the next week and
+  back, Voxling makes sure the calendar shows your day before it answers, and
+  brings it back when it does not. It also puts the calendar back into the
+  view it had (the week, say), unless the Day view is what shows your event,
+  and tells you in a few words when the view stays changed. Not yet tried on
+  the real Teams.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **Less waiting before and after a job.** When you ask for something that one

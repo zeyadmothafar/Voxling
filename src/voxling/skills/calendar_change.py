@@ -664,6 +664,10 @@ def _through(window: _Window, look: Callable[[], Any]) -> tuple[str, Any]:
         state = ""
         try:
             state = window.delete()
+            if not state:
+                # A question of the app that is open now is answered before the calendar is looked at: the look
+                # clicks nothing and changes no view while one is open, and a press it sent would go on behind it.
+                state = window.answer_late() or ""
             got = look() if not state else ""
             if not state and got.state != "found":
                 late = window.answer_late()

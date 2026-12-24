@@ -480,6 +480,10 @@ def test_nothing_is_done_in_a_tab_that_was_in_front_before_and_only_teams_addres
             hands = ch.HANDS()
             theirs = hands.page(9, True).items[0]
             assert hands.press(theirs) is False and hands.show(theirs) is False and not tab.pressed
+            # nor a click, also on a control a click may go to elsewhere: a button called Calendar, read in that tab
+            calendar = Element(77, "button", "Calendar", screen_rect=(0, 120, 60, 50), ref=(tab, "Calendar"))
+            hands._from(9, [calendar])
+            assert mod.calendar_control(calendar, TODAY) and hands.click(9, calendar) is False and tab.clicked == []
             check.may_fill = True
             hands.fill(theirs, "anything")
             assert events.browsers.LAUNCH(CHROME, "https://example.com/") == (False, "refused by the check")
@@ -492,7 +496,7 @@ def test_nothing_is_done_in_a_tab_that_was_in_front_before_and_only_teams_addres
             hands.fill(search, "anything")
             hands.fill(secret, "anything")
             assert tab.new["title"] == ""  # neither went through: not a field of the event's form, and a password field
-        assert dict(check.refused) == {mod.OLD_TAB: 3, mod.NOT_TEAMS: 1, mod.NOT_FORM: 2}, dict(check.refused)
+        assert dict(check.refused) == {mod.OLD_TAB: 4, mod.NOT_TEAMS: 1, mod.NOT_FORM: 2}, dict(check.refused)
         assert check.opened == 1
     finally:
         back()
@@ -610,7 +614,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 5
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 6
 
 
 # =========================================================================== after the second run against the real Teams
@@ -687,6 +691,27 @@ def test_clean_changes_nothing_when_two_events_have_that_title(monkeypatch, tmp_
     assert desktop.entries == [THEIRS, own(), twin]
     assert result["clean"]["state"].startswith("more than one") and len(result["left_behind"]) == 1
     assert "not deleted" in result["left_behind"][0]["what"]
+
+
+def test_clean_changes_nothing_when_the_day_can_not_be_read(monkeypatch, tmp_path):
+    """Some of that day is folded away and there is no Day view: whether the event is there is not known."""
+    mod = load()
+    twin = ("Review", *THEIRS[1:])  # two of the user's own at one time: the week shows one and "+1 more"
+    desktop, result = clean(mod, tmp_path, monkeypatch, THEIRS, twin, folds=True, heads=True)
+    got = states(result)
+    assert "app_delete" not in got and "app_gone" not in got and not result["asked"], got
+    assert desktop.entries == [THEIRS, twin] and result["clean"]["state"] == "that day could not be read: nothing was changed"
+
+
+def test_clean_never_runs_the_part_that_asks_which_teams(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS, own()], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY,
+                      clean={"title": "Voxling test 7A9B3C", "day": DAY.isoformat(), "at": ""})
+    check.parts = ("app", "pick")  # however it got there
+    result = asyncio.run(mod.run(check))
+    assert not any(step.startswith("pick") for step in states(result)) and result["clean"]["state"] == "deleted"
 
 
 def test_clean_changes_nothing_when_the_calendar_can_not_be_shown(monkeypatch, tmp_path):

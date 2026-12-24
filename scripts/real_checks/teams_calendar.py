@@ -170,7 +170,8 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_tries", "calendar_by", "calendar_role", "calendar_in_view", "calendar_press", "press_via",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
-             "collapsed", "scrollers", "stops")
+             "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
+             "list_left_open", "drifted", "steps_away")
 KEEP = ("calendar look:", "calendar view:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
@@ -194,7 +195,7 @@ def view_control(item: Any) -> bool:
     try:
         name = cc._flat(str(getattr(item, "name", "") or ""))
         return getattr(item, "role", "") in ("button", "combobox", "menuitem", "tab", "radio") and bool(name) and (
-            name in cc._DAY_VIEW or any(re.fullmatch(words, name) for _unit, words in cc._UNITS))
+            name in cc._DAY_VIEW or any(re.fullmatch(words, name) for unit, words in cc._UNITS if unit != "day"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -523,7 +524,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 5, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 6, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
 
