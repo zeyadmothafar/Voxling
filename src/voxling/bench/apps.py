@@ -1045,9 +1045,10 @@ APPS: dict[str, type[BenchWindow]] = {cls.task: cls for cls in (
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .form_apps import FORM_APPS
     from .press_apps import PRESS_APPS
 
-    apps = {**APPS, **PRESS_APPS}
+    apps = {**APPS, **PRESS_APPS, **FORM_APPS}
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True, choices=sorted(apps))
     ap.add_argument("--state", required=True)
