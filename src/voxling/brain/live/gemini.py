@@ -15,12 +15,15 @@ A thin client over the ``websockets`` package: no SDK.
   is slower than that the oldest audio is dropped, never queued without bound.
 - A connection lasts about ten minutes. On ``goAway`` (or an unexpected close)
   the backend reconnects with the newest resumable session handle and the
-  conversation carries on. While it is away, audio and frames are dropped and
-  typed text and tool results wait, then go out after ``ready``.
+  conversation carries on. While it is away, frames are dropped; typed text,
+  tool results and the newest 10 s of microphone audio wait, then go out
+  after ``ready`` (the notes first).
 - After an abrupt drop (1006) Google may still hold the old connection on the
   session: the resume is refused with 1008 "already connected to an existing
-  client" (409 ALREADY_EXISTS). That is retried after 1, 2 and 4 s; if Google
-  still holds it, or no longer knows the handle, a fresh session starts with a
+  client" (409 ALREADY_EXISTS), about 2.5 s after it was asked. A refused
+  resume goes to a fresh session at once, and a resume that has not answered
+  after ``RESUME_HEDGE_S`` gets a fresh session started beside it, the first
+  to be set up being used (``_resume_or_fresh``). A fresh session starts with a
   note of what was said (``summary_note``) and ``ready`` carries ``fresh=True``
   so the session can restore the request and its steps. Results of tool calls
   made in the old session go out as notes, since the new session has no such call.
@@ -389,13 +392,20 @@ class GeminiLiveBackend:
     quick_replies = True  # 240 requests of the user's log: 95 in 100 answered within 1.4 s, 99 within 2.2
     CONNECT_TIMEOUT = 10.0  # seconds for the socket plus setupComplete
     BACKOFF: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)  # between reconnect attempts
-    BUSY_BACKOFF: tuple[float, ...] = (1.0, 2.0, 4.0)  # while Google still holds the old connection
+    # A resume is set up in 0.7-0.8 s. One that has not come back by now gets a fresh session started beside it, and
+    # whichever is set up first is used. 24 Dec 2026: after a drop Google never saw, each resume was refused after 2.5 s
+    # ("already connected to an existing client"); four of them with waits of 1, 2 and 4 s between made the drop last
+    # 17.9 s before the fresh session (0.75 s) that ended it. Now that session is ready about 2 s after the drop.
+    RESUME_HEDGE_S = 1.2
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
     # Microphone audio waiting for the socket, 2 s at most. It was 50 ms: whenever this program was held up for longer
     # (a busy PC), the words said meanwhile were dropped. 22 Dec 2026, held up 0.25 s now and then: a third of the
     # speech never went out, "Teams" was heard as "TeamViewer", and 4 of 7 requests came out right.
     AUDIO_BACKLOG_BYTES = INPUT_RATE * 2 * 2
+    # What the microphone hears while the connection is away is kept (the newest 10 s) and goes out when it is back:
+    # on 24 Dec 2026 the user spoke during a drop, none of it arrived, and they had to say it again.
+    AWAY_AUDIO_BYTES = INPUT_RATE * 2 * 10
 
     def __init__(
         self,
@@ -463,6 +473,8 @@ class GeminiLiveBackend:
         self._writer: asyncio.Task[None] | None = None
         self._out: collections.deque[_Out] = collections.deque()
         self._audio_pending = 0
+        self._away: collections.deque[_Out] = collections.deque()  # microphone audio of a drop (``AWAY_AUDIO_BYTES``)
+        self._away_bytes = 0
         self._context_blocked = False  # a user or model turn is in progress
         self._last_rx = 0.0  # when the service last sent anything
         self._voice_active = False
@@ -514,8 +526,13 @@ class GeminiLiveBackend:
         self._wake.set()  # anything typed while connecting
 
     async def send_audio(self, pcm: bytes) -> None:
+        if pcm and self._state == "reconnecting" and not self._closing:
+            data = base64.b64encode(pcm).decode("ascii")
+            self._keep_away(_Out("kept_audio", _dumps({"realtimeInput": {"audio": {"data": data, "mimeType": AUDIO_MIME}}}),
+                                 len(pcm)))
+            return
         if not pcm or self._state != "open":
-            return  # dropped while (re)connecting or after close
+            return  # dropped while connecting or after close
         data = base64.b64encode(pcm).decode("ascii")
         self._out.append(_Out("audio", _dumps({"realtimeInput": {"audio": {"data": data, "mimeType": AUDIO_MIME}}}),
                               len(pcm)))
@@ -728,7 +745,8 @@ class GeminiLiveBackend:
         await self._drop(ws)
         self._discard_context()
         self._out.clear()
-        self._audio_pending = 0
+        self._away.clear()
+        self._audio_pending = self._away_bytes = 0
         self._emit(LiveEvent("closed"))
 
     # -- setup
@@ -939,11 +957,31 @@ class GeminiLiveBackend:
                     item.sent.set_result(True)
 
     def _drop_media(self) -> None:
-        """Audio and frames are stale after a disconnect; typed text, context and tool results wait."""
+        """Frames are stale after a disconnect; typed text, context and tool results wait, and so does the
+        microphone's audio that had not gone out yet (``_keep_away``)."""
         keep = [m for m in self._out if m.kind in ("text", "tool", "context")]
+        for m in self._out:
+            if m.kind in ("audio", "kept_audio"):
+                self._keep_away(_Out("kept_audio", m.text, m.size))
         self._out.clear()
         self._out.extend(keep)
         self._audio_pending = 0
+
+    def _keep_away(self, item: _Out) -> None:
+        self._away.append(item)
+        self._away_bytes += item.size
+        while self._away_bytes > self.AWAY_AUDIO_BYTES and len(self._away) > 1:
+            self._away_bytes -= self._away.popleft().size
+
+    def _send_away(self) -> None:
+        """The connection is back: what the microphone heard meanwhile goes out, after the notes that waited."""
+        if not self._away:
+            return
+        log.info("gemini live: %.1f s of the microphone, kept while the connection was away, go out now",
+                 self._away_bytes / (INPUT_RATE * 2))
+        self._out.extend(self._away)
+        self._away.clear()
+        self._away_bytes = 0
 
     # -- reading
 
@@ -1157,33 +1195,18 @@ class GeminiLiveBackend:
         old, self._ws = self._ws, None
         await self._drop(old)  # a clean close (1000) when the socket is still up, so Google lets the session go
         started = self._clock()
-        failures = busy = 0
-        resume = True
+        failures = 0
         if self._start_fresh:
             self._start_fresh, self._handle = False, ""
         while not self._closing:
             left = self.RECONNECT_BUDGET - (self._clock() - started)
-            with_handle = resume and bool(self._handle)
             try:
-                ws = await self._open(resume=resume, timeout=left)
+                if self._handle:
+                    ws, fresh = await self._resume_or_fresh(left)
+                else:
+                    ws, fresh = await self._open(resume=False, timeout=left), True
             except ProviderError as err:
                 kind = getattr(err, "kind", "")
-                if with_handle and kind == "busy" and busy < len(self.BUSY_BACKOFF):
-                    # Google has not yet noticed that the old connection is gone (an abrupt drop): wait, then
-                    # try the same handle again.
-                    wait = self.BUSY_BACKOFF[busy]
-                    busy += 1
-                    log.info("gemini live: Google still holds the old connection; resuming again in %.0f s "
-                             "(%d of %d)", wait, busy, len(self.BUSY_BACKOFF))
-                    await self._sleep(wait)
-                    continue
-                if with_handle and kind in ("expired", "handle", "busy"):
-                    # Google no longer knows the old session, or keeps holding it: start a fresh one rather
-                    # than end the conversation. The session restores what the model needs to carry on.
-                    log.warning("gemini live: could not resume the session (%s); starting a fresh one", kind)
-                    self._handle = ""
-                    resume = False
-                    continue
                 if kind not in _RECONNECTABLE:
                     await self._finish(err)
                     return False
@@ -1199,17 +1222,73 @@ class GeminiLiveBackend:
                 return False
             self._ws = ws
             self._resumable = False
-            fresh = not with_handle
             if fresh:
+                self._handle = ""  # the old session is gone: a handle of the new one comes with its first turn
                 self._start_over()
             self.reconnects += 1
             log.info("gemini live: connection restored after %.1f s (%s; reconnect %d)",
                      self._clock() - started, "fresh session" if fresh else "resumed", self.reconnects)
+            self._send_away()
             self._state = "open"
             self._emit(LiveEvent("ready", fresh=fresh))
             self._kick()  # flush typed text and tool results that waited
             return True
         return False
+
+    async def _resume_or_fresh(self, left: float) -> tuple[Any, bool]:
+        """The socket of the restored conversation and whether it is a fresh session. The session is resumed; a resume
+        Google refuses (it still holds the old connection, or no longer knows the session) goes to a fresh session at
+        once, and one that has not answered after ``RESUME_HEDGE_S`` gets a fresh session started beside it: the first
+        to be set up is used and the other is closed. The session restores what a fresh one needs (``_start_over``).
+        Raises ``ProviderError`` when neither could be opened."""
+        resume: asyncio.Future[Any] = asyncio.ensure_future(self._open(resume=True, timeout=left))
+        fresh: asyncio.Future[Any] | None = None
+        winner: asyncio.Future[Any] | None = None
+        try:
+            done, _ = await asyncio.wait({resume}, timeout=self.RESUME_HEDGE_S)
+            if not done:
+                log.info("gemini live: the resume has not answered after %.1f s; a fresh session starts beside it",
+                         self.RESUME_HEDGE_S)
+                fresh = asyncio.ensure_future(self._open(resume=False, timeout=max(0.1, left - self.RESUME_HEDGE_S)))
+            waiting = {resume} | ({fresh} if fresh is not None else set())
+            errors: dict[Any, BaseException] = {}
+            while waiting:
+                done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                for t in (resume, fresh):  # the resumed session first, when both are ready: it knows everything
+                    if t is not None and t in done and not t.cancelled() and t.exception() is None:
+                        winner = t
+                        return t.result(), t is fresh
+                for t in done:
+                    if not t.cancelled() and t.exception() is not None:
+                        errors[t] = t.exception()  # type: ignore[assignment]
+                if resume in errors and fresh is None:
+                    err = errors[resume]
+                    kind = getattr(err, "kind", "")
+                    if not isinstance(err, ProviderError) or kind not in ("expired", "handle", "busy"):
+                        raise err
+                    # Google no longer knows the old session, or still holds its connection: a fresh one now,
+                    # rather than wait for Google to notice (the waits used to add up to 15 s).
+                    log.warning("gemini live: could not resume the session (%s); starting a fresh one", kind)
+                    fresh = asyncio.ensure_future(self._open(resume=False,
+                                                             timeout=max(0.1, left - self.RESUME_HEDGE_S)))
+                    waiting = {fresh}
+            raise errors.get(fresh) or errors[resume]  # type: ignore[index]
+        finally:
+            for t in (resume, fresh):
+                if t is None or t is winner:
+                    continue
+                if not t.done():
+                    t.cancel()
+                t.add_done_callback(self._close_loser)
+
+    def _close_loser(self, task: "asyncio.Future[Any]") -> None:
+        """The connection that was not used: closed, and its failure is nobody's."""
+        if task.cancelled() or task.exception() is not None:
+            return
+        try:
+            asyncio.ensure_future(self._drop(task.result()))
+        except RuntimeError:  # the loop is gone
+            pass
 
     def _start_over(self) -> None:
         """A fresh session knows nothing of the old one: no open turn, no tool calls. Waiting results of

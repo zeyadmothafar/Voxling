@@ -912,6 +912,28 @@ class _Job:
         self.cancelled = False
 
 
+# Making the automation object failed with a COMError at start-up now and then (24 Dec 2026: the first reading of a
+# conversation), and the next call, on a new thread, worked. It is tried again on the same thread first.
+START_TRIES = 3
+START_PAUSES_S = (0.15, 0.4)
+
+
+def _start_ctx() -> "_Ctx":
+    """The automation object for this thread: up to ``START_TRIES`` tries, 0.55 s of pauses at the most."""
+    for attempt in range(START_TRIES):
+        try:
+            return _Ctx()
+        except UIAError:
+            raise  # not on this PC: trying again changes nothing
+        except Exception as exc:  # noqa: BLE001 - a COMError or OSError from Windows
+            if attempt + 1 >= START_TRIES:
+                raise
+            log.info("UI Automation did not start (%s); trying again (%d of %d)", type(exc).__name__, attempt + 2,
+                     START_TRIES)
+            time.sleep(START_PAUSES_S[min(attempt, len(START_PAUSES_S) - 1)])
+    raise UIAError("UI Automation is not available on this PC.")  # not reached
+
+
 class _Worker:
     def __init__(self, serial: int) -> None:
         self.q: "queue.Queue[_Job | None]" = queue.Queue()
@@ -928,7 +950,7 @@ class _Worker:
             try:
                 _init_com_thread()
                 com_ready = True
-                ctx = _Ctx()
+                ctx = _start_ctx()
             except BaseException as exc:  # noqa: BLE001 - reported to the caller
                 self.init_error = exc
                 return

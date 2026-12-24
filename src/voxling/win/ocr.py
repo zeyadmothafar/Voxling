@@ -214,7 +214,10 @@ def _line_matches(want: list[str], line: OcrLine, li: int) -> list[OcrMatch]:
 
 # --------------------------------------------------------------------------- the engine
 
-MAX_STUCK = 2  # workers left stuck in Windows before OCR gives up for this run of Voxling
+# Workers that may be stuck in Windows at one time. With that many out, nothing is read until one of them comes
+# back; it used to be a count for the whole run of Voxling, so two slow answers (the first one while the engine was
+# still starting) ended text recognition until the app was started again (24 Dec 2026).
+MAX_STUCK = 2
 
 _engines: dict[str, Any] = {}  # recognizer tag -> OcrEngine; touched only on the worker thread
 _profile: list[str] | None = None  # the user's languages, read once (worker thread)
@@ -264,13 +267,24 @@ class _Worker:
 _worker_lock = threading.Lock()
 _current: _Worker | None = None
 _stuck = 0  # workers abandoned so far
+_left: list[_Worker] = []  # ... of them, those Windows has not let go of yet
+
+
+def _still_out() -> int:
+    """How many abandoned workers are still inside Windows. One whose call came back has ended its thread (``stop``)
+    and is forgotten here. Call with ``_worker_lock`` held."""
+    back = [w for w in _left if not w.thread.is_alive()]
+    if back:
+        _left[:] = [w for w in _left if w.thread.is_alive()]
+        log.info("Windows text recognition: %d worker(s) left behind came back; %d still out", len(back), len(_left))
+    return len(_left)
 
 
 def _worker() -> _Worker:
     global _current
     with _worker_lock:
-        if _stuck >= MAX_STUCK:
-            raise RuntimeError("Windows text recognition stopped answering.")
+        if _still_out() >= MAX_STUCK:
+            raise RuntimeError("Windows text recognition is not answering.")
         if _current is None:
             _current = _Worker()
         return _current
@@ -285,8 +299,11 @@ def _abandon(worker: _Worker) -> None:
         _current = None
         _stuck += 1
         _engines = {}  # made on the stuck thread: the new one makes its own
-    worker.stop()
-    log.warning("Windows text recognition did not answer in time; its worker was left behind (%d so far)", _stuck)
+        _left.append(worker)
+        out = _still_out()
+    worker.stop()  # its thread ends as soon as Windows answers the call it is in
+    log.warning("Windows text recognition did not answer in time; its worker was left behind (%d so far, %d still out)",
+                _stuck, out)
 
 
 def _run(fn: Any, *args: Any, timeout: float = TIMEOUT_S) -> Any:

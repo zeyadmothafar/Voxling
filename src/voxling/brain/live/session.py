@@ -344,6 +344,7 @@ HOLD_MAX_S = 2.0
 # The longest "it's done" waits for the look at the screen after clicks and keys (``_look_at_claim``); then it counts as
 # not confirmed. The look takes 0.4 to 1.5 s, and up to 7 s when the decision model is not sure.
 CLAIM_LOOK_S = 9.0
+WHOLE_AT = 0.9  # how sure the decision model must be that one named step was the whole request (``whole_request_done``)
 # After a turn in the wrong language is cut off, its correction waits this long for a tool call of the same turn: on
 # 21 Dec 2026 the call came 2 ms after the words, and the correction made the service withdraw it half done.
 DRIFT_GRACE_S = 0.3
@@ -351,6 +352,12 @@ DRIFT_ANSWER_S = 6.0  # a correction got no answer at all this long: the next st
 RENEW_LIMIT_S = 12.0  # ... and a session started again that never came (it takes about 1 s)
 WORDS_WAIT_S = 1.0  # audio whose words have not come at all is let go after this long
 _SENTENCE_STOP = re.compile(r"[.!?\u061f;:]\s*$|[.!?\u061f]\s")
+
+
+# Calls that hand work on, ask or answer, but do nothing on the PC themselves: the request's first step is the first
+# call that is none of these (``RequestTiming.step_started``).
+_NOT_A_STEP = frozenset({"task", "confirm", "say", "mode", "private", "rules", "recall", "remember", "undo", "share",
+                         "camera"})
 
 
 def job_worker_started(tools: Any) -> bool:
@@ -810,6 +817,7 @@ class LiveSession:
             raise ProviderError(
                 N_("Voxling could not start the conversation."), hint=N_("Check your internet connection and try again.")
             ) from exc
+        self.tools.warm_worker()  # the job worker's connection opens now, not when the first job needs it
         await self._first_summary(summary)
         self._audio_q = asyncio.Queue(maxsize=AUDIO_QUEUE)
         try:
@@ -2556,6 +2564,12 @@ class LiveSession:
             return  # a result still to come, or one that went out on its own, carries the job on (the nudge watches)
         if self._reply_since is not None:
             return  # no reply to the request yet: the reply watch asks for one
+        if self._owed_report is not None:
+            # Its job ended while the connection was away, and the note with its end goes out now: that is what the
+            # model answers. (24 Dec 2026: beside that note it was told the request was unfinished, and the user's next
+            # words ran the last step a second time.)
+            log.info("live: back with a job's end still to tell; no check of the request")
+            return
         if not self._judge_left():
             return
         self._stall_checked = self._progress  # one check: the stall watch does not add a second
@@ -2576,6 +2590,10 @@ class LiveSession:
                              + "\n".join(f"- {line}" for line in self._job_steps[-12:]))
             else:
                 parts.append("No step was done for it yet.")
+            if self.tools.job_running or self.tools.screen_running:
+                # 24 Dec 2026: a fresh session knew the request and not that its job was still running.
+                parts.append("Voxling's worker is doing this request right now: do none of its steps and do not hand it "
+                             "over again. How it ends comes in a [Voxling] note; tell the user from that note only.")
         record = self.tools.record_brief()
         if record:
             parts.append("Voxling's record of the latest jobs (what they made and where), newest last:\n" + record)
@@ -2821,6 +2839,8 @@ class LiveSession:
         before = len(ledger.entries)
         token = LEDGER.set(ledger)  # what the tool does goes in this request's receipt
         timing, began = self._timing, self.clock()
+        if timing is not None and ev.name not in _NOT_A_STEP:
+            timing.step_started(began)
         self.tool_started()
         try:
             try:
@@ -2927,6 +2947,8 @@ class LiveSession:
         steps, ledger = self._job_steps, self._ledger
         before = len(ledger.entries)
         timing, began = self._timing, self.clock()
+        if timing is not None and name not in _NOT_A_STEP:
+            timing.step_started(began)
         token = LEDGER.set(ledger)
         self.tool_started()
         try:
@@ -2965,6 +2987,46 @@ class LiveSession:
         if isinstance(result.get("needs_confirmation"), dict):
             self._update_state()  # the question shows on the orb at once
         return result
+
+    async def whole_request_done(self, words: str, job: str, step: str) -> bool:
+        """A worker's job starts with the one step the voice named for it. Is that step, once it has worked,
+        everything the user asked for? Then the job ends when the step has read back what it did, with no reply of
+        the worker's model (2.0-2.5 s on 24 Dec 2026). Asked while the step runs. Only a clear yes of the decision
+        model counts; anything else leaves the rest to the worker's model."""
+        from ..decide import Question, ask_or_none
+        from .final_look import DRAFT_RULE
+
+        backend = self.tools.decision_backend()
+        if backend is None or not step:
+            return False
+        q = Question(
+            key="whole", kind="yes_no",
+            text=("Voxling is doing ONE step for the user's request. If that step works, is the request finished "
+                  "with it: nothing left to do, and nothing left to answer?"),
+            yes_means=("the step makes, changes, opens, saves, writes or drafts everything the request asks for, and "
+                       "the request asks for no second thing, no further step, and no answer, number or comparison in "
+                       "words"),
+            no_means=("the request names something more that this step does not do (another file, app, message, "
+                      "event, person or step), or asks a question that the step does not answer by itself"))
+        request = f"{words}\n(The job, in Voxling's words: {job})" if words and words != job else job
+        context = f"The request: {request[:900]}\nThe one step: {step[:1200]}"
+        if "mail" in step.lower() or "draft" in step.lower():
+            context += f"\n({DRAFT_RULE})"
+        began = time.perf_counter()
+        answer = (await ask_or_none(backend, None, context, [q]) or {}).get("whole")
+        p = None if answer is None or answer.refused else answer.yes
+        log.info("live: is the named step the whole request: %s (%s) in %.0f ms",
+                 "yes" if p is not None and p >= WHOLE_AT else "not clearly",
+                 "no answer" if p is None else f"{p:.2f}", (time.perf_counter() - began) * 1000)
+        return p is not None and p >= WHOLE_AT
+
+    def job_timed(self, out: Any) -> None:
+        """A worker's job ended: the seconds its model took go into the open request's timing line."""
+        if self._timing is not None:
+            try:
+                self._timing.job(float(getattr(out, "model_s", 0.0) or 0.0))
+            except Exception:  # noqa: BLE001
+                log.debug("request timing: a job's times failed", exc_info=True)
 
     def look_begin(self) -> dict[str, Any]:
         """A worker's job starts: what the look at its end compares with (``final_look``)."""
@@ -4322,6 +4384,10 @@ class LiveSession:
         """The speech detector or the service heard the user start or stop speaking."""
         if started:
             self._speech_at = now
+            try:
+                self.tools.warm_worker()  # by the time they have said it, the worker's connection is open
+            except Exception:  # noqa: BLE001 - never a reason to miss their words
+                log.debug("live: opening the worker's connection ahead failed", exc_info=True)
         else:
             self._quiet_at = now
             if self._timing is not None:
@@ -4365,6 +4431,8 @@ class LiveSession:
             elif name not in _TOOL_NAMES:
                 name = "unknown"
             timing.tool_result(self.clock(), name, result, took)
+            if str(ev.name or "") not in _NOT_A_STEP:
+                timing.step_ended(self.clock())
         except Exception:  # noqa: BLE001
             log.debug("request timing: a tool result failed", exc_info=True)
 
