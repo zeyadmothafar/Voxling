@@ -48,6 +48,8 @@ function make(i) {
   } else {
     const role = i.within === "listbox" ? "option" : i.within === "tree" ? "treeitem" : i.role;
     if (i.role !== "text") { e.setAttribute("role", role); e.tabIndex = i.within === "tree" ? -1 : 0; e.onclick = () => ask("press", {n: i.n}); }
+    if (i.id) e.id = i.id;  // Google's own id of the control, as the real page has them (xSaveBu, xCancelBu, xRemRtcBu)
+    if (i.within === "tree") e.onfocus = () => ask("focus", {n: i.n});  // a guest's Remove can show only with the focus on their line
     if (i.event) {  // the line for screen readers, then what the box shows, as on the real page
       const line = document.createElement("div"); line.className = "line"; line.textContent = i.name;
       const box = document.createElement("div"); box.setAttribute("aria-hidden", "true"); box.textContent = i.box;
@@ -94,6 +96,13 @@ function draw(s, force) {
       } else if (i.event) { e.style.left = i.rect[0] - 290 + "px"; grid.append(e); } else into.append(e);
     }
     grid.scrollTop = top;
+  }
+  // The guests and the place are combo boxes that open a list, as on the real page: each says whether its list is open.
+  for (const i of s.items) {
+    const e = live.get(i.name);
+    if (e && i.input && (i.expanded === true || i.expanded === false)) {
+      e.setAttribute("aria-haspopup", "listbox"); e.setAttribute("aria-expanded", String(i.expanded));
+    }
   }
   if (s.loading) setTimeout(() => ask("look"), 250);
 }

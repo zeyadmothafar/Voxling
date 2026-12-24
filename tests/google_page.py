@@ -71,7 +71,10 @@ class GooglePage:
                  new_day: date | None = None, new_shown: bool = True, lands: str = "", contacts: dict[str, str] | None = None,
                  guest_way: str = "enter", after_save: str = "", remove_shows: str = "always", drops: int = 0,
                  row_names: bool = False, hears: str = "keys", suggests: tuple[str, ...] = (), enter_takes: str = "",
-                 focus_leaves_after: int = 0, keeps: tuple[str, ...] = (), list_slow: int = 0, list_restless: bool = False,
+                 focus_leaves_after: int = 0, keeps: tuple[str, ...] = (), states: bool = True,
+                 guest_line: tuple[str, ...] = ("row",), meeting: bool | None = None, remove_needs: str = "",
+                 after_remove: str = "", close_named: bool | None = None, asks_discard: bool = False,
+                 focus_lag: int = 0, list_slow: int = 0, list_restless: bool = False,
                  row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "") -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
@@ -102,7 +105,35 @@ class GooglePage:
         self.rewrites, self.card_own = rewrites or {}, card_own
         self.list_reads = 0  # reads of the page since the text in the guests field changed
         self.blank = False  # a new event's page that was opened without anything in its address
-        # ``remove_shows``: "focus" = a guest's Remove is there only while the focus is on that guest, as on the real page;
+        # ``states``: the guests and place boxes are combo boxes that open a list, as on the real page (the check of
+        # 24 Dec 2026: empty, they read as a text that was not their name). The reader gives such a box as its state when
+        # it is empty ("collapsed"), and as "its text, expanded" while its list is open (``win/uia.py``); the description,
+        # a box of rich text, reads as nothing when it is empty. False: the page as the stand-in had it before.
+        self.states = states
+        # What the real page showed when a guest was put in and taken out of the check's own event (24 Dec 2026, the
+        # second run; its own page was never saved):
+        # ``guest_line``: the kinds of things that name a guest on their line, in the page's order. The real page had
+        #   three: a button, a row and a text (the order is not known). With more than the row, the row spans the line.
+        # ``meeting``: the page puts a video meeting on an event that gets a guest, and shows Google's own button that
+        #   takes it off again (id ``xRemRtcBu``, seen only after the guest was added). Its name begins with a word for
+        #   Remove, as a guest's own does, and here it stands at the guests' height, in the other column. None: as
+        #   ``states``.
+        # ``remove_needs``: "focus" = a guest's Remove does nothing unless the focus is on that guest's line; "never" =
+        #   it does nothing at all. ``after_remove``: "note" = the guest goes, and the page says who was taken out in a
+        #   line that names the address, with an Undo.
+        # ``close_named``: False = the Close of an event's own page has no name Voxling knows, only Google's id
+        #   (``xCancelBu``): on the real page it was not found by name. None: so when ``states``.
+        # ``asks_discard``: Close on a page that was changed (a meeting that came by itself counts) asks whether to
+        #   discard; without it such a Close must never be pressed.
+        self.guest_line, self.remove_needs, self.after_remove = guest_line, remove_needs, after_remove
+        self.meeting = states if meeting is None else meeting
+        self.close_named = (not states) if close_named is None else close_named
+        self.asks_discard = asks_discard
+        # ``focus_lag``: the focus that is put on a guest's line lands so many looks at the page later (in Chrome on a
+        # hidden desktop it came after the press that followed it at once). The snapshot of the controls says when.
+        self.focus_lag, self.focus_due = focus_lag, None
+        self.meeting_on, self.taken_out = False, []  # the meeting's button is on the page; who the page says was taken out
+        # ``remove_shows``: "focus" = a guest's Remove is there only while the focus is on that guest; "never" = not at all;
         # ``drops``: a new guest is listed for so many reads of the page and then dropped again; ``row_names``: a guest
         # the account knows reads as "name, how they answered".
         self.remove_shows, self.drops, self.row_names = remove_shows, drops, row_names
@@ -113,7 +144,10 @@ class GooglePage:
         self.unheard: dict[str, str] = {}  # field -> the text it shows and the page has not heard of
         self.reads_left: dict[str, int] = {}
         self.strayed: list[str] = []  # lines that were typed after the focus had left their box
-        self.after_save = after_save  # "today": after Save the page shows today's week, whatever the event's day is
+        # "today": after Save the page shows today's week, whatever the event's day is. "bare": the same, and its address
+        # then names no view and no day ("/r?..."), as the real page had it after a new event (the check of 24 Dec 2026).
+        self.after_save = after_save
+        self.landed = False  # the page stands at that address
         self.people: list[str] = []  # the guests on the page that is open
         self.focus = ""  # the field the keys go to
         self.note = ""  # what the page says under the guests field
@@ -169,7 +203,7 @@ class GooglePage:
         if not self.signed_in:
             return True, "Opened"
         parts = urlsplit(url).path.split("/r/")[1].split("/")
-        self.showing = "front"
+        self.showing, self.landed = "front", False
         self.card, self.form, self.asking, self.menu, self.toast, self.new = None, None, "", False, "", ""
         self.loading = self.slow
         self.blank = False
@@ -206,6 +240,8 @@ class GooglePage:
             return f"{base}/eventedit"
         if self.form is not None:
             return f"{base}/eventedit?{self.new}" if self.new else f"{base}/eventedit/M2E1b2M4NzQ1"
+        if self.landed:
+            return f"{base}?pli=1"
         if self.bare_address:
             return base
         return f"{base}/{self.view}/{self.at.year}/{self.at.month}/{self.at.day}"
@@ -238,8 +274,17 @@ class GooglePage:
             text = w["line"].format(a=a, b=b, title=e.title, status=status, date="" if self.undated else when)
         return f"{text} {e.title} {a}"  # the line for screen readers, then what the box shows
 
+    def _lands(self) -> None:
+        """One look at the page: a focus that is on its way comes one look nearer."""
+        if self.focus_due is not None:
+            ref, left = self.focus_due
+            self.focus_due = (ref, left - 1) if left > 1 else None
+            if left <= 1:
+                self.focus = ref
+
     def page(self, hwnd: int = HWND, page_only: bool = True) -> PageItems:
         self.reads += 1
+        self._lands()
         out = PageItems()
         if self.showing != "front":
             out.items = [Element(1, "text", "Search the web", screen_rect=(10, 10, 100, 20), ref="x")]
@@ -247,8 +292,9 @@ class GooglePage:
             return out
         out.url = self.address()
 
-        def add(role: str, name: str, rect: tuple, ref: Any = None, off: bool = False) -> None:
-            e = Element(len(out.items) + 1, role, name, rect=rect, screen_rect=rect, ref=ref if ref is not None else name)
+        def add(role: str, name: str, rect: tuple, ref: Any = None, off: bool = False, aid: str = "") -> None:
+            e = Element(len(out.items) + 1, role, name, rect=rect, screen_rect=rect, ref=ref if ref is not None else name,
+                        automation_id=aid)
             out.items.append(e)
             if off:
                 out.offscreen.add(e.n)
@@ -256,8 +302,8 @@ class GooglePage:
         w = self.w
         behind = self.asking and self.hidden_behind  # a dialog that hides the page behind it
         if self.form is not None and not behind:
-            add("button", w("close"), (20, 10, 40, 40), "leave")
-            add("button", w("save"), (900, 10, 80, 40), "save")
+            add("button", w("close") if self.close_named or self.new else "", (20, 10, 40, 40), "leave", aid="xCancelBu")
+            add("button", w("save"), (900, 10, 80, 40), "save", aid="xSaveBu")
             add("button", w("more_actions"), (990, 10, 80, 40), "more")
             if self.menu:
                 add("menuitem", w("menu_delete"), (990, 60, 120, 40), "delete")
@@ -265,29 +311,36 @@ class GooglePage:
                 self.reads_left[person] -= 1
                 if self.reads_left[person] < 0:
                     self.people.remove(person)  # the page showed it, and drops it again
+            if self.meeting_on:
+                add("button", w("remove_meeting"), (560, 200, 24, 24), "unmeet", aid="xRemRtcBu")
+            parts = len(self.guest_line) > 1
             for i, person in enumerate(self.people):
                 # an item of a list or of a tree, and an option of the list under a field, all read as a row (``win/uia.py``)
-                name = self.shown_as(person)
-                add("row", f"{name}, {w('awaiting')}" if self.row_names and person in self.contacts else name,
-                    (700, 200 + 30 * i, 200, 24), ("guest", person))
-                if self.remove_shows == "always" or self.focus == ("guest", person):
-                    add("button", w("remove_guest"), (910, 200 + 30 * i, 24, 24), ("unguest", person))
-            typed = self.form["guests"].strip()
-            if typed and self.focus == "guests" and self.guest_way != "none":
-                low = typed.lower()
-                known = [a for a, n in self.contacts.items() if a not in self.people
-                         and (a.startswith(low) or any(word.startswith(low) for word in n.lower().split()) or n.lower().startswith(low))]
-                offered = known or ([typed] if self.guest_way == "pick" and self._address(typed) else [])
-                offered += [a for a in self.suggests if a not in offered and a not in self.people]
+                name, y = self.shown_as(person), 200 + 30 * i
+                for kind in self.guest_line:
+                    if kind == "row":
+                        add("row", f"{name}, {w('awaiting')}" if self.row_names and person in self.contacts else name,
+                            (700, y, 240 if parts else 200, 24), ("guest", person))
+                    elif kind == "text":
+                        add("text", name, (730, y + 2, 160, 20), ("names", person))
+                    else:  # the guest's picture: a button that names them, and is not their Remove
+                        add("button", name, (702, y, 24, 24), ("picture", person))
+                if self.remove_shows == "always" or (self.remove_shows == "focus" and self.focus == ("guest", person)):
+                    add("button", w("remove_guest"), (910, y, 24, 24), ("unguest", person))
+            for k, person in enumerate(self.taken_out):
+                add("text", w("guest_removed").format(who=self.shown_as(person)), (700, 560 + 24 * k, 260, 20), ("names", person))
+                add("button", w("undo"), (970, 560 + 24 * k, 60, 20), "undo")
+            offered = self.options()
+            if self.form["guests"].strip() and self.focus == "guests" and self.guest_way != "none":
                 self.list_reads += 1
                 if self.list_reads <= self.list_slow:
                     offered = offered[:1]  # the list is still filling up
                 if self.list_restless and self.list_reads % 2:
                     offered = offered[:1]  # ... or never stops changing
-                for i, person in enumerate(offered):
-                    name = self.contacts.get(person, "")
-                    line = name if self.row_form == "name" and name else person if self.row_form == "address" else f"{name} {person}"
-                    add("row", line.strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
+            for i, person in enumerate(offered):
+                name = self.contacts.get(person, "")
+                line = name if self.row_form == "name" and name else person if self.row_form == "address" else f"{name} {person}"
+                add("row", line.strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
             if self.note:
                 add("text", self.note, (700, 175, 260, 20))
         elif not behind:
@@ -352,6 +405,10 @@ class GooglePage:
             add("button", w("back"), (500, 440, 120, 36), "back")
             add("button", w("dont_send"), (640, 440, 100, 36), "dont")
             add("button", w("send"), (750, 440, 80, 36), "send")
+        if self.asking == "discard":
+            add("text", w("ask_discard"), (500, 300, 300, 30))
+            add("button", w("cancel"), (640, 440, 80, 36), "back")
+            add("button", w("discard"), (730, 440, 80, 36), "discard")
         if self.toast:
             add("text", self.toast, (100, 900, 200, 30))
             add("button", w("undo"), (310, 900, 80, 30), "undo")
@@ -367,6 +424,9 @@ class GooglePage:
                 self.radio = ref
             elif ref == "back":
                 self.asking = ""
+            elif ref == "discard" and self.asking == "discard":  # the page closes, and nothing on it is kept
+                self.form, self.editing, self.people, self.focus, self.asking = None, None, [], "", ""
+                self.meeting_on, self.taken_out = False, []
             elif ref == "ok":
                 self.every = self.radio == "all"
                 self._next("guests")
@@ -381,7 +441,13 @@ class GooglePage:
             if kind == "pick":
                 self._guest(person, picked=True)
             elif kind == "unguest":
-                self.people.remove(person)
+                heard = self.remove_needs != "never" and (self.remove_needs != "focus" or self.focus == ("guest", person))
+                if heard:
+                    self.people.remove(person)
+                    if self.after_remove == "note":
+                        self.taken_out.append(person)
+            elif kind in ("picture", "names"):
+                raise AssertionError(f"{item.name!r} must never be pressed")
             return True
         if isinstance(ref, Event):
             self.card = None if self.card is ref else ref
@@ -403,9 +469,16 @@ class GooglePage:
             self._next("series")
         elif ref == "close":
             self.card = None
-        elif ref == "leave" and self.form is not None and (not self.new or self.blank) and not self.unheard \
+        elif ref == "unmeet":
+            self.meeting_on = False  # Google's own button: the meeting is off the page, and every guest is still on it
+        elif ref == "leave" and self.form is not None and not self.new and self.asks_discard and (
+                self.form != self._values(self.editing) or tuple(self.people) != self.editing.people
+                or self.meeting_on != (self.meeting and bool(self.editing.people))):
+            self.asking = "discard"
+        elif ref == "leave" and self.form is not None and (not self.new or (self.blank and not self.unheard)) \
                 and self.form == self._values(self.editing) and tuple(self.people) == self.editing.people:
             self.form, self.editing, self.people, self.focus = None, None, [], ""  # nothing was changed on it: it closes
+            self.meeting_on, self.taken_out = False, []
             self.new, self.blank = "", False
         elif ref in ("mini", "mail", "undo", "leave", "today", "views", "head"):
             raise AssertionError(f"{item.name!r} must never be pressed")
@@ -431,8 +504,9 @@ class GooglePage:
         people, self.people, self.focus, self.note = tuple(self.rewrites.get(p, p) for p in self.people), [], "", ""
         if not self.works:
             return
-        if self.job == "save" and self.after_save == "today":
+        if self.job == "save" and self.after_save in ("today", "bare"):
             self.view, self.at = "week", self.today
+            self.landed = self.after_save == "bare" and bool(self.new)
         if new:
             start, end = self._parse(values)
             a = start.hour * 60 + start.minute if not self.lands else int(self.lands[:2]) * 60 + int(self.lands[3:])
@@ -469,6 +543,7 @@ class GooglePage:
         """Its page opens: what it holds, and its guests."""
         self.form, self.people, self.focus, self.note = self._values(e), list(e.people), "", ""
         self.unheard = {}
+        self.meeting_on, self.taken_out = self.meeting and bool(e.people), []
 
     def shown_as(self, person: str) -> str:
         """A guest as the page shows them: someone the account knows by their name, anyone else by their address."""
@@ -501,6 +576,7 @@ class GooglePage:
             return
         if text not in self.people:
             self.people.append(text)
+            self.meeting_on = self.meeting_on or (self.meeting and not self.new)
             if self.drops:
                 self.reads_left[text] = self.drops
         self.form["guests"], self.note = "", ""
@@ -540,11 +616,30 @@ class GooglePage:
     def _bare(text: str) -> str:
         return text.replace("\u200f", "").replace("/0", "/").lstrip("0")
 
+    def options(self) -> list[str]:
+        """What the list under the guests field offers now (it is open when it offers anything)."""
+        typed = self.form["guests"].strip() if self.form is not None else ""
+        if not typed or self.focus != "guests" or self.guest_way == "none":
+            return []
+        low = typed.lower()  # an address that begins with it, or a NAME of which a word begins with it
+        known = [a for a, n in self.contacts.items() if a not in self.people
+                 and (a.startswith(low) or any(word.startswith(low) for word in n.lower().split()) or n.lower().startswith(low))]
+        offered = known or ([typed] if self.guest_way == "pick" and self._address(typed) else [])
+        return offered + [a for a in self.suggests if a not in offered and a not in self.people]
+
+    def expanded(self, key: str) -> bool | None:
+        """Is the list of that box open? None: it is no box that opens a list."""
+        if not self.states or key not in ("guests", "location"):
+            return None
+        return key == "guests" and bool(self.options())
+
     def fields(self, hwnd: int) -> list[Element]:
         bar = [Element(1, "field", "شريط العناوين والبحث", value="calendar.google.com", ref="bar")]  # the browser's own
         if self.form is None or self.asking or (self.new and not self.new_shown):
             return bar
-        out = bar + [Element(i + 2, "field" if key == "title" else "combobox", self.w(key), value=self.form[key], ref=key,
+        # On the real page the two dates are plain boxes and the two times are combo boxes (the check of 24 Dec 2026).
+        plain = ("title", "start_date", "end_date") if self.states else ("title",)
+        out = bar + [Element(i + 2, "field" if key in plain else "combobox", self.w(key), value=self.form[key], ref=key,
                              focused=self.focus == key)
                      for i, key in enumerate(("title", "start_date", "start_time", "end_time", "end_date"))]
         # an empty box of text reads as its own name, as Chromium has it; the guests field (a combo box) as nothing.
@@ -553,12 +648,21 @@ class GooglePage:
             held = self.unheard.get(key, self.form[key])
             return held.replace("\n", "") if key == "description" else held
 
-        out += [Element(20 + i, role, self.w(name), value=reads(key) or (self.w(name) if role == "field" else ""),
-                        ref=key, focused=self.focus == key)
-                for i, (key, name, role) in enumerate((("location", "place_field", "field"), ("description", "notes_field", "field"),
+        def shown(key: str, name: str, role: str) -> str:
+            held, is_open = reads(key), self.expanded(key)
+            if is_open is not None:  # as the reader gives a combo box that opens a list
+                return (f"{held}, expanded" if held else "expanded") if is_open else held or "collapsed"
+            return held or (self.w(name) if role == "field" and not self.states else "")
+
+        place = "combobox" if self.states else "field"
+        out += [Element(20 + i, role, self.w(name), value=shown(key, name, role), ref=key, focused=self.focus == key)
+                for i, (key, name, role) in enumerate((("location", "place_field", place), ("description", "notes_field", "field"),
                                                        ("guests", "guest_field", "combobox")))]
         repeat = self.w("weekly").format(weekday=day_text(self.editing.day, "dddd", self.lang)) if self.editing.series else self.w("once")
         out.append(Element(8, "combobox", repeat, value="", ref="repeat"))
+        self._lands()
+        if isinstance(self.focus, tuple) and self.focus[0] == "guest" and self.focus[1] in self.people:
+            out.append(Element(30, "row", self.shown_as(self.focus[1]), focused=True, ref=self.focus))  # the line with the focus
         return out + [Element(9, "button", self.w("save"), screen_rect=(900, 10, 80, 40), ref="save")]
 
     def fill(self, item: Any, text: str) -> None:
@@ -578,6 +682,9 @@ class GooglePage:
         self.form[item.ref] = text
 
     def leave(self, item: Any) -> None:
+        if self.focus_lag and isinstance(item.ref, tuple):
+            self.focus_due = (item.ref, self.focus_lag)  # on its way to a guest's line
+            return
         self.focus = item.ref
         self._read_typed()
 

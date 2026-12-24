@@ -241,7 +241,7 @@ def field_holds(page: Any) -> str:
     from . import google_calendar as gc
 
     box = page.named(gc._GUEST_FIELD)
-    value = " ".join(str(box.value or "").split()) if box is not None else ""
+    value = gc.text_in(box) if box is not None else ""  # without the state a box that opens a list reads with
     return "" if box is None or value == " ".join(str(box.name or "").split()) else value
 
 

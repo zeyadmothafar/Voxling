@@ -92,6 +92,16 @@
   "awaiting": {
    "en": "known",
    "*": "guess"
+  },
+  "remove_meeting": "guess",
+  "guest_removed": "guess",
+  "ask_discard": {
+   "en": "known",
+   "*": "guess"
+  },
+  "discard": {
+   "en": "known",
+   "*": "guess"
   }
  },
  "en": {
@@ -162,7 +172,11 @@
   "guests_n": "{n} guests",
   "guests_1": "1 guest",
   "bad_guest": "Invalid email address",
-  "awaiting": "Awaiting"
+  "awaiting": "Awaiting",
+  "remove_meeting": "Remove conferencing",
+  "guest_removed": "{who} removed",
+  "ask_discard": "Discard unsaved changes?",
+  "discard": "Discard"
  },
  "es": {
   "app": "Google Calendar",
@@ -232,7 +246,11 @@
   "guests_n": "{n} invitados",
   "guests_1": "1 invitado",
   "bad_guest": "Dirección de correo no válida",
-  "awaiting": "Pendiente"
+  "awaiting": "Pendiente",
+  "remove_meeting": "Quitar la conferencia",
+  "guest_removed": "Se quitó a {who}",
+  "ask_discard": "¿Descartar los cambios sin guardar?",
+  "discard": "Descartar"
  },
  "fr": {
   "app": "Google Agenda",
@@ -302,7 +320,11 @@
   "guests_n": "{n} invités",
   "guests_1": "1 invité",
   "bad_guest": "Adresse e-mail non valide",
-  "awaiting": "En attente"
+  "awaiting": "En attente",
+  "remove_meeting": "Supprimer la visioconférence",
+  "guest_removed": "{who} a été retiré",
+  "ask_discard": "Ignorer les modifications non enregistrées ?",
+  "discard": "Ignorer"
  },
  "nl": {
   "app": "Google Agenda",
@@ -372,7 +394,11 @@
   "guests_n": "{n} gasten",
   "guests_1": "1 gast",
   "bad_guest": "Ongeldig e-mailadres",
-  "awaiting": "In afwachting"
+  "awaiting": "In afwachting",
+  "remove_meeting": "Vergadering verwijderen",
+  "guest_removed": "{who} verwijderd",
+  "ask_discard": "Niet-opgeslagen wijzigingen negeren?",
+  "discard": "Negeren"
  },
  "ar": {
   "app": "تقويم Google",
@@ -442,6 +468,10 @@
   "guests_n": "{n} ضيوف",
   "guests_1": "ضيف واحد",
   "bad_guest": "عنوان البريد الإلكتروني غير صالح",
-  "awaiting": "في انتظار الرد"
+  "awaiting": "في انتظار الرد",
+  "remove_meeting": "إزالة مكالمة الفيديو",
+  "guest_removed": "تمت إزالة {who}",
+  "ask_discard": "هل تريد تجاهل التغييرات غير المحفوظة؟",
+  "discard": "تجاهل"
  }
 }
