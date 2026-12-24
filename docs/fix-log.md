@@ -76,7 +76,7 @@ screen worker $1.30, checks on the big model $1.29).
   `request_times.py --jobs` prints one row per job; `scripts/job_start_bench.py` times the worker's first reply and
   `scripts/away_audio_probe.py` tries kept audio on the real service.
 
-**Measured** (real Gemini, stand-in skills that take 0.3 to 7 s; 26 runs of `job_brain_bench.py`, about $1.31 with the
+**Measured** (real Gemini, stand-in skills that take 0.3 to 7 s; 28 runs of `job_brain_bench.py`, about $1.31 with the
 first-reply measurements).
 - **One-skill requests** (two event requests, 8 runs each side). Main: 5 went through the worker, 2.7 s from the
   hand-over to the first step (2.0 to 3.1), two replies each, and the result was spoken 2.4 s after the step ended (2.3
