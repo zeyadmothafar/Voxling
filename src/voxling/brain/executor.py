@@ -212,6 +212,11 @@ def choose_click_action(element: Element, double: bool = False) -> str | None:
     if double:
         # Double-click opens rows and files: only Invoke means that.
         return "invoke" if "invoke" in a else None
+    if element.role in ("field", "document"):
+        # A click into a text box puts the keyboard there. Some toolkits (Qt) also offer an "invoke" on a text box
+        # that does nothing: taken for the click, the box never got the focus and what was typed next went nowhere
+        # (seen on the benchmark's forms, 24 Dec 2026).
+        return "focus" if "focus" in a else None
     if element.role in ("radio", "tab", "row", "cell") and "select" in a:
         return "select"
     if "invoke" in a:
@@ -385,7 +390,7 @@ class Executor:
         if acting and cmd.has_point and ctx.frame is not None and ctx.frame.seq == self._moved_seq:
             return _fail("stale_element", MOVED)  # these are places in a picture from before the window moved
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, seen):
-            asked = self._risk_title(ctx, verdict.risk, label, seen)
+            asked = verdict.ask or self._risk_title(ctx, verdict.risk, label, seen)
             approved, moved = await self.ask(
                 {
                     "kind": "risk",
@@ -589,7 +594,7 @@ class Executor:
         if getattr(verdict, "waived", False):
             _skipped_question()
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, element):
-            asked = self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
+            asked = verdict.ask or self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
             approved = await self._yes({
                 "kind": "risk", "title": asked, "detail": verdict.reason,
                 "secure": bool(element is not None and element.secure),

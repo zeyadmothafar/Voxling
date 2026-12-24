@@ -13,6 +13,72 @@ updated.
 
 ---
 
+## 2026-12-24: On-screen jobs typed the same address again and again, took a minute and more, and asked "Press Enter?" without saying what for
+Status: Open (branch `claude/screen-steps-6518b2`, not merged; tried on stand-in pages only, not in the real Teams or Google Calendar).
+
+**Seen.** In the app's log of 24 Dec: making an event in Teams in the browser took 14 actions and 83 s and was stopped by the user;
+adding a guest by e-mail on a Google Calendar event page took 19 actions and 62 s and was stopped. Four turns in a row were "select
+all, delete, type" in the same box. Of 7 and 9 tries for a quick step, 1 and 2 were used; every other step was a reply of the screen
+model of 4 to 7 s. "Press Enter?" was asked twice with no word about what it would do. The log said "stopped after 0 turns, 14
+actions".
+
+**Why.**
+- **Enter went out together with the text.** A box of guests, times or places offers its suggestions a moment after the last key and
+  takes the text only at Enter or a pick *then*. `type` with Enter pressed it at once: the page had nothing to take yet. The text stayed
+  in the box, no guest came of it, and the look afterwards only said "the window changed". On a stand-in page that offers after 0.4 s,
+  the old worker did just what the log shows: typed four times, saved an event without the guest, 94 s, not done; a new event with a
+  time and a guest ran out of steps after 158 s and 54 actions.
+- **Nothing remembered a step.** The same text into the same box, or the same three steps on the same screen, were as new each time.
+  The only brake was "nothing changed five turns in a row", and typing always changes something.
+- **A box that takes no value cost a reply each time.** `control set_value` on such a box came back with "has to be typed with the
+  keyboard", and the model needed another reply of 5 s to click and type.
+- **A click into a text box could do nothing.** Some toolkits offer an "invoke" on a text box that does nothing. The click was taken as
+  that, the box never got the keyboard, and what was typed went nowhere (found on the stand-ins).
+- **Few quick steps, because the work was typing.** The decision model can only choose among controls to press; it rightly said
+  "other" (0.97 to 0.99) before every typing step, and "unsure" inside the loops, where no press was the right step. On a job of
+  presses only it takes every step.
+- **The Enter rule looked at the window alone.** Every Teams window counts as a chat, so Enter after typed text asked in its calendar
+  form and its search box too, with the title "Press Enter".
+- **The log line** took its count from a result that is made new when a job is cancelled.
+
+**What changed** (`brain/screen_worker.py`, `brain/typed.py`, `core/safety.py`)
+- **Typing that sticks.** After text went into a text box the page gets its moment (until the window is still for 0.45 s, 1.2 s at
+  most). Then Voxling looks: a suggestion that *is* the typed text (the same words, or the one contact line with the typed address)
+  is picked at once; the Enter the model asked for is pressed now, not before; and the step's result says what the box holds, what
+  new thing on the page shows the text, or that a list is still open. A box that refuses a value is clicked and typed into without
+  another reply; what it held is selected only when the keyboard is seen to be in that box.
+- **Not the same again.** The same text does not go into the same box while it is still there or once the page took it, a second
+  time only after it was seen not to work and the box was emptied, and never a third time. A run of steps (one to six) done twice in
+  a row on a screen that looks the same is not begun a third time. The model is told why; the second such step ends the job with what
+  is in the way. Keys and scrolling that change the picture each time may repeat.
+- **More from one look.** Up to eight steps of one reply are carried out, each with a look before and after. When a box's list needs a
+  choice, the rest of the reply waits; after the decision model has picked the line, those steps go on without a second reply.
+- **Enter asks only where it sends** (`safety.is_message_box`, `chat_name`): in a chat app or page, with the keyboard in the message
+  box (told by the box's own name in five languages; a search, title, guest, subject or time box is none; an unknown box counts as
+  one). The question is "Send the message to …" with the chat's name, or "… in <window>". In a mail app plain Enter is no longer
+  asked about (it is a new line there); Ctrl+Enter and Alt+S are, as before. Every other rule of the gate is as it was.
+- **A click into a text box** puts the keyboard there (`executor.choose_click_action`), and the job's last log line has the real
+  number of turns, followed by one line of counts and seconds (model, quick, look, settle, check), without any text of the job.
+
+**Measured** on the stand-in pages (`python -m voxling.bench --agent worker --tasks forms`), the real models, one run each:
+
+| job | before | after |
+|---|---|---|
+| add a guest by address and save | not done, 94 s, 17 steps, 12 replies | done, 14 s, 3 steps, 1 reply |
+| new event with title, time and guest | not done, 158 s, 54 steps, 23 replies | done, 16 s, 7 steps, 1 reply |
+| two places from suggestion lists, then search | done, 56 s, 21 steps, 8 replies | done, 14 s, 5 steps, 1 reply |
+| a sign-up form | done, 13 s, 5 steps, 1 reply | done, 13 s, 5 steps, 1 reply |
+| three presses in a settings window | done, 6 s, all quick | done, 6 s, all quick |
+
+**Not reached.** The aims were 60% of steps quick, 1.5 s for the middle step and 4 s for a reply. Typed steps still come from the
+screen model (now together in one reply): 39% of the steps of the five jobs needed no reply, a step takes 2 to 4.6 s, and a reply takes
+4.6 to 6.5 s as before. A third of the time is that one reply; the check at the end is 0.7 to 2.9 s.
+
+**Not covered.** No real app was opened. Not known: whether Chrome lets a value be set directly in the boxes of Google Calendar and
+Teams (then the page may not react as to keys, and the result will say "holds" where no guest was made: the model then has to press
+Enter); whether their suggestions are list lines (other kinds are told to the model but not picked); how long a reply takes for the
+picture of a maximised window. A box higher than one line is not watched for the same text twice.
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 

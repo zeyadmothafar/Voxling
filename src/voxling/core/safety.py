@@ -739,6 +739,96 @@ def _short(text: str, limit: int = 40) -> str:
     return flat if len(flat) <= limit else flat[:limit].rstrip() + "\u2026"
 
 
+# --------------------------------------------------------------------------- an Enter that sends
+
+# Enter sends only from a chat's own message box. A chat app has many other boxes (the search box, a calendar form's
+# title, attendees, place and times, a new channel's name): Enter there picks, searches or moves on, and sends
+# nothing. Until 24 Dec 2026 the window alone decided, so "Press Enter?" was asked in Teams' calendar form. Now the
+# control with the keyboard focus decides, by its kind and its name (folded, in the languages Voxling speaks and
+# German). What cannot be told is taken for a message box: unsure means ask.
+_SEARCH_BOX = re.compile(
+    r"\b(?:search|find|filter|look for|go to|jump to|buscar|busqueda|filtrar|rechercher|recherche|filtrer|zoek|zoeken|"
+    r"filteren|suche|suchen)\b|(?<!\w)(?:بحث|ابحث|تصفيه|تصفية)(?!\w)")
+_MESSAGE_BOX = re.compile(
+    r"\b(?:messages?|msg|reply|replies|comment|post|mensajes?|respuesta|responder|comentario|publicacion|reponse|"
+    r"repondre|commentaire|publication|bericht|berichten|antwoord|antwoorden|reactie|reageer|opmerking|nachricht|"
+    r"antwort|antworten|kommentar)\b|(?<!\w)(?:رساله|رسالة|رسائل|رد|تعليق|منشور)(?!\w)")
+_OTHER_BOX = re.compile(
+    r"^(?:to|cc|bcc)\b|\b(?:title|subject|names?|location|place|where|address|attendees?|guests?|invite|invitees?|"
+    r"participants?|people|person|members?|recipients?|required|optional|date|time|start|end|when|duration|repeat|"
+    r"recurrence|calendar|event|meeting|agenda|details|description|notes?|topic|url|link|e-?mail|phone|number|tags?|"
+    r"labels?|status|password|code|amount|quantity|"
+    r"titulo|asunto|nombre|ubicacion|lugar|direccion|asistentes?|invitad\w+|participantes?|personas?|obligatori\w+|"
+    r"opcional\w*|fecha|hora|inicio|fin|duracion|reunion|evento|descripcion|notas?|detalles|correo|enlace|telefono|"
+    r"etiquetas?|"
+    r"titre|objet|nom|lieu|emplacement|adresse|invites?|personnes?|obligatoires?|facultati\w+|heure|debut|duree|"
+    r"reunion|evenement|courriel|lien|telephone|etiquettes?|"
+    r"titel|onderwerp|naam|locatie|plaats|adres|deelnemers?|genodigden?|gasten|gast|personen|persoon|verplicht|"
+    r"optioneel|datum|tijd|begin|einde|duur|vergadering|afspraak|beschrijving|notities|koppeling|telefoon|"
+    r"betreff|ort|teilnehmer|uhrzeit|beschreibung)\b|"
+    r"(?<!\w)(?:عنوان|العنوان|موضوع|الموضوع|اسم|الاسم|موقع|الموقع|مكان|المكان|مدعو|مدعوين|المدعوين|ضيف|ضيوف|الضيوف|"
+    r"حضور|الحضور|مشارك|مشاركين|المشاركين|تاريخ|التاريخ|وقت|الوقت|بدايه|بداية|نهايه|نهاية|وصف|الوصف|ملاحظات|"
+    r"تفاصيل|التفاصيل|بريد|رابط|هاتف)(?!\w)")
+# Kinds of control that take no message: Enter on one presses or opens it, and its caption is judged as a click's is.
+_NO_TEXT_ROLES = frozenset({"button", "link", "menuitem", "checkbox", "radio", "tab", "slider", "row", "cell", "image",
+                            "list", "tree", "menu", "toolbar"})
+# The parts of a window's title that name no chat: the app, the browser, the section.
+_NO_CHAT_NAME = re.compile(
+    r"(?:microsoft teams|teams|slack|discord|whatsapp|whatsapp web|telegram|telegram web|signal|messenger|skype|viber|"
+    r"wechat|element|google chat|google chrome|chrome|microsoft edge|edge|mozilla firefox|firefox|brave|opera|"
+    r"vivaldi|arc|chromium|chats?|new chat|activity|calendar|calls?|personal|work|profile \d+)")
+_OWN_NAME = re.compile(r"^(?:(?:type|write|send) (?:a |your )?(?:new )?(?:message|reply)(?: to| in)?|message(?: to| in)?|"
+                       r"type to|reply(?: to| in)?)\b[\s:]*", re.I)
+
+
+def is_message_box(element: Element | None) -> bool:
+    """Would Enter in this control of a chat window send what was typed? True whenever it cannot be told."""
+    if element is None:
+        return True
+    if element.role in _NO_TEXT_ROLES:
+        return False
+    name = _fold(element.name or "")
+    if not name:
+        return True
+    if _SEARCH_BOX.search(name):
+        return False
+    if _MESSAGE_BOX.search(name):
+        return True
+    return _OTHER_BOX.search(name) is None
+
+
+def chat_name(window: WindowInfo | None, element: Element | None = None) -> str:
+    """Who a message typed here goes to, as the screen itself says it: the message box's own name ("Message Sam
+    Lee"), else the part of the window's title that is no app's name ("Chat | Sam Lee | Microsoft Teams"). "" when
+    neither says."""
+    own = " ".join(str(element.name or "").split()) if element is not None else ""
+    found = _OWN_NAME.match(own)
+    if found and own[found.end():].strip(" .\u2026:"):
+        return _short(own[found.end():].strip(" .\u2026:"), 60)
+    title = window.title if window is not None else ""
+    for part in re.split(r"\s+[|\-\u2013\u2014\u2022\u00b7]\s+", title or ""):
+        part = re.sub(r"^\(\d+\+?\)\s*|\s*\(\d+\+?\)$", "", part.replace("\u200b", "").strip())
+        if part and not _NO_CHAT_NAME.fullmatch(_fold(part)):
+            return _short(part, 60)
+    return ""
+
+
+def _sends(what: str, window: WindowInfo | None, element: Element | None, reason: str) -> Verdict:
+    """The question before a message or an email goes out: what will happen, and to whom or where."""
+    where = _short((window.title if window is not None else "") or _app(window), 60)
+    if what == "mail":
+        ask = fmt('Send the email in "{window}"', window=where) if where else N_("Send the email")  # tr: a question's title: may Voxling send the email that is open? {window} is the window's title
+    else:
+        who = chat_name(window, element)
+        if who:
+            ask = fmt('Send the message to "{who}"', who=who)  # tr: a question's title: may Voxling send the chat message it typed? {who} is the chat's name on the screen
+        elif where:
+            ask = fmt('Send the message in "{window}"', window=where)  # tr: a question's title: may Voxling send the chat message it typed? {window} is the window's title
+        else:
+            ask = N_("Send the message")  # tr: a question's title: may Voxling send the chat message it typed?
+    return Verdict("confirm", reason, "send", ask=ask)
+
+
 # --------------------------------------------------------------------------- what open would start
 
 # Link types opened without asking: web pages, a new email, Windows Settings, the Store and the
@@ -1165,8 +1255,9 @@ class SafetyGate:
                     verdict = self._keys(seen.held | {ch}, seen)
                     if verdict.decision != "allow":
                         return verdict
-        if ("\n" in cmd.text or "\r" in cmd.text) and _is_chat(seen.window):
-            return Verdict("confirm", N_("This text ends with a new line, which sends the message in a chat app."), "send")
+        if ("\n" in cmd.text or "\r" in cmd.text) and _is_chat(seen.window) and is_message_box(element):
+            return _sends("chat", seen.window, element,
+                          N_("This text ends with a new line, which sends the message in a chat app."))
         return _ALLOW
 
     def _open(self, cmd: Command, seen: _Seen) -> Verdict:
@@ -1225,10 +1316,13 @@ class SafetyGate:
         if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):
             return Verdict("confirm", N_("This deletes the selected files or folders."), "delete")
         if "enter" in keys and "shift" not in keys and recent_text.strip():
-            native = app in MAIL_APPS or app in CHAT_APPS
-            web = _is_chat(window) or ("ctrl" in keys and _is_mail(window))
-            if native or web:
-                return Verdict("confirm", N_("Pressing Enter here may send the message Voxling just typed."), "send")
+            # Only where it sends: a chat's message box (told by the control with the focus, never by the window
+            # alone), and a mail's send shortcut. A calendar form, a search box and a guests box are not asked about.
+            if _is_chat(window) and is_message_box(seen.element):
+                return _sends("chat", window, seen.element,
+                              N_("Pressing Enter here sends the message Voxling just typed in this chat."))
+            if "ctrl" in keys and _is_mail(window):
+                return _sends("mail", window, seen.element, N_("Ctrl+Enter sends the email that is open in this window."))
         if {"alt", "s"} <= keys and app in MAIL_APPS:
             return Verdict("confirm", N_("Alt+S sends the email in this app."), "send")
         element = seen.element

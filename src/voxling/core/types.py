@@ -410,6 +410,9 @@ class Verdict:
     # Allow everything (``core.allow_all``) turned a "confirm" into this "allow": the step runs without the
     # question, and its receipt says so.
     waived: bool = False
+    # The question in words, where the step's own name says too little: "Press Enter" tells nobody that a message
+    # goes out, or to whom. Empty = the step's name is the question.
+    ask: str = ""
 
 
 class InputBlocked(RuntimeError):
