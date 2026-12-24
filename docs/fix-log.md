@@ -104,6 +104,17 @@ not show); how long Gmail takes to load. The first email with files after this u
 that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
 stand-in but is not used: Gmail puts pasted pictures into the text.
 
+**A check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, not run there yet; the main session runs it when
+the user is away). With `--real` it runs these skills on one draft of its own ("Voxling test" and a code made in the
+run): written, read back, copied, translated to Arabic, brought back, three files attached, discarded, and looked for
+in the drafts. A guard stands between the skills and the screen: no recipient, no key that can reach Send, no press
+but on the attach, formatting and discard buttons of that one draft, and nothing at all once the draft's window shows
+something else. `--stand-in` runs the same on a made-up page in a browser nobody sees, which counts presses of its
+Send button (none). Two things came out while writing it: the skill takes the first Gmail window with an attach
+button as "the new email" (another email being written in a second window could be taken), and it looks for
+recipients shown as "option" or "listitem", which the page reader calls "row". Neither is changed yet: both need a
+look at the real page first.
+
 **Tests.** `test_mail_real_like.py` (31), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`, and
 `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and Brave; the 15 older file-window
 tests pass there too). With real Gemini on the stand-in (`mail_back_english` in
