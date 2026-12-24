@@ -42,6 +42,7 @@ def check(monkeypatch):
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod, "new_title", lambda: TITLE)
     monkeypatch.setattr(mod, "BIN_GAP_S", 0.01)
+    monkeypatch.setattr(mod, "STEADY_GAP_S", 0.01)
     monkeypatch.setattr(mod, "WINDOW_S", 1.0)
     return mod
 
@@ -574,7 +575,9 @@ def test_the_guest_step_tells_where_each_remove_is_and_which_one_it_took(check, 
     assert "line_after" not in facts
     # The meeting that came with the guest is still on the page, so it asks whether to discard: the check says Discard.
     assert facts["close_by_name"] is False and facts["close_by_id"] is True and facts["after"]["meeting_button"] is True
-    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1}, "discard_known": True, "answers": 2}
+    # The question as the third real run read it: a window of its own, a text and two buttons.
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1, "window": 1}, "discard_known": True,
+                                       "answers": 2, "answers_by": "inside the new window"}
     assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
     assert page.pressed.count("discard") == 1 and page.form is None
     seen = step["page"]
@@ -667,7 +670,8 @@ def test_a_lone_new_button_called_like_discard_is_not_pressed(check, monkeypatch
 
     page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Noted, asks_discard=True, lang="fr")
     facts = step["facts"]
-    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 1, "text": 1}, "discard_known": False, "answers": 1}
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 1, "text": 1, "window": 1}, "discard_known": False,
+                                       "answers": 1, "answers_by": "inside the new window"}
     assert "discard" not in page.pressed and facts["page_closed"] is False and data["open_pages"] == ["guest field"]
 
 
@@ -846,3 +850,152 @@ def test_the_bin_is_read_for_its_own_title_and_nothing_else(check, monkeypatch, 
     assert code == 0 and data["outcome"] == "ok"  # in the bin is where Google keeps a deleted event: not a failure
     assert data["left_behind"] == [f'"{TITLE} B" {check.IN_BIN}'] and "Dentist" not in text
     assert page.pressed.count("keys:description") == 1 and not [p for p in page.pressed if "trash" in p.lower()]
+
+
+# --------------------------------------------------------------------------- the fifth real run (24 Dec 2026, on 65e9205)
+#
+# The guest was taken out at the first press, and the check then left the event's page open: at the moment the question
+# "discard?" came up, the page had drawn itself anew (the guest's line had gone), 19 buttons read as new by their places,
+# and all of them counted as answers of the question. Discard is pressed only among 2 to 4 answers, so it was not.
+
+
+class Redrawn(GooglePage):
+    """The rest of the page is drawn anew at the moment its Close is pressed: after the reading that Close starts from,
+    and before the question is read. (``redraw_s`` gives the page its toolbar; the time itself never comes.) As on the
+    real page, what is behind a question is read with it (``hidden_behind``)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **{"redraw_s": 999.0, "hidden_behind": False, **kw})
+
+    def press(self, item):
+        if item.ref == "leave" and self.form is not None and not self.asking:
+            self.moved += 16
+        return super().press(item)
+
+
+def test_a_page_that_draws_itself_anew_after_the_guest_went_is_still_closed(check, monkeypatch, tmp_path):
+    """As the fifth real run: more buttons are new by their places than a question has answers. The answers of the
+    question are the buttons inside its own window, so Discard is known and pressed, and the page closes."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Redrawn, asks_discard=True)
+    facts = step["facts"]
+    assert code == 0 and step["state"] == "done" and facts["added"] and facts["removed"], data
+    asked = facts["asked_on_close"]
+    # The meeting's and the notification's own Remove, the six buttons of the toolbar, and the question's two.
+    assert asked["new_on_the_page"]["button"] == 10 and asked["new_on_the_page"]["window"] == 1, asked
+    assert asked["answers"] == 2 and asked["discard_known"] is True and asked["answers_by"] == "inside the new window", asked
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == [], facts
+    assert page.pressed.count("discard") == 1 and page.form is None and "save_tried" not in facts
+
+
+def test_close_starts_from_a_page_that_draws_itself_no_more(check, monkeypatch, tmp_path):
+    """The stand-in draws the rest of its page anew 0.05 s after the guest's line went. Close reads the page until three
+    readings in a row are the same, so what is new afterwards is the question alone."""
+    monkeypatch.setattr(check, "STEADY_GAP_S", 0.06)
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, redraw_s=0.05, hidden_behind=False, asks_discard=True)
+    facts = step["facts"]
+    assert code == 0 and facts["removed"] and page.moved == 16, data
+    assert facts["steady_after_s"] is not None and 0.1 <= facts["steady_after_s"] <= 1.0, facts
+    assert facts["asked_on_close"] == {"new_on_the_page": {"button": 2, "text": 1, "window": 1}, "discard_known": True,
+                                       "answers": 2, "answers_by": "inside the new window"}
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
+
+
+def test_a_page_that_never_stops_drawing_itself_anew_does_not_hold_close_up(check, monkeypatch, tmp_path):
+    """Bounded: a page that reads differently every time gets ``STEADY_S`` and no more, and the result says so."""
+    import time
+
+    monkeypatch.setattr(check, "STEADY_S", 0.2)
+
+    class Restless(Redrawn):
+        def page(self, hwnd=7, page_only=True):
+            if self.form is not None and not self.asking and not any(p.endswith("@example.com") for p in self.people):
+                self.moved += 16  # ... once the guest has gone
+            return super().page(hwnd, page_only)
+
+    begun = time.monotonic()
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Restless, asks_discard=True)
+    facts = step["facts"]
+    assert facts["removed"] and facts["steady_after_s"] is None and time.monotonic() - begun < 20, facts
+    assert facts["asked_on_close"]["answers"] == 2 and facts["page_closed"] is True and data["open_pages"] == []
+
+
+def _thing(n, role, name, rect):
+    return Element(n, role, name, rect=rect, screen_rect=rect, ref=name)
+
+
+PAGE_BUTTONS = [("Bold", (100, 334, 28, 24)), ("Italic", (134, 334, 28, 24)), ("Remove notification", (608, 192, 24, 24)),
+                ("Save", (900, 10, 80, 40)), ("Discard", (300, 600, 80, 30))]
+
+
+def test_the_answers_of_a_question_are_the_buttons_inside_its_own_window(check):
+    """What the page has drawn anew is new too. A button of the page that is called Discard is no answer either."""
+    page = [_thing(n + 1, "button", name, rect) for n, (name, rect) in enumerate(PAGE_BUTTONS)]
+    box = _thing(9, "window", "Discard unsaved changes?", (480, 280, 440, 220))
+    inside = [_thing(10, "text", "Discard unsaved changes?", (500, 300, 300, 30)),
+              _thing(11, "button", "Cancel", (640, 440, 80, 36)), _thing(12, "button", "Discard", (730, 440, 80, 36))]
+    now = [*page, box, *inside]
+    got, how = check.question_answers(now, now)  # all of it is new
+    assert [i.n for i in got] == [11, 12] and how == "inside the new window"
+    # A window without a size: what the page gives after it.
+    flat = _thing(9, "window", "Discard unsaved changes?", (0, 0, 0, 0))
+    now = [*page, flat, *inside]
+    got, how = check.question_answers(now, now)
+    assert [i.n for i in got] == [11, 12] and how == "after the new window"
+    # No window at all (a page that shows its question in another way): every new button, as it was.
+    now = [*page, *inside]
+    got, how = check.question_answers(now, now)
+    assert len(got) == 7 and how == "every new button"
+    # Only what is new counts: a button of the page inside the window's place that was there before is no answer.
+    got, how = check.question_answers([*page, box, *inside], [box, *inside])
+    assert [i.n for i in got] == [11, 12] and how == "inside the new window"
+
+
+def test_a_window_as_large_as_the_page_is_told_from_the_page_by_what_was_there_before(check):
+    """Should the real question's window be the whole page and stand before the page's own controls, all of them are
+    inside and after it. What the page has drawn anew it had before under the same name; the question's answers it had
+    not."""
+    box = _thing(1, "window", "Discard unsaved changes?", (0, 0, 1280, 860))
+    page = [_thing(n + 2, "button", name, rect) for n, (name, rect) in enumerate(PAGE_BUTTONS[:4])]
+    inside = [_thing(11, "button", "Cancel", (640, 440, 80, 36)), _thing(12, "button", "Discard", (730, 440, 80, 36))]
+    now = [box, *page, *inside]
+    known = frozenset((i.role, i.name) for i in page)
+    got, how = check.question_answers(now, now)  # nothing known of the page before: all six, too many to press one of
+    assert len(got) == 6 and how == "inside the new window"
+    got, how = check.question_answers(now, now, known)
+    assert [i.n for i in got] == [11, 12] and how == "inside the new window, new by its name"
+    # A page that had a Discard of its own before: the question's is not told from it, so only Cancel is left, and one
+    # answer is no question (nothing is pressed).
+    own = _thing(7, "button", "Discard", (300, 600, 80, 30))
+    got, how = check.question_answers([box, *page, own, *inside], [box, *page, own, *inside], known | {("button", "Discard")})
+    assert [i.name for i in got] == ["Cancel"]
+    # Four answers or fewer are never thinned out: a question may hold a button that the page has too.
+    got, how = check.question_answers([box, page[0], *inside], [box, page[0], *inside], known)
+    assert len(got) == 3 and how == "inside the new window"
+
+
+def test_a_question_whose_window_is_the_whole_page_is_still_answered(check, monkeypatch, tmp_path):
+    """The whole way: the window as large as the page and before everything else, on a page that drew itself anew."""
+
+    class Wide(Redrawn):
+        def page(self, hwnd=7, page_only=True):
+            out = super().page(hwnd, page_only)
+            box = next((i for i in out.items if i.ref == "dialog"), None)
+            if box is not None:
+                out.items.remove(box)
+                out.items.insert(0, replace(box, rect=(0, 0, 1280, 860), screen_rect=(0, 0, 1280, 860)))
+            return out
+
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, cls=Wide, asks_discard=True)
+    asked = step["facts"]["asked_on_close"]
+    assert asked["new_on_the_page"]["button"] == 10 and asked["answers"] == 2 and asked["discard_known"] is True, asked
+    assert asked["answers_by"] == "inside the new window, new by its name"
+    assert step["facts"]["page_closed"] is True and data["open_pages"] == [] and page.pressed.count("discard") == 1
+
+
+def test_of_two_new_windows_the_last_one_has_the_answers(check):
+    first = _thing(1, "window", "Event details", (300, 200, 600, 400))
+    box = _thing(3, "window", "Discard unsaved changes?", (480, 280, 440, 220))
+    now = [first, _thing(2, "button", "Close", (860, 210, 30, 30)), box,
+           _thing(4, "button", "Cancel", (640, 440, 80, 36)), _thing(5, "button", "Discard", (730, 440, 80, 36))]
+    got, how = check.question_answers(now, now)
+    assert [i.n for i in got] == [4, 5] and how == "inside the new window"
