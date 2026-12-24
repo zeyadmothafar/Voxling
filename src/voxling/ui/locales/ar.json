@@ -2348,7 +2348,6 @@
   "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.": "لم يتمكن فوكسلينغ من معرفة برنامج متصفحك، لذا لا يمكنه فتح علامات تبويب جديدة فارغة. حدد المتصفح الذي تريد استخدامه.",
   "Voxling could not use your subscription key.": "تعذّر على فوكسلينغ استخدام مفتاح اشتراكك.",
   "Voxling could not write that file.": "تعذّر على فوكسلينغ كتابة ذلك الملف.",
-  "Voxling could not write {file} in {folder}.": "تعذّر على فوكسلينغ كتابة {file} في {folder}.",
   "Voxling couldn't add it this time. The details are in Voxling's log.": "لم يتمكن فوكسلينغ من إضافته هذه المرة. التفاصيل في سجل فوكسلينغ.",
   "Voxling couldn't download it. Check that this PC is online, then press Add connections again.": "لم يتمكن فوكسلينغ من تنزيله. تأكد من اتصال هذا الكمبيوتر بالإنترنت، ثم اضغط إضافة الاتصالات مجددًا.",
   "Voxling couldn't find a way to ask it one question in its help. Look in its documentation for a \"print\", \"prompt\" or \"exec\" option, then write the arguments yourself.": "لم يجد فوكسلينغ في تعليماته طريقة لطرح سؤال واحد عليه. ابحث في توثيقه عن خيار \"print\" أو \"prompt\" أو \"exec\"، ثم اكتب الوسائط بنفسك.",

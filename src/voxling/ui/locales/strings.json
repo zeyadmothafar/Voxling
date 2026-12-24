@@ -6524,10 +6524,6 @@
     "where": "src/voxling/skills/office.py:5594"
   },
   {
-    "text": "Voxling could not write {file} in {folder}.",
-    "where": "src/voxling/skills/office.py:5597"
-  },
-  {
     "text": "office.word_replace only changes words already in an open document. To write new text, use office.word_new for a new document or office.word_append for the end of an open one.",
     "where": "src/voxling/skills/office.py:5617"
   },

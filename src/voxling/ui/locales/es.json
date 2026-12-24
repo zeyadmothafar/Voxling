@@ -2288,7 +2288,6 @@
   "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.": "Voxling no pudo saber qué programa es tu navegador, así que no puede abrir pestañas nuevas vacías. Di qué navegador usar.",
   "Voxling could not use your subscription key.": "Voxling no pudo usar la clave de tu suscripción.",
   "Voxling could not write that file.": "Voxling no pudo escribir ese archivo.",
-  "Voxling could not write {file} in {folder}.": "Voxling no pudo escribir {file} en {folder}.",
   "Voxling couldn't add it this time. The details are in Voxling's log.": "Voxling no pudo añadirlo esta vez. Los detalles están en el registro de Voxling.",
   "Voxling couldn't download it. Check that this PC is online, then press Add connections again.": "Voxling no pudo descargarlo. Comprueba que este PC tiene internet y vuelve a pulsar Añadir conexiones.",
   "Voxling couldn't find a way to ask it one question in its help. Look in its documentation for a \"print\", \"prompt\" or \"exec\" option, then write the arguments yourself.": "Voxling no encontró en su ayuda una forma de hacerle una sola pregunta. Busca en su documentación una opción \"print\", \"prompt\" o \"exec\" y escribe tú los argumentos.",

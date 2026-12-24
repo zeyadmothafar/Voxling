@@ -30,28 +30,45 @@ sentence was not heard). The documents then took 47.3 s, and the email step 18.8
   once it runs. Neither knew of the other, and nothing was worked on while the second was open.
 
 **What changed**
-- **Summaries** (`skills/summarize.py`) are asked of the fast model of the user's own service first (`fast_spec_for`: the fast
-  model they chose, else the service's own, never another cloud service), all of a job at once, with the least reasoning the
-  model offers. One that does not come within 12 s is asked of the main model once. Measured on six made-up stories of ordinary
-  length: 21.4 s on the main model before, 1.6 s now. No number in any summary was one its story did not have. The summary of a
-  story is now three or four short paragraphs: what happened, the figures, what is uncertain, what comes next.
+- **Summaries** (`skills/summarize.py`) of news stories and web pages are asked of the fast model of the user's own service
+  first (`fast_spec_for`: the fast model they chose, else the service's own, never another cloud service, and with OpenRouter
+  never another maker than their own model's), all of a job at once, with the least reasoning the model offers. One that does
+  not come within 12 s is asked of the main model once, four at a time. Measured on six made-up stories of ordinary length:
+  21.4 s on the main model before, 1.6 s now. No number in any summary was one its story did not have; the same held for two
+  Arabic stories, written in Arabic and not cut. The summary of a story is now three or four short paragraphs: what happened,
+  the figures, what is uncertain, what comes next. A spreadsheet's data and an attached file stay with the main model: on
+  three sheets the fast model only repeated the rows, and of four file summaries it left the figures out of two and worked
+  one number out itself. A model on this PC is asked for two at a time, and each summary's time limit starts with its turn.
 - **Word files** (`skills/docx_write.py`, `office.word_new` with `file_only`, `office.word_many`). The documents of
   `office.word_many` are written as their files, without Word, and read back from the file: the paragraphs, and the direction
   of Arabic ones. A file is the same as one Word saves for these paragraphs: compared paragraph by paragraph in a hidden Word
   (style, fonts, sizes, colours, spacing, indents, list marks, reading order, page), no difference in 28 paragraphs. Six take
   0.2 s (9.0 s in a hidden Word, 21.0 s in the user's). They are opened in Word only when the user asked to see them
-  (`chains.wants_shown`, five languages), and the model is told that they are not open. No new dependency.
+  (`chains.wants_shown`, five languages, also "...on my desktop. Then open them."), and the model is told that they are not
+  open. One document alone is made in Word and shown, as before. A folder that refuses a file from Voxling (controlled
+  folder access) gets its document through Word. The paper and the spelling language are the ones of the user's Windows
+  region (A4 in most of the world). A file written this way is on the receipt, and "Undo that" moves it to the Recycle Bin.
+  After such files, "make it shorter" no longer means an older document that is open in Word. No new dependency.
 - **The email step** (`chains._summary_body`). A summary is kept for the conversation with its page and its document
   (`summarize.keep`, in memory, 30 minutes). `web.mail_with_files` with `summary` takes it from there: no file is read back
-  and no model is asked. Several documents give the start of each summary under its title; one document gives all of it. A
-  document that changed since, another language, or a file Voxling never summarised goes the old way, on the fast model.
-- **One question** (`brain/live/asked.py`). When the request makes files of its own (a document for each of several, or it
-  says "save"), names no place and the setting asks where to save, the news site and the place are asked together, and
-  "BBC, desktop" answers both. An answer that is only a place is kept, and only the site is asked again.
+  and no model is asked. Several documents give the start of each summary under its title; one document gives all of a
+  short summary and the start of a long one. A summary is kept only with a document written now, never with one made earlier
+  under the same title. With no language named, the language the documents were written in is used, and "english" is the
+  same language as "English". A document that changed since, another language, or a file Voxling never summarised goes the
+  old way, on the main model.
+- **One question** (`brain/live/asked.py`). When the request makes files of its own (a document for each of several, or a
+  document it says to save), names no place and the setting asks where to save, the news site and the place are asked
+  together, and "BBC, desktop" answers both. The place is read only from what is left of the answer once the choice is
+  taken out (`place_in_answer`): "the one open here" and "the one with videos" name a site and no folder. An answer that
+  is only a place is kept, and only the site is asked again.
 - **Work while the question is open** (`chains._prepare`). When only the place is missing, `web.articles_to_docs` asks at once
   and meanwhile lists the stories, reads them and writes the summaries, for at most 60 s. Nothing the user can see changes
   before the answer: no tab, no file. After it, the tabs are opened and the files written (2.8 s on the stand-ins). A step
-  that would need the user's yes is not done meanwhile (`runner.QUIET`); the call after the answer asks as always.
+  that would need the user's yes is not done meanwhile (`runner.QUIET`); the call after the answer asks as always. The
+  runner holds that work (`SkillRunner.meanwhile`) and ends it when the user says stop, presses Esc twice, ends the
+  conversation or asks for something else; the answer to the question leaves it running. With a tab named nothing is done
+  meanwhile, because a tab is read by selecting it. When the 60 s run out, what is complete is kept: the list of stories,
+  the pages, and each summary that came.
 
 **Measured** (stand-in site and browser that take as long as the log says; real model; `scripts/docs_speed_bench.py`).
 
@@ -66,7 +83,10 @@ sentence was not heard). The documents then took 47.3 s, and the email step 18.8
 **Not covered.** No real news site, browser, Word window or Gmail was used. A site that hands its pages only to the browser
 is read after the answer, from its tab. What the microphone does not hear cannot be asked for less often: a place lost from
 the answer is still asked for, once. Word older than the current one opens the files with the look written into them
-(Aptos, 12 pt), not with its own older default.
+(Aptos, 12 pt), not with its own older default; margins are 2.54 cm, whatever the user's own Word template says. Controlled
+folder access was not turned on to try the way through Word: a test refuses the write instead. In the typed (non-voice)
+mode nothing tells the runner that a question was closed without an answer, so the work behind it ends by itself within
+60 s there. The timings above were measured before the review changes and were not measured again.
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).

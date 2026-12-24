@@ -2288,7 +2288,6 @@
   "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.": "Voxling kon niet vaststellen welk programma je browser is, dus het kan geen nieuwe lege tabbladen openen. Zeg welke browser je wilt gebruiken.",
   "Voxling could not use your subscription key.": "Voxling kon de sleutel van je abonnement niet gebruiken.",
   "Voxling could not write that file.": "Voxling kon dat bestand niet opslaan.",
-  "Voxling could not write {file} in {folder}.": "Voxling kon {file} niet opslaan in {folder}.",
   "Voxling couldn't add it this time. The details are in Voxling's log.": "Voxling kon het deze keer niet toevoegen. De details staan in het logboek van Voxling.",
   "Voxling couldn't download it. Check that this PC is online, then press Add connections again.": "Voxling kon het niet downloaden. Controleer of deze pc online is en druk dan opnieuw op Koppelingen toevoegen.",
   "Voxling couldn't find a way to ask it one question in its help. Look in its documentation for a \"print\", \"prompt\" or \"exec\" option, then write the arguments yourself.": "Voxling vond in de help geen manier om het één vraag te stellen. Zoek in de documentatie naar een optie \"print\", \"prompt\" of \"exec\" en schrijf de argumenten zelf.",

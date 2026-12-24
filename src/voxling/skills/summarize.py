@@ -9,10 +9,12 @@ summary, all at once, and goes on with the job in the same call.
 Which model (24 Dec 2026: six summaries took 22.3 s on the user's text model, ``gemini-4-neon``, four at a time):
 
 * first the fast model of the user's own service (``fast_spec_for``: ``settings.fast_provider`` when set, else the
-  service's fast model, never another cloud service than the one the user chose). Measured on six made-up news
-  stories of ordinary length (``scripts/docs_speed_bench.py``), all six at once: ``gemini-3.5-flash-lite`` 1.3 s,
-  ``gemini-3.8-flash`` 3.9 s, ``gemini-4-hydrogen`` 10.5 s (four at a time), ``gemini-4-neon`` 21.4 s; every
-  number in every summary was a number of its story;
+  service's fast model, never another cloud service than the one the user chose, and with a service that passes the
+  text on to the model's maker, never another maker than their own model's: ``fast_spec``). Measured on six made-up
+  news stories of ordinary length (``scripts/docs_speed_bench.py``), all six at once: ``gemini-3.5-flash-lite``
+  1.3 s, ``gemini-3.8-flash`` 3.9 s, ``gemini-4-hydrogen`` 10.5 s (four at a time), ``gemini-4-neon`` 21.4 s; every
+  number in every summary was a number of its story. Only news stories and web pages go to it (``FAST_KINDS``):
+  a spreadsheet's data and an attached file are asked of the text model, as before;
 * a summary the fast model did not write (it failed, was refused or took longer than ``FAST_TIMEOUT_S``) is asked
   of the user's text model (``settings.provider``) once, within ``TIMEOUT_S``. With no fast model, or when it is
   the text model itself, every summary is asked of the text model.
@@ -26,7 +28,10 @@ Rules:
 * no summary when no model may be used: no key, the practice model, a spending limit used up, or private
   mode kept on this PC with an online model. ``Unavailable`` says why, and the caller falls back to what it
   did before (the live model writes the summary);
-* at most ``CONCURRENCY`` at a time; one that fails or times out on both models is None, the others are kept.
+* at most ``CONCURRENCY`` at a time from a cloud service, ``LOCAL_CONCURRENCY`` from a model on this PC (it
+  answers one or two at a time, and each summary's time limit starts when its turn comes), and
+  ``FALLBACK_CONCURRENCY`` from the text model for what the fast model did not write; one that fails or times out
+  on both models is None, the others are kept.
 
 What was written is kept for the conversation (``keep``, ``kept``): a summary with the page or file it is of and the
 document it was put in, in memory only. A later step that needs the summary of that document ("email them with a
@@ -50,6 +55,14 @@ log = logging.getLogger("voxling.skills.summarize")
 TIMEOUT_S = 45.0  # one summary on the user's text model
 FAST_TIMEOUT_S = 12.0  # one summary on the fast model (it takes one to two seconds): then the text model is asked
 CONCURRENCY = 10  # as many as one job makes documents (``chains.MANY_MAX``): all of them at once
+LOCAL_CONCURRENCY = 2  # a model on this PC (Ollama, LM Studio) answers one or two at a time: the others wait their turn
+FALLBACK_CONCURRENCY = 4  # the text model, for what the fast model did not write (it refused all: not all at once)
+# What the fast model writes: news stories and web pages, measured in English and in Arabic (in Arabic: in Arabic,
+# whole, every number the story's own). Not a spreadsheet's data: the fast model only repeated the rows, where the
+# text model said what rises, falls and stands out. Not an attached file: it left the figures out, and once worked
+# one out itself (46 hours and 8 more as "54"). Those two are asked of the text model, as they always were
+# (``scripts/docs_speed_bench.py kinds``, 24 Dec 2026).
+FAST_KINDS = frozenset({"article"})
 TEXT_CHARS = 12_000  # of each text sent
 MAX_TOKENS = 900  # the visible summary (thinking has its own room)
 EFFORT = "minimal"  # a summary needs no reasoning: the least a model offers (``low`` on the Gemini 4 models)
@@ -78,6 +91,7 @@ class Unavailable(Exception):
 
 
 SHORT_POINTS = 2  # of a summary written as points, in its short form
+BRIEF_WORDS = 90  # a summary up to this long is short already
 
 
 @dataclass
@@ -108,17 +122,36 @@ class Summary:
             return Summary(self.title, points)
         return Summary(self.title, [body[0]])
 
+    def brief(self) -> "Summary":
+        """For "a short summary" of one document: all of a short one, the start of a long one."""
+        words = sum(len(str(p.get("text") or "").split()) for p in self.paragraphs)
+        return self if words <= BRIEF_WORDS else self.short()
+
+
+_BY_NAME = {name.casefold(): name for name in LANGUAGES.values()}
+_BY_NAME.update({"العربية": "Arabic", "عربي": "Arabic", "arabe": "Arabic", "arabisch": "Arabic",
+                 "español": "Spanish", "espanol": "Spanish", "castellano": "Spanish", "espagnol": "Spanish",
+                 "spaans": "Spanish", "français": "French", "francais": "French", "frances": "French",
+                 "francés": "French", "frans": "French", "nederlands": "Dutch", "holandés": "Dutch",
+                 "néerlandais": "Dutch", "inglés": "English", "ingles": "English", "anglais": "English",
+                 "engels": "English", "الانجليزية": "English", "الإنجليزية": "English", "انجليزي": "English",
+                 "deutsch": "German"})
+_NO_LANGUAGE = ("", "auto", "system", "the user's language", "user")
+
 
 def language_name(language: str | None, settings: Any = None) -> str:
     """The language to write in, by name: the one asked for ("ar", "Arabic", "Egyptian Arabic"), else the
     conversation's speech language, else Voxling's display language, else English."""
     raw = " ".join(str(language or "").split())
-    if not raw or raw.casefold() in ("auto", "system", "the user's language", "user"):
+    if raw.casefold() in _NO_LANGUAGE:
         raw = str(getattr(settings, "language", "") or "").strip()
         if not raw or raw.casefold() == "auto":
             raw = _display(settings)
     code = raw.replace("_", "-").split("-")[0].casefold()
-    return LANGUAGES.get(code, raw[:40] if len(raw) > 2 else "English")
+    if code in LANGUAGES:
+        return LANGUAGES[code]
+    # "english", "ARABIC", "español": one name for one language, however it was written
+    return _BY_NAME.get(raw.casefold(), raw[:40] if len(raw) > 2 else "English")
 
 
 def _display(settings: Any) -> str:
@@ -166,8 +199,19 @@ def provider_for(ctx: Any) -> Any:
     return _usable(ctx, str(getattr(settings, "provider", "") or "").strip())
 
 
+def _maker(spec: str) -> str:
+    """The company a service passes the text on to ("google" of "openrouter:google/gemini-..."), or ""."""
+    model = str(spec or "").partition(":")[2]
+    return model.split("/")[0].strip().casefold() if "/" in model else ""
+
+
 def fast_spec(ctx: Any) -> str:
-    """The fast model of the user's own service ("" when there is none but their text model itself)."""
+    """The fast model of the user's own service ("" when there is none but their text model itself).
+
+    A service that passes the text on to the model's maker (OpenRouter: "google/...", "anthropic/...") has one fast
+    model for everyone, of one maker. The text of the user's pages and files goes only where their own model
+    setting says: that fast model is used when it is of the same maker as their text model, or when it is the fast
+    model they chose themself."""
     from ..brain.providers.catalog import fast_spec_for
 
     settings = getattr(ctx, "settings", None)
@@ -178,7 +222,23 @@ def fast_spec(ctx: Any) -> str:
         fast = str(fast_spec_for(own, settings) or "").strip()
     except Exception:  # noqa: BLE001 - settings a test made up
         return ""
-    return fast if fast and fast.casefold() != own.casefold() else ""
+    if not fast or fast.casefold() == own.casefold():
+        return ""
+    chosen = str(getattr(settings, "fast_provider", "") or "").strip()
+    if _maker(fast) and _maker(fast) != _maker(own) and fast.casefold() != chosen.casefold():
+        return ""
+    return fast
+
+
+def _at_once(ctx: Any, spec: str, first: bool) -> int:
+    """How many summaries to ask of this model at the same time."""
+    from ..brain.providers.catalog import self_hosted
+
+    try:
+        local = bool(spec) and self_hosted(spec, getattr(ctx, "settings", None))
+    except Exception:  # noqa: BLE001 - settings a test made up
+        local = False
+    return LOCAL_CONCURRENCY if local else CONCURRENCY if first else FALLBACK_CONCURRENCY
 
 
 def fast_provider_for(ctx: Any) -> Any | None:
@@ -256,7 +316,22 @@ def parse(reply: str, fallback_title: str = "") -> Summary | None:
     return Summary(title=(title or fallback_title or paragraphs[0]["text"])[:200], paragraphs=paragraphs)
 
 
-async def _one(provider: Any, system: str, label: str, text: str) -> str:
+_ENDS = tuple(".!?…。؟:\"')»”]")
+
+
+def whole(summary: Summary | None) -> Summary | None:
+    """A summary whose reply was cut at the length limit, without its unfinished end: a last paragraph that stops
+    in the middle of a sentence is left out when there is one before it."""
+    if summary is None or len(summary.paragraphs) < 2:
+        return summary
+    last = str(summary.paragraphs[-1].get("text") or "").rstrip()
+    if last.endswith(_ENDS):
+        return summary
+    return Summary(summary.title, summary.paragraphs[:-1])
+
+
+async def _one(provider: Any, system: str, label: str, text: str) -> tuple[str, bool]:
+    """The model's reply, and whether it was cut at the length limit."""
     from ..core.types import ChatMessage
 
     body = text if len(text) <= TEXT_CHARS else text[:TEXT_CHARS] + "\n[... the rest is cut]"
@@ -265,15 +340,17 @@ async def _one(provider: Any, system: str, label: str, text: str) -> str:
     async for delta in provider.stream([ChatMessage("system", system), ChatMessage("user", user)],
                                        max_tokens=MAX_TOKENS, effort=EFFORT):
         parts.append(delta)
-    return "".join(parts)
+    return "".join(parts), str(getattr(provider, "last_stop_reason", "") or "") == "length"
 
 
-async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str = "",
-                    kind: str = "article") -> list[Summary | None]:
+async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str = "", kind: str = "article",
+                    each: Any = None) -> list[Summary | None]:
     """One summary for each ``(label, text)`` or ``(label, text, kind)`` (a headline or file name, its text, and
     what it is: article, file or sheet), in order; None for one that no model wrote in time. Each is asked of the
-    fast model first, then once of the user's text model (the module docstring). Raises ``Unavailable`` before
-    sending anything when no text model may be used."""
+    fast model first when it is of a kind that model writes well (``FAST_KINDS``), then once of the user's text
+    model (the module docstring). ``each(i, summary)`` is called as each one is written, so a caller that is
+    stopped keeps the ones that came. Raises ``Unavailable`` before sending anything when no text model may be
+    used."""
     if not items:
         return []
     own = provider_for(ctx)  # raises Unavailable: nothing is sent then
@@ -281,8 +358,10 @@ async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str
     from . import progress
 
     progress.step(f"Write {len(items)} summaries" if len(items) > 1 else "Write the summary")
-    lang = language_name(language, getattr(ctx, "settings", None))
-    gate = asyncio.Semaphore(CONCURRENCY)
+    settings = getattr(ctx, "settings", None)
+    lang = language_name(language, settings)
+    gates = {"fast": asyncio.Semaphore(_at_once(ctx, fast_spec(ctx), True)),
+             "own": asyncio.Semaphore(_at_once(ctx, str(getattr(settings, "provider", "") or ""), fast is None))}
     started = time.perf_counter()
     spare = {"own": own, "fast": fast}  # made for the checks above: the first call of each kind uses it
 
@@ -294,51 +373,66 @@ async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str
 
     async def ask(i: int, which: str, system: str, label: str, text: str) -> Summary | None:
         limit = FAST_TIMEOUT_S if which == "fast" else TIMEOUT_S
-        try:
-            model = provider(which)
-        except Unavailable:
-            return None
-        if model is None:
-            return None
-        began = time.perf_counter()
-        try:
-            reply = await asyncio.wait_for(_one(model, system, label, text), limit)
-        except asyncio.TimeoutError:
-            log.info("summary %d timed out after %.0f s (%s model)", i + 1, limit, which)
-            return None
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - one summary failing never stops the others
-            log.info("summary %d failed: %s (%s model)", i + 1, type(exc).__name__, which)
-            return None
-        finally:
+        async with gates[which]:  # its time limit starts when its turn comes, not while it waits for one
             try:
-                await model.aclose()
-            except Exception:  # noqa: BLE001
-                pass
+                model = provider(which)
+            except Unavailable:
+                return None
+            if model is None:
+                return None
+            began = time.perf_counter()
+            try:
+                reply, was_cut = await asyncio.wait_for(_one(model, system, label, text), limit)
+            except asyncio.TimeoutError:
+                log.info("summary %d timed out after %.0f s (%s model)", i + 1, limit, which)
+                return None
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one summary failing never stops the others
+                log.info("summary %d failed: %s (%s model)", i + 1, type(exc).__name__, which)
+                return None
+            finally:
+                try:
+                    await model.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
         log.debug("summary %d: %.1f s (%s model)", i + 1, time.perf_counter() - began, which)
-        return parse(reply, label)
+        made = parse(reply, label)
+        if was_cut:
+            cut[0] += 1
+            made = whole(made)
+        return made
 
-    second = [0]
+    second, cut = [0], [0]
 
     async def run(i: int, item: tuple[str, ...]) -> Summary | None:
         label, text = str(item[0] or ""), str(item[1] or "")
-        system = _system(str(item[2]) if len(item) > 2 and item[2] else kind, lang)
-        async with gate:
-            if fast is not None:
-                made = await ask(i, "fast", system, label, text)
-                if made is not None:
-                    return made
+        what = str(item[2]) if len(item) > 2 and item[2] else kind
+        system = _system(what, lang)
+        made = None
+        if fast is not None and what in FAST_KINDS:
+            made = await ask(i, "fast", system, label, text)
+            if made is None:
                 second[0] += 1
-            return await ask(i, "own", system, label, text)
+        if made is None:
+            made = await ask(i, "own", system, label, text)
+        if made is not None and each is not None:
+            try:
+                each(i, made)
+            except Exception:  # noqa: BLE001 - the caller's note of it never costs the summary
+                log.debug("summaries: the caller's note of one failed", exc_info=True)
+        return made
 
-    out = await asyncio.gather(*(run(i, tuple(item)) for i, item in enumerate(items)))
-    for left in spare.values():  # a provider made for the checks that no call used
-        if left is not None:
-            _close_soon(left)
-    log.info("summaries: %d of %d written in %s in %.1f s (%s%s)", sum(1 for s in out if s), len(out), lang,
+    try:
+        out = await asyncio.gather(*(run(i, tuple(item)) for i, item in enumerate(items)))
+    finally:
+        for left in spare.values():  # a provider made for the checks that no call used
+            if left is not None:
+                _close_soon(left)
+    log.info("summaries: %d of %d written in %s in %.1f s (%s%s%s)", sum(1 for s in out if s), len(out), lang,
              time.perf_counter() - started, "fast model" if fast is not None else "text model",
-             f"; {second[0]} asked of the text model" if second[0] else "")
+             f"; {second[0]} asked of the text model" if second[0] else "",
+             f"; {cut[0]} cut at the length limit" if cut[0] else "")
     return list(out)
 
 
@@ -369,8 +463,18 @@ def _stamp(path: str) -> tuple[int, int] | None:
     return st.st_size, st.st_mtime_ns
 
 
-def keep(memory: Any, source: str, summary: Summary, language: str, *, file: str = "") -> None:
-    """Remember a summary for the rest of the conversation (``memory``: ``SkillContext.opened_tabs``)."""
+_UNREAD: Any = object()
+
+
+def stamp_of(path: Any) -> tuple[int, int] | None:
+    """A file's size and time now. It reads the disk: call it in a thread, and hand the result to ``keep`` or
+    ``kept`` (a file on a network folder or a sleeping disk can take seconds)."""
+    return _stamp(str(path)) if path else None
+
+
+def keep(memory: Any, source: str, summary: Summary, language: str, *, file: str = "", stamp: Any = _UNREAD) -> None:
+    """Remember a summary for the rest of the conversation (``memory``: ``SkillContext.opened_tabs``). ``stamp``:
+    the file's ``stamp_of``, read by the caller in a thread; without it the disk is read here."""
     if not isinstance(memory, dict) or summary is None:
         return
     held = memory.setdefault(KEPT_KEY, {})
@@ -381,8 +485,9 @@ def keep(memory: Any, source: str, summary: Summary, language: str, *, file: str
         del held[key]
     while len(held) >= KEPT_MAX:
         del held[min(held, key=lambda k: held[k].when)]
-    held[_file_key(file) or f"source:{source}"] = Kept(source, summary, language, str(file or ""),
-                                                       _stamp(file) if file else None, now)
+    if stamp is _UNREAD:
+        stamp = _stamp(file) if file else None
+    held[_file_key(file) or f"source:{source}"] = Kept(source, summary, language, str(file or ""), stamp, now)
 
 
 def any_kept(memory: Any) -> bool:
@@ -390,16 +495,26 @@ def any_kept(memory: Any) -> bool:
     return isinstance(memory, dict) and bool(memory.get(KEPT_KEY))
 
 
-def kept(memory: Any, file: Any, language: str = "", settings: Any = None) -> Summary | None:
-    """The summary this conversation wrote into ``file``, when the file still is what was written then and the
-    language a summary would be written in now (the one asked for, else the conversation's) is the one it was
-    written in; else None (it is read and summarised anew)."""
+def has(memory: Any, file: Any) -> bool:
+    """Was a summary kept for this file at all (so its ``stamp_of`` is worth reading)?"""
+    held = memory.get(KEPT_KEY) if isinstance(memory, dict) else None
+    return isinstance(held, dict) and bool(file) and isinstance(held.get(_file_key(file)), Kept)
+
+
+def kept(memory: Any, file: Any, language: str = "", settings: Any = None, *, stamp: Any = _UNREAD) -> Summary | None:
+    """The summary this conversation wrote into ``file``, when the file still is what was written then and no other
+    language is asked for now; else None (it is read and summarised anew). With no language named, the one the
+    document was written in is the one meant: the summary and the attached document say the same. ``stamp``: the
+    file's ``stamp_of`` now, read by the caller in a thread; without it the disk is read here."""
     held = memory.get(KEPT_KEY) if isinstance(memory, dict) else None
     entry = held.get(_file_key(file)) if isinstance(held, dict) and file else None
     if not isinstance(entry, Kept) or time.monotonic() - entry.when > KEPT_S:
         return None
-    if entry.stamp is None or _stamp(str(file)) != entry.stamp:
+    if stamp is _UNREAD:
+        stamp = _stamp(str(file))
+    if entry.stamp is None or stamp != entry.stamp:
         return None  # changed, replaced or gone since
-    if language_name(language, settings) != entry.language:
+    named = " ".join(str(language or "").split())
+    if named.casefold() not in _NO_LANGUAGE and language_name(named, settings).casefold() != entry.language.casefold():
         return None
     return entry.summary

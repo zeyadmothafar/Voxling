@@ -13,7 +13,8 @@ instruction says not to do either; nothing checked it.
    told to offer two or three options and wait. The whole request is kept here (``Held``), so after the answer the
    job starts with all of it: how many, where to save, the format. When the request makes files and names no place
    for them, where to save is asked in that same question (24 Dec 2026: it was a second question, once the work
-   had started), and the place in the answer counts ("BBC, desktop").
+   had started), and the place in the answer counts ("BBC, desktop"). It is read only from what is left of the
+   answer once the choice is taken out (``place_in_answer``): "the one open here" names a site, not a folder.
 2. **Asked for.** ``judge`` compares the job's text with what the user said in this conversation and what Voxling
    offered: which things (news, a document, a tab, an email, a site...), how many, and whether their latest words ask
    for work at all or only ask a question. It knows the five languages and takes well under a millisecond. Only what
@@ -1141,6 +1142,11 @@ class Asked:
         for work in self.works:
             work.dropped = True
             work.drafts.save.asked = False
+        # ... and what a skill kept doing behind its question ends (the stories read while "where should I save
+        # them?" was open): nobody waits for it any more.
+        end = getattr(self.tools.skills, "stop_meanwhile", None)
+        if callable(end):
+            end("the user stopped")
 
     def something_else(self) -> bool:
         """The newest line is a request of its own, although a job waits for an answer."""
@@ -1431,9 +1437,9 @@ class Asked:
         return False
 
     def _asks_place(self, request: str) -> bool:
-        """The request makes files of its own (a document for each of several, or it says "save"), names no place for
-        them, and the user is asked where to save (the setting): so it is asked now, in the same question, and not as a
-        second question once the work has started (24 Dec 2026: two questions, one after the other)."""
+        """The request makes files of its own (a document for each of several, or one it says to save), names no
+        place for them, and the user is asked where to save (the setting): so it is asked now, in the same question,
+        and not as a second question once the work has started (24 Dec 2026: two questions, one after the other)."""
         from ...core import save_place
         from ...skills.runner import DraftTracker
 
@@ -1443,7 +1449,11 @@ class Asked:
             drafts = DraftTracker(request)
             if drafts.save.places():
                 return False  # a place, or "don't save it"
-            return int((drafts.asked or {}).get("documents", 0)) >= 2 or drafts.save.wants_file()
+            if int((drafts.asked or {}).get("documents", 0)) >= 2:
+                return True
+            # "save" or "export" alone makes no file ("suggest a site where I can export my photos"): only with a
+            # document, a PDF, a sheet or a file named does the request make one
+            return bool(things(fold(request)) & _FILE_THINGS) and drafts.save.wants_file()
         except Exception:  # noqa: BLE001 - then the skill asks, as before
             log.debug("asked: could not tell whether the request saves files", exc_info=True)
             return False
@@ -1549,8 +1559,6 @@ class Asked:
         """The choice is made: the request goes on as one, so its counts and its place to save still hold."""
         from ...skills.runner import DraftTracker
 
-        from ...core import save_place
-
         self.held = None
         answer = " ".join(held.answers)
         if held.news and answer and not _YOU_PICK.search(fold(answer)):
@@ -1558,8 +1566,9 @@ class Asked:
         drafts = DraftTracker(f"{held.request} {answer}".strip())
         if held.place and not drafts.save.places():
             # The place was asked with the site, so a bare "BBC, desktop" names it, as it does after "where should I
-            # save it?". Said on its own line before the choice ("on the desktop", then "BBC"), it counts too.
-            place = next((p for p in (save_place.answer_of(t) for t in (answer, held.where) if t) if p is not None), None)
+            # save it?". Said on its own line before the choice ("on the desktop", then "BBC"), it counts too. Only
+            # what is left of the answer once the choice is taken out can be a place ("the one open here" is none).
+            place = place_in_answer(answer) or place_in_answer(held.where)
             if place is not None:
                 drafts.save.heard = place
                 log.info("asked: the answer also says where to save")
@@ -1607,14 +1616,59 @@ _NTH = re.compile(r"\d|(?<!\w)(?:first|second|third|last|one|two|three|primer[oa
                   r"الاول|الاولي|الثاني|الثانية|الثالث|الثالثة|الاخير|الاخيرة|واحد|اثنين|ثلاثة)(?!\w)")
 
 
-def _only_place(answer: str) -> bool:
-    """The answer says where to save and nothing about which one: no site, no "the second one", no "you pick"."""
+_FILE_THINGS = frozenset({"document", "pdf", "sheet", "deck", "file"})  # what a request makes as a file
+# Words that say which one by describing it ("the one open here", "the page with videos", "this one"): what comes
+# with them tells the choice apart, it is no place to save in.
+_REFERS = re.compile(r"(?<!\w)(?:one|ones|page|site|website|tab|window|this|that|these|those|which|"
+                     r"pagina|sitio|web|pestana|ventana|este|esta|ese|esa|el que|la que|"
+                     r"onglet|fenetre|celui|celle|ce|cette|tabblad|venster|deze|die|dat|degene|"
+                     r"الصفحة|الموقع|التبويب|النافذة|هذا|هذه|هاد|هاي|ده|دي|اللي|الذي|التي)(?!\w)")
+_FOLDER_WORD = re.compile(r"(?<!\w)(?:folders?|carpetas?|dossiers?|map|mappen|(?:ال)?مجلد\w*)(?!\w)")
+# Folders people name with one word when asked where to save. "Videos", "Pictures" and "Music" also say what a site
+# shows, and "here" what is in front: those count only said as a place ("in my videos", "save them here").
+_BARE_FOLDERS = frozenset({"Desktop", "Documents", "Downloads"})
+
+
+def place_in_answer(answer: str) -> Any:
+    """Where to save, from an answer to "which one, and where should I save them?" (a ``save_place.Place``), or
+    None when it names no place.
+
+    The answer is two things in one line, so a word is not a place because it could be one: "the one open here" and
+    "the one with videos" say which site. Each part of the answer (between commas and full stops) is read by itself:
+    a part that describes the choice names no place unless it says to save; the choice itself (a site's name, "the
+    second one", "you pick") is taken out; what is left is a place when it is said as one ("on the desktop", "save
+    them here") or is the bare name of a folder people save in ("desktop", "my documents")."""
     from ...core import save_place
 
+    found = None
+    for part in re.split(r"[,;!?\n؟،؛]+|\.(?=\s|$)", str(answer or "")):
+        t = fold(part)
+        rest = " ".join(_PICKS.sub(" ", _YOU_PICK.sub(" ", _NEWS_NAMES.sub(" ", _DOMAIN.sub(" ", t)))).split())
+        if not rest:
+            continue
+        folder = bool(_FOLDER_WORD.search(rest))
+        if _REFERS.search(t) and not folder and not save_place.puts(part):
+            continue
+        places = [p for p in save_place.understand(part) if p.kind != save_place.NO_FILE]
+        if places:
+            found = places[0]  # the last part that names one counts
+            continue
+        if len(rest.split()) > ONLY_PLACE_WORDS:
+            continue
+        bare = save_place.answer_of(rest)
+        if bare is not None and (bare.kind == "known" and bare.value in _BARE_FOLDERS
+                                 or folder and bare.kind in ("here", "named", "path")):
+            found = bare
+    return found
+
+
+def _only_place(answer: str) -> bool:
+    """The answer says where to save and nothing about which one: no site, no "the second one", no "you pick", no
+    "the page here"."""
     t = fold(answer)
     if not t or len(t.split()) > ONLY_PLACE_WORDS or sites(answer) or _NTH.search(t) or _PICKS.search(t) or _YOU_PICK.search(t):
         return False
-    return save_place.answer_of(answer) is not None
+    return place_in_answer(answer) is not None
 
 
 def _inner(args: dict) -> Any:

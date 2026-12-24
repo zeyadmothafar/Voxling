@@ -8,23 +8,26 @@
 * ``office.word_many``: several new Word documents in one call ("summarise each article into its own
   document"), each saved under a file name made from its title in the place the user chose (asked once for
   the whole batch) and read back. A document this conversation already made under that title is not made
-  again, so a retry or "continue" makes only the missing ones. Each is written as its file, without Word
+  again, so a retry or "continue" makes only the missing ones. Several are written as their files, without Word
   (``docx_write``: six took 21 s through Word on 24 Dec 2026), and opened in Word only when the user asked to
-  see them (``wants_shown``);
+  see them (``wants_shown``). One document alone is made in Word and shown there, as ``office.word_new`` makes
+  one; so is one whose folder refuses a file from Voxling (controlled folder access);
 * ``web.articles_to_docs``: "the top six stories on this page, each in its own tab and its own Word document", in
   one call: it lists the stories with ``web.links`` (never a guessed address), opens them with ``web.open``, reads
   them with ``web.read``, has the user's text model summarise each (``skills.summarize``), makes the documents with
   ``office.word_many`` and checks that as many exist as were asked for. Without a text model (or with ``only_read``)
   it stops after reading and the live model writes the summaries into a second call (``documents``). When it must
   first ask where to save, it asks at once and meanwhile finds, reads and summarises (``_prepare``: at most
-  ``PREPARE_S``, nothing the user can see changes, no step that needs their yes); the call after the answer opens
-  the tabs and writes the files.
+  ``PREPARE_S``, nothing the user can see changes, no step that needs their yes, and not when a tab is named,
+  which is read by selecting it); the call after the answer opens the tabs and writes the files. That work
+  belongs to the question: the runner holds its task (``SkillRunner.meanwhile``) and ends it when the user stops,
+  the conversation ends or they ask for something else. When its time runs out, what is complete is kept.
 
 ``office.excel_to_word`` and ``web.mail_with_files`` take ``summary: true`` the same way: the skill reads the data or
 the attached files and the text model writes the summary into the document or the email body. Live used to write
 these summaries into a second tool call, and stalled right there (21 Dec 2026). A summary written here is kept with
-the document it went into (``summarize.keep``), so the email step for those documents reads nothing back and asks
-no model again (24 Dec 2026: that cost 18.8 s).
+the document it went into, when that document was written now (``summarize.keep``), so the email step for those
+documents reads nothing back and asks no model again (24 Dec 2026: that cost 18.8 s).
 
 Each model round trip costs about a second of thinking and a fair chance the model stops before the job is
 done; a chain saves two to four of them.
@@ -558,7 +561,8 @@ async def _excel_to_word(args: dict[str, Any], ctx: SkillContext) -> SkillResult
         said.append(f"Saved the document to {data['path']}.")
         if written is not None:  # "email it with a short summary" later: no second reading, no second model call
             summarize.keep(ctx.opened_tabs, str(data.get("workbook") or ""), written,
-                           summarize.language_name(str(args.get("language") or ""), ctx.settings), file=data["path"])
+                           summarize.language_name(str(args.get("language") or ""), ctx.settings), file=data["path"],
+                           stamp=await asyncio.to_thread(summarize.stamp_of, data["path"]))
     return steps.finish(" ".join(s for s in said if s), data)
 
 
@@ -764,7 +768,8 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
 
     A file this conversation wrote a summary into (``summarize.kept``: the documents of ``web.articles_to_docs``, the
     report of ``office.excel_to_word``) is not read back and no model is asked again: the body takes that summary,
-    its short form when there are several files. The others are read and summarised by the text model."""
+    its short form when there are several files or it is a long one. The others are read and summarised by the
+    text model."""
     import time as _time
 
     began = _time.perf_counter()
@@ -816,8 +821,10 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
         if s is None:
             failed.append(f"{name} (the text model did not answer)")
             continue
-        if ready is not None and several:
-            s = s.short()  # an overview of several documents: the start of each, the documents hold the rest
+        if ready is not None:
+            # "a short summary": of several documents the start of each, of one all of it when it is short already;
+            # the attached documents hold the rest
+            s = s.short() if several else s.brief()
         parts.append((f"## {s.title}\n\n" if several or not body.strip() else "") + _summary_lines(s))
     if failed:
         log.info("%s: no summary of %d files", MAIL_FILES, len(failed))
@@ -836,7 +843,9 @@ async def _kept_summary(memory: dict | None, file: str, ctx: SkillContext, langu
             path = str(await asyncio.to_thread(ctx.find_existing, file))
         except Exception:  # noqa: BLE001 - several files have that name, or none
             return None
-    return summarize.kept(memory, path, language, ctx.settings)
+    if not summarize.has(memory, path):
+        return None
+    return summarize.kept(memory, path, language, ctx.settings, stamp=await asyncio.to_thread(summarize.stamp_of, path))
 
 
 def _summary_lines(s: summarize.Summary) -> str:
@@ -929,12 +938,18 @@ _SHOW_VERB = (r"(?:open(?:s|ed|ing)?|show(?:s|ing)?|display|bring up|let me see|
               r"[وف]?افتح\w*|[وف]?تفتح\w*|[وف]?اعرض\w*|ورين[يى]\w*|ورج[يى]ن[يى]\w*|فرج[يى]ن[يى]\w*|خلين[يى] اشوف\w*)")
 _DOC_NOUN = (r"(?:word )?(?:documents?|docs?|docx|files?|documentos?|archivos?|ficheros?|fichiers?|documenten|"
              r"bestanden|(?:ال)?مستند\w*|(?:ال)?ملف\w*|(?:ال)?وثا[يئ]ق|(?:ال)?وثيق\w*)")
-_THEM = r"(?:them|those|these|it|los|las|les|ze|هم|ها)"
+# What the verb shows, once documents were spoken of: a word that can only mean them ("them", "all of them", "each
+# one"), or one that could also start a name ("those", "les") when nothing follows it ("open those links" opens links).
+_THEM = (r"(?:(?:them(?: all)?|it|all of (?:them|those|these)|each (?:one|of them)|every one(?: of them)?|"
+         r"both of them|ze|هم|ها)(?!\w)|(?:those|these|los|las|les)(?=\s*(?:$|[.,;!?،؛])))")
+_GAP = r"[^\n]{0,200}?"  # the rest of the sentence, or the next one ("... on my desktop. Then open them.")
+_AFTER = r"(?=\s*(?:$|[.,;!?،؛]|(?:when|once|after|afterwards|as soon|please|too|then)(?!\w)))"
 _SHOW_THEN_DOCS = re.compile(rf"(?<!\w){_SHOW_VERB}(?!\w)(?:\s+\w+){{0,3}}?\s+(?:{_DOC_NOUN})(?!\w)")  # "open the six documents"
 _DOCS_THEN_SHOWN = re.compile(
-    rf"(?<!\w)(?:{_DOC_NOUN})(?!\w)[^.!?]*?(?<!\w){_SHOW_VERB}(?!\w)\s+(?:{_THEM})(?!\w)|"  # "...documents, then open them"
-    rf"(?<!\w)(?:{_DOC_NOUN})(?!\w)[^.!?]*?(?<!\w)(?:abrelos|abrelas|muestralos|muestralas|ouvre-les|ouvrez-les|"
+    rf"(?<!\w)(?:{_DOC_NOUN})(?!\w){_GAP}(?<!\w){_SHOW_VERB}(?!\w)\s+(?:me\s+)?{_THEM}|"  # "...documents. Then open them"
+    rf"(?<!\w)(?:{_DOC_NOUN})(?!\w){_GAP}(?<!\w)(?:abrelos|abrelas|muestralos|muestralas|ouvre-les|ouvrez-les|"
     rf"montre-les|affiche-les|laat ze zien|laat me ze zien|[وف]?افتحهم|[وف]?افتحها|[وف]?اعرضهم|[وف]?اعرضها)(?!\w)|"
+    rf"(?<!\w)(?:{_DOC_NOUN})(?!\w){_GAP}(?<!\w)(?:show me|let me see)(?!\w){_AFTER}|"  # "...and show me"
     rf"(?<!\w)(?:in|into|inside|en|dans)\s+word\s+(?:so|where)\s+i\s+can\s+(?:see|read|check)")
 _FROM_SOURCE = re.compile(  # "open the top six articles / stories / pages / tabs": what is opened is no document
     r"(?:articles?|stor(?:y|ies)|news|pages?|tabs?|links?|sites?|websites?|noticias?|articulos?|paginas?|pestanas?|"
@@ -942,8 +957,9 @@ _FROM_SOURCE = re.compile(  # "open the top six articles / stories / pages / tab
 
 
 def wants_shown(request: str) -> bool:
-    """Did the user ask to see the documents ("...and open them", "show me the documents")? Only then are they
-    opened in Word after they are written; otherwise they stay files in their folder."""
+    """Did the user ask to see the documents ("...and open them", "Then open all of them.", "show me the
+    documents")? Only then are they opened in Word after they are written; otherwise they stay files in their
+    folder."""
     text = save_place.fold(request)
     if _DOCS_THEN_SHOWN.search(text):
         return True
@@ -979,6 +995,9 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             claimed.add(str(before).casefold())
         plan.append((spec, title, base, before))
     missing = [p for p in plan if p[3] is None]
+    # One document alone is made in Word and shown there, as office.word_new makes one: the user asked for a
+    # document, and sees it. Several are written as their files, without Word.
+    as_files = len(plan) > 1
 
     folder: Path | None = None
     if missing:
@@ -1014,7 +1033,8 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 continue
             assert folder is not None
             path = await asyncio.to_thread(save_place.unique, folder / f"{base}.docx")
-            out = await steps.do("office.word_new", {**_doc_args(spec), "path": str(path), "file_only": True})
+            out = await steps.do("office.word_new", {**_doc_args(spec), "path": str(path),
+                                                     **({"file_only": True} if as_files else {})})
             if not _worked(out):
                 result = steps.stopped("office.word_new", out)
                 result.data["documents"] = documents
@@ -1025,7 +1045,8 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             data = _data(out)
             saved = str(data.get("path") or path)
             documents.append({"title": title, "path": saved, "document": str(data.get("document") or ""),
-                              "made": "now", "verified": out.get("verified") is True})
+                              "made": "now", "verified": out.get("verified") is True,
+                              "open": data.get("file_only") is not True})  # Word made it: it is open there
     finally:
         NEW_EACH.reset(token)
     now = [d for d in documents if d["made"] == "now"]
@@ -1037,25 +1058,26 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            + "; ".join(missing_files) + ".", {"documents": documents, "done": steps.names},
                            error=STOPPED, verified=False)
     shown = 0
-    if now and wants_shown(ctx.request):
-        for d in now:  # only because the user asked to see them: one that will not open is still made
+    files = [d for d in now if not d["open"]]
+    if files and wants_shown(ctx.request):
+        for d in files:  # only because the user asked to see them: one that will not open is still made
             out = await steps.do("office.word_open", {"path": d["path"]})
-            shown += 1 if _worked(out) else 0
-        log.info("%s: %d of %d documents opened in Word, as asked", WORD_MANY, shown, len(now))
+            if _worked(out):
+                shown += 1
+                d["open"] = True
+        log.info("%s: %d of %d documents opened in Word, as asked", WORD_MANY, shown, len(files))
+    open_now = sum(1 for d in now if d["open"])
     parts = []
     if now:
         parts.append(f"Made {len(now)} Word document{'s' if len(now) != 1 else ''}, each saved and read back: "
-                     + "; ".join(d["path"] for d in now) + "."
-                     + (f" {shown} of them {'are' if shown != 1 else 'is'} open in Word, as the user asked."
-                        if shown else " They are files in that folder, not opened in Word (the user did not ask "
-                                      "to see them): never say they are open."))
+                     + "; ".join(d["path"] for d in now) + "." + _open_note(open_now, len(now), "that"))
     if earlier:
         parts.append(f"{len(earlier)} {'were' if len(earlier) != 1 else 'was'} already made earlier in this "
                      "conversation and not made again: " + "; ".join(d["path"] for d in earlier) + ".")
     parts.append(f"All {len(documents)} documents asked for exist. Tell the user the folder and the file names.")
     folders = {str(PureWindowsPath(d["path"]).parent) for d in documents}
     data = {"documents": documents, "count": len(documents), "made_now": len(now), "made_before": len(earlier),
-            "paths": [d["path"] for d in documents], "shown": shown}
+            "paths": [d["path"] for d in documents], "shown": shown, "open": open_now}
     if len(folders) == 1:
         data["folder"] = folders.pop()
     result = steps.finish(" ".join(parts), data)
@@ -1063,6 +1085,16 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         result.verified = True  # nothing changed now: every file is there (read back above)
         result.seen = f"the {len(earlier)} files are in their folder"
     return result
+
+
+def _open_note(open_now: int, made: int, which: str) -> str:
+    """What the model is told about where the documents made now are: open in Word, or files it must not call open."""
+    if open_now >= made:
+        return " It is open in Word." if made == 1 else " They are open in Word."
+    if open_now:
+        return (f" {open_now} of them {'are' if open_now != 1 else 'is'} open in Word; the others are files in {which} "
+                "folder, not opened in Word.")
+    return f" They are files in {which} folder, not opened in Word: never say they are open."
 
 
 def _describe_word_many(a: dict[str, Any]) -> str:
@@ -1231,7 +1263,7 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
 
     hints = {u: str(l.get("text") or "") for u, l in zip(urls, links)}
     out = {"ok": True, "status": "done", "summary": ""}
-    if ready is not None:
+    if ready is not None and len(ready.pages) == len(links):
         # Read while the question was open. A page the site would not hand out then is read now, from its tab.
         pages = [dict(p) for p in ready.pages]
         again = [i for i, p in enumerate(pages) if not p.get("text")] if "tabs_verified" in data else []
@@ -1315,7 +1347,10 @@ async def _read_pages(steps: _Steps, urls: list[str], hints: dict[str, str]) -> 
 
 class _Prepared:
     """What one ``web.articles_to_docs`` call got ready while its question was open: the stories found, the pages read
-    and the summaries written. Nothing here changes anything the user can see, and nothing is saved."""
+    and the summaries written. Nothing here changes anything the user can see, and nothing is saved.
+
+    Each part is put here when it is complete (the list of stories, then every page, then each summary as it
+    comes), so when the time runs out the call after the answer goes on from there and does nothing twice."""
 
     def __init__(self, key: tuple) -> None:
         import time as _time
@@ -1323,10 +1358,12 @@ class _Prepared:
         self.key = key
         self.when = _time.monotonic()
         self.task: asyncio.Task | None = None
-        self.outcome = ""  # "" still at it | ok | no (the call does the work itself, and says what is wrong)
+        # "" still at it | ok | part (the time ran out: what is here is complete as far as it goes) |
+        # no (the call does the work itself, and says what is wrong) | stopped (the user stopped or went on)
+        self.outcome = ""
         self.links: list[dict[str, Any]] = []
         self.page: dict[str, Any] = {}
-        self.pages: list[dict[str, Any]] = []
+        self.pages: list[dict[str, Any]] = []  # all of them, or none
         self.summaries: dict[str, Any] = {}  # url -> {title, paragraphs}
         self.took = 0.0
 
@@ -1346,18 +1383,25 @@ def _prepare_meanwhile(asking: SkillResult, args: dict[str, Any], ctx: SkillCont
     a question: a call that comes again before the answer finds it running)."""
     import time as _time
 
-    from .runner import STEP
+    from .runner import MEANWHILE, STEP
 
-    if memory is None or ctx.mode not in ("background", "drive") or STEP.get() is None:
+    hold = MEANWHILE.get()  # the runner: it ends the task when the user stops, leaves or asks for something else
+    if memory is None or ctx.mode not in ("background", "drive") or STEP.get() is None or hold is None:
+        return
+    if str(args.get("tab") or "").strip():
+        # web.links reads a named tab by selecting it, and selects the one before again: the user would see their
+        # browser move while they are being asked. Nothing is done behind the question then.
         return
     key = _prep_key(args, count, start)
     prep = memory.get(PREPARED_KEY)
-    if not (isinstance(prep, _Prepared) and prep.key == key and _time.monotonic() - prep.when <= PREPARED_S):
+    if not (isinstance(prep, _Prepared) and prep.key == key and prep.outcome != "stopped"
+            and _time.monotonic() - prep.when <= PREPARED_S):
         if isinstance(prep, _Prepared):
             prep.stop()
         prep = memory[PREPARED_KEY] = _Prepared(key)
         prep.task = asyncio.get_running_loop().create_task(_prepare(prep, args, ctx, count, start, held),
                                                            name="voxling-articles-prepare")
+        hold(prep.task)
         log.info("%s: finding, reading and summarising while the user is asked where to save", ARTICLES_DOCS)
     if prep.outcome != "no":
         asking.summary += (" Meanwhile Voxling already finds and reads the stories and writes the summaries: only "
@@ -1369,7 +1413,8 @@ async def _prepare(prep: _Prepared, args: dict[str, Any], ctx: SkillContext, cou
                    held: dict[str, Any] | None) -> None:
     """The task behind ``_prepare_meanwhile``: at most ``PREPARE_S``, never a question and never a change. Its
     steps go through the runner like any step, but with no way to ask (``runner.QUIET``): one that needs the user's
-    yes is not done here, and the call after the answer does the work itself."""
+    yes is not done here, and the call after the answer does the work itself. The runner holds the task and
+    cancels it when the user stops, the conversation ends or they ask for something else."""
     import time as _time
 
     from ..brain.receipt import CURRENT
@@ -1383,9 +1428,9 @@ async def _prepare(prep: _Prepared, args: dict[str, Any], ctx: SkillContext, cou
         with progress.listening(_unheard):  # the call these lines belonged to has answered
             prep.outcome = await asyncio.wait_for(_prepare_steps(prep, args, ctx, count, start, held), PREPARE_S)
     except asyncio.TimeoutError:
-        prep.outcome = "no"
+        prep.outcome = "part" if prep.links else "no"  # what is complete stays: the call goes on from there
     except asyncio.CancelledError:
-        prep.outcome = "no"
+        prep.outcome = "stopped"
         raise
     except Exception as exc:  # noqa: BLE001 - the call after the answer does the work itself
         log.info("%s: preparing failed (%s)", ARTICLES_DOCS, type(exc).__name__)
@@ -1423,32 +1468,36 @@ async def _prepare_steps(prep: _Prepared, args: dict[str, Any], ctx: SkillContex
     if not links:
         return "no"
     urls = [str(l["url"]) for l in links]
+    prep.links, prep.page = links, page  # the list is complete: it stays, whatever happens to the rest
     _out, pages = await _read_pages(steps, urls, {u: str(l.get("text") or "") for u, l in zip(urls, links)})
     for i, p in enumerate(pages):
         if i < len(links):
             p["headline"] = str(links[i].get("text") or p.get("headline") or "")
-    prep.links, prep.page, prep.pages = links, page, pages
+    if len(pages) != len(urls):
+        return "ok"  # the list is ready; the call reads the pages
+    prep.pages = pages
     good = [p for p in pages if p.get("text")]
-    if len(pages) != len(urls) or not good:
-        return "no" if len(pages) != len(urls) else "ok"  # none read: the call reads them from their tabs
+    if not good:
+        return "ok"  # none read: the call reads them from their tabs
     done = dict((held or {}).get("summaries") or {})
     todo = [p for p in good if str(p.get("url") or "") not in done]
+
+    def written(i: int, s: summarize.Summary) -> None:  # each as it comes: one the time runs out on costs only itself
+        url = str(todo[i].get("url") or "")
+        prep.summaries[url] = {"title": s.title, "paragraphs": [*s.paragraphs, {"style": "Normal", "text": url}]}
+
     try:
-        made = await summarize.summarize(
+        await summarize.summarize(
             [(str(p.get("headline") or p.get("title") or ""), str(p.get("text") or "")) for p in todo], ctx,
-            language=str(args.get("language") or ""), kind="article")
+            language=str(args.get("language") or ""), kind="article", each=written)
     except summarize.Unavailable:
-        return "ok"  # the stories and their text are ready; the call sees to the summaries
-    for p, s in zip(todo, made):
-        if s is not None:
-            url = str(p.get("url") or "")
-            prep.summaries[url] = {"title": s.title, "paragraphs": [*s.paragraphs, {"style": "Normal", "text": url}]}
+        pass  # the stories and their text are ready; the call sees to the summaries
     return "ok"
 
 
 async def _prepared(memory: dict | None, args: dict[str, Any], count: int, start: int) -> _Prepared | None:
     """What was got ready for this same call while its question was open (waited for, if it is still at it), or
-    None: nothing was, it is for another call, it is old, or it did not work."""
+    None: nothing was, it is for another call, it is old, it was stopped, or not even the stories were found."""
     import time as _time
 
     prep = memory.pop(PREPARED_KEY, None) if memory is not None else None
@@ -1469,10 +1518,11 @@ async def _prepared(memory: dict | None, args: dict[str, Any], count: int, start
         except Exception:  # noqa: BLE001 - it took too long or failed: the call does the work itself
             prep.stop()
             return None
-    if prep.outcome != "ok" or not prep.links or len(prep.pages) != len(prep.links):
+    if prep.outcome not in ("ok", "part") or not prep.links:
         return None
-    log.info("%s: the answer came; %d stories and %d summaries were ready (%.1f s of work while the question was open)",
-             ARTICLES_DOCS, len(prep.links), len(prep.summaries), prep.took)
+    log.info("%s: the answer came; %d stories, %d pages and %d summaries were ready (%s, %.1f s of work while the "
+             "question was open)", ARTICLES_DOCS, len(prep.links), len(prep.pages), len(prep.summaries),
+             "all of it" if prep.outcome == "ok" else "the time ran out", prep.took)
     return prep
 
 
@@ -1595,13 +1645,17 @@ async def _articles_summarised(steps: _Steps, args: dict[str, Any], ctx: SkillCo
         kept["made_paths"] = list(dict.fromkeys([*kept.get("made_paths", []), *out.data.get("paths", [])]))
     # Each summary with its page and the document it went into, for a later step of this conversation ("email
     # them with a short summary"): that step reads no file back and asks no model again.
+    # Only for a document written now: one made earlier (the same title, not written again) holds the summary of
+    # then, and that is the one kept with it.
     lang = summarize.language_name(str(args.get("language") or ""), ctx.settings)
     sources = [str(p.get("url") or "") for p in good if str(p.get("url") or "") in done]
-    for url, doc, file in zip(sources, docs, out.data.get("documents") or []):
-        if isinstance(file, dict) and file.get("path"):
-            body = [p for p in doc.get("paragraphs") or [] if str(p.get("text") or "") != url]
-            summarize.keep(ctx.opened_tabs, url, summarize.Summary(str(doc.get("title") or ""), body), lang,
-                           file=str(file["path"]))
+    fresh = [(url, doc, str(file["path"])) for url, doc, file in zip(sources, docs, out.data.get("documents") or [])
+             if isinstance(file, dict) and file.get("path") and file.get("made") == "now"]
+    stamps = await asyncio.to_thread(lambda: [summarize.stamp_of(path) for _u, _d, path in fresh])
+    for (url, doc, path), stamp in zip(fresh, stamps):
+        body = [p for p in doc.get("paragraphs") or [] if str(p.get("text") or "") != url]
+        summarize.keep(ctx.opened_tabs, url, summarize.Summary(str(doc.get("title") or ""), body), lang,
+                       file=path, stamp=stamp)
     result = out.data
     for key in ("links", "page_url", "page_title", "found", "tabs_verified", "tabs_not_seen", "not_read", "read"):
         if key in data:
@@ -1653,9 +1707,7 @@ async def _articles_write(steps: _Steps, args: dict[str, Any], ctx: SkillContext
         data["folder"] = made["folder"]
     said = [_sentence(out.get("summary"))]
     if made.get("made_now"):  # said here too: the line above is cut short when the paths are long
-        shown = int(made.get("shown") or 0)
-        said.append(f"{shown} of them {'are' if shown != 1 else 'is'} open in Word, as the user asked." if shown else
-                    "They are files in their folder, not opened in Word: never say they are open.")
+        said.append(_open_note(int(made.get("open") or 0), int(made["made_now"]), "their").strip())
     if len(on_disk) < asked:
         missing = asked - len(on_disk)
         data["missing"] = missing
