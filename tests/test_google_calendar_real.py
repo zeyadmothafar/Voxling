@@ -34,6 +34,17 @@ RENAME = ("Rename it to Lunch with Sam", {"action": "change", "when": "today at 
 MAKE = ("Create an event called Lunch in my Google calendar on Friday 25 December at 7 pm",
         {"action": "make", "title": "Lunch", "when": "Friday 25 December at 7 pm"})
 INVITE = (MAKE[0], {**MAKE[1], "attendees": ["sam@example.com"]})
+# 24 Dec 2026: the event is in the week after this one, and after Save the calendar shows this week again.
+GUEST = ("Add sam at example dot com to the dummy event", {"action": "change", "when": "today at 10 pm",
+                                                            "attendees": ["sam at example dot com"]})
+KNOWN = ("Add kim@example.com to the dummy event", {"action": "change", "when": "today at 10 pm", "attendees": ["kim@example.com"]})
+UNGUEST = ("Remove kim@example.com from the dummy event", {"action": "change", "when": "today at 10 pm",
+                                                           "remove_guests": ["kim@example.com"]})
+PLACE = ("Put the dummy event in Room 4 and write in it: bring the slides",
+         {"action": "change", "when": "today at 10 pm", "location": "Room 4", "details": "Bring the slides"})
+OPEN = ("Open the dummy event", {"action": "open", "when": "today at 10 pm"})
+LATER = ("Create an event called Lunch in my Google calendar on Friday 1 January at 7 pm",
+         {"action": "make", "title": "Lunch", "when": "Friday 1 January 2027 at 7 pm"})
 BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
@@ -55,9 +66,21 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "make, Arabic, closed": ({"lang": "ar", "showing": "closed", "slow": 3}, [MAKE], 0, [BUDGET, DUMMY, LUNCH]),
     "make, French, guests": ({"lang": "fr"}, [INVITE], 1, [BUDGET, DUMMY, LUNCH]),
     "make, wrong day": ({"new_day": TODAY}, [MAKE], 0, [BUDGET, DUMMY]),
+    "make, next week": ({"after_save": "today"}, [LATER], 0, [BUDGET, DUMMY, "Lunch 01-01 1140"]),
+    "guest": ({}, [GUEST], 1, [BUDGET, DUMMY]),
+    "guest, Arabic": ({"lang": "ar"}, [GUEST], 1, [BUDGET, DUMMY]),
+    "guest, from the list": ({"contacts": {"kim@example.com": "Kim Park"}}, [KNOWN], 1, [BUDGET, DUMMY]),
+    "guest, only from the list": ({"guest_way": "pick"}, [GUEST], 1, [BUDGET, DUMMY]),
+    "guest, taken out": ({"people": ("kim@example.com", "sam@example.com")}, [UNGUEST], 0, [BUDGET, DUMMY]),
+    "place and description": ({}, [PLACE], 0, [BUDGET, DUMMY]),
+    "open": ({"people": ("sam@example.com",)}, [OPEN], 0, [BUDGET, DUMMY]),
+    "open, closed": ({"showing": "closed", "slow": 3}, [(OPEN[0] + " in my Google calendar", OPEN[1])], 0, [BUDGET, DUMMY]),
 }
+PEOPLE = {"guest": ["sam@example.com"], "guest, Arabic": ["sam@example.com"], "guest, from the list": ["kim@example.com"],
+          "guest, only from the list": ["sam@example.com"], "guest, taken out": ["sam@example.com"], "open": ["sam@example.com"]}
 FAILS = {"delete, other name", "make, wrong day"}
-EMAILS = {"make, French, guests": ["save"]}
+EMAILS = {"make, French, guests": ["save"], "guest": ["save"], "guest, Arabic": ["save"], "guest, from the list": ["save"],
+          "guest, only from the list": ["save"]}
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
@@ -70,7 +93,7 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]),
            "VOXLING_HOME": str(tmp_path / "home")}
     with HiddenDesktop(f"VoxlingGoogle{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=290)
+        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=590)  # 27 cases, about 15 s each
     result = json.loads(out.read_text(encoding="utf-8"))
     print(f"\n[{key}] " + json.dumps(result, indent=1, ensure_ascii=False))
     assert code == 0, result
@@ -78,6 +101,8 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
         got = result[name]
         assert got["left"] == case[3] and got["asked"] == case[2] and got["emails"] == EMAILS.get(name, []), (name, got)
         assert (got["verified"] is not True) if name in FAILS else (got["verified"] is True), (name, got)
+        assert got["people"] == PEOPLE.get(name, []), (name, got)
+    assert result["place and description"]["place"] == ["Room 4", "Bring the slides"]
 
 
 # --------------------------------------------------------------------------- the inner run (hidden desktop)
@@ -105,7 +130,7 @@ class Shop:
         at = date(*map(int, parts[1:4])) if len(parts) > 3 else TODAY
         Tab.shop = self
         new = parts == ["eventedit"]  # the page of a new event, filled from its address
-        tab = Tab(self.events, view="week" if new else parts[0], at=at, **self.kw)
+        tab = Tab(self.events, view="week" if new else parts[0], at=at, **{"hears": "all", **self.kw})  # the page itself says what it hears
         if new:
             tab.launch(None, address)
         tab.emails, tab.loading = self.emails, tab.slow
@@ -119,16 +144,20 @@ class Shop:
         out = []
         for i in items:
             out.append({"n": i.n, "role": i.role, "name": i.name, "rect": list(i.screen_rect), "on": tab.radio == i.ref,
-                        "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and i.ref in (
-                            "next", "prev", "mini", "edit", "delete", "options", "close", "more", "leave", "mail")})
+                        "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and (
+                            isinstance(i.ref, tuple) or i.ref in ("next", "prev", "mini", "edit", "delete", "options", "close", "more",
+                                                                  "leave", "mail"))})
             if isinstance(i.ref, Event):
                 out[-1]["box"] = i.ref.title
+            elif isinstance(i.ref, tuple) and i.role == "row":  # a guest in the list of guests, or an option under the field
+                out[-1]["within"] = "listbox" if i.ref[0] == "pick" else "tree"  # as public code that runs on the page has them
         if tab.asking:  # the question is a dialog of its own
             first = next(k for k, i in enumerate(items) if i.screen_rect[:2] == (500, 300))
             out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
         for k, f in enumerate([f for f in tab.fields(0) if f.role in ("field", "combobox") and f.ref != "bar"]):
             out.append({"n": 0, "role": f.role, "name": f.name, "rect": [100, 80 + 50 * k, 300, 30], "key": f.ref,
-                        "input": f.ref != "repeat", "value": f.value})
+                        "input": f.ref != "repeat", "value": f.value, "typed": f.ref in ("title", "location", "description", "guests"),
+                        "rich": f.ref == "description"})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
                 "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading}
@@ -139,6 +168,11 @@ class Shop:
         elif what == "fill" and tab.form is not None:
             tab.fill(next(f for f in tab.fields(0) if f.ref == body["key"]), body["value"])
             tab._read_typed()
+        elif what == "enter" and tab.form is not None:  # the key came to this field, with what is in it
+            tab.focus = body["key"]
+            if body["key"] in ("title", "location", "description", "guests"):
+                tab.form[body["key"]] = body["value"]
+            tab.enter(0)
         return self.state(tab)
 
 
@@ -217,10 +251,11 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
                 continue
             page = dict(page)
             series, guests, showing = page.pop("series", ""), page.pop("guests", ""), page.pop("showing", "front")
+            people = page.pop("people", ())
             view = page.pop("view", "week")
             days = [TODAY, NEXT] if series else [TODAY]
             shop.events = [event("Budget", TODAY, "09:00", "10:00"),
-                           *(event(TITLE, d, "22:00", "22:30", series=series, guests=guests) for d in days)]
+                           *(event(TITLE, d, "22:00", "22:30", series=series, guests=guests, people=people) for d in days)]
             shop.emails, shop.open, shop.kw = [], [], page
             known = {w.hwnd for w in listed()}
             home, blank = f"{gc.HOME}/u/0/r/{view}/2026/12/22", f"http://127.0.0.1:{port}/nothing"
@@ -254,8 +289,10 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
                 runner.drafts = DraftTracker(words)
                 got = asyncio.run(runner.call(events.NAME, {"title": TITLE, **call}, mode="background", confirm=confirm))
                 times.append(round(time.perf_counter() - t, 1))
+            mine_ = next((e for e in shop.events if e.title == TITLE), None)
             report[name] = {"status": got["status"], "verified": got.get("verified"), "s": times, "asked": len(asked),
                             "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails,
+                            "people": list(mine_.people) if mine_ else [], "place": [mine_.place, mine_.notes] if mine_ else [],
                             "summary": got["summary"][:400]}
             out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         code = 0

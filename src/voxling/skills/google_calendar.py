@@ -36,7 +36,7 @@ import re
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
@@ -46,6 +46,7 @@ from . import browsers, event_form, events
 from . import calendar_change as ch
 from . import calendar_check as cc
 from .base import SkillContext
+from .spoken_address import same as same_address
 from .when import long_day, normalize
 
 log = logging.getLogger("voxling.skills.google_calendar")
@@ -65,6 +66,9 @@ FORM_S = 8.0  # an event's page
 FILL_S = 1.5
 SAVED_S = 6.0  # the saved event showing on the calendar
 TURN_S = 2.5
+PICK_S = 0.6  # the list under the guests field, before Enter is used instead
+SNAP_S = 1.5  # the controls as they were read are still the page for so long, when nothing was done to it since
+GUEST_S = 2.5  # an address in the guests field becoming a guest
 STEADY_S = 1.5  # a new event's page that reads the same for so long has finished loading
 SAME_PAGE_S = 4.0  # a page that was open before under the same address is the new one only after so long
 MAX_STEPS = 10  # presses of next / previous; a day further away is opened by its address
@@ -97,6 +101,18 @@ _CARD = _DELETE | _REMOVE | _EDIT  # one of these is on every card Voxling can u
 _SEND = _w("send", "إرسال", "enviar", "envoyer", "verzenden|sturen|versturen")
 _DONT_SEND = _w("don't send|do not send", "عدم الإرسال|لا ترسل|بدون إرسال", "no enviar", "ne pas envoyer",
                 "niet verzenden|niet sturen|niet versturen")
+
+# The fields of an event's page beside its name, day and times, by their whole names (English: as public code that runs
+# on the page names them; the others: the words of Google's help pages, and likely translations beside them).
+_GUEST_FIELD = _w("guests|add guests", "الضيوف|إضافة ضيوف|إضافة ضيف|المدعوون|إضافة مدعوين", "invitados|añadir invitados|agregar invitados",
+                  "invités|ajouter des invités", "gasten|gasten toevoegen")
+_PLACE_FIELD = _w("location|add location", "الموقع|الموقع الجغرافي|إضافة موقع|إضافة موقع جغرافي|المكان|إضافة مكان",
+                  "ubicación|añadir ubicación|agregar ubicación", "lieu|ajouter un lieu", "locatie|locatie toevoegen")
+_NOTES_FIELD = _w("description|add description", "الوصف|إضافة وصف", "descripción|añadir descripción|agregar descripción|"
+                  "añadir una descripción", "description|ajouter une description", "beschrijving|beschrijving toevoegen")
+_REMOVE_GUEST = _w("remove|remove guest", "إزالة|إزالة الضيف|حذف", "quitar|eliminar|quitar invitado",
+                   "exclure|supprimer|retirer|supprimer l'invité", "verwijderen|gast verwijderen")
+_FIELD_ROLES = ("field", "combobox", "document")
 
 _GUESTS = re.compile(r"\b(?:guests?|invitees?|attendees?|invitados?|asistentes?|invites?|participants?|gasten|gast|genodigden?|"
                      r"deelnemers?)\b|المدعو|مدعو|ضيف|ضيوف|الحضور")
@@ -233,6 +249,13 @@ class Found:
         return cc.Look(self.state, self.why, match)
 
 
+def names_guest(line: str, address: str, also: str = "") -> bool:
+    """Does a line of the page name that guest: by the address, or by the name the page listed them under (``also``)? A
+    guest's row reads as the name, then how they answered ("Kim Park, Awaiting")."""
+    flat, name = normalize(line), normalize(also)
+    return address.casefold() in line.casefold() or bool(name) and (flat == name or flat.startswith((name + ",", name + " (")))
+
+
 class Hands(ch.Hands):
     """``calendar_change``'s hands, and the browser's tabs."""
 
@@ -250,8 +273,70 @@ class Hands(ch.Hands):
     def chosen(self, item: Any) -> bool | None:
         return self.uia.is_selected(item)
 
+    def enter(self, hwnd: int) -> bool:
+        """The Enter key, posted to the browser window: no real keyboard, and only that window gets it. It goes to the
+        field that has the focus there, so the caller reads which one that is first."""
+        from . import webmail
 
+        vk = 0x0D
+        return bool(webmail._post_keys_windows(hwnd, [(msg, vk, webmail._key_lparam(vk, msg == webmail.WM_KEYUP))
+                                                      for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)], ()))
+
+    def write(self, hwnd: int, text: str, over: bool = True) -> bool:
+        """Type ``text`` in the box that has the focus, with keys posted to the browser window: no real keyboard, and only
+        that window gets them. A box of rich text follows what is typed in it and never hears of what UI Automation puts
+        there. ``over``: all it holds is selected first, so the text takes its place; never for an empty box, where the
+        keys for "select all" take the whole page and what is typed then goes nowhere (seen in Chrome, 24 Dec 2026).
+        The caller reads first that the focus is in that box."""
+        from . import webmail
+
+        if over and not webmail._post_ctrl_key_windows(hwnd, "a"):
+            return False
+        if not text:
+            return bool(webmail._post_clear_windows(hwnd)) if over else True
+        enter = [(msg, 0x0D, webmail._key_lparam(0x0D, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)]
+        messages: list[tuple[int, int, int]] = []
+        for n, line in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+            data = line.encode("utf-16-le")  # a character outside the first plane goes as its two halves
+            messages += (enter if n else []) + [(WM_CHAR, int.from_bytes(data[i:i + 2], "little"), 1) for i in range(0, len(data), 2)]
+        return bool(webmail._post_keys_windows(hwnd, messages, ()))
+
+
+WM_CHAR = 0x0102
 HANDS: Callable[[], Any] = Hands
+
+
+class _Counted:
+    """The hands, with what they do to the page counted and timed. A snapshot of the controls takes most of a second on
+    the real page, so one that was read after the last press, fill or key is used again (``Page.own_fields``); and the
+    log says where the time of a change went."""
+
+    ACTS = ("fill", "leave", "press", "enter", "write", "to_tab")
+
+    def __init__(self, hands: Any) -> None:
+        self.hands, self.acts = hands, 0
+        self.spent: dict[str, tuple[int, float]] = {}
+
+    def __getattr__(self, name: str) -> Any:
+        call = getattr(self.hands, name)
+        if name not in self.ACTS and name not in ("fields", "page"):
+            return call
+
+        def timed(*args: Any, **kw: Any) -> Any:
+            if name in self.ACTS:
+                self.acts += 1
+            t = time.monotonic()
+            try:
+                return call(*args, **kw)
+            finally:
+                n, s = self.spent.get(name, (0, 0.0))
+                self.spent[name] = (n + 1, s + time.monotonic() - t)
+
+        return timed
+
+    def told(self) -> str:
+        """Counts and seconds only, for the log."""
+        return ", ".join(f"{name} {n} in {s:.1f} s" for name, (n, s) in sorted(self.spent.items())) or "nothing"
 
 
 def _browser_windows() -> list[Any]:
@@ -267,8 +352,13 @@ class Page(ch._Window):
     opened: str = ""  # the browser Voxling opened a page in, for the result
     behind: bool = False  # its tab was behind another one, so the browser may be loading it again
     emailed: bool = False  # Google's question about an email was answered with Send
+    shown: dict[str, str] = None  # type: ignore[assignment]  # address -> the name the page lists that guest by
+    done: dict[str, list[str]] = None  # type: ignore[assignment]  # what ``rest`` did: added, there, removed, absent
     still: frozenset[str] = frozenset()  # what was on the page beside the event, before its card opened
     where: Place | None = None  # the page Delete was pressed on
+    send: bool | None = None  # the answer to Google's question about an email, when it is not ``plan["tell"]``
+    asked: bool = False  # Google asked about an email
+    stands: str = ""  # where the page stands, for a job that goes on from here
 
     @property
     def place(self) -> Place | None:
@@ -294,6 +384,15 @@ class Page(ch._Window):
                     self.behind = behind
                     return True
         return False
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.hands = _Counted(self.hands)
+        self.raw: list[Any] = []  # the controls as the last snapshot gave them, the browser's own included
+        self.filled = False  # a day or a time was put in its field
+        self._snap: tuple[int, float, list[Any]] | None = None
+        self.shown, self.done = {}, {"added": [], "there": [], "removed": [], "absent": []}
+        self.times: dict[str, float] = {}  # when a change's page was open, and when it was filled
 
     def use(self, window: Any) -> None:
         self.window, self.hwnd, self.page = window, window.hwnd, None
@@ -371,7 +470,8 @@ class Page(ch._Window):
         the day's own page. "Not there" is only said of a day's page that has finished loading."""
         got = None
         if not fresh:
-            got = self.until(lambda _items: self.fits(title, day, at), seconds) or self.judge(title, day, at)
+            got = self.until(lambda _items: self.fits(title, day, at) or self.elsewhere(day), seconds)
+            got = (got if isinstance(got, Found) else None) or self.judge(title, day, at)
             if got is None and not self.on_day(day):
                 fresh = self.turn(title, day, at)
         if got is None and not fresh and not self.on_day(day):
@@ -386,6 +486,16 @@ class Page(ch._Window):
         if not self.on_day(day) or self.page.cut or any(cc._MORE.match(normalize(i.name)) for i in self.page.items):
             return Found("unknown", [], "not all of that day's events could be read")
         return Found("absent", [])
+
+    def elsewhere(self, day: date) -> bool:
+        """Does the page's address say that it shows other days than ``day``? Then the event is not waited for on it
+        (24 Dec 2026: six seconds went by on this week's page for an event that was saved for the week after)."""
+        p = self.place
+        if p is None or p.kind == "eventedit":
+            return False
+        shown, unit = p.day or events.NOW().date(), self.unit()
+        return (unit == "day" and shown != day) or (unit == "week" and abs((day - shown).days) >= 7) or (
+            unit == "month" and abs((day - shown).days) >= 45)
 
     def on_day(self, day: date) -> bool:
         p = self.place
@@ -546,6 +656,12 @@ class Page(ch._Window):
         ex, ey = entry.screen_rect[:2]
         return item.role, item.name, (item.screen_rect[0] - ex) // 8, (item.screen_rect[1] - ey) // 8
 
+    @staticmethod
+    def texts(card: list[Any]) -> list[str]:
+        """What an event's card says, line by line, without its buttons."""
+        out = [" ".join(i.name.split()) for i in card if i.role not in ("button", "menuitem", "tab") and 0 < len(i.name.strip()) <= 300]
+        return list(dict.fromkeys(out))[:40]
+
     def facts(self, card: list[Any]) -> ch.Facts:
         own = normalize(self.title)
         texts = [normalize(i.name).replace(own, " ") for i in card if len(i.name) <= 120]
@@ -580,13 +696,15 @@ class Page(ch._Window):
                 if deleting and not self.plan.get("guests"):
                     self.leave_it(back)
                     return "told"
-                button = ch._pick(fresh, _SEND if self.plan.get("tell") else _DONT_SEND)
+                tell = bool(self.plan.get("tell") if self.send is None else self.send)
+                button = ch._pick(fresh, _SEND if tell else _DONT_SEND)
+                self.asked = True
                 if button is None:
                     self.leave_it(back)
                     raise ch.Stuck("Google Calendar asks about an email to the other people in it, in words Voxling does "
                                    "not know, so it was closed again")
                 sure = self.commit(button, "the answer to Google's question about an email")
-                self.emailed = self.emailed or bool(self.plan.get("tell"))
+                self.emailed = self.emailed or tell
             elif deleting and back is not None and ch._pick(fresh, _DELETE) is not None:
                 button = ch._pick(fresh, _DELETE)
                 sure = self.commit(button, "Delete in Google's own question")
@@ -699,15 +817,21 @@ class Page(ch._Window):
 
     # -- change
 
-    def own_fields(self) -> list[Any]:
-        """The controls of the event's page. The browser's address bar is no title field, whatever it is called."""
+    def own_fields(self, known: bool = False) -> list[Any]:
+        """The controls of the event's page. The browser's address bar is no title field, whatever it is called.
+        ``known``: as they were read last will do, when nothing was done to the page since then (``SNAP_S``)."""
+        acts = self.hands.acts
+        if known and self._snap is not None and self._snap[0] == acts and time.monotonic() - self._snap[1] <= SNAP_S:
+            return self._snap[2]
         titles = {normalize(self.title), normalize(self.plan.get("new_title") or self.title)}
-        return [e for e in self.hands.fields(self.hwnd) if not cc._FORM_TITLE.search(str(e.name or ""))
-                or normalize(e.value) in titles]
+        self.raw = self.hands.fields(self.hwnd)
+        out = [e for e in self.raw if not cc._FORM_TITLE.search(str(e.name or "")) or normalize(e.value) in titles]
+        self._snap = (acts, time.monotonic(), out)
+        return out
 
-    def form(self) -> dict[str, Any]:
+    def form(self, known: bool = False) -> dict[str, Any]:
         """The fields of the event's page by what they hold."""
-        return ch._form_fields(self.own_fields())
+        return ch._form_fields(self.own_fields(known))
 
     def to_form(self, card: list[Any]) -> dict[str, Any]:
         """The event's own page, once it shows this event's name and start."""
@@ -731,16 +855,20 @@ class Page(ch._Window):
         return item is not None and cc.dates_of(str(item.value or ""), day)[0] == [day]
 
     def change(self, start: datetime, title: str) -> str:
-        """The new name and start in the event's own page: "saved" when Save was pressed and the page went back to the
-        calendar; "open" when it is filled and waits for the user, who wants the others to be told."""
+        """The new name and start in the event's own page, and its place, description and guests when the plan has them:
+        "saved" when Save was pressed and the page went back to the calendar; "open" when it is filled and waits for the
+        user, who wants the others to be told; "same" when the page was like that already (it is closed again)."""
         card = self.open()
         found = self.facts(card)
         if found.series and not self.plan.get("which"):
             return "series"
+        self.stands = "its card is open on the calendar"
         form = self.to_form(card)
+        self.stands = "its own page is open, with nothing changed on it"
+        self.times["page"] = time.monotonic()
         if not self.plan.get("which") and any(
                 _REPEATS.search(normalize(f"{e.name} {e.value or ''}")) and len(e.name) <= 80
-                for e in self.hands.fields(self.hwnd) if e.role in ("combobox", "button")
+                for e in self.raw if e.role in ("combobox", "button")  # the snapshot ``to_form`` just read
                 and not cc.title_in(e.name, self.title)):
             return "series"
         old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
@@ -757,12 +885,25 @@ class Page(ch._Window):
                 self.fill(key, None, self._right(key, now), now=now)
             elif key.startswith("start"):
                 raise ch.Stuck(f"its page shows no {key} that Voxling can fill in; it is open and NOT saved")
-        read = self.form()
+        other = self.rest()
+        if title != self.title or start != old or int(self.plan.get("new_minutes") or 0) not in (0, int(self.plan.get("minutes") or 0)):
+            other = True
+            self.stands = "its own page is open and NOT saved"
+        read = self.form(known=True)
         if normalize(str(read["title"].value or "") if "title" in read else "") != normalize(title) or not all(
                 self._right(key, now)(str(read[key].value or "")) for key, _was, now in steps if key in read):
             raise ch.Stuck("its page is open and NOT saved: it does not read as asked")
-        if found.guests and self.plan.get("tell"):
+        self.times["filled"] = time.monotonic()
+        if not other:
+            self.leave_page()
+            return "same"
+        if found.guests and self.plan.get("tell") and self.send is None:
             return "open"
+        # The page can list a guest and drop it again while it looks the address up: only one that is still there is saved.
+        if self.done["added"] and not self.until(lambda now: all(self.listed(now, a) for a in self.done["added"]), GUEST_S):
+            self.done["added"] = [a for a in self.done["added"] if self.listed(list(self.page.items), a)]
+            self.stands = "its own page is open and NOT saved, and the new guest is not listed on it"
+            raise ch.Stuck("its own page is open and NOT saved: the page listed the new guest and dropped it again")
         save = self.until(events.save_button, FILL_S)  # from the page alone: a browser can have a Save of its own
         if save is None:
             raise ch.Stuck("its page is open and NOT saved: it shows no Save that Voxling can press")
@@ -777,8 +918,212 @@ class Page(ch._Window):
         return out or "saved"
 
     def back_there(self) -> bool:
-        """Has the event's page gone back to the calendar? It does that only when it has saved."""
-        return self.place is not None and self.place.kind != "eventedit" and "start time" not in self.form()
+        """Has the event's page gone back to the calendar? It does that only when it has saved. From the page as it was
+        just read: its address is the calendar's again, and its Save is gone."""
+        return self.place is not None and self.place.kind != "eventedit" and not any(
+            i.role == "button" and " ".join(i.name.casefold().split()) in events.SAVE_NAMES for i in self.page.items)
+
+    # -- the rest of the event's page: its place, its description, its guests
+
+    def named(self, names: frozenset[str], known: bool = False) -> Any:
+        """A field of the event's page by its whole name. ``known``: as ``own_fields`` has it; read again when it is
+        not there."""
+        for old in (True, False) if known else (False,):
+            got = next((e for e in self.own_fields(old) if e.role in _FIELD_ROLES and not getattr(e, "secure", False)
+                        and ch._flat(e.name) in names), None)
+            if got is not None:
+                return got
+        return None
+
+    def rest(self) -> bool:
+        """The place, the description and the guests the plan asks for. True when the page was changed by it."""
+        changed = False
+        for what, names, key in (("place", _PLACE_FIELD, "new_place"), ("description", _NOTES_FIELD, "new_details")):
+            if self.plan.get(key) is not None:
+                # The description is a box of rich text on the real page: it takes what is typed, key by key.
+                changed = self.put(what, names, str(self.plan[key]), keys=what == "description") or changed
+        self.done = {"added": [], "there": [], "removed": [], "absent": []}
+        for address in self.plan.get("remove") or ():
+            self.done["removed" if self.remove_guest(address) else "absent"].append(address)
+            changed = changed or bool(self.done["removed"])
+        for address in self.plan.get("add") or ():
+            self.done["added" if self.add_guest(address) else "there"].append(address)
+            changed = changed or bool(self.done["added"])
+        return changed
+
+    def focus_on(self, names: frozenset[str]) -> Any:
+        """That field with the focus in it, as the page says: keys go to the box that has the focus, so they are sent only
+        when this is read. None when it does not get the focus."""
+        box = self.named(names, known=True)
+        if box is not None and not box.focused:
+            self.hands.leave(box)
+            box = self.wait(lambda: next((b for b in [self.named(names)] if b is not None and b.focused), None), FILL_S)
+        return box if box is not None and box.focused else None
+
+    def put(self, what: str, names: frozenset[str], text: str, keys: bool = False) -> bool:
+        """Put ``text`` in a field and read it back. False when it held that already. ``keys``: it is typed with keys
+        posted to the window, with the focus read to be in that field (``Hands.write``)."""
+        want = " ".join(text.split())
+
+        def holds(item: Any) -> str | None:
+            """What the box holds; None: nothing (an empty box reads as its own name in Chromium)."""
+            value = " ".join(str(item.value or "").split())
+            return value if value and (value == want or value != " ".join(str(item.name or "").split())) else None
+
+        item = self.named(names, known=True)
+        if item is None:
+            raise ch.Stuck(f"{self.stands}: it shows no {what} field that Voxling knows")
+        if (holds(item) or "") == want:
+            return False
+        for _ in range(2):
+            if keys:
+                box = self.focus_on(names)
+                if box is None or not self.hands.write(self.hwnd, text, holds(box) is not None):
+                    raise ch.Stuck(f"{self.stands}: the {what} did not take the focus, so nothing was typed in it")
+            else:
+                self.hands.fill(item, text)
+            self.stands = "its own page is open and NOT saved"
+            end = time.monotonic() + FILL_S
+            while True:
+                item = self.named(names)
+                if item is not None and (holds(item) or "") == want:
+                    return True
+                if item is None or time.monotonic() >= end:
+                    break
+                time.sleep(ch.GAP_S)
+            if item is None:
+                break
+        raise ch.Stuck(f"its own page is open and NOT saved: the {what} could not be filled in")
+
+    def listed(self, items: list[Any], address: str) -> list[Any]:
+        """What the page shows of a guest with that address, beside the field it is typed in and the list under it."""
+        also = self.shown.get(address.casefold(), "")
+        return [i for i in items if i.role not in ("field", "combobox") and names_guest(i.name, address, also)]
+
+    def add_guest(self, address: str) -> bool:
+        """Put the address in the guests field and make a guest of it: a pick from the list under the field when that
+        names the address, else Enter with the focus read to be in that field. True once the page lists the guest;
+        False when it did already. Raises ``Stuck`` when the address stays text in the field: nothing is saved then."""
+        box = self.named(_GUEST_FIELD, known=True)
+        if box is None:
+            raise ch.Stuck(f"{self.stands}: it shows no guests field that Voxling knows")
+        items = self.read()
+        if self.listed(items, address):
+            return False
+        before = self.keys(items)
+        self.hands.fill(box, address)
+        self.stands = "its own page is open and NOT saved, with the address typed in the guests field and not added"
+
+        def typed() -> Any:
+            now = self.named(_GUEST_FIELD)
+            return now if now is not None and same_address(str(now.value or ""), address) else None
+
+        box = self.wait(typed, FILL_S)
+        if box is not None and self.becomes_guest(address, before, box, typed, ("pick", "enter")):
+            return True
+        # Once more with the address typed key by key: a page can show what was put in a field without having heard of it.
+        if self.focus_on(_GUEST_FIELD) is not None and self.hands.write(self.hwnd, address, typed() is not None):
+            box = self.wait(typed, FILL_S)
+            if box is not None and self.becomes_guest(address, before, box, typed, ("pick", "enter", "pick")):
+                return True
+        raise ch.Stuck("its own page is open and NOT saved: the address is typed in the guests field, but it did not "
+                       "become a guest there" if typed() is not None else
+                       "its own page is open and NOT saved: the guests field did not take the address")
+
+    def becomes_guest(self, address: str, before: set[tuple], box: Any, typed: Callable[[], Any], ways: tuple[str, ...]) -> bool:
+        """The address that is in the guests field becomes a guest: by a pick from the list under the field, else by
+        Enter, and then (``ways``) the list once more."""
+        for n, way in enumerate(ways):
+            if n == 2 and typed() is None:
+                pass  # the page took it meanwhile: nothing more is pressed, it is only looked at once more
+            elif way == "pick":
+                option = self.until(lambda now: self.offered(self.new(now, before), address), PICK_S)
+                if option is None or self.hands.press(option) is False:
+                    continue
+                name = " ".join(w for w in re.split(r"[\s<>(),;]+", option.name) if w and not same_address(w, address))
+                if name:
+                    self.shown[address.casefold()] = name  # someone the account knows is listed by their name
+                box = None
+            else:
+                if box is None or not box.focused:
+                    box = typed()  # the focus can come a moment after the text
+                if box is not None and not box.focused:
+                    self.hands.leave(box)  # the focus goes to it; Enter anywhere else can save the page
+                    box = self.wait(lambda: next((b for b in [typed()] if b is not None and b.focused), None), FILL_S)
+                if box is None or not box.focused or not self.hands.enter(self.hwnd):
+                    box = None
+                    continue
+                box = None
+            if self.until(lambda now: self.is_guest(now, before, address), GUEST_S):
+                self.stands = "its own page is open and NOT saved, with the guest added"
+                return True
+        return False
+
+    def wait(self, ready: Callable[[], Any], seconds: float) -> Any:
+        end = min(self.end, time.monotonic() + seconds)
+        while True:
+            got = ready()
+            if got or time.monotonic() >= end:
+                return got
+            time.sleep(ch.GAP_S)
+
+    @staticmethod
+    def offered(fresh: list[Any], address: str) -> Any:
+        """The entry for exactly this address in the list that opened under the guests field."""
+        key = address.casefold()
+        fits = [i for i in fresh if i.role in ("row", "menuitem") and i.enabled  # an option of a list reads as a row
+                and key in re.split(r"[\s<>(),;]+", i.name.casefold())]
+        return fits[0] if len(fits) == 1 else None
+
+    def is_guest(self, now: list[Any], before: set[tuple], address: str) -> bool:
+        """The address is out of the field, and the page shows something new for it: the address, or the name the account
+        knows it by (kept in ``shown``, to find the guest again on the event's card)."""
+        fresh = [i for i in self.new(now, before) if i.role not in ("field", "combobox")]
+        named = self.listed(fresh, address)
+        rows = [i for i in fresh if i.role in ("row", "text", "link", "group") and i.name.strip()
+                and ch._flat(i.name) not in _REMOVE_GUEST]
+        if not named and not rows:
+            return False
+        box = self.named(_GUEST_FIELD)
+        if box is None or same_address(str(box.value or ""), address):
+            return False
+        if not named:
+            self.shown.setdefault(address.casefold(), rows[0].name)
+        return True
+
+    def remove_guest(self, address: str) -> bool:
+        """Press the guest's own Remove on the page. False when the page lists no guest with that address."""
+        items = self.read()
+        rows = self.listed(items, address)
+        if not rows:
+            return False
+        button = self.remove_of(items, rows[0])
+        if button is None:  # on the real page it shows when the pointer or the focus is on the guest
+            self.hands.leave(rows[0])
+            button = self.until(lambda now: next((b for r in self.listed(now, address)[:1] for b in [self.remove_of(now, r)]
+                                                  if b is not None), None), 2 * PICK_S)
+        if button is None:
+            raise ch.Stuck(f"{self.stands}: the guest is listed there, with no Remove that Voxling knows")
+        self.press(button, "the guest's Remove")
+        self.stands = "its own page is open and NOT saved"
+        if not self.until(lambda now: not self.listed(now, address), GUEST_S):
+            raise ch.Stuck("its own page is open and NOT saved: the guest is still listed after Remove was pressed")
+        return True
+
+    @staticmethod
+    def remove_of(items: list[Any], row: Any) -> Any:
+        """The Remove button on a guest's own line: the nearest one whose name is, or begins with, a word for it."""
+        x, y, w, h = row.screen_rect
+        fits = [i for i in items if i.role == "button" and i.enabled
+                and abs(i.screen_rect[1] + i.screen_rect[3] / 2 - y - h / 2) <= max(h, 12)
+                and any(flat == word or flat.startswith(word + " ") for flat in [ch._flat(i.name)] for word in _REMOVE_GUEST)]
+        return min(fits, key=lambda i: abs(i.screen_rect[0] - x - w)) if fits else None
+
+    def leave_page(self) -> None:
+        """Close an event's page on which nothing was changed. One that asks whether to discard is left as it is."""
+        close = ch._pick(self.read(), _CLOSE)
+        if close is not None and self.hands.press(close) is not False and self.until(lambda _items: self.back_there(), OPEN_S):
+            self.left, self.stands = True, "the calendar is open, with nothing changed"
 
     @staticmethod
     def _right(key: str, now: datetime) -> Callable[[str], bool]:
@@ -789,7 +1134,9 @@ class Page(ch._Window):
     def fill(self, key: str, ways: list[str] | None, right: Callable[[str], bool], *, now: datetime | None = None) -> None:
         """Put the new value in a field and leave the field, which is when the page reads a day or a time, then read
         it back. ``ways``: the ways to write it, tried in turn; None: worked out from how the field shows it now."""
-        item = self.form().get(key)
+        # Read anew once a field was filled: the page works on a day or a time after the field is left, and what is put
+        # in the next field too early is lost when it draws them again.
+        item = self.form(known=not self.filled).get(key)
         value = str(item.value or "") if item is not None else ""
         if item is not None and right(value):
             return
@@ -800,6 +1147,7 @@ class Page(ch._Window):
             fields = self.form()
             if key not in fields:
                 break
+            self.filled = True
             self.hands.fill(fields[key], text)
             other = next((fields[k] for k in ("title", "start date", "start time") if k != key and k in fields), None)
             if other is not None:
@@ -984,19 +1332,24 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
         day, at = start.date(), f"{start:%H:%M}"
         page = Page(hands, 0, {"day": day.isoformat(), "title": title, "at": at, "guests": invite, "tell": invite,
                                "which": ""}, True, stop, seconds=LOAD_S)
+        t0 = time.monotonic()
         right, seen = page.new_form(start, was)
         if right is not True:
             return Made("wrong" if right is False else "unread", seen)
         hands.front(page.hwnd)
         page.end = time.monotonic() + ACT_S
+        t1 = time.monotonic()
         why = page.save_new()
         if why:
             return Made("unsaved", why, page.emailed)
         page.end = time.monotonic() + LOOK_S
+        t2 = time.monotonic()
         got = page.find(title, day, at, seconds=SAVED_S)
         first = got.entries[0] if got.entries else None
         log.info("google calendar: after Save: %s, asked %s %s%s", got.state, day, at,
                  f", shown {day} {first.at}" if first is not None else "")
+        log.info("google calendar: new event: page read %.1f s, saved %.1f s, found %.1f s%s; %s", t1 - t0, t2 - t1,
+                 time.monotonic() - t2, ", its day was opened" if page.opened else "", page.hands.told())
         if got.state == "found":
             twice = f", {len(got.entries)} times" if len(got.entries) > 1 else ""
             return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed)
@@ -1143,12 +1496,48 @@ async def look(plan_: dict[str, Any]) -> cc.Look:
     return await _with_hands(work)
 
 
-async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[str, Any]:
-    """(state, what the calendar shows afterwards) as ``calendar_change._change`` reads it."""
+@dataclass
+class Edited:
+    """What came of a change on an event's own page. ``state``: saved | same (it was like that already) | open (filled, for
+    the user to send) | series | stuck (``look``: why, and ``stands``: where the page was left)."""
 
-    def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
+    state: str
+    look: Any = ""  # what the calendar shows afterwards (``cc.Look``); for "stuck": why
+    done: dict[str, list[str]] = field(default_factory=dict)  # added, there (a guest already), removed, absent
+    emailed: bool = False  # Google's question about an email was answered with Send
+    asked: bool = False  # Google asked it
+    stands: str = ""
+    card: list[str] | None = None  # what the event's card says afterwards; None: it was not read
+    shown: dict[str, str] = field(default_factory=dict)  # address -> the name the page lists that guest by
+
+    def on_card(self, address: str) -> bool | None:
+        """Does the card name that guest, by the address or by the name the page listed them under? None: not read."""
+        if self.card is None:
+            return None
+        return any(names_guest(line, address, self.shown.get(address.casefold(), "")) for line in self.card)
+
+    def says(self, text: str) -> bool | None:
+        """Does the card show that text (its place, the start of its description)? None: not read."""
+        if self.card is None:
+            return None
+        want = normalize(" ".join(text.split())[:80])
+        return any(want in normalize(line) for line in self.card) if want else None
+
+
+async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
+    """Change the event on its own page as the plan says (name, start, place, description, guests), then look at the
+    calendar and at the event's card."""
+
+    def work(hands: Any, stop: threading.Event) -> Edited:
+        t0 = time.monotonic()
         try:
-            page, why = _page(hands, plan_, stop), ""
+            page = _page(hands, plan_, stop)
+        except ch.Stuck as exc:
+            return Edited("stuck", str(exc), stands="the calendar was not touched")
+        if plan_.get("add"):
+            page.send = bool(plan_.get("invite"))  # an invitation goes only after the user's yes to it
+        why = ""
+        try:
             try:
                 state = page.change(start, title)
             except ch.Stuck as exc:
@@ -1157,21 +1546,78 @@ async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[st
                 if not page.sent or not page.back_there():
                     raise
                 state, why = "saved", str(exc)  # the page closed after Save: the calendar says what is so
-            if state != "saved":
-                return state, ""
-            page.end = time.monotonic() + LOOK_S
-            got = page.find(title, start.date(), f"{start:%H:%M}", seconds=SAVED_S)
-            old = [e for e in page.entries(page.title, page.day) if e.at == page.at]
-            if got.state == "found" and old and (title, start.date(), f"{start:%H:%M}") != (page.title, page.day, page.at):
-                old = page.until(lambda _items: not [e for e in page.entries(page.title, page.day) if e.at == page.at], SETTLE_S)
-                if not old:
-                    return state, cc.Look("unknown", "the calendar shows it at the new time and at the old one too")
-            if (why or page.doubt) and got.state in ("absent", "other_time"):
-                page.end = time.monotonic() + LOOK_S
-                if page.find(page.title, page.day, page.at).state == "found":
-                    return "stuck", why or ch.AS_IT_WAS
-            return state, got.look()
+            out = Edited(state, "", page.done, page.emailed, page.asked, page.stands, shown=dict(page.shown))
+            t1 = time.monotonic()
+            if state in ("saved", "same"):
+                out.look = _after(page, start, title, why)
+                if isinstance(out.look, str):
+                    out.state = "stuck"
+                elif out.look.state == "found" and _more(plan_):
+                    out.card = _card_of(page, start, title)
+            log.info("google calendar: change: %s in %.1f s (page open %.1f, filled %.1f, saved %.1f, looked %.1f); guests +%d -%d, "
+                     "email %s; %s", out.state, time.monotonic() - t0, page.times.get("page", t0) - t0,
+                     page.times.get("filled", t1) - page.times.get("page", t0), t1 - page.times.get("filled", t1),
+                     time.monotonic() - t1, len(page.done["added"]), len(page.done["removed"]),
+                     "sent" if page.emailed else "not sent" if page.asked else "not asked", page.hands.told())
+            return out
         except ch.Stuck as exc:
-            return "stuck", str(exc)
+            log.info("google calendar: change: stuck after %.1f s, the page %s; %s", time.monotonic() - t0,
+                     "was left open" if "page is open" in page.stands else "was not changed", page.hands.told())
+            return Edited("stuck", str(exc), page.done, page.emailed, page.asked, page.stands)
+
+    return await _with_hands(work)
+
+
+def _more(plan_: dict[str, Any]) -> bool:
+    """Does the plan change more than the event's name and start?"""
+    return bool(plan_.get("add") or plan_.get("remove") or plan_.get("new_place") is not None or plan_.get("new_details") is not None)
+
+
+def _after(page: Page, start: datetime, title: str, why: str) -> Any:
+    """What the calendar shows after Save (``cc.Look``), or why the change did not take."""
+    page.end = time.monotonic() + LOOK_S
+    got = page.find(title, start.date(), f"{start:%H:%M}", seconds=SAVED_S)
+    old = [e for e in page.entries(page.title, page.day) if e.at == page.at]
+    if got.state == "found" and old and (title, start.date(), f"{start:%H:%M}") != (page.title, page.day, page.at):
+        old = page.until(lambda _items: not [e for e in page.entries(page.title, page.day) if e.at == page.at], SETTLE_S)
+        if not old:
+            return cc.Look("unknown", "the calendar shows it at the new time and at the old one too")
+    if (why or page.doubt) and got.state in ("absent", "other_time"):
+        page.end = time.monotonic() + LOOK_S
+        if page.find(page.title, page.day, page.at).state == "found":
+            return why or ch.AS_IT_WAS
+    return got.look()
+
+
+def _card_of(page: Page, start: datetime, title: str) -> list[str] | None:
+    """The saved event's card, opened once more to read what it says now."""
+    page.title, page.day, page.at = title, start.date(), f"{start:%H:%M}"
+    page.plan = {**page.plan, "title": title, "day": start.date().isoformat(), "at": page.at, "card": None}
+    page.end = time.monotonic() + OPEN_S + SETTLE_S
+    try:
+        return page.texts(page.open())
+    except ch.Stuck:
+        log.info("google calendar: the saved event's card did not open for the look")
+        return None
+
+
+async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[str, Any]:
+    """(state, what the calendar shows afterwards) as ``calendar_change._change`` reads it."""
+    out = await edit(plan_, start, title)
+    return out.state, out.look
+
+
+async def show(plan_: dict[str, Any]) -> tuple[str, list[str]]:
+    """Open the event's card on the calendar: ("shown", what it says) or ("stuck", [why]). Nothing is changed."""
+
+    def work(hands: Any, stop: threading.Event) -> tuple[str, list[str]]:
+        t0 = time.monotonic()
+        try:
+            page = _page(hands, plan_, stop)
+            lines = page.texts(page.open())
+        except ch.Stuck as exc:
+            return "stuck", [str(exc)]
+        log.info("google calendar: the event's card is open, %d lines, %.1f s", len(lines), time.monotonic() - t0)
+        return "shown", lines
 
     return await _with_hands(work)

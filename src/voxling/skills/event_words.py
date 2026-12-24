@@ -99,3 +99,32 @@ def asks_new(line: str, title: str = "") -> bool:
     if _OPEN.search(words):
         return False
     return bool(_NEW.search(words) or re.search(rf"\b{_BOOKS}{_FOR_ME} theevent\b", words))
+
+
+# "Add a participant", "invite Sam to it", "remove the guest": about the people in an event (24 Dec 2026).
+_GUESTS = re.compile(
+    r"\b(?:participants?|guests?|attendees?|invitees?|invit(?:e|es|ed|ing|ation|ations)|invitad[oa]s?|asistentes?|participantes?|"
+    r"invita(?:r|le|les|me)?|inviter|invitez|gast|gasten|deelnemers?|genodigden?|uitnodig\w*|nodig)\b|"
+    r"(?<!\w)(?:ال)?(?:مدعو\w*|ضيف|ضيوف|مشارك\w*|ادع|ادعو|اعزم|دعوه)(?!\w)")
+# "... without emailing them", "don't send an invitation": no email is to go to the guest.
+_NO_EMAIL = re.compile(
+    r"\b(?:without|don'?t|do not|dont|no need to|never) (?:\w+ ){0,3}?(?:send\w*|e-?mail\w*|mail\w*|notif\w+|invitations?|tell\w*|"
+    r"inform\w*|let(?:ting)? \w+ know)\b|\bno (?:e-?mails?|invitations?|notifications?)\b|"
+    r"\bsin (?:\w+ ){0,2}?(?:enviar\w*|correos?|avisar\w*|notificar\w*|invitacion|mandar\w*)\b|"
+    r"\bno (?:(?:le|les) )?(?:envies|mandes|avises|notifiques)\b|"
+    r"\bsans (?:\w+ ){0,2}?(?:envoyer|e-?mail|mail|prevenir|notifier|invitation|informer)\b|"
+    r"\bn'(?:envoie|envoyez) (?:pas|rien)\b|\bne (?:(?:le|la|les|lui|leur) )?(?:previens|notifie|informe)\w* pas\b|"
+    r"\bzonder (?:\w+ ){0,3}?(?:e-?mail\w*|mail\w*|uitnodiging|bericht|melding)\b|\bgeen (?:e-?mail|mail|uitnodiging|bericht|melding)\b|"
+    r"\b(?:mail|stuur|verstuur) (?:\w+ ){0,2}?(?:niet|niets|niks)\b|"
+    r"(?<!\w)(?:بدون|من غير|من دون|بلا) (?:\w+ ){0,1}?(?:ارسال|ايميل\w*|بريد|دعوه|اشعار\w*|رساله|اخبار\w*|تبليغ\w*)|"
+    r"(?<!\w)(?:لا|ما) (?:ترسل|تبعت|تبعث|تخبر|تبلغ)\w*")
+
+
+def says_guests(line: str) -> bool:
+    """Are the words about the people in an event (a guest, a participant, inviting someone)?"""
+    return bool(_GUESTS.search(normalize(line)))
+
+
+def says_no_email(line: str) -> bool:
+    """Did the user say that no email is to go out ("add her without sending an invitation")?"""
+    return bool(_NO_EMAIL.search(normalize(line)))

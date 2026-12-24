@@ -13,6 +13,86 @@ updated.
 
 ---
 
+## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
+Status: Open (branch `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never in the real Google Calendar).
+
+**Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
+new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
+change that event"). The screen job that took over ran 62 s, typed the address four times, added nobody, and the user stopped it.
+
+**Why.**
+- **A change knew only a new name and a new time.** `calendar_change._plan` answered "nothing to change" for a call with attendees.
+  Guests, the place, the description and "open it" all went to the screen job.
+- **The screen job never made a guest of the text.** In Google Calendar an address in the guests field becomes a guest only with
+  Enter or a pick from the list under the field. Nothing told the job so, and nothing told it where the page stood.
+- **Six of the 14 seconds were a wait on the wrong week.** After Save the calendar showed this week, the event was in the next one,
+  and `Page.find` waited `SAVED_S` (6 s) for it to appear there. Each look at whether the page had gone back to the calendar also
+  took two snapshots of the controls (about 0.7 s each on the real page).
+
+**What changed**
+- `skills/spoken_address.py` (new): "sam at example dot com", "s a m underscore lee at gmail dot com", the same words in Arabic,
+  Spanish, French and Dutch, become a written address. Anything that is not surely one address is not guessed: the user is asked once
+  to spell or type it, and the second time is told that Voxling did not catch it.
+- `office.calendar_event`: `action: change` takes `attendees` (guests to add), `remove_guests`, `location` and `details`;
+  `action: open` shows the event's card. A call with attendees for the event made a moment ago adds them to it, and makes no second
+  event. Teams and Outlook get the same call and answer with a hand-over to the screen job that names every step.
+- `google_calendar.py`, on the event's own page: the address goes in the guests field; a pick from the list under it when that names
+  exactly this address, else Enter posted to the browser window, and only when the page says the focus is in that field (Enter in
+  the title would save the page); then the page is read until it lists the guest. A page that shows the text without having heard
+  of it gets the address typed key by key once more. Save, Google's question about emails answered as the user said, and the event's
+  card read again: the result names the address and says whether an email went out. The description is typed with posted keys: on
+  a stand-in with a box of rich text, what UI Automation puts in it shows there and the page never hears of it.
+- **The rule about emails is unchanged.** An invitation goes only after the user's yes to one question that names the address, also
+  when everything is allowed. "Without sending an invitation" adds the guest with "Don't send". Removing a guest sends nothing.
+- **A failure that helps.** When the page does not do it, the result says what is missing and where the page stands ("its own page is
+  open and NOT saved, with the address typed in the guests field and not added"), and gives the screen job its steps: type the
+  address once, pick the suggestion or press Enter once, look that the guest is listed, Save once, which answer to give.
+- **Speed.** `Page.elsewhere`: a page that shows another week is not waited on, the event's day is opened. `back_there` reads the
+  page's items only. A snapshot of the controls that is still good is used again (`Page.own_fields(known=True)`): seven in a row
+  became two when a guest is added. The log now says where the time went: `google calendar: change: saved in 7.1 s (page open 1.2,
+  filled 3.9, saved 1.2, looked 0.8); guests +1 -0, email sent; fields 4 in 1.0 s, fill 1 in 1.5 s, ...` (counts and seconds only).
+- The stand-in page (`tests/google_page.py`, `fixtures/google_calendar.html`) has the guests field, the list under it, guests as
+  rows of a tree with a Remove each, Google's question about invitation emails, a place, a description as a box of rich text, and a
+  calendar that shows this week again after Save.
+
+**Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
+
+| | before | after |
+|---|---|---|
+| New event, this week | 2.7 s | 2.7 s |
+| New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
+| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 8.7 s |
+| Guest taken out | screen job | 5.5 s |
+| Place and description set | screen job | 11.3 s |
+| Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
+| Move to another day and time | 14.1 s | 12.5 s |
+
+All 27 cases of the stand-in pass in Chrome; the new ones also in Edge and Brave.
+
+On the hidden desktop every "set the focus" takes 1.5 s (the window can never be the active one there): that is 1.5 s of each guest,
+3 s of the place and description, and 6 s of the move. Whether it is so on the user's own desktop is not known; the new log line
+tells after one real try.
+
+With the real voice model (`scripts/job_brain_bench.py`, the made-up page in memory, seven runs, $0.50): a guest by a spoken
+address, a guest without an invitation, a guest the page offers in its list, a guest taken out, "open the event" and a new place
+were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to 11.9 s after it. No screen job in any of them.
+
+**Not known without the real Google Calendar**
+- The names of the guests, place and description fields and of a guest's Remove outside English (English: from public code that runs
+  on the page; the other four: the words of Google's help pages).
+- Whether the real guests field hears what UI Automation puts in it. If not, the skill types it with posted keys; that works on the
+  stand-in in Chrome, Edge and Brave, and was never tried on Google's own page. The same goes for the description.
+- How the real page lists a guest it knows by name, whether it drops a guest again while it looks the address up (the skill reads
+  the list again before Save, and the card after it), and what a Workspace account asks about guests outside the organisation
+  (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
+- Where the page lands after Save of a new event. Both ways are handled.
+
+Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), and the cases "guest", "place
+and description", "open" and "make, next week" of `tests/test_google_calendar_real.py` (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
+`google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
+
+---
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 
