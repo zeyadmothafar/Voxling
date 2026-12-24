@@ -198,10 +198,12 @@ class Shop:
             out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
         # What a box holds, not how a reader gives it: an empty one is empty on the page (``fields`` gives its name then,
         # as UI Automation does, and that name must not become text in the box).
-        holds = {key: tab.unheard.get(key, tab.form[key]) for key in ("location", "description")} if tab.form is not None else {}
+        # A box that opens a list (the guests, the place) says on the page whether the list is open; the reader makes
+        # "collapsed" or "..., expanded" of that by itself, so the page gets the text alone.
+        holds = {key: tab.unheard.get(key, tab.form[key]) for key in ("location", "description", "guests")} if tab.form is not None else {}
         for k, f in enumerate([f for f in tab.fields(0) if f.role in ("field", "combobox") and f.ref != "bar"]):
             out.append({"n": 0, "role": f.role, "name": f.name, "rect": [100, 80 + 50 * k, 300, 30], "key": f.ref,
-                        "input": f.ref != "repeat", "value": holds.get(f.ref, f.value),
+                        "input": f.ref != "repeat", "value": holds.get(f.ref, f.value), "expanded": tab.expanded(f.ref),
                         "typed": f.ref in ("title", "location", "description", "guests"), "rich": f.ref == "description"})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],

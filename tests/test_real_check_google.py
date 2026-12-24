@@ -430,7 +430,7 @@ def test_a_field_it_does_not_know_is_told_by_kind_never_by_name(check, monkeypat
     code, data, text, _filled = run(check, page, monkeypatch, tmp_path)
     step = next(s for s in data["steps"] if s["step"] == "place")
     assert code == 1 and step["state"] != "done" and "no place field that Voxling knows" in step["why"], data
-    assert ["field", len("Add location or a video call"), "latin", ["place"]] in step["page"]["other_fields"]
+    assert ["combobox", len("Add location or a video call"), "latin", ["place"]] in step["page"]["other_fields"]
     assert "video call" not in text and states(data)["delete"] == "done" and data["left_behind"] == []
     assert data["open_pages"] == ["place"]  # the page it could not fill is still open, not saved: the result says so
 

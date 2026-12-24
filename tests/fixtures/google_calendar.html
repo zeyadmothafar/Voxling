@@ -95,6 +95,13 @@ function draw(s, force) {
     }
     grid.scrollTop = top;
   }
+  // The guests and the place are combo boxes that open a list, as on the real page: each says whether its list is open.
+  for (const i of s.items) {
+    const e = live.get(i.name);
+    if (e && i.input && (i.expanded === true || i.expanded === false)) {
+      e.setAttribute("aria-haspopup", "listbox"); e.setAttribute("aria-expanded", String(i.expanded));
+    }
+  }
   if (s.loading) setTimeout(() => ask("look"), 250);
 }
 ask("look");
