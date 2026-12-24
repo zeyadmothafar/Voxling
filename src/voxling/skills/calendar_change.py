@@ -1202,7 +1202,10 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
         if app == "google":
             from . import google_calendar
 
-            plan = await google_calendar.plan(dict(base), args, ctx)
+            # ... with what is to change: when the event can't be read there, the job that goes on says it.
+            wish = {**more, **{k: " ".join(str(args.get(k) or "").split())[:events.MAX_TITLE] for k in ("new_title", "new_when")
+                              if str(args.get(k) or "").strip()}}
+            plan = await google_calendar.plan({**base, **wish}, args, ctx)
         else:
             plan = await _by_name(_outlook_plan if app == "outlook" else _window_plan, base, ctx.request)
         if not ("error" in plan and plan["data"].get("found") is False):
@@ -1540,10 +1543,15 @@ def _steps(plan: dict[str, Any], done: dict[str, list[str]] | None = None) -> st
     return "; ".join(steps)
 
 
-def _last_step(plan: dict[str, Any]) -> str:
+def _last_step(plan: dict[str, Any], asked: bool = True) -> str:
     """How a screen job ends a change of guests, place or description. It is never told to send anything: an email to
-    other people goes by the skill itself after the user's yes to its own question, or by the user's own hand."""
+    other people goes by the skill itself after the user's yes to its own question, or by the user's own hand.
+    ``asked``: False when the skill gave up before its own question about a new guest was put to the user: then the job
+    saves nothing, since Google Calendar puts the event on that person's calendar with or without an email."""
     people = bool(plan.get("add") or plan.get("remove"))
+    if plan.get("add") and not asked and plan.get("app", "google") == "google":
+        return ("Do NOT press Save, and do not answer any question of the calendar: stop with the event's page open, and "
+                "tell the user that the new guest is on it for them to check, and that they press Save themselves.")
     if plan.get("app", "google") != "google":
         if people:
             return ("Do NOT press Save, Send or Send update: stop with its form open, and tell the user to check the attendees "
@@ -1558,20 +1566,28 @@ def _last_step(plan: dict[str, Any]) -> str:
 
 
 def _by_screen(plan: dict[str, Any], label: str, *, allowed: bool = False, stands: str = "",
-               done: dict[str, list[str]] | None = None) -> str:
-    """How the job goes on with the screen worker, for the model: the event, what is still to do, and where its page stands."""
+               done: dict[str, list[str]] | None = None, asked: bool = True) -> str:
+    """How the job goes on with the screen worker, for the model: the event, what is still to do, and where its page stands.
+    ``asked``: see ``_last_step``. A job with nothing in it is never handed over: until the review of 24 Dec 2026 a new
+    guest for an event whose card did not open went on as "Change the event ... in the calendar in Google Calendar: ."."""
     when = f"{long_day(date.fromisoformat(plan['day']))}" + (f" at {plan['at']}" if plan["at"] else "")
     if plan["action"] == "delete":
         job = f'Delete the event {plan["title"]} on {when} from the calendar in {label}.'
     elif _more_of(plan):
         where = f" Right now {stands}: go on from there, and do not open the event a second time." if stands else \
             " Open the event (click it, then Edit event) to get to its own page."
-        job = f"In {label}, the event {plan['title']} on {when}.{where} There, {_steps(plan, done)}. {_last_step(plan)}"
+        job = f"In {label}, the event {plan['title']} on {when}.{where} There, {_steps(plan, done)}. {_last_step(plan, asked)}"
     else:
-        job = f'Change the event {plan["title"]} on {when} in the calendar in {label}: ' + " and ".join(
-            p for p in (f"call it {plan['new_title']}" if plan.get("new_title", plan["title"]) != plan["title"] else "",
-                        f"move it to {shown(datetime.fromisoformat(plan['new_start']))}" if plan.get("new_start") else "")
-            if p) + "."
+        # Before the event was found its new start is not worked out yet: the user's own words for it go on then.
+        moved = (f"move it to {shown(datetime.fromisoformat(plan['new_start']))}" if plan.get("new_start") else
+                 f"move it to {plan['new_when']} (the user's own words for its new day and time)" if plan.get("new_when") else "")
+        parts = [p for p in (f"call it {plan['new_title']}" if plan.get("new_title", plan["title"]) != plan["title"] else "", moved) if p]
+        if parts:
+            job = f'Change the event {plan["title"]} on {when} in the calendar in {label}: ' + " and ".join(parts) + "."
+        elif plan.get("show"):
+            job = f'Open the event {plan["title"]} on {when} in the calendar in {label}: click it once so that its details show, and change nothing.'
+        else:
+            return "Do not go on with a screen job for this: tell the user what happened."
     if plan["action"] == "delete" and plan.get("which"):
         job += " Only this one, not the series." if plan["which"] == "this" else " The whole series."
     yes = (" The user has said yes already: do not ask them again, and Voxling will not either." if allowed else "")

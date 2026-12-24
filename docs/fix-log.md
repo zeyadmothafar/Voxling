@@ -184,6 +184,48 @@ example.com on the check's own event, never saved). Every other step done; the g
   without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
   to the user (it is not, today).
 
+**The second review** (24 Dec, an independent one, of the commits up to `eec9501`; stand-ins only). One blocker and six
+more points, each made to fail first.
+- **A Remove outside the guest's row could still be pressed, and the next press hid it (blocker).** The rule reached up to
+  four line heights beyond a row's end, and took any button without one of Google's ids whose name began with a word for
+  Remove. The real page has such a button for every notification of an event ("Remove notification"). With the guest's own
+  Remove not on the page yet, that button was the only candidate: it was pressed, the guest stayed, the guest's own was
+  pressed next, and the page was saved without its notification, told as "removed the guest", verified. Now a guest's Remove
+  is a button with its middle inside the guest's own row, named by a word for Remove alone or with nothing more than this
+  guest, with none of Google's ids, and the only such button in that row. A row that names other people too is nobody's own
+  line. When a press leaves the guest listed, the press that follows goes only to the very same button (its name, its id and
+  its place); when the line's Remove is another button by then, the first press went to something else, nothing more is
+  pressed and nothing is saved.
+- **After a Remove that did not take the guest out, no job goes on from that page.** It was handed to a screen job with
+  "click Save once": in the state of the second real run, a page without its video meeting or its notification.
+- **The stand-in pinned neither half of the rule.** Its lines were 24 px high with every other button far away. It has
+  lines 48 px high now, the notification's own Remove 80 px from the first guest's row at its height, a guest's Remove that
+  is on the page only while the focus is on the line (no control of the real page was named just "Remove"), the list under
+  the guests field lying over the guests, the page's boxes as things of the page, and the description's text on it. Each
+  half is pinned by itself: with Google's ids not looked at 4 tests fail, with no limit on the distance 4, with any name
+  that begins with Remove 8.
+- **What lists a guest** is a row of the page that is not inside one of its boxes. Any text that held the address counted:
+  with the address in the event's description, a new guest "was a guest already" and was never added.
+- **A job that goes on always says what to do.** For an event whose card did not open, a new guest went to the screen
+  worker as "Change the event ... in the calendar in Google Calendar: ." with no guest in it. It names every change now;
+  and since the skill's own question about the guest was never put, that job presses no Save and answers no question.
+- **Words said before a spoken name** were written into the address ("please add bob at example dot com" gave
+  pleaseaddbob@example.com). Every word that asks for a guest refuses the name now, wherever it stands before the name's
+  last word; "and" only at its start ("sandy and co" stays a name).
+- **The check for the real calendar.** A guests step that ran out of time ended as "timeout" with the page of its event
+  open, unsaved, and named nowhere: that page is closed without saving now, once the step's own hands are off it, and a
+  step of the skill's own that is cut off names its open page. A fact that cannot be worked out, or any other error, never
+  skips Close or the deletion, and a check that breaks says so and names what may be left. Without `--guest-field` the
+  card's Delete was refused as a guest's Remove in Spanish, French and Arabic (the same word), and the check's event was
+  left behind: a guest's Remove is a button of an event's own page. With the flag the guests field is open in the guests
+  step only, and a press on Save is refused in that step.
+- Smaller: the guests are read once more before Save (gone at one reading is not gone); Enter is pressed only with the
+  focus read anew; a place of the one word "collapsed" is not told as set already; a Close that takes longer than a card
+  takes to open is not a page left open; a lone new button called like Discard is not pressed.
+- Not known still: whether the real Remove is inside the guest's row (if it stands beyond the row's end, the skill leaves
+  it alone and the check says where it is), what it is called, and whether the focus that UI Automation puts on a line
+  shows it.
+
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
 | | before | after |
