@@ -14,7 +14,8 @@ updated.
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Open (branch `claude/teams-calendar-a6ad32`, not merged; tried on stand-ins only, not in the real Teams).
+Status: Open (branch `claude/teams-calendar-a6ad32`, not merged; tried on stand-ins only, not in the real Teams). An
+independent review of the branch found one blocker and seven more faults in it; they are fixed on the branch (below).
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -45,8 +46,8 @@ browser tab in front:
 
 **What changed**
 - **The Teams in front is the one meant** (`events.in_front`, `events.pick`). Asked for Teams with a Teams page in front in a
-  browser, the browser is used; asked for Teams on the web with the Teams app in front and no word about the web, the app. The
-  same for Outlook. The user's words still decide: "in the Teams app", "the desktop one", "on the web", "in the browser", in the
+  browser, the browser is used; asked for Teams on the web with the Teams app in front and no word about the web, the app. Teams
+  only: Outlook is as it was. The user's words still decide: "in the Teams app", "the desktop one", "on the web", "in the browser", in the
   five languages. An event called "app review" names no app. A yes to "open it on the web instead?" means the web.
 - **Teams in a browser is a real route** (`event_form.web_make`). With a Teams tab in front and an event of a name, a day and
   its times, no tab is opened: Voxling opens the Calendar view if another one shows, presses the calendar's own "New event",
@@ -64,8 +65,8 @@ browser tab in front:
   whether it was in view, and what the press answered. A look that did not reach the calendar is not repeated: the result is a
   new one, "the form closed as it does after a save, and the calendar could not be looked at: (why)".
 - **A check right after uses that answer** (`calendar_check._looked`, kept for 30 s). It does not look again.
-- **25 s at most** (`events.TOTAL_S`). The steps share one clock; the look for the event and the looks at other days get what
-  is left. The wait for the form to close is 6 s (was 10 s).
+- **About 25 s** (`events.TOTAL_S`). The steps share one clock; the look for the event and the looks at other days get what
+  is left. The wait for the form to close is 6 s (was 10 s), and it is never cut to fit the clock (see the review below).
 - **"Open the calendar on Friday", "show me that day"** (`office.calendar_check` with a day and no name): Teams, in its app or
   in a browser, and Outlook on the web go to that week with their own buttons, Google Calendar by its address. A few seconds,
   no job on the screen. Classic Outlook says that it can't.
@@ -87,6 +88,48 @@ browser tab in front:
   states and times, and no text of the calendar. `tests/test_real_check_teams_calendar.py` runs it on the tests' Teams.
   **It has not been run on the real Teams yet.**
 
+**What the review of the branch found, and what changed for it** (all reproduced in a test first: 36 tests failed on the
+branch as it was)
+- **Save was pressed with no time left to see how it ended.** The form's time to close was cut to what the 25 s had left,
+  down to 0.4 s. A form that was still closing was read once, told as "open and NOT saved" and remembered as not saved, so
+  "try again" would have made a second event. Now the form always gets its whole 6 s. When it is still open then, or a
+  form is open where the saved one was, the result is a new one: Save was pressed and it is not known whether it saved.
+  It is remembered as pressed, so the same request never makes it twice, and the user is told to look at the form.
+  A look that only ran out of time is no longer "the calendar could not be opened": a check right after looks again.
+- **The clock in a browser tab.** It is asked once, before "New event" is pressed: with less than 10 s left nothing is
+  pressed, and the user hears that Teams' page answered too slowly. After that the form is seen through, each step with
+  its own limit. Teams' link is not opened with less than 5 s left for its page; when "New event" was pressed first and
+  no form could be read, the user is told that a blank form may be open in that tab.
+- **Outlook had changed without being asked for.** "In my Outlook calendar" with an Outlook tab in front became a web form
+  that nothing saves, where classic Outlook saves the event and reads it back. The in-front rule is Teams' alone again.
+- **"At 10 pm" asked at 22:05** about the event made for 10 pm today reads as tomorrow. Without a title the check only
+  moved the calendar to tomorrow and said yes. With an event made, words with a time of day are about that event.
+- **A slow window was not asked for its calendar before the form opened** (my own shortcut, to save one reading). Then
+  an event that Teams put on today could not be told from an older one and was not moved, and an older event of the same
+  name and time passed for the new one. The calendar is read again, however slow: one reading more (about 2.5 s on the
+  real Teams of that morning, 0.2 s on the stand-in).
+- **A sign-in page that was only passed through** ended a slow load as "asks you to sign in first". Only what the pages
+  show in the last round counts.
+- **"Programa una reunión en Teams", "au bureau", "برنامج اجتماع"** counted as "the desktop app". A word for a program
+  now counts only beside the calendar's name ("la aplicación de Teams", "تطبيق تيمز"); "desktop" always does.
+- **"Is it gone?" after a Delete that was not seen through** was answered with the look from before the deletion. That
+  look is not used once Delete was pressed.
+- **A stop while the form was being filled in still pressed Save.** The stop is asked before every fill and before Save,
+  in the browser and in the app.
+- **A page about Teams is not Teams.** A tab is taken for Teams' own page by its title ("... | Microsoft Teams"), and when
+  its address is another site the Teams app the user named is used. With no address to read, nothing is pressed in a tab
+  without that title. A form open in a second Teams window is known before the link is opened.
+- **An older event is never moved**: the rule that says "the page names what is out of view" goes by what was read
+  without scrolling, as before this branch.
+- **The real-app check** (`scripts/real_checks/teams_calendar.py`): it stands between the skills and their hands for
+  every press and fill; what a step's thread wants to press after the step was ended is refused; whether an event may be
+  there is decided from what was pressed, not from what the skill answered; before a part presses anything it reads its
+  Teams windows and does not run when an event form or a draft is open there; and nothing that a form open before reads
+  goes into the result.
+- **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
+  (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
+  `calendar_change`, another session's file).
+
 **Measured**
 The stand-in is a page in a real browser (Chrome / Edge) out of sight, with the names the real Teams gave its controls. Times
 run from the call of the skill to its answer.
@@ -103,6 +146,9 @@ run from the call of the skill to its answer.
 | Stand-in: the link ends on the launcher page | the user was left on it | 5.3 / 5.5 s, saved and found |
 | Stand-in: a tab whose "New event" button is not known | | 5.9 / 6.0 s, by the link |
 | Stand-in: "show me that day" | a job on the screen | 1.3 s |
+
+After the review's fixes the same cases in Chrome: 6.6, 5.5, 8.1, 12.8, 13.4, 4.6, 5.2, 5.5 and 1.1 s. Nothing got slower on
+the stand-in, where one reading takes 0.2 s; on the real Teams the reading that is made again costs what a reading costs.
 
 In the tab, 7.7 of the 13 s are five moves to a field of 1.5 s each (seven moves and 17.2 s before the fields were filled in
 one after the other). While a link's page loaded, reading a browser window that had nothing to do with it took most of the wait:
@@ -122,6 +168,13 @@ one after the other). While a link's page loaded, reading a browser window that 
   used, not one behind another tab.
 - **Times.** The real Teams took about 2.5 s for one reading of its page that morning; the stand-in takes 0.2 s. Loading Teams
   in a new tab can take longer than the whole stand-in run; it is cut off so that the user hears an answer within 25 s.
+  The 25 s are not a hard limit any more: the form's 6 s to close, a form in a tab once "New event" was pressed, and moving
+  an event are seen through. A form in a tab takes 18 readings and five moves to a field (counted on the stand-in). If one
+  reading of Teams' page in a browser took 2.5 s, as in the Teams app that morning, that would be about 50 s. Whether it does
+  is not known; the real-app check times every reading and every move (`hands`).
+- **The title of the real Teams tab.** "Calendar | Microsoft Teams" is what Teams is known to call its views. If the real
+  tab is titled otherwise, "on my Teams calendar" goes to the Teams app again (as before this branch). The real-app
+  check's `pick` step says which it is.
   In the stand-in, moving to a field took 1.5 s each time, which may only be so for a browser out of sight.
 - **"Show me that day" while a job runs.** The path is there and takes a few seconds, but whether the voice may call it while a
   job runs is decided in `brain/live`, which this fix did not touch.

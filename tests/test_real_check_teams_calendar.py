@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
+import time
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from tests.test_teams_calendar import CHROME, TODAY, App, Window, fast  # noqa: 
 from voxling.core.types import Element
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
+from voxling.skills import event_form as ef
 from voxling.skills import events
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "real_checks" / "teams_calendar.py"
@@ -145,14 +148,10 @@ def test_presses_on_other_events_and_on_send_are_refused():
         assert mod.allowed_press(button(name), own, cc.is_entry) == "", name
 
 
-def test_the_real_hands_are_guarded_and_timed(monkeypatch, tmp_path):
-    """With ``--real`` the skills' own hands are wrapped. Here they act on nothing: no window is read or pressed."""
+def test_the_hands_are_guarded_and_timed_whichever_they_are(monkeypatch, tmp_path):
+    """The check stands between the skills and their hands (``calendar_change.HANDS``, ``calendar_check.READER``). Here
+    the real classes act on nothing: no window is read or pressed."""
     mod = load()
-    monkeypatch.setattr(cc, "READER", cc.WindowReader)
-    monkeypatch.setattr(ch, "HANDS", ch.Hands)
-    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
-    title = f"{mod.PREFIX} AB12CD"
-    check.events["app"] = {"title": title, "day": DAY.isoformat(), "at": "19:00", "where": "teams", "status": "not made"}
     acts: list[tuple] = []
 
     class Uia:
@@ -168,28 +167,142 @@ def test_the_real_hands_are_guarded_and_timed(monkeypatch, tmp_path):
         def page_items(self, hwnd, page_only=False):
             return SimpleNamespace(items=[], error="", cut=True, offscreen=set())
 
-    before = ch.Hands.fill, cc.WindowReader.press
-    back = mod._guard_and_time(check)
-    try:
+        def close(self):
+            pass
+
+    def real_hands():
         hands = object.__new__(ch.Hands)
         hands.uia = Uia()
+        return hands
+
+    monkeypatch.setattr(cc, "READER", real_hands)
+    monkeypatch.setattr(ch, "HANDS", real_hands)
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    title = f"{mod.PREFIX} AB12CD"
+    check.events["app"] = {"title": title, "day": DAY.isoformat(), "at": "19:00", "where": "teams", "status": "not made"}
+    back = mod._guard_and_time(check)
+    try:
+        hands = ch.HANDS()
         ours = Element(2, "button", f"{title}, 7:00 PM to 8:00 PM")
-        assert hands.press(Element(1, "button", "Budget, 9:00 AM to 10:00 AM")) is False and not acts
-        assert hands.press(Element(3, "button", "Send")) is False and not acts
-        assert hands.press(ours) is True and acts == [(ours.name, "invoke", "")]
-        hands.fill(Element(4, "field", "Add title"), "anything")  # not while its own event is being made
-        assert len(acts) == 1
-        check.may_fill = True
-        hands.fill(Element(4, "field", "Add title"), title)
-        assert [a[1] for a in acts[1:]] == ["set_value", "focus"]
-        hands.fields(5)
-        hands.page(5)
-        assert dict(check.refused) == {"another event": 1, "would send": 1, "a fill outside making the event": 1}
-        assert check.spent["press"][0] == 1 and check.spent["press_ok"][0] == 1 and check.spent["fill"][0] == 1
+        assert hands.press(ours) is False and not acts  # no step of the check is open: nothing is pressed at all
+        with check.open_step():
+            assert hands.press(Element(1, "button", "Budget, 9:00 AM to 10:00 AM")) is False and not acts
+            assert hands.press(Element(3, "button", "Send")) is False and not acts
+            assert hands.press(ours) is True and acts == [(ours.name, "invoke", "")]
+            hands.fill(Element(4, "field", "Add title"), "anything")  # not while its own event is being made
+            assert len(acts) == 1
+            check.may_fill = True
+            hands.fill(Element(4, "field", "Add title"), title)
+            assert [a[1] for a in acts[1:]] == ["set_value", "focus"]
+            assert hands.press(Element(5, "button", "Save")) is True
+            hands.fields(5)
+            hands.page(5)
+            assert ef._whole(hands) is False  # what the skills ask of their hands still gets through
+        assert dict(check.refused) == {"after its step ended": 1, "another event": 1, "would send": 1,
+                                       "a fill outside making the event": 1}
+        assert check.spent["press"][0] == 2 and check.spent["press_ok"][0] == 2 and check.spent["fill"][0] == 1
         assert check.spent["fields_in_part"][0] == 1 and check.spent["pages_cut"][0] == 1
+        assert check.acts == {"press": 2, "save": 1, "fill": 1}
     finally:
         back()
-    assert (ch.Hands.fill, cc.WindowReader.press) == before
+    assert ch.HANDS is real_hands and cc.READER is real_hands
+
+
+def test_nothing_is_pressed_after_a_step_was_ended(monkeypatch, tmp_path):
+    """A step that takes too long is ended, and its thread goes on. Whatever it wants to press after that, Save too,
+    is refused: nothing happens behind the back of the steps that follow."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields").put("anything", DAY, 600, 660)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    back = mod._guard_and_time(check)
+
+    async def go():
+        async def work():
+            def late():
+                hands = ch.HANDS()
+                time.sleep(0.2)
+                return hands.press(next(e for e in hands.fields(5) if e.name == "Save"))
+
+            return "ok", {"pressed": await asyncio.to_thread(late)}
+
+        entry = await check.step("late", 0.05, work)
+        await asyncio.sleep(0.4)
+        return entry
+
+    try:
+        entry = asyncio.run(go())
+    finally:
+        back()
+    assert entry["state"] == "stopped" and "Save" not in desktop.pressed and desktop.new is not None
+    assert check.refused["after its step ended"] == 1
+
+
+def test_a_skill_that_raises_after_save_does_not_hide_the_event(monkeypatch, tmp_path):
+    """The skill pressed Save and then raised: its answer has no data. That was "not made", and the event stayed on the
+    calendar, not looked for and not named."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    save = events.TEAMS_SAVE
+
+    def raises_after(*given):
+        save(*given)
+        raise RuntimeError("after Save")
+
+    monkeypatch.setattr(events, "TEAMS_SAVE", raises_after)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    by = {s["step"]: s for s in result["steps"]}
+    assert got["app_make"] == "failed" and by["app_make"]["facts"]["acts"]["save_presses"] == 1, by["app_make"]
+    assert got["app_look"] == "ok" and got["app_delete"] == "ok" and got["app_gone"] == "ok", got
+    assert desktop.entries == [THEIRS] and result["left_behind"] == []
+
+
+def test_a_form_of_the_users_that_is_open_stops_the_part_before_anything_is_pressed(monkeypatch, tmp_path):
+    """The user's limit: nothing that exists is edited or deleted. An event form of theirs, open and not saved, that
+    the skill's own reader can not read would be lost to a press on Calendar or to a new form: the check reads the
+    window first and does not touch it."""
+    mod = load()
+    tab = Window([THEIRS], hwnd=9, kind="fields", showing=False).put("Their own", TODAY, 600, 630)
+    tab.fields = lambda hwnd: []  # no control of it is given to the skills' form reader
+    app = Both(tab)
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("web",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"web_controls": "blocked"}, states(result)
+    assert not tab.pressed and not app.launched and tab.new["title"] == "Their own" and tab.entries == [THEIRS]
+    facts = result["steps"][0]["facts"]
+    assert facts["draft_open"] is True and facts["signs"] and result["left_behind"] == []
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Their own" not in text and "Budget" not in text and "10:00" not in text and "10:30" not in text
+
+
+def test_a_form_the_skill_can_read_stops_it_too(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="button").put("Their own", TODAY, 600, 630)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"app_controls": "blocked"} and not desktop.pressed and desktop.new["title"] == "Their own"
+
+
+def test_what_a_form_that_was_open_before_reads_is_never_written(tmp_path):
+    """The skills' log names the day and the start time of a form that was open before. That is the user's, and the
+    result holds nothing of what exists: those lines are kept as counts."""
+    mod = load()
+    tap = mod.Tap()
+    log = logging.getLogger("voxling.skills.event_form")
+    for text in ("before the form: 1 open form(s) [title other, day 2026-12-28, start 10:30, shown as field], 0 event(s) "
+                 "of that name on 2026-12-21 to 2026-12-27, read in 0.4 s",
+                 "the form reads: title other, day 2026-12-28, start 10:30, shown as field (open before)",
+                 "the form reads: title right, day 2027-01-07, start 19:00, shown as field"):
+        tap.emit(log.makeRecord(log.name, logging.INFO, "x", 1, text, (), None))
+    kept = [text for _at, text in tap.lines]
+    assert len(kept) == 3 and not any("2026-12-28" in k or "10:30" in k for k in kept), kept
+    assert "1 open form(s)" in kept[0] and "0 event(s)" in kept[0] and "open before" in kept[1]
+    assert kept[2].endswith("day 2027-01-07, start 19:00, shown as field")  # the check's own form is its own
 
 
 def test_a_yes_is_given_only_for_the_plain_deletion_of_its_own_event(tmp_path):

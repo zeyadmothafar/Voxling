@@ -900,6 +900,8 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
         out = looker.out("unknown", "the calendar could not be read")
     if out.match is not None and out.match.time and out.match.kind in ("found", "other_time"):
         out.facts["shown"] = f"{day} {out.match.time}"
+    if out.state == "unknown" and looker.left() < 0.5:
+        out.facts["out_of_time"] = True  # it had ``seconds``, and they were over: a look with more time can still tell
     log.info("calendar look: %s in %.1f s (%s)", out.state, time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in out.facts.items()))
     return out
@@ -1120,7 +1122,7 @@ def _app(args: dict[str, Any], ctx: SkillContext, title: str) -> str:
     asked = str(args.get("app") or "auto")
     if asked in events.APPS and asked != "auto":
         # "Is it on my Teams calendar?" with Teams open in the browser: that one (``events.in_front``).
-        return events.in_front(asked, _front(), " ".join([*tuple(getattr(ctx, "lines", ()))[-1:], ctx.request]))
+        return events.in_front(asked, events.shown_in_front(), " ".join([*tuple(getattr(ctx, "lines", ()))[-1:], ctx.request]))
     # A calendar named in the newest line, before the one the event was made in: "and is it on my Outlook calendar?"
     made, newest = _made(ctx), events.named_last(tuple(getattr(ctx, "lines", ()))[-1:], "", title)
     if made and made["title"] == title and not newest:
@@ -1140,7 +1142,9 @@ def _windows(app: str) -> list[Any]:
 
 def day_to_show(args: dict[str, Any], ctx: SkillContext) -> date | None:
     """"Show me that day", "open the calendar on Friday": a day and no event. The day when the call names no event and its
-    words give a day that is not the day of the event made last (that one is looked for, which shows it too)."""
+    words give a day that is not the day of the event made last (that one is looked for, which shows it too). With an
+    event made, words with a time of day are about that event and never a day to show: "at 10 pm", asked at 22:05 of
+    the event made for 10 pm today, reads as tomorrow, and ``target`` knows which day is meant."""
     if " ".join(str(args.get("title") or "").split()):
         return None
     words, now, made = str(args.get("when") or "").strip(), events.NOW(), _made(ctx)
@@ -1148,6 +1152,8 @@ def day_to_show(args: dict[str, Any], ctx: SkillContext) -> date | None:
         return None
     try:
         day = parse_when(words, now).start.date()
+        if made:
+            return None  # a time of day: the event made last, looked for on its day
     except (WhenError, ValueError):
         day = _day_only(words, now)
     return None if day is None or (made and made["start"].date() == day) else day
@@ -1163,6 +1169,10 @@ def _looked(ctx: SkillContext, app: str, title: str, day: date, at: str) -> dict
             or (at and f"{made['start']:%H:%M}" != at) or time.monotonic() - float(looked.get("when") or 0.0) > KEEP_S:
         return {}
     made.pop("looked", None)  # once: the next time it is asked, the calendar is looked at again
+    from .calendar_change import _pressed_before
+
+    if _pressed_before(ctx, title, [day], at, app):
+        return {}  # Delete was pressed for it since: what the calendar showed before that says nothing now
     return looked
 
 
@@ -1325,13 +1335,12 @@ register(FunctionSkill(
     NAME,
     "Is an event on the calendar? Opens the Teams or Outlook calendar on its day, reads the whole day and brings the "
     "event into view; changes nothing. For \"go to the calendar and verify\", \"is it there?\", \"double check it\". "
-    "With when and no title it only shows that day: \"open the calendar on Friday\", \"show me that day\".",
+    "With when alone it only shows that day (\"show me Friday\").",
     {"type": "object", "properties": {
         "title": {"type": "string", "maxLength": events.MAX_TITLE,
                   "description": "Left out: the event made last in this conversation."},
         "when": {"type": "string", "maxLength": 200,
-                 "description": "The user's own words for its day and time; left out for the event just made. Alone: "
-                                "the day to show."},
+                 "description": "The user's own words for its day and time; left out for the event just made."},
         "app": {"type": "string", "enum": list(events.APPS), "description": "Only a calendar the user named."}},
      "additionalProperties": False},
     _check, _describe, lambda args, ctx: SAFE, read_only=True,

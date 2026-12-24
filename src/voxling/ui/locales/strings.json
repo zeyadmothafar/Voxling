@@ -4525,12 +4525,12 @@
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1321",
+    "where": "src/voxling/skills/calendar_check.py:1331",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:1321"
+    "where": "src/voxling/skills/calendar_check.py:1331"
   },
   {
     "text": "Voxling could not find a file like that.",
@@ -4884,65 +4884,65 @@
   },
   {
     "text": "Voxling could not tell the day and time of the event from those words. Nothing was opened.",
-    "where": "src/voxling/skills/events.py:77"
+    "where": "src/voxling/skills/events.py:81"
   },
   {
     "text": "The calendar's new event form could not be opened.",
-    "where": "src/voxling/skills/events.py:78"
+    "where": "src/voxling/skills/events.py:82"
   },
   {
     "text": "Teams in the browser asks you to sign in first.",
-    "where": "src/voxling/skills/events.py:79"
+    "where": "src/voxling/skills/events.py:83"
   },
   {
     "text": "The calendar shows that event on another day or time than you asked for.",
-    "where": "src/voxling/skills/events.py:80"
+    "where": "src/voxling/skills/events.py:84"
   },
   {
     "text": "Google Calendar emails them the invitation when it is saved.",
-    "where": "src/voxling/skills/events.py:81",
+    "where": "src/voxling/skills/events.py:85",
     "note": "under the question \"Save \"Lunch\", ..., and invite sam@example.com?\""
   },
   {
     "text": "Voxling can't open the Teams app on this PC. Open your Teams calendar on the web instead?",
-    "where": "src/voxling/skills/events.py:83"
-  },
-  {
-    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
-    "where": "src/voxling/skills/events.py:84"
-  },
-  {
-    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
-    "where": "src/voxling/skills/events.py:85"
-  },
-  {
-    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
-    "where": "src/voxling/skills/events.py:86"
-  },
-  {
-    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
     "where": "src/voxling/skills/events.py:87"
   },
   {
-    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
     "where": "src/voxling/skills/events.py:88"
   },
   {
+    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
+    "where": "src/voxling/skills/events.py:89"
+  },
+  {
+    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
+    "where": "src/voxling/skills/events.py:90"
+  },
+  {
+    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
+    "where": "src/voxling/skills/events.py:91"
+  },
+  {
+    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "where": "src/voxling/skills/events.py:92"
+  },
+  {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:647, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
+    "where": "src/voxling/skills/events.py:687, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:649, src/voxling/skills/google_calendar.py:1062"
+    "where": "src/voxling/skills/events.py:689, src/voxling/skills/google_calendar.py:1062"
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:659, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2209",
+    "where": "src/voxling/skills/events.py:699, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2209",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1160",
+    "where": "src/voxling/skills/events.py:1245",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {

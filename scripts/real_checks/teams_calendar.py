@@ -22,13 +22,19 @@ The user's limits, and how they are kept:
   carry that title is refused here, and so is filling in any field while the check is not making its own event. Delete
   is asked for only after the calendar showed exactly one event of that title, and the yes to the skill's question is
   given only for that title, for the plain question (no other people, no series).
-* What it made it deletes, and looks whether it is gone. What it could not see gone is named in ``left_behind``, by its
-  own title, day and time only.
+* Nothing the user has open and not saved is lost: before a part presses anything, every Teams window of it is read,
+  and when one shows an event form or a draft the check did not make, the part is not run (``blocked``), and nothing
+  in that Teams is pressed.
+* The check stands between the skills and their hands (``Guard``): what a skill presses or fills in after its step was
+  ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow.
+* What it made it deletes, and looks whether it is gone. Whether something was made is decided from what was pressed
+  and filled in, not from what the skill answered: a skill that pressed Save and then failed has its event looked for
+  all the same. What it could not see gone is named in ``left_behind``, by its own title, day and time only.
 * Without ``--real`` nothing is touched. It stops within three minutes (no step starts after 170 s; the process ends at
   178 s whatever it is doing). pytest never collects it (``testpaths`` is ``tests``), and it refuses to run under pytest.
 * The result is JSON: each step's state and seconds, counts and kinds of controls, which step failed and why, and the
   calendar skills' own log lines (structure only). No text of the calendar or the screen is written: no window title, no
-  address, no name of an event or a control other than the check's own.
+  address, no name of an event or a control other than the check's own, and nothing a form that was open before reads.
 
 Voxling's own data is not used either: ``VOXLING_HOME`` is a temporary folder for the run.
 
@@ -43,6 +49,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -68,10 +76,14 @@ PREFIX = "Voxling test"
 AT = {"app": "19:00", "web": "21:00"}  # two times, should the first event still be there when the second is made
 PARTS = ("pick", "app", "web")
 # The most a step may take. The skills have their own, shorter, limits; these only stop a step that hangs.
-LIMITS = {"pick": 8.0, "controls": 8.0, "make": 32.0, "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0,
+LIMITS = {"pick": 8.0, "controls": 14.0, "make": 45.0, "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0,
           "gone": 13.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
+SAVE_PRESSED = "an event that Save was pressed for (the skill did not say how it ended)"
+# The step a thread was started in (``asyncio.to_thread`` carries it along): 0 = none.
+STEP: contextvars.ContextVar[int] = contextvars.ContextVar("voxling_real_check_step", default=0)
+AFTER = "after its step ended"
 
 PLAN = f"""Without --real nothing is touched. With --real, against the Teams that is open, within three minutes:
 
@@ -83,14 +95,17 @@ PLAN = f"""Without --real nothing is touched. With --real, against the Teams tha
   web    the same at {AT['web']} in Teams in a browser: in the Teams tab that is open, else through Teams' link in a new tab.
 
 It never has attendees, never presses Send, never opens an event without the check's own title, and names in
-"left_behind" what it could not see gone. The result is a JSON file (--out), with no text of the calendar or the screen.
+"left_behind" what it could not see gone. Before a part presses anything it reads its Teams windows, and does not run
+when an event form or a draft is open there that it did not make. The result is a JSON file (--out), with no text of
+the calendar or the screen.
 """
 
 # What a skill's summary says, as marks of the check's own: the summary itself is not written (it can quote a form).
 MARKS = ("NOT made", "NOT saved", "NOT sent", "Not done", "Not shown", "Not known", "left it as it is", "sign in",
          "found the event there", "read it there a moment ago", "would end the same way", "could not look at the calendar",
          "in the Teams tab that is open", "in a new tab", "shows", "Deleted", "is gone", "Ask the user", "another day",
-         "could not read", "reads differently", "screen")
+         "could not read", "reads differently", "screen", "NOT known", "too slowly", "blank form may be open",
+         "Nothing was pressed")
 DATA_KEYS = ("app", "saved", "opened", "date", "start", "teams", "shown", "deleted", "sent", "ask_user", "instead", "reason",
              "unconfirmed", "browser", "why", "state")
 KEEP = ("calendar look:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
@@ -100,6 +115,10 @@ PROBES = ("new", "new event", "new meeting", "new item", "add event", "create", 
           "schedule a meeting", "schedule meeting", "+ new", "nuevo", "nuevo evento", "nueva reunión", "nouveau",
           "nouvel événement", "nouvelle réunion", "nieuw", "nieuwe gebeurtenis", "nieuwe vergadering", "جديد", "حدث جديد",
           "اجتماع جديد")
+# A button that throws away what a form holds: one of the signs of a form or draft that is open.
+DISCARD = frozenset(("discard", "discard changes", "discard draft", "descartar", "descartar cambios", "ignorer",
+                     "ignorer les modifications", "annuler les modifications", "negeren", "wijzigingen negeren",
+                     "تجاهل", "تجاهل التغييرات"))
 _SENDS = re.compile(r"\b(?:send|cancel meeting|cancel event|cancel the meeting|cancellation|forward|reply|invite)\b|"
                     r"إرسال|ارسال|enviar|envoyer|verzenden|versturen", re.I)
 
@@ -131,9 +150,127 @@ class Tap(logging.Handler):
             if record.name.startswith("voxling.skills"):
                 text = record.getMessage()
                 if text.startswith(KEEP):
-                    self.lines.append((time.monotonic(), text))
+                    self.lines.append((time.monotonic(), self.own(text)))
         except Exception:  # noqa: BLE001 - a log line never stops the check
             pass
+
+
+    @staticmethod
+    def own(text: str) -> str:
+        """The line without what a form that was open before reads (its day and time are the user's, not the check's)."""
+        if text.startswith("before the form"):
+            return re.sub(r"\s*\[[^\]]*\]", "", text)
+        if text.startswith("the form reads") and text.rstrip().endswith("(open before)"):
+            return "the form reads: (open before) what it reads is not written"
+        return text
+
+
+def draft_signs(page: Any, fields: list[Any], today: date) -> list[str]:
+    """Signs that a window shows an event form or a draft, whether or not the skills could read it: kinds only. Wider
+    than what the skills go by, on purpose: one sign too many only means that the check does not run."""
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import event_form as ef
+
+    items = [*(getattr(page, "items", ()) or ()), *fields]
+    signs: list[str] = []
+    try:
+        if cc.form_open(page):
+            signs.append("the page shows an event form")
+        if ef.read(fields, today) is not None:
+            signs.append("a form's title or start time field can be read")
+        if any(i.role in ("field", "combobox") and cc._FORM_TITLE.search(str(i.name or "")) for i in items):
+            signs.append("a field named like a title or a subject")
+        if any(i.role == "button" and " ".join(str(i.name or "").casefold().split()) in DISCARD for i in items):
+            signs.append("a button that discards")
+    except Exception:  # noqa: BLE001 - a window that can't be judged counts as one with something open
+        signs.append("the window could not be judged")
+    return signs
+
+
+class Guard:
+    """The skills' hands (``calendar_change.HANDS``, ``calendar_check.READER``) with the check in front of them. Reading
+    goes through and is timed. What acts (a press, a fill, leaving a field, a scroll, bringing a window forward) goes
+    through only while the step it was started in is open, so a thread that outlives its step can change nothing; a
+    press only on a control the check allows; a fill only while the check's own event is being made."""
+
+    def __init__(self, check: "Check", inner: Any) -> None:
+        self._check, self._inner = check, inner
+
+    def __getattr__(self, name: str) -> Any:  # ``uia``, ``close`` and whatever else the skills ask of their hands
+        return getattr(self._inner, name)
+
+    def _late(self) -> bool:
+        if STEP.get() and STEP.get() == self._check.step_open:
+            return False
+        self._check.refused[AFTER] += 1
+        return True
+
+    def _timed(self, name: str, call: Callable[[], Any]) -> Any:
+        check, at, out = self._check, time.perf_counter(), None
+        try:
+            out = call()
+            return out
+        finally:
+            used = check.spent.setdefault(name, [0, 0.0])
+            used[0], used[1] = used[0] + 1, round(used[1] + time.perf_counter() - at, 2)
+            if name == "fields":
+                stats = getattr(getattr(self._inner, "uia", None), "last_stats", None) or {}
+                if stats.get("partial") or stats.get("error"):
+                    check.spent.setdefault("fields_in_part", [0, 0.0])[0] += 1
+            elif name == "page" and out is not None:
+                if getattr(out, "error", ""):
+                    check.spent.setdefault("page_errors", [0, 0.0])[0] += 1
+                elif getattr(out, "cut", False):
+                    check.spent.setdefault("pages_cut", [0, 0.0])[0] += 1
+            elif name == "press":
+                kind = "press_ok" if out is True else "press_raised" if out is None else "press_refused"
+                check.spent.setdefault(kind, [0, 0.0])[0] += 1
+
+    def page(self, *a: Any, **k: Any) -> Any:
+        return self._timed("page", lambda: self._inner.page(*a, **k))
+
+    def fields(self, *a: Any, **k: Any) -> Any:
+        return self._timed("fields", lambda: self._inner.fields(*a, **k))
+
+    def press(self, item: Any) -> Any:
+        from voxling.skills import calendar_check as cc
+        from voxling.skills import events
+
+        check = self._check
+        if self._late():
+            return False
+        why = allowed_press(item, check.titles(), cc.is_entry)
+        if why:
+            check.refused[why] += 1
+            return False
+        check.acts["press"] = check.acts.get("press", 0) + 1  # counted before it is made: one that raises was made too
+        if " ".join(str(getattr(item, "name", "") or "").casefold().split()) in events.SAVE_NAMES:
+            check.acts["save"] = check.acts.get("save", 0) + 1
+        return self._timed("press", lambda: self._inner.press(item))
+
+    def fill(self, item: Any, text: str) -> Any:
+        check = self._check
+        if self._late():
+            return None
+        if not check.may_fill:
+            check.refused["a fill outside making the event"] += 1
+            return None
+        check.acts["fill"] = check.acts.get("fill", 0) + 1
+        return self._timed("fill", lambda: self._inner.fill(item, text))
+
+    def leave(self, *a: Any, **k: Any) -> Any:
+        return None if self._late() else self._timed("leave", lambda: self._inner.leave(*a, **k))
+
+    def show(self, *a: Any, **k: Any) -> Any:
+        return False if self._late() else self._timed("show", lambda: self._inner.show(*a, **k))
+
+    def front(self, *a: Any, **k: Any) -> Any:
+        return False if self._late() else self._timed("front", lambda: self._inner.front(*a, **k))
+
+    def scroll(self, area: Any, percent: float | None = None) -> Any:
+        if percent is not None and self._late():  # without a place to go to it only asks where the page is
+            return None
+        return self._timed("scroll", lambda: self._inner.scroll(area, percent))
 
 
 class Check:
@@ -146,6 +283,9 @@ class Check:
         self.day = self.today + timedelta(days=DAYS_AHEAD)
         self.tap = Tap()
         self.spent: dict[str, list] = {}  # what the skills' hands did in the step: [how often, seconds]
+        self.acts: dict[str, int] = {}  # what went through to the app in the step: press, save (a press on Save), fill
+        self.steps_begun = 0
+        self.step_open = 0  # the step whose threads may act; 0: none
         self.refused: Counter = Counter()  # presses the check itself refused
         self.asked: list[dict[str, Any]] = []  # the skills' questions, and the check's answers
         self.may_delete = ""  # the one title a yes is given for, while its deletion runs
@@ -153,7 +293,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 1, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 2, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
 
@@ -216,6 +356,21 @@ class Check:
 
     # -- one step
 
+    @contextlib.contextmanager
+    def open_step(self) -> Any:
+        """While this is open, what was started inside it may act. Afterwards nothing of it can: its presses and fills
+        are refused (``Guard``), however long its thread goes on."""
+        self.steps_begun += 1
+        token = STEP.set(self.steps_begun)
+        self.step_open = self.steps_begun
+        self.spent.clear()
+        self.acts = {}
+        try:
+            yield
+        finally:
+            self.step_open = 0
+            STEP.reset(token)
+
     async def step(self, name: str, limit: float, work: Callable[[], Any], *, keep: float = 0.0,
                    whole: bool = False) -> dict[str, Any]:
         """Run one step and note its state, its seconds, its facts and the skills' log lines. ``keep``: seconds that must
@@ -229,16 +384,19 @@ class Check:
             entry["facts"] = {"why": "no time left for it in this run"}
             return entry
         mark, started = len(self.tap.lines), time.monotonic()
-        self.spent.clear()
-        try:
-            state, facts = await asyncio.wait_for(work(), most)
-        except asyncio.TimeoutError:
-            state, facts = "stopped", {"why": f"took longer than {most:.0f} s"}
-        except Exception as exc:  # noqa: BLE001 - told in the result; the next step still runs
-            state, facts = "failed", {"why": f"the check itself raised {type(exc).__name__}"}
+        with self.open_step():
+            try:
+                state, facts = await asyncio.wait_for(work(), most)
+            except asyncio.TimeoutError:
+                state, facts = "stopped", {"why": f"took longer than {most:.1f} s", "said": False}
+            except Exception as exc:  # noqa: BLE001 - told in the result; the next step still runs
+                state, facts = "failed", {"why": f"the check itself raised {type(exc).__name__}", "said": False}
+        # The step is over: from here on its threads can press and fill in nothing.
         entry.update(state=state, seconds=round(time.monotonic() - started, 2), facts=facts)
         if self.spent:
             entry["hands"] = {k: list(v) for k, v in self.spent.items()}
+        if self.acts:
+            entry["acts"] = dict(self.acts)
         lines = [(at, text) for at, text in self.tap.lines[mark:]]
         entry["looks"] = sum(text.startswith("calendar look:") for _at, text in lines)
         entry["log"] = [f"{at - started:6.1f} s  {self.scrub(text, 420)}" for at, text in lines]
@@ -260,60 +418,17 @@ class Check:
 
 
 def _guard_and_time(check: Check) -> Callable[[], None]:
-    """Refuse presses the check does not allow, and count and time what the skills' hands do. Returns the undo.
-    Only the real hands are wrapped (tests bring their own)."""
+    """Put the check between the skills and their hands, whichever they are (the real ones, or a test's): presses and
+    fills it does not allow are refused, and what the hands do is counted and timed. Returns the undo."""
     from voxling.skills import calendar_change as ch
     from voxling.skills import calendar_check as cc
 
-    undo: list[tuple[Any, str, Any]] = []
-
-    def wrap(cls: Any, name: str) -> None:
-        real = cls.__dict__.get(name)
-        if real is None:
-            return
-
-        def timed(self: Any, *a: Any, **k: Any) -> Any:
-            if name == "press" and a:
-                why = allowed_press(a[0], check.titles(), cc.is_entry)
-                if why:
-                    check.refused[why] += 1
-                    return False
-            if name == "fill" and not check.may_fill:
-                check.refused["a fill outside making the event"] += 1
-                return None
-            at = time.perf_counter()
-            out = None
-            try:
-                out = real(self, *a, **k)
-                return out
-            finally:
-                used = check.spent.setdefault(name, [0, 0.0])
-                used[0], used[1] = used[0] + 1, round(used[1] + time.perf_counter() - at, 2)
-                if name == "fields":
-                    stats = getattr(getattr(self, "uia", None), "last_stats", None) or {}
-                    if stats.get("partial") or stats.get("error"):
-                        check.spent.setdefault("fields_in_part", [0, 0.0])[0] += 1
-                elif name == "page" and out is not None:
-                    if getattr(out, "error", ""):
-                        check.spent.setdefault("page_errors", [0, 0.0])[0] += 1
-                    elif getattr(out, "cut", False):
-                        check.spent.setdefault("pages_cut", [0, 0.0])[0] += 1
-                elif name == "press":
-                    kind = "press_ok" if out is True else "press_raised" if out is None else "press_refused"
-                    check.spent.setdefault(kind, [0, 0.0])[0] += 1
-
-        setattr(cls, name, timed)
-        undo.append((cls, name, real))
-
-    if cc.READER is cc.WindowReader and ch.HANDS is ch.Hands:
-        for method in ("page", "press", "show", "scroll", "front"):
-            wrap(cc.WindowReader, method)
-        for method in ("fields", "fill", "leave"):
-            wrap(ch.Hands, method)
+    reader, hands = cc.READER, ch.HANDS
+    cc.READER = lambda: Guard(check, reader())
+    ch.HANDS = lambda: Guard(check, hands())
 
     def back() -> None:
-        for cls, name, real in undo:
-            setattr(cls, name, real)
+        cc.READER, ch.HANDS = reader, hands
 
     return back
 
@@ -376,11 +491,17 @@ async def run(check: Check) -> dict[str, Any]:
         with_.drafts = DraftTracker(words)
         return await with_.call(name, args, mode="background", confirm=check.confirm)
 
+    def app_windows() -> list[Any]:
+        return [w for w in events.new_teams_windows() if cc._allowed(w)]
+
+    def web_windows() -> list[Any]:
+        return [w for w in cc._windows("teams_web") if cc._allowed(w)]
+
     def app_window() -> Any:
-        return next((w for w in events.new_teams_windows() if cc._allowed(w)), None)
+        return next(iter(app_windows()), None)
 
     def web_window() -> Any:
-        return next((w for w in cc._windows("teams_web") if cc._allowed(w)), None)
+        return next(iter(web_windows()), None)
 
     def to_front(window: Any) -> bool:
         reader = cc.READER()
@@ -438,6 +559,7 @@ async def run(check: Check) -> dict[str, Any]:
         app = "teams" if place == "app" else "teams_web"
         said = "in the Teams app" if place == "app" else "in the browser"
         find = app_window if place == "app" else web_window
+        every = app_windows if place == "app" else web_windows
         page_only = place == "web"
         title = f"{PREFIX} {secrets.token_hex(3).upper()}"
         ev = {"title": title, "day": check.day.isoformat(), "at": AT[place], "where": app, "status": "not made"}
@@ -448,17 +570,28 @@ async def run(check: Check) -> dict[str, Any]:
             return f"{ev['day']} {ev['at']}"
 
         async def controls() -> tuple[str, dict[str, Any]]:
+            """What the window shows, in counts and kinds; and, before anything is pressed in it, whether any window
+            of this Teams shows an event form or a draft. The check has made nothing yet: such a form is the user's."""
             def read() -> tuple[str, dict[str, Any]]:
-                window = find()
-                if window is None:
+                windows = every()[:3]
+                if not windows:
                     return "skipped", {"why": "no window of it is open"}
-                fronted = to_front(window)
-                reader = cc.READER()
+                fronted = to_front(windows[0])
+                hands = ch.HANDS()
+                signs: list[str] = []
                 try:
-                    page = reader.page(window.hwnd, page_only)
+                    first = hands.page(windows[0].hwnd, page_only)
+                    for w in windows:
+                        page = first if w is windows[0] else hands.page(w.hwnd, page_only)
+                        signs += draft_signs(page, list(hands.fields(w.hwnd)), check.today)
                 finally:
-                    reader.close()
-                return "ok", {"fronted": fronted, **census(page, check.today, place == "web")}
+                    hands.close()
+                facts = {"fronted": fronted, "windows_read": len(windows), "draft_open": bool(signs),
+                         **census(first, check.today, place == "web")}
+                if signs:
+                    return "blocked", {**facts, "signs": sorted(set(signs)),
+                                       "why": "an event form or a draft is open that the check did not make: nothing was pressed"}
+                return "ok", facts
 
             return await asyncio.to_thread(read)
 
@@ -472,16 +605,24 @@ async def run(check: Check) -> dict[str, Any]:
             finally:
                 check.may_fill = False
             facts, data = check.told(out), out.get("data") if isinstance(out.get("data"), dict) else {}
+            # What went through to the app in this step. It decides what may be there now, whatever the skill answered.
+            acts = {"presses": check.acts.get("press", 0), "fills": check.acts.get("fill", 0),
+                    "save_presses": check.acts.get("save", 0)}
+            facts["acts"] = acts
             if place == "web" and "in a new tab" in facts["marks"]:
                 check.result.setdefault("left_open", []).append("a browser tab that Teams' link opened")
+            if "blank form may be open" in facts["marks"]:
+                check.result.setdefault("left_open", []).append(
+                    "a blank new-event form in the Teams tab (New event was pressed, and no form could be read)")
             state = next((text.rsplit(": ", 1)[1].split(",")[0] for _at, text in reversed(check.tap.lines[mark:])
                           if "Teams save:" in text or "Teams in a browser" in text), "")
             facts["save"] = check.scrub(state, 30)
             if data.get("app") != app:
                 facts["why"] = "the skill used another calendar than the one asked for"
             # The skill's own word for how the save ended. "unseen" and "unconfirmed": Save was pressed and the form
-            # closed, and the calendar did not show the event (the result's "saved" stays False then).
-            if data.get("saved") is True or state in ("saved", "elsewhere", "unseen", "unconfirmed"):
+            # closed, and the calendar did not show the event (the result's "saved" stays False then). "pressed": Save
+            # was pressed and a form was still open.
+            if data.get("saved") is True or state in ("saved", "elsewhere", "unseen", "unconfirmed", "pressed"):
                 if data.get("saved") is True and re.fullmatch(r"\d{4}-\d\d-\d\d", str(data.get("date") or "")) \
                         and re.fullmatch(r"\d\d:\d\d", str(data.get("start") or "")):
                     ev["day"], ev["at"] = data["date"], data["start"]  # where the calendar shows it
@@ -489,11 +630,17 @@ async def run(check: Check) -> dict[str, Any]:
                 ev["saved"] = True
                 ev["status"] = "an event on the calendar" if seen else "an event that may be on the calendar"
                 return ("ok" if seen else "unconfirmed"), facts
-            if state in ("sign_in", "left") or not data or data.get("opened") is False or data.get("ask_user"):
-                ev["status"] = "not made"  # refused, a question, a sign-in page, or a form of the user's own: nothing of ours
-            else:
-                ev["status"] = FORM
+            ev["status"] = after(acts["save_presses"], acts["presses"], acts["fills"], state)
             return "failed", facts
+
+        def after(saves: int, presses: int, fills: int, state: str = "") -> str:
+            """What may be there after a make that did not say "saved", from what was pressed and filled in. An answer
+            without data says nothing: a skill that raised after Save left an event all the same."""
+            if saves:
+                return SAVE_PRESSED
+            if not fills and (not presses or state in ("sign_in", "left", "slow")):
+                return "not made"  # nothing was pressed, or only a view or a launcher page's button: nothing of ours
+            return FORM
 
         async def check_again() -> tuple[str, dict[str, Any]]:
             if ev["status"] == "not made":
@@ -563,8 +710,14 @@ async def run(check: Check) -> dict[str, Any]:
         window = await asyncio.to_thread(find)
         check.result["windows"][place] = 0 if window is None else 1
         cc.KEEP_S = kept
-        await check.step(f"{place}_controls", LIMITS["controls"], controls)
+        shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
+        if shown["state"] == "blocked":
+            check.result.setdefault("blocked", {})[place] = shown["facts"].get("signs", [])
+            return  # something of the user's is open and not saved: this Teams is not touched
         made = await check.step(f"{place}_make", LIMITS["make"], make, keep=CLEANUP_S, whole=True)
+        if made["facts"].get("said") is False:  # ended by the clock, or it raised: the acts say what may be there
+            done = made.get("acts", {})
+            ev["status"] = after(done.get("save", 0), done.get("press", 0), done.get("fill", 0))
         if made["state"] == "skipped" or ev["status"] == "not made":
             return
         if ev.get("saved"):
@@ -580,6 +733,8 @@ async def run(check: Check) -> dict[str, Any]:
         if facts.get("state") == "absent":
             if ev["status"] != FORM:
                 ev["status"] = "an event that Save was pressed for, and that its day does not show"
+            return
+        if facts.get("state") != "found" and ev["status"] == FORM:
             return
         if facts.get("state") != "found":
             return  # it could not be looked at: nothing is deleted unseen
