@@ -16,6 +16,8 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from tests.test_calendar_check import at
 from tests.test_teams_calendar import CHROME, TODAY, App, Window, fast  # noqa: F401  (fast: the waits, and the clock)
 from voxling.core.types import Element
@@ -78,10 +80,10 @@ def test_the_whole_check_makes_shows_and_deletes_only_its_own_events(monkeypatch
     got = states(result)
     assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
     assert list(got) == ["pick_web_in_front", "pick_app_in_front",
-                         "app_start", "app_controls", "app_make", "app_check_again", "app_show_today", "app_show_day",
-                         "app_look", "app_delete", "app_gone",
-                         "web_start", "web_controls", "web_make", "web_check_again", "web_show_today", "web_show_day",
-                         "web_look", "web_delete", "web_gone"]
+                         "app_start", "app_controls", "app_calendar", "app_make", "app_check_again", "app_show_today",
+                         "app_show_day", "app_look", "app_delete", "app_gone",
+                         "web_start", "web_controls", "web_calendar", "web_make", "web_check_again", "web_show_today",
+                         "web_show_day", "web_look", "web_delete", "web_gone"]
     assert result["left_behind"] == [] and result["verdict"]["left_behind"] == 0 and not result["verdict"]["not_ok"]
     assert desktop.entries == [THEIRS] and tab.entries == [THEIRS]  # what was there is there, and nothing else
     assert desktop.new is None and tab.new is None  # no form left open
@@ -114,23 +116,70 @@ def test_a_title_that_matches_two_events_is_not_deleted_and_is_named(monkeypatch
         assert left and "not deleted" in left[0]["what"]
 
 
-def test_a_calendar_that_can_not_be_looked_at_leaves_the_event_and_says_so(monkeypatch, tmp_path):
-    """24 Dec 2026 on the real Teams: saved, and the Calendar view would not open. Nothing is deleted unseen."""
+def test_nothing_is_made_when_the_calendar_view_can_not_be_shown(monkeypatch, tmp_path):
+    """24 Dec 2026 on the real Teams, twice: the event was saved, the Calendar view would not open, and the check's own
+    event stayed on the user's calendar. Whether the view can be shown is found out first; when it can't, nothing is
+    made."""
     mod = load()
-    desktop = Window(hwnd=5, kind="fields", showing=False, dead_calendar=True)
+    desktop = Window([THEIRS], hwnd=5, kind="fields", showing=False, dead_calendar=True)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_calendar": "failed"}, states(result)
+    assert desktop.entries == [THEIRS] and desktop.new is None and "Save" not in desktop.pressed  # nothing was made
+    assert result["left_behind"] == [] and result["blocked"] == {"app": [mod.NO_CALENDAR]}
+    step = result["steps"][2]
+    # the facts the real run is for: each way of pressing the button, and what the window did
+    assert step["facts"]["calendar_ways"] == "press:same+click:same" and step["facts"]["changed_after_press"] is False
+    assert step["acts"] == {"press": 1, "click": 1} and step["hands"]["click_sent"][0] == 1 and "did not open" in step["facts"]["why"]
+    assert desktop.pressed == ["Calendar"] and desktop.clicked == ["Calendar"]
+
+
+def test_a_calendar_button_that_only_a_click_works_on_does_not_stop_the_check(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=True)
     wire(Both(desktop), monkeypatch)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
     result = asyncio.run(mod.run(check))
     got = states(result)
-    assert got["app_make"] == "unconfirmed" and got["app_check_again"] == "ok", got  # one look, and none in the check
-    assert got["app_show_day"] == "failed" and got["app_look"] == "unknown" and "app_delete" not in got, got
-    assert len(desktop.entries) == 1  # it is saved, and still there
+    assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][2])
+    facts = result["steps"][2]["facts"]
+    assert facts["calendar_ways"] == "press:same+click:view" and facts["calendar_way"] == "click" and facts["state"] == "shown"
+    assert desktop.entries == [THEIRS] and result["left_behind"] == [] and not result["refused"]
+
+
+class Leaves(Window):
+    """Teams that goes back to its chat when the form closes, with a Calendar button that nothing works on from then."""
+
+    def _store(self):
+        super()._store()
+        self.showing, self.dead_calendar = False, True
+
+
+def test_a_calendar_that_can_not_be_looked_at_after_the_event_was_made_leaves_it_named(monkeypatch, tmp_path):
+    """Nothing is deleted unseen. Before the event is given up, the window is brought to the front and the calendar is
+    looked at once more, with every way of opening its view."""
+    mod = load()
+    desktop = Leaves([THEIRS], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    real = asyncio.sleep
+
+    async def no_wait(seconds, *a):  # the moment the check gives the window before it looks again
+        await real(0)
+
+    monkeypatch.setattr(asyncio, "sleep", no_wait)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert got["app_calendar"] == "ok" and got["app_make"] == "unconfirmed" and got["app_check_again"] == "ok", got
+    assert got["app_show_day"] == "failed" and got["app_look"] == "unknown" and got["app_look_again"] == "unknown", got
+    assert "app_delete" not in got and len(desktop.entries) == 2  # it is saved, and still there
     left = result["left_behind"]
     assert len(left) == 1 and left[0]["title"].startswith(mod.PREFIX) and left[0]["day"] == DAY.isoformat()
     assert left[0]["what"] == "an event that may be on the calendar" and result["verdict"]["left_behind"] == 1
     by = {s["step"]: s for s in result["steps"]}
-    assert by["app_controls"]["facts"]["view"] == "none" and by["app_controls"]["facts"]["calendar_buttons"]
-    assert any("changed_after_press" in line for line in by["app_make"]["log"])  # the facts the real run is for
+    assert any("calendar_ways press:same+click:same" in line for line in by["app_make"]["log"])
+    assert by["app_check_again"]["facts"]["why"].startswith("its Calendar view did not open")
 
 
 def test_presses_on_other_events_and_on_send_are_refused():
@@ -354,7 +403,7 @@ def test_the_app_part_starts_teams_itself_when_it_is_not_running(monkeypatch, tm
     result = asyncio.run(mod.run(check))
     got = states(result)
     assert app.started == ["msteams:"] and all(v == "ok" for v in got.values()), got
-    assert list(got)[:3] == ["app_start", "app_controls", "app_make"] and got["app_gone"] == "ok"
+    assert list(got)[:4] == ["app_start", "app_controls", "app_calendar", "app_make"] and got["app_gone"] == "ok"
     assert result["steps"][0]["facts"]["started"] is True and desktop.entries == [THEIRS] and result["left_behind"] == []
     assert not tab.pressed and not app.launched and not app.homes  # the browser was not touched
 
@@ -561,4 +610,124 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 3
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 4
+
+
+# =========================================================================== after the second run against the real Teams
+#
+# 24 Dec 2026, 18:06: the event was made, the Calendar view never opened, and the check's own event stayed on the user's
+# calendar. A click is allowed for the Calendar button, next and previous only; and an event that a run left behind can be
+# deleted by its exact title, that one and nothing else.
+
+
+def own(code: str = "7A9B3C", start: str = "19:00", end: str = "20:00"):
+    return at(DAY, start, end, f"Voxling test {code}")
+
+
+def clean(mod, tmp_path, monkeypatch, *entries, code="7A9B3C", **kw):
+    desktop = Window([*entries], hwnd=5, kind="fields", **kw)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY,
+                      clean={"title": f"Voxling test {code}", "day": DAY.isoformat(), "at": ""})
+    return desktop, asyncio.run(mod.run(check))
+
+
+def test_clean_deletes_the_one_event_of_that_title_and_nothing_else(monkeypatch, tmp_path):
+    mod = load()
+    other = own("0F0F0F", "11:00", "12:00")  # another run's event, on the same day: not this title
+    desktop, result = clean(mod, tmp_path, monkeypatch, THEIRS, own(), other, showing=False)
+    got = states(result)
+    assert got == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_look": "ok", "app_delete": "ok",
+                   "app_gone": "ok"}, (got, result["steps"])
+    assert desktop.entries == [THEIRS, other] and desktop.new is None and "Save" not in desktop.pressed
+    assert result["clean"]["state"] == "deleted" and result["left_behind"] == [] and result["day"] == DAY.isoformat()
+    assert [a["answered"] for a in result["asked"]] == ["yes"] and not result["refused"]
+    assert result["steps"][-1]["facts"]["others_changed"] is False
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Budget" not in text and "0F0F0F" not in text  # no other title, the other run's included
+
+
+def test_clean_changes_nothing_when_no_event_has_that_title(monkeypatch, tmp_path):
+    mod = load()
+    other = own("0F0F0F")
+    desktop, result = clean(mod, tmp_path, monkeypatch, THEIRS, other)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_look": "absent"}
+    assert desktop.entries == [THEIRS, other] and not result["asked"] and result["left_behind"] == []
+    assert result["clean"]["state"].startswith("none of that title") and "nothing was changed" in result["clean"]["state"]
+    assert not any(name.startswith(("Budget", "Voxling", "Event icon")) for name in desktop.pressed), desktop.pressed
+
+
+def test_clean_changes_nothing_when_two_events_have_that_title(monkeypatch, tmp_path):
+    mod = load()
+    twin = own(start="10:00", end="11:00")
+    desktop, result = clean(mod, tmp_path, monkeypatch, THEIRS, own(), twin)
+    got = states(result)
+    assert "app_delete" not in got and "app_gone" not in got and not result["asked"], got
+    assert desktop.entries == [THEIRS, own(), twin]
+    assert result["clean"]["state"].startswith("more than one") and len(result["left_behind"]) == 1
+    assert "not deleted" in result["left_behind"][0]["what"]
+
+
+def test_clean_changes_nothing_when_the_calendar_can_not_be_shown(monkeypatch, tmp_path):
+    mod = load()
+    desktop, result = clean(mod, tmp_path, monkeypatch, THEIRS, own(), showing=False, dead_calendar=True)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_calendar": "failed"}
+    assert desktop.entries == [THEIRS, own()] and not result["asked"]
+    assert "could not be shown" in result["clean"]["state"] and len(result["left_behind"]) == 1  # it is still named
+
+
+def test_clean_takes_only_a_title_the_check_made(monkeypatch, tmp_path, capsys):
+    """Whatever is typed: an event of the user's can never be the one to delete."""
+    mod = load()
+    monkeypatch.setattr(mod, "run", lambda check: (_ for _ in ()).throw(AssertionError("it must not run")))
+    for title in ("Budget", "Voxling test", "Voxling test 12345", "voxling test 7a9b3c", "Voxling test 7A9B3C and more",
+                  "Voxling test 7A9B3G"):
+        with pytest.raises(SystemExit):
+            mod.main(["--clean-title", title, "--day", DAY.isoformat()])
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "r.json", ("app",), today=TODAY, clean={"title": title, "day": DAY.isoformat(), "at": ""})
+    for more in (["--day", "next week"], [], ["--day", DAY.isoformat(), "--only", "pick"], ["--day", DAY.isoformat(), "--at", "7pm"]):
+        with pytest.raises(SystemExit):
+            mod.main(["--clean-title", "Voxling test 7A9B3C", *more])
+    with pytest.raises(ValueError):  # one Teams at a time
+        mod.Check(tmp_path / "r.json", ("app", "web"), today=TODAY, clean={"title": "Voxling test 7A9B3C", "day": DAY.isoformat()})
+    capsys.readouterr()
+    assert mod.main(["--clean-title", "Voxling test 7A9B3C", "--day", DAY.isoformat()]) == 0  # without --real: words only
+    said = capsys.readouterr().out
+    assert "Voxling test 7A9B3C" in said and "make nothing" in said and "Add --real" in said
+
+
+def test_a_click_is_let_through_for_the_calendar_button_next_and_previous_only(monkeypatch, tmp_path):
+    mod = load()
+    sent: list[str] = []
+
+    class Hands:
+        uia = None
+
+        def click(self, hwnd, item):
+            sent.append(item.name)
+            return True
+
+    monkeypatch.setattr(cc, "READER", Hands)
+    monkeypatch.setattr(ch, "HANDS", Hands)
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    title = f"{mod.PREFIX} AB12CD"
+    check.events["app"] = {"title": title, "day": DAY.isoformat(), "at": "19:00", "where": "teams", "status": "not made"}
+    back = mod._guard_and_time(check)
+    try:
+        hands = cc.READER()
+        calendar = Element(1, "button", "Calendar", screen_rect=(0, 100, 80, 50))
+        assert hands.click(5, calendar) is False and not sent  # no step is open
+        with check.open_step():
+            for name in ("Save", "Send", "Delete", "New event", "Join", f"{title}, 7:00 PM to 8:00 PM", "Budget, 9:00 AM to 10:00 AM",
+                         "Chat", "Next week planning, 9:00 AM to 10:00 AM"):
+                assert hands.click(5, Element(2, "button", name, screen_rect=(0, 0, 80, 30))) is False, name
+            assert not sent
+            assert hands.click(5, calendar) is True
+            assert hands.click(5, Element(3, "button", "", automation_id="ef56c0de-36fc-4ef8-b417-3d82ba9d073c")) is True
+            assert hands.click(5, Element(4, "button", "Go to next week January 4, 2027")) is True
+            assert hands.click(5, Element(5, "button", "Go to previous week December 21, 2026")) is True
+        assert len(sent) == 4 and check.acts == {"click": 4} and check.spent["click_sent"][0] == 4
+        assert dict(check.refused) == {"after its step ended": 1, mod.NOT_CALENDAR: 9}
+    finally:
+        back()

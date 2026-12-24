@@ -39,9 +39,13 @@ CASES = {
     "app_from_chat": ("app", "&open=chat&after=chat&formdelay=900&savedelay=1500", {}, "saved", APP_S),
     # ... and the Calendar button that does nothing: one look, the reason, no second try
     "app_dead_calendar": ("app", "&open=chat&after=chat&deadcal=1&formdelay=900", {}, "unseen", APP_S),
+    # the second check against the real Teams, the same day: its Calendar button takes the press of UI Automation and
+    # does nothing. A click sent to the window opens the view, and the event is found
+    "app_click_calendar": ("app", "&open=chat&after=chat&deadcal=press&formdelay=900&savedelay=1500", {}, "saved", APP_S),
     # Teams in a browser tab that is open: no new tab, the calendar's own form
     "tab": ("tab", "&savedelay=1500", {}, "saved", WEB_S),
     "tab_from_chat": ("tab", "&open=chat&savedelay=1500", {}, "saved", WEB_S),
+    "tab_click_calendar": ("tab", "&open=chat&deadcal=press&savedelay=1500", {}, "saved", WEB_S + 2.0),
     # no Teams tab: the web app's own address of the link
     "link": ("link", "&formdelay=1500&savedelay=1500", {}, "saved", WEB_S),
     # ... and Teams' launcher page, left through its own button
@@ -51,6 +55,8 @@ CASES = {
     # "open the calendar for that day, I want to see it": the week after, from the calendar and from another view
     "show": ("show", "", {}, "shown", SHOW_S),
     "show_from_chat": ("show", "&open=chat", {}, "shown", SHOW_S),
+    # ... and with a Calendar button and a next button that only a click works on: each is pressed first, for nothing
+    "show_by_clicks": ("show", "&open=chat&deadcal=press&deadnav=press", {}, "shown", SHOW_S + 4.0),
 }
 
 
@@ -161,6 +167,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
             return None
 
         for name, (where, query, ask, _want, _limit) in _cases().items():
+            cc._WORKED.clear()  # each case is a Voxling that has not opened this calendar before: the press comes first
             known = {w.hwnd for w in listed()}
             head = PAGE.as_uri() + f"?today={today.isoformat()}" + query + "&event=" + quote(
                 f"Budget|{today.isoformat()}|09:00|10:00")
@@ -235,6 +242,12 @@ def _inner(out: Path, key: str, exe: str) -> int:
                           if "Teams save:" in line or "Teams in a browser" in line), "")
             if where == "show":
                 state = "shown" if (got.get("data") or {}).get("shown") else "not shown"
+            if "click" in name:  # the page itself says that the press came first, and that a click did it
+                assert "calendar,calendar by click" in saved, (name, saved)
+            elif "dead" in name:  # a button that nothing works on: pressed once and clicked once, and no more
+                assert saved.split("|")[-1].count("calendar") == 2 and "calendar,calendar by click" in saved, (name, saved)
+            else:
+                assert "by click" not in saved, (name, saved)  # where the press works, nothing is clicked
             report[name] = {"state": state, "verified": got.get("verified"), "s": took, "saved": saved,
                             "when": f"{day.isoformat()} 7:00 PM-8:00 PM",
                             "looks": sum(line.startswith("calendar look:") for line in lines),

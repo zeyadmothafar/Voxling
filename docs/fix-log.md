@@ -14,8 +14,10 @@ updated.
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Open (branch `claude/teams-calendar-a6ad32`, not merged; tried on stand-ins only, not in the real Teams). An
-independent review of the branch found one blocker and seven more faults in it; they are fixed on the branch (below).
+Status: Open (branch `claude/teams-calendar-a6ad32`, not merged). The main session ran the check against the real Teams
+twice: which Teams is used was right, the second run made the event in the Teams app, and its Calendar view did not
+open, so nothing is confirmed there yet (below). An independent review of the branch found one blocker and seven more
+faults in it; they are fixed on the branch (below).
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -163,6 +165,56 @@ branch as it was)
     for it); after a make that did not end saved a step that only reads writes what the window shows of a form
     (`*_form_facts`: both readings, their seconds, the fields by kind, what is named like Save or Send); a Teams that
     it started is given up to 15 s to settle before anything is made; result version 3.
+- **The second check against the real Teams (24 Dec, commit `8d9b691`, the app part, run by the main session): the event
+  was made, and its Calendar view never opened.** The form read right 2.0 s after Teams' link, Save was pressed once and
+  the form closed 2.1 s later. Then four looks in a row pressed the Calendar button (found by Teams' own id, a button,
+  in view, "press ok" by UI Automation's Invoke) and the window stayed as it was: 381 items, no next or previous, no
+  name with a date. Nothing could be confirmed or deleted, and the check's own event stayed on the calendar.
+  - *Cause, as far as it is known.* The press reaches the button and Teams does nothing with it; why is not known.
+    Measured in a real Chrome out of sight: a press by UI Automation arrives in a page as a click that is trusted, at
+    the control's place, from a mouse, with pointerdown to mouseup before it, and with no pointerover, pointerenter,
+    mouseover or mousemove. A click sent to the window as mouse messages brings all of those first. So a control that
+    goes by where the pointer is takes the press and does nothing. Whether that is Teams' reason is not proven.
+  - *What changed.* `calendar_check._Looker.open_calendar` tries each way it has, on up to two Calendar buttons: the
+    press, then a click sent to the window alone (`WindowReader.click`, `_post_click`: the mouse moving there, its
+    button down and up, as window messages at the control's centre, to the innermost Chromium window under it). The
+    pointer is not moved and no other window gets it; a minimised window, or a control that is no longer where it was
+    read, gets nothing. Each way has `WAY_S` 1.5 s to change the window and `OPEN_S` 4 s more to show a calendar once it
+    changed; the way that worked comes first in the next look (`_WORKED`). Next and previous get the same second way
+    when a move is lost. The Teams tab opens its Calendar view the same way before New event (`show_calendar`, used by
+    `event_form._in_tab`). A click is sent to these three controls and to nothing else.
+  - *"Opened" is said only from a reading that shows a calendar.* The first look after Save had said "its Calendar view
+    opened, but its day could not be told": the window was still drawing as the form closed, and that counted as the
+    button's doing. Now a look after Save waits until two readings show the same (`steady`, at most 1.5 s) before it
+    presses. A window that changed and shows no calendar is "the window changed after its Calendar button was pressed,
+    but it shows no calendar that Voxling can read"; one that did not is "its Calendar view did not open: its Calendar
+    button was pressed and clicked, and the window stayed as it was". `event_form._look` gives that reason alone: it had
+    put "the form closed after Save, but" before it, and its callers add their own sentence.
+  - *No link and no key.* Teams documents links for a new meeting, for a tab of an app and for an app's page of details.
+    None opens the Calendar view, and a guessed one could leave an error page in the user's Teams. A keyboard shortcut
+    goes by the order of the app bar and could type a digit into a chat box. A click with the real mouse needs the
+    user's yes each time, as in `webmail`. So neither was added.
+  - *What the stand-ins had wrong:* a Calendar button that either opened the calendar or was dead in every way, and a
+    window that stood still the moment the form closed. The tests' Teams has `click_opens`, `dead_moves` and `settles`;
+    the page in the real browser has `deadcal=press` and `deadnav=press` (a button that goes by `pointerover`), and an
+    event's card with Delete. 9 tests failed on `8d9b691`.
+  - *The check* (result version 4). A step before anything is made, `*_calendar`: the Calendar view has to show by the
+    skill's own ways, or nothing is made; its facts say which way worked (`calendar_ways`, `calendar_way`, `click_to`).
+    After a make whose look can not read the calendar, the window is brought forward and its day is looked at once more
+    (`*_look_again`) before the event is named as left. The guard lets a click through for the Calendar button, next and
+    previous only. `--clean-title "<title>" --day <date>` makes nothing: it takes only a title of the check's own kind,
+    deletes the event when exactly one of that title is on that day, looks whether it is gone, and changes nothing when
+    there is none or more than one.
+  - *Measured* in a real Chrome out of sight, on the stand-in page, with a Calendar button that ignores the press:
+    the event in the app is found in 4.6 s (the button pressed once, then clicked once; on `8d9b691` it was pressed once and
+    the view stayed shut), in the tab it is made in 11.2 s (9.4 s when the press works), "show me that day" from
+    another view takes 5.5 s with next clicked too (1.0 s when the presses work), and a button that nothing works on is
+    told in 6.1 s. The whole check on that page: every step ok in 40 s, nothing left; `--clean-title` with one event
+    of the title deletes it in 25.5 s and leaves the other two, with two of the title or none it changes nothing.
+  - *Not known.* Whether the real Teams takes the click: its web view may not take mouse messages, or not while the
+    display is off (`click_to` and `calendar_ways` in the next result say). Whether next and previous, an event's card
+    and Delete take a press there (`calendar_change` has no second way for an event or for Delete). What the real
+    calendar looks like to `view_of` on this PC today.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

@@ -223,6 +223,14 @@ draft releases.
   item, has a shortcut after its name or shows a moment after the fields, and
   Voxling looks for it for a few seconds. The Calendar button is no longer
   pressed while a new event's form is open. Not yet confirmed on the real Teams.
+- **Voxling opens the Teams calendar when its button ignores a press.** A second
+  check against the real Teams made the event, and then the Calendar button
+  took Voxling's press four times and nothing happened, so the event could not
+  be confirmed. Now, when a press changes nothing, Voxling clicks the button
+  inside the Teams window without moving your mouse, and does the same for next
+  and previous week. It says the calendar opened only after reading one, and
+  when nothing works you hear once that the Calendar view did not open. Not yet
+  confirmed on the real Teams.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
