@@ -52,7 +52,6 @@ SET_S = 12.0  # putting the day and the time right
 STRAY_S = 5.0  # looking at one more day for an event that is not on its own
 MAX_STRAYS = 2  # days looked at then
 READ_S = 3.0  # a window that was read only in part is read again for so long before Save counts as not there
-BEFORE_S = 1.2  # a window that takes longer to read once is not read a second time before the form opens
 LOOK_S = 9.0  # looking for the saved event on the calendar, at most
 SPARE_S = 3.0  # with less time left than this, no other day is looked at
 NEW_FORM_S = 5.0  # the form showing after the calendar's New event button was pressed
@@ -60,6 +59,8 @@ LOAD_S = 15.0  # Teams' page loading in a tab that was opened for the form
 NO_PAGE_S = 6.0  # ... given up sooner when no browser window shows a page of Teams at all
 WIDE_S = 3.0  # ... and with none in a browser window that is new or changed for so long, every browser window is read
 WEB_SAVE_S = 6.0  # the form closing after Save, in a browser
+TAB_S = 10.0  # what a form in the Teams tab needs from its New event button to the calendar showing the event (measured 9 to 11 s)
+LINK_S = 5.0  # with less than this left for Teams' page to load, its link is not opened
 
 _SHORT_WEEKDAYS = {w: i for i, words in enumerate((
     "mon lun ma", "tue tues mar di", "wed mie mer wo", "thu thur thurs jue jeu do", "fri vie ven vr", "sat sab sam za",
@@ -303,6 +304,11 @@ class Before:
     last: date | None = None
     whole: bool = False  # events out of view were listed too
     until: float = 0.0  # ``time.monotonic()`` by which the user is to hear how it ended; 0: no such limit
+    stop: threading.Event | None = None  # the user's stop: nothing is pressed or filled in once it is set
+
+    @property
+    def stopped(self) -> bool:
+        return self.stop is not None and self.stop.is_set()
 
     def leftover(self, hwnd: int, form: Form) -> bool:
         """The very form that was open there before."""
@@ -327,16 +333,14 @@ def before(subject: str, start: datetime, place: Place = APP) -> Before:
 
 def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
     out = Before()
-    slow = 0
+    began = time.monotonic()
     for w in place.windows(new_only=True):
         try:
-            began = time.monotonic()
             form = read(hands.fields(w.hwnd), start.date())
             if form is not None and (form.days or form.starts):
                 out.forms[w.hwnd] = form
-            if time.monotonic() - began > BEFORE_S:
-                slow += 1  # a window this slow is not read once more: what was there before stays unknown
-                continue
+            # The calendar too, however slow the window is: without it an event that lands on today can't be told from
+            # an older one (and is not moved to its day), and an older one of that name and time would pass for the new.
             page = hands.page(w.hwnd, place.web)
             view = cc.view_of(page, events.NOW().date()) if not page.error else None
             if view is None or view.first is None or view.unit not in ("day", "week", "work week") or page.cut:
@@ -348,10 +352,9 @@ def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
                 out.whole = any(i.n in page.offscreen and cc.is_entry(i) for i in page.items)
         except Exception as exc:  # noqa: BLE001 - a window that went away, or does not answer
             log.info("a Teams window could not be read before (%s)", type(exc).__name__)
-    log.info("before the form: %d open form(s)%s, %d event(s) of that name on %s%s", len(out.forms),
+    log.info("before the form: %d open form(s)%s, %d event(s) of that name on %s, read in %.1f s", len(out.forms),
              "".join(f" [{f.logged(subject)}]" for f in out.forms.values()), len(out.entries),
-             f"{out.first} to {out.last}" if out.first else "no day that was read",
-             f", {slow} slow window(s) read once" if slow else "")
+             f"{out.first} to {out.last}" if out.first else "no day that was read", time.monotonic() - began)
     return out
 
 
@@ -393,23 +396,25 @@ def _check(hands: Any, subject: str, start: datetime, seconds: float, was: Befor
         elif (new[0].hwnd, new[1].mark) != steady:
             steady, since = (new[0].hwnd, new[1].mark), now
         loaded = new is not None and bool(new[1].days or new[1].starts) and now - since >= STEADY_S
-        if loaded or now >= deadline:
+        if loaded or now >= deadline or was.stopped:
             break
         time.sleep(GAP_S)
     if new is None:
         return (False, old, "before") if old else (None, "")
-    return _put_right(hands, new[0].hwnd, subject, start, *new[1:], place=place)
+    if was.stopped:
+        return new[2], new[3]  # as it reads: nothing is put right after the user's stop
+    return _put_right(hands, new[0].hwnd, subject, start, *new[1:], place=place, stop=was.stop)
 
 
 def _put_right(hands: Any, hwnd: int, subject: str, start: datetime, form: Form, right: bool | None, seen: str,
-               place: Place = APP) -> tuple:
+               place: Place = APP, stop: threading.Event | None = None) -> tuple:
     """The new form's day and start time, set in its own controls and read back."""
     if form.title_right(subject) is not True or (form.days and form.day is None) or (form.starts and not form.start):
         return right, seen  # not surely the new form, or two forms at once
     plan = {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}
     why = ""
     try:
-        ch._Window(hands, hwnd, plan, place.web, seconds=SET_S).set_start(start)
+        ch._Window(hands, hwnd, plan, place.web, stop=stop, seconds=SET_S).set_start(start)
     except ch.Stuck as exc:
         why = f"; {exc}"
     form = read(_fields(hands, hwnd), start.date()) or form
@@ -425,9 +430,12 @@ def save(subject: str, start: datetime, seconds: float, was: Before | None = Non
     """Press the Save button of the Teams form that reads right, see the form close, then look for the event the way a
     person would: ("saved", seen) only when the calendar shows it; ("unsaved", why) when the form could not be saved (it
     is still open); ("elsewhere", seen, (day, start)) when the calendar shows the new event, surely this one, at another
-    day or time; ("unconfirmed", seen) when the form closed and the calendar was read without finding the event;
-    ("unseen", why) when the form closed and the calendar could not be got to: nothing more is known then, and another
-    look would not know more. ``seconds``: how long the form may take to close."""
+    day or time; ("unconfirmed", seen) when the form closed and the calendar was read without finding the event, or
+    there was no time left to read it; ("unseen", why) when the form closed and the calendar could not be got to: nothing
+    more is known then, and another look would not know more; ("pressed", why) when Save was pressed and a form is still
+    open: Teams may be saving it or may show an error on it, and it is not known which; ("stopped", why) when the user's
+    stop came before Save was pressed. ``seconds``: how long the form may take to close, and it is given all of it
+    whatever the clock (``was.until``) says: how a Save ended is never guessed."""
     hands = ch.HANDS()
     try:
         return _save(hands, subject, start, seconds, was or Before(), place)
@@ -439,6 +447,8 @@ def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before
     began = time.monotonic()
     until = was.until or began + READ_S + seconds + LOOK_S + MAX_STRAYS * STRAY_S
     ready, partial = _ready(hands, subject, start, was, place)
+    if was.stopped:
+        return "stopped", "it was stopped before Save was pressed"
     if not ready:
         return "unsaved", ("the Teams window could not be read in time, so Save was not pressed" if partial else
                            "the Teams form shows no Save button Voxling can press")
@@ -449,10 +459,15 @@ def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before
     if pressed is None:  # the app raised for it, and it may have worked: the form and the calendar tell, never a second Save
         log.info("the app gave an error for Save; looking whether it worked")
     at = time.monotonic()
-    closed = _closed(hands, window.hwnd, form, start.date(), max(GAP_S, min(seconds, until - at - SPARE_S)), place)
-    log.info("after Save: the form %s after %.1f s", "closed" if closed else "is still open", time.monotonic() - at)
+    # All of ``seconds``, also when the time for the whole job is up. Cut to what the clock had left, a form that was
+    # still closing was read once, 0.4 s after Save, and told as "open and NOT saved" of an event Teams saved a moment later.
+    closed = _closed(hands, window.hwnd, form, start.date(), seconds, place, was.stop)
+    took = time.monotonic() - at
+    log.info("after Save: the form %s after %.1f s%s", "closed" if closed else "is still open", took,
+             ", %.1f s past the time for the job" % (time.monotonic() - until) if time.monotonic() > until else "")
     if not closed:
-        return "unsaved", "the form is still open after pressing Save: Teams may be showing an error or a question on it"
+        return "pressed", (f"the form was still open {took:.0f} s after Save was pressed: Teams may still be saving it, or it "
+                           "shows an error or a question on the form")
     return _look(hands, window.hwnd, subject, start, was, place, until)
 
 
@@ -473,7 +488,7 @@ def _ready(hands: Any, subject: str, start: datetime, was: Before, place: Place)
             button = _save_button(hands, w.hwnd, elements, place)
             if button is not None:
                 ready.append((was.leftover(w.hwnd, form), w, form, button))
-        if ready or not partial or time.monotonic() >= end:
+        if ready or not partial or time.monotonic() >= end or was.stopped:
             return ready, partial
         if not told:
             told = True
@@ -488,12 +503,16 @@ def _save_button(hands: Any, hwnd: int, elements: list[Any], place: Place) -> An
     return events.save_button(page.items) if not page.error else None
 
 
-def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place: Place) -> bool:
+def _closed(hands: Any, hwnd: int, form: Form, day: date, seconds: float, place: Place,
+            stop: threading.Event | None = None) -> bool:
     """After Save was pressed: has the form closed? A whole reading of the window without the form says so, or the window
     being gone. A reading that ran out of time does not: the page is then asked whether it still shows a form."""
     end = time.monotonic() + seconds
     while True:
-        time.sleep(GAP_S)
+        if stop is not None and stop.wait(GAP_S):
+            return False  # the user's stop: Save was pressed, and how it ended is not known
+        if stop is None:
+            time.sleep(GAP_S)
         if not any(w.hwnd == hwnd for w in place.windows()):
             return True  # the form had a window of its own, which closed
         elements, whole = _fields_whole(hands, hwnd)
@@ -523,7 +542,13 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
         return "saved", seen + (f" ({there} of them was there before)" if there else "")
     if found.state == "found":
         seen += ", but that one was there before"
+    elif found.facts.get("step") == "form":
+        # The form that was saved is not there, and a form is: the same one, reading differently now, or another one.
+        return "pressed", "Save was pressed, and a new event's form is open in the Teams window, so the calendar was not looked at"
     elif not cc.reached(found):
+        if found.facts.get("out_of_time"):
+            # The look had what was left of the time, and it was not enough: a look with its own time can still tell.
+            return "unconfirmed", f"the form closed after Save, but there was no time left to look at the calendar ({seen})"
         # No calendar to read: every other look would end the same way (24 Dec 2026: five of them, 41 seconds).
         return "unseen", f"the form closed after Save, but {seen}"
     new, unsure = _strays(hands, hwnd, subject, start, was, place, until, found)
@@ -563,9 +588,10 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
             continue
         page = hands.page(hwnd, place.web)
         view = cc.view_of(page, today)
-        # A page that names what is out of view would have named an older event before as well.
-        whole = was.whole or (got.facts.get("was_in_view") is False and not got.facts.get("stops")) or any(
-            i.n in page.offscreen and cc.is_entry(i) for i in page.items)
+        # A page that names what is out of view would have named an older event before as well. Only what was read
+        # without scrolling says so: after a scroll a page can name entries it did not name before, and an event that
+        # is only maybe new is never moved.
+        whole = was.whole or (got.facts.get("was_in_view") is False and not got.facts.get("stops"))
         there = [e for e in cc.entries_of(page, view, subject) if e[0] == day] if view is not None else []
         there = there or [(day, got.match.time)]
         for spot in dict.fromkeys(there):
@@ -600,7 +626,8 @@ class Web:
     """What came of a new event in Teams in a browser. ``state``: saved | elsewhere | unconfirmed | unseen | unsaved (as
     ``save`` says them) | open (it reads right and has attendees: the user sends it) | wrong (it reads differently) |
     unread (no form that could be read) | left (a form that was open before is there, and was left alone) | sign_in |
-    stopped."""
+    stopped | pressed (Save was pressed and a form is still open) | slow (nothing was pressed: the page answered too
+    slowly for the time that was left) | not_teams (nothing was opened: the tab called Teams is another site)."""
 
     state: str
     seen: str = ""
@@ -644,23 +671,35 @@ def teams_tabs() -> list[Any]:
 
 
 async def web_make(subject: str, start: datetime, minutes: int, *, plain: bool, sends: bool, open_link: Callable[[], Any],
-                   until: float) -> Web:
+                   until: float, unsure: bool = False) -> Web:
     """A new event in Teams in a browser: in the Teams tab that is open when the event is ``plain`` (a name, a day and
     its times), else through Teams' own link (``open_link`` opens it; what it raises comes out of this). ``sends``: it has
-    attendees, so it is read back and left for the user to send. ``until``: by when the user is to hear how it ended."""
-    return await ch._in_window(lambda hands, stop: _web(hands, stop, subject, start, minutes, plain, sends, open_link, until))
+    attendees, so it is read back and left for the user to send. ``until``: by when the user is to hear how it ended.
+    ``unsure``: the browser was chosen by the title of the tab in front alone; when its address is another site, nothing
+    is opened ("not_teams")."""
+    return await ch._in_window(lambda hands, stop: _web(hands, stop, subject, start, minutes, plain, sends, open_link, until,
+                                                        unsure))
 
 
 def _web(hands: Any, stop: threading.Event, subject: str, start: datetime, minutes: int, plain: bool, sends: bool,
-         open_link: Callable[[], Any], until: float) -> Web:
+         open_link: Callable[[], Any], until: float, unsure: bool = False) -> Web:
     tabs = teams_tabs()
     began = time.monotonic()
+    left: list[str] = []  # what the tab was left with, for the user
+    if unsure and tabs:
+        # Pages about Teams carry its name in their title as well. The address tells them apart; one that can't be read
+        # proves nothing, and the tab is then taken for what its title says.
+        page = hands.page(tabs[0].hwnd, True)
+        if not page.error and page.items and _kind(page.url) in ("other", "sign_in"):
+            log.info("teams in the browser: the tab in front is called Teams, and its address is another site")
+            return Web("not_teams", how="")
     if plain and tabs:
-        out = _in_tab(hands, stop, tabs[0], subject, start, minutes, until)
+        out = _in_tab(hands, stop, tabs[0], subject, start, minutes, until, left)
         if out is not None:
             log.info("teams in the browser: in its own tab: %s in %.1f s", out.state, time.monotonic() - began)
             return out
     out = _by_link(hands, stop, tabs, subject, start, sends, open_link, until)
+    out.lost += "".join(left)
     log.info("teams in the browser: by its link: %s in %.1f s", out.state, time.monotonic() - began)
     return out
 
@@ -678,22 +717,29 @@ def _page_until(hands: Any, hwnd: int, ready: Callable[[Any], Any], seconds: flo
 
 
 def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start: datetime, minutes: int,
-            until: float) -> Web | None:
+            until: float, left: list[str] | None = None) -> Web | None:
     """The event in the Teams tab the user has open: the calendar's own New event button, the form's own fields, Save and
-    the calendar. None while nothing that stays was pressed and it can't be done this way (no calendar, no button Voxling
-    knows, no form that showed): Teams' link is used then."""
+    the calendar. None when it can't be done this way (no calendar, no button Voxling knows, no form that showed): Teams'
+    link is used then. ``left`` gets what to tell the user of the tab then (a form that New event may have opened).
+
+    The clock (``until``) is asked once, before New event is pressed: with too little time for the form, nothing is
+    pressed. After that it is seen through: a form half filled in or a Save whose end nobody saw is worse than an answer
+    that comes late, and each step has its own limit."""
     hwnd, today = window.hwnd, events.NOW().date()
     place = Place(hwnd)
+    began = time.monotonic()
     try:
         hands.front(hwnd)  # a page that is covered exposes nothing to read
     except Exception:  # noqa: BLE001
         pass
     page = hands.page(hwnd, True)
-    if page.error or not page.items or _kind(page.url) not in ("teams", ""):
+    kind = _kind(page.url)
+    # An address that could not be read: then only a tab that carries Teams' own title is pressed in.
+    if page.error or not page.items or kind not in ("teams", "") or (not kind and not events.teams_page(window)):
         log.info("teams in the browser: the tab in front could not be read as Teams' page")
         return None
     was = _before(hands, subject, start, place)
-    was.until = until
+    was.until, was.stop = until, stop
     if hwnd in was.forms:  # the user's own, not saved: never filled in, never saved, and no second one beside it
         return Web("left", was.forms[hwnd].judge(subject, start)[1], "tab", hwnd=hwnd)
     if cc.view_of(page, today) is None:  # its chat, or another view: the calendar first
@@ -706,8 +752,18 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
             log.info("teams in the browser: the Calendar view did not open in the tab")
             return None
     new = ch._pick(page.items, NEW_EVENT)
-    if new is None or hands.press(new) is False:
-        log.info("teams in the browser: the calendar shows no New event button Voxling %s", "knows" if new is None else "can press")
+    if new is None:
+        log.info("teams in the browser: the calendar shows no New event button Voxling knows")
+        return None
+    if stop.is_set():
+        return Web("stopped", how="tab", hwnd=hwnd)
+    if until - time.monotonic() < TAB_S:
+        took = time.monotonic() - began
+        log.info("teams in the browser: reading the tab took %.1f s, and %.1f s were left: New event was not pressed",
+                 took, until - time.monotonic())
+        return Web("slow", f"reading Teams' page in the tab took {took:.0f} s", "tab", hwnd=hwnd)
+    if hands.press(new) is False:
+        log.info("teams in the browser: the calendar shows no New event button Voxling can press")
         return None
     end = time.monotonic() + NEW_FORM_S
     while True:
@@ -716,24 +772,30 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
             break
         if time.monotonic() >= end or stop.is_set():
             log.info("teams in the browser: New event was pressed, and no form that can be read showed")
+            if left is not None:
+                left.append(" Voxling pressed New event in the Teams tab first, and no form it can read showed there: a "
+                            "blank form may be open in that tab. Tell the user to close it.")
             return None
         time.sleep(GAP_S)
     log.info("teams in the browser: the calendar's own form opened: %s", form.logged(subject))
-    setter = ch._Window(hands, hwnd, {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}, True, stop,
-                        SET_S)
+    setter = ch._Window(hands, hwnd, {"day": start.date().isoformat(), "title": subject, "at": f"{start:%H:%M}"}, True,
+                        stop=stop, seconds=SET_S)
     lost, why, took = "", "", [time.monotonic()]
     try:
-        _fill_at_once(hands, hwnd, subject, start)
+        _fill_at_once(hands, hwnd, subject, start, stop)
         took.append(time.monotonic())
         form = read(_fields(hands, hwnd), start.date())
-        if form is None or form.judge(subject, start)[0] is not True:  # what did not take, one field at a time
-            _fill_title(hands, hwnd, setter, subject)
+        if not stop.is_set() and (form is None or form.judge(subject, start)[0] is not True):
+            _fill_title(hands, hwnd, setter, subject)  # what did not take, one field at a time
             _set_start(hands, hwnd, setter, start)
         took.append(time.monotonic())
-        lost = _set_end(hands, hwnd, setter, start, minutes)
+        if not stop.is_set():
+            lost = _set_end(hands, hwnd, setter, start, minutes)
     except ch.Stuck as exc:
         why = f"; {exc}"
     took.append(time.monotonic())
+    if stop.is_set():  # the user's stop: the form stays as far as it got, and Save is never pressed
+        return Web("stopped", how="tab", hwnd=hwnd)
     form = read(_fields(hands, hwnd), start.date())
     right, seen = form.judge(subject, start) if form is not None else (None, "the form can't be read any more")
     log.info("teams in the browser: the form was filled in: %s, in %s s (at once, one field at a time, its end), it reads: %s",
@@ -744,7 +806,7 @@ def _in_tab(hands: Any, stop: threading.Event, window: Any, subject: str, start:
     return _as_web(_save(hands, subject, start, WEB_SAVE_S, was, place), "tab", lost, hwnd)
 
 
-def _fill_at_once(hands: Any, hwnd: int, subject: str, start: datetime) -> None:
+def _fill_at_once(hands: Any, hwnd: int, subject: str, start: datetime, stop: threading.Event | None = None) -> None:
     """The day, the start time and the name, one after the other with nothing read in between. A page reads a day or a
     time when its field is left, and filling in the next field leaves it: so the name comes last, and no field is left
     in a step of its own (each such step took 1.5 s in a browser out of sight). What did not take is put right
@@ -764,6 +826,8 @@ def _fill_at_once(hands: Any, hwnd: int, subject: str, start: datetime) -> None:
                 hands.fill(form.day_control, text)
                 filled = True
         clock = known.get("start time")
+        if stop is not None and stop.is_set():
+            return
         if clock is not None and form.start and form.start_right(f"{start:%H:%M}") is not True:
             value = str(clock.value or "")
             was = datetime.combine(start.date(), datetime.strptime(form.start, "%H:%M").time())
@@ -772,7 +836,7 @@ def _fill_at_once(hands: Any, hwnd: int, subject: str, start: datetime) -> None:
                 hands.fill(clock, text)
                 filled = True
         title = known.get("title")
-        if title is None:
+        if title is None or (stop is not None and stop.is_set()):
             return
         if " ".join(str(title.value or "").split()) != " ".join(subject.split()):
             hands.fill(title, subject)
@@ -851,8 +915,20 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
              open_link: Callable[[], Any], until: float) -> Web:
     """The event through the web app's own address of Teams' "new meeting" link, in a tab that it opens: the filled form is
     waited for, read back, saved and looked up. Teams' launcher page is left through its own button for the web app."""
-    was = _before(hands, subject, start, Place(tabs[0].hwnd)) if tabs else Before()
-    was.until = until
+    # Every Teams window is read before: a form of the user's in a second one is theirs, and never the new form.
+    was = Before()
+    for n, tab in enumerate(tabs[:3]):
+        one = _before(hands, subject, start, Place(tab.hwnd))
+        was.forms.update(one.forms)
+        if not n:
+            was.entries, was.first, was.last, was.whole = one.entries, one.first, one.last, one.whole
+    was.until, was.stop = until, stop
+    if stop.is_set():
+        return Web("stopped", how="link")
+    if until - WEB_SAVE_S - SPARE_S - time.monotonic() < LINK_S:
+        # No time for Teams' page to load: a tab that is opened and then left, half loaded, helps nobody.
+        log.info("teams in the browser: %.1f s were left, too little for Teams' link: it was not opened", until - time.monotonic())
+        return Web("slow", "there was no time left for Teams' page to load in a new tab", "link")
     # A browser window that stays as it was is not where the link opened: its page, which can be a long one, is not read.
     ours, titles = {t.hwnd for t in tabs}, {w.hwnd: getattr(w, "title", "") for w in _browsers()}
     open_link()  # raises what ``web`` raises for a browser that has to be asked about, or that did not open: nothing is open then
@@ -866,19 +942,20 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
         near = [w for w in every if w.hwnd in ours or titles.get(w.hwnd) != getattr(w, "title", "")]
         if not any_page and time.monotonic() - began >= WIDE_S:
             near = every
+        asks, teams = False, False  # what this round's pages are: the last round that saw one of them says how it ended
         for w in near[:3]:
             page = hands.page(w.hwnd, True)
             if page.error or not page.items:
                 continue
             kind = _kind(page.url)
             if kind == "sign_in":
-                sign_in = any_page = True
+                asks = any_page = True
                 continue
             if kind == "other":
                 continue
             if not kind and events._front_calendar(w)[0] != "teams_web" and ch._pick(page.items, USE_WEB_APP) is None:
                 continue  # a page without an address that does not say it is Teams
-            any_page = True
+            any_page = teams = True
             button = None if pressed else ch._pick(page.items, USE_WEB_APP)
             if button is not None:
                 pressed = hands.press(button) is not False
@@ -887,8 +964,12 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
                 break
             form = read(_fields(hands, w.hwnd), start.date())
             if form is not None and (form.days or form.starts or form.title_right(subject)) and not was.leftover(w.hwnd, form):
-                target, sign_in = w, False
+                target = w
                 break
+        # Teams' link goes through Microsoft's sign-in address on its way, signed in or not: a sign-in page that was
+        # read once and left is no "asks you to sign in". Only what the pages are now counts.
+        if asks or teams:
+            sign_in = asks and not teams and target is None
         if target is None:
             now = time.monotonic()
             if now >= end or (not any_page and now - began >= NO_PAGE_S):
@@ -902,6 +983,8 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
     right, seen, *left = _check(hands, subject, start, max(GAP_S, end - time.monotonic()), was, place)
     if left:
         return Web("left", seen, "link", hwnd=target.hwnd)
+    if stop.is_set():
+        return Web("stopped", how="link", hwnd=target.hwnd)
     if right is not True:
         return Web("wrong" if right is False else "unread", seen, "link", hwnd=target.hwnd)
     if sends:

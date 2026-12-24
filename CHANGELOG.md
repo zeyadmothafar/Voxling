@@ -205,12 +205,15 @@ draft releases.
   now uses the Teams in front. In a browser tab it presses the calendar's own
   "New event", fills the form in, saves it and finds the event on its day, with
   no new tab. "In the Teams app" and "on the web" still decide when you say so.
-  The same goes for Outlook.
-- **You hear how a Teams event ended within 25 seconds.** It could take a minute:
-  Voxling looked at the calendar five times in the same way, and a check right
-  after looked again. Now a look that fails is not repeated and says why, a
-  check right after uses what was just seen, and a Teams window that is still
-  loading is no longer taken for "no Save button" or "the form closed".
+  A page that is only about Teams does not count, and Outlook is as it was.
+- **You hear how a Teams event ended in about 25 seconds.** It could take a
+  minute: Voxling looked at the calendar five times in the same way, and a check
+  right after looked again. Now a look that fails is not repeated and says why,
+  a check right after uses what was just seen, and a Teams window that is still
+  loading is no longer taken for "no Save button" or "the form closed". After
+  pressing Save, Voxling always waits to see the form close. When it stays open
+  you hear that it is not known whether it saved, and the event is never made a
+  second time.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
