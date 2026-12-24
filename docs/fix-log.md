@@ -93,7 +93,7 @@ change; "before" is main at `542b990` on the same page.
 The last row has no loading of Gmail in it (about 11 s that morning): the stand-in page is there at once.
 
 The model's part of a translation of that size, with real Gemini on the page in memory: 5.2 to 5.5 s of 7.1 to 7.4 s
-(four runs). So about 8.5 to 9.5 s in a browser. Sharing the lines over four calls instead of two was tried and is not
+(four runs). Added to the 2.9 to 3.8 s above: 8.1 to 9.3 s in a browser (not measured in one run). Sharing the lines over four calls instead of two was tried and is not
 in: 3.6 to 8.5 s over eight runs, no better on average.
 
 **Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether another
