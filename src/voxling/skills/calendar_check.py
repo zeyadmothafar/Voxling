@@ -47,7 +47,8 @@ log = logging.getLogger("voxling.skills.calendar_check")
 
 NAME = "office.calendar_check"
 LOOK_S = 16.0  # the whole look, at most
-OPEN_S = 5.0  # the Calendar view opening
+OPEN_S = 4.0  # the Calendar view opening after its button was pressed
+KEEP_S = 30.0  # a look that has just ended is not made again for so long: its answer is given
 MOVE_S = 2.5  # the calendar showing the day after its buttons were pressed
 SETTLE_S = 1.2  # entries load a moment after the day: how long to wait for one before scrolling through the day
 FRESH_S = 5.0  # the same for an event saved a moment ago
@@ -55,6 +56,7 @@ MAX_STEPS = 62  # presses of next / previous (two months a day at a time)
 READ_GAP_S = 0.25  # between two reads while something loads, and after a scroll
 
 NO_EVENT = N_("Which event should Voxling look for, and on which day?")
+NOT_SHOWN = N_("Voxling could not show that day on the calendar.")
 NOT_READ = N_("Voxling could not read that calendar.")
 NOT_ALLOWED = N_("Settings > Apps does not let Voxling look at that calendar.")
 
@@ -285,18 +287,38 @@ def view_of(page: Any, near: date) -> View | None:
     return view
 
 
-def calendar_button(page: Any) -> Any:
-    """The app's own Calendar button (by its whole name, the leftmost one), or None."""
-    found = []
+def calendar_buttons(page: Any) -> list[tuple[Any, str]]:
+    """The app's own Calendar button, the likeliest first, with how it was known: ("id": Teams' app id, "name": its
+    whole name, the leftmost one first). More than one: the first may be one that does nothing (24 Dec 2026)."""
+    by_id, by_name = [], []
     for i in page.items:
         if i.role not in ("button", "tab", "link", "menuitem", "radio", "row") or not i.enabled:
             continue
         if _CALENDAR_ID in i.automation_id.casefold():
-            return i
+            by_id.append(i)
+            continue
         name = re.sub(r"\s*\((?:ctrl|alt)[^)]*\)$", "", _flat(i.name))
         if name in _CALENDAR and i.n not in page.offscreen:
-            found.append(i)
-    return min(found, key=lambda i: i.screen_rect[0]) if found else None
+            by_name.append(i)
+    by_id.sort(key=lambda i: i.n in page.offscreen)  # one that is in view before one that is not
+    by_name.sort(key=lambda i: i.screen_rect[0])
+    return [(i, "id") for i in by_id] + [(i, "name") for i in by_name]
+
+
+def calendar_button(page: Any) -> Any:
+    """The app's own Calendar button (Teams' by its app id, else by its whole name, the leftmost one), or None."""
+    found = calendar_buttons(page)
+    return found[0][0] if found else None
+
+
+def _shape(page: Any) -> Counter:
+    """What a page shows, to tell whether a press changed it. Kept in memory for one look."""
+    return Counter((i.role, i.name) for i in page.items)
+
+
+def _changed(was: Counter, now: Counter) -> bool:
+    apart = sum((was - now).values()) + sum((now - was).values())
+    return apart > max(3, (sum(was.values()) + sum(now.values())) // 40)
 
 
 def day_view_button(page: Any) -> Any:
@@ -467,7 +489,8 @@ def spot(reader: Any, page: Any, today: date, title: str, day: date, entry: Any,
 
 @dataclass
 class Look:
-    """The answer. ``state``: found, other_time, absent (the whole day was read) or unknown (``why`` says)."""
+    """The answer. ``state``: found, other_time, absent (the whole day was read), unknown (``why`` says), or shown (the
+    day was only to be shown, and is)."""
 
     state: str
     why: str = ""  # for "unknown": what stopped it, for the model
@@ -518,9 +541,10 @@ class _Stopped(Exception):
 
 class _Looker:
     def __init__(self, reader: Any, hwnd: int, title: str, day: date, at: str, *, page_only: bool, seconds: float,
-                 fresh: bool, today: date, stop: threading.Event | None, was: Spot | None = None) -> None:
+                 fresh: bool, today: date, stop: threading.Event | None, was: Spot | None = None,
+                 show_only: bool = False) -> None:
         self.r, self.hwnd, self.title, self.day, self.at = reader, hwnd, title, day, at
-        self.page_only, self.fresh, self.today = page_only, fresh, today
+        self.page_only, self.fresh, self.today, self.show_only = page_only, fresh, today, show_only
         self.stop, self.was = stop, was
         self.end = time.monotonic() + seconds
         self.facts: dict[str, Any] = {"step": "read", "reads": 0, "moves": 0}
@@ -541,10 +565,12 @@ class _Looker:
             time.sleep(seconds)
 
     def read(self) -> bool:
+        began = time.monotonic()
         self.page = self.r.page(self.hwnd, self.page_only)
         self.view = view_of(self.page, self.today)
         f = self.facts
         f["reads"] += 1
+        f["read_s"] = round(f.get("read_s", 0.0) + time.monotonic() - began, 1)  # a slow window shows here
         f["items"], f["out_of_view"] = len(self.page.items), len(self.page.offscreen)
         f["view"] = (self.view.unit or "?") if self.view else "none"
         f["dated"] = bool(self.view and self.view.first)
@@ -582,15 +608,15 @@ class _Looker:
             return self.out("unknown", "a new event's form is open there, and leaving it could lose what is in it")
         if self.view is None:
             f["step"] = "open"
-            button = calendar_button(self.page)
-            f["calendar_button"] = button is not None
-            if button is None or self.r.press(button) is False:
-                return self.out("unknown", "its Calendar view could not be opened")
-            if not self.until(lambda: self.view is not None, OPEN_S):
-                return self.out("unknown", "its Calendar view opened, but its day could not be told")
+            why = self.open_calendar()
+            if why:
+                return self.out("unknown", why)
         moved = self.go_to_day()
         if moved:
             return self.out("unknown", moved)
+        if self.show_only:
+            f["step"] = "done"
+            return self.out("shown", in_view=True)
         f["step"] = "entry"
         best = self.settled_match()
         if best is None and self.left_its_place():
@@ -603,6 +629,41 @@ class _Looker:
             if best is None or best.kind != "found":
                 return self.not_found(best, scanned)
         return self.show(best)
+
+    def open_calendar(self) -> str:
+        """The Calendar view from whatever view the app shows, with its own Calendar button: "" when a calendar shows,
+        else why not. A press is only believed when the window changed: on 24 Dec 2026 the button was pressed five times,
+        the window stayed as it was, and each time five seconds were waited for a calendar. So the first press that
+        changes nothing ends it, after one more button when the window has two that can be it."""
+        f = self.facts
+        found = calendar_buttons(self.page)
+        f["calendar_button"] = bool(found)
+        if not found:
+            return "its Calendar view is not showing, and Voxling found no Calendar button to open it"
+        was = _shape(self.page)
+        pressed = changed = False
+        for tries, (button, how) in enumerate(found[:2], 1):
+            if self.left() < 1.0:
+                break
+            f.update(calendar_tries=tries, calendar_by=how, calendar_role=button.role,
+                     calendar_in_view=button.n not in self.page.offscreen)
+            got = self.r.press(button)
+            f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
+            if got is False:
+                continue
+            pressed = True
+            if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), OPEN_S) and (
+                    self.view is not None or self.until(lambda: self.view is not None, OPEN_S)):
+                return ""
+            changed = changed or _changed(was, _shape(self.page))
+            f["changed_after_press"] = changed
+            if changed:
+                break  # something opened: another press could close it again
+        if not pressed:
+            return "its Calendar view could not be opened: the Calendar button could not be pressed"
+        if not changed:
+            return "its Calendar button was pressed, but the window stayed as it was, so the Calendar view did not open"
+        return "its Calendar view opened, but its day could not be told"
 
     def left_its_place(self) -> bool:
         """The very view of the event before Delete was pressed (``Spot``) still shows, with every other event in it, and the
@@ -803,12 +864,12 @@ class _Looker:
 
 def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_only: bool = False,
          seconds: float = LOOK_S, fresh: bool = False, today: date | None = None,
-         stop: threading.Event | None = None, was: Spot | None = None) -> Look:
+         stop: threading.Event | None = None, was: Spot | None = None, show_only: bool = False) -> Look:
     """Look for ``title`` on ``day`` (starting ``at`` HH:MM, "" = any time) in the calendar of window ``hwnd``.
     ``fresh``: it was saved a moment ago, so it may take a few seconds to show. ``was``: the event before Delete was pressed
-    for it. Never raises."""
+    for it. ``show_only``: only bring the calendar to that day ("show me that day"). Never raises."""
     looker = _Looker(reader, hwnd, title, day, at, page_only=page_only, seconds=seconds, fresh=fresh,
-                     today=today or events.NOW().date(), stop=stop, was=was)
+                     today=today or events.NOW().date(), stop=stop, was=was, show_only=show_only)
     looker.facts["asked"] = f"{day} {at or 'any time'}"  # the user's own event: its day and time, never its title
     started = time.monotonic()
     try:
@@ -825,9 +886,17 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
     return out
 
 
+def reached(found: Look) -> bool:
+    """Did the look get to the event's day on the calendar? When not (no Calendar view, a form in the way, a day that did
+    not come), another look right after it ends the same way, whatever it looks for."""
+    return found.facts.get("step") not in ("read", "form", "open", "day")
+
+
 def seen_text(found: Look, title: str, day: date) -> str:
     """What the look saw, for the model: the user's own event only, never another entry's name."""
     m = found.match
+    if found.state == "shown":
+        return f"the calendar shows {long_day(day)}"
     if found.state == "found" and m is not None:
         return (f"the calendar shows {title[:60]!r} on {long_day(day)} at {m.time}"
                 + (f", {m.copies} times" if m.copies > 1 else "")
@@ -1021,10 +1090,18 @@ def _allowed(window: Any) -> bool:
     return a is None or (a.sees(window) and a.level(getattr(window, "app", "")) not in (access.BLOCK, access.HIDE))
 
 
+def _front() -> str:
+    try:
+        return events._front_calendar(events.FRONT())[0]
+    except Exception:  # noqa: BLE001 - no window information
+        return ""
+
+
 def _app(args: dict[str, Any], ctx: SkillContext, title: str) -> str:
     asked = str(args.get("app") or "auto")
     if asked in events.APPS and asked != "auto":
-        return asked
+        # "Is it on my Teams calendar?" with Teams open in the browser: that one (``events.in_front``).
+        return events.in_front(asked, _front(), " ".join([*tuple(getattr(ctx, "lines", ()))[-1:], ctx.request]))
     # A calendar named in the newest line, before the one the event was made in: "and is it on my Outlook calendar?"
     made, newest = _made(ctx), events.named_last(tuple(getattr(ctx, "lines", ()))[-1:], "", title)
     if made and made["title"] == title and not newest:
@@ -1032,11 +1109,7 @@ def _app(args: dict[str, Any], ctx: SkillContext, title: str) -> str:
     named = newest or events.named_last(getattr(ctx, "lines", ()), ctx.request, title)
     if named:
         return named
-    try:
-        front = events._front_calendar(events.FRONT())[0]
-    except Exception:  # noqa: BLE001 - no window information
-        front = ""
-    return front or next(filter(None, (events._front_calendar(w)[0] for w in events.browsers.WINDOWS())), "")
+    return _front() or next(filter(None, (events._front_calendar(w)[0] for w in events.browsers.WINDOWS())), "")
 
 
 def _windows(app: str) -> list[Any]:
@@ -1046,7 +1119,89 @@ def _windows(app: str) -> list[Any]:
     return [w for w in events.browsers.WINDOWS() if events._front_calendar(w)[0] == app]
 
 
+def day_to_show(args: dict[str, Any], ctx: SkillContext) -> date | None:
+    """"Show me that day", "open the calendar on Friday": a day and no event. The day when the call names no event and its
+    words give a day that is not the day of the event made last (that one is looked for, which shows it too)."""
+    if " ".join(str(args.get("title") or "").split()):
+        return None
+    words, now, made = str(args.get("when") or "").strip(), events.NOW(), _made(ctx)
+    if not words:
+        return None
+    try:
+        day = parse_when(words, now).start.date()
+    except (WhenError, ValueError):
+        day = _day_only(words, now)
+    return None if day is None or (made and made["start"].date() == day) else day
+
+
+def _looked(ctx: SkillContext, app: str, title: str, day: date, at: str) -> dict[str, Any]:
+    """What the look right after this very event was saved came to, when that was a moment ago (``events`` keeps it): it
+    is told once more instead of looking again. On 24 Dec 2026 a look that could not open the Calendar view was made
+    five times in a row, two of them here, 17 seconds for the same answer."""
+    made = _made(ctx)
+    looked = made.get("looked") if made else None
+    if not isinstance(looked, dict) or made["app"] != app or made["title"] != title or made["start"].date() != day \
+            or (at and f"{made['start']:%H:%M}" != at) or time.monotonic() - float(looked.get("when") or 0.0) > KEEP_S:
+        return {}
+    made.pop("looked", None)  # once: the next time it is asked, the calendar is looked at again
+    return looked
+
+
+async def _show(day: date, args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    """Bring the calendar to a day, for the user to see: the Teams or Outlook page with its own buttons, Google Calendar by
+    the day's own address."""
+    app = _app(args, ctx, "")
+    label = events.LABELS.get(app, "the calendar")
+    data: dict[str, Any] = {"app": app, "date": day.isoformat(), "shown": False}
+    if app == "google":
+        from . import google_calendar, web
+
+        try:
+            where, extra = await asyncio.to_thread(events._browser, google_calendar.day_address(day), args, ctx)
+        except web.AskBrowser as exc:
+            return exc.result()
+        except web.Refused as exc:
+            return SkillResult(False, f"{exc.message} The day was not opened.", data, error=NOT_SHOWN, read_only=True)
+        return SkillResult(True, f"Opened {label} on {long_day(day)}{where}. Voxling did not read the page.",
+                           {**data, **extra, "shown": True}, verified=None, read_only=True)
+    windows = await asyncio.to_thread(_windows, app) if app and app != "outlook" else []
+    window = next((w for w in windows if _allowed(w)), None)
+    if window is None:
+        why = ("this does not move classic Outlook's calendar" if app == "outlook" else
+               f"the user's settings do not let Voxling look at {label}" if windows else
+               f"{label} is not open" if app else "no calendar Voxling can read is open")
+        return SkillResult(False, f"Not shown: {why}. Tell the user; do not click through a calendar for this.", data,
+                           error=NOT_ALLOWED if windows else NOT_SHOWN, read_only=True)
+    stop = threading.Event()
+
+    def work() -> Look:
+        reader = READER()
+        try:
+            reader.front(window.hwnd)
+            page_only = app in ("teams_web", "outlook_web") and str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS
+            return look(reader, window.hwnd, "", day, page_only=page_only, stop=stop, show_only=True, seconds=LOOK_S / 2)
+        finally:
+            try:
+                reader.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        got = await asyncio.to_thread(work)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+    if got.state == "shown":
+        return SkillResult(True, f"{label} shows {long_day(day)} now. Tell the user it is open on that day.",
+                           {**data, "shown": True}, verified=True, seen=seen_text(got, "", day), read_only=True)
+    return SkillResult(False, f"Not shown: {got.why}. Tell the user what stopped it; do not click through the calendar "
+                       "for this.", {**data, "why": got.why}, error=NOT_SHOWN, read_only=True)
+
+
 async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    show = day_to_show(args, ctx)
+    if show is not None:
+        return await _show(show, args, ctx)
     want = target(args, ctx)
     if want is None:
         return SkillResult(False, "Which event? Give title and when (the user's own words for the day and time). "
@@ -1058,6 +1213,19 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data: dict[str, Any] = {"app": app, "title": title, "date": day.isoformat(), "found": None}
     if at:
         data["start"] = at
+    looked = _looked(ctx, app, title, day, at)
+    if looked.get("state") == "unseen":
+        log.info("calendar check: the look of a moment ago could not get to the calendar; its answer is given again")
+        data["why"] = str(looked.get("why") or "")
+        return SkillResult(True, f"Not known whether {what} is on the calendar in {label}: Voxling looked a moment ago, and "
+                           f"{data['why']}. Looking again now would end the same way, so it was not done. Tell the user "
+                           "that its Save was pressed and its form closed, and that the calendar could not be opened to "
+                           "see it. Never say it is not there.", data, seen=data["why"], read_only=True)
+    if looked.get("state") == "saved" and looked.get("seen"):
+        log.info("calendar check: the event was seen on the calendar a moment ago; that answer is given again")
+        data.update(found=True, start=f"{_made(ctx)['start']:%H:%M}")
+        return SkillResult(True, f"Yes, it is on the calendar in {label}: {what}. Voxling read it there a moment ago, "
+                           "right after saving it.", data, verified=True, seen=str(looked["seen"]), read_only=True)
     if app in ("google", "outlook"):
         return SkillResult(False, f"This does not read {label}. Look for {what} on the screen: open that day in "
                            f"{label}, scroll to its time, then check. Never say it is not there from the visible part "
@@ -1083,6 +1251,8 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 seen.append((name, look(reader, window.hwnd, name, day, at, page_only=page_only, stop=stop)))
                 if seen[-1][1].state in ("found", "other_time") or stop.is_set():
                     return seen[-1]
+                if not reached(seen[-1][1]):
+                    break  # the calendar itself was not got to: another name would end the same way
             return next((s for s in seen if s[0] == title), seen[0])
         finally:
             try:
@@ -1135,12 +1305,14 @@ def _describe(args: dict[str, Any]) -> str:
 register(FunctionSkill(
     NAME,
     "Is an event on the calendar? Opens the Teams or Outlook calendar on its day, reads the whole day and brings the "
-    "event into view; changes nothing. For \"go to the calendar and verify\", \"is it there?\", \"double check it\".",
+    "event into view; changes nothing. For \"go to the calendar and verify\", \"is it there?\", \"double check it\". "
+    "With when and no title it only shows that day: \"open the calendar on Friday\", \"show me that day\".",
     {"type": "object", "properties": {
         "title": {"type": "string", "maxLength": events.MAX_TITLE,
                   "description": "Left out: the event made last in this conversation."},
         "when": {"type": "string", "maxLength": 200,
-                 "description": "The user's own words for its day and time; left out for the event just made."},
+                 "description": "The user's own words for its day and time; left out for the event just made. Alone: "
+                                "the day to show."},
         "app": {"type": "string", "enum": list(events.APPS), "description": "Only a calendar the user named."}},
      "additionalProperties": False},
     _check, _describe, lambda args, ctx: SAFE, read_only=True,
