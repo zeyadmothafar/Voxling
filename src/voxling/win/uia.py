@@ -1324,6 +1324,23 @@ class UIAElements:
         except Exception:  # noqa: BLE001 - "cannot tell" is "not current"
             return False
 
+    def on_top(self, element: Element, x: int, y: int) -> bool:
+        """Is ``element`` what UI Automation finds at screen point ``(x, y)``: the element itself, or something
+        inside it?
+
+        For a click that is sent to a place: it must land on the control and on nothing else. Something else there
+        (a menu, a card or a dialog over the control, another window) is ``False``, and so is whatever cannot be
+        established. A web page may answer the first time from what it knew and work the point out after that: ask
+        twice, a moment apart, before believing a ``True``.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return False
+        try:
+            return bool(self._submit(lambda ctx: self._on_top(ctx, ref, int(x), int(y)), 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell" is "not on top"
+            return False
+
     def is_selected(self, element: Element) -> bool | None:
         """Is this radio button (or tab, or row) the chosen one now? None when it does not say."""
         ref = getattr(element, "ref", None)
@@ -2620,6 +2637,21 @@ class UIAElements:
         if ref.role not in ("text", "image") and (enabled and w32.is_enabled(ref.hwnd)) != element.enabled:
             return False
         return all(abs(a - b) <= RECT_TOLERANCE for a, b in zip(rect, ref.raw))
+
+    @staticmethod
+    def _on_top(ctx: _Ctx, ref: _Ref, x: int, y: int) -> bool:
+        try:
+            cursor = ctx.auto.ElementFromPoint(ctx.U.tagPOINT(x, y))
+            walker = ctx.auto.RawViewWalker
+            for _ in range(24):  # the control itself, or one of the few things inside it
+                if not cursor:
+                    return False
+                if ctx.auto.CompareElements(cursor, ref.el):
+                    return True
+                cursor = walker.GetParentElement(cursor)
+        except (ctx.COMError, OSError, ValueError):
+            return False
+        return False
 
     def _focused(self, ctx: _Ctx, frame: Frame | None, hwnd: int | None) -> Element | None:
         w32 = _w32()

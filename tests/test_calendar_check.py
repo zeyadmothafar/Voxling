@@ -126,8 +126,10 @@ class Calendar:
             return out
         first, unit = self.first(), units[self.view]
         add("button", "Today", (100, 5, 60, 30))
-        if self.day_button:
+        if self.day_button:  # the calendar's views, as a ribbon has them: one button each
             add("button", "Day", (700, 5, 60, 30))
+            for k, other in enumerate(u for u in ("work week", "week", "month")):
+                add("button", units[other].capitalize(), (770 + k * 70, 5, 60, 30))
 
         def start_of(d: date) -> date:
             return d - timedelta(days=d.weekday()) if "week" in self.view else d
@@ -166,6 +168,8 @@ class Calendar:
             self.showing = True
         elif item.name == "Day":
             self.view = "day"
+        elif item.role in ("button", "menuitem") and item.name.casefold() in {u.casefold(): k for k, u in _units.items()}:
+            self.view = {u.casefold(): k for k, u in _units.items()}[item.name.casefold()]  # one of its views, by its name
         elif item.name.startswith(nxt.split("{")[0]) and _next_word(self.lang) in item.name:
             self.at = self._shift(1)
         elif item.name.startswith(prv.split("{")[0]):
@@ -201,6 +205,10 @@ def quick(monkeypatch):
     monkeypatch.setattr(cc, "MOVE_S", 0.1)
     monkeypatch.setattr(cc, "OPEN_S", 0.1)
     monkeypatch.setattr(cc, "READ_GAP_S", 0.001)
+    monkeypatch.setattr(cc, "WAY_S", 0.1)
+    monkeypatch.setattr(cc, "TIDY_S", 2.0)
+    monkeypatch.setattr(cc, "_WORKED", {})
+    monkeypatch.setattr(cc, "APP_OF", lambda hwnd: "")  # a stand-in's window has no program
     monkeypatch.setattr(events, "NOW", lambda: NOW)
 
 

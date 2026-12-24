@@ -550,6 +550,11 @@ def _save(hands: Any, subject: str, start: datetime, seconds: float, was: Before
     took = time.monotonic() - at
     log.info("after Save: the form %s after %.1f s%s", "closed" if closed else "is still open", took,
              ", %.1f s past the time for the job" % (time.monotonic() - until) if time.monotonic() > until else "")
+    if not closed and pressed is None:
+        # The app gave an error for the press and the form stayed as it was for all of its time: nothing says the
+        # press got through. Told as not saved, with the form open for the user (a press that went through and left
+        # the form open is another thing: that one is not known).
+        return "unsaved", f"the app gave an error for the press of Save, and the form was still open {took:.0f} s later"
     if not closed:
         return "pressed", (f"the form was still open {took:.0f} s after Save was pressed: Teams may still be saving it, or it "
                            "shows an error or a question on the form")
@@ -660,7 +665,8 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
     # The window the form was in, unless it was a window of its own that is gone now.
     hwnd = hwnd if any(w.hwnd == hwnd for w in windows) else windows[0].hwnd
     day, at = start.date(), f"{start:%H:%M}"
-    found = cc.look(hands, hwnd, subject, day, at, fresh=True, page_only=place.web,
+    # These looks only confirm the save: a view of the calendar they change is put back, found or not (``show``).
+    found = cc.look(hands, hwnd, subject, day, at, fresh=True, page_only=place.web, show=False,
                     seconds=max(SPARE_S, min(LOOK_S, until - time.monotonic())))
     seen = cc.seen_text(found, subject, day)
     there = was.entries.count((day, at))
@@ -686,7 +692,8 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
         # Its own day once more. On 24 Dec 2026 the real Teams had the new event on its day a few seconds after this
         # job had said "could not be confirmed": it was not there for the seven seconds of the first look, and there
         # once the week had been left (for today) and come back to.
-        again = cc.look(hands, hwnd, subject, day, at, page_only=place.web, seconds=min(AGAIN_S, until - time.monotonic()))
+        again = cc.look(hands, hwnd, subject, day, at, page_only=place.web, show=False,
+                        seconds=min(AGAIN_S, until - time.monotonic()))
         log.info("its own day once more: %s", again.state)
         if again.state == "found" and (not there or (again.match is not None and again.match.copies > there)):
             return "saved", cc.seen_text(again, subject, day) + (f" ({there} of them was there before)" if there else "")
@@ -715,7 +722,7 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
             if looks >= MAX_STRAYS or until - time.monotonic() < SPARE_S:
                 break
             looks += 1
-            got = cc.look(hands, hwnd, subject, day, "", page_only=place.web,
+            got = cc.look(hands, hwnd, subject, day, "", page_only=place.web, show=False,
                           seconds=min(STRAY_S, until - time.monotonic()))
             if not cc.reached(got):
                 break

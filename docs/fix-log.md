@@ -19,7 +19,11 @@ three times: which Teams is used was right; in the third run (the Teams app) the
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
 in a browser has not been tried at all. An independent review of the branch found one blocker and seven more faults in
-it; they are fixed on the branch (below).
+it; they are fixed on the branch (below). A second independent review, of what the second and third run had changed
+(`8d9b691..2d63725`), found four blockers and six more faults before the next run: a click that was not checked against
+what lies on top of the button, "not there" for an event folded behind another one, "is gone" said too early on a day
+with a "+N more", and an answer read from the next week. They are fixed on the branch (below), on stand-ins only: the
+PC was locked, and nothing of this round has been tried on the real Teams.
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -300,6 +304,110 @@ branch as it was)
     event shows by time or by the week being drawn again (`reloads` and "its own day once more" say). Whether the real
     Teams has a Day button or a list of views, and whether they take a press or a click. Where the 7.3 s inside Delete
     go (`presses`). None of this round was run against the real Teams.
+- **The review of `8d9b691..2d63725` (24 Dec, by an independent session, with probes and with parts taken out one at
+  a time): four blockers and six more faults. None was seen in the real Teams; all are fixed on the branch.** The
+  numbers are the review's. Main (`d12209a`) was merged into the branch first (`2367092`), so that the fixes sit on
+  main's code.
+  - *1. A click could land on something else (blocker).* The click that is sent to the window, for a button that takes
+    the press and does nothing, was only checked for "the control is alive and where it was read". Nothing said that
+    it was the topmost thing at its middle: a card, a menu or a dialog over it would have got the click, also Teams'
+    own "Delete this event?" during the look after Delete. And up to ten clicks went to one place in a row. Now (a)
+    right before it is sent, UI Automation is asked what is at that very point (`UIAElements.on_top`, new, the one
+    addition to `win/uia.py`), three times 70 ms apart because a page answers the first time from what it knew, and
+    the click is sent only when it is the control itself or something inside it; (b) `WindowReader.click` itself
+    refuses every control but the Calendar button, next / previous and a view of the calendar (`may_click`), where
+    before only the callers limited it; the check's own guard stays as a second wall; (c) while a question of the app
+    or a form is open, nothing is clicked and no view is changed (`question_open`: a button that says no beside one
+    that says yes), and `calendar_change._through` answers a late question before the look after Delete, not after
+    it (the one line changed in that file); (d) at most 3 clicks go to one place in a look (`CLICKS_AT`), one at a
+    time, each when the one before has moved the calendar. A click that was held back is in the log (`click_held`:
+    covered, question, form, often, other) and in the answer ("no click was sent to it, because something else is on
+    top of it"). The price of (d): a day more than three weeks away, in an app whose next takes only the click, ends
+    "the calendar did not go there" and not on that day.
+  - *2. "Not there" for an event that was folded away (blocker).* A "+N more" whose middle lay in any event's box
+    was taken for a part of that event and ignored. The stand-ins draw the fold right under the event that shows,
+    which is where the box of the next meeting begins when that one follows back to back: "No, it is not on the
+    calendar", with the event behind the fold. Now a fold is set aside only on proof: under another day's heading,
+    in the row of headings that has the asked day's own; or above the hours, for an event that has a time, and only
+    with an hour scale that was read (three whole hours or more, in order, and either the line of midnight in view or
+    the area that scrolls known as the hours' own by lines in and out of view). Where it is drawn proves nothing any
+    more: in an event's box, beside what scrolls, without a place, it counts for the day, the look goes to the Day
+    view, and without one the answer is "not known". The log still says where each one is (`more all 1 on_day 1
+    in_box 1`), for the next real run.
+  - *3. "Is gone" after Delete without the wait (blocker).* On a day with a "+N more" the wait before the comparison
+    of the view with what it was before Delete ended at once: an event that Teams takes off the page and puts back
+    0.6 s later, when its server says no, was "gone". The wait after Delete is never cut short by a fold now.
+  - *4. An answer from the next week (blocker).* The turn away and back had 1.5 s, a move 2.5 s. With a next that
+    takes 2 s to show, the look saw the old week, read it, answered "not there", and the calendar went on to the next
+    week behind its back, where it stayed. Now both ways of the turn are moves like any other: the other week is seen
+    before the turn back, the asked day is seen before anything is read, and the way back has time of its own. Before
+    "found" or "not there" is said after the look moved the calendar, a new reading has to show the asked day
+    (`holds`); when it does not, the calendar is brought back and the answer is "not known". A stop of the scroll
+    that shows other days is no reading of the day. A move that was sent and not seen to land is watched for until
+    5 s after it was sent, and undone when it lands late (`landed`); not when another way moved the calendar right
+    after it: that was a press that does nothing, and watching cost 2 s in the hidden browser.
+  - *5. A second name answered from the first look.* "Is the standup meeting on my calendar", with an event that
+    lasts all day called "standup": the first look remembered only events with a time, so "standup" got "not there"
+    without a look. The names of everything on the day are remembered now, and when the look for one of its names
+    could not tell (an event of that name whose time can't be read), that is the answer, never "not there".
+  - *6. Which control is the Calendar button.* A link called "Calendar" in a chat message was pressed, and clicked.
+    Now: when a button has the id Teams gives its own, nothing is taken by its name; by its name a button, a tab or
+    a radio button counts anywhere, and a link, a row or a menu item only as an app's bar has them (narrow, at the
+    left edge of what was read); only a button is ever clicked by its name.
+  - *7. The calendar was left changed, and that was not told.* A list of views that had opened for a click only, or
+    whose Day did nothing, stayed open. After the Day view the calendar stayed in it. Now a list the look opened is
+    shut with the control and the way that opened it, and seen shut (no key is sent). The view the look changed is
+    put back when it ends, in up to 4 s of its own (`TIDY_S`), unless the event was found there and is to be shown:
+    a check or a deletion keeps the Day view that shows it and says so ("the calendar is in its day view now, which
+    shows it"), and the look after the deletion puts the week back; a look that only confirms a save puts it back at
+    once. A view that could not be put back, or a list that could not be shut, is in the answer in a few words. A
+    view the user chose meanwhile is left alone.
+  - *8. The way that worked.* It was remembered by (a page or not, what), so the Teams app and the new Outlook
+    shared it, and a click that could not be sent was tried again the same way three times with the press never
+    tried. Now it is kept by the program and the site (`ms-teams.exe`, `teams.microsoft.com`; kinds, never a title),
+    a click that is held back falls to the press, and the way that worked last replaces the one before.
+  - *9. Waits with nothing to wait for.* Teams' own Calendar button, known by its id, is clicked first: in each
+    real run it took the press and did nothing (1.5 s). No second half of the wait after Save when no turn was made.
+    A view control that changes nothing costs 1.5 s for each way, not 2.5 s. The first wait after Save leaves the turn
+    its time (`first_wait`), and the turn needs one move's time, not two: from the chat it now fits into the first
+    look. And when the days drawn anew fold the new event behind another one, the look goes to the Day view at once
+    and does not scroll through the week first.
+  - *10. `test_unknown_press.py::test_a_save_that_raised_and_did_nothing_is_not_made`* failed on the branch since
+    `c50257e`: a Save whose press raised an error and left the form open was told as "not known whether it is saved",
+    like a press that went through. An error for the press and a form that stays for all of its time say nothing got
+    through: it is "the form is open and NOT saved" again, as on main. A press that went through and left the form
+    open is still "not known".
+  - *Tests.* `tests/test_teams_calendar_review.py`, 73 tests: 55 fail on the code as it was (`2367092`), and the other
+    18 pin what held but no test noticed (the posted click on two windows of the test's own, far off every screen,
+    never activated: the window that gets it, its place in it, its title bar, a minimised one). Seven older tests
+    changed with the decisions (a fold beside the hours or in an event's box is "not known" now; with Teams' id no
+    name is used; the week is put back), three were added for the check, and the reviewer's own probes show the
+    fixed behaviour. Then 50 parts were taken out one at a time: 49 are noticed by a test; the fiftieth (the explicit
+    check for a minimised window) can not change what happens, because such a window is refused by its place and by
+    its empty client area as well. The stand-ins got what they lacked: the calendar's own view buttons, and a page
+    option for something lying over the bar (`cover=1`) and for Teams' own id (`calid=1`).
+  - *Measured.* In a real Chrome out of sight, 21 cases, all as expected in 115 s: a card over the Calendar button:
+    "not shown" in 2.4 s, no click sent, the card untouched, and the answer says why; Teams' own id: shown in 1.0 s
+    (the press first would cost 1.5 s more); a button and a next that take only the click: 5.6 s (5.5); a fold in
+    the bar at the side: "not known" in 2.9 s (it was "not there" in 3.8 s, the answer the review calls wrong); a
+    fold above the hours: "not there" in 3.8 s (3.6); the folded event found in the Day view in 3.5 s (2.9, three
+    more questions to UI Automation for each click); "not there" once the Day view was read, with the week put back:
+    3.9 s (3.9); a new event behind another one, with the week put back through the list: 5.4 s (3.9). The other
+    thirteen are within 0.2 s of what they were. On the tests' stand-in with the real waits: from the chat, an event
+    that shows only once its week is drawn anew: 4.7 s and one look (10.8 s and three looks), 3.5 s with Teams' id;
+    "+1 more" on the day and no Day view: 1.1 s (2.2 s, two looks); an event that never shows: 11.5 s, as before
+    (those waits are for the event). The whole check on the stand-in page (result version 6): every step ok in 30.9 s,
+    and in 37.2 s with a late event behind an earlier run's event, which it left alone (its make: 15.7 s and one
+    look; 23.4 s and three looks before the last point of 9); nothing left behind.
+  - *Not known.* Whether UI Automation's "what is at this point" answers for the real Teams' web view as it does for
+    Chrome (if it says "not the button", no click is sent and the Calendar view does not open: `click_held covered`
+    in the next result says so, and that would have to be looked at before anything else). What the real Teams'
+    "+N more" is and whether an hour scale is read there (`more`). Whether Teams has a Day button or a list, and
+    whether putting the week back works there (`view_back`, `view_kept`, `list_left_open`). Whether a real question
+    of Teams reads as two buttons (`view_held`, `click_held`). How far next's click is needed (three clicks a look).
+  - *Not done.* The way that worked is kept while Voxling runs, not between runs: a Calendar button that is known by
+    its name alone and takes only the click costs 1.5 s once in each run. Deleting through `calendar_change` tells
+    a view that was kept only through what the look says (`seen`); its own summary was not changed.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

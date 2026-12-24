@@ -56,7 +56,7 @@ def fast(monkeypatch):
                                  "AGAIN_S": 1.0}),
                            (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
                            (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001,
-                                 "RELOAD_S": 0.05, "_WORKED": {}}),
+                                 "WAY_S": 0.1, "TIDY_S": 2.0, "_WORKED": {}, "APP_OF": lambda hwnd: "ms-teams.exe"}),
                            (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW})):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value, raising=False)
@@ -200,7 +200,7 @@ class Window(TeamsWindow):
         """A click sent to the window at the control's place: what a click by hand does there."""
         assert self.new is None, "nothing is clicked while a form is open"
         ref = item.ref[1] if isinstance(item.ref, tuple) else ""
-        views = ref == "views" or item.name == "Day"
+        views = ref == "views" or item.name in ("Day", "Work week", "Week", "Month")
         assert item.name == WORDS[self.lang][0] or self._moves(item) or views, \
             "only the Calendar button, next, previous and the calendar's views are clicked"
         self.clicked.append("views" if ref == "views" else item.name)
@@ -737,31 +737,30 @@ def test_a_press_that_raised_and_moved_nothing_is_made_once_more(monkeypatch, ca
 
 
 def test_a_second_button_that_can_be_the_calendar_is_tried_when_the_first_does_nothing():
+    """Two that are known by their name alone (neither has Teams' id): the leftmost first, then the other."""
     cal = Window([MADE], showing=False, dead_calendar=True)
     page = cal.page
 
     def two(*a, **k):
         out = page(*a, **k)
         if not cal.showing:
-            out.items.insert(0, Element(900, "button", "Calendar", automation_id="app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c",
-                                        screen_rect=(0, 300, 60, 50), ref=(cal, "by id")))
+            first = next(i for i in out.items if i.name == "Calendar")
+            out.items.append(Element(900, "tab", "Calendar", screen_rect=(first.screen_rect[0] + 300, 300, 60, 50),
+                                     ref=(cal, "the other")))
         return out
 
     real = cal.press
 
     def press(item):
-        if item.ref[1] == "by id":
-            cal.pressed.append("by id")
-            return True
-        if item.name == "Calendar":
-            cal.pressed.append("by name")
+        if item.ref[1] == "the other":
+            cal.pressed.append("the other")
             cal.showing = True
             return True
         return real(item)
 
     cal.page, cal.press = two, press
     got = cc.look(cal, 5, TITLE, DAY, "19:00", today=TODAY)
-    assert got.state == "found" and cal.pressed[:2] == ["by id", "by name"] and got.facts["calendar_tries"] == 2
+    assert got.state == "found" and cal.pressed[:2] == ["Calendar", "the other"] and got.facts["calendar_tries"] == 2
 
 
 def test_a_press_that_changes_the_window_is_believed_and_waited_for():
@@ -1391,7 +1390,8 @@ def test_the_way_that_opened_the_calendar_comes_first_the_next_time(monkeypatch,
     # ... and a button whose own press works again is pressed, with nothing kept
     window.showing, window.dead_calendar = False, False
     monkeypatch.setattr(window, "click_opens", False)
-    assert desk.check("once more", title=TITLE, when=WHEN)["verified"] is True and not cc._WORKED
+    assert desk.check("once more", title=TITLE, when=WHEN)["verified"] is True
+    assert "click" not in cc._WORKED.values(), cc._WORKED  # its press is what comes first again
 
 
 def test_when_no_way_opens_the_calendar_it_is_said_once_and_never_as_opened(monkeypatch, caplog):
@@ -1468,11 +1468,11 @@ def test_a_click_goes_to_the_window_alone_and_only_while_the_control_is_where_it
     place on the screen."""
     sent = []
     reader = cc.WindowReader.__new__(cc.WindowReader)
-    reader.uia = SimpleNamespace(is_current=lambda item: item.name != "moved")
+    reader.uia = SimpleNamespace(is_current=lambda item: item.n != 2, on_top=lambda item, x, y: True)
     monkeypatch.setattr(cc, "_post_click", lambda hwnd, x, y: sent.append((hwnd, x, y)) or "inner")
     there = Element(1, "button", "Calendar", screen_rect=(10, 100, 80, 50))
     assert reader.click(5, there) is True and sent == [(5, 50, 125)] and reader.last_to == "inner"
-    assert reader.click(5, Element(2, "button", "moved", screen_rect=(10, 100, 80, 50))) is False
+    assert reader.click(5, Element(2, "button", "Calendar", screen_rect=(10, 100, 80, 50))) is False and reader.last_why == "moved"
     assert reader.click(5, Element(3, "button", "Calendar", screen_rect=(0, 0, 0, 0))) is False and len(sent) == 1
 
 
@@ -1534,9 +1534,10 @@ def test_an_event_that_never_shows_is_still_not_confirmed_and_is_not_made_again(
 OTHER = at(DAY, "19:00", "20:00", "Review")  # another event of that day, at that very time
 
 
-@pytest.mark.parametrize("where", ["above", "side", "event", "other day"])
+@pytest.mark.parametrize("where", ["above", "other day"])
 def test_a_more_that_can_not_hide_the_event_does_not_keep_the_look_from_saying_not_there(monkeypatch, caplog, where):
-    """The real Teams, 23 and 24 Dec 2026: "+N more" somewhere in every week, and so never "not there"."""
+    """The real Teams, 23 and 24 Dec 2026: "+N more" somewhere in every week, and so never "not there". One that is
+    proven to be elsewhere is set aside: above the hours that were read, or under another day's heading."""
     window = Window([OTHER], hwnd=5, kind="fields", more_at=where, heads=True)
     desk = Desk(App(window), monkeypatch)
     with caplog.at_level(logging.INFO, logger="voxling"):
@@ -1545,6 +1546,19 @@ def test_a_more_that_can_not_hide_the_event_does_not_keep_the_look_from_saying_n
     assert seen and all(line.split()[2] == "absent" and "collapsed" not in line for line in seen), seen
     assert "more all 1" in seen[0] and "on_day" not in seen[0], seen  # where it is, in counts
     assert out["data"].get("found") is False and "Day" not in window.pressed, out
+
+
+@pytest.mark.parametrize("where,told", [("side", "beside 1"), ("event", "in_box 1")])
+def test_a_more_that_is_only_placed_elsewhere_still_counts_for_the_day(monkeypatch, caplog, where, told):
+    """Where it is drawn proves nothing: beside the hours, or in an event's own box (the box of the meeting that
+    follows is where a fold under the event before it lies). The review of 2d63725."""
+    window = Window([OTHER], hwnd=5, kind="fields", more_at=where, heads=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my Teams calendar?", title=TITLE, when=WHEN, app="teams")
+    seen = looks(caplog)
+    assert seen[0].split()[2] == "unknown" and "collapsed True" in seen[0] and f"on_day 1 {told}" in seen[0], seen
+    assert out["data"].get("found") is None and out["summary"].startswith("Not known"), out
 
 
 def test_a_more_on_the_day_itself_still_keeps_it_from_saying_not_there(monkeypatch, caplog):
@@ -1591,7 +1605,7 @@ def test_an_event_that_is_not_among_the_folded_ones_is_not_there_once_the_day_vi
     seen = looks(caplog)
     assert seen[0].split()[2] == "absent" and "folded week" in seen[0] and "day_view button" in seen[0], seen
     assert all(line.split()[2] == "absent" for line in seen) and window.pressed.count("Day") == 1, seen
-    assert out["data"].get("found") is False and window.view == "day", out
+    assert out["data"].get("found") is False and window.view == "week", out  # and the week it had is back
 
 
 def test_a_list_of_views_without_day_is_shut_again_and_nothing_is_said_of_the_day(monkeypatch):
@@ -1606,8 +1620,8 @@ def test_a_list_of_views_without_day_is_shut_again_and_nothing_is_said_of_the_da
     window._more = no_day
     got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
     assert got.state == "unknown" and got.facts["day_view"] == "list without Day", got
-    assert window.pressed.count("views") == 1 and window.clicked == ["views"]  # each way once: the second shut it again
-    assert window.list_open is False and window.view == "week"
+    assert window.pressed.count("views") == 2 and window.clicked == []  # shut by the control and the way that opened it
+    assert window.list_open is False and window.view == "week" and not got.aside
 
 
 def test_a_new_event_behind_another_of_that_time_is_confirmed_in_the_day_view(monkeypatch, caplog):
@@ -1620,3 +1634,5 @@ def test_a_new_event_behind_another_of_that_time_is_confirmed_in_the_day_view(mo
     assert out["verified"] is True and out["data"]["saved"] is True, (out, seen)
     assert len(seen) == 1 and "folded week" in seen[0] and "reloads" not in seen[0], seen  # one look, and no turn for it
     assert window.entries == [OTHER, MADE] and window.pressed.count("Save") == 1
+    # a look that only confirms the save leaves the calendar in the view it had, with its list of views shut
+    assert window.view == "week" and window.list_open is False and "view_back list" in seen[0], seen
