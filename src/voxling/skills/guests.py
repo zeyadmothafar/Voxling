@@ -69,10 +69,10 @@ NO_ADDRESS = N_("Voxling has no email address for a guest, so nothing was saved.
 NOT_AS_APPROVED = N_("The event was saved, but its guest list is not what you approved.")
 USER_SENDS = N_("Voxling sends nothing: the meeting opens with them, and you press Send.")  # tr: under the question "Open the meeting "Lunch" with sam@example.com?" in Outlook or Teams
 STAYS_OPEN = N_("Voxling sends nothing: the meeting's form stays open for you to check and send.")  # tr: under the question "Add sam@example.com to "Lunch"?" for a meeting in Outlook or Teams
-# Under a question whose guests are the ones of the card that the user just answered with something else than a plain yes.
-# Only on a card that a spoken "yes" can approve: every guest has an address, and no guest's name sounds like a yes.
-SAME_AGAIN = N_('These are the same guests as before ({n}). Say only "yes" to go on with all of them, or say who to take out or add.')  # tr: under the question of the guest card, when the same guests are asked about a second time; {n} is how many guests
-SAME_GUESTS = N_("These are the same guests as before ({n}).")  # tr: under the question of the guest card, when the same guests are asked about a second time and something is still open; {n} is how many guests
+# Under a question whose guests are the ones of the card that the user just answered with something else than a plain no.
+# It never says that a yes can be said: only the card's Yes button invites anyone (fourth review, 25 Dec 2026).
+SAME_GUESTS = N_("These are the same guests as before ({n}).")  # tr: under the question of the guest card, when the same guests are asked about a second time; {n} is how many guests
+NOT_PRESSED = N_("Guests are invited only with the Yes button on their card, so nothing was saved.")  # tr: why a step did not work
 TAB_LEFT = N_("A new-event tab that Voxling opened to look a name up is still open, with nothing saved in it. You can close it.")  # tr: on the guest card and under its question: Voxling opened a blank "new event" page in the browser to read the calendar's suggestions for a guest's name, and could not close it again
 
 
@@ -754,11 +754,7 @@ def reason(plan: Any) -> Any:
     points, notice = open_points(plan), notice_of(plan)
     again: Any = ""
     if isinstance(plan, dict) and plan.get("guest_again"):
-        guests = of(plan)
-        # "Say only yes" only where a spoken yes can approve the card: every guest has an address, and "yes" is not what
-        # a guest may be called (``card_answer.safe_yes``; such a card names its own words).
-        plain = all(g.state == OK for g in guests) and not card_answer.safe_yes({"guests": [g.to_dict() for g in guests]})
-        again = fmt(SAME_AGAIN if plain else SAME_GUESTS, n=len(guests))
+        again = fmt(SAME_GUESTS, n=len(of(plan)))
     parts = [p for p in (again, points, notice) if p]
     return parts[0] if len(parts) == 1 else join(*parts) if parts else ""
 
@@ -773,8 +769,9 @@ def card(args: dict[str, Any]) -> dict[str, Any] | None:
     start = plan.get("new_start") or plan.get("start")
     app = str(plan.get("app") or args.get("app") or "")
     people = [g.to_dict() for g in of(plan)]
-    # A guest whose name sounds like a way to say yes: the one phrase per language that counts for this card.
-    yes = card_answer.safe_yes({"guests": people})
+    # A guest whose name sounds like a way to say yes: the one phrase per language that counts for this card. Only
+    # where a spoken yes approves a card at all, which it does not (``card_answer.SPOKEN_YES``).
+    yes = card_answer.safe_yes({"guests": people}) if card_answer.SPOKEN_YES else {}
     return {
         "kind": guest_card.KIND, "token": str(plan.get(TOKEN) or ""),
         "title": str(plan.get("new_title") or plan.get("title") or ""),
@@ -805,12 +802,33 @@ def _answered(g: Guest, text: str, typed: str = TYPED) -> Guest:
                    name=option["name"] if option is not None else "", options=[])
 
 
+class NotPressed(Exception):
+    """The card of these guests was not approved with its own Yes button: nobody on it is invited."""
+
+
+def unpressed(skill: str, nothing: str = "Nothing was saved") -> SkillResult:
+    """A step with guests ran without the press of its card's Yes button (``settle``): nothing is saved, and the model
+    is told why and what to do."""
+    log.info("guests: the card's Yes button was not pressed for this step: nothing is saved")
+    return SkillResult(
+        False, f"{nothing} and nobody was invited: guests are invited only when the user presses the Yes button on the "
+        f"guest card, and it was not pressed for this step. Call {skill} again so that the card comes up, and tell the "
+        "user to press Yes on it. Never say that anyone was invited.", {"reason": "card", "saved": False}, error=NOT_PRESSED)
+
+
 def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
     """(the guests as the user approved them, the ones who still have no address). The guests are the plan's, which the
     question named, with what this very card held when its Yes was pressed: a typed address takes the place of the one
-    that was there. Nothing else comes in here: a yes that was spoken approves the card as its question named it
-    (``guest_card.seal``), and what was typed on an earlier card is in the plan or nowhere (``found``)."""
-    answers = guest_card.take(str(plan.get(TOKEN) or ""))
+    that was there. Nothing else comes in here: what was typed on an earlier card is in the plan or nowhere (``found``).
+
+    ``NotPressed`` when this card's own Yes button was not pressed (``guest_card.press``). Four reviews each found a
+    way to a yes that was no yes to every guest: a spoken line, an ``act`` line whose question named nobody. So the yes
+    is not taken from whoever asked: the one place that turns a card into guests takes it from the card itself, once."""
+    token = str(plan.get(TOKEN) or "")
+    if not guest_card.pressed(token):
+        guest_card.drop(token)
+        raise NotPressed
+    answers = guest_card.take(token)
     out: list[Guest] = []
     for i, g in enumerate(of(plan)):
         if i in answers:

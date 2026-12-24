@@ -10,6 +10,11 @@ The yes itself travels like every other yes (``Bridge.confirmAnswered``). What t
 card puts it under the card's token as it changes (``put``), and the skill takes it once when it runs (``take``). So a
 yes pressed on the card counts with what the card holds at that moment.
 
+Only the card's own Yes button approves it (fourth review, 25 Dec 2026). The press leaves a mark under the card's token
+(``press``), and the skill takes guests from no card without it (``pressed``, in ``skills.guests.settle``): whatever
+says yes on the way (a spoken line, the model's ``confirm``, a workflow, Allow everything, an approval of another card),
+nobody is invited by it.
+
 A spoken line that is neither a plain yes nor a plain no takes the card away (``withdraw``): only a new card can be
 approved. What was typed on the old one goes to the next card of the same event and the same request, and to no other
 (``belongs``, ``carried``): there it is the guest's address in the question itself, so a yes never invites an address that
@@ -43,6 +48,7 @@ MAX_KNOWN = 2000
 _lock = threading.Lock()
 _answers: dict[str, tuple[float, dict[int, str]]] = {}
 _sealed: dict[str, float] = {}  # cards that a spoken yes approved as their question named them: nothing typed later counts
+_pressed: dict[str, float] = {}  # cards whose own Yes button was pressed, until the skill takes the press (once)
 _cards: dict[str, tuple[float, str, str]] = {}  # a card's token -> (when, the event it is for, the request it is for)
 # What a card that was taken away leaves for the next card of the same event: (when, the request, who was on it, what
 # was typed on it by the words that were said for the guest).
@@ -74,6 +80,29 @@ def put(token: str, answers: dict[int, str]) -> None:
             _answers[str(token)] = (now, clean)
 
 
+def press(token: str) -> None:
+    """The card's own Yes button was pressed: the one thing that approves a guest card. Called by the card
+    (``ui.guest_card``), and by nothing else in the app."""
+    if not token:
+        return
+    now = time.monotonic()
+    with _lock:
+        _old(_pressed, now)
+        _pressed[str(token)] = now
+
+
+def pressed(token: str) -> bool:
+    """The skill, once: was this card's Yes button pressed? A press approves one run of one card: it is used up here.
+    A card that a spoken yes sealed counts only where a spoken yes may approve at all (``card_answer.SPOKEN_YES``)."""
+    from voxling.core import card_answer
+
+    with _lock:
+        got = _pressed.pop(str(token or ""), None)
+        spoken = _sealed.get(str(token or "")) if card_answer.SPOKEN_YES else None
+    now = time.monotonic()
+    return any(when is not None and now - when <= KEEP_S for when in (got, spoken))
+
+
 def take(token: str) -> dict[int, str]:
     """The skill, once: what the card held when the user said yes. {} when nothing was typed or chosen on it."""
     with _lock:
@@ -101,6 +130,7 @@ def drop(token: str) -> None:
     with _lock:
         _answers.pop(str(token or ""), None)
         _cards.pop(str(token or ""), None)
+        _pressed.pop(str(token or ""), None)
 
 
 def _said(guest: dict) -> str:
@@ -128,16 +158,23 @@ def belongs(token: str, event: str, job: str) -> None:
         _cards[str(token)] = (now, str(event), _flat(job))
 
 
-def withdraw(card: Any) -> None:
+def withdraw(card: Any, said: Any = "") -> None:
     """The user answered a card with something else than a plain yes or no: the card is gone, and nothing on it is
     approved any more. Who was on it and what was typed on it are kept for the next card of the same event and request
-    (``carried``); for a card that is bound to none (``belongs``), nothing is kept."""
+    (``carried``); for a card that is bound to none (``belongs``), nothing is kept. ``said``: the line that took it away.
+    When it says no, or that something is wrong (``card_answer.rejects``), what was typed is not kept either: an address
+    the user has just turned down in words is not named to them again (fourth review, 25 Dec 2026)."""
+    from voxling.core import card_answer
+
     guests = [g for g in (card.get("guests") if isinstance(card, dict) else None) or () if isinstance(g, dict)]
     token = str(card.get("token") or "") if isinstance(card, dict) else ""
     answers = take(token)
     typed = {_said(guests[i]): text for i, text in answers.items() if 0 <= i < len(guests) and _said(guests[i])}
+    if card_answer.rejects(said):
+        typed = {}
     now = time.monotonic()
     with _lock:
+        _pressed.pop(token, None)
         where = _cards.pop(token, None)
         _old(_carry, now, CARRY_S)
         if where is not None:
@@ -165,6 +202,7 @@ def forget() -> None:
         _carry.clear()
         _cards.clear()
         _sealed.clear()
+        _pressed.clear()
         _known.clear()
 
 
@@ -306,4 +344,5 @@ def seconds(request: Any, usual: float) -> float:
 
 
 __all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "belongs", "carried", "drop", "for_history", "forget",
-           "kept_out", "mask", "new_token", "of", "peek", "put", "remember", "seal", "seconds", "take", "withdraw"]
+           "kept_out", "mask", "new_token", "of", "peek", "press", "pressed", "put", "remember", "seal", "seconds", "take",
+           "withdraw"]

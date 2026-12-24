@@ -623,7 +623,14 @@ ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doin
 def _screen_question(pc: "Pending") -> str:
     """The note for a screen job's question: one fixed line to say, once. The job goes on by itself after the answer,
     so nothing is left for the model to do but that one sentence (22 Dec 2026: told to ask "in a few words", it asked
-    the same thing in other words again and again)."""
+    the same thing in other words again and again). A guest card's question is never cut, and it is not one to say
+    yes to: its guests are named whole and the user is sent to the card's Yes button (``question_for_voice``)."""
+    from voxling.core import guest_card
+
+    if guest_card.of(getattr(pc, "request", None)) is not None:
+        what, how = question_for_voice(pc)
+        return (f"[Voxling] The screen job stopped at a guest card: {what}. {how} Then stop and stay silent: the job "
+                "goes on by itself once they press Yes or No on the card. Call no tool for it.")
     line = " ".join(clip(pc.what, 160).split()).rstrip(".?!؟ ")
     why = " ".join(clip(pc.why, 200).split())
     return (f"[Voxling] The screen job is waiting for the user's yes. Say exactly this one question, in the user's language, "
@@ -706,7 +713,22 @@ def guests_ask(n: int, card: Any = None) -> str:
     """What the voice is told to do for a question that has a guest card. The user's yes covers every guest on the card,
     so the question they hear names every one of them, or says how many there are: never only the first few (review of
     24 Dec 2026: on the hand-over path the question was cut at 200 characters and asked "in a few words", so a sixth
-    guest was invited by a yes to five). ``card``: the card itself, for the words that count as its yes (``yes_words``)."""
+    guest was invited by a yes to five). ``card``: the card itself, for the words that count as its yes (``yes_words``).
+
+    Since the fourth review (25 Dec 2026) nothing the user says approves a guest card: the voice names the guests and
+    sends the user to the card's Yes button (``GUESTS_BUTTON``). The older wording is for ``card_answer.SPOKEN_YES``."""
+    from voxling.core import card_answer
+
+    if not card_answer.SPOKEN_YES:
+        if n <= GUESTS_EACH:
+            return ("Tell the user aloud now, before saying or doing anything else: name every guest of this question, "
+                    "each with the whole address as it is written here (or say that it has none yet), and end by saying "
+                    "that they press Yes on the card to invite them. Leave nobody out: the card on their screen lists "
+                    "exactly these guests. " + GUESTS_BUTTON + " Say it once: never again while you wait.")
+        return (f"Tell the user aloud now, before saying or doing anything else: say that this has {n} guests, that the "
+                "card on their screen lists every one with the address, and that they press Yes on the card to invite "
+                "them. Name all of them or none of them, never only some. " + GUESTS_BUTTON + " Say it once: never "
+                "again while you wait.")
     plain = GUESTS_PLAIN + yes_words(card)
     if n <= GUESTS_EACH:
         return ("Ask the user aloud now, before saying or doing anything else: name every guest of this question, each "
@@ -735,7 +757,19 @@ def yes_words(card: Any) -> str:
             "written and not translated: " + ", ".join(words) + "; or the Yes button on the card.")
 
 
-# How an answer to a guest card is taken (``answers.answer_to_card``), so that the question is asked as one for a yes or no.
+# A guest card is approved only by its own Yes button (``card_answer.SPOKEN_YES``): what the voice is told with its question.
+GUESTS_BUTTON = ("Only the Yes button on that card invites them: nothing the user says or types does, and you cannot "
+                 "approve it for them. If they say yes, the card stays and nothing is saved until they press Yes on the "
+                 "card. Any other answer (a name, \"only\", a question) takes the card away, nothing is saved, and you "
+                 "are told their words. Never say that anyone was invited before the result says so.")
+# The sentence the user hears when they say yes to a guest card (once for a card), and what the model is told with it.
+PRESS_YES = "To invite them, press Yes on the card."
+PRESS_YES_NOTE = ("Guests are invited only with the Yes button on the guest card, which is still on their screen: nothing "
+                  "said or typed approves it, and nothing is saved yet.")
+PRESS_YES_SAY = (f"Say only this now, once, in the language you speak with them: \"{PRESS_YES}\" Do not ask the question "
+                 "again, do not call the step again, and never say that anyone was invited.")
+
+# How an answer to a guest card was taken while a spoken yes could approve one (``answers.answer_to_card``).
 GUESTS_PLAIN = ("Only a plain yes, said after you asked, invites them: any other answer (a name, \"that one\", \"only\", "
                 "a question) takes the card away, nothing is saved, and you are told their words.")
 
@@ -790,6 +824,7 @@ class Pending:
     hold: asyncio.Future | None = None  # ... and the wait that ends it
     held_at: float = 0.0  # ... when its newest line was finished
     again: bool = False  # ... the voice was told once that a yes did not count (said before the card came up)
+    told_press: bool = False  # a guest card: the user was told once to press Yes on it (``PRESS_YES``)
     why_changed: str = ""  # ... why a line that reads as a yes took the card away: "name" | "typed" | ""
     line_before: str = ""  # the user's line still being written out when the question went up: no answer to it
     run: asyncio.Future | None = None  # the executor running the line
@@ -859,6 +894,14 @@ def _no_reason(pc: Pending) -> str:
     if pc.how == "changed":
         from voxling.core import guest_card
 
+        from voxling.core import card_answer
+
+        if guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+            # The card is gone with this answer. Whatever they meant, the way on is a new card and its Yes button.
+            return (f'the user answered "{said}" instead of pressing a button on the guest card, so the card was taken '
+                    "away, nothing was saved and nobody was invited. If their words change the guests or the event, call "
+                    "the step again with exactly what they want now. If they only meant yes, call it again unchanged and "
+                    "tell them to press Yes on the card: only that button invites anyone")
         if guest_card.of(pc.request) is not None:
             # The card is gone with this answer: nothing on it can be approved any more, by this line or a later yes.
             if pc.why_changed == "typed":
@@ -3095,8 +3138,14 @@ class LiveTools:
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
                 _kind("needs_confirmation")
+                from voxling.core import guest_card
+
                 if pc.request.get("secure"):
                     label = pc.what  # never the typed text
+                elif guest_card.of(pc.request) is not None:
+                    # The line's own label was made before the guests were looked up: it names nobody, and says that
+                    # nothing is sent. The step is told by its question, which names every guest.
+                    label = pc.what
                 pc.lines, pc.index, pc.rest, pc.obs = lines, i, list(cmds[k + 1:]), obs
                 pc.label, pc.results, pc.ink_only = label, results, ink_only
                 results.append(f"{label}: waiting for the user's answer.")
@@ -3190,6 +3239,8 @@ class LiveTools:
 
     async def _raise_confirm(self, request: dict) -> bool:
         """The executor wants the user's yes for the line it is running."""
+        from voxling.core import guest_card
+
         loop = asyncio.get_running_loop()
         self._seq += 1
         screen = IN_SCREEN.get()
@@ -3198,8 +3249,11 @@ class LiveTools:
             # A password: the executor's own title never carries the text ("Type into the password
             # field"); the model's words for the line may.
             label = str(request.get("title") or "this step")
-        elif screen:
-            label = str(request.get("title") or "this step")  # never the words of the act line before the job
+        elif screen or guest_card.of(request) is not None:
+            # A screen job: never the words of the act line before the job. A guest card: always the runner's own
+            # question, which names every guest by the whole address. An ``act`` line's label for it named nobody and
+            # said "without sending anything" (fourth review, 25 Dec 2026).
+            label = str(request.get("title") or "this step")
         else:
             label = self._cur_label or str(request.get("title") or "this step")
         label = _scrub(label)
@@ -3288,6 +3342,13 @@ class LiveTools:
 
     @staticmethod
     def _decide(pc: Pending, approved: bool, how: str) -> None:
+        if approved and how != "click":
+            from voxling.core import card_answer, guest_card
+
+            if guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+                # Whatever led here: a guest card is approved by its own Yes button and by nothing else.
+                log.warning("live: a yes that is not the card's button (%s) was not taken for a guest card", how)
+                return
         if not pc.decision.done():
             pc.how = how
             pc.decision.set_result(approved)
@@ -3734,6 +3795,10 @@ class LiveTools:
         answer = answer_to_card(lines, "", card)
         if answer is None:
             return  # polite words alone: the card stays, and a yes that is held goes on waiting
+        if answer == YES and not card_answer.SPOKEN_YES:
+            # Nothing said or typed approves a guest card: it stays up, and the user is told once to press Yes on it.
+            self._press_yes(pc)
+            return
         if answer == YES:
             if not pc.held and not self._after_card(pc, typed):
                 self._yes_too_early(pc)
@@ -3751,6 +3816,16 @@ class LiveTools:
         pc.why_changed = "name" if len(lines) == 1 and card_answer.beaten(words, card) else ""
         self._take_card_away(pc, card)
 
+    def _press_yes(self, pc: Pending) -> None:
+        """The user said (or typed) a plain yes to a guest card. The card stays and nothing is saved; they hear once,
+        in their language, that guests are invited only with the card's Yes button. A second yes gets no second
+        sentence: the card just stays."""
+        log.info("live: a yes was said to a guest card; only its Yes button invites, so the card stays")
+        if pc.told_press:
+            return
+        pc.told_press = True
+        self.h.note(f"[Voxling] The user said yes. {PRESS_YES_NOTE} {PRESS_YES_SAY}")
+
     def _take_card_away(self, pc: Pending, card: dict) -> None:
         """The card goes, nothing is saved, and the voice gets the user's words. What was typed on it is kept for the
         next card of the same event and request (``guest_card.withdraw``), and the line itself is from now on part of
@@ -3759,7 +3834,7 @@ class LiveTools:
 
         if pc.decision.done():
             return
-        guest_card.withdraw(card)
+        guest_card.withdraw(card, pc.said)
         if pc.why_changed != "typed":
             drafts = getattr(pc.work, "drafts", None) or self.skills.drafts
             said = getattr(drafts, "said", None)
@@ -4137,6 +4212,16 @@ class LiveTools:
             pc.model_waiting = True
             self._decide(pc, False, "model")
             return await self._await_continuation(pc)
+        from voxling.core import card_answer, guest_card
+
+        if not pc.decision.done() and guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+            # A guest card: no yes that the model heard approves it, so nothing waits for one here.
+            _kind("waiting_for_yes")
+            say = "" if pc.told_press else " " + PRESS_YES_SAY
+            pc.told_press = True
+            return {"ok": False, "waiting": True, "error": f"{PRESS_YES_NOTE}{say} How it ends comes in a [Voxling] "
+                                                             "note once they press Yes or No on the card: do not call "
+                                                             "confirm for this step again."}
         pc.model_waiting = True
         if not pc.decision.done():
             # The model heard the audio; Voxling's own transcript of the "yes" may be a moment behind.

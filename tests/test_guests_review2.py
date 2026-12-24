@@ -50,6 +50,17 @@ from voxling.skills.base import SkillContext
 from voxling.ui import guest_card as ui
 from voxling.ui import i18n
 
+
+@pytest.fixture(autouse=True)
+def spoken_yes(monkeypatch):
+    """These tests hold the table and the timing of a spoken yes. Since the fourth review (25 Dec 2026) a spoken yes
+    approves no guest card (``core.card_answer.SPOKEN_YES`` is False: tests/test_guests_review4.py). They run with the
+    switch on, so that the code which is kept for the day it may be turned on stays as this review left it."""
+    from voxling.core import card_answer
+
+    monkeypatch.setattr(card_answer, "SPOKEN_YES", True)
+
+
 ME, X = "me@example.com", "stranger@example.com"
 REQ = "Create an event called Budget review on Friday at 7 pm in my Google calendar and invite "
 ASKED = 'Save "Budget review", Friday 25 December 2026, 19:00, and invite them. ' + INVITES
@@ -311,10 +322,10 @@ def test_the_same_guests_again_are_asked_about_in_a_way_that_a_plain_yes_answers
         return first["needs_confirmation"], again["needs_confirmation"], gone
 
     first, again, gone = live.run(main())
-    same = str(i18n.tr(G.SAME_AGAIN, n=2))
+    same = str(i18n.tr(G.SAME_GUESTS, n=2))
     assert gone and same not in first["why"] and first["what"] == again["what"]
     assert again["why"].startswith(same) and INVITES in again["why"], again["why"]
-    assert '"yes"' in same and "who to take out or add" in same
+    assert "yes" not in same.lower(), "the line never says that a yes can be said (fourth review)"
     assert made(page).people == (SARA, OMAR) and page.invited == [SARA, OMAR]
 
 
@@ -323,7 +334,7 @@ def test_another_list_is_not_called_the_same_and_the_sentence_is_said_once(monke
     guest_card.withdraw({"token": "", "guests": [G.Guest("Sara", SARA, "list", "Sara Ahmed").to_dict(),
                                                  G.Guest(OMAR, OMAR, "given").to_dict()]})
     plan = G.found([G.Guest("Sara", SARA, "list", "Sara Ahmed")], emails=True)
-    assert "guest_again" not in plan and str(i18n.tr(G.SAME_AGAIN, n=1)) not in str(G.reason(plan))
+    assert "guest_again" not in plan and str(i18n.tr(G.SAME_GUESTS, n=1)) not in str(G.reason(plan))
     again = G.found([G.Guest("Sara", SARA, "list", "Sara Ahmed"), G.Guest(OMAR, OMAR, "given")], emails=True)
     assert "guest_again" not in again, "a card that was taken away counts for the next card only"
 
@@ -782,12 +793,14 @@ def test_an_unsaid_address_chosen_on_the_card_is_from_the_card_and_never_called_
     token = guest_card.new_token()
     plan = {G.KEY: [G.Guest("Sara", options=[{"name": "", "address": SARA, "source": "passed"}]).to_dict()], G.TOKEN: token}
     guest_card.put(token, {0: SARA})
+    guest_card.press(token)  # the card's Yes button
     settled, missing = G.settle(plan)
     assert not missing and [(g.address, g.source, g.name) for g in settled] == [(SARA, "typed", "")]
     # ... while someone of the list who was chosen there is from the list.
     token = guest_card.new_token()
     plan = {G.KEY: [G.Guest("Sara", options=[{"name": "Sara Ahmed", "address": SARA, "source": "list"}]).to_dict()], G.TOKEN: token}
     guest_card.put(token, {0: SARA})
+    guest_card.press(token)
     settled, _missing = G.settle(plan)
     assert [(g.address, g.source, g.name) for g in settled] == [(SARA, "list", "Sara Ahmed")]
 

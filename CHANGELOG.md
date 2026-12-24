@@ -28,17 +28,19 @@ draft releases.
   again and its guests are compared with what you approved; a difference is
   told plainly. The same list and the same card come before a meeting in
   Outlook or Teams, where you still press Send yourself. The people list stays
-  on this PC. Only a plain yes approves the card ("yes", "yes, invite them",
-  "yes, both"): the whole of what you say must be one of a fixed list of
-  plain yeses, said after the card came up, and Voxling waits a moment for
-  the rest of your sentence before it acts. Anything else you say to it
-  ("yes, just Sara", "yes, her", "that one", "only Sara", a question) takes
-  the card away and invites nobody: Voxling asks again with what you said. A
-  yes word that may be the name of a guest on the card ("okay" with Okan) is
-  not taken for a yes; the card then tells you which words count. What you
-  typed on the card is kept for the next question about the same event, and
-  that question names it. A spoken yes invites exactly the guests its
-  question named; the Yes button takes what the card shows. An address
+  on this PC. Guests are invited only when you press Yes on the card: nothing
+  you say or type approves it. Spoken approval of guests is off, by decision,
+  after four reviews each found a way for words that were no yes to everyone
+  to invite all of them. When you say yes, the card stays, nothing is saved,
+  and Voxling tells you once to press Yes on the card. A plain no takes the
+  card away. Anything else you say ("just Sara", "that one", a question) takes
+  it away too and invites nobody: Voxling goes on with what you said and
+  shows a new card. Whatever starts the step (a request by voice, a job in
+  the background, a workflow, Allow everything), the same card comes, and
+  without the press of its button nothing with a guest is saved. What you
+  typed on the card is kept for the next card of the same event, unless you
+  said that it was wrong. The Yes button invites exactly what the card shows
+  and its question names. An address
   counts as yours only when you said or typed it; one that came from
   anywhere else is offered on the card for you to choose, never taken, and
   never picks between two people of one name. The history of a job no longer

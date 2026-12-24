@@ -400,6 +400,8 @@ def answer_to_card(text: Any, question: str, card: Any, *, fresh: bool = True) -
     when the whole line is a line of one table (``card_answer``), and never when a word of it may be a guest's name.
     A plain no is ``NO``; polite words alone are None and leave the card up; any other line is ``CHANGED``, and the
     card is taken away. ``text`` may be several lines said one after another (``tools`` holds a yes for a moment).
+    Since the fourth review (25 Dec 2026) a ``YES`` approves nothing (``card_answer.SPOKEN_YES``): the card stays up
+    and only its Yes button invites; the rule that a guest's name beats the table is then left out.
 
     Three reviews on 24 Dec 2026. First a yes that named one guest invited all of them. Then names were weighed in
     the line, and "Just Sara." left the question open for the next "yes". Then names decided nothing, but the yes was
@@ -407,6 +409,6 @@ def answer_to_card(text: Any, question: str, card: Any, *, fresh: bool = True) -
     nothing over, and invited both. The grammar that ordinary questions are judged with is not used for a card."""
     if not isinstance(card, dict):
         return answer_kind(str(text or ""), question, fresh=fresh)
-    from voxling.core.card_answer import judge
+    from voxling.core import card_answer
 
-    return judge(text, card)
+    return card_answer.judge(text, card, names=card_answer.SPOKEN_YES)

@@ -1325,12 +1325,14 @@ def job_note(out: JobOutcome) -> str:
         ask = out.asking.get("needs_confirmation") or {}
         if ask.get("guests"):
             # A guest card: the yes covers every guest on it, so the question goes to the voice whole, with what it
-            # is to say of the guests (``tools.guests_ask``). Never the first 200 characters of it.
+            # is to say of the guests (``tools.guests_ask``). Never the first 200 characters of it. And no "after a yes
+            # call confirm": only the card's own Yes button approves it (fourth review, 25 Dec 2026).
             why = " ".join(str(ask.get("why") or "").split())
             return ("[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes: "
                     f"{str(ask.get('what') or 'a step')[:4000].rstrip('.')}. {why + ' ' if why else ''}"
-                    f"{ask.get('ask') or ''} After a yes call confirm with id {ask.get('id', '')!s} and approved true "
-                    "(no: approved false). The steps before it are done; once it has run, do what is left of the request.")
+                    f"{ask.get('ask') or ''} The step runs by itself once they press Yes on the card: call confirm "
+                    f"(id {ask.get('id', '')!s}) only with approved false, when they say no. The steps before it are "
+                    "done; once it has run, do what is left of the request.")
         return ("[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes: "
                 f"{str(ask.get('what') or 'a step')[:200]}. Ask them now in a few words; after a yes call confirm "
                 f"with id {ask.get('id', '')!s} and approved true (no: approved false). The steps before it are done; "
