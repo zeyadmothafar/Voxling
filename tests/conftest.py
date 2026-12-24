@@ -200,9 +200,27 @@ def _never_touch_the_real_browsers(monkeypatch):
     web_read._RECENT.clear()
     browsers.forget_session_choice()
     webmail.forget_presses()
+    webmail.forget_drafts()
+    webmail.forget_open_before()
+    # A stand-in mail page is the page the browser opens for a new email: it is not there while the skill looks at
+    # the emails that are open before it starts the browser (only one marked ``open_before`` is).
+    looked = webmail.open_before
+
+    def before_the_launch(ui, service, app=""):
+        from tests.test_browser_tasks import NOT_YET
+
+        NOT_YET[0] = True
+        try:
+            return looked(ui, service, app)
+        finally:
+            NOT_YET[0] = False
+
+    monkeypatch.setattr(webmail, "open_before", before_the_launch)
     yield
     browsers.forget_session_choice()
     webmail.forget_presses()
+    webmail.forget_drafts()
+    webmail.forget_open_before()
 
 
 @pytest.fixture(autouse=True)

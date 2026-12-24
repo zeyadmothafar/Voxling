@@ -14,10 +14,10 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` of 24 Dec and that branch's
-tip of the same day merged in; reviewed once, and the review's blocker and seven faults fixed; not merged into `main`; tried on
-stand-ins, and its real check run once in the real Google Calendar, where nothing with a guest was saved; never in the real Teams
-or Outlook).
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `f9c3643` merged in,
+which holds that branch at `65e9205` and the Gmail draft fixes; reviewed once, and the review's blocker and seven faults fixed;
+not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
+saved; never in the real Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
 list of names in the app or during the execution. Can the app type names and check the suggested names from Teams or Gmail calendar
@@ -146,6 +146,12 @@ the safety, consent, calendar-choice and verification tests (1,882 passed, 1 ski
 Four neighbouring tests passed an address the request's words did not hold (three files); their requests now say it, as a
 user's would. The check for "did the user say this address" reads a request's lines once and keeps the answer.
 
+After `main` at `f9c3643` was merged in (the guests branch at `65e9205`, the Gmail draft fixes), the same batches again: the
+calendar, Google, guests, real-check, strings and budget tests (1,975 passed, 13 skipped); the voice, job, runner and question
+tests (1,753 passed); the interface and packaging tests (463 passed); the safety, consent, calendar-choice and verification
+tests (1,882 passed, 1 skipped); and the mail, screen-typing and other files that merge changed (913 passed). The whole suite
+was not run as one.
+
 **The first real run** (24 Dec, by the main session, with `--guest-field --guest-lookup`; the user allowed the made-up name).
 Nothing was saved, the check's event was deleted and read as gone, and no page was left open; 50.6 s in all.
 - The look-up on a blank new-event page works on the real page: it opened, showed its guests field, was emptied and closed by
@@ -156,8 +162,9 @@ Nothing was saved, the check's event was deleted and read as gone, and no page w
   held and settled, and the field was emptied. The page names the account it is signed in to. Leaving that page asked whether
   to discard; Discard was known and pressed.
 - The step still counts as failed, for a reason that is not this branch's: the guest's own Remove was not taken. On the real
-  page it is a button named with the whole address, at the row's height, 40 px beyond the row's end. The Google guests session
-  is changing that rule.
+  page it is a button named with the whole address, at the row's height, 40 px beyond the row's end. That rule has since been
+  changed on the guests branch (the entry below; it is in this branch with `main` at `f9c3643`), and the main session reports
+  that in a later real run the guest was added and taken out at the first press.
 - Still not seen: how a line of the list reads for a name that exists. A made-up name has none and no check may type a real
   one, so only the user's own trial can show it.
 
@@ -179,263 +186,6 @@ Nothing was saved, the check's event was deleted and read as gone, and no page w
 
 **Left for Teams**: the skill does not fill in guests in a Teams or Outlook form for a meeting that is there, and reads no
 suggestions of Teams' people picker; both wait for the session that owns the Teams form.
-
----
-
-## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
-Status: Open (branch `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never in the real Google Calendar).
-
-**Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
-new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
-change that event"). The screen job that took over ran 62 s, typed the address four times, added nobody, and the user stopped it.
-
-**Why.**
-- **A change knew only a new name and a new time.** `calendar_change._plan` answered "nothing to change" for a call with attendees.
-  Guests, the place, the description and "open it" all went to the screen job.
-- **The screen job never made a guest of the text.** In Google Calendar an address in the guests field becomes a guest only with
-  Enter or a pick from the list under the field. Nothing told the job so, and nothing told it where the page stood.
-- **Six of the 14 seconds were a wait on the wrong week.** After Save the calendar showed this week, the event was in the next one,
-  and `Page.find` waited `SAVED_S` (6 s) for it to appear there. Each look at whether the page had gone back to the calendar also
-  took two snapshots of the controls (about 0.7 s each on the real page).
-
-**What changed**
-- `skills/spoken_address.py` (new): "sam at example dot com", "s a m underscore lee at gmail dot com", the same words in Arabic,
-  Spanish, French and Dutch, become a written address. Anything that is not surely one address is not guessed: the user is asked once
-  to spell or type it, and the second time is told that Voxling did not catch it.
-- `office.calendar_event`: `action: change` takes `attendees` (guests to add), `remove_guests`, `location` and `details`;
-  `action: open` shows the event's card. A call with attendees for the event made a moment ago adds them to it, and makes no second
-  event. In Teams and Outlook the skill still moves and renames the event, and says which part is not done there (see the review
-  below).
-- `google_calendar.py`, on the event's own page: the address goes in the guests field; a pick from the list under it when that names
-  exactly this address, else Enter posted to the browser window, and only when the page says the focus is in that field (Enter in
-  the title would save the page); then the page is read until it lists the guest. A page that shows the text without having heard
-  of it gets the address typed key by key once more. Save, Google's question about emails answered as the user said, and the event's
-  card read again: the result names the address and says whether an email went out. The description is typed with posted keys: on
-  a stand-in with a box of rich text, what UI Automation puts in it shows there and the page never hears of it.
-- **A new guest is always asked about.** One question that names every address, also when everything is allowed and when the
-  user said "without sending an invitation": then it says that no invitation is emailed, and Google's question gets "Don't send".
-  Removing a guest sends nothing and asks nothing: only a guest with exactly that address is taken out.
-- **A failure that helps.** When the page does not do it, the result says what is missing and where the page stands ("its own page is
-  open and NOT saved, with the address typed in the guests field and not added"), and gives the screen job its steps: type the
-  address once, pick the suggestion or press Enter once, look that the guest is listed, Save once, which answer to give.
-- **Speed.** `Page.elsewhere`: a page that shows another week is not waited on, the event's day is opened. `back_there` reads the
-  page's items only. A snapshot of the controls that is still good is used again (`Page.own_fields(known=True)`): seven in a row
-  became two when a guest is added. The log now says where the time went: `google calendar: change: saved in 7.1 s (page open 1.2,
-  filled 3.9, saved 1.2, looked 0.8); guests +1 -0, email sent; fields 4 in 1.0 s, fill 1 in 1.5 s, ...` (counts and seconds only).
-- The stand-in page (`tests/google_page.py`, `fixtures/google_calendar.html`) has the guests field, the list under it, guests as
-  rows of a tree with a Remove each, Google's question about invitation emails, a place, a description as a box of rich text, and a
-  calendar that shows this week again after Save.
-- **Typed text and the key before it never wait together** (found with the check below, in Chrome on the stand-in). With a key,
-  Chromium takes every character that waits behind it as that key's own. On a page that had just opened, the text posted after
-  "select all" was still waiting when the browser read the Ctrl key: it took the text for keys pressed with Ctrl, and typed
-  nothing. `Hands.write` now asks the browser whether it is reading its messages (`READING`, one message with a time limit)
-  before a key and after it, and sends each line of a text by itself, with Enter between two lines read before the next goes.
-- **A description of two lines.** A box of rich text reads back as its lines one after the other, with nothing between them
-  ("Two linesof text"). The skill took the right text for a wrong one, typed it again and gave up. What a box holds is now compared
-  without spaces and line breaks, and the card is asked for the first line.
-- **Three faults of the stand-in page itself**, which hid or made up failures: an empty box held its own name as text (the reader
-  gives an empty box as its name, and the page had taken that for its content); Enter in the description emptied the box (it is a
-  new line there); and a press could reach the page's server before the last character typed. All three are fixed, and the real
-  browsers run two more cases: a description with nothing else to fill, and one of two lines typed over an old one.
-- **A check for the real Google Calendar**, `scripts/real_checks/google_calendar.py`: run by hand with `--real`, only with the
-  user's go-ahead. It makes one event called "Voxling test" with a random code, two weeks ahead, reads it, opens it, changes its
-  name, time, place and description, deletes it and reads the day again. It stops when anything else than exactly one event carries
-  its title, says no to every question but the one that deletes its own event, never types a guest (unless `--guest-field` is
-  given: a made-up address, removed again, never saved), ends within three minutes, and writes counts, kinds, states and seconds
-  to a JSON file: nothing of the calendar or the screen. `tests/test_real_check_google.py` holds it to that on the stand-in.
-
-**The review of 24 Dec** (an independent reading of the branch before the merge; every finding was first made to fail in a test):
-- **A guest was saved with no question** when the words read as "no email": the address made from speech was never shown, and the
-  event went on that person's calendar. "Don't forget to send him the invite" read as "no email" too. Now every new guest is asked
-  about (`calendar_change.risk`), and `says_no_email` only chooses the answer to Google's question. The plan's key for it was
-  also the new-event path's (`invite`), so `events._risk` answered for it; it is `email` now.
-- **A guest was told by part of an address.** "ann@example.com" was found in the line of "joann@example.com": that person's Remove
-  was pressed, and an add was told as "was a guest already". `google_calendar.addresses_in`: the whole address, as a word of its own.
-- **Any new line with an emptied field counted as the guest.** A note of the page, or another person whom Enter took from the list
-  under the field, was told as "added", checked, with the invitation sent. Now only the exact address counts, or the line of the
-  entry that was picked because it held exactly that address. Enter is not pressed while the list offers other entries. When
-  something else got in, nothing is saved and no screen job goes on from that page.
-- **"Checked" for what was not seen.** A guest the page lists by name was "not among its guests"; a place that the card did not
-  show after Save was "its place is now". The first is now "can't be told"; the second is "saved, but the card does not show
-  it", not done.
-- **Teams and Outlook.** A call with a guest, a place or a description was refused whole, also the move it had always done, and
-  the screen worker got steps that ended in "click Send", which nobody had been asked about. The skill does its part again and
-  says what is left (`_with_left`). No job is told to send, in any calendar: with guests the form stays open for the user, and
-  Google's question about an email is left open when an email was asked for (`_last_step`). The user's yes is not handed on.
-- **A spoken address.** A written address is taken alone ("to sam@example.com" was tosam@example.com), two addresses are never
-  one, a name that begins with "to" or "add" and goes on is not read, a digit between the words of a name is not read, and a
-  digit's name counts in the language the signs were said in ("ms dos at ..." was ms2).
-- **Keys after the focus has left.** Each further line of a description begins with Enter: before it the focus and the time left
-  are read again, and the typing ends there (`Hands.write`, `go_on`).
-- **"Open" without the runner's tidying** made a second event: `events._event` knows it now, and refuses an action it does not know.
-- **The question shows every address** (three and "+2" before), says when the guests the event has may hear of the change, and
-  the spelling question is asked again for a later address (once per session before).
-- **The check for the real calendar**: `--browser` is required, the skill is given only that browser's windows whose title says
-  Google Calendar, no titles of tabs are read, nothing reaches the guests field without `--guest-field`, and a line for the result
-  is cut down to the skills' own words, this run's own title, day and times (single quotes were kept before).
-- **The check looked for its window once.** It is given a window only while the window's title says Google Calendar, and in
-  Chrome the title came up to a second after the page it names. Right after its event was made, one look found no window, the
-  check said "the calendar could not be read" and stopped, with its event left behind (the stand-in in Chrome, 3 of 5 runs
-  under pytest). It now waits for its window, 10 s at most (`WINDOW_S`), and writes how long it waited. It also knows a window
-  whose title carries the calendar's name elsewhere than at the start (how the real page of one event is titled is not
-  known), and says so. With no calendar open and another tab in front (the PC of the first real run) it opens its own tabs:
-  the tab that was there is not read, loaded again or closed (pinned in memory and in a real Chrome).
-- **A test nobody had run on this branch** (`tests/test_job_followups.py`) pins the words "with action delete or change" of the
-  prompt's bullet about corrections, which this branch had changed to "delete, change or open". The bullet keeps the pinned
-  words now: "with action delete or change (open: to show it)".
-- Left as it is: the month view opens the day's page in a new tab when the event's line is not on it, because "not there" is only
-  true of a day's own page.
-
-Measured after the review (the same stand-in page in Chrome, one to three runs each): a guest added 9.1 to 9.8 s (the change
-itself 7.4 s by the log, 7.1 s before; the rest is finding the event before the question), from the list under the field 6.9 to
-7.1 s, a guest taken out 5.1 to 5.4 s, place and description 9.0 s, a description alone 7.0 s, two lines typed over an old one
-8.4 to 8.8 s (one more read of the page before its second line), open 2.3 s, the whole check 50.8 to 53.6 s. As before the
-review, within the spread of one run. What is new for the user: "add a guest without an invitation" now waits for their yes.
-
-**The first run on the real Google Calendar** (24 Dec, the check, by the main session with the user away; it made one event
-"Voxling test ...", read it, opened it, changed its name, time, place and description, deleted it: all ten steps done, 77 s,
-nothing sent, nothing else touched). What the real page showed that the stand-in did not have:
-- **The guests and place boxes open a list, and read with their state.** The app's reader gives such a combo box as
-  "collapsed" when it is empty and as "its text, expanded" while its list is open. The check read both, empty, as a text that
-  was not their name (the stand-in's read as nothing, and as their own name). To the skill an address with its list open,
-  "sam@example.com, expanded", was not that address: it would have typed it again and given up, so no guest would have been
-  added whenever Google showed its suggestions. Made to fail first: with the stand-in's boxes reading as the real ones, 8
-  tests failed. `google_calendar.text_in` reads a box without the reader's state, for the guests, the place and the
-  description. Both stand-ins now have such boxes (in a real Chrome the check reports them as it did on the real page).
-- After Save of a new event the address names no view and no day (`/r?...`). The skill found the event all the same (the
-  day's page was opened); the stand-in has that address now (`after_save="bare"`), and a test for it.
-- The description reads as nothing when it is empty; the two dates are plain boxes, the two times combo boxes.
-- As on the stand-in: the titles (the page of one event too begins with "Google Calendar"), the addresses (`/u/N/r/day/Y/M/D`,
-  `/r/eventedit/ID`, `/r/trash`), an event's line (a button of six parts), the card's Edit, Delete and Close, the names of
-  the three boxes in English, UI Automation filling the title and the place, and posted keys typing the description.
-- The window's title came 0.6 s after its page there too (the wait of `d10a74d` was used).
-- **Where 9 to 12 s of a change go** (the real log; a rename, 11.4 s): finding the event on the calendar 1.2 s; opening its card
-  once for the question (guests? a series?) 3.1 s; its own page 1.8 s; filling 2.6 s; Save until the calendar is back 2.2 s;
-  the look afterwards 0.6 s (2.4 s when the card is opened again to read a place or a description). One read of the real page
-  takes 0.5 s and one snapshot of its boxes 0.43 s (0.15 s and 0.25 s on the stand-in): 14 reads are 6.6 s of the 7.1 s a
-  rename takes on its own page. Setting the focus takes 0.1 s on the real desktop (1.5 s on the hidden one). Nothing was
-  changed for speed.
-- Still not seen on the real page: whether Enter makes a guest of the address, what the list under the guests field offers,
-  how a guest's line reads, and Google's question about an email. The check never adds a guest.
-
-**The second run, with the guests field** (24 Dec, by the main session, the user having allowed it: a made-up address at
-example.com on the check's own event, never saved). Every other step done; the guest was added and could not be taken out.
-- **Adding works.** The address was put in the box, the list under it offered exactly one entry with that address, that entry
-  was pressed, and the guest was listed by the address. Enter was not needed, and nothing was typed key by key.
-- **What names a guest:** three kinds of things, a button, a row and a text. The stand-in had the row only.
-- **Why the guest stayed:** the file cannot say which button got the press, only this. No control of the page was named just
-  "Remove" at any read. A button whose name begins with a word for Remove was found at the first look, at the guest's height
-  (the focus was never put on the line), and pressed. Google's own button that takes the video meeting off (`xRemRtcBu`) was
-  on the page only after the guest was added: Google puts a meeting on an event that gets a guest. On the last read the page
-  still had its list of guests with two lines. The skill took the nearest button at that height that begins with Remove,
-  measured from whatever named the guest first, within a line's height above or below: that reaches a button of the other
-  column. So either the meeting's Remove was pressed (most likely), or the guest's own was and went unheard.
-- **Fixed for all three ways it can have been.** The Remove must be on the guest's own line (inside the row that names them,
-  or at its height a little beyond an end), and never one of the page's fixed controls (Google's own id). With none there, the
-  focus is put on the line and the line is read again. A press that leaves the guest listed is given once more with the focus
-  read to be on the line. And a guest whose line was a row is listed while a row names them: a note that says who was taken
-  out, with an Undo, is not the guest. Made to fail first: with the stand-in as the real page showed it, 15 tests failed on
-  `f869427` (13 new, 2 that were there).
-- **The page's Close** was not found by name (three presses in the step: Edit, the list's entry, Remove), so the page stayed
-  open. It is known by Google's own id (`xCancelBu`) now, before its name. Whether the page asks to discard when it is closed
-  the file cannot show: Close was never pressed. The stand-in can ask, and the check then answers Discard, on its own event's
-  page only.
-- **In a real Chrome** (the stand-in page): the focus that is put on a guest's line landed after a press that followed it at
-  once, so the second press waits until the snapshot of the controls says the focus is there (1.5 s at most).
-- **The check records next time**, as counts, kinds and sizes: what names the guest in the page's order, the line's size, and
-  of every button that begins with Remove where it is, whether it names the guest and whether it has a Google id; which one
-  the skill takes and which the rule before took; what still names the guest afterwards and the kinds of what is new on the
-  page; how the page's Close is known and what came up when it was pressed; of every control with a Google id whether
-  Voxling knows its name; and the roles of each kind of page.
-- Measured (Chrome, the stand-in, one run each): a guest taken out 5.8 s (5.2 to 5.4 before); with the Remove showing only
-  with the focus on the line 8.8 s; with a first press that goes unheard 10.4 s; the check with its guests step 66 s.
-- Not known still: which button the real page's guest has for Remove and what it is called, whether a press on it is heard
-  without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
-  to the user (it is not, today).
-
-**The second review** (24 Dec, an independent one, of the commits up to `eec9501`; stand-ins only). One blocker and six
-more points, each made to fail first.
-- **A Remove outside the guest's row could still be pressed, and the next press hid it (blocker).** The rule reached up to
-  four line heights beyond a row's end, and took any button without one of Google's ids whose name began with a word for
-  Remove. The real page has such a button for every notification of an event ("Remove notification"). With the guest's own
-  Remove not on the page yet, that button was the only candidate: it was pressed, the guest stayed, the guest's own was
-  pressed next, and the page was saved without its notification, told as "removed the guest", verified. Now a guest's Remove
-  is a button with its middle inside the guest's own row, named by a word for Remove alone or with nothing more than this
-  guest, with none of Google's ids, and the only such button in that row. A row that names other people too is nobody's own
-  line. When a press leaves the guest listed, the press that follows goes only to the very same button (its name, its id and
-  its place); when the line's Remove is another button by then, the first press went to something else, nothing more is
-  pressed and nothing is saved.
-- **After a Remove that did not take the guest out, no job goes on from that page.** It was handed to a screen job with
-  "click Save once": in the state of the second real run, a page without its video meeting or its notification.
-- **The stand-in pinned neither half of the rule.** Its lines were 24 px high with every other button far away. It has
-  lines 48 px high now, the notification's own Remove 80 px from the first guest's row at its height, a guest's Remove that
-  is on the page only while the focus is on the line (no control of the real page was named just "Remove"), the list under
-  the guests field lying over the guests, the page's boxes as things of the page, and the description's text on it. Each
-  half is pinned by itself: with Google's ids not looked at 4 tests fail, with no limit on the distance 4, with any name
-  that begins with Remove 8.
-- **What lists a guest** is a row of the page that is not inside one of its boxes. Any text that held the address counted:
-  with the address in the event's description, a new guest "was a guest already" and was never added.
-- **A job that goes on always says what to do.** For an event whose card did not open, a new guest went to the screen
-  worker as "Change the event ... in the calendar in Google Calendar: ." with no guest in it. It names every change now;
-  and since the skill's own question about the guest was never put, that job presses no Save and answers no question.
-- **Words said before a spoken name** were written into the address ("please add bob at example dot com" gave
-  pleaseaddbob@example.com). Every word that asks for a guest refuses the name now, wherever it stands before the name's
-  last word; "and" only at its start ("sandy and co" stays a name).
-- **The check for the real calendar.** A guests step that ran out of time ended as "timeout" with the page of its event
-  open, unsaved, and named nowhere: that page is closed without saving now, once the step's own hands are off it, and a
-  step of the skill's own that is cut off names its open page. A fact that cannot be worked out, or any other error, never
-  skips Close or the deletion, and a check that breaks says so and names what may be left. Without `--guest-field` the
-  card's Delete was refused as a guest's Remove in Spanish, French and Arabic (the same word), and the check's event was
-  left behind: a guest's Remove is a button of an event's own page. With the flag the guests field is open in the guests
-  step only, and a press on Save is refused in that step.
-- Smaller: the guests are read once more before Save (gone at one reading is not gone); Enter is pressed only with the
-  focus read anew; a place of the one word "collapsed" is not told as set already; a Close that takes longer than a card
-  takes to open is not a page left open; a lone new button called like Discard is not pressed.
-- Not known still: whether the real Remove is inside the guest's row (if it stands beyond the row's end, the skill leaves
-  it alone and the check says where it is), what it is called, and whether the focus that UI Automation puts on a line
-  shows it.
-
-**Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
-
-| | before | after |
-|---|---|---|
-| New event, this week | 2.7 s | 2.7 s |
-| New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
-| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 9.0 s |
-| Guest taken out | screen job | 5.5 s |
-| Place and description set | screen job | 9.0 to 9.3 s |
-| Description alone; two lines typed over an old one | screen job | 7.1 to 7.8 s; 8.5 to 9.0 s |
-| Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
-| Move to another day and time | 14.1 s | 12.5 to 13.4 s |
-| The whole check: made, read, opened, four changes, deleted, read again | | 51 to 57 s |
-
-All 29 cases of the stand-in pass in Chrome; the new ones, and the check, also in Edge and Brave. With two browsers and a test run
-started at the same moment, the first read of a page in a browser that had just started took 27 s once, and a move failed once
-for it: one browser at a time, four runs in a row were as in the table.
-
-On the hidden desktop every "set the focus" takes 1.5 s (the window can never be the active one there): that is 1.5 s of each guest,
-3 s of the place and description, and 6 s of the move. Whether it is so on the user's own desktop is not known; the new log line
-tells after one real try.
-
-With the real voice model (`scripts/job_brain_bench.py`, the made-up page in memory, seven runs, $0.50): a guest by a spoken
-address, a guest without an invitation, a guest the page offers in its list, a guest taken out, "open the event" and a new place
-were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to 11.9 s after it. No screen job in any of them.
-
-**Not known without the real Google Calendar**
-- The names of the guests, place and description fields and of a guest's Remove outside English (English: from public code that runs
-  on the page; the other four: the words of Google's help pages).
-- Whether the real guests field hears what UI Automation puts in it. If not, the skill types it with posted keys; that works on the
-  stand-in in Chrome, Edge and Brave, and was never tried on Google's own page. The same goes for the description.
-- How the real page lists a guest it knows by name, whether it drops a guest again while it looks the address up (the skill reads
-  the list again before Save, and the card after it), and what a Workspace account asks about guests outside the organisation
-  (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
-- Where the page lands after Save of a new event. Both ways are handled.
-
-Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_google_guests_review.py`
-and `tests/test_calendar_change_more.py` (the review), `tests/test_real_check_google.py`,
-and the cases "guest", "place and description", "description", "open" and "make, next week" of
-`tests/test_google_calendar_real.py`, which also runs the check (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
-`google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
 
 ---
 
@@ -767,6 +517,580 @@ boxes and of the event form's boxes (WhatsApp, Teams channels, other languages: 
 about); how long a reply takes for the picture of a maximised window. A box higher than one line is not watched for the same text
 twice. The same message to a third person is held back in an app whose title never changes and whose sent messages are not among
 its controls.
+
+---
+
+## 2026-12-24: The first run in the real Gmail stopped at its first look: an empty To box read as "collapsed"
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; the second run in the real Gmail, on 24 Dec, passed every step: no recipient was read, and the draft was written, read, copied, translated to Arabic right to left, brought back, given three attachments and discarded in 38 s).
+
+**Seen.** The check for the real Gmail (`scripts/real_checks/gmail_draft.py`) ran once and stopped itself after
+14.5 s, before any key: "a recipient shows", as a To box and a button. The draft had no recipient. It was discarded
+and seen to be gone; the clipboard was as before.
+
+**Cause.**
+1. The app's reader (`win/uia.py`) gives a box that opens a list its state as its value when it holds no text:
+   "collapsed", and "its text, expanded" while the list is open. Gmail's To box is such a box. The stand-ins had a
+   plain box. The same was found for Google Calendar's guests box today. This is not only the check: the skill's own
+   reading (`webmail.read_compose`, behind `web.mail_read`) gave the model an email to "collapsed".
+2. Something above the subject held an address and was a button: the account's own (its button under a name not
+   known here, or the sender's line). The check and the skill knew the account's button only by three English names.
+   The skill's reading listed such a button under the recipients shown.
+
+**Changed.**
+- `webmail.text_in`: the text of a box without the reader's state. Used for To, Cc and Bcc, by the skill and the
+  check.
+- `webmail.sender_own`: the account's own is told from a recipient by what it is on the page. By name (the account's
+  button in five more languages, the sender's line), or: every address it holds is the signed-in account's, as the
+  page's title names it, and it stands above the To line. The user's own address in the To line (an email to
+  oneself) still counts, and so does any address where the place or the account is not known.
+- The check remembers a control it knew as the account's own by its place (as a digest), for when the page scrolls and
+  the place cannot be told: in a hidden Chrome the stand-in scrolled as the files were attached, and stopped for it.
+- When the check stops for a recipient it now says what each was, without a word of it: its kind, where it stood,
+  whether it held the account's address, what it can do. It also says how the To box read, when the body first
+  showed, and how many boxes stood under the subject when the draft was found (the first run found no body by its
+  name at 5.9 s; the file cannot tell whether it was not drawn yet).
+- The stand-in page has the To box and the two controls of the account as the real page has them.
+
+**Tests.** `test_real_check_gmail.py`: 11 new (9 failed first), 65 on a made-up screen. In a hidden Chrome the
+stand-in's To box reads as its state, the whole check passes (36 s), and a real recipient still stops it. The mail
+tests and their neighbours pass (892 in three parts).
+
+**Not known.** Which control the button was (the result keeps no names). If it was neither named as the account's
+nor holding the address the title names, the next run stops again and says what it was.
+
+---
+
+## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+
+**Seen.** An independent reading of the branch (nothing was run) before its merge. The rule it was read against: the
+user must never lose the text of a draft. Each point below was first made to fail on a stand-in, then changed.
+
+1. **A draft the user had changed was written over with a kept text.** Translate to Arabic, bring back English, add a
+   paragraph by hand, "translate to Arabic": the Arabic from before was pasted without the model, the paragraph was
+   gone and kept nowhere, and the result said "restored".
+2. **A kept text could go into another email.** Texts were kept per browser window. Voxling writes email A, later
+   email B in the same window; "the previous one" on B pasted A's body and subject into B, and B had an undo step that
+   led to A.
+3. **An email that cannot be copied was made again from its lines whatever it held** (new on this branch): pictures and
+   tables dropped, a quoted message or a signature without "--" translated and flattened, a list point that reads as
+   two lines made into two points; and the read-back said "ok".
+4. **A change that went wrong and could not be undone left no copy of the text.** The old body was kept only after a
+   change that worked, and the last paste of the old body carried no plain text for an email read line by line.
+5. **A copy that put no HTML on the clipboard cost the user their clipboard**: it was not put back, and the next copy
+   saved the browser's text as theirs.
+6. **Files with names alike were all called attached when one arrived**: two names with the same first 24 characters,
+   "plan.pdf" beside "trip plan.pdf", the same name from two folders. And a page that took fewer names than it was
+   given was waited on for 30 s before the rest went in one by one.
+7. **A new email could land in a draft the user already had open** (as on main): the first Gmail window with an attach
+   button was "the new email", so a draft popped out into a window of its own got the new body and the files.
+
+Notes: thirty points read as thirty-six lines counted as proven whichever points the lines were part of; a skill
+given up at its time limit went on in its thread and pasted afterwards; the model could be waited for twice 150 s,
+longer than the skill's 240 s.
+
+**What changed** (`skills/webmail.py`, `core/mail_markup.py`, `core/mail_html.py`, `win/uia_text.py`)
+1. A kept text is pasted only into an email that is as Voxling left it: body and signature equal to the kept ones,
+   exactly. Otherwise a translation is made anew from the email as it is (the model is asked), and "the previous one"
+   or "the English one" first keeps the email as it is now, then pastes, and says so: "undo that" brings the user's
+   own text back. An email that cannot be read well enough to keep is left alone ("could not be copied").
+2. Each kept text says which email it is of. A new email is a new draft; "the previous one", a language and the undo
+   step look only at texts of the email that is open. An email Voxling did not write has none.
+3. The page reader now also says what a body holds that its lines do not tell (pictures, tables, rules, quoted
+   messages), where the page marks a signature or a quoted message (Gmail's and Outlook's own class names and ids,
+   which Chrome hands to UI Automation: measured in Chrome out of sight), and which list point each line is part of.
+   An email with any of the first is not made again from its lines; nor is one whose rich read fails. Lines of one
+   point are joined with a line break. A signature the page marks is cut there and kept as it is.
+4. The old body is kept before the paste, not after. When a paste stays wrong and is not undone, the text from before
+   is held for that email, the model is told so, and "the previous one" puts it back. The last paste of the old body
+   has its plain text made from the lines.
+5. Whenever the clipboard changed after Voxling's own key, its counter is noted, so the user's clipboard is put back.
+6. Of the files whose chips cannot be told apart by the start of their names, the first goes in by itself, where
+   the rise of its own count shows it. When its chip then holds its whole name, the others like it go in through one
+   file window, each proven by a chip with its own whole name. A name longer than the first one's (it may be cut: the
+   page reader keeps 80 characters of a control's name) or inside another name goes in by itself, as does every one
+   when the page does not show whole names. A batch is given up 3 s after the last new chip, or after 10 s without any.
+7. Before the browser gets the address, Voxling notes which emails are open and what each shows (recipients, subject
+   and text, as a digest: no word of the user's is kept; not the window's title, which counts unread mail). Such an
+   email is never taken for the new one while it shows what it showed; an edit or an attachment that follows goes to
+   the new email, and to nothing while the new one has not shown yet. When the change went into Voxling's email while
+   the other one stood in front of it, the model is told, so it can say which email was changed. Once the new one
+   was seen and is gone, the user's "this email" means the one that is open.
+- A line counts as part of a written list point only together with the other lines of the same page point.
+- A skill that is given up tells its thread, which ends before its next paste, press or key (never between clearing
+  a body and pasting into it). The model has 120 s for both of its calls together and is cancelled then.
+
+**Measured.** On stand-ins (the fake clock of the tests; whole-page reads are 0.6 to 0.75 s each in the real Gmail).
+
+| | Before | After |
+|---|---|---|
+| Three files, a page that takes one name per file window | 30.9 s | 3.7 s |
+| Six files with names alike in their first 24 characters (Chrome out of sight) | 4.7 s, and one chip counted for all six | 9.3 s, each one proven (25.7 s when each went in by itself) |
+| Six files with names of their own (Chrome out of sight) | 4.7 s | 4.7 s |
+| A new email, no other email open: reads of the whole page | 3 | 3 |
+| A new email while a draft of the user's is open in another window | 23 reads, all of the user's draft, which got the body | 1 read of that draft before the launch (2 in a real browser), 3 of the new email |
+| The longest a translation can take by the constants | about 100 s and twice 150 s for the model: over the skill's 240 s | about 100 s and 120 s: it ends by itself, with a reason |
+
+Other longest cases as the review computed them from the constants (bringing a text back 63 s, a new body 90 s, six
+files 72 s) are unchanged and inside the limit. A call that passes the limit all the same now ends its thread before
+the next change of the page.
+
+**The check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, still not run there):
+- The subject is named as left behind from the moment the address is opened (in the result on disk too), until the
+  draft was seen to leave the page at the discard button and the search of the drafts, standing still, lists none.
+  A draft that never showed is named whatever the search says: nothing proves the search would have listed it.
+- A window is trusted only while its title holds this run's code, or its page showed the subject in one field half a
+  second ago at most. A title that stayed the same is no proof: every email being written may have the same one.
+- With another email being written in a Gmail window, the check opens nothing and touches nothing
+  (`stopped: other_email_open`; the made-up page of that email counted no key, click or focus).
+- A new step clears the body and brings it back with Ctrl+Z, and the result has a part `to_verify` with what the run
+  saw of each thing only the real Gmail can tell.
+- Found with the slow page (`--stand-in heavy`): while a file window is open, a read of the browser window is filled by
+  the file window's own controls, so the subject's field is not in it and the new rule stopped the check there. A
+  file window is now filled when a press of this run on the attach button came before it (each such press is made on
+  the page as just seen; the browser window takes no input until the file window closes), and the draft is looked
+  for up to 4 s before the check decides that it cannot discard it.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether Gmail's page
+gives its signature and quote classes to UI Automation as the made-up page in Chrome does (a plain indented quotation
+is recognised by a name that is in the browser's language); what the chips' names hold; whether the body's box stays
+the same control after a paste; whether a compose window's title holds the subject. A change of formatting only
+(bold, a colour) by the user is not seen as a change of the draft. An email in a tab that does not show cannot be
+seen before the launch; it cannot be written into either. Each posted key still holds Ctrl for 0.35 s; an Enter typed
+by the user in that moment would be Ctrl+Enter, as on main.
+
+**Tests.** `test_mail_text_kept.py` (45: each finding with the scenario of the review), three more in
+`test_uia_text_read.py`, `test_real_check_gmail.py` (54 on a made-up screen, and seven whole runs of the check in a
+real browser, opt-in: all pass, the slow page in 93 s of its 165). The older real-browser tests (opt-in, Chrome, Edge
+and Brave): 38 of 39 passed, and the one that did not (a posted click that opened no file window in Edge, while other
+tests ran beside it) passed when run again by itself. The mail tests and their neighbours pass (1,785 in seven
+parts); the five languages are complete. No model call was paid for in this round.
+
+Found on the way: `test_unknown_press.py` (a test of another fix) replaces the wait for the file window with a
+stand-in that takes two arguments, and the press loop has given it a third since the first round of this branch, so
+that test failed on the branch unnoticed. Its stand-in now takes the third. Two tests that read this PC itself fail
+the same way with main's code today and are not of this work: what is playing (`test_skills_media.py`), and a limit of
+300 ms on reading a window, which took 317 to 329 ms (`test_win_uia.py::test_snapshot_timings`).
+
+## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `ef71758` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+
+**Seen.** One morning, in Gmail in the browser:
+- A new email with six headings, thirty list points and six Word files took 83.5 s, 64.5 s of it in the email. The log:
+  "pasting the body (try 1): other", undone, "(try 2): layout", "written h6 p0 li30 blank11; shown h6 p0 li36 blank0", and
+  the body was "not confirmed". Attaching took 39 s: two presses of the attach button opened nothing, and then each
+  file had a file window of its own.
+- "Translate the email body to Arabic", twice: "the open body could not be copied", and nothing changed.
+- "Bring back the English one" worked, in 27 s: a Word file was read again and its text written again.
+- From the day before: an Arabic numbered list was read back wrong, and a right body was undone.
+
+**Why.**
+- **A key posted while another program had the clipboard open is lost.** Voxling changed the clipboard (it emptied it
+  before a copy, and put the new text on it before a paste) and posted Ctrl+C or Ctrl+V at once. A program that looks
+  at the clipboard whenever it changes (a clipboard manager, a remote-desktop client, an Office program) has it open
+  for a moment right then. The browser tries for about 25 ms and gives up without a word: a copy puts nothing on the
+  clipboard, and a paste gets the plain text instead of the HTML. With a program that keeps the clipboard open for
+  120 ms, Chrome out of sight failed to copy five times of five on the code before, with the same line in the log.
+  The log of that morning fits this (every key that failed came right after a change of the clipboard), but it cannot
+  prove it: nothing recorded who had the clipboard.
+- **The page's lines were asked for one property at a time.** Reading 37 lines back took 1.1 s in Chrome, and a paste is
+  read back at least twice; the last read of a new email took 5.7 s that morning.
+- **Thirty points shown as thirty-six.** Every word was there, in order. The six lines too many were parts of list
+  points: a list point with a line break or a block in it is read as two lines. What made those breaks in the real
+  Gmail is not known. The check compared the number of list lines and so called a right body "not confirmed".
+- **The attach button.** A press through UI Automation opened nothing, twice (about 10 s), and the posted click opened
+  the file window; that was learned again after every start of Voxling. A page whose button has a file input lying
+  over it behaves exactly so in Chrome (same lines in the log). Each file then had its own file window, about 4.5 s
+  each.
+- **Nothing kept the text a draft held before**, so bringing it back meant finding it again.
+- **The reader** took the number of a right-to-left list point (". 1") for text, lost the words inside bold, italic
+  and code, and could not say why a point came in two lines.
+
+**What changed** (`skills/webmail.py`, `win/uia_text.py`, `win/input.py`, `core/mail_markup.py`)
+- **No key while the clipboard is open elsewhere.** Before Ctrl+C and Ctrl+V Voxling waits until nobody has had the
+  clipboard open for 0.12 s (0.5 s on a second try; at most 1.5 s). It no longer empties the clipboard before a copy:
+  it watches the clipboard's change counter instead.
+- **Three tries to copy, two ways**: Ctrl+C, Ctrl+C again when another program was in the way, then Ctrl+Insert. The
+  log says for each try why it failed, what kinds of data the clipboard held, the window class of the program that had
+  it open and what was in front. No text.
+- **An email that cannot be copied is made again from the page**: its headings, paragraphs, list points, links and
+  bold words, with the signature left under it. The user is told that pictures, tables, colours and text sizes are not
+  kept that way. Only an email whose lines cannot be read either is refused.
+- **A body is read back in one call** (a UI Automation cache request): 0.01 s instead of 1.1 s for 37 lines. The last
+  read of a new email reads the body once, not three times.
+- **Proven on the first paste.** When every word is there in order and every heading and list point is made of the
+  lines read back, the body is confirmed. The log says how many came in more than one line and why (`br=`, `block=`).
+- **The reader**: the marker of a right-to-left list, words inside `<strong>`, `<em>` and `<code>`, and line breaks.
+- **All files through one file window** (every name in quotes in the File name box). Files the email does not show
+  afterwards go in one at a time, as before. The posted click that opened the file window is remembered between runs
+  for that browser and service (`mail_presses.json` in Voxling's data folder: which press, where; nothing of the
+  user's). A real mouse click is never remembered between runs.
+- **The draft's earlier texts are kept for the conversation** (in memory only, up to eight, four hours).
+  `translate_to: "previous"` puts back the text before the last change; a language whose text is kept ("English")
+  puts that one back: one paste, no model, no file. "Undo that" does the same: a changed body now has an undo step.
+  Another text in that language is not taken for a translation, and a kept text never goes into another email.
+- **A file window that is just opening is waited for.** A page that answers a press late shows no attach button for a
+  moment while its file window opens; Voxling gave up right there ("the attach button is gone"). Found when the faster
+  start moved the presses: on a page whose scripts are ready 12.5 s after it loads, main fails the same way.
+- **Stand-ins fail like the real page**: `RichMail` (`busy`, `copy_fails`, `splits`), `FakeMail` (`one_at_a_time`,
+  several names in the file window), and the bench's page has them on (`bench_mail_page.REAL_LIKE`).
+
+**Measured.** Chrome out of sight on a local compose page, another program at the clipboard for 120 ms after every
+change; "before" is main at `542b990` on the same page.
+
+| | Real Gmail, 24 Dec | Stand-in, before | Stand-in, after |
+|---|---|---|---|
+| Six headings and thirty points written and read back | two pastes, about 7.5 s | 3.2 to 3.5 s | 1.5 to 2.2 s |
+| Last read of the new email | 5.7 s | 2.9 s | 0.2 s |
+| Six files | 39 s | 38.2 s (28.8 s once the click was known) | 4.5 to 5.4 s; 16.4 to 18.2 s the first time in a browser |
+| One file | about 14 s, then 4.4 s | 5.4 s | 4.7 to 5.5 s |
+| Translate 37 lines, without the model | failed twice | failed ("could not be copied") | 2.9 to 3.8 s |
+| The same when the page cannot be copied | | failed | 5.6 to 6.0 s |
+| Bring the earlier text back | 27 s | not there | 1.7 to 2.1 s |
+| The whole new email: that text, six files, read back | 64.5 s | 40.6 s; 29.2 s once the click was known | 5.8 to 6.1 s; 17.7 s the first time in a browser |
+
+The last row has no loading of Gmail in it (about 11 s that morning): the stand-in page is there at once.
+
+The model's part of a translation of that size, with real Gemini on the page in memory: 5.2 to 5.5 s of 7.1 to 7.4 s
+(four runs). Added to the 2.9 to 3.8 s above: 8.1 to 9.3 s in a browser (not measured in one run). Sharing the lines over four calls instead of two was tried and is not
+in: 3.6 to 8.5 s over eight runs, no better on average.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether another
+program at the clipboard was the cause that morning (the new log lines will say who had it); what made six list
+points read as two lines each; why Gmail's attach button ignores a press through UI Automation; whether Gmail takes
+several names from one file window (its file input allows several files; the old way remains for the files it does
+not show); how long Gmail takes to load. The first email with files after this update still pays the two presses
+that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
+stand-in but is not used: Gmail puts pasted pictures into the text.
+
+**The whole page is read three or four times for a change, not nine to thirteen** (found with the check below, which
+counts them per step). Reading every control of a mail page took 0.6 to 0.75 s in the real Gmail and 0.14 s on the
+stand-in page, so a job that read it nine times ("bring back the English one") looked fast here and was not there:
+with reads made as slow as in Gmail the stand-in took 8.5 s for it, against a target of 5 s. Most reads came one right
+after another with nothing done in between (find the email, count its bodies, find the body, find it again to paste
+into). A read is now used again while it is younger than 0.2 s and nothing was done to the page since (`webmail._Page`:
+any key, press, selection or file window ends it; every wait for the page to change sleeps longer than that between
+looks). On that slow page, in Chrome out of sight:
+
+| | Before | After |
+|---|---|---|
+| Bring the earlier text back (the whole skill call) | 8.5 s, 11 reads | 4.4 s, 4 reads |
+| Translate, without the model | 11.7 s, 15 reads | 5.3 s, 5 reads |
+| A new email's body written and read back | 8.9 s, 8 reads | 6.8 s, 4 reads |
+| Three files (the first time in a browser) | 16.5 s | 16.0 s |
+
+**A check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, not run there yet; the main session runs it when
+the user is away). With `--real` it runs these skills on one draft of its own ("Voxling test" and a code made in the
+run): written, read back, copied, translated to Arabic, brought back, three files attached, discarded, and looked for
+in the drafts. A guard stands between the skills and the screen: no recipient, no key that can reach Send, no press
+but on the attach, formatting and discard buttons of that one draft, and nothing at all once the draft's window shows
+something else. `--stand-in` runs the same on a made-up page in a browser nobody sees, which counts presses of its
+Send button (none); `--stand-in heavy` makes each read of the whole page as slow as it was in Gmail. Two more things
+came out while writing it: the skill takes the first Gmail window with an attach
+button as "the new email" (another email being written in a second window could be taken), and it looks for
+recipients shown as "option" or "listitem", which the page reader calls "row". The first is changed since (the entry
+above this one, point 7); the second still needs a look at the real page.
+
+**Tests.** `test_mail_real_like.py` (35), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`,
+`test_real_check_gmail.py` (38 then, 54 now, on a made-up screen for the guard of the check, and seven whole runs of
+the check in a real browser, opt-in), and `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and
+Brave; the older file-window and layout tests pass there too, 39 in all). With real Gemini on the stand-in (`mail_back_english` in
+`scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
+with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.36 in all, with one run
+of the check's stand-in on the real text model.
+
+## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
+Status: Open (branch `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never in the real Google Calendar).
+
+**Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
+new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
+change that event"). The screen job that took over ran 62 s, typed the address four times, added nobody, and the user stopped it.
+
+**Why.**
+- **A change knew only a new name and a new time.** `calendar_change._plan` answered "nothing to change" for a call with attendees.
+  Guests, the place, the description and "open it" all went to the screen job.
+- **The screen job never made a guest of the text.** In Google Calendar an address in the guests field becomes a guest only with
+  Enter or a pick from the list under the field. Nothing told the job so, and nothing told it where the page stood.
+- **Six of the 14 seconds were a wait on the wrong week.** After Save the calendar showed this week, the event was in the next one,
+  and `Page.find` waited `SAVED_S` (6 s) for it to appear there. Each look at whether the page had gone back to the calendar also
+  took two snapshots of the controls (about 0.7 s each on the real page).
+
+**What changed**
+- `skills/spoken_address.py` (new): "sam at example dot com", "s a m underscore lee at gmail dot com", the same words in Arabic,
+  Spanish, French and Dutch, become a written address. Anything that is not surely one address is not guessed: the user is asked once
+  to spell or type it, and the second time is told that Voxling did not catch it.
+- `office.calendar_event`: `action: change` takes `attendees` (guests to add), `remove_guests`, `location` and `details`;
+  `action: open` shows the event's card. A call with attendees for the event made a moment ago adds them to it, and makes no second
+  event. In Teams and Outlook the skill still moves and renames the event, and says which part is not done there (see the review
+  below).
+- `google_calendar.py`, on the event's own page: the address goes in the guests field; a pick from the list under it when that names
+  exactly this address, else Enter posted to the browser window, and only when the page says the focus is in that field (Enter in
+  the title would save the page); then the page is read until it lists the guest. A page that shows the text without having heard
+  of it gets the address typed key by key once more. Save, Google's question about emails answered as the user said, and the event's
+  card read again: the result names the address and says whether an email went out. The description is typed with posted keys: on
+  a stand-in with a box of rich text, what UI Automation puts in it shows there and the page never hears of it.
+- **A new guest is always asked about.** One question that names every address, also when everything is allowed and when the
+  user said "without sending an invitation": then it says that no invitation is emailed, and Google's question gets "Don't send".
+  Removing a guest sends nothing and asks nothing: only a guest with exactly that address is taken out.
+- **A failure that helps.** When the page does not do it, the result says what is missing and where the page stands ("its own page is
+  open and NOT saved, with the address typed in the guests field and not added"), and gives the screen job its steps: type the
+  address once, pick the suggestion or press Enter once, look that the guest is listed, Save once, which answer to give.
+- **Speed.** `Page.elsewhere`: a page that shows another week is not waited on, the event's day is opened. `back_there` reads the
+  page's items only. A snapshot of the controls that is still good is used again (`Page.own_fields(known=True)`): seven in a row
+  became two when a guest is added. The log now says where the time went: `google calendar: change: saved in 7.1 s (page open 1.2,
+  filled 3.9, saved 1.2, looked 0.8); guests +1 -0, email sent; fields 4 in 1.0 s, fill 1 in 1.5 s, ...` (counts and seconds only).
+- The stand-in page (`tests/google_page.py`, `fixtures/google_calendar.html`) has the guests field, the list under it, guests as
+  rows of a tree with a Remove each, Google's question about invitation emails, a place, a description as a box of rich text, and a
+  calendar that shows this week again after Save.
+- **Typed text and the key before it never wait together** (found with the check below, in Chrome on the stand-in). With a key,
+  Chromium takes every character that waits behind it as that key's own. On a page that had just opened, the text posted after
+  "select all" was still waiting when the browser read the Ctrl key: it took the text for keys pressed with Ctrl, and typed
+  nothing. `Hands.write` now asks the browser whether it is reading its messages (`READING`, one message with a time limit)
+  before a key and after it, and sends each line of a text by itself, with Enter between two lines read before the next goes.
+- **A description of two lines.** A box of rich text reads back as its lines one after the other, with nothing between them
+  ("Two linesof text"). The skill took the right text for a wrong one, typed it again and gave up. What a box holds is now compared
+  without spaces and line breaks, and the card is asked for the first line.
+- **Three faults of the stand-in page itself**, which hid or made up failures: an empty box held its own name as text (the reader
+  gives an empty box as its name, and the page had taken that for its content); Enter in the description emptied the box (it is a
+  new line there); and a press could reach the page's server before the last character typed. All three are fixed, and the real
+  browsers run two more cases: a description with nothing else to fill, and one of two lines typed over an old one.
+- **A check for the real Google Calendar**, `scripts/real_checks/google_calendar.py`: run by hand with `--real`, only with the
+  user's go-ahead. It makes one event called "Voxling test" with a random code, two weeks ahead, reads it, opens it, changes its
+  name, time, place and description, deletes it and reads the day again. It stops when anything else than exactly one event carries
+  its title, says no to every question but the one that deletes its own event, never types a guest (unless `--guest-field` is
+  given: a made-up address, removed again, never saved), ends within three minutes, and writes counts, kinds, states and seconds
+  to a JSON file: nothing of the calendar or the screen. `tests/test_real_check_google.py` holds it to that on the stand-in.
+
+**The review of 24 Dec** (an independent reading of the branch before the merge; every finding was first made to fail in a test):
+- **A guest was saved with no question** when the words read as "no email": the address made from speech was never shown, and the
+  event went on that person's calendar. "Don't forget to send him the invite" read as "no email" too. Now every new guest is asked
+  about (`calendar_change.risk`), and `says_no_email` only chooses the answer to Google's question. The plan's key for it was
+  also the new-event path's (`invite`), so `events._risk` answered for it; it is `email` now.
+- **A guest was told by part of an address.** "ann@example.com" was found in the line of "joann@example.com": that person's Remove
+  was pressed, and an add was told as "was a guest already". `google_calendar.addresses_in`: the whole address, as a word of its own.
+- **Any new line with an emptied field counted as the guest.** A note of the page, or another person whom Enter took from the list
+  under the field, was told as "added", checked, with the invitation sent. Now only the exact address counts, or the line of the
+  entry that was picked because it held exactly that address. Enter is not pressed while the list offers other entries. When
+  something else got in, nothing is saved and no screen job goes on from that page.
+- **"Checked" for what was not seen.** A guest the page lists by name was "not among its guests"; a place that the card did not
+  show after Save was "its place is now". The first is now "can't be told"; the second is "saved, but the card does not show
+  it", not done.
+- **Teams and Outlook.** A call with a guest, a place or a description was refused whole, also the move it had always done, and
+  the screen worker got steps that ended in "click Send", which nobody had been asked about. The skill does its part again and
+  says what is left (`_with_left`). No job is told to send, in any calendar: with guests the form stays open for the user, and
+  Google's question about an email is left open when an email was asked for (`_last_step`). The user's yes is not handed on.
+- **A spoken address.** A written address is taken alone ("to sam@example.com" was tosam@example.com), two addresses are never
+  one, a name that begins with "to" or "add" and goes on is not read, a digit between the words of a name is not read, and a
+  digit's name counts in the language the signs were said in ("ms dos at ..." was ms2).
+- **Keys after the focus has left.** Each further line of a description begins with Enter: before it the focus and the time left
+  are read again, and the typing ends there (`Hands.write`, `go_on`).
+- **"Open" without the runner's tidying** made a second event: `events._event` knows it now, and refuses an action it does not know.
+- **The question shows every address** (three and "+2" before), says when the guests the event has may hear of the change, and
+  the spelling question is asked again for a later address (once per session before).
+- **The check for the real calendar**: `--browser` is required, the skill is given only that browser's windows whose title says
+  Google Calendar, no titles of tabs are read, nothing reaches the guests field without `--guest-field`, and a line for the result
+  is cut down to the skills' own words, this run's own title, day and times (single quotes were kept before).
+- **The check looked for its window once.** It is given a window only while the window's title says Google Calendar, and in
+  Chrome the title came up to a second after the page it names. Right after its event was made, one look found no window, the
+  check said "the calendar could not be read" and stopped, with its event left behind (the stand-in in Chrome, 3 of 5 runs
+  under pytest). It now waits for its window, 10 s at most (`WINDOW_S`), and writes how long it waited. It also knows a window
+  whose title carries the calendar's name elsewhere than at the start (how the real page of one event is titled is not
+  known), and says so. With no calendar open and another tab in front (the PC of the first real run) it opens its own tabs:
+  the tab that was there is not read, loaded again or closed (pinned in memory and in a real Chrome).
+- **A test nobody had run on this branch** (`tests/test_job_followups.py`) pins the words "with action delete or change" of the
+  prompt's bullet about corrections, which this branch had changed to "delete, change or open". The bullet keeps the pinned
+  words now: "with action delete or change (open: to show it)".
+- Left as it is: the month view opens the day's page in a new tab when the event's line is not on it, because "not there" is only
+  true of a day's own page.
+
+Measured after the review (the same stand-in page in Chrome, one to three runs each): a guest added 9.1 to 9.8 s (the change
+itself 7.4 s by the log, 7.1 s before; the rest is finding the event before the question), from the list under the field 6.9 to
+7.1 s, a guest taken out 5.1 to 5.4 s, place and description 9.0 s, a description alone 7.0 s, two lines typed over an old one
+8.4 to 8.8 s (one more read of the page before its second line), open 2.3 s, the whole check 50.8 to 53.6 s. As before the
+review, within the spread of one run. What is new for the user: "add a guest without an invitation" now waits for their yes.
+
+**The first run on the real Google Calendar** (24 Dec, the check, by the main session with the user away; it made one event
+"Voxling test ...", read it, opened it, changed its name, time, place and description, deleted it: all ten steps done, 77 s,
+nothing sent, nothing else touched). What the real page showed that the stand-in did not have:
+- **The guests and place boxes open a list, and read with their state.** The app's reader gives such a combo box as
+  "collapsed" when it is empty and as "its text, expanded" while its list is open. The check read both, empty, as a text that
+  was not their name (the stand-in's read as nothing, and as their own name). To the skill an address with its list open,
+  "sam@example.com, expanded", was not that address: it would have typed it again and given up, so no guest would have been
+  added whenever Google showed its suggestions. Made to fail first: with the stand-in's boxes reading as the real ones, 8
+  tests failed. `google_calendar.text_in` reads a box without the reader's state, for the guests, the place and the
+  description. Both stand-ins now have such boxes (in a real Chrome the check reports them as it did on the real page).
+- After Save of a new event the address names no view and no day (`/r?...`). The skill found the event all the same (the
+  day's page was opened); the stand-in has that address now (`after_save="bare"`), and a test for it.
+- The description reads as nothing when it is empty; the two dates are plain boxes, the two times combo boxes.
+- As on the stand-in: the titles (the page of one event too begins with "Google Calendar"), the addresses (`/u/N/r/day/Y/M/D`,
+  `/r/eventedit/ID`, `/r/trash`), an event's line (a button of six parts), the card's Edit, Delete and Close, the names of
+  the three boxes in English, UI Automation filling the title and the place, and posted keys typing the description.
+- The window's title came 0.6 s after its page there too (the wait of `d10a74d` was used).
+- **Where 9 to 12 s of a change go** (the real log; a rename, 11.4 s): finding the event on the calendar 1.2 s; opening its card
+  once for the question (guests? a series?) 3.1 s; its own page 1.8 s; filling 2.6 s; Save until the calendar is back 2.2 s;
+  the look afterwards 0.6 s (2.4 s when the card is opened again to read a place or a description). One read of the real page
+  takes 0.5 s and one snapshot of its boxes 0.43 s (0.15 s and 0.25 s on the stand-in): 14 reads are 6.6 s of the 7.1 s a
+  rename takes on its own page. Setting the focus takes 0.1 s on the real desktop (1.5 s on the hidden one). Nothing was
+  changed for speed.
+- Still not seen on the real page: whether Enter makes a guest of the address, what the list under the guests field offers,
+  how a guest's line reads, and Google's question about an email. The check never adds a guest.
+
+**The second run, with the guests field** (24 Dec, by the main session, the user having allowed it: a made-up address at
+example.com on the check's own event, never saved). Every other step done; the guest was added and could not be taken out.
+- **Adding works.** The address was put in the box, the list under it offered exactly one entry with that address, that entry
+  was pressed, and the guest was listed by the address. Enter was not needed, and nothing was typed key by key.
+- **What names a guest:** three kinds of things, a button, a row and a text. The stand-in had the row only.
+- **Why the guest stayed:** the file cannot say which button got the press, only this. No control of the page was named just
+  "Remove" at any read. A button whose name begins with a word for Remove was found at the first look, at the guest's height
+  (the focus was never put on the line), and pressed. Google's own button that takes the video meeting off (`xRemRtcBu`) was
+  on the page only after the guest was added: Google puts a meeting on an event that gets a guest. On the last read the page
+  still had its list of guests with two lines. The skill took the nearest button at that height that begins with Remove,
+  measured from whatever named the guest first, within a line's height above or below: that reaches a button of the other
+  column. So either the meeting's Remove was pressed (most likely), or the guest's own was and went unheard.
+- **Fixed for all three ways it can have been.** The Remove must be on the guest's own line (inside the row that names them,
+  or at its height a little beyond an end), and never one of the page's fixed controls (Google's own id). With none there, the
+  focus is put on the line and the line is read again. A press that leaves the guest listed is given once more with the focus
+  read to be on the line. And a guest whose line was a row is listed while a row names them: a note that says who was taken
+  out, with an Undo, is not the guest. Made to fail first: with the stand-in as the real page showed it, 15 tests failed on
+  `f869427` (13 new, 2 that were there).
+- **The page's Close** was not found by name (three presses in the step: Edit, the list's entry, Remove), so the page stayed
+  open. It is known by Google's own id (`xCancelBu`) now, before its name. Whether the page asks to discard when it is closed
+  the file cannot show: Close was never pressed. The stand-in can ask, and the check then answers Discard, on its own event's
+  page only.
+- **In a real Chrome** (the stand-in page): the focus that is put on a guest's line landed after a press that followed it at
+  once, so the second press waits until the snapshot of the controls says the focus is there (1.5 s at most).
+- **The check records next time**, as counts, kinds and sizes: what names the guest in the page's order, the line's size, and
+  of every button that begins with Remove where it is, whether it names the guest and whether it has a Google id; which one
+  the skill takes and which the rule before took; what still names the guest afterwards and the kinds of what is new on the
+  page; how the page's Close is known and what came up when it was pressed; of every control with a Google id whether
+  Voxling knows its name; and the roles of each kind of page.
+- Measured (Chrome, the stand-in, one run each): a guest taken out 5.8 s (5.2 to 5.4 before); with the Remove showing only
+  with the focus on the line 8.8 s; with a first press that goes unheard 10.4 s; the check with its guests step 66 s.
+- Not known still: which button the real page's guest has for Remove and what it is called, whether a press on it is heard
+  without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
+  to the user (it is not, today).
+
+**The second review** (24 Dec, an independent one, of the commits up to `eec9501`; stand-ins only). One blocker and six
+more points, each made to fail first.
+- **A Remove outside the guest's row could still be pressed, and the next press hid it (blocker).** The rule reached up to
+  four line heights beyond a row's end, and took any button without one of Google's ids whose name began with a word for
+  Remove. The real page has such a button for every notification of an event ("Remove notification"). With the guest's own
+  Remove not on the page yet, that button was the only candidate: it was pressed, the guest stayed, the guest's own was
+  pressed next, and the page was saved without its notification, told as "removed the guest", verified. Now a guest's Remove
+  is a button with its middle inside the guest's own row, named by a word for Remove alone or with nothing more than this
+  guest, with none of Google's ids, and the only such button in that row. A row that names other people too is nobody's own
+  line. When a press leaves the guest listed, the press that follows goes only to the very same button (its name, its id and
+  its place); when the line's Remove is another button by then, the first press went to something else, nothing more is
+  pressed and nothing is saved.
+- **After a Remove that did not take the guest out, no job goes on from that page.** It was handed to a screen job with
+  "click Save once": in the state of the second real run, a page without its video meeting or its notification.
+- **The stand-in pinned neither half of the rule.** Its lines were 24 px high with every other button far away. It has
+  lines 48 px high now, the notification's own Remove 80 px from the first guest's row at its height, a guest's Remove that
+  is on the page only while the focus is on the line (no control of the real page was named just "Remove"), the list under
+  the guests field lying over the guests, the page's boxes as things of the page, and the description's text on it. Each
+  half is pinned by itself: with Google's ids not looked at 4 tests fail, with no limit on the distance 4, with any name
+  that begins with Remove 8.
+- **What lists a guest** is a row of the page that is not inside one of its boxes. Any text that held the address counted:
+  with the address in the event's description, a new guest "was a guest already" and was never added.
+- **A job that goes on always says what to do.** For an event whose card did not open, a new guest went to the screen
+  worker as "Change the event ... in the calendar in Google Calendar: ." with no guest in it. It names every change now;
+  and since the skill's own question about the guest was never put, that job presses no Save and answers no question.
+- **Words said before a spoken name** were written into the address ("please add bob at example dot com" gave
+  pleaseaddbob@example.com). Every word that asks for a guest refuses the name now, wherever it stands before the name's
+  last word; "and" only at its start ("sandy and co" stays a name).
+- **The check for the real calendar.** A guests step that ran out of time ended as "timeout" with the page of its event
+  open, unsaved, and named nowhere: that page is closed without saving now, once the step's own hands are off it, and a
+  step of the skill's own that is cut off names its open page. A fact that cannot be worked out, or any other error, never
+  skips Close or the deletion, and a check that breaks says so and names what may be left. Without `--guest-field` the
+  card's Delete was refused as a guest's Remove in Spanish, French and Arabic (the same word), and the check's event was
+  left behind: a guest's Remove is a button of an event's own page. With the flag the guests field is open in the guests
+  step only, and a press on Save is refused in that step.
+- Smaller: the guests are read once more before Save (gone at one reading is not gone); Enter is pressed only with the
+  focus read anew; a place of the one word "collapsed" is not told as set already; a Close that takes longer than a card
+  takes to open is not a page left open; a lone new button called like Discard is not pressed.
+- Not known then: whether the real Remove is inside the guest's row, what it is called, and whether the focus that UI
+  Automation puts on a line shows it. The third real run told all three (below).
+
+**The third real run** (24 Dec, on `58aba26`, with the guests field). Every step came out but the guests step, and that one
+failed without touching anything: the rule looked for a guest's Remove inside the guest's row only, and on the real page
+it stands beyond the row's end. "No Remove on their own line that Voxling knows"; nothing was pressed for it, the page was
+closed without saving (Close by its name and by Google's id, the question answered with Discard), the event deleted.
+- **What the run read of the line** (counts and sizes only): a row 440 x 40 px; the guest named by a row, two buttons and a
+  text, one of them inside the row; five buttons that begin with a word for Remove, of which the guest's own stands at the
+  row's height 40 px beyond its end, named in five words with the whole address, with no id. The four others are not at its
+  height (one of seven words 26 px above it, the meeting's with its id, two more). The same five before and after the focus
+  was asked onto the line, and the focus was never read to be on the line.
+- **The rule now** (`Page.remove_of`, `remove_kind`): a guest's own Remove is a button whose name begins or ends with a word
+  for Remove and names this guest and nobody else, at the height of their row, wherever along it; or a button that is only
+  called Remove, inside their row. As before: none of Google's ids, the only such button, never another guest's and never
+  the Remove of anything else. Each half is pinned by itself (a Remove that names the guest above or below their row, one
+  that is only called Remove beyond the row's end, one with an id, two of them, one for another guest at this height).
+- **A press that leaves the guest listed.** Both earlier rules would have taken this same button on this page, so the one
+  press of the second real run probably went to the right button and was not heard, or the list was still being drawn. So
+  such a press is followed by the same button once more (for a Remove that names the guest: the same name, wherever the
+  page has moved it), then by the Enter key with the focus on that very button, and then by one more reading of the page
+  (a line that goes late). Enter is posted only when the focus is read to be on a button that names this guest's Remove:
+  Enter anywhere else can save the page. From the first press that left the guest listed, no job goes on from that page and
+  nothing is saved, until one of these tries takes the guest out.
+- **The check** records each try (`removal`): how (a press, a press with the focus asked onto the line, Enter with the
+  focus on the button), whether the line went, after how many seconds, whether the press went out without an error from
+  the app, and whether the focus was read on the button. It also tells the page's rows by sizes and counts (the run read one row on a page with no guest and three with one guest:
+  what the two others are is not known). Its guard reads the focus before any Enter in the guests step, and refuses the key
+  when the focus is on a Save or can't be read.
+- **Stand-in first:** `tests/google_page.py` has the real line now (440 x 40, the Remove 40 px beyond its end and named with
+  the guest, on the page with or without the focus), and can list the organizer above the guests by a name with a Remove of
+  their own. On `58aba26` it fails as the real page did, with the same words and nothing pressed; 33 of the 41 new tests in
+  `tests/test_google_review2.py` fail there. A Remove that hears no press and hears Enter is a case of the stand-in in
+  memory and in a real Chrome (there, the focus put by UI Automation was read on the button, and the posted key reached it).
+- Not known still: whether the real Remove hears a press that UI Automation makes, or the Enter key (the next run says which
+  try took the guest out); how the page lists a guest whom the account knows by a name (if their row carries no address,
+  the skill says that it can't tell who is who, and saves nothing); and what the rows without an address are. With such a
+  row on the page, "take out X" for somebody who is no guest ends with "it can't be told whether they are one of them",
+  not with "not among its guests".
+
+**Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
+
+| | before | after |
+|---|---|---|
+| New event, this week | 2.7 s | 2.7 s |
+| New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
+| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 9.0 s |
+| Guest taken out | screen job | 5.5 s (after the third real run: 2.5 s; 11.7 s when only the Enter key is heard) |
+| Place and description set | screen job | 9.0 to 9.3 s |
+| Description alone; two lines typed over an old one | screen job | 7.1 to 7.8 s; 8.5 to 9.0 s |
+| Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
+| Move to another day and time | 14.1 s | 12.5 to 13.4 s |
+| The whole check: made, read, opened, four changes, deleted, read again | | 51 to 57 s |
+
+All 29 cases of the stand-in pass in Chrome; the new ones, and the check, also in Edge and Brave. With two browsers and a test run
+started at the same moment, the first read of a page in a browser that had just started took 27 s once, and a move failed once
+for it: one browser at a time, four runs in a row were as in the table.
+
+On the hidden desktop every "set the focus" takes 1.5 s (the window can never be the active one there): that is 1.5 s of each guest,
+3 s of the place and description, and 6 s of the move. Whether it is so on the user's own desktop is not known; the new log line
+tells after one real try.
+
+With the real voice model (`scripts/job_brain_bench.py`, the made-up page in memory, seven runs, $0.50): a guest by a spoken
+address, a guest without an invitation, a guest the page offers in its list, a guest taken out, "open the event" and a new place
+were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to 11.9 s after it. No screen job in any of them.
+
+**Not known without the real Google Calendar**
+- The names of the guests, place and description fields and of a guest's Remove outside English (English: from public code that runs
+  on the page; the other four: the words of Google's help pages).
+- Whether the real guests field hears what UI Automation puts in it. If not, the skill types it with posted keys; that works on the
+  stand-in in Chrome, Edge and Brave, and was never tried on Google's own page. The same goes for the description.
+- How the real page lists a guest it knows by name, whether it drops a guest again while it looks the address up (the skill reads
+  the list again before Save, and the card after it), and what a Workspace account asks about guests outside the organisation
+  (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
+- Where the page lands after Save of a new event. Both ways are handled.
+
+Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_google_guests_review.py`
+and `tests/test_calendar_change_more.py` (the review), `tests/test_real_check_google.py`,
+and the cases "guest", "place and description", "description", "open" and "make, next week" of
+`tests/test_google_calendar_real.py`, which also runs the check (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
+`google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
+
+---
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
