@@ -5509,7 +5509,11 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
     into = _str(args, "document")
     if args.get("file_only") is True and target and target[1] == "docx" and not into:
-        return await _word_file(paras, target[0], str(args.get("title") or ""))
+        written = await _word_file(paras, target[0], str(args.get("title") or ""))
+        if written is not None:
+            return written
+        # Voxling may not write there itself (Windows' controlled folder access lets Word write on the Desktop
+        # and no program it does not know): Word makes this one, as it made every document before.
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=not into)
@@ -5556,18 +5560,30 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 FILE_WRITE_TIMEOUT_S = 20.0  # one document written as its file (a slow or sleeping disk)
 
 
-async def _word_file(paras: list[tuple[int | str | None, str]], path: Path, title: str) -> SkillResult:
+async def _word_file(paras: list[tuple[int | str | None, str]], path: Path, title: str) -> SkillResult | None:
     """The document written as its ``.docx`` file, without Word (``docx_write``), and read back from the file:
     every paragraph is there as written, the Arabic or Hebrew ones right to left. Used for several documents made
-    in one go (``office.word_many``): Word took about 2.4 s for each on 24 Dec 2026, this takes hundredths."""
+    in one go (``office.word_many``): Word took about 2.4 s for each on 24 Dec 2026, this takes hundredths.
+
+    None when the file cannot be written here (the folder refuses this program, or something holds the file): the
+    caller makes the document through Word. Undo moves the file to the Recycle Bin while it is unchanged."""
+    import threading
+
     from . import docx_write
+    from .undo import stamp, step
 
     texts = [docx_write.clean(t) for _style, t in paras]
     rtl = _rtl_paragraphs(texts)
     since = time.time()
+    give_up = threading.Event()
+    made: list[list[int]] = []
 
     def work() -> tuple[bool | None, str]:
-        docx_write.write(path, paras, rtl, title)
+        docx_write.write(path, paras, rtl, title, give_up=give_up)
+        try:
+            made.append(stamp(path))
+        except OSError:
+            pass
 
         def read() -> tuple[bool | None, str]:
             back = docx_write.read_paragraphs(path)
@@ -5591,14 +5607,15 @@ async def _word_file(paras: list[tuple[int | str | None, str]], path: Path, titl
     try:
         verified, seen = await asyncio.wait_for(asyncio.to_thread(work), FILE_WRITE_TIMEOUT_S)
     except asyncio.TimeoutError:
+        give_up.set()  # the thread may still be at it: from now on it leaves no file
         raise OfficeError(fmt("Saving {file} took too long.", file=path.name)) from None
     except OSError as exc:
-        log.info("office.word_new: the file could not be written (%s)", type(exc).__name__)
-        raise OfficeError(fmt("Voxling could not write {file} in {folder}.", file=path.name,
-                              folder=str(path.parent))) from None
+        log.info("office.word_new: the file could not be written as a file (%s); Word makes it", type(exc).__name__)
+        return None
     data = {"document": path.name, "paragraphs": len(paras), "path": str(path), "format": "docx", "file_only": True}
+    undo = [step("undo.recycle_created", paths=[str(path)], stamps=[made[0]])] if made else None
     return SkillResult(True, f"Created {path.name} with {len(paras)} paragraphs, saved to {path} (written as a "
-                             "file: it is not open in Word).", data, verified=verified, seen=seen)
+                             "file: it is not open in Word).", data, verified=verified, seen=seen, undo=undo)
 
 
 _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")

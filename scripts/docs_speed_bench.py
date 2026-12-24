@@ -2,6 +2,8 @@
 
     python scripts/docs_speed_bench.py summaries --models gemini:gemini-4-hydrogen,gemini:gemini-4-neon --reps 2
     python scripts/docs_speed_bench.py summaries --models gemini:gemini-4-hydrogen --effort low --tokens 900 --at-once 4
+    python scripts/docs_speed_bench.py kinds --models gemini:gemini-4-neon --reps 2   # Arabic news, sheets, files:
+                                                                 # the fast model beside the text model
     python scripts/docs_speed_bench.py word                      # six documents through office.word_many
     python scripts/docs_speed_bench.py word --through-word       # the same through a hidden Word of its own (before)
     python scripts/docs_speed_bench.py job --out job.json        # the whole job, then the email step, real code
@@ -113,6 +115,75 @@ async def summaries(args: argparse.Namespace) -> list[dict[str, Any]]:
             print(f"{row['model']:34} rep {rep}: {row['written']} of {row['of']} in {row['seconds']:5.2f} s, "
                   f"${row['usd']:.4f}, words {row['words']}, invented numbers {sum(len(x) for x in row['invented'])}",
                   flush=True)
+    return out
+
+
+# --------------------------------------------------------------------------- other kinds of text
+
+
+_INDIC = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
+
+
+class _Cuts(logging.Handler):
+    """Counts the summaries the summary writer says were cut at the length limit."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.n = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        found = re.search(r"(\d+) cut at the length limit", record.getMessage())
+        if found:
+            self.n += int(found.group(1))
+
+
+async def kinds(args: argparse.Namespace) -> list[dict[str, Any]]:
+    """Arabic news, a spreadsheet's data and attached files, each by the fast model and by the text model: how
+    long, what it costs, numbers that are not in the text (a sum or a share the model worked out itself shows
+    here), whether an Arabic summary is in Arabic, and whether a reply was cut at the length limit."""
+    from docs_speed_articles import ARABIC_ARTICLES, FILES, SHEETS
+
+    from voxling.skills import summarize, xlsx_text
+
+    sets = {
+        "arabic": ("ar", [(t, x, "article") for t, x in ARABIC_ARTICLES]),
+        "sheet": ("en", [(name, xlsx_text.values_text(values, sheet=name), "sheet") for name, values in SHEETS]),
+        "file": ("en", [(name, text, "file") for name, text in FILES]),
+    }
+    cuts = _Cuts()
+    logging.getLogger("voxling.skills.summarize").addHandler(cuts)
+    out: list[dict[str, Any]] = []
+    spec = args.models.split(",")[0]
+    for which in ("fast", "own"):
+        summarize.FAST_KINDS = frozenset({"article", "file", "sheet"}) if which == "fast" else frozenset()
+        for rep in range(args.reps if which == "fast" else 1):
+            for name, (language, items) in sets.items():
+                if args.only and name not in args.only.split(","):
+                    continue
+                s = Settings()
+                s.provider = spec
+                ctx = SkillContext(settings=s, secrets=secrets())
+                book = ledger(f"kinds-{which}-{name}")
+                cuts.n = 0
+                started = time.perf_counter()
+                made = await summarize.summarize(items, ctx, language=language)
+                took = time.perf_counter() - started
+                texts = [f"{m.title}\n{m.text()}" if m else "" for m in made]
+                row = {"kind": name, "by": which, "model": summarize.model_used(ctx) if which == "fast" else spec,
+                       "rep": rep, "seconds": round(took, 2), "written": sum(1 for m in made if m), "of": len(made),
+                       "usd": usd(book), "words": [len(t.split()) for t in texts], "cut": cuts.n,
+                       "invented": [invented_numbers(t.translate(_INDIC), item[1].translate(_INDIC))
+                                    for t, item in zip(texts, items)],
+                       "arabic_share": [round(len(_ARABIC_LETTER.findall(t)) /
+                                              max(1, len(_ARABIC_LETTER.findall(t)) + len(_LATIN_LETTER.findall(t))), 2)
+                                        for t in texts],
+                       "summaries": texts}
+                out.append(row)
+                print(f"{name:7} by the {which:4} model ({row['model']}) rep {rep}: {row['written']} of {row['of']} in "
+                      f"{row['seconds']:5.2f} s, ${row['usd']:.4f}, words {row['words']}, numbers not in the text "
+                      f"{row['invented']}, cut {row['cut']}, Arabic letters {row['arabic_share']}", flush=True)
     return out
 
 
@@ -336,7 +407,8 @@ class Tap(logging.Handler):
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("part", choices=("summaries", "word", "job"))
+    p.add_argument("part", choices=("summaries", "kinds", "word", "job"))
+    p.add_argument("--only", default="", help="kinds: arabic, sheet, file (comma separated)")
     p.add_argument("--models", default="gemini:gemini-4-hydrogen")
     p.add_argument("--reps", type=int, default=1)
     p.add_argument("--count", type=int, default=6)
@@ -357,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     for handler in logging.root.handlers:
         handler.setLevel(logging.INFO if args.log else logging.WARNING)
     load_all()
-    rows = asyncio.run({"summaries": summaries, "word": word, "job": job}[args.part](args))
+    rows = asyncio.run({"summaries": summaries, "kinds": kinds, "word": word, "job": job}[args.part](args))
     if args.out:
         Path(args.out).write_text(json.dumps({"part": args.part, "runs": rows}, indent=1, ensure_ascii=False),
                                   encoding="utf-8")

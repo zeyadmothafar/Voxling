@@ -7,19 +7,26 @@ and Word is not needed at all.
 
 The file is what Word itself saves for the same paragraphs from a new blank document (compared part by part with
 documents a current Word made): the same styles by the same names (Title, Subtitle, Heading 1 to 6, List Bullet,
-List Number, Quote, over Normal), the same page, spacing, fonts and colours (the Office theme: Aptos, 12 pt), bullet
+List Number, Quote, over Normal), the same spacing, fonts and colours (the Office theme: Aptos, 12 pt), bullet
 and number lists that are Word's own lists, and Arabic or Hebrew paragraphs marked right to left the way Word marks
 them. Word opens it as any document of its own.
+
+Two things Word takes from the user's own setup are taken from Windows here (``_region``): the paper (A4 in most of
+the world, Letter in North America) and the language the text is marked with for spelling. Margins are 2.54 cm on
+every side, Word's "Normal".
 
 Only the standard library. Nothing here logs text or file names.
 """
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import os
 import re
+import time
 import zipfile
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
@@ -121,7 +128,7 @@ _STYLES = (
     _XML + f'<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr>'
     '<w:rFonts w:asciiTheme="minorHAnsi" w:eastAsiaTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" '
     'w:cstheme="minorBidi"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/>'
-    '<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
+    '@LANG@</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
     '<w:spacing w:after="160" w:line="278" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
     + _heading(1, 360, 80, _MAJOR + _ACCENT + '<w:sz w:val="40"/><w:szCs w:val="40"/>')
@@ -180,7 +187,7 @@ _SETTINGS = (
               for name, val in (("compatibilityMode", 15), ("overrideTableStyleFontSizeAndJustification", 1),
                                 ("enableOpenTypeFeatures", 1), ("doNotFlipMirrorIndents", 1),
                                 ("differentiateMultirowTableHeaders", 1), ("useWord2013TrackBottomHyphenation", 0)))
-    + '</w:compat><w:themeFontLang w:val="en-US" w:bidi="ar-SA"/>'
+    + '</w:compat>@THEME_LANG@'
     '<w:clrSchemeMapping w:bg1="light1" w:t1="dark1" w:bg2="light2" w:t2="dark2" w:accent1="accent1" '
     'w:accent2="accent2" w:accent3="accent3" w:accent4="accent4" w:accent5="accent5" w:accent6="accent6" '
     'w:hyperlink="hyperlink" w:followedHyperlink="followedHyperlink"/>'
@@ -211,16 +218,65 @@ _THEME = (
     + '</a:effectStyleLst><a:bgFillStyleLst>' + _FILL * 3 + '</a:bgFillStyleLst></a:fmtScheme>'
     '</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>')
 
-_PAGE = ('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" '
+_PAGE = ('<w:sectPr><w:pgSz w:w="@W@" w:h="@H@"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" '
          'w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/>'
          '<w:docGrid w:linePitch="360"/></w:sectPr>')
+
+# ---- what Word takes from the user's own setup
+
+# Windows' paper for the user's region (LOCALE_IPAPERSIZE) -> the page in twentieths of a point. Anything else, and
+# a region that cannot be read, is A4: the paper of most of the world.
+_PAPERS = {1: (12240, 15840), 5: (12240, 20160), 8: (16838, 23811), 9: (11906, 16838)}
+_A4 = _PAPERS[9]
+_RTL_LANGS = ("ar", "he", "fa", "ur", "ps", "ug", "yi", "dv", "syr", "ku")
+_LOCALE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
+
+
+@functools.lru_cache(maxsize=1)
+def _region() -> tuple[int, str]:
+    """``(paper, language)`` of the user's Windows region: 1 Letter, 5 Legal, 8 A3, 9 A4 (0: not known), and the
+    name Word uses for the language ("en-GB", "nl-NL"; "": not known)."""
+    paper, name = 0, ""
+    try:
+        import ctypes
+
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        value = ctypes.c_uint32(0)
+        # LOCALE_IPAPERSIZE | LOCALE_RETURN_NUMBER, for the user's default locale (a null name)
+        if kernel.GetLocaleInfoEx(None, 0x100A | 0x20000000, ctypes.byref(value), 2):
+            paper = int(value.value)
+        buffer = ctypes.create_unicode_buffer(85)
+        if kernel.GetUserDefaultLocaleName(buffer, 85):
+            name = str(buffer.value)
+    except Exception:  # noqa: BLE001 - not Windows, or the call is not there
+        pass
+    return paper, name
+
+
+def _page() -> str:
+    width, height = _PAPERS.get(_region()[0], _A4)
+    return _PAGE.replace("@W@", str(width)).replace("@H@", str(height))
+
+
+def _langs() -> tuple[str, str]:
+    """The ``w:lang`` of the text and the settings' ``w:themeFontLang``: the user's language for spelling, in the
+    place Word keeps it (a right-to-left language is the ``bidi`` one). No language is claimed when it is not
+    known: Word then uses its own."""
+    name = _region()[1]
+    name = name if _LOCALE.fullmatch(name or "") else ""
+    if name.split("-")[0].casefold() in _RTL_LANGS:
+        return f'<w:lang w:bidi="{name}"/>', f'<w:themeFontLang w:val="en-US" w:bidi="{name}"/>'
+    if not name:
+        return '<w:lang w:bidi="ar-SA"/>', '<w:themeFontLang w:val="en-US" w:bidi="ar-SA"/>'
+    return f'<w:lang w:val="{name}" w:bidi="ar-SA"/>', f'<w:themeFontLang w:val="{name}" w:bidi="ar-SA"/>'
 
 
 # --------------------------------------------------------------------------- the text
 
 # Letters of the scripts written right to left, with the marks that sit on them.
 _RTL_WORD = re.compile(r"[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]+")
-_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+# What XML refuses, and half of a character (a lone surrogate cannot be written as UTF-8 at all).
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _t(text: str) -> str:
@@ -266,7 +322,7 @@ def _paragraph(style: str, text: str, rtl: bool) -> str:
 
 def document_xml(paras: list[tuple[int | str | None, str]], rtl: list[bool]) -> str:
     body = "".join(_paragraph(style_id(style), clean(text), bool(r)) for (style, text), r in zip(paras, rtl))
-    return f'{_XML}<w:document xmlns:w="{W}"><w:body>{body}{_PAGE}</w:body></w:document>'
+    return f'{_XML}<w:document xmlns:w="{W}"><w:body>{body}{_page()}</w:body></w:document>'
 
 
 def _props(title: str, paras: list[tuple[int | str | None, str]]) -> tuple[str, str]:
@@ -285,21 +341,50 @@ def _props(title: str, paras: list[tuple[int | str | None, str]]) -> tuple[str, 
     return core, app
 
 
-def write(path: Path, paras: list[tuple[int | str | None, str]], rtl: list[bool], title: str = "") -> None:
+RETRIES = 3  # giving the file its name: an antivirus or a sync client may hold the new file for a moment
+RETRY_S = 0.15
+
+
+def write(path: Path, paras: list[tuple[int | str | None, str]], rtl: list[bool], title: str = "", *,
+          give_up: Any = None) -> None:
     """Write the document to ``path`` (its folder exists). The file appears whole or not at all: it is written
-    beside itself first, then given its name. Raises ``OSError`` when the folder cannot be written."""
+    beside itself first, then given its name (tried ``RETRIES`` times when something holds the new file). Raises
+    ``OSError`` when the folder cannot be written. ``give_up`` (a ``threading.Event``): once it is set nobody waits
+    for this file any more, and none is left behind."""
     core, app = _props(title, paras)
+    lang, theme_lang = _langs()
     partial = path.with_name(f"~{os.getpid()}-{path.name}.tmp")
+
+    def gone() -> bool:
+        return give_up is not None and give_up.is_set()
+
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as z:
             for name, text in (("[Content_Types].xml", _CONTENT_TYPES), ("_rels/.rels", _RELS),
                                ("word/document.xml", document_xml(paras, rtl)),
-                               ("word/_rels/document.xml.rels", _DOC_RELS), ("word/styles.xml", _STYLES),
-                               ("word/numbering.xml", _NUMBERING), ("word/settings.xml", _SETTINGS),
+                               ("word/_rels/document.xml.rels", _DOC_RELS),
+                               ("word/styles.xml", _STYLES.replace("@LANG@", lang)),
+                               ("word/numbering.xml", _NUMBERING),
+                               ("word/settings.xml", _SETTINGS.replace("@THEME_LANG@", theme_lang)),
                                ("word/theme/theme1.xml", _THEME), ("docProps/core.xml", core),
                                ("docProps/app.xml", app)):
                 z.writestr(name, text.encode("utf-8"))
-        os.replace(partial, path)
+        for attempt in range(RETRIES):
+            if gone():
+                raise OSError("the file is not waited for any more")
+            try:
+                os.replace(partial, path)
+                break
+            except PermissionError:
+                if attempt == RETRIES - 1:
+                    raise
+                time.sleep(RETRY_S * (attempt + 1))
+        if gone():  # it got its name just as the caller gave up: the caller said it was not made
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            raise OSError("the file is not waited for any more")
     finally:
         try:
             partial.unlink()

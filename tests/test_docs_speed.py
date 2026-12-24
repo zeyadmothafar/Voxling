@@ -193,13 +193,13 @@ def test_arabic_written_as_a_file_is_checked_for_its_direction(com, runner, tmp_
     assert [r for _s, _t, r in docx_write.read_paragraphs(target)] == [True, True, False]
 
 
-def test_a_folder_that_cannot_be_written_says_so(com, runner, tmp_path, monkeypatch):
-    def refuse(path, paras, rtl, title=""):
+def test_a_folder_that_voxling_cannot_write_gets_its_document_through_word(com, runner, tmp_path, monkeypatch):
+    def refuse(path, paras, rtl, title="", **more):
         raise PermissionError("no")
 
     monkeypatch.setattr(docx_write, "write", refuse)
     out = call(runner, "office.word_new", title="T", text="x", path=str(tmp_path / "Documents" / "T.docx"), file_only=True)
-    assert not out["ok"] and "could not write T.docx" in out["summary"] and no_word(com)
+    assert out["status"] == DONE and office.WORD in com.created and not out["data"].get("file_only")
 
 
 # =========================================================================== office.word_many: files, shown when asked
@@ -229,7 +229,7 @@ def test_they_are_opened_in_word_only_when_the_user_asked_to_see_them(com, runne
     runner.drafts = DraftTracker("Summarise the three articles, each in its own Word document on my desktop, and open them.")
     out = call(runner, "office.word_many", documents=docs(3))
     assert out["status"] == DONE and out["data"]["shown"] == 3, out
-    assert opened == out["data"]["paths"] and "3 of them are open in Word, as the user asked" in out["summary"]
+    assert opened == out["data"]["paths"] and "They are open in Word." in out["summary"] and out["data"]["open"] == 3
     opened.clear()
     runner.drafts = DraftTracker("Now three more, each in its own Word document on my desktop.")
     out = call(runner, "office.word_many", documents=docs(3, start=4))
@@ -587,11 +587,12 @@ def test_a_document_changed_since_is_read_and_summarised_again_and_only_that_one
     asked_before = len(world.fast.requests)
     time.sleep(0.02)
     docx_write.write(Path(paths[2]), [(-63, "Rewritten"), (-1, "The user rewrote this document.")], [False, False])
-    world.fast.reply = lambda system, user: "TITLE: The rewritten one\nWhat the user wrote, in short."
+    world.own.reply = lambda system, user: "TITLE: The rewritten one\nWhat the user wrote, in short."
     out = mail(world, attachments=paths)
     assert out["status"] == DONE, out["summary"]
-    assert world.web.word_reads == [Path(paths[2]).name] and len(world.fast.requests) == asked_before + 1
-    assert "The user rewrote this document." in world.fast.texts()[-1]
+    # a file read back is asked of the text model, as before (the fast model writes news stories only)
+    assert world.web.word_reads == [Path(paths[2]).name] and len(world.fast.requests) == asked_before
+    assert len(world.own.requests) == 1 and "The user rewrote this document." in world.own.texts()[-1]
     body = world.web.drafts[-1]["body"]
     assert "## The rewritten one\n\nWhat the user wrote, in short." in body and "What story 2 says" not in body
     assert all(f"## Summary of story {i}" in body for i in (0, 1, 3, 4, 5))
@@ -601,14 +602,15 @@ def test_another_language_for_the_email_is_written_anew(world):
     paths = six_documents(world)
     out = mail(world, attachments=paths[:2], language="ar")
     assert out["status"] == DONE and len(world.web.word_reads) == 2
-    assert all("Write in Arabic" in s for s in world.fast.systems()[-2:])
+    assert len(world.own.requests) == 2 and all("Write in Arabic" in s for s in world.own.systems())
 
 
 def test_a_file_this_conversation_never_summarised_goes_the_old_way(world):
     other = world.desktop / "Notes.docx"
     docx_write.write(other, [(-63, "Notes"), (-1, "This is story 7. Some notes of the user's own.")], [False, False])
     out = mail(world, attachments=[str(other)])
-    assert out["status"] == DONE and world.web.word_reads == ["Notes.docx"] and len(world.fast.requests) == 1
+    assert out["status"] == DONE and world.web.word_reads == ["Notes.docx"]
+    assert len(world.own.requests) == 1 and world.fast.requests == []
     assert "What story 7 says, in short." in world.web.drafts[-1]["body"]
 
 
@@ -652,7 +654,7 @@ def test_while_the_place_is_asked_the_stories_are_found_read_and_summarised(worl
     assert done["data"]["done"] == ["web.links", "web.open", "web.read", "summaries", "office.word_many"]
     assert done["data"]["read"] == 6 and done["data"]["tabs_verified"] is True
     assert "6 Word documents asked, 6 made" in done["count_check"]
-    assert "prepared while the question was open: ok" in caplog.text and "the answer came; 6 stories and 6 summaries" in caplog.text
+    assert "prepared while the question was open: ok" in caplog.text and "the answer came; 6 stories, 6 pages and 6 summaries" in caplog.text
     assert chains.PREPARED_KEY not in world.runner.opened_tabs  # used once
 
 
@@ -837,6 +839,6 @@ def test_the_new_words_are_in_all_five_languages():
 
     for lang in i18n.TRANSLATED:
         table = i18n.load_catalogue(lang)
-        for text in (asked.WHICH_SITE_AND_PLACE, "Saving {file} took too long.", "Voxling could not write {file} in {folder}."):
+        for text in (asked.WHICH_SITE_AND_PLACE, "Saving {file} took too long."):
             assert table.get(text, "").strip() and table[text] != text, (lang, text)
     assert set(i18n.TRANSLATED) == {"ar", "es", "fr", "nl"}

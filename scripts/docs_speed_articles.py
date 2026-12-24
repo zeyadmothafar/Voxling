@@ -131,3 +131,95 @@ The hospital serves about 1.2 million children across the eastern half of the co
 ]
 
 URLS = [f"https://news.example.com/story-{i + 1}" for i in range(len(ARTICLES))]
+
+
+# --------------------------------------------------------------------------- other kinds of text (all made up)
+
+# Two news stories in Arabic: is a summary asked for in Arabic written in Arabic, whole, with the story's own numbers?
+ARABIC_ARTICLES: list[tuple[str, str]] = [
+    ("بلدية ميناء اللؤلؤ تقر إعادة بناء الجسر القديم", (
+        "صوّت مجلس بلدية ميناء اللؤلؤ مساء الثلاثاء بأغلبية 11 صوتاً مقابل 4 على إعادة بناء الجسر القديم الذي يربط "
+        "ضفتي المدينة منذ 85 عاماً. وجاء القرار بعد أن أغلقت السلطات الجسر أمام الشاحنات في شهر مارس إثر تقرير هندسي "
+        "وجد تشققات في 3 من دعاماته السبع.\n\n"
+        "وتقدّر كلفة المشروع بنحو 62 مليون دينار، تتحمل الحكومة المركزية 70 في المئة منها، فيما تقترض البلدية الباقي "
+        "على مدى 20 عاماً. ومن المقرر أن تبدأ الأعمال في سبتمبر وأن تستمر نحو 30 شهراً، يبقى خلالها مسار واحد مفتوحاً "
+        "للسيارات الخفيفة.\n\n"
+        "واعترض عدد من أصحاب المحال في شارع السوق، وعددها 140 محلاً، قائلين إن الإغلاق الجزئي سيقلص عدد الزبائن. وقال "
+        "رئيس غرفة التجارة سالم العتيبي إن المبيعات تراجعت بنحو الربع منذ منع الشاحنات. في المقابل قالت رئيسة البلدية "
+        "هدى المنصوري إن تأجيل المشروع سيرفع كلفته، مشيرة إلى أن التقدير الأول قبل ثلاث سنوات كان 48 مليون دينار.\n\n"
+        "ووعدت البلدية بتشغيل عبّارة مجانية كل 15 دقيقة خلال فترة الأعمال، وبنشر الجدول الزمني المفصل قبل نهاية "
+        "يوليو. ولم يُحسم بعد مصير الواجهة الحجرية التاريخية للجسر، إذ ستعرض لجنة التراث رأيها الشهر المقبل.")),
+    ("دراسة: الدوام المرن يخفض الغياب في المدارس الثانوية", (
+        "نشر مركز أبحاث التعليم في مدينة الريحان يوم الخميس دراسة استمرت عامين وشملت 9,400 طالب في 36 مدرسة ثانوية "
+        "بدأت يومها الدراسي في الساعة التاسعة بدلاً من السابعة والنصف، وقارنتهم بـ 8,900 طالب في 34 مدرسة أبقت على "
+        "الموعد القديم.\n\n"
+        "ووجدت الدراسة أن أيام الغياب انخفضت في المدارس التي أخّرت الدوام بنسبة 18 في المئة، من 11.2 يوماً في السنة "
+        "إلى 9.2 يوماً في المتوسط، وأن نسبة الطلاب المتأخرين عن الحصة الأولى تراجعت من 21 في المئة إلى 12 في المئة. "
+        "أما العلامات فتحسنت قليلاً في الرياضيات، بمعدل 2 في المئة، ولم تتغير في اللغات.\n\n"
+        "ونبّه الباحثون إلى حدود الدراسة: المدارس تطوعت للمشاركة، ومعظمها في المدن، ولم تُقَس ساعات نوم الطلاب مباشرة "
+        "بل عبر استبيانات. وقالت الباحثة الرئيسية الدكتورة ليلى الحداد إن النتائج مشجعة لكنها لا تكفي للتعميم على "
+        "المدارس الريفية التي يعتمد طلابها على حافلات مشتركة.\n\n"
+        "وأبلغت 29 مدرسة من أصل 36 أنها ستُبقي على الموعد الجديد، فيما عادت 7 مدارس إلى الموعد القديم بسبب صعوبة "
+        "تنسيق النقل. ويعتزم المركز متابعة الطلاب أنفسهم حتى نهاية المرحلة الثانوية.")),
+]
+
+# Three sheets as office.excel_read hands them over (rows of cells): does a summary state only numbers that are in the
+# data, or does it add totals and percentages of its own?
+SHEETS: list[tuple[str, list[list[object]]]] = [
+    ("Sales by region", [
+        ["Region", "Jan", "Feb", "Mar", "Apr", "May", "Jun"],
+        ["North", 41200, 43850, 40100, 46700, 48900, 51300],
+        ["South", 38900, 36400, 33100, 30800, 29500, 27900],
+        ["East", 22400, 22900, 24100, 23800, 25600, 26200],
+        ["West", 51800, 50200, 52700, 49900, 53400, 54100],
+        ["Online", 12300, 14800, 17900, 21500, 26400, 31800],
+    ]),
+    ("Project tasks", [
+        ["Task", "Owner", "Status", "Planned hours", "Hours so far", "Due"],
+        ["Survey the site", "Team A", "Done", 40, 44, "3 March"],
+        ["Draw the plans", "Team A", "Done", 120, 131, "28 March"],
+        ["Order the steel", "Team B", "Late", 16, 9, "4 April"],
+        ["Pour the foundations", "Team C", "In progress", 200, 76, "30 April"],
+        ["Inspect the wiring", "Team B", "Not started", 24, 0, "12 May"],
+        ["Hand over", "Team A", "Not started", 8, 0, "30 May"],
+    ]),
+    ("Budget and actual", [
+        ["Item", "Budget", "Actual", "Note"],
+        ["Rent", 18000, 18000, ""],
+        ["Salaries", 96000, 101500, "two months of overtime"],
+        ["Travel", 7500, 3200, "conference cancelled"],
+        ["Software", 5400, 6900, "new licences in April"],
+        ["Training", 4000, 0, "moved to next year"],
+        ["Repairs", 2500, 8700, "roof leak in February"],
+    ]),
+]
+
+# Two documents of the kind people attach to an email.
+FILES: list[tuple[str, str]] = [
+    ("Library opening hours proposal.docx", (
+        "Proposal: longer opening hours at the Marlow Street library\n\n"
+        "The library is open 46 hours a week, from 9 to 5 on weekdays and 9 to 3 on Saturdays. A count at the door in "
+        "October found 1,840 visits a week, of which 37 percent fell in the last two hours of the day. On 14 of the 22 "
+        "weekdays counted, people were still waiting for a study desk at closing time.\n\n"
+        "We propose to stay open until 8 on Tuesdays and Thursdays and until 5 on Saturdays, 8 more hours a week. This "
+        "needs one more part-time assistant, at 14,600 a year, and about 1,900 a year for heating and light. The two "
+        "evening sessions would be staffed by one librarian and one assistant.\n\n"
+        "The friends of the library have offered 6,000 toward the first year. The rest, 10,500, is asked of the "
+        "council's community fund. If the fund says no, the proposal falls back to the Saturday hours alone, which "
+        "cost 4,300 a year.\n\n"
+        "We ask the committee to decide at its meeting on 12 January, so that the new hours can start on 1 March. A "
+        "review after six months would count visits again and ask users whether the evenings are the right ones.")),
+    ("Notes of the tenants meeting.txt", (
+        "Tenants' meeting, 9 November, 19 people present, chaired by Ines Okafor.\n\n"
+        "1. Heating. The boiler failed twice in October, for 3 days and for 5 days. The landlord's agent said a new "
+        "boiler is ordered and will be fitted in the week of 24 November. Tenants on the top floor asked for electric "
+        "heaters until then; the agent agreed to supply 8.\n\n"
+        "2. Bins. The council now collects every two weeks instead of weekly. The yard has 6 bins and they overflow by "
+        "the second week. It was agreed to ask the agent for 3 more bins and to put a notice up about flattening "
+        "boxes. Tom Whitlow will write the notice.\n\n"
+        "3. Rent. The agent confirmed the rise of 4 percent from 1 January. Several tenants said the rise should wait "
+        "until the boiler works. No vote was taken; the chair will put this to the landlord in writing by 16 "
+        "November.\n\n"
+        "4. Next meeting: 11 January at 7 in the ground-floor hall. Anyone who wants a point on the agenda tells the "
+        "chair by 4 January.")),
+]

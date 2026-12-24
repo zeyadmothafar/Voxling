@@ -459,7 +459,9 @@ def test_the_same_title_twice_is_two_files_and_never_replaces_the_earlier_docume
     assert out["status"] == DONE, out
     assert [Path(d["path"]).name for d in out["data"]["documents"]] == ["Story.docx", "Story (2).docx"]
     assert [p[0] for p in word(com).docs[0].paras][:2] == ["Notes", "An earlier note."]  # untouched
-    assert len(word(com).docs) == 1 and runner.last_doc["name"] == word(com).docs[0].Name  # still the one in Word
+    # Word still has only the note, and it is no longer "the document" a later "make it shorter" means: the newest
+    # documents are the two files
+    assert len(word(com).docs) == 1 and runner.last_doc is None
     again = call(runner, "office.word_many", documents=same)
     assert again["data"]["made_now"] == 0 and again["data"]["made_before"] == 2
 
