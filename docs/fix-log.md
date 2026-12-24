@@ -55,12 +55,37 @@ actions".
   is in the way. Keys and scrolling that change the picture each time may repeat.
 - **More from one look.** Up to eight steps of one reply are carried out, each with a look before and after. When a box's list needs a
   choice, the rest of the reply waits; after the decision model has picked the line, those steps go on without a second reply.
-- **Enter asks only where it sends** (`safety.is_message_box`, `chat_name`): in a chat app or page, with the keyboard in the message
-  box (told by the box's own name in five languages; a search, title, guest, subject or time box is none; an unknown box counts as
-  one). The question is "Send the message to …" with the chat's name, or "… in <window>". In a mail app plain Enter is no longer
-  asked about (it is a new line there); Ctrl+Enter and Alt+S are, as before. Every other rule of the gate is as it was.
+- **Enter says what for, and is left out only in a box that is surely harmless** (`safety.enter_box`, `unsent_after_enter`). In a
+  chat app or page and in a mail app, Enter after typed text is asked about as before. It is left out only where the control with
+  the keyboard is a text box and every word of its name is a known one of a search box, a recipients line, a subject, a calendar
+  form's title, place, time and attendees, or (in a mail app) the mail's own text. A row, a link, a button, "Invite someone",
+  "Channel name", "Add people", a status or a topic are asked about. The question is "Send the message to …" (the name only when
+  the message box itself says it, else "… in <window>"), or "Press Enter on …" where Voxling cannot tell what Enter does. With Ctrl
+  or Alt it is asked wherever the keyboard is. An Enter that sent nothing (a search, a picked mention, a recipient, Shift+Enter)
+  no longer makes Voxling forget what it typed, so the Enter that sends is still asked about. Every other rule of the gate is as it
+  was.
 - **A click into a text box** puts the keyboard there (`executor.choose_click_action`), and the job's last log line has the real
   number of turns, followed by one line of counts and seconds (model, quick, look, settle, check), without any text of the job.
+
+**After a review of the first version** (the same day, before any merge). Each point was made to fail in a test first.
+- *A chat message could go out with no question, two ways.* The whole name of the focused box was read, search words first: Slack
+  and Discord name the message box after the chat, so "Message to #job-search" was a search box and "Type to Wedding Guests" a guests
+  box. And every Enter emptied the note of what was typed, so after an Enter that was not asked about (on a mention's line, in the
+  search box) the Enter that sent was not asked about either. Both are closed by the rule above; the first version also left out
+  the question for every plain Enter in a mail app and for rows, links and buttons, and that is taken back.
+- *A text longer than 200 characters* was read back cut, called "not in it", and typed again. All of the box is read now, and what
+  cannot be read is said so.
+- *Two refusals anywhere ended a job*, and a text the page had once taken was refused in that box for good ("Running late" to Sam,
+  then to Alex). The count starts again after a step that changed the screen, and what the page made of a text holds only while the
+  page still shows it, under the same window title.
+- *A third wait, Backspace, arrow key, Tab or volume key was refused.* One step by itself is "the same again" only when it changed
+  nothing in the picture at full size both times; waits and keys that show nothing in the window are left out.
+- *Keys were put after a value that landed late* ("a@b.coa@b.co"): what a box holds is always selected first, once the keyboard is
+  seen in it.
+- *64 px was "one line" at any scaling.* The limit follows the display's scaling and the picture's.
+- *Text and Enter planned for the page went to a question that came up* after an earlier step of the same reply. A new "OK",
+  "Cancel", "Yes", or two new buttons that name something risky, end the reply.
+- Voxling presses no Enter the model did not ask for; the focus is read again when a question had taken the window from the front.
 
 **Measured** on the stand-in pages (`python -m voxling.bench --agent worker --tasks forms`), the real models, one run each:
 
@@ -80,10 +105,15 @@ done, one saved by the model's own second try), which is what the look at the ke
 screen model (now together in one reply): 39% of the steps of the five jobs needed no reply, a step takes 2 to 4.6 s, and a reply takes
 4.6 to 6.5 s as before. A third of the time is that one reply; the check at the end is 0.7 to 2.9 s.
 
-**Not covered.** No real app was opened. Not known: whether Chrome lets a value be set directly in the boxes of Google Calendar and
-Teams (then the page may not react as to keys, and the result will say "holds" where no guest was made: the model then has to press
-Enter); whether their suggestions are list lines (other kinds are told to the model but not picked); how long a reply takes for the
-picture of a maximised window. A box higher than one line is not watched for the same text twice.
+**Not covered.** No real app was opened. To be seen in the real apps: that suggestions are list or menu lines of the same window,
+among the first 160 controls, named exactly the text or holding the address as a word, within 1.2 s; that a click on a web option
+through UI Automation fires the page's own handler; that Chrome refuses a value set directly (if it takes it, the page may not
+react as to keys, and the result says "holds" where no guest was made); that the focus is told on the box itself and not on a
+wrapper or on the offered line (on the line, Enter in a chat app is asked about as "Press Enter on …"); the real names of message
+boxes and of the event form's boxes (WhatsApp, Teams channels, other languages: a name with a word that is not known is asked
+about); how long a reply takes for the picture of a maximised window. A box higher than one line is not watched for the same text
+twice. The same message to a third person is held back in an app whose title never changes and whose sent messages are not among
+its controls.
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).

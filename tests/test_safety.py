@@ -432,16 +432,10 @@ def test_delete_asks_in_a_file_manager_only():
 @pytest.mark.parametrize("app", ["outlook", "olk", "thunderbird", "teams", "ms-teams", "slack", "discord",
                                  "whatsapp", "telegram", "signal", "skype", "OUTLOOK.EXE", "WhatsApp.Root"])
 def test_enter_after_typing_in_mail_and_chat_apps_asks(app):
-    """In a chat app Enter sends; in a mail app only its send shortcut does (Enter in a mail's To box picks a name
-    and in its text starts a new line). More in tests/test_enter_sends.py."""
     window = WindowInfo(hwnd=7, app=app, title="Chat")
-    mail = app.lower().removesuffix(".exe") in ("outlook", "olk", "thunderbird")
     for line in ("press enter", "press ctrl+enter", "press Return", "key rctrl+enter"):
         verdict = check(line, window=window, recent_text="see you at 5")
-        if mail and "ctrl" not in line:
-            assert verdict.decision == "allow", (app, line)
-        else:
-            assert (verdict.decision, verdict.risk) == ("confirm", "send"), (app, line)
+        assert (verdict.decision, verdict.risk) == ("confirm", "send"), (app, line)
     assert check("press enter", window=window).decision == "allow"
     assert check("press enter", window=window, recent_text="   ").decision == "allow"
     assert check("press shift+enter", window=window, recent_text="line one").decision == "allow"

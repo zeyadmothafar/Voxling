@@ -209,11 +209,16 @@ draft releases.
   the way. A whole form is filled from one look. On test pages, adding a guest
   took 14 seconds instead of 94 and failing, and a new event 16 seconds instead
   of 158 and failing.
-- **"Press Enter?" is asked only where Enter sends something.** In Teams every
-  Enter after typing was asked about, also in a calendar form or a search box.
-  Now it is asked in a chat's message box only, and the question says what
-  would happen: "Send the message to …". In a mail app Enter is a new line and
-  is not asked about; Ctrl+Enter, which sends, still is.
+- **"Press Enter?" says what for, and is left out in a form's own boxes.** In
+  Teams every Enter after typing was asked about with the bare words "Press
+  Enter", also in the calendar's event form. The question now says what would
+  happen: "Send the message to …", or "Press Enter on …" where Voxling cannot
+  tell what Enter does. It is left out only where the keyboard is in a box
+  that is surely harmless: a search box, a recipients line, a subject, and a
+  calendar form's title, place, time and attendees. Everywhere else in a chat
+  or mail app it is asked as before, and an Enter that only picked a name no
+  longer makes Voxling forget the message it typed, so sending it is still
+  asked about.
 
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
