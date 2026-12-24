@@ -551,3 +551,22 @@ def test_the_log_has_counts_and_kinds_and_never_a_name_or_an_address(monkeypatch
         assert part in text, part
     for private in ("example.com", "example.org", "@", "Sara", "Khan", "Lee", "Kim", "Park", "Zed", "omar", "sam two", "Budget review"):
         assert private not in text, private
+
+
+def test_a_reason_for_the_log_has_no_name_no_address_and_nothing_quoted():
+    told = G._kinds_only('the guests field holds "Kim Park kim@example.com" after kim was typed for KIM@example.com', ["Kim", ""])
+    assert told == "the guests field holds <quoted> after <name> was typed for <address>"
+    assert len(G._kinds_only("x" * 200, [])) == 80
+
+
+def test_a_lookup_that_gets_stuck_logs_no_name(monkeypatch, caplog):
+    def stuck(page, said):
+        raise ch.Stuck(f'the list for "{said}" did not open')
+
+    monkeypatch.setattr(G, "offered", stuck)
+    with caplog.at_level(logging.DEBUG, logger="voxling"):
+        desk, out = make(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=["Kim"])
+    assert states(desk.cards[0]) == [("Kim", "unknown", "", "")] and not out["ok"]
+    assert "the list for <quoted> did not open" in caplog.text
+    for private in ("Kim", "Park", "example.com"):
+        assert private not in caplog.text, private

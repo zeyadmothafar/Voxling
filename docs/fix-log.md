@@ -68,8 +68,8 @@ It is never given to a model: the model passes the names as they were said, and 
 or an address; tests read the log for both. Every new string is in en, ar, es, fr and nl; an address reads left to right in a
 right-to-left window.
 
-**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (45: the resolver, the suggestion list, the whole request
-from the words to the saved event, the comparison after Save, the log), `test_guests_office.py` (9), `test_guest_card_ui.py` (14),
+**Tested** (stand-ins only): `test_people.py` (55), `test_guests.py` (47: the resolver, the suggestion list, the whole request
+from the words to the saved event, the comparison after Save, the log), `test_guests_office.py` (9), `test_guest_card_ui.py` (15),
 `test_people_page.py` (10), `test_real_check_guest_names.py` (5). Each of the accuracy cases has a test: Ann and Joann, two
 Mohameds, Mohamed and Mohammed, Arabic and Latin spelling, a first name that fits two, a list that has not finished loading (and
 what a reader that believes the first line would have taken), and an address the page rewrote.

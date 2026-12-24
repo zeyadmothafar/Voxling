@@ -352,6 +352,15 @@ def _finder(hands: Any, stop: threading.Event | None) -> Any:
     return Finder(hands, 0, {"day": today, "title": "", "at": "00:00", "which": ""}, True, stop, seconds=LOOKUP_S)
 
 
+def _kinds_only(text: str, said: list[str]) -> str:
+    """A reason for the log without what the user said: no address, no name that was asked for, nothing in quotes."""
+    out = re.sub(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»', "<quoted>", text)
+    out = re.sub(r"\S*@\S*", "<address>", out)
+    for name in sorted((n for n in said if n.strip()), key=len, reverse=True):
+        out = re.sub(re.escape(name), "<name>", out, flags=re.I)
+    return out[:80]
+
+
 @dataclass
 class Looked:
     """What came of the look at the calendar's suggestions, for the log and the result: counts and kinds only."""
@@ -416,7 +425,7 @@ async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -
             if finder.left:
                 looked.page = "closed"
         except ch.Stuck as exc:
-            looked.why = str(exc)[:80]
+            looked.why = _kinds_only(str(exc), [g.said for g in guests])
         return out
 
     try:
