@@ -301,8 +301,8 @@ class GooglePage:
                 add("text", w("guests"), (440, 340, 200, 20))
             if e.place:
                 add("text", e.place, (440, 440, 300, 20))
-            if e.notes:
-                add("text", e.notes, (440, 462, 300, 20))
+            for n, line in enumerate(e.notes.splitlines()):  # each line by itself
+                add("text", line, (440, 462 + 22 * n, 300, 20))
         if self.asking == "series":
             add("text", w("delete_series") if self.job == "delete" else w("edit_series"), (500, 300, 300, 30))
             for i, key in enumerate(("this", "following", "all")):
@@ -500,8 +500,13 @@ class GooglePage:
         out = bar + [Element(i + 2, "field" if key == "title" else "combobox", self.w(key), value=self.form[key], ref=key,
                              focused=self.focus == key)
                      for i, key in enumerate(("title", "start_date", "start_time", "end_time", "end_date"))]
-        # an empty box of text reads as its own name, as Chromium has it; the guests field (a combo box) as nothing
-        out += [Element(20 + i, role, self.w(name), value=self.unheard.get(key, self.form[key]) or (self.w(name) if role == "field" else ""),
+        # an empty box of text reads as its own name, as Chromium has it; the guests field (a combo box) as nothing.
+        # The lines of the description read one after the other with nothing between them (a box of rich text in Chrome).
+        def reads(key: str) -> str:
+            held = self.unheard.get(key, self.form[key])
+            return held.replace("\n", "") if key == "description" else held
+
+        out += [Element(20 + i, role, self.w(name), value=reads(key) or (self.w(name) if role == "field" else ""),
                         ref=key, focused=self.focus == key)
                 for i, (key, name, role) in enumerate((("location", "place_field", "field"), ("description", "notes_field", "field"),
                                                        ("guests", "guest_field", "combobox")))]

@@ -22,7 +22,7 @@ draft releases.
   invitation is emailed only after your yes to one question that names the
   address; say "without sending an invitation" and none goes. Taking a guest
   out, setting the place or the description, and "open the event" work the
-  same way.
+  same way. A description of several lines is typed line by line.
 
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the

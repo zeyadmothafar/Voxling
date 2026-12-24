@@ -287,22 +287,58 @@ class Hands(ch.Hands):
         that window gets them. A box of rich text follows what is typed in it and never hears of what UI Automation puts
         there. ``over``: all it holds is selected first, so the text takes its place; never for an empty box, where the
         keys for "select all" take the whole page and what is typed then goes nowhere (seen in Chrome, 24 Dec 2026).
-        The caller reads first that the focus is in that box."""
+        The caller reads first that the focus is in that box.
+
+        A key and the text after it are never left waiting together: with a key, Chromium takes every character that
+        waits behind it as that key's own. Text posted before it had read "select all" was taken for keys pressed with
+        Ctrl, and nothing was typed (seen in Chrome on a page that had just opened, 24 Dec 2026). So the browser is
+        asked whether it is reading its messages before a key and again after it, and each line goes by itself."""
         from . import webmail
 
-        if over and not webmail._post_ctrl_key_windows(hwnd, "a"):
-            return False
+        def after_a_key() -> None:
+            READING(hwnd)
+            time.sleep(KEY_GAP_S)
+
+        if over:
+            READING(hwnd)
+            if not webmail._post_ctrl_key_windows(hwnd, "a"):
+                return False
+            after_a_key()
         if not text:
             return bool(webmail._post_clear_windows(hwnd)) if over else True
         enter = [(msg, 0x0D, webmail._key_lparam(0x0D, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)]
-        messages: list[tuple[int, int, int]] = []
         for n, line in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+            if n:
+                READING(hwnd)
+                if not webmail._post_keys_windows(hwnd, enter, ()):
+                    return False
+                after_a_key()
             data = line.encode("utf-16-le")  # a character outside the first plane goes as its two halves
-            messages += (enter if n else []) + [(WM_CHAR, int.from_bytes(data[i:i + 2], "little"), 1) for i in range(0, len(data), 2)]
-        return bool(webmail._post_keys_windows(hwnd, messages, ()))
+            chars = [(WM_CHAR, int.from_bytes(data[i:i + 2], "little"), 1) for i in range(0, len(data), 2)]
+            if chars and not webmail._post_keys_windows(hwnd, chars, ()):
+                return False
+        return True
+
+
+def _reading(hwnd: int, ms: int = 1000) -> bool:
+    """Does the browser's window answer a message within ``ms``? It does once it reads its messages again: what was
+    posted to it before is read then, and what is posted next is not left waiting behind it."""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        send = ctypes.WinDLL("user32", use_last_error=True).SendMessageTimeoutW
+        send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT,
+                         ctypes.POINTER(ctypes.c_size_t)]
+        send.restype = wintypes.LPARAM
+        return bool(send(hwnd, 0, 0, 0, 0x0002, ms, ctypes.byref(ctypes.c_size_t(0))))  # WM_NULL, SMTO_ABORTIFHUNG
+    except Exception:  # noqa: BLE001 - not known: the keys go all the same, and what the box holds is read afterwards
+        return False
 
 
 WM_CHAR = 0x0102
+KEY_GAP_S = 0.12  # after a posted key, before the text that follows it
+READING: Callable[[int], bool] = _reading
 HANDS: Callable[[], Any] = Hands
 
 
@@ -963,12 +999,14 @@ class Page(ch._Window):
     def put(self, what: str, names: frozenset[str], text: str, keys: bool = False) -> bool:
         """Put ``text`` in a field and read it back. False when it held that already. ``keys``: it is typed with keys
         posted to the window, with the focus read to be in that field (``Hands.write``)."""
-        want = " ".join(text.split())
+        # Without its spaces and line breaks: a box of rich text reads back as its lines one after the other, with
+        # nothing between them (two lines typed in Chrome read as "Two linesof text", 24 Dec 2026).
+        want = "".join(text.split())
 
         def holds(item: Any) -> str | None:
             """What the box holds; None: nothing (an empty box reads as its own name in Chromium)."""
-            value = " ".join(str(item.value or "").split())
-            return value if value and (value == want or value != " ".join(str(item.name or "").split())) else None
+            value = "".join(str(item.value or "").split())
+            return value if value and (value == want or value != "".join(str(item.name or "").split())) else None
 
         item = self.named(names, known=True)
         if item is None:
@@ -1520,7 +1558,8 @@ class Edited:
         """Does the card show that text (its place, the start of its description)? None: not read."""
         if self.card is None:
             return None
-        want = normalize(" ".join(text.split())[:80])
+        first = next((line for line in text.splitlines() if line.strip()), "")  # a card shows each line by itself
+        want = normalize(" ".join(first.split())[:80])
         return any(want in normalize(line) for line in self.card) if want else None
 
 

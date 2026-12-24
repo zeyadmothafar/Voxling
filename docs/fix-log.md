@@ -54,6 +54,24 @@ change that event"). The screen job that took over ran 62 s, typed the address f
 - The stand-in page (`tests/google_page.py`, `fixtures/google_calendar.html`) has the guests field, the list under it, guests as
   rows of a tree with a Remove each, Google's question about invitation emails, a place, a description as a box of rich text, and a
   calendar that shows this week again after Save.
+- **Typed text and the key before it never wait together** (found with the check below, in Chrome on the stand-in). With a key,
+  Chromium takes every character that waits behind it as that key's own. On a page that had just opened, the text posted after
+  "select all" was still waiting when the browser read the Ctrl key: it took the text for keys pressed with Ctrl, and typed
+  nothing. `Hands.write` now asks the browser whether it is reading its messages (`READING`, one message with a time limit)
+  before a key and after it, and sends each line of a text by itself, with Enter between two lines read before the next goes.
+- **A description of two lines.** A box of rich text reads back as its lines one after the other, with nothing between them
+  ("Two linesof text"). The skill took the right text for a wrong one, typed it again and gave up. What a box holds is now compared
+  without spaces and line breaks, and the card is asked for the first line.
+- **Three faults of the stand-in page itself**, which hid or made up failures: an empty box held its own name as text (the reader
+  gives an empty box as its name, and the page had taken that for its content); Enter in the description emptied the box (it is a
+  new line there); and a press could reach the page's server before the last character typed. All three are fixed, and the real
+  browsers run two more cases: a description with nothing else to fill, and one of two lines typed over an old one.
+- **A check for the real Google Calendar**, `scripts/real_checks/google_calendar.py`: run by hand with `--real`, only with the
+  user's go-ahead. It makes one event called "Voxling test" with a random code, two weeks ahead, reads it, opens it, changes its
+  name, time, place and description, deletes it and reads the day again. It stops when anything else than exactly one event carries
+  its title, says no to every question but the one that deletes its own event, never types a guest (unless `--guest-field` is
+  given: a made-up address, removed again, never saved), ends within three minutes, and writes counts, kinds, states and seconds
+  to a JSON file: nothing of the calendar or the screen. `tests/test_real_check_google.py` holds it to that on the stand-in.
 
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
@@ -61,13 +79,17 @@ change that event"). The screen job that took over ran 62 s, typed the address f
 |---|---|---|
 | New event, this week | 2.7 s | 2.7 s |
 | New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
-| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 8.7 s |
+| Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 9.0 s |
 | Guest taken out | screen job | 5.5 s |
-| Place and description set | screen job | 11.3 s |
+| Place and description set | screen job | 9.0 to 9.3 s |
+| Description alone; two lines typed over an old one | screen job | 7.1 to 7.8 s; 8.5 to 9.0 s |
 | Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
-| Move to another day and time | 14.1 s | 12.5 s |
+| Move to another day and time | 14.1 s | 12.5 to 13.4 s |
+| The whole check: made, read, opened, four changes, deleted, read again | | 51 to 57 s |
 
-All 27 cases of the stand-in pass in Chrome; the new ones also in Edge and Brave.
+All 29 cases of the stand-in pass in Chrome; the new ones, and the check, also in Edge and Brave. With two browsers and a test run
+started at the same moment, the first read of a page in a browser that had just started took 27 s once, and a move failed once
+for it: one browser at a time, four runs in a row were as in the table.
 
 On the hidden desktop every "set the focus" takes 1.5 s (the window can never be the active one there): that is 1.5 s of each guest,
 3 s of the place and description, and 6 s of the move. Whether it is so on the user's own desktop is not known; the new log line
@@ -87,8 +109,9 @@ were all done by the skill alone, 3.5 to 4.9 s after the request and told 5.4 to
   (not known to the skill: it ends with "the page is still open after Save" and the hand-over).
 - Where the page lands after Save of a new event. Both ways are handled.
 
-Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), and the cases "guest", "place
-and description", "open" and "make, next week" of `tests/test_google_calendar_real.py` (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
+Tests: `tests/test_spoken_address.py`, `tests/test_google_guests.py` (the 24 Dec request first), `tests/test_real_check_google.py`,
+and the cases "guest", "place and description", "description", "open" and "make, next week" of
+`tests/test_google_calendar_real.py`, which also runs the check (opt-in, real browsers). Bench tasks `google_guest`, `google_guest_quiet`,
 `google_guest_known`, `google_unguest`, `google_open`, `google_place` in `scripts/job_brain_bench.py`.
 
 ---

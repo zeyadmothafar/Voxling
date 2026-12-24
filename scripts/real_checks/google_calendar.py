@@ -1,0 +1,681 @@
+"""A check of Voxling's own calendar skill in the user's REAL Google Calendar: one event of its own, made and taken away.
+
+    python scripts/real_checks/google_calendar.py                        says what it would do, and touches nothing
+    python scripts/real_checks/google_calendar.py --real --out r.json    does it (about a minute and a half, 3 minutes at most)
+
+Run it only when the user has said so and is away from the PC: it works in their own browser, signed in as them.
+No voice and no Gemini Live: the skill's code is called as the app calls it (``SkillRunner.call``), step by step:
+
+    make         a new event called "Voxling test <code>" (a random code made in this run), two weeks ahead at 2 pm
+    look         the day is read with the skill's own reader: exactly one event has that title, at that time
+    open         "show the event": its card opens
+    rename       its title gets " B" at the end
+    move         its start goes to 3:30 pm
+    place        its location is set
+    description  its description is set (typed with keys posted to the browser window)
+    delete       it is deleted, with the skill's own question answered yes for THIS title only
+    gone         the day is read again: it is not there
+    bin          Google's bin is read (never changed): is it in there?
+
+The user's limits, and how they are kept:
+- Nothing is sent to anyone. The event has no guests, so Google has nobody to email. Every question the skill asks gets
+  a no, except the one question that deletes the event of this run.
+- No event that was there before is opened, changed, moved or deleted. Every call names the event by this run's own
+  title, its day and its time. Before each change the day is read: when anything else than exactly one event carries a
+  title of this run, the check stops and changes nothing more.
+- No guest is typed anywhere, unless ``--guest-field`` is given (not used unless the user allows it): then a made-up
+  address at example.com is typed in the guests field of the check's own event, read, removed again, and the page is
+  left WITHOUT saving, so no invitation can be sent.
+- What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
+  that a step left open without saving.
+
+The result is a JSON file: each step's state and seconds, and facts about the page as counts and kinds (roles of the
+controls, which of the names Voxling knows were there, Google's own ``x...`` ids, and of a field Voxling does not know its
+role, the length of its name and which of Voxling's own words that name holds). Never a text of the calendar or the
+screen: no title but its own, no address of a page, no name of a control Voxling does not know.
+
+It runs outside the app, in a folder of its own (``VOXLING_HOME`` is a throwaway one unless it is set): the app's settings,
+logs and history are neither read nor written. So the app's rules for which windows Voxling may look at are not applied
+here (the user's go-ahead for this check stands in for them), and the browser is the one named with ``--browser``, else
+the one that has Google Calendar open. Have Google Calendar open in that browser, signed in, before it starts.
+
+Exit code: 0 all steps done and nothing left (the bin aside); 1 a step did not come out, and nothing is left on the
+calendar; 2 something is, or may be, left on the calendar (its title and day are named); 3 it ran out of time. Never collected by pytest; ``tests/test_real_check_google.py``
+runs it on the stand-in page.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+for _p in (ROOT, ROOT / "src"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+LIMIT_S = 170.0  # all of it, the deletion included
+HARD_S = 178.0  # the process ends here, whatever it is doing
+RESERVE_S = 45.0  # kept for the deletion and the look after it
+STEP_S = 40.0  # one step, at most
+AHEAD_DAYS = 14
+START, LATER = "14:00", "15:30"
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+          "December")
+LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PLACE = "Voxling test room"
+CHANGES = ("rename", "move", "place", "description")
+BIN_GAP_S = 0.5
+IN_BIN = "is in Google's bin (it empties itself after 30 days)"
+_XID = re.compile(r"x[A-Za-z]{3,24}")  # Google Calendar's own ids of its controls (xSaveBu, xTiIn): no text of the user's
+
+
+def new_title() -> str:
+    return "Voxling test " + "".join(secrets.choice(LETTERS) for _ in range(6))
+
+
+def when_words(day: date, at: str) -> str:
+    """A day and a time as a user says them, for the skill's own reading: "7 January 2027 at 3:30 pm"."""
+    hour, minute = int(at[:2]), int(at[3:])
+    clock = f"{hour % 12 or 12}{f':{minute:02d}' if minute else ''} {'am' if hour < 12 else 'pm'}"
+    return f"{day.day} {MONTHS[day.month - 1]} {day.year} at {clock}"
+
+
+def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
+    lines = [
+        f'make one event called "Voxling test <code>" (a random code) on {when_words(day, START)}, with no guests',
+        "read that day (exactly one event has that title?), and open its card (show the event)",
+        f'change its title (" B" at the end), its start (to {when_words(day, LATER)}), its location and its description',
+    ]
+    if guest_field:
+        lines.append("type a made-up address at example.com in its guests field, read whether it is listed, remove it "
+                     "again, and leave the page WITHOUT saving (no invitation can be sent)")
+    lines += ["delete it (yes only to the question that names this title), and read the day again",
+              "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
+              "before each change: stop when anything else than exactly one event carries a title of this run",
+              f"end within {int(HARD_S)} seconds, and name what is left behind"]
+    return lines
+
+
+# --------------------------------------------------------------------------- what the page was like, in counts and kinds
+
+
+def _script(text: str) -> str:
+    return "arabic" if re.search(r"[\u0600-\u06ff]", text) else "latin" if re.search(r"[A-Za-z]", text) else "other"
+
+
+class Seen:
+    """What one step read of the page: counts and kinds, and which of the names Voxling knows were there."""
+
+    def __init__(self) -> None:
+        self.reads = {"page": 0, "controls": 0}
+        self.roles: dict[str, int] = {}
+        self.known: dict[str, bool] = {}
+        self.ids: dict[str, str] = {}
+        self.views: list[str] = []
+        self.fields: dict[str, dict[str, Any]] = {}
+        self.unknown: list[list[Any]] = []
+
+    def page(self, got: Any) -> None:
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import events
+        from voxling.skills import google_calendar as gc
+
+        items = list(getattr(got, "items", None) or ())
+        self.reads["page"] += 1
+        if not items:
+            return
+        self.roles = {}
+        for i in items:
+            self.roles[i.role] = self.roles.get(i.role, 0) + 1
+            aid = str(getattr(i, "automation_id", "") or "")
+            if _XID.fullmatch(aid) and (aid in self.ids or len(self.ids) < 60):
+                self.ids[aid] = i.role
+        for key, names in (("edit", gc._EDIT), ("delete", gc._DELETE | gc._REMOVE), ("close", gc._CLOSE), ("options", gc._MORE),
+                           ("send", gc._SEND), ("dont_send", gc._DONT_SEND), ("back", gc._BACK), ("ok", gc._OK),
+                           ("remove_guest", gc._REMOVE_GUEST)):
+            self.known[key] = self.known.get(key, False) or ch._pick(items, names) is not None
+        self.known["save"] = self.known.get("save", False) or events.save_button(items) is not None
+        place = gc.place_of(str(getattr(got, "url", "") or ""))
+        view = "not the calendar" if place is None else place.kind or "calendar"
+        if not self.views or self.views[-1] != view:
+            self.views.append(view)
+
+    def controls(self, got: list[Any]) -> None:
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import google_calendar as gc
+
+        self.reads["controls"] += 1
+        form = ch._form_fields(got)
+        mine = {id(e): key for key, e in form.items()}
+        for key, names in (("guests", gc._GUEST_FIELD), ("place", gc._PLACE_FIELD), ("description", gc._NOTES_FIELD)):
+            e = next((e for e in got if e.role in gc._FIELD_ROLES and ch._flat(e.name) in names), None)
+            if e is not None:
+                mine[id(e)] = key
+        for e in got:
+            key = mine.get(id(e))
+            if key is not None:
+                value, name = " ".join(str(e.value or "").split()), " ".join(str(e.name or "").split())
+                fact = self.fields.setdefault(key, {"role": e.role, "had_focus": False})
+                fact["had_focus"] = fact["had_focus"] or bool(getattr(e, "focused", False))
+                fact["reads"] = "nothing" if not value else "its own name" if value == name else "a text"
+            elif e.role in gc._FIELD_ROLES:
+                # Not its name: how long it is, in which script, and which of Voxling's own words for a field it holds
+                flat = ch._flat(e.name)
+                has = [key for key, names in (("guests", gc._GUEST_FIELD), ("place", gc._PLACE_FIELD),
+                                              ("description", gc._NOTES_FIELD)) if any(word in flat for word in names)]
+                what = [e.role, len(str(e.name or "")), _script(str(e.name or "")), has]
+                if what not in self.unknown and len(self.unknown) < 12:
+                    self.unknown.append(what)
+
+    def told(self) -> dict[str, Any]:
+        return {"reads": self.reads, "views": self.views[-8:], "roles": dict(sorted(self.roles.items())),
+                "known": {k: v for k, v in sorted(self.known.items()) if v}, "ids": dict(sorted(self.ids.items())),
+                "fields": self.fields, "other_fields": self.unknown}
+
+
+class Watch:
+    """The skill's own hands, with every reading of the page counted for the result."""
+
+    def __init__(self, inner: Any, book: "Book") -> None:
+        self._inner, self._book = inner, book
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def page(self, hwnd: int, page_only: bool = False) -> Any:
+        got = self._inner.page(hwnd, page_only)
+        try:
+            self._book.seen.page(got)
+        except Exception:  # noqa: BLE001 - the count never gets in the skill's way
+            pass
+        return got
+
+    def fields(self, hwnd: int) -> list[Any]:
+        got = self._inner.fields(hwnd)
+        try:
+            self._book.seen.controls(list(got))
+        except Exception:  # noqa: BLE001
+            pass
+        return got
+
+
+class Book:
+    """The result: written after every step, so that a run that is cut off still says how far it came."""
+
+    def __init__(self, out: Path, title: str, day: date, real: bool) -> None:
+        self.out, self.names, self.begun = out, [title, title + " B"], time.monotonic()
+        self.seen = Seen()
+        self.step: dict[str, Any] = {}
+        self.data: dict[str, Any] = {
+            "check": "google_calendar", "format": 1, "real": real, "started": datetime.now().isoformat(timespec="seconds"),
+            "title": title, "day": day.isoformat(), "outcome": "running", "seconds": 0.0, "browser": "", "tabs_opened": 0,
+            "steps": [], "left_behind": [], "open_pages": [], "log": []}
+        self._lock = threading.Lock()
+
+    def begin(self, name: str) -> None:
+        self.seen, self._t = Seen(), time.monotonic()
+        self.step = {"step": name, "state": "running", "seconds": 0.0}
+        self.data["steps"].append(self.step)
+        self.write()
+
+    def end(self, state: str, **more: Any) -> None:
+        self.step.update(state=state, seconds=round(time.monotonic() - self._t, 1), **more)
+        self.step["page"] = self.seen.told()
+        print(f"  {self.step['step']:12} {state:14} {self.step['seconds']:5.1f} s", flush=True)
+        self.write()
+
+    def skip(self, name: str, why: str) -> None:
+        self.data["steps"].append({"step": name, "state": "skipped", "seconds": 0.0, "why": why})
+        print(f"  {name:12} skipped        ({why})", flush=True)
+        self.write()
+
+    def clean(self, text: Any) -> str:
+        """A line of the skill's own for the result: this run's title as <title>, and nothing of an event's card."""
+        text = str(text or "").split(" It says:")[0]
+        for name in sorted(self.names, key=len, reverse=True):
+            text = re.sub(re.escape(name), "<title>", text, flags=re.I)
+        text = re.sub(r'"[^"<]+"', '"..."', text)  # nothing that a line quotes, but this run's own title
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<address>", text)
+        return re.sub(r"https?://\S+", "<link>", text)[:400]
+
+    def write(self) -> None:
+        with self._lock:
+            self.data["seconds"] = round(time.monotonic() - self.begun, 1)
+            tmp = self.out.with_suffix(self.out.suffix + ".part")
+            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.out)
+
+
+class _Lines(logging.Handler):
+    """The skill's own log lines for the result. They hold counts, kinds, states and times, by the app's own rule."""
+
+    KEEP = ("voxling.skills.google_calendar", "voxling.skills.calendar_change", "voxling.skills.calendar_check",
+            "voxling.skills.events", "voxling.skills.event_form", "voxling.skills.runner", "voxling.skills.web",
+            "voxling.skills.browsers")
+
+    def __init__(self, book: Book) -> None:
+        super().__init__(logging.INFO)
+        self.book = book
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name in self.KEEP and len(self.book.data["log"]) < 300:
+            at = round(time.monotonic() - self.book.begun, 1)
+            self.book.data["log"].append(f"{at:6.1f} {record.name.rsplit('.', 1)[-1]}: {self.book.clean(record.getMessage())}")
+
+
+# --------------------------------------------------------------------------- the steps
+
+
+class Check:
+    def __init__(self, book: Book, runner: Any, day: date, title: str, browser: str) -> None:
+        self.book, self.runner, self.day, self.browser = book, runner, day, browser
+        self.first, self.second = title, title + " B"
+        self.title, self.at = title, START
+        self.account, self.app = "", ""
+        self.end = book.begun + LIMIT_S
+
+    def left(self, reserve: float = RESERVE_S) -> float:
+        return self.end - reserve - time.monotonic()
+
+    async def call(self, step: str, name: str, words: str, args: dict[str, Any], *, yes: str = "", seconds: float = 0.0) -> dict:
+        """One call of a skill, as the app makes it. ``yes``: the one question that gets a yes deletes the event with this
+        title; every other question gets a no."""
+        from voxling.skills.runner import DraftTracker
+
+        asked: list[dict[str, str]] = []
+
+        async def confirm(request: dict) -> bool:
+            kind, text = str(request.get("kind") or ""), str(request.get("title") or "")
+            ok = bool(yes) and kind == "delete" and yes.casefold() in text.casefold()
+            asked.append({"kind": kind or "?", "answer": "yes" if ok else "no"})
+            return ok
+
+        self.book.begin(step)
+        self.runner.drafts = DraftTracker(words)
+        full = {**args, "app": "google", **({"browser": self.browser} if self.browser else {})}
+        try:
+            got = await asyncio.wait_for(self.runner.call(name, full, mode="background", confirm=confirm),
+                                         max(5.0, min(STEP_S, seconds or self.left())))
+        except asyncio.TimeoutError:
+            self.book.end("timeout", asked=asked)
+            await asyncio.sleep(2.0)  # the hands of the step that was cut off let go before the next one starts
+            return {"status": "timeout"}
+        status, verified = str(got.get("status") or ""), got.get("verified")
+        data = got.get("data") if isinstance(got.get("data"), dict) else {}
+        state = "done" if status == "done" and verified is True else "not confirmed" if status == "done" else status or "failed"
+        more: dict[str, Any] = {"status": status, "verified": verified, "asked": asked,
+                                "facts": {k: v for k, v in data.items() if isinstance(v, (bool, int, float))}}
+        if state != "done":
+            more["why"] = self.book.clean(got.get("summary"))
+            if "page is open" in str(got.get("summary") or "") or "form is open" in str(got.get("summary") or ""):
+                self.book.data["open_pages"].append(step)  # a tab with the unsaved page of its own event
+        self.book.end(state, **more)
+        return got
+
+    async def mine(self) -> list[tuple[str, str]] | None:
+        """Read-only: (title, start) of every event on the day that carries a title of this run. None: the calendar
+        could not be read."""
+        from voxling.skills import google_calendar as gc
+
+        seconds = max(3.0, min(25.0, self.end - time.monotonic() - 2.0))
+
+        def work(hands: Any, stop: threading.Event) -> Any:
+            page = gc.Page(hands, 0, {"title": self.title, "day": self.day.isoformat(), "at": self.at, "which": ""}, True, stop,
+                           seconds=seconds)
+            if not page.attach():
+                return None
+            got = page.find(self.title, self.day, self.at)
+            if got.state == "unknown":
+                return None
+            self.app = str(getattr(page.window, "app", "") or "").lower()
+            self.book.data["browser"] = self.app
+            if page.place is not None and page.place.account:
+                self.account = page.place.account
+            out: dict[tuple, tuple[str, str]] = {}
+            for name in (self.second, self.first):  # the longer one first: an event is counted once
+                for e in page.entries(name, self.day):
+                    out.setdefault((e.at, tuple(e.item.screen_rect)), (name, e.at))
+            return list(out.values())
+
+        try:
+            return await asyncio.wait_for(gc._with_hands(work), seconds + 3.0)
+        except Exception as exc:  # noqa: BLE001 - "could not be read" is an answer
+            self.book.data.setdefault("notes", []).append(f"a look at the day failed ({type(exc).__name__})")
+            return None
+
+    async def only_one(self, before: str) -> bool:
+        """Is exactly one event of this run on its day? Its title and start are taken from the calendar. Else the check
+        stops: nothing more is changed."""
+        found = await self.mine()
+        if found is not None and len(found) == 1:
+            self.title, self.at = found[0]
+            return True
+        why = "the calendar could not be read" if found is None else "it is not on its day" if not found else \
+            f"{len(found)} events carry a title of this run"
+        self.book.skip(before, f"stopped: {why}")
+        self.book.data["stopped"] = {"before": before, "why": why, "events_of_this_run": None if found is None else len(found)}
+        return False
+
+    async def change(self, step: str) -> None:
+        when = when_words(self.day, self.at)
+        if step == "rename":
+            words, args = f"Rename the event {self.title} on {when} to {self.second}", {"new_title": self.second}
+        elif step == "move":
+            new = when_words(self.day, LATER)
+            words, args = f"Move the event {self.title} on {when} to {new}", {"new_when": new}
+        elif step == "place":
+            words, args = f"Set the location of the event {self.title} on {when} to {PLACE}", {"location": PLACE}
+        else:
+            text = f"Made by Voxling's own check {self.first[-6:]}. It is deleted again."
+            words, args = f"Set the description of the event {self.title} on {when} to: {text}", {"details": text}
+        from voxling.skills import events
+
+        got = await self.call(step, events.NAME, words, {"action": "change", "title": self.title, "when": when, **args})
+        if got.get("status") == "done" and got.get("verified") is True:
+            self.title, self.at = (self.second, self.at) if step == "rename" else (self.title, LATER) if step == "move" else \
+                (self.title, self.at)
+
+    async def guest_field(self) -> None:
+        """Only with ``--guest-field``: a made-up address in the guests field of this run's own event, read, removed
+        again, and the page left without saving."""
+        from voxling.core.config import Settings
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import google_calendar as gc
+        from voxling.skills.base import SkillContext
+
+        address = f"voxling-test-{self.first[-6:].lower()}@example.com"
+        self.book.begin("guest field")
+        base = {"action": "change", "app": "google", "title": self.title, "day": self.day.isoformat(), "at": self.at, "which": "",
+                "new_title": self.title, "tell": False}
+        plan = await gc.plan(dict(base), {}, SkillContext(settings=getattr(self.runner, "settings", None) or Settings(), request=""))
+        if "error" in plan or "ask" in plan or not plan.get("hwnd"):
+            self.book.end("failed", why="the event was not found for it")
+            return
+
+        def work(hands: Any, stop: threading.Event) -> dict[str, Any]:
+            page = gc._page(hands, plan, stop)
+            facts: dict[str, Any] = {"field": False, "added": False, "removed": False, "page_closed": False, "saved": False}
+            try:
+                page.to_form(page.open())
+                facts["field"] = page.named(gc._GUEST_FIELD) is not None
+                facts["added"] = page.add_guest(address)
+                facts["listed_as"] = "another name" if page.shown else "its address"
+                facts["rows"] = sorted({i.role for i in page.listed(page.read(), address)})
+                facts["removed"] = page.remove_guest(address)
+            except ch.Stuck as exc:
+                facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
+            try:
+                page.leave_page()  # Close, never Save: a page that asks whether to discard is left as it is
+                facts["page_closed"] = bool(page.left)
+            except ch.Stuck:
+                pass
+            facts["hands"] = page.hands.told()
+            return facts
+
+        try:
+            facts = await asyncio.wait_for(gc._with_hands(work), max(5.0, min(STEP_S, self.left())))
+        except asyncio.TimeoutError:
+            self.book.end("timeout")
+            await asyncio.sleep(2.0)
+            return
+        ok = facts["added"] and facts["removed"]
+        if not facts["page_closed"]:
+            self.book.data["open_pages"].append("guest field")
+        self.book.end("done" if ok else "failed", facts=facts)
+
+    async def bin(self) -> None:
+        """Read-only: how many lines of Google's bin carry this run's code. The address of the bin is a guess."""
+        from voxling.skills import browsers
+        from voxling.skills import google_calendar as gc
+
+        self.book.begin("bin")
+        code = self.first[-6:].casefold()
+        if gc.HOST != "calendar.google.com" or not self.app:
+            self.book.end("skipped", why="only on the real calendar" if self.app else "the browser is not known")
+            return
+
+        def work(hands: Any, stop: threading.Event) -> dict[str, Any]:
+            browser = next((b for b in browsers.installed() if b.key == self.app), None)
+            if browser is None:
+                return {"read": False, "why": "the browser is not known"}
+            ok, _detail = browsers.launch(browser, f"{gc.HOME}/u/{self.account or '0'}/r/trash")
+            if not ok:
+                return {"read": False, "why": "the bin's page did not open"}
+            end, last, same = time.monotonic() + 12.0, -1, 0
+            while time.monotonic() < end and not stop.is_set():
+                time.sleep(BIN_GAP_S)
+                for window in [w for w in gc._browser_windows() if str(getattr(w, "app", "")).lower() == self.app][:3]:
+                    page = hands.page(window.hwnd, True)
+                    if "/r/trash" not in str(getattr(page, "url", "") or ""):
+                        continue
+                    n = len(page.items)
+                    same = same + 1 if n == last else 0
+                    last = n
+                    if same >= 2:
+                        return {"read": True, "items": n, "with_this_code": sum(code in i.name.casefold() for i in page.items)}
+                    break
+            return {"read": False, "why": "the bin's page was not read in time"}
+
+        try:
+            facts = await asyncio.wait_for(gc._with_hands(work), 16.0)
+        except Exception as exc:  # noqa: BLE001
+            facts = {"read": False, "why": type(exc).__name__}
+        if facts.get("with_this_code"):
+            self.book.data["left_behind"].append(f'"{self.title}" {IN_BIN}')
+        self.book.end("done" if facts.get("read") else "not read", facts=facts)
+
+    async def run(self, guest_field: bool, bin_: bool) -> None:
+        from voxling.skills import events
+
+        book, when = self.book, when_words(self.day, START)
+        made = await self.call("make", events.NAME, f"Create an event called {self.title} in my Google calendar on {when}",
+                               {"action": "make", "title": self.title, "when": when})
+        if isinstance(made.get("data"), dict) and made["data"].get("ask_browser"):
+            book.data["outcome"] = "no browser was chosen: open Google Calendar in one, or name it with --browser"
+            return
+        found = await self.mine()
+        if not found:
+            if found is None:  # it may be there all the same: its title says where to look
+                book.data["outcome"] = "the calendar could not be read"
+                book.data["left_behind"].append(f'perhaps "{self.title}" on {self.day.isoformat()} (the calendar could not be read)')
+            elif made.get("status") == "done" and "NOT saved" not in str(made.get("summary") or ""):  # Save was pressed
+                book.data["outcome"] = "the event is not on its day"
+                book.data["left_behind"].append(f'perhaps "{self.title}" on another day than {self.day.isoformat()} (Save was '
+                                                "pressed, and it is not on its day)")
+            else:
+                book.data["outcome"] = "the event was not made"
+                if "make" not in book.data["open_pages"]:
+                    book.data["open_pages"].append("make")
+            return
+        if len(found) > 1:
+            book.data["outcome"] = "stopped"
+            book.data["stopped"] = {"before": "look", "why": f"{len(found)} events carry a title of this run"}
+            book.data["left_behind"].append(f'"{self.title}" on {self.day.isoformat()}: {len(found)} of them, not touched')
+            return
+        self.title, self.at = found[0]
+        book.data["made"] = True
+        book.begin("look")
+        again = await self.mine()
+        book.end("done" if again == found and found[0] == (self.first, START) else "not as asked",
+                 facts={"events_of_this_run": None if again is None else len(again), "at_the_asked_time": found[0][1] == START})
+        for step in ("open", *CHANGES, "guest field"):
+            if step == "guest field" and not guest_field:
+                continue
+            if self.left() < 10.0:
+                book.skip(step, "no time left: the deletion comes first")
+                continue
+            if not await self.only_one(step):
+                book.data["outcome"] = "stopped"
+                break
+            when = when_words(self.day, self.at)
+            if step == "open":
+                await self.call(step, events.NAME, f"Open the event {self.title} on {when} in my Google calendar",
+                                {"action": "open", "title": self.title, "when": when})
+            elif step == "guest field":
+                await self.guest_field()
+            else:
+                await self.change(step)
+        # The deletion: of exactly one event with a title of this run, or of none.
+        found = await self.mine()
+        if found is None or len(found) != 1:
+            why = "the calendar could not be read" if found is None else "it is not there any more" if not found else \
+                f"{len(found)} events carry a title of this run"
+            book.skip("delete", why)
+            if found is None or found:
+                book.data["left_behind"].append(f'"{self.title}" on {self.day.isoformat()} ({why})')
+            book.data["outcome"] = "stopped" if found else book.data["outcome"]
+            return
+        self.title, self.at = found[0]
+        when = when_words(self.day, self.at)
+        await self.call("delete", events.NAME, f"Delete the event {self.title} on {when} from my Google calendar",
+                        {"action": "delete", "title": self.title, "when": when}, yes=self.title,
+                        seconds=max(10.0, self.left(8.0)))
+        book.begin("gone")
+        found = await self.mine()
+        if found is None:
+            book.end("not read")
+            book.data["left_behind"].append(f'perhaps "{self.title}" on {self.day.isoformat()} (the day could not be read again)')
+        elif found:
+            book.end("still there", facts={"events_of_this_run": len(found)})
+            book.data["left_behind"].append(f'"{found[0][0]}" on {self.day.isoformat()} at {found[0][1]}')
+        else:
+            book.end("done")
+        if bin_ and self.left(4.0) > 16.0:
+            await self.bin()
+        elif bin_:
+            book.skip("bin", "no time left")
+
+
+def _outcome(book: Book) -> tuple[str, int]:
+    """In a word, and the process's exit code: 0 all steps done and nothing left; 1 a step did not come out and nothing is
+    left on the calendar; 2 something is, or may be, left on the calendar; 3 it ran out of time."""
+    data = book.data
+    if data["outcome"] == "timed out":
+        return "timed out", 3
+    left = any(not line.endswith(IN_BIN) for line in data["left_behind"])
+    if data["outcome"] != "running":  # stopped, not made, not found, no browser
+        return data["outcome"], 2 if left else 1
+    if left:
+        return "something is left behind", 2
+    bad = [s["step"] for s in data["steps"] if s["step"] != "bin" and s["state"] != "done"]
+    return ("ok", 0) if not bad else ("not all steps came out: " + ", ".join(bad), 1)
+
+
+async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = True, browser: str = "",
+              settings: Any = None) -> int:
+    """The whole check. Without ``real`` it prints what it would do and touches nothing."""
+    own_home = None
+    if real and not any(os.environ.get(name) for name in ("VOXLING_HOME", "VAYKE_HOME")):
+        own_home = os.environ["VOXLING_HOME"] = tempfile.mkdtemp(prefix="voxling-real-check-")
+    try:
+        return await _run(real, out, guest_field, bin_, browser, settings)
+    finally:
+        if own_home is not None:
+            os.environ.pop("VOXLING_HOME", None)
+            shutil.rmtree(own_home, ignore_errors=True)
+
+
+async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any) -> int:
+    from voxling.skills import events
+
+    day = events.NOW().date() + timedelta(days=AHEAD_DAYS)
+    print("Voxling's check of its calendar skill in Google Calendar" + ("" if real else " (NOT run: add --real)"))
+    for line in would_do(day, guest_field, bin_):
+        print("  - " + line)
+    if not real:
+        return 0
+    from voxling.core.config import Settings
+    from voxling.skills import browsers
+    from voxling.skills import google_calendar as gc
+    from voxling.skills import web
+    from voxling.skills.base import load_all
+    from voxling.skills.runner import SkillRunner
+
+    if os.environ.get("PYTEST_CURRENT_TEST") and gc.HANDS is gc.Hands:
+        raise RuntimeError("the real check never runs under pytest")
+    load_all()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    title = new_title()
+    book = Book(out, title, day, real)
+    lines = _Lines(book)
+    root = logging.getLogger("voxling")
+    level = root.level
+    root.addHandler(lines)
+    root.setLevel(logging.INFO if level in (logging.NOTSET, logging.WARNING) or level > logging.INFO else level)
+    make_hands, save, launch, opener = gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER
+
+    def counted(which: Any, url: str) -> tuple[bool, str]:
+        book.data["tabs_opened"] += 1
+        return launch(which, url)
+
+    def counted_default(url: str) -> tuple[bool, str]:
+        book.data["tabs_opened"] += 1
+        return opener(url)
+
+    gc.HANDS = lambda: Watch(make_hands(), book)
+    browsers.SAVE = lambda _settings: None  # the check never writes the user's settings
+    browsers.LAUNCH, web.OPENER = counted, counted_default
+
+    def hard() -> None:  # whatever hangs: the result is written, and the process ends
+        book.data["outcome"] = "timed out"
+        book.data["left_behind"].append(f'perhaps "{title}" on {day.isoformat()} (the check was cut off)')
+        try:
+            book.write()
+        finally:
+            os._exit(3)
+
+    watchdog = threading.Timer(HARD_S, hard)
+    watchdog.daemon = True
+    watchdog.start()
+    check = Check(book, SkillRunner(settings or Settings()), day, title, browser)
+    try:
+        await asyncio.wait_for(check.run(guest_field, bin_), LIMIT_S)
+    except asyncio.TimeoutError:
+        book.data["outcome"] = "timed out"
+        book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')
+    finally:
+        watchdog.cancel()
+        gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER = make_hands, save, launch, opener
+        root.removeHandler(lines)
+        root.setLevel(level)
+    word, code = _outcome(book)
+    book.data["outcome"] = word
+    book.write()
+    print(f"outcome: {word}; {book.data['seconds']:.0f} s; {book.data['tabs_opened']} browser tab(s) opened and left open; "
+          f"result: {out}")
+    for line in book.data["left_behind"]:
+        print("left behind: " + line)
+    for step in book.data["open_pages"]:
+        print(f"left open: a browser tab with the unsaved page of the check's own event (after: {step})")
+    return code
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--real", action="store_true", help="do it, in the user's real Google Calendar; without it nothing is touched")
+    p.add_argument("--guest-field", action="store_true", help="also type a made-up address in the guests field of its own "
+                   "event and remove it again, without saving (only when the user has allowed it)")
+    p.add_argument("--no-bin", action="store_true", help="do not read Google's bin at the end")
+    p.add_argument("--browser", default="", help="the browser the calendar is signed in to, as the user would name it "
+                   "(Chrome, Edge, Brave); left out: the one Voxling would use")
+    p.add_argument("--out", default="", help="the JSON result (default: a file in the temporary folder)")
+    args = p.parse_args(argv)
+    out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "voxling-real-check-google-calendar.json"
+    return asyncio.run(run(real=args.real, out=out, guest_field=args.guest_field, bin_=not args.no_bin, browser=args.browser))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
