@@ -26,7 +26,8 @@ from typing import Any, Callable, Protocol
 from ..core.commands import MOUSE, is_paste
 from ..core.config import Settings
 from ..core.keys import base_modifier
-from ..core.safety import COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opens_remote, pastes
+from ..core.safety import (COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opens_remote, pastes,
+                           unsent_after_enter)
 from ..core.types import (
     INK_VERBS,
     ActionResult,
@@ -86,6 +87,7 @@ class TurnContext:
     table: ElementTable | None = None
     window: WindowInfo | None = None
     recent_text: str = ""  # text typed so far in this task (the gate uses it)
+    focus_now: Element | None = None  # the control with the keyboard, as read once the window was in front
     # The user already allowed the real mouse/keyboard for the step running now. Set by
     # whoever ran the confirmation for that one step; it never carries over to the next step.
     drive_ok: bool = False
@@ -212,6 +214,11 @@ def choose_click_action(element: Element, double: bool = False) -> str | None:
     if double:
         # Double-click opens rows and files: only Invoke means that.
         return "invoke" if "invoke" in a else None
+    if element.role in ("field", "document"):
+        # A click into a text box puts the keyboard there. Some toolkits (Qt) also offer an "invoke" on a text box
+        # that does nothing: taken for the click, the box never got the focus and what was typed next went nowhere
+        # (seen on the benchmark's forms, 24 Dec 2026).
+        return "focus" if "focus" in a else None
     if element.role in ("radio", "tab", "row", "cell") and "select" in a:
         return "select"
     if "invoke" in a:
@@ -385,7 +392,7 @@ class Executor:
         if acting and cmd.has_point and ctx.frame is not None and ctx.frame.seq == self._moved_seq:
             return _fail("stale_element", MOVED)  # these are places in a picture from before the window moved
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, seen):
-            asked = self._risk_title(ctx, verdict.risk, label, seen)
+            asked = verdict.ask or self._risk_title(ctx, verdict.risk, label, seen)
             approved, moved = await self.ask(
                 {
                     "kind": "risk",
@@ -429,7 +436,7 @@ class Executor:
             result = await self._background(cmd, ctx, element)
             if result.ok:
                 ctx.acted = True
-                self._note_text(cmd, ctx, self._held())
+                self._note_text(cmd, ctx, self._held(), seen)
                 return result
             if result.error != "needs_drive":
                 ctx.acted = ctx.acted or result.sent  # it raised, but may have worked: the screen is read afresh
@@ -589,7 +596,7 @@ class Executor:
         if getattr(verdict, "waived", False):
             _skipped_question()
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, element):
-            asked = self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
+            asked = verdict.ask or self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
             approved = await self._yes({
                 "kind": "risk", "title": asked, "detail": verdict.reason,
                 "secure": bool(element is not None and element.secure),
@@ -1073,7 +1080,9 @@ class Executor:
                     return _fail("not_in_front", NOT_IN_FRONT)
                 if keeper is not None:
                     keeper.note_front(hwnd)  # Voxling put it in front: it may go back behind the user's window
-                if seen is None and cmd.n is None and not cmd.has_point and (
+                # Also when the focus was read before: a question that was open meanwhile (the mouse and keyboard
+                # one) took the window from the front, and an app may put the keyboard elsewhere when it comes back.
+                if cmd.n is None and not cmd.has_point and (
                         cmd.verb == "type" or self._presses_focused(cmd) or self._puts_text(cmd)):
                     stopped = await self._check_focus_again(cmd, ctx, verdict)
                     if stopped is not None:
@@ -1108,7 +1117,7 @@ class Executor:
             ctx.acted = True
             return await self._cut_short(ctx, keeper)
         ctx.acted = True
-        self._note_text(cmd, ctx, self._held())
+        self._note_text(cmd, ctx, self._held(), ctx.focus_now if ctx.focus_now is not None else seen)
         return _ok("sendinput")
 
     async def _check_focus_again(self, cmd: Command, ctx: TurnContext, before: Verdict | None) -> ActionResult | None:
@@ -1120,6 +1129,7 @@ class Executor:
         focused = await self._focused(ctx)
         if focused is None:
             return None
+        ctx.focus_now = focused
         if cmd.verb == "type" and focused.secure:
             from ..core.redact import remember_secret
 
@@ -1137,7 +1147,8 @@ class Executor:
         if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
             return None  # the user was asked exactly this already
         approved = await self._yes(
-            {"kind": "risk", "title": describe(cmd, focused), "detail": verdict.reason, "x": None, "y": None,
+            {"kind": "risk", "title": verdict.ask or describe(cmd, focused), "detail": verdict.reason, "x": None,
+             "y": None,
              "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:
             return _fail("cancelled", N_("You did not allow this step."))
@@ -1186,7 +1197,7 @@ class Executor:
         return None
 
     @staticmethod
-    def _note_text(cmd: Command, ctx: TurnContext, held: tuple[str, ...] = ()) -> None:
+    def _note_text(cmd: Command, ctx: TurnContext, held: tuple[str, ...] = (), seen: Element | None = None) -> None:
         """Keep ``recent_text`` equal to what is typed but not yet submitted.
 
         The gate asks before an Enter that would send typed text. Once Enter has
@@ -1195,17 +1206,26 @@ class Executor:
         too: "rd /s /q c:" with its last letter pressed is still that line, and so is a key held
         down (it types at least once) or pressed with Shift ("shift+;" is ":"). ``held`` are the
         keys still held from an earlier ``hold``.
+
+        In a chat or mail window an Enter submits the typed text only where it lands in a message box
+        (``seen``: the control that had the keyboard). One that picked a mention, a search result or a
+        recipient leaves the message unsent, so the text is kept and the Enter that sends it is asked about.
         """
         if cmd.verb == "type":
             ctx.recent_text += cmd.text
-            if cmd.text.endswith(("\n", "\r")):
+            if cmd.text.endswith(("\n", "\r")) and not unsent_after_enter(ctx.window, seen, held):
                 ctx.recent_text = ""
         elif cmd.verb in ("press", "hold"):
             keys = tuple(k for k in (cmd.keys or ()) if k != MOUSE)
             if not keys:
                 return
             if "enter" in keys:
-                ctx.recent_text = ""
+                pressed = {base_modifier(k) or k for k in keys + tuple(held or ())}
+                if unsent_after_enter(ctx.window, seen, pressed):
+                    if ctx.recent_text and not ctx.recent_text.endswith("\n"):
+                        ctx.recent_text += "\n"  # that line is done: the next one is judged by itself
+                else:
+                    ctx.recent_text = ""
                 return
             mods = {base_modifier(k) for k in keys + tuple(held or ())} - {None}
             if mods - {"shift"}:

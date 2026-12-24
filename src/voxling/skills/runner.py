@@ -77,6 +77,13 @@ STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = con
 NEW_EACH: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_new_each", default=False)
 # While a whole-job skill runs its own steps: what it makes was decided with the call itself (``SkillRunner._several_in_one``).
 _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_nested_step", default=False)
+# While a whole-job skill prepares after its call has returned (``chains._prepare``: it finds and reads while the
+# user is asked where to save): its steps have no way to ask the user, so one that needs a yes is not done.
+QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_quiet_steps", default=False)
+# While a call runs: where a whole-job skill hands in the task it goes on with after its call has returned to ask
+# (``SkillRunner.meanwhile``). The runner holds it, so a stop, the end of the conversation or another request ends it.
+MEANWHILE: contextvars.ContextVar[Callable[[Any], None] | None] = contextvars.ContextVar(
+    "voxling_meanwhile", default=None)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -850,6 +857,19 @@ class DraftTracker:
 
 # The request a running job works for, by the runner it runs on: what the user says meanwhile ("what's the weather?")
 # is a request of its own, and never swaps the job's folder or its counts under it (``SkillRunner.working_for``).
+def _same_request(before: Any, now: Any) -> bool:
+    """``now`` is ``before`` going on: the same request, the same place being settled for it (an answer keeps the
+    request's ``SaveJob``), or its words with more after them (a typed answer; a line that was no answer)."""
+    if now is before:
+        return True
+    a, b = getattr(before, "save", None), getattr(now, "save", None)
+    if a is not None and a is b:
+        return True
+    was = " ".join(str(getattr(a, "request", "") or getattr(before, "request", "") or "").split()).casefold()
+    is_now = " ".join(str(getattr(b, "request", "") or getattr(now, "request", "") or "").split()).casefold()
+    return bool(was) and is_now.startswith(was)
+
+
 _WORKING_FOR: contextvars.ContextVar[tuple[Any, DraftTracker] | None] = contextvars.ContextVar(
     "voxling_working_for", default=None)
 
@@ -865,6 +885,9 @@ class SkillRunner:
         self.events = events
         self.gate = gate
         self._registry = registry
+        # Work a skill goes on with after its call returned to ask the user (``meanwhile``): the task, and the
+        # request it is for.
+        self._meanwhile: list[tuple[Any, DraftTracker]] = []
         self.drafts = DraftTracker()
         self.heard = ""  # the user's newest line in a voice conversation (``Asked.line_for``)
         # the request that led to a question about an event's time, the question, and the exact times it named
@@ -904,6 +927,32 @@ class SkillRunner:
     @drafts.setter
     def drafts(self, value: DraftTracker) -> None:
         self._drafts = value
+        if self._meanwhile:  # the user stopped, or asks for something else: what was kept going for a question ends
+            self.stop_meanwhile("another request", keep=value)
+
+    def meanwhile(self, task: Any) -> None:
+        """A skill goes on working after its call returned to ask the user something (``chains._prepare``: the
+        stories are found, read and summarised while "where should I save them?" is open). The runner holds that
+        task for the request it belongs to and ends it when the user stops, the conversation ends, or they ask for
+        something else; the answer to the question leaves it running."""
+        self._meanwhile = [(t, d) for t, d in self._meanwhile if not t.done()] + [(task, self.drafts)]
+
+    def stop_meanwhile(self, why: str = "stopped", *, keep: DraftTracker | None = None) -> int:
+        """End the work kept going behind a question (``meanwhile``). ``keep``: the request now; work that is for
+        it stays (the same request with its answer: the voice's, or typed after it). Returns how many ended."""
+        left, ended = [], 0
+        for task, drafts in self._meanwhile:
+            if task.done():
+                continue
+            if keep is not None and _same_request(drafts, keep):
+                left.append((task, drafts))
+                continue
+            task.cancel()
+            ended += 1
+        self._meanwhile = left
+        if ended:
+            log.info("skills: the work behind a question ended (%s; %d task%s)", why, ended, "" if ended == 1 else "s")
+        return ended
 
     @property
     def lines(self) -> tuple[str, ...]:
@@ -1066,7 +1115,8 @@ class SkillRunner:
         info: dict = {"fixes": [], "problems": [], "args": None}
         info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
-        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=confirm))
+        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=None if QUIET.get() else confirm))
+        held = MEANWHILE.set(self.meanwhile)
         try:
             out = await self._call(name, args, mode, confirm)
             out = await self._repeat_done(name, args, out, mode)
@@ -1093,6 +1143,7 @@ class SkillRunner:
             return out
         finally:
             self._release_chart(info.get("chart_slot"))
+            MEANWHILE.reset(held)
             STEP.reset(step)
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
@@ -2276,6 +2327,11 @@ class SkillRunner:
             return
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         doc = str(data.get("document") or "")
+        if data.get("file_only"):
+            # Written as a file (office.word_many): Word never had it open, so it is not "the document" a later
+            # "make it shorter" means. Neither is an older one any more: the newest documents are these.
+            self.last_doc = None
+            return
         if not doc:
             return
         if name == "office.word_new":

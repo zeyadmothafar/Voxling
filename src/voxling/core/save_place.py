@@ -422,6 +422,11 @@ _ALREADY_THERE = re.compile(
 PLACE_WORDS = 6  # a part of a line this short that names a folder is about where to save ("this time in Documents")
 
 
+def puts(text: str) -> bool:
+    """Do these words put something somewhere ("save them here", "and put it on the desktop")?"""
+    return bool(_PUTS.search(fold(text)))
+
+
 def later_place(line: str) -> Place | None:
     """The place a later line of the same request names to save in ("continue, but put them in Documents", "on the
     desktop instead"), or None. Where something already is ("the file is in Downloads, try again") is no such place."""

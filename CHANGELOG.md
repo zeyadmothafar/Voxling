@@ -47,6 +47,22 @@ draft releases.
   renamed by Voxling, which says that guests, place and description are not
   done there yet; no screen job is ever told to press Send.
 
+- **Summaries in Word documents, and the email after them, take seconds.** "Open
+  the top six news articles, summarise each into its own Word document, then
+  email them" took 47 seconds for the documents and 19 more before the email
+  opened. Now the six documents take about 6 seconds, and the email opens at
+  once. The summaries of news stories and web pages are written by the fast
+  model of your own AI service, all at the same time, and your main model is
+  asked only for one that did not come. Spreadsheets and attached files are
+  still summarised by your main model, which does that better. Several Word
+  files are written directly, without starting Word; they look the same, and
+  open in Word only when you ask to see them. One document alone opens in Word,
+  as before. The email uses the summaries already written instead of reading
+  the documents back. And Voxling asks for the news site and the place to save
+  in one question; when only the place is missing, it already reads and
+  summarises while you answer, and stops that at once if you say stop or ask
+  for something else.
+
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
   voice pauses or you talk over it, words already there stay where they are,
@@ -236,6 +252,57 @@ draft releases.
 - **A new Google Calendar event in another week is confirmed at once.** After
   Save, Voxling waited six seconds on this week's page for an event that was in
   next week. It now goes straight to the event's day.
+
+- **Less waiting before and after a job.** When you ask for something that one
+  skill makes (an event, an email with its files, documents from articles), the
+  work now starts as soon as Voxling has understood you: in trials about 0.3
+  seconds after your last word, where it used to wait 2 to 3 seconds for its
+  planning model to name a step your words had already named. You hear the result
+  within about a second of the work being done, instead of 2 to 3 seconds later.
+  It ends that quickly only when the result was read back and Voxling's decision
+  model agrees that it is everything you asked for; otherwise the planning model
+  reads the result first, as before. Jobs of several steps lose the wait at
+  their end in the same way. The window in front is now read while you speak,
+  so a job waits half a second at most for it.
+- **Fewer jobs fail on a bad moment of the network.** A planning request that
+  fails before Google answers (the network changed, or Google was busy) is asked
+  once more. One that Google does not start to answer within 4 seconds is sent
+  a second time, at most once in a job and about once in ten requests, and only
+  on the standard planning model. When the planning model cannot be reached
+  after a step has run, you are still told what that step made.
+- **A dropped connection comes back in 2 to 3 seconds.** On 24 December it took
+  18: Voxling kept asking Google for the old session, which Google refused four
+  times. Now a new session that carries the conversation is ready beside the old
+  one and is used as soon as Google refuses, or after a second of waiting. What
+  you say while the connection is away is kept (up to 10 seconds) and heard when
+  it is back. A "yes" said in that time never answers a question Voxling asked
+  meanwhile, since you could not hear it: Voxling asks you again. A job that
+  keeps running meanwhile is not started a second time, and one that ended
+  meanwhile is told once and no longer also called unfinished.
+- **Reading text from the screen recovers by itself.** Two slow answers from
+  Windows, or one at start-up, used to switch it off until Voxling was started
+  again. Now it works again as soon as Windows answers. Reading a window's
+  controls is tried again when Windows refuses it at start-up.
+- **Forms on the screen: typed once, taken, and many times faster.** In an app
+  without a skill, Voxling typed a guest's address into the box again and again
+  and it never became a guest, until you stopped it after a minute or more. Now
+  it types, waits a moment for the page, picks the suggestion that is the typed
+  text (or presses Enter then, not before), and looks at what the box holds.
+  The same text is not typed into the same box again, and the same steps are
+  not done a third time: Voxling goes another way or stops and says what is in
+  the way. A whole form is filled from one look. On test pages, adding a guest
+  took 14 seconds instead of 94 and failing, and a new event 16 seconds instead
+  of 158 and failing.
+- **"Press Enter?" says what for, and is left out in a form's own boxes.** In
+  Teams every Enter after typing was asked about with the bare words "Press
+  Enter", also in the calendar's event form. The question now says what would
+  happen: "Send the message to …", or "Press Enter on …" where Voxling cannot
+  tell what Enter does. It is left out only where the keyboard is in a box
+  that is surely harmless: a search box, a recipients line, a subject, and a
+  calendar form's title, place, time and attendees. Everywhere else in a chat
+  or mail app it is asked as before, and an Enter that only picked a name no
+  longer makes Voxling forget the message it typed, so sending it is still
+  asked about.
 
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
