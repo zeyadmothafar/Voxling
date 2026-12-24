@@ -104,6 +104,13 @@ change that event"). The screen job that took over ran 62 s, typed the address f
 - **The check for the real calendar**: `--browser` is required, the skill is given only that browser's windows whose title says
   Google Calendar, no titles of tabs are read, nothing reaches the guests field without `--guest-field`, and a line for the result
   is cut down to the skills' own words, this run's own title, day and times (single quotes were kept before).
+- **The check looked for its window once.** It is given a window only while the window's title says Google Calendar, and in
+  Chrome the title came up to a second after the page it names. Right after its event was made, one look found no window, the
+  check said "the calendar could not be read" and stopped, with its event left behind (the stand-in in Chrome, 3 of 5 runs
+  under pytest). It now waits for its window, 10 s at most (`WINDOW_S`), and writes how long it waited. It also knows a window
+  whose title carries the calendar's name elsewhere than at the start (how the real page of one event is titled is not
+  known), and says so. With no calendar open and another tab in front (the PC of the first real run) it opens its own tabs:
+  the tab that was there is not read, loaded again or closed (pinned in memory and in a real Chrome).
 - **A test nobody had run on this branch** (`tests/test_job_followups.py`) pins the words "with action delete or change" of the
   prompt's bullet about corrections, which this branch had changed to "delete, change or open". The bullet keeps the pinned
   words now: "with action delete or change (open: to show it)".

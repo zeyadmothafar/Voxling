@@ -41,7 +41,10 @@ It runs outside the app, in a folder of its own (``VOXLING_HOME`` is a throwaway
 logs and history are neither read nor written. So the app's rules for which windows Voxling may look at are not applied
 here, and the check has a narrower one of its own: ``--browser`` is required, and the only windows the skill is given are
 that browser's windows whose title says Google Calendar. No other window's page is read, and no titles of tabs are read
-at all. Have Google Calendar open and in front in that browser, signed in, before it starts.
+at all. The browser must be signed in to Google Calendar; the calendar need not be open. The check opens its own tabs by
+their addresses (the new event's page, its day, the bin) and leaves them open. A tab that was open before is never read,
+switched to, reloaded, navigated or closed: with another tab in front, its window is not one of the check's until the
+check's own tab is in front of it, and that is waited for (``WINDOW_S``), never guessed.
 
 Exit code: 0 all steps done and nothing left (the bin aside); 1 a step did not come out, and nothing is left on the
 calendar; 2 something is, or may be, left on the calendar (its title and day are named); 3 it ran out of time. Never collected by pytest; ``tests/test_real_check_google.py``
@@ -82,6 +85,7 @@ LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PLACE = "Voxling test room"
 CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
+WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
 IN_BIN = "is in Google's bin (it empties itself after 30 days)"
 _XID = re.compile(r"x[A-Za-z]{3,24}")  # Google Calendar's own ids of its controls (xSaveBu, xTiIn): no text of the user's
 # What a line of the skill's can quote: a title, a place, a name. One of these that holds anything else than this run's own
@@ -92,6 +96,16 @@ _PATH_WORDS = frozenset("calendar u b r day week month year agenda customday cus
 _SOURCES = ("calendar_change", "calendar_check", "google_calendar", "events", "event_form", "event_words", "spoken_address",
             "when", "web", "browsers", "runner", "base")
 _vocabulary: frozenset[str] | None = None
+# Google Calendar's own name, anywhere in a window's title. The app wants it at the start (``is_calendar_title``); whether
+# the page of one event is titled so on the real calendar is not known, and the check must not fail on that alone.
+_NAMED = re.compile(r"(?<!\w)(?:google (?:calendar|agenda)|تقويم google)(?!\w)")
+
+
+def names_calendar(title: Any) -> bool:
+    """Does a window's title carry Google Calendar's name, at its start or anywhere else in it?"""
+    from voxling.skills import google_calendar as gc
+
+    return gc.is_calendar_title(title) or bool(_NAMED.search(gc.normalize(str(title or ""))))
 
 
 def vocabulary() -> frozenset[str]:
@@ -148,6 +162,8 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
               "before each change: stop when anything else than exactly one event carries a title of this run",
               "read only the windows of the browser named with --browser whose title says Google Calendar: no other window, "
               "and no titles of tabs",
+              "open its own Google Calendar tabs in that browser and leave them open; a tab that was open before is not "
+              "read, switched to, reloaded or closed",
               f"end within {int(HARD_S)} seconds, and name what is left behind"]
     return lines
 
@@ -464,8 +480,16 @@ class Check:
         def work(hands: Any, stop: threading.Event) -> Any:
             page = gc.Page(hands, 0, {"title": self.title, "day": self.day.isoformat(), "at": self.at, "which": ""}, True, stop,
                            seconds=seconds)
-            if not page.attach():
-                return None
+            # The check is given a window only while its title says Google Calendar, and a title can come a moment after
+            # its page. One look at that moment said "the calendar could not be read", and the check stopped with its
+            # event left behind (seen on the stand-in in Chrome, 24 Dec 2026). So its window is waited for, never guessed.
+            begun = time.monotonic()
+            while not page.attach():
+                if time.monotonic() - begun >= min(WINDOW_S, seconds) or stop.wait(0.25):
+                    return None
+            lag = round(time.monotonic() - begun, 1)
+            if lag >= 0.3:
+                self.book.data["waited_for_its_window"] = max(lag, self.book.data.get("waited_for_its_window", 0.0))
             got = page.find(self.title, self.day, self.at)
             if got.state == "unknown":
                 return None
@@ -712,7 +736,7 @@ async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = 
     """The whole check. Without ``real`` it prints what it would do and touches nothing. With it, ``browser`` is required:
     the check reads only that browser's windows that show Google Calendar."""
     if real and not browser.strip():
-        print("Nothing was touched: name the browser Google Calendar is open in with --browser (Chrome, Edge or Brave).")
+        print("Nothing was touched: name the browser that is signed in to Google Calendar with --browser (Chrome, Edge or Brave).")
         return 1
     own_home = None
     if real and not any(os.environ.get(name) for name in ("VOXLING_HOME", "VAYKE_HOME")):
@@ -761,15 +785,21 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     front = events.FRONT
 
     def calendar_windows() -> list[Any]:
-        """The only windows the skill is given: the named browser's, with Google Calendar in front in them."""
-        return [w for w in windows() if str(getattr(w, "app", "")).lower() == chosen.key and gc.is_calendar_title(getattr(w, "title", ""))]
+        """The only windows the skill is given: the named browser's, with Google Calendar in front in them (its name is
+        in the window's title)."""
+        mine = [w for w in windows() if str(getattr(w, "app", "")).lower() == chosen.key and names_calendar(getattr(w, "title", ""))]
+        if any(not gc.is_calendar_title(getattr(w, "title", "")) for w in mine):
+            book.data["a_title_names_it_elsewhere"] = True  # the app's own rule would not have known that window
+        return mine
 
     def window_facts() -> dict[str, Any]:
-        """Counts only: how many windows that browser has, and how many of their titles say Google Calendar in words Voxling knows."""
+        """Counts only: how many windows that browser has, how many of their titles begin with Google Calendar's name (the
+        app's rule), and how many carry it elsewhere in the title."""
         of_it = [w for w in windows() if str(getattr(w, "app", "")).lower() == chosen.key]
         mine = [w for w in of_it if gc.is_calendar_title(getattr(w, "title", ""))]
-        return {"of_this_browser": len(of_it), "with_a_calendar_title": len(mine),
-                "title_scripts": sorted({_script(str(getattr(w, "title", ""))) for w in mine})}
+        more = [w for w in of_it if w not in mine and names_calendar(getattr(w, "title", ""))]
+        return {"of_this_browser": len(of_it), "with_a_calendar_title": len(mine), "named_elsewhere_in_the_title": len(more),
+                "title_scripts": sorted({_script(str(getattr(w, "title", ""))) for w in [*mine, *more]})}
 
     book.data["browser"] = chosen.key
     book.data["windows"] = window_facts()
@@ -832,8 +862,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--guest-field", action="store_true", help="also type a made-up address in the guests field of its own "
                    "event and remove it again, without saving (only when the user has allowed it)")
     p.add_argument("--no-bin", action="store_true", help="do not read Google's bin at the end")
-    p.add_argument("--browser", default="", help="required with --real: the browser Google Calendar is open in, as the user "
-                   "would name it (Chrome, Edge, Brave). Only its windows that show Google Calendar are read")
+    p.add_argument("--browser", default="", help="required with --real: the browser that is signed in to Google Calendar, as the "
+                   "user would name it (Chrome, Edge, Brave). Only its windows that show Google Calendar are read")
     p.add_argument("--out", default="", help="the JSON result (default: a file in the temporary folder)")
     args = p.parse_args(argv)
     out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "voxling-real-check-google-calendar.json"

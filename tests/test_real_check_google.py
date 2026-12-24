@@ -42,6 +42,7 @@ def check(monkeypatch):
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod, "new_title", lambda: TITLE)
     monkeypatch.setattr(mod, "BIN_GAP_S", 0.01)
+    monkeypatch.setattr(mod, "WINDOW_S", 1.0)
     return mod
 
 
@@ -264,7 +265,9 @@ def test_only_the_named_browsers_calendar_windows_are_read_and_no_tab_titles(che
     assert code == 0 and data["outcome"] == "ok", data
     assert events.FRONT is front  # "the window in front" was one of its own during the run, and is put back
     assert touched == {7} and tabs == []  # its own window only, and never a tab's title
-    assert data["windows"] == {"of_this_browser": 2, "with_a_calendar_title": 1, "title_scripts": ["latin"]}
+    assert data["windows"] == {"of_this_browser": 2, "with_a_calendar_title": 1, "named_elsewhere_in_the_title": 0,
+                               "title_scripts": ["latin"]}
+    assert "a_title_names_it_elsewhere" not in data
     assert "refused_windows" not in data and "Dana" not in text and "Inbox" not in text and "Bank" not in text
     assert browsers.WINDOWS()[0] is others[0]  # the skill's own view of the windows is put back afterwards
 
@@ -276,6 +279,83 @@ def test_a_calendar_behind_another_tab_is_not_looked_for_among_the_tabs(check, m
     code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
     assert tabs == [] and data["windows"]["with_a_calendar_title"] == 0, data
     assert code == 0 and data["tabs_opened"] >= 1  # the skill opened the day's page in that browser itself
+
+
+def test_with_no_calendar_tab_in_front_it_opens_its_own_and_reads_nothing_before(check, monkeypatch, tmp_path):
+    """The PC as it was for the first real run (24 Dec 2026): the browser has one window, and its tab in front is not
+    Google Calendar. The check opens its own tabs by their addresses, and reads the window only once it shows the calendar:
+    the page that was in front is never read, and no tab that was open is looked for, switched to, or closed."""
+    page = calendar(showing="closed")
+    before = copy.deepcopy(page.events)
+    read_while, tabs = [], []
+    for name in ("page", "fields"):
+        monkeypatch.setattr(page, name, lambda hwnd, *a, _call=getattr(page, name), **kw: (
+            read_while.append((page.showing, len(page.opened))), _call(hwnd, *a, **kw))[1])
+    monkeypatch.setattr(page, "tabs", lambda hwnd: tabs.append(hwnd) or ["New Tab"])
+    monkeypatch.setattr(page, "to_tab", lambda hwnd, fits: tabs.append(hwnd) or False)
+    code, data, text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 0 and data["outcome"] == "ok" and data["left_behind"] == [], data
+    assert data["windows"] == {"of_this_browser": 1, "with_a_calendar_title": 0, "named_elsewhere_in_the_title": 0,
+                               "title_scripts": []}  # as the PC was
+    assert data["windows_at_the_end"]["with_a_calendar_title"] == 1 and "refused_windows" not in data
+    assert read_while and all(showing == "front" and opened for showing, opened in read_while)  # only its own tab, once open
+    assert tabs == [] and "New Tab" not in text
+    assert page.opened and all(url.startswith(gc.HOME) for url in page.opened) and data["tabs_opened"] == len(page.opened)
+    assert page.events == before and page.emails == []
+
+
+def test_a_title_that_comes_a_moment_after_its_page_is_waited_for(check, monkeypatch, tmp_path):
+    """Seen on the stand-in in Chrome, 24 Dec 2026: right after its event was made, the window's title was not yet the
+    calendar's. The check looked once, said "the calendar could not be read", and stopped with its event left behind."""
+    import time
+
+    page = calendar()
+    late = [0.0]
+    title, begin = page.title, check.Book.begin
+    monkeypatch.setattr(page, "title", lambda: "127.0.0.1/calendar - Google Chrome" if time.monotonic() < late[0] else title())
+
+    def begins(book, name):
+        if name == "look":
+            late[0] = time.monotonic() + 0.4  # the title lags for a moment, as its step begins
+        return begin(book, name)
+
+    monkeypatch.setattr(check.Book, "begin", begins)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 0 and data["outcome"] == "ok" and data["left_behind"] == [], data
+    assert 0.3 <= data["waited_for_its_window"] <= 1.0
+
+
+def test_an_events_page_that_is_titled_another_way_is_still_the_calendars(check, monkeypatch, tmp_path):
+    """How the real page of one event is titled is not known. With the calendar's name elsewhere than at the start
+    ("Event details - Google Calendar") the check still knows its own window, and says that the app's rule would not."""
+    page = calendar()
+    title = page.title
+    monkeypatch.setattr(page, "title", lambda: "Event details - Google Calendar - Google Chrome" if page.new else title())
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 0 and data["outcome"] == "ok" and data["a_title_names_it_elsewhere"] is True, data
+    assert check.names_calendar("تفاصيل الحدث - تقويم Google - Google Chrome") and check.names_calendar("(2) Google Agenda - Semaine")
+    assert not check.names_calendar("Inbox (3) - Google Chrome") and not check.names_calendar("Google Calendars - Wikipedia")
+    assert not check.names_calendar("New Tab - Google Chrome") and not check.names_calendar("")
+
+
+def test_a_window_that_never_shows_the_calendar_is_not_waited_for_for_ever(check, monkeypatch, tmp_path):
+    import time
+
+    page = calendar()
+    gone = [False]
+    title, begin = page.title, check.Book.begin
+    monkeypatch.setattr(page, "title", lambda: "Inbox - Google Chrome" if gone[0] else title())
+
+    def begins(book, name):
+        gone[0] = gone[0] or name == "look"  # from then on another tab is in front, for good
+        return begin(book, name)
+
+    monkeypatch.setattr(check.Book, "begin", begins)
+    t = time.monotonic()
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert code == 2 and data["outcome"] == "stopped" and data["stopped"]["why"] == "the calendar could not be read", data
+    assert time.monotonic() - t < 12 and len(own(page)) == 1  # it stopped after its bounded wait, and changed nothing more
+    assert len(data["left_behind"]) == 1 and TITLE in data["left_behind"][0]
 
 
 def test_a_line_for_the_result_keeps_nothing_of_an_event_that_was_there_before(check):
