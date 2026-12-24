@@ -83,7 +83,9 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "guest, taken out": ({"people": ("kim@example.com", "sam@example.com")}, [UNGUEST], 0, [BUDGET, DUMMY]),
     "guest, taken out, as the real page": ({"people": ("kim@example.com", "sam@example.com"), **AS_REAL}, [UNGUEST], 0,
                                            [BUDGET, DUMMY]),
-    "guest, taken out, heard with the focus": ({"people": ("kim@example.com", "sam@example.com"), "remove_needs": "focus"},
+    "guest, taken out, heard with the focus": ({"people": ("kim@example.com", "sam@example.com"), "remove_shows": "always",
+                                                "remove_needs": "focus"}, [UNGUEST], 0, [BUDGET, DUMMY]),
+    "guest, taken out, named with the guest": ({"people": ("kim@example.com", "sam@example.com"), "remove_says": "who"},
                                                [UNGUEST], 0, [BUDGET, DUMMY]),
     "place and description": ({}, [PLACE], 0, [BUDGET, DUMMY]),
     # 24 Dec 2026: with nothing else to fill, the empty box is the first thing on the page that gets the focus.
@@ -93,7 +95,9 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "open, closed": ({"showing": "closed", "slow": 3}, [(OPEN[0] + " in my Google calendar", OPEN[1])], 0, [BUDGET, DUMMY]),
 }
 PEOPLE = {"guest": ["sam@example.com"], "guest, Arabic": ["sam@example.com"], "guest, from the list": ["kim@example.com"],
-          "guest, only from the list": ["sam@example.com"], "guest, taken out": ["sam@example.com"], "open": ["sam@example.com"]}
+          "guest, only from the list": ["sam@example.com"], "guest, taken out": ["sam@example.com"], "open": ["sam@example.com"],
+          "guest, taken out, as the real page": ["sam@example.com"], "guest, taken out, heard with the focus": ["sam@example.com"],
+          "guest, taken out, named with the guest": ["sam@example.com"]}
 FAILS = {"delete, other name", "make, wrong day"}
 EMAILS = {"make, French, guests": ["save"], "guest": ["save"], "guest, Arabic": ["save"], "guest, from the list": ["save"],
           "guest, only from the list": ["save"]}
@@ -117,7 +121,7 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
         got = result[name]
         assert got["left"] == case[3] and got["asked"] == case[2] and got["emails"] == EMAILS.get(name, []), (name, got)
         assert (got["verified"] is not True) if name in FAILS else (got["verified"] is True), (name, got)
-        assert got["people"] == PEOPLE.get(name, []), (name, got)
+        assert got["people"] == PEOPLE.get(name, []) and got["lost"] == [], (name, got)
     assert result["place and description"]["place"] == ["Room 4", "Bring the slides"]
     assert result["description, alone"]["place"] == ["", "Bring the slides"]
     assert result["description, two lines, typed over"]["place"] == ["", "Two lines\nof text"]
@@ -150,9 +154,12 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
     assert steps == {"make": "done", "look": "done", "open": "done", "rename": "done", "move": "done", "place": "done",
                      "description": "done", "delete": "done", "gone": "done", "bin": "skipped"}, steps
     if guest is not None:  # the made-up guest was on the page and off it again, and the page was closed without saving
-        assert guest["added"] and guest["removed"] and guest["page_closed"] and guest["discarded"] and not guest["saved"], guest
+        assert guest["added"] and guest["removed"] and guest["page_closed"] and guest["discarded"], guest
+        assert "save_tried" not in guest and guest["line"]["line"]["height"] >= 40  # a line as high as the review had it
         assert guest["line"]["named_by"] == ["button", "row", "text"] and guest["took_out"] == "with the focus on the line"
-        assert [r["google_id"] for r in guest["line"]["removes"]] == ["xRemRtcBu"] and result["open_pages"] == []
+        # Before the focus is on the line: the meeting's and the notification's own Remove, both outside the guest's row.
+        assert [r["google_id"] for r in guest["line"]["removes"]] == ["xRemRtcBu", ""] and result["open_pages"] == []
+        assert all(r["where"] != "inside the line" and not r["counts_as_theirs"] for r in guest["line"]["removes"]), guest
     assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
     assert got["s"] < 170  # the check gives itself three minutes on the real calendar
     if mode == CHECK_CLOSED:
@@ -200,10 +207,12 @@ class Shop:
         tab.last = {i.n: i for i in items}
         out = []
         for i in items:
+            if isinstance(i.ref, tuple) and i.ref[0] in ("box", "says"):
+                continue  # the page's own boxes are drawn from ``fields`` below, and a box shows its own text
             out.append({"n": i.n, "role": i.role, "name": i.name, "rect": list(i.screen_rect), "on": tab.radio == i.ref,
                         "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and (
                             isinstance(i.ref, tuple) or i.ref in ("next", "prev", "mini", "edit", "delete", "options", "close", "more",
-                                                                  "leave", "mail", "unmeet")),
+                                                                  "leave", "mail", "unmeet", "unnotify")),
                         "id": i.automation_id})
             if isinstance(i.ref, Event):
                 out[-1]["box"] = i.ref.title
@@ -365,7 +374,9 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
             report[name] = {"status": got["status"], "verified": got.get("verified"), "s": times, "asked": len(asked),
                             "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails,
                             "people": list(mine_.people) if mine_ else [], "place": [mine_.place, mine_.notes] if mine_ else [],
-                            "summary": got["summary"][:400]}
+                            "summary": got["summary"][:400],
+                            # what a Save took off the event that nobody asked for (its notification, its meeting)
+                            "lost": [x for tab in shop.open for x in tab.lost]}
             out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         code = 0
     except Exception as exc:  # noqa: BLE001 - told to the outer test

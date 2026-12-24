@@ -52,7 +52,7 @@ def test_a_made_up_name_is_typed_counted_and_taken_out_again(check, monkeypatch,
                    "cleared": True}
     typed = [value for ref, value in filled if ref == "guests"]
     assert check.GUEST_NAME in typed and page.pressed.count("keys:guests") == 2  # typed with keys, and taken out with them
-    assert step["facts"]["page_closed"] and not step["facts"]["saved"]
+    assert step["facts"]["page_closed"] and not step["facts"].get("save_tried")
     assert saved and not any(saved) and page.emails == [] and page.invited == [] and page.events == before
     assert not any(str(p).startswith("('pick'") for p in page.pressed)  # no line of a list was ever picked
 

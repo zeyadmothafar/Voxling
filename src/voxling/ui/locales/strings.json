@@ -4530,82 +4530,82 @@
   },
   {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:1237, src/voxling/skills/calendar_change.py:2057",
+    "where": "src/voxling/skills/calendar_change.py:1240, src/voxling/skills/calendar_change.py:2073",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{weekday} {day} {month} {year}",
-    "where": "src/voxling/skills/calendar_change.py:1409",
+    "where": "src/voxling/skills/calendar_change.py:1412",
     "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-    "where": "src/voxling/skills/calendar_change.py:1415",
+    "where": "src/voxling/skills/calendar_change.py:1418",
     "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
-    "where": "src/voxling/skills/calendar_change.py:1422",
+    "where": "src/voxling/skills/calendar_change.py:1425",
     "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Add {people} to \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1807, src/voxling/skills/calendar_change.py:1809",
+    "where": "src/voxling/skills/calendar_change.py:1823, src/voxling/skills/calendar_change.py:1825",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Remove {people} from \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1811",
+    "where": "src/voxling/skills/calendar_change.py:1827",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1813",
+    "where": "src/voxling/skills/calendar_change.py:1829",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" to \"{new}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1815",
+    "where": "src/voxling/skills/calendar_change.py:1831",
     "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1816",
+    "where": "src/voxling/skills/calendar_change.py:1832",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" from the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1818",
+    "where": "src/voxling/skills/calendar_change.py:1834",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete all of \"{title}\"",
-    "where": "src/voxling/skills/calendar_change.py:1820",
+    "where": "src/voxling/skills/calendar_change.py:1836",
     "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", today at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1823",
+    "where": "src/voxling/skills/calendar_change.py:1839",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", tomorrow at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1825",
+    "where": "src/voxling/skills/calendar_change.py:1841",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1826",
+    "where": "src/voxling/skills/calendar_change.py:1842",
     "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\"?",
-    "where": "src/voxling/skills/calendar_change.py:2059",
+    "where": "src/voxling/skills/calendar_change.py:2075",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:2060",
+    "where": "src/voxling/skills/calendar_change.py:2076",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5026,7 +5026,7 @@
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1615, src/voxling/skills/guests.py:516"
+    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1679, src/voxling/skills/guests.py:516"
   },
   {
     "text": "Could not open {what}: {detail}",
@@ -6992,16 +6992,16 @@
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2770",
+    "where": "src/voxling/skills/runner.py:2776",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling did not catch that email address. Please spell it, or type it.",
-    "where": "src/voxling/skills/spoken_address.py:33"
+    "where": "src/voxling/skills/spoken_address.py:35"
   },
   {
     "text": "Voxling could not tell the email address from those words.",
-    "where": "src/voxling/skills/spoken_address.py:34"
+    "where": "src/voxling/skills/spoken_address.py:36"
   },
   {
     "text": "Windows did not answer in time.",

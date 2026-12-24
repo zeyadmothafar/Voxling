@@ -40,7 +40,11 @@ draft releases.
   The question says whether an invitation is emailed; say "without sending an
   invitation" and none goes. Taking a guest out, setting the place or the
   description, and "open the event" work the same way. To take a guest out,
-  only the Remove on that guest's own line is pressed. A guest is told by the
+  only the Remove inside that guest's own line is pressed, never a button
+  beside it; when a press leaves the guest listed, nothing is saved and
+  Voxling tells you that the event's page is open. Words said before a spoken
+  address ("please add bob at example dot com") are never written into it:
+  Voxling asks you to spell it. A guest is told by the
   whole address, and only that address on the event's page counts as added. A
   description of several lines is typed line by line, and the typing ends when
   the focus has left its box. In Teams and Outlook the event is still moved or

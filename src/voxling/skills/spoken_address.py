@@ -10,8 +10,10 @@
   written into it ("to sam@example.com" was tosam@example.com until the review of 24 Dec 2026). With other words around
   it than "to", "add", "and" and the like, it is not read: "";
 * the words for the signs are replaced ("at", "dot", "underscore", "dash", "plus" and their Spanish, French, Dutch and
-  Arabic names), and what is left is written together, in small letters. A name that begins with "to", "add" or "invite"
-  and goes on is not read ("to sam at ...": sam or tosam?);
+  Arabic names), and what is left is written together, in small letters. A name with a word in it that is said to ask for
+  a guest ("to", "add", "invite", "please", "with", "guest", "participant" and the like), or with "and" at its start, and
+  more of the name after that word, is not read ("to sam at ...": sam or tosam? "please add bob at ..." was
+  pleaseaddbob until the review of 24 Dec 2026);
 * single digits said one after the other at the end of the name are digits ("sam two three" is sam23), in the language the
   signs were said in: "ms dos at example dot com" is msdos, "eme ese dos arroba ..." ends in 2. A digit between the
   words of a name ("sam two lee": sam2lee or samtwolee?) and any other number ("twenty three": 23 or 203?) is not read: "";
@@ -75,9 +77,12 @@ _AROUND = frozenset(
     "to for add invite email e-mail mail address is its it's the guest participant attendee and also please with a an new "
     "named called para y el la correo invitar invita anadir anade agregar agrega es direccion pour et le ajouter ajoute "
     "inviter adresse est aan voor en de het toevoegen voeg uitnodigen nodig adres الي ل و اضف ادع البريد ايميل عنوان هو".split())
-# Said before a name: with more of the name after it, it can't be told whether it is part of it.
-_LEAD = frozenset("to for add invite email e-mail mail send tell para invita anade agrega pour ajoute aan voor voeg nodig "
-                  "الي اضف ادع".split())
+# Said to ask for a guest, before the name: with more of the name after it, it can't be told whether it is part of it.
+_LEAD = frozenset("to for add invite email e-mail mail send tell please with also guest participant attendee named called "
+                  "address is its it's para invita invitar anade anadir agrega agregar correo es direccion pour ajoute ajouter "
+                  "inviter adresse est aan voor voeg toevoegen nodig uitnodigen adres الي اضف ادع البريد ايميل عنوان هو".split())
+# "and": inside a name it is part of it ("sandy and co"); at its start it joins the name to what was said before.
+_JOIN = frozenset("and y et en و".split())
 # A number of more than one digit can be written in more than one way.
 _NUMBER = re.compile(
     r"^(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|"
@@ -172,8 +177,12 @@ def _name(parts: list[str], langs: set[str]) -> str | None:
         return "".join(parts)  # a name that is only such a word is letters ("uno at ...")
     if any(digit(p) is not None for p in parts[:end]):
         return None  # "sam two lee": sam2lee or samtwolee?
-    if end > 1 and parts[0] in _LEAD and parts[1] not in "._-+":
-        return None  # "to sam at ...": sam or tosam?
+    head = parts[:end]
+    if any(len(p) > 1 for p in head):  # a name spelled letter by letter is only letters ("y a n at ...")
+        for i, word in enumerate(head[:-1]):
+            beside_a_sign = head[i + 1] in "._-+" or (i and head[i - 1] in "._-+")
+            if (word in _LEAD or (i == 0 and word in _JOIN)) and not beside_a_sign:
+                return None  # "to sam at ...": sam or tosam? "please add bob at ...": bob or pleaseaddbob?
     return "".join(parts[:end]) + "".join(digit(p) or "" for p in tail)
 
 

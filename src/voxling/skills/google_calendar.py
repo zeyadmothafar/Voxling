@@ -288,6 +288,26 @@ def names_guest(line: str, address: str, also: str = "") -> bool:
     return address.strip().casefold() in addresses_in(line) or bool(name) and (flat == name or flat.startswith((name + ",", name + " (")))
 
 
+def removes_guest(name: str, address: str, also: str = "") -> bool:
+    """Is a button's name that of this guest's own Remove: a word for it alone, or that word before or after what names
+    this guest and nothing else?"""
+    flat = ch._flat(name)
+    if flat in _REMOVE_GUEST:
+        return True
+    for word in _REMOVE_GUEST:
+        rest = flat[len(word) + 1:] if flat.startswith(word + " ") else flat[:-len(word) - 1] if flat.endswith(" " + word) else ""
+        if rest and (addresses_in(rest) == {address.strip().casefold()} or (also and normalize(rest) == normalize(also))):
+            return True
+    return False
+
+
+def _within(item: Any, rect: tuple) -> bool:
+    """Is the middle of ``item`` inside ``rect`` (and is it not that very thing)?"""
+    x, y, w, h = rect
+    mx, my = item.screen_rect[0] + item.screen_rect[2] / 2, item.screen_rect[1] + item.screen_rect[3] / 2
+    return tuple(item.screen_rect) != tuple(rect) and x <= mx <= x + w and y <= my <= y + h
+
+
 class Hands(ch.Hands):
     """``calendar_change``'s hands, and the browser's tabs."""
 
@@ -979,8 +999,17 @@ class Page(ch._Window):
         if found.guests and self.plan.get("tell") and self.send is None:
             return "open"
         # The page can list a guest and drop it again while it looks the address up: only one that is still there is saved.
-        if self.done["added"] and not self.until(lambda now: all(self.listed(now, a) for a in self.done["added"]), GUEST_S):
-            self.done["added"] = [a for a in self.done["added"] if self.listed(list(self.page.items), a)]
+        # And a guest who was taken out was gone at one reading of the page: they are read to be off it still.
+        added, removed = self.done["added"], self.done["removed"]
+        if (added or removed) and not self.until(lambda now: all(self.listed(now, a) for a in added)
+                                                 and not any(self.listed(now, a) for a in removed), GUEST_S):
+            now = list(self.page.items)
+            if any(self.listed(now, a) for a in removed):
+                self.final = True
+                self.done["removed"] = [a for a in removed if not self.listed(now, a)]
+                self.stands = "its own page is open and NOT saved, and a guest who was taken out is listed on it again"
+                raise ch.Stuck("its own page is open and NOT saved: a guest who was taken out is listed on it again")
+            self.done["added"] = [a for a in added if self.listed(now, a)]
             self.stands = "its own page is open and NOT saved, and the new guest is not listed on it"
             raise ch.Stuck("its own page is open and NOT saved: the page listed the new guest and dropped it again")
         save = self.until(events.save_button, FILL_S)  # from the page alone: a browser can have a Save of its own
@@ -1074,6 +1103,10 @@ class Page(ch._Window):
         item = self.named(names, known=True)
         if item is None:
             raise ch.Stuck(f"{self.stands}: it shows no {what} field that Voxling knows")
+        if item.role == "combobox" and want.casefold() in _STATES:
+            # Such a box reads "collapsed" when it is empty: a text of that one word can't be told from nothing.
+            raise ch.Stuck(f"{self.stands}: a {what} of the one word '{text.strip()[:20]}' can't be told from an empty box as "
+                           "Voxling reads it, so it was not typed")
         if (holds(item) or "") == want:
             return False
         for _ in range(2):
@@ -1101,10 +1134,27 @@ class Page(ch._Window):
                 break
         raise ch.Stuck(f"its own page is open and NOT saved: the {what} could not be filled in")
 
+    @staticmethod
+    def lines(items: list[Any]) -> list[Any]:
+        """The lines of the page that can be a guest's: its rows with a name, beside those inside one of its boxes. The
+        description is a box whose text is on the page too, and a line of a list in it reads as a row, as any item of a
+        list does."""
+        boxes = [i for i in items if i.role in _FIELD_ROLES and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+        # ... a box that holds no other box: should the page itself ever read as one, it is not the description
+        boxes = [b for b in boxes if not any(c is not b and _within(c, b.screen_rect) for c in boxes)]
+        return [i for i in items if i.role == "row" and i.name.strip() and not any(_within(i, box.screen_rect) for box in boxes)]
+
     def listed(self, items: list[Any], address: str) -> list[Any]:
-        """What the page shows of a guest with that address, beside the field it is typed in and the list under it."""
+        """The lines of the page (``lines``) that name a guest with that address. Until the review of 24 Dec 2026 any text
+        of the page that held the address counted: with the address in the event's description, a new guest "was a guest
+        already" and was never added."""
         also = self.shown.get(address.casefold(), "")
-        return [i for i in items if i.role not in ("field", "combobox") and names_guest(i.name, address, also)]
+        return [i for i in self.lines(items) if names_guest(i.name, address, also)]
+
+    def naming(self, items: list[Any], address: str) -> list[Any]:
+        """Everything of the page that names that guest, of any kind, beside its boxes: for counts, never to act on."""
+        also = self.shown.get(address.casefold(), "")
+        return [i for i in items if i.role not in _FIELD_ROLES and names_guest(i.name, address, also)]
 
     def add_guest(self, address: str) -> bool:
         """Put the address in the guests field and make a guest of it: a pick from the list under the field when that
@@ -1163,8 +1213,9 @@ class Page(ch._Window):
             else:
                 if self.others(before, address):
                     continue  # Enter would take what the list marks, and that is not this address
-                if box is None or not box.focused:
-                    box = typed()  # the focus can come a moment after the text
+                # Read anew, always: Enter anywhere else can save the page, and where the focus was a second ago (before a
+                # pick that did not come) is not where it is.
+                box = typed()
                 if box is not None and not box.focused:
                     self.hands.leave(box)  # the focus goes to it; Enter anywhere else can save the page
                     box = self.wait(lambda: next((b for b in [typed()] if b is not None and b.focused), None), FILL_S)
@@ -1205,15 +1256,16 @@ class Page(ch._Window):
         entry that was picked for it from the list under the field (``shown``). Nothing else is proof: until the review
         of 24 Dec 2026 any new line with an emptied field counted, so a note of the page, or another person whom Enter
         took from that list, was told as the guest, with their name kept for the look afterwards."""
-        fresh = [i for i in self.new(now, before) if i.role not in ("field", "combobox")]
+        new = {id(i) for i in self.new(now, before)}
+        fresh = [i for i in self.lines(now) if id(i) in new]
         box = self.named(_GUEST_FIELD)
         if box is None or same_address(text_in(box), address):
             return False
-        if self.listed(fresh, address):
+        if any(id(i) in new for i in self.listed(now, address)):
             return True
         for i in fresh:  # after a pick: the entry said more than the name ("Kim Park, press Tab"), the guest's line begins it
             head = re.split(r",| \(", " ".join(i.name.split()))[0].strip()
-            if i.role == "row" and len(head) > 1 and self.picked and (self.picked + " ").startswith(normalize(head) + " "):
+            if len(head) > 1 and self.picked and (self.picked + " ").startswith(normalize(head) + " "):
                 self.shown[address.casefold()] = head
                 return True
         return False
@@ -1224,8 +1276,9 @@ class Page(ch._Window):
         value = text_in(box) if box is not None else ""
         if box is None or (value and value != " ".join(str(box.name or "").split())):
             return False  # the address, or something else, is still text in the field
-        fresh = [i for i in self.new(now, before) if i.role == "row" and i.name.strip() and ch._flat(i.name) not in _REMOVE_GUEST]
-        return bool(fresh) and not self.listed(fresh, address)
+        new = {id(i) for i in self.new(now, before)}
+        fresh = [i for i in self.lines(now) if id(i) in new and ch._flat(i.name) not in _REMOVE_GUEST]
+        return bool(fresh) and not any(id(i) in new for i in self.listed(now, address))
 
     def remove_guest(self, address: str) -> bool:
         """Press the guest's own Remove on the page. False when the page lists no guest with that address."""
@@ -1234,7 +1287,7 @@ class Page(ch._Window):
         if not rows:
             # "Not among its guests" is true only of a page that shows its guests by their addresses: one it lists by a
             # name can be this very address (told as "not among its guests", checked, until the review of 24 Dec 2026).
-            lines = [i for i in items if i.role == "row" and i.name.strip()]
+            lines = self.lines(items)
             by_name = [i for i in lines if not addresses_in(i.name)]
             if by_name or (self.has_guests and not lines):
                 self.final = True
@@ -1243,42 +1296,51 @@ class Page(ch._Window):
                                   "none of the people in it in a way Voxling can read")
                                + ", so it can't be told whether the guest to take out is one of them")
             return False
-        line = self.line_of(items, address)
-        rowed = line.role == "row"
-        button, focus = self.remove_of(items, line), False
-        if button is None:  # on the real page it shows when the pointer or the focus is on the guest
-            button, focus = self.remove_with_focus(address), True
+        if self.line_of(items, address) is None:
+            raise ch.Stuck(f"{self.stands}: the guest is named there only in a line that names other people too, so their own "
+                           "line can't be told")
+        first = self.remove_of(items, address)
+        # On the real page it shows when the pointer or the focus is on the guest.
+        button = first if first is not None else self.remove_with_focus(address)
         if button is None:
             raise ch.Stuck(f"{self.stands}: the guest is listed there, with no Remove on their own line that Voxling knows")
         self.press(button, "the guest's Remove")
         self.stands = "its own page is open and NOT saved"
-        if self.until(lambda now: not self.on_a_line(now, address, rowed), GUEST_S):
-            self.took_out = "with the focus on the line" if focus else "at once"
+        if self.until(lambda now: not self.listed(now, address), GUEST_S):
+            self.took_out = "at once" if first is not None else "with the focus on the line"
             return True
-        if not focus:
+        # A Remove was pressed and the guest stayed. Whatever comes next, no job goes on from this page and nothing on it
+        # is saved: the press may have taken something else off it (in the second real run, 24 Dec 2026, it did nothing
+        # to the guest, and the page would have been handed to a screen job to be saved).
+        self.final = True
+        self.stands = "its own page is open and NOT saved, after a Remove that did not take the guest out"
+        if first is not None:
             # A press can go unheard while neither the pointer nor the focus is on the guest's line: once more, with the
-            # focus there. It is the Remove of the line that still names this guest, read anew.
-            button = self.remove_with_focus(address)
-            if button is not None:
-                self.press(button, "the guest's Remove")
-                if self.until(lambda now: not self.on_a_line(now, address, rowed), GUEST_S):
+            # focus there, and only on the very same button. When the line's Remove is another button now, the first
+            # press went to something else: nothing more is pressed. (Until the review of 24 Dec 2026 that other button
+            # was pressed, the guest went, and the page was saved without what the first press had taken off it.)
+            again = self.remove_with_focus(address)
+            if again is not None and not self.same_button(again, first):
+                log.info("google calendar: a Remove was pressed and the guest stayed; their line's Remove is another button")
+                raise ch.Stuck("its own page is open and NOT saved: a Remove was pressed and the guest stayed, and with the "
+                               "focus on the guest's line their Remove is another button, so the first press may have taken "
+                               "something else off the page")
+            if again is not None:
+                self.press(again, "the guest's Remove")
+                if self.until(lambda now: not self.listed(now, address), GUEST_S):
                     self.took_out = "at the second press, with the focus on the line"
+                    self.final, self.stands = False, "its own page is open and NOT saved"
                     log.info("google calendar: a guest's Remove was heard at the second press, with the focus on the line")
                     return True
         raise ch.Stuck("its own page is open and NOT saved: the guest is still listed after their own Remove was pressed")
 
     def line_of(self, items: list[Any], address: str) -> Any:
-        """A guest's own line on the page. The real page names a guest in three kinds of things (a button, a row and a
-        text, 24 Dec 2026): the row is the line. Where no row names them it is the first thing that is no button."""
-        named = self.listed(items, address)
-        return (next((i for i in named if i.role == "row"), None) or next((i for i in named if i.role != "button"), None)
-                or (named[0] if named else None))
-
-    def on_a_line(self, items: list[Any], address: str, rowed: bool) -> bool:
-        """Is the guest still listed? A guest whose line was a row is listed while a row names them: a note of the page
-        that says who was taken out, with an Undo, names the address too, and is not the guest."""
-        named = self.listed(items, address)
-        return any(i.role == "row" for i in named) if rowed else bool(named)
+        """A guest's own line on the page: the row that names them and nobody else (the smallest, when rows lie in one
+        another). The real page names a guest in three kinds of things (a button, a row and a text, 24 Dec 2026): the row
+        is the line, and a page that names them in no row has no line of theirs that Voxling can tell."""
+        key = address.strip().casefold()
+        own = [i for i in self.listed(items, address) if not addresses_in(i.name) - {key}]
+        return min(own, key=lambda i: i.screen_rect[2] * i.screen_rect[3], default=None)
 
     def remove_with_focus(self, address: str) -> Any:
         """The focus is put on the guest's line, and the Remove of that line is looked for again."""
@@ -1292,29 +1354,31 @@ class Page(ch._Window):
         also = self.shown.get(address.casefold(), "")
         self.wait(lambda: any(e.focused and e.role not in _FIELD_ROLES and names_guest(str(e.name or ""), address, also)
                               for e in self.hands.fields(self.hwnd)), FILL_S)
-        return self.until(lambda now: next((b for at in [self.line_of(now, address)] if at is not None
-                                            for b in [self.remove_of(now, at)] if b is not None), None), 2 * PICK_S)
+        return self.until(lambda now: self.remove_of(now, address), 2 * PICK_S)
+
+    def remove_of(self, items: list[Any], address: str) -> Any:
+        """The Remove of a guest's own line (``line_of``), or None. It is a button
+        - with its middle inside that row: never beside it or beyond one of its ends, however near;
+        - whose name is a word for Remove, alone or with nothing more than this guest ("Remove kim@example.com"): never a
+          Remove of something else ("Remove notification", and every "Eliminar ...", "Supprimer ...", "حذف ...");
+        - that is none of the page's fixed controls (``_OWN_ID``);
+        - and the only such button in the row: with two of them, neither is taken.
+        The second real run (24 Dec 2026) pressed a Remove at the guest's height in the page's other column, and the guest
+        stayed. The rule after it still reached up to four line heights beyond a row's end, and took any button whose name
+        began with a word for Remove: a review pressed the notification's own Remove with it, and the page was saved."""
+        line = self.line_of(items, address)
+        if line is None:
+            return None
+        also = self.shown.get(address.casefold(), "")
+        fits = [i for i in items if i.role == "button" and i.enabled and _within(i, line.screen_rect)
+                and not _OWN_ID.fullmatch(str(getattr(i, "automation_id", "") or "")) and removes_guest(i.name, address, also)]
+        return fits[0] if len(fits) == 1 else None
 
     @staticmethod
-    def remove_of(items: list[Any], line: Any) -> Any:
-        """The Remove button of a guest's own line: a button whose name is, or begins with, a word for it, with its
-        middle inside the line, or at the line's height a little beyond one of its ends (the nearest then). Never one
-        of the page's fixed controls (``_OWN_ID``), and never one further away at that height: until the second real
-        run (24 Dec 2026) the nearest such button within a line's height above or below counted, measured from whatever
-        named the guest first. That reaches into the page's other column, where the button that takes the video meeting
-        off had come with the guest. A Remove was pressed there and the guest stayed; which one, that run could not say."""
-        x, y, w, h = line.screen_rect
-        fits = []
-        for i in items:
-            flat = ch._flat(i.name)
-            if i.role != "button" or not i.enabled or _OWN_ID.fullmatch(str(getattr(i, "automation_id", "") or "")) \
-                    or not any(flat == word or flat.startswith(word + " ") for word in _REMOVE_GUEST):
-                continue
-            mx, my = i.screen_rect[0] + i.screen_rect[2] / 2, i.screen_rect[1] + i.screen_rect[3] / 2
-            away = max(x - mx, mx - (x + w), 0)
-            if y <= my <= y + h and away <= max(4 * h, 96):
-                fits.append((away, len(fits), i))
-        return min(fits)[2] if fits else None
+    def same_button(a: Any, b: Any) -> bool:
+        """Two readings of one button: its name, its id, and its place to a few pixels."""
+        return (ch._flat(a.name), str(getattr(a, "automation_id", "") or "")) == (ch._flat(b.name), str(getattr(b, "automation_id", "") or "")) \
+            and all(abs(p - q) <= 8 for p, q in zip(a.screen_rect, b.screen_rect))
 
     def leave_page(self) -> None:
         """Close an event's page on which nothing was changed. One that asks whether to discard is left as it is."""
@@ -1636,7 +1700,8 @@ def _planned(page: Page, base: dict[str, Any], title: str, day: date, at: str, *
         return ch._error(f"{first}Not there, so nothing was changed: {what} is not in {LABEL} (all of that day was read). "
                          "Tell the user.", ch.GONE, app="google", found=False)
     if got.state == "unknown":
-        return ch._error(f"{first}Nothing was changed: {got.why}. {ch._by_screen(base, LABEL)}", cc.NOT_READ, app="google")
+        return ch._error(f"{first}Nothing was changed: {got.why}. {ch._by_screen(base, LABEL, asked=False)}", cc.NOT_READ,
+                         app="google")
     starts = sorted({e.at for e in got.entries})
     if len(starts) > 1:
         return ch._choose(base, starts, day)
@@ -1656,7 +1721,8 @@ def _planned(page: Page, base: dict[str, Any], title: str, day: date, at: str, *
         out.update(guests=facts.guests, invited=facts.invited, series=facts.series)
     except ch.Stuck as exc:
         log.info("google calendar: the event did not open for a look")
-        return ch._error(f"{first}Nothing was changed: {exc}. {ch._by_screen(out, LABEL)}", cc.NOT_READ, app="google")
+        return ch._error(f"{first}Nothing was changed: {exc}. {ch._by_screen(out, LABEL, asked=False)}", cc.NOT_READ,
+                         app="google")
     return out
 
 

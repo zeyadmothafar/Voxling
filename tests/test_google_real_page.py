@@ -138,6 +138,7 @@ def test_a_guest_is_taken_out_by_the_remove_of_their_own_line(monkeypatch, line,
     _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
     assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
     assert page.pressed.count(OWN) == 1 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+    assert "unnotify" not in page.pressed and page.lost == []
 
 
 def test_with_no_remove_on_the_guests_line_nothing_else_is_pressed(monkeypatch):
@@ -145,16 +146,18 @@ def test_with_no_remove_on_the_guests_line_nothing_else_is_pressed(monkeypatch):
     _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
     assert not out["ok"] and the_event(page).people == (KIM, SAM) and "save" not in page.pressed, out
     assert "unmeet" not in page.pressed and page.meeting_on and "no Remove on their own line" in out["summary"]
+    assert "unnotify" not in page.pressed and page.notified
 
 
 @pytest.mark.parametrize("lag", [0, 3])
 def test_a_remove_that_is_heard_only_with_the_focus_on_the_line_is_pressed_once_more(monkeypatch, lag):
     """The second press waits until the focus is read to be on the line: in Chrome it came after a press that followed
     the call for it at once."""
-    page = page_of(KIM, SAM, remove_needs="focus", focus_lag=lag)
+    page = page_of(KIM, SAM, remove_shows="always", remove_needs="focus", focus_lag=lag)
     _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
     assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
     assert page.pressed.count(OWN) == 2 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+    assert "unnotify" not in page.pressed and page.lost == []
 
 
 @pytest.mark.parametrize("line", LINES[:3])
@@ -167,10 +170,11 @@ def test_a_line_that_says_who_was_taken_out_is_not_the_guest(monkeypatch, line):
 
 
 def test_a_guest_who_stays_listed_is_told_and_nothing_is_saved(monkeypatch):
-    page = page_of(KIM, SAM, remove_needs="never")
+    page = page_of(KIM, SAM, remove_shows="always", remove_needs="never")
     _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
     assert not out["ok"] and the_event(page).people == (KIM, SAM) and "save" not in page.pressed, out
     assert page.pressed.count(OWN) == 2 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+    assert "unnotify" not in page.pressed
     assert "still listed after their own Remove was pressed" in out["summary"] and "NOT saved" in out["summary"]
 
 

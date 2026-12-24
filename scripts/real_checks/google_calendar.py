@@ -29,12 +29,17 @@ The user's limits, and how they are kept:
   list the calendar shows under it is counted (how many lines, how many with an address, of what kind: never a line's
   text), nothing in it is picked, Enter is not pressed, and the field is emptied again. When that page then asks whether
   to discard what was not saved, the check answers Discard (that step only, its own event's page only, and only a button
-  of the question that came up).
+  of a question that came up with another answer beside it). In that step a press on Save is refused, whatever asks for
+  it. The flag lets a guest be typed and taken out in that one step only: in every other step the guests field of an
+  event is out of reach as without it.
 - ``--guest-lookup`` (only with ``--guest-field``, and only when the user allows it too) also does what the skill does
-  for a guest it has no address for (``skills.guests.lookup``), with the same made-up name: it opens a blank new-event
-  page, types the name in its guests field, counts the lines under it, empties the field and closes the page with its
-  own Close. No event is made, nothing is picked, Enter is not pressed and Save is never pressed. A blank page that
-  does not close is left open, unsaved, and named in the result; no Discard is pressed there, as the skill presses none.
+  for a guest it has no address for (``skills.guests.lookup``), with the same made-up name, after the check's own event
+  is deleted: it opens a blank new-event page in the same browser, types the name in its guests field, counts the lines
+  under it, empties the field and closes the page with its own Close. No event is made, nothing is picked, Enter is not
+  pressed and Save is never pressed. A blank page that does not close is left open, unsaved, and named in the result;
+  no Discard is pressed there, as the skill presses none.
+- A step that runs out of time or fails is named, and the deletion still comes. When the guests step ends that way, the
+  page of its own event is closed without saving all the same.
 - What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
   that a step left open without saving.
 
@@ -96,6 +101,9 @@ GUEST_NAME = "Zqxv Voxlingtest"  # a made-up name for the guests field (--guest-
 CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
 WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
+CLOSE_S = 12.0  # closing the page of its own event after the guests step, when that step did not get to it
+LATE_CLOSE_S = 6.0  # a Close that asks nothing gets so long to bring the calendar back, beyond the skill's own wait
+LET_GO_S = 6.0  # the hands of a step that was cut off are waited for so long before anything else touches the page
 IN_BIN = "is in Google's bin (it empties itself after 30 days)"
 _XID = re.compile(r"x[A-Za-z]{3,24}")  # Google Calendar's own ids of its controls (xSaveBu, xTiIn): no text of the user's
 MEETING_ID = "xRemRtcBu"  # Google's own button that takes the video meeting off an event: it came with the first guest
@@ -247,20 +255,36 @@ def _old_rule(items: list[Any], first: Any) -> Any:
     return min(fits, key=lambda i: abs(i.screen_rect[0] - x - w)) if fits else None
 
 
+def _second_rule(items: list[Any], line: Any) -> Any:
+    """The one it took after that run and until the review of it: any Remove without one of Google's ids at the line's
+    height, inside the line or up to four line heights beyond one of its ends (the nearest)."""
+    x, y, w, h = line.screen_rect
+    fits = []
+    for i in removes(items):
+        mx, my = _middle(i)
+        away = max(x - mx, mx - (x + w), 0)
+        if not google_id(i) and y <= my <= y + h and away <= max(4 * h, 96):
+            fits.append((away, len(fits), i))
+    return min(fits)[2] if fits else None
+
+
 def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
     """A listed guest's line, as counts, kinds and sizes: what names the guest, in the page's order; the line itself; and
-    of every button that could be a Remove, where it is, whether it names the guest, and which one the skill takes."""
+    of every button that could be a Remove, where it is, how it is named (never the name), which one the skill takes and
+    which ones its two earlier rules took."""
     from voxling.skills import google_calendar as gc
 
-    named = page.listed(items, address)
+    named = page.naming(items, address)
     rows = [i for i in items if i.role == "row" and i.name.strip()]
     out: dict[str, Any] = {"named_by": [i.role for i in named][:8], "rows_on_the_page": len(rows),
+                           "rows_that_can_be_a_guests": len(page.lines(items)),
                            "rows_with_an_address": sum(1 for i in rows if gc.addresses_in(i.name)),
                            "meeting_button": any(google_id(i) == MEETING_ID for i in items)}
     line = page.line_of(items, address)
     if line is None:
         return out
     x, y, w, h = line.screen_rect
+    also = page.shown.get(address.casefold(), "")
 
     def where(item: Any) -> list[Any]:
         mx, my = _middle(item)
@@ -270,24 +294,25 @@ def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
         return ["inside the line", 0] if away == 0 else ["at its height, beyond an end", away]
 
     found = removes(items)[:8]
-    takes, old = page.remove_of(items, line), _old_rule(items, named[0])
+    takes, old, second = page.remove_of(items, address), _old_rule(items, named[0]), _second_rule(items, line)
     out.update(line={"role": line.role, "width": int(w), "height": int(h)},
                named_inside_the_line=sum(1 for i in named if i is not line and where(i)[0] == "inside the line"),
                removes=[{"where": where(i)[0], "px": where(i)[1], "whole_name": whole(i), "words": len(i.name.split()),
-                         "names_the_guest": gc.names_guest(i.name, address, page.shown.get(address.casefold(), "")),
-                         "google_id": google_id(i)} for i in found],
+                         "names_the_guest": gc.names_guest(i.name, address, also),
+                         "counts_as_theirs": gc.removes_guest(i.name, address, also), "google_id": google_id(i)} for i in found],
                takes=next((n for n, i in enumerate(found) if i is takes), None),
-               the_rule_before_took=next((n for n, i in enumerate(found) if i is old), None))
+               the_rule_before_took=next((n for n, i in enumerate(found) if i is old), None),
+               the_second_rule_took=next((n for n, i in enumerate(found) if i is second), None))
     return out
 
 
 def after_facts(page: Any, items: list[Any], address: str, before: set[tuple]) -> dict[str, Any]:
-    """After the guest's Remove: what still names the guest, and the kinds of what is new on the page since (a note that
-    says who was taken out would be a text, its Undo a button)."""
+    """After the guest's Remove: what still names the guest, whether a line still lists them, and the kinds of what is new
+    on the page since (a note that says who was taken out would be a text, its Undo a button)."""
     fresh: dict[str, int] = {}
     for i in page.new(items, before):
         fresh[i.role] = fresh.get(i.role, 0) + 1
-    return {"still_named_by": [i.role for i in page.listed(items, address)][:8],
+    return {"still_named_by": [i.role for i in page.naming(items, address)][:8], "still_listed": bool(page.listed(items, address)),
             "rows_on_the_page": sum(1 for i in items if i.role == "row" and i.name.strip()),
             "new_on_the_page": dict(sorted(fresh.items())), "meeting_button": any(google_id(i) == MEETING_ID for i in items),
             "removes": len(removes(items))}
@@ -395,6 +420,12 @@ class Watch:
 
     def __init__(self, inner: Any, book: "Book", allowed: Any = None, guests: bool = False) -> None:
         self._inner, self._book, self._allowed, self._guests = inner, book, allowed, guests
+        self._kind = ""  # the kind of page that was read last ("eventedit": an event's own page)
+
+    def _in_guest_step(self) -> bool:
+        """Is a step that may reach the guests field running? Its name begins with "guest": the guests step, and any
+        further one of that kind."""
+        return str(self._book.step.get("step") or "").startswith("guest ") and self._book.step.get("state") == "running"
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
@@ -416,9 +447,11 @@ class Watch:
 
     # Without ``--guest-field`` nothing reaches the guests field, whatever a step asks for: no text is put in it, the
     # focus is not put on it, Enter (which the skill presses for a guest only) is not pressed, and no address is typed.
+    # With it, that holds for every step but the guests step itself (until the review of 24 Dec 2026 the flag took the
+    # guard off the whole run).
 
     def _no_guest(self, what: str) -> bool:
-        if self._guests:
+        if self._guests and self._in_guest_step():
             return False
         self._book.data["guest_steps_refused"] = self._book.data.get("guest_steps_refused", 0) + 1
         self._book.data.setdefault("notes", []).append(f"a step for a guest was refused ({what}): --guest-field was not given")
@@ -444,9 +477,18 @@ class Watch:
         from voxling.skills import calendar_change as ch
         from voxling.skills import google_calendar as gc
 
+        from voxling.skills import events
+
         flat = ch._flat(str(getattr(item, "name", "") or ""))
-        if any(flat == word or flat.startswith(word + " ") for word in gc._REMOVE_GUEST) and self._no_guest("Remove"):
-            return False  # a guest's own Remove: the check takes nobody out of an event
+        # A guest's own Remove is a button of an event's own page. The card's Delete, on the calendar, is called by the
+        # same word in Spanish, French and Arabic: refused as a guest's Remove, it left the check's event behind there.
+        if self._kind == "eventedit" and getattr(item, "role", "") == "button" \
+                and any(flat == word or flat.startswith(word + " ") or flat.endswith(" " + word) for word in gc._REMOVE_GUEST) \
+                and self._no_guest("Remove"):
+            return False  # the check takes nobody out of an event
+        if self._in_guest_step() and events.save_button([item]) is not None:
+            self._book.step["save_tried"] = True  # nothing of the guests step is ever saved, whatever asks for it
+            return False
         return self._inner.press(item, *args, **kw)
 
     def enter(self, hwnd: int) -> bool:
@@ -466,6 +508,10 @@ class Watch:
             return PageItems(error="not a window of this check")
         got = self._inner.page(hwnd, page_only)
         try:
+            from voxling.skills import google_calendar as gc
+
+            place = gc.place_of(str(getattr(got, "url", "") or ""))
+            self._kind = "" if place is None else place.kind or "calendar"
             self._book.seen.page(got)
         except Exception:  # noqa: BLE001 - the count never gets in the skill's way
             pass
@@ -569,6 +615,7 @@ class Check:
         self.first, self.second = title, title + " B"
         self.title, self.at = title, START
         self.account, self.app = "", ""
+        self.gone = False  # its event was read to be off the calendar again
         self.end = book.begun + LIMIT_S
 
     def left(self, reserve: float = RESERVE_S) -> float:
@@ -596,7 +643,12 @@ class Check:
         except asyncio.TimeoutError:
             self.book.end("timeout", asked=asked)
             await asyncio.sleep(2.0)  # the hands of the step that was cut off let go before the next one starts
+            await self.cut_off(step)
             return {"status": "timeout"}
+        except Exception as exc:  # noqa: BLE001 - a step that fails is named, and never skips the deletion
+            self.book.end("error", asked=asked, why=type(exc).__name__)
+            await self.cut_off(step)
+            return {"status": "error"}
         status, verified = str(got.get("status") or ""), got.get("verified")
         data = got.get("data") if isinstance(got.get("data"), dict) else {}
         state = "done" if status == "done" and verified is True else "not confirmed" if status == "done" else status or "failed"
@@ -608,6 +660,27 @@ class Check:
                 self.book.data["open_pages"].append(step)  # a tab with the unsaved page of its own event
         self.book.end(state, **more)
         return got
+
+    async def cut_off(self, step: str) -> None:
+        """After a step that ran out of time or failed: is the page of an event open in a window of the check? Then it is
+        named (``open_pages``): what was typed on it is not saved. Read only; when it can't be read, the page is named as
+        perhaps open. (Until the review of 24 Dec 2026 such a step ended with "nothing is left" while its page was open.)"""
+        from voxling.skills import google_calendar as gc
+
+        def work(hands: Any, _stop: threading.Event) -> bool:
+            for window in gc._browser_windows()[:4]:
+                place = gc.place_of(str(getattr(hands.page(window.hwnd, True), "url", "") or ""))
+                if place is not None and place.kind == "eventedit":
+                    return True
+            return False
+
+        try:
+            is_open: bool | None = await asyncio.wait_for(gc._with_hands(work), 8.0)
+        except Exception:  # noqa: BLE001 - "not known" is an answer
+            is_open = None
+        if is_open is not False and step not in self.book.data["open_pages"]:
+            self.book.data["open_pages"].append(step if is_open else f"{step} (perhaps: the page could not be read)")
+        self.book.write()
 
     async def mine(self) -> list[tuple[str, str]] | None:
         """Read-only: (title, start) of every event on the day that carries a title of this run. None: the calendar
@@ -690,6 +763,7 @@ class Check:
         from voxling.core.config import Settings
         from voxling.skills import calendar_change as ch
         from voxling.skills import google_calendar as gc
+        from voxling.skills import guests
         from voxling.skills.base import SkillContext
 
         address = f"voxling-test-{self.first[-6:].lower()}@example.com"
@@ -701,60 +775,98 @@ class Check:
             self.book.end("failed", why="the event was not found for it")
             return
 
-        def work(hands: Any, stop: threading.Event) -> dict[str, Any]:
-            page = gc._page(hands, plan, stop)
-            facts: dict[str, Any] = {"field": False, "added": False, "removed": False, "page_closed": False, "saved": False}
-            before: set[tuple] | None = None
-            try:
-                page.to_form(page.open())
-                facts["field"] = page.named(gc._GUEST_FIELD) is not None
-                first = page.read()
-                from voxling.skills import guests
+        facts: dict[str, Any] = {"field": False, "added": False, "removed": False, "page_closed": False}
+        let_go = threading.Event()  # the step's own hands are off the page
 
-                facts["before"] = {"rows_on_the_page": sum(1 for i in first if i.role == "row" and i.name.strip()),
-                                   "removes": len(removes(first)), "meeting_button": any(google_id(i) == MEETING_ID for i in first)}
-                # Does the page say which account it is signed in to (yes or no, never the address)? After Save the skill
-                # holds an address on an event's card for the user's own only where the page or the card says so.
-                facts["account_named"] = bool(guests.account_of(first))
-                facts["added"] = page.add_guest(address)
-                items = page.read()
-                facts["listed_as"] = "another name" if page.shown else "its address"
-                facts["rows"] = sorted({i.role for i in page.listed(items, address)})
-                facts["line"] = line_facts(page, items, address)
-                before = page.keys(items)
-                facts["removed"] = page.remove_guest(address)
-            except ch.Stuck as exc:
-                facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
-            facts["took_out"] = page.took_out
+        def fact(name: str, get: Any) -> None:
+            """A fact for the result. One that can't be worked out is named, and never gets in the way of closing the page."""
             try:
-                if before is not None:
-                    facts["after"] = after_facts(page, page.read(), address, before)
-                # What the calendar suggests for a name, in counts and kinds. Also when the guest's Remove did not work
-                # (24 Dec 2026, the first run with this flag): the field itself is empty again once the address is a
-                # guest, and the page is left without saving either way.
-                if facts["added"]:
-                    try:
-                        facts["suggestions"] = suggestions(page, GUEST_NAME)
-                    except ch.Stuck:
-                        facts["suggestions"] = {"typed": "stuck"}
-                facts.update(self._close(page))
+                facts[name] = get()
             except ch.Stuck:
-                pass
-            facts["hands"] = page.hands.told()
-            return facts
+                raise
+            except Exception as exc:  # noqa: BLE001
+                facts[name] = {"failed": type(exc).__name__}
 
+        def work(hands: Any, stop: threading.Event) -> None:
+            try:
+                page = gc._page(hands, plan, stop)
+                before: set[tuple] | None = None
+                try:
+                    page.to_form(page.open())
+                    facts["field"] = page.named(gc._GUEST_FIELD) is not None
+                    first = page.read()
+                    fact("before", lambda: {"rows_on_the_page": sum(1 for i in first if i.role == "row" and i.name.strip()),
+                                            "removes": len(removes(first)),
+                                            "meeting_button": any(google_id(i) == MEETING_ID for i in first)})
+                    # Does the page say which account it is signed in to (yes or no, never the address)? After Save the
+                    # skill holds an address on an event's card for the user's own only where the page or the card says so.
+                    fact("account_named", lambda: bool(guests.account_of(first)))
+                    facts["added"] = page.add_guest(address)
+                    items = page.read()
+                    facts["listed_as"] = "another name" if page.shown else "its address"
+                    fact("rows", lambda: sorted({i.role for i in page.naming(items, address)}))
+                    fact("line", lambda: line_facts(page, items, address))
+                    before = page.keys(items)
+                    facts["removed"] = page.remove_guest(address)
+                except ch.Stuck as exc:
+                    facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
+                facts["took_out"] = page.took_out
+                try:
+                    if before is not None:
+                        now = page.read()
+                        fact("after", lambda: after_facts(page, now, address, before))
+                        if not facts["removed"]:
+                            # How the line reads now that the focus was put on it: a Remove that came with the focus and
+                            # was not taken is told here by where it is and how it is named, in counts.
+                            fact("line_after", lambda: line_facts(page, now, address))
+                            fact("focus_on_the_line", lambda: any(
+                                e.focused and e.role not in gc._FIELD_ROLES and gc.names_guest(str(e.name or ""), address)
+                                for e in page.hands.fields(page.hwnd)))
+                    # What the calendar suggests for a name, in counts and kinds. Also when the guest's Remove did not
+                    # work (24 Dec 2026, the first run with this flag): the field itself is empty again once the address
+                    # is a guest, and the page is left without saving either way.
+                    if facts["added"]:
+                        try:
+                            facts["suggestions"] = suggestions(page, GUEST_NAME)
+                        except ch.Stuck:
+                            facts["suggestions"] = {"typed": "stuck"}
+                    facts.update(self._close(page))
+                except ch.Stuck:
+                    pass
+                fact("hands", page.hands.told)
+            finally:
+                let_go.set()
+
+        state, why = "", ""
         try:
-            facts = await asyncio.wait_for(gc._with_hands(work), max(5.0, min(STEP_S, self.left())))
+            await asyncio.wait_for(gc._with_hands(work), max(5.0, min(STEP_S, self.left())))
         except asyncio.TimeoutError:
-            # Nobody saw its page close: the event's own page may still be open, with the made-up guest on it, unsaved.
-            self.book.data["open_pages"].append("guest field")
-            self.book.end("timeout")
-            await asyncio.sleep(2.0)
-            return
-        ok = facts["added"] and facts["removed"]
+            state = "timeout"
+        except Exception as exc:  # noqa: BLE001 - whatever it was: the page is closed all the same, and the event deleted
+            state, why = "error", type(exc).__name__
+        if state:
+            # The step did not get to closing the page of its own event, where the made-up guest may be typed in: that is
+            # done now, without saving, once the step's own hands are off the page. (Until the review of 24 Dec 2026 such
+            # a step ended as "timeout" with the page open, unsaved, and named nowhere.)
+            await asyncio.to_thread(let_go.wait, LET_GO_S)
+
+            def close(hands: Any, stop: threading.Event) -> dict[str, Any]:
+                page = gc._page(hands, plan, stop)
+                page.read()
+                if page.place is None or page.place.kind != "eventedit":
+                    return {"page_closed": True, "page_was_open": False}
+                return {**self._close(page), "page_was_open": True}
+
+            try:
+                facts.update(await asyncio.wait_for(gc._with_hands(close), CLOSE_S))
+            except Exception as exc:  # noqa: BLE001
+                facts.update(page_closed=False, close_failed=type(exc).__name__)
+        if self.book.step.get("save_tried"):
+            facts["save_tried"] = True
         if not facts["page_closed"]:
             self.book.data["open_pages"].append("guest field")
-        self.book.end("done" if ok else "failed", facts=facts)
+        ok = facts["added"] and facts["removed"] and not facts.get("save_tried")
+        self.book.end(state or ("done" if ok else "failed"), facts=facts, **({"why": why} if why else {}))
 
     async def guest_lookup(self) -> None:
         """Only with ``--guest-field --guest-lookup``: the skill's own look-up of a guest it has no address for
@@ -804,11 +916,16 @@ class Check:
             kinds: dict[str, int] = {}
             for i in fresh:
                 kinds[i.role] = kinds.get(i.role, 0) + 1
-            discard = [i for i in fresh if i.role == "button" and i.enabled and ch._flat(i.name) in ch._words(*DISCARD)]
-            out["asked_on_close"] = {"new_on_the_page": dict(sorted(kinds.items())), "discard_known": len(discard) == 1}
-            if len(discard) == 1 and page.hands.press(discard[0]) is not False \
-                    and page.until(lambda _items: page.back_there(), gc.OPEN_S):
+            answers = [i for i in fresh if i.role == "button" and i.enabled]
+            discard = [i for i in answers if ch._flat(i.name) in ch._words(*DISCARD)]
+            # A question has two answers at least. A lone new button of that name can be a note's Dismiss ("Ignorer" and
+            # "Negeren" mean both): it is not pressed.
+            known = len(discard) == 1 and 2 <= len(answers) <= 4
+            out["asked_on_close"] = {"new_on_the_page": dict(sorted(kinds.items())), "discard_known": known, "answers": len(answers)}
+            if known and page.hands.press(discard[0]) is not False and page.until(lambda _items: page.back_there(), LATE_CLOSE_S):
                 page.left, out["discarded"] = True, True
+            elif not answers and page.until(lambda _items: page.back_there(), LATE_CLOSE_S):
+                page.left, out["closed_late"] = True, True  # it asked nothing, and took longer than a card takes to open
         out["page_closed"] = bool(page.left)
         return out
 
@@ -897,13 +1014,20 @@ class Check:
                 book.data["outcome"] = "stopped"
                 break
             when = when_words(self.day, self.at)
-            if step == "open":
-                await self.call(step, events.NAME, f"Open the event {self.title} on {when} in my Google calendar",
-                                {"action": "open", "title": self.title, "when": when})
-            elif step == "guest field":
-                await self.guest_field()
-            else:
-                await self.change(step)
+            try:
+                if step == "open":
+                    await self.call(step, events.NAME, f"Open the event {self.title} on {when} in my Google calendar",
+                                    {"action": "open", "title": self.title, "when": when})
+                elif step == "guest field":
+                    await self.guest_field()
+                else:
+                    await self.change(step)
+            except Exception as exc:  # noqa: BLE001 - named, and the deletion still comes
+                if self.book.step.get("step") == step and self.book.step.get("state") == "running":
+                    self.book.end("error", why=type(exc).__name__)
+                else:
+                    self.book.data.setdefault("notes", []).append(f"the step {step} failed ({type(exc).__name__})")
+                await self.cut_off(step)
         # The deletion: of exactly one event with a title of this run, or of none.
         found = await self.mine()
         if found is None or len(found) != 1:
@@ -931,6 +1055,7 @@ class Check:
             book.data["left_behind"].append(f'"{found[0][0]}" on {self.day.isoformat()} at {found[0][1]}')
         else:
             book.end("done")
+            self.gone = True
         # The look-up of a made-up name, on a blank page of its own. After the deletion, which it has nothing to do with:
         # until 24 Dec 2026 it came before, and could use the time the deletion needed.
         if guest_field and guest_lookup:
@@ -1066,6 +1191,13 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     except asyncio.TimeoutError:
         book.data["outcome"] = "timed out"
         book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')
+    except Exception as exc:  # noqa: BLE001 - whatever it was: the result says so, and what may be left is named
+        book.data["outcome"] = f"the check failed ({type(exc).__name__})"
+        if book.step.get("state") == "running":
+            book.step["state"] = "error"
+        if not check.gone:
+            book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check failed before it was '
+                                            "read to be gone)")
     finally:
         watchdog.cancel()
         gc.HANDS, browsers.SAVE, browsers.LAUNCH, web.OPENER, browsers.WINDOWS = make_hands, save, launch, opener, windows
