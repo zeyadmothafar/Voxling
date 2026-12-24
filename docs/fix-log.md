@@ -14,8 +14,8 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `fa5c771` merged in,
-which holds that branch at `65e9205` and the Gmail draft fixes; reviewed twice, and what both reviews found is fixed; not
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
+which holds that branch and the Gmail draft fixes; reviewed twice, and what both reviews found is fixed; not
 merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -217,7 +217,9 @@ tests (1,762 passed); the interface and packaging tests (463 passed); the safety
 (2,321 passed, 1 skipped); the mail, screen-typing and remaining history tests (1,221 passed). Strings 3,161 in the five
 languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,143 of 25,200, both
 as before. Not tried in any real app: the next real run's `account_named` shows whether the real page's account control fits
-the narrower rule; where it does not, the organiser's address is told as "could not confirm", never as checked.
+the narrower rule; where it does not, the organiser's address is told as "could not confirm", never as checked. After `main`
+at `d12209a` was merged in (the real check closing its own page: the check and its tests only, no conflict), the first batch
+again: 2,116 passed, 13 skipped.
 
 **The first real run** (24 Dec, by the main session, with `--guest-field --guest-lookup`; the user allowed the made-up name).
 Nothing was saved, the check's event was deleted and read as gone, and no page was left open; 50.6 s in all.
