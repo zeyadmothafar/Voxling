@@ -266,6 +266,36 @@ draft releases.
   longer makes Voxling forget the message it typed, so sending it is still
   asked about.
 
+- **Changing an open email works the first time, and in seconds.** "Translate this
+  email to Arabic" could end with "could not be copied", the text of a new email
+  could need two pastes before it was right and still be called "not confirmed",
+  and attaching six files took 39 seconds. Voxling now waits until no other program
+  is at the clipboard before it copies or pastes, has a second way of copying, and
+  can still work from what the page shows when an email cannot be copied at all
+  (it then tells you that pictures, tables and colours are not kept). All the
+  files go in through one file window. The text a draft held before is kept for
+  the conversation, so "bring back the English one" or "undo that" puts it back
+  in a few seconds, without reading a file or asking a model. Reading an
+  email back from the page is much faster, and an Arabic numbered list is read
+  right. Voxling also reads the whole mail page far less often while it changes
+  an email (three or four times, not nine to thirteen), which was most of the
+  wait in Gmail.
+- **Reading a Gmail draft names the right recipients.** An email with nobody in
+  its To box was read as one to "collapsed" (the state of that box, not a
+  name), and your own address above the To line could be taken for a
+  recipient. Both are read as what they are now.
+- **Changing an email never costs you its text.** If you add to a draft after
+  Voxling changed it and then ask for another change, Voxling works from the
+  email as it is now: your words are translated with the rest, and "undo that"
+  brings your own text back. A text kept from one email never goes into another
+  one, also in the same browser window. When a change goes wrong and cannot be
+  undone, the text from before is kept and can be put back. An email with
+  pictures, tables or a quoted message that cannot be copied is left as it is,
+  not written again without them. A new email no longer lands in a draft you
+  already had open in another window. Two files with names alike are never
+  both called attached when one arrived. Your clipboard is put back after a
+  copy that brought no formatted text too, and nothing is typed into the
+  browser after a job ran out of time.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
   "done" and had made nothing. What it did in one calendar no longer counts for
