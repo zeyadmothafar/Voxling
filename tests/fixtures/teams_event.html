@@ -21,7 +21,8 @@
                      the Day view shows them side by side
      &views=buttons  the calendar has a Day and a Week button;  &views=list  it has one button named for the view
                      that shows, which opens the list of views
-     &cover=1        something lies over the bar at the left (a card, a dialog): what is clicked there, it gets
+     &cover=1        a dialog lies over the bar at the left (a card with a button): what is clicked there, it gets;
+                     &cover=layer  a plain layer that says nothing of what it is, and that UI Automation does not list
      &calid=1        the Calendar button has the id the real Teams gives its own
      A link: #/l/meeting/new?subject=..&startTime=..&endTime=.. in the address, or written into the "Link" box (the
      test's way of sending the app a link). The note at the end says what was saved and what was pressed.
@@ -212,8 +213,9 @@ document.getElementById("chatb").onclick = () => { if (!form) chat(); };
 if (q.get("more") === "side") document.querySelector("nav").insertAdjacentHTML("beforeend", "<button>+3 more</button>");
 if (q.get("calid")) document.getElementById("cal").id = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c";
 if (q.get("cover")) {
-  document.body.insertAdjacentHTML("beforeend", `<div id="cover" role="dialog" aria-label="Card" style="position:fixed;
-    left:0;top:0;width:260px;height:420px;z-index:9;background:rgba(255,255,255,.7)"><button id="coverb">Close card</button></div>`);
+  const what = q.get("cover") === "layer" ? "" : ' role="dialog" aria-label="Card"';  // a layer says nothing of what it is
+  document.body.insertAdjacentHTML("beforeend", `<div id="cover"${what} style="position:fixed;
+    left:0;top:0;width:260px;height:420px;z-index:9;background:rgba(255,255,255,.7)">${what ? '<button id="coverb">Close card</button>' : ""}</div>`);
   document.getElementById("cover").onclick = () => { pressed.push("the card over the bar"); note(); };
 }
 if (q.get("launcher")) {

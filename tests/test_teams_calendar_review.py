@@ -38,58 +38,8 @@ def el(n, role, name, rect=(10, 100, 80, 50), aid=""):
     return Element(n, role, name, rect=rect, screen_rect=rect, automation_id=aid, ref=name)
 
 
-def reader_with(monkeypatch, *, current=True, on_top=True):
-    """``WindowReader`` over a made-up UI Automation; ``on_top``: its answers in order (the last one again after that)."""
-    sent, asked = [], []
-    answers = list(on_top) if isinstance(on_top, (list, tuple)) else [on_top]
-
-    def top(item, x, y):
-        asked.append((x, y))
-        return answers[min(len(asked), len(answers)) - 1]
-
-    reader = cc.WindowReader.__new__(cc.WindowReader)
-    reader.uia = SimpleNamespace(is_current=lambda item: current, on_top=top)
-    reader.last_via = reader.last_to = reader.last_why = ""
-    monkeypatch.setattr(cc, "_post_click", lambda hwnd, x, y: sent.append((hwnd, x, y)) or "inner")
-    return reader, sent, asked
-
-
-# =========================================================================== 1. a click only where it is meant
-
-
-def test_a_click_is_sent_only_while_the_control_itself_is_what_is_on_top(monkeypatch):
-    """Alive, enabled and where it was read does not say that it is the topmost thing at its middle: a card, a menu or
-    a dialog over it would get the click. UI Automation is asked what is at the point, right before, three times."""
-    button = el(1, "button", "Calendar")
-    reader, sent, asked = reader_with(monkeypatch, on_top=False)
-    assert reader.click(5, button) is False and sent == [] and reader.last_why == "covered"
-    reader, sent, asked = reader_with(monkeypatch, on_top=[True, False])  # a page that answered from what it knew first
-    assert reader.click(5, button) is False and sent == [] and reader.last_why == "covered"
-    reader, sent, asked = reader_with(monkeypatch, on_top=True)
-    assert reader.click(5, button) is True and sent == [(5, 50, 125)] and asked == [(50, 125)] * 3 and reader.last_why == ""
-
-
-@pytest.mark.parametrize("role,name,aid,may", [
-    ("button", "Calendar", "", True), ("button", "x", TEAMS_ID, True), ("button", "Go to next week January 4, 2027", "", True),
-    ("button", "Go to previous week", "", True), ("button", "Day", "", True), ("menuitem", "Week", "", True),
-    ("button", "Work week", "", True), ("combobox", "Month", "", True),
-    ("button", "Delete", "", False), ("button", "Save", "", False), ("button", "Send", "", False),
-    ("button", "Yes", "", False), ("button", "Join", "", False), ("link", "Calendar", "", False),
-    ("button", "dummy event, 7:00 PM to 8:00 PM", "", False), ("button", "Next week planning", "", False),
-    ("button", "Today", "", False), ("button", "اليوم", "", False), ("button", "Week 1 review", "", False)])
-def test_the_click_itself_refuses_every_control_but_the_calendars_own(monkeypatch, role, name, aid, may):
-    """The rule was only in the call sites; ``calendar_change.Hands`` inherits ``click``. Now the click knows it."""
-    reader, sent, asked = reader_with(monkeypatch)
-    monkeypatch.setattr(cc.events, "NOW", lambda: NOW)
-    assert reader.click(5, el(1, role, name, aid=aid)) is may and bool(sent) is may
-    assert reader.last_why == ("" if may else "other") and (may or not asked)  # nothing is even asked for another
-
-
-def test_a_click_is_not_sent_for_a_control_that_moved_or_has_no_place(monkeypatch):
-    reader, sent, _ = reader_with(monkeypatch, current=False)
-    assert reader.click(5, el(1, "button", "Calendar")) is False and reader.last_why == "moved" and not sent
-    reader, sent, _ = reader_with(monkeypatch)
-    assert reader.click(5, el(1, "button", "Calendar", rect=(0, 0, 0, 0))) is False and not sent
+# The click's own order (what was here: three asks of what is on top, then the click) was found wanting by the second
+# review and is in ``tests/test_teams_calendar_click.py`` now, with the controls it refuses.
 
 
 def test_on_top_is_the_element_at_the_point_or_one_inside_it():
@@ -125,16 +75,15 @@ def test_on_top_is_the_element_at_the_point_or_one_inside_it():
 @pytest.mark.parametrize("what", ["a view", "a click"])
 def test_nothing_is_clicked_and_no_view_is_changed_while_a_question_of_the_app_is_open(what):
     """The look after Delete can run with Teams' own "Delete this event?" open. A press of UI Automation goes to a
-    control behind it; a click would go to whatever is on top."""
+    control behind it; a click would go to whatever is on top. Since the second review nothing at all is pressed
+    then (``tests/test_teams_calendar_click.py``)."""
     if what == "a view":  # the day is folded, and the Day view would show it: not now
         window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, day_button=True, extra=QUESTION)
-        got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
-        assert got.state == "unknown" and got.facts["day_view"] == "held, question", got
-        assert "Day" not in window.pressed and window.clicked == [] and window.view == "week"
-    else:  # next takes the press and does nothing: its click is not sent now
+    else:  # next takes the press and does nothing: its click is not sent now, and neither is its press
         window = Window([MADE], hwnd=5, kind="fields", dead_moves=True, extra=QUESTION)
-        got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
-        assert got.state == "unknown" and got.facts["click_held"] == "question" and window.clicked == [], got
+    got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "unknown" and got.facts["held"] == "question" and "a question is open there" in got.why, got
+    assert window.pressed == [] and window.clicked == [] and window.view == "week"
 
 
 def test_a_form_or_a_question_is_told_by_its_two_buttons():
@@ -280,27 +229,30 @@ def windows():
 
 @pytestmark_win
 def test_the_posted_click_goes_to_the_innermost_chromium_window_at_its_own_place(windows):
-    """The body of ``_post_click`` never ran in the suite: the window that gets it, and where in it."""
+    """The window that gets the messages of a click, and where in it; each message on its own (``_post``)."""
     x, y = windows.screen(windows.inner, 10, 20)
-    assert cc._post_click(windows.top, x, y) == "inner"
     at_ = 20 << 16 | 10
+    assert cc._click_target(windows.top, x, y) == (windows.inner, at_, "inner")
+    assert all(cc._post(windows.inner, what, at_) for what in ("move", "down", "up"))
     assert windows.pump() == [(windows.inner, 0x0200, 0, at_), (windows.inner, 0x0201, 1, at_), (windows.inner, 0x0202, 0, at_)]
     # outside the inner window, in the window's own area: the window itself gets it, at its own coordinates
     x, y = windows.screen(windows.top, 300, 200)
-    assert cc._post_click(windows.top, x, y) == "window"
     at_ = 200 << 16 | 300
-    assert windows.pump() == [(windows.top, 0x0200, 0, at_), (windows.top, 0x0201, 1, at_), (windows.top, 0x0202, 0, at_)]
+    assert cc._click_target(windows.top, x, y) == (windows.top, at_, "window")
+    assert cc._post(windows.top, "move", at_) and windows.pump() == [(windows.top, 0x0200, 0, at_)]
+    assert cc._post(windows.top, "cancel", at_) and windows.pump() == []  # no mouse message: the window lets go of what it holds
 
 
 @pytestmark_win
 def test_the_posted_click_is_not_sent_to_a_title_bar_a_minimised_window_or_another_place(windows):
     x, y = windows.screen(windows.top, 5, 5)
-    assert cc._post_click(windows.top, x, y - 20) == "" and windows.pump() == []  # its title bar: no place of the page
-    assert cc._post_click(windows.top, x + 5000, y) == "" and windows.pump() == []  # outside the window
+    assert cc._click_target(windows.top, x, y - 20) is None  # its title bar: no place of the page
+    assert cc._click_target(windows.top, x + 5000, y) is None  # outside the window
     inside = windows.screen(windows.inner, 10, 20)
     windows.show(7)  # SW_SHOWMINNOACTIVE
-    assert cc._post_click(windows.top, *inside) == "" and windows.pump() == []
-    assert cc._post_click(0x7FFF0001, *inside) == ""  # no window at all
+    assert cc._click_target(windows.top, *inside) is None
+    assert cc._click_target(0x7FFF0001, *inside) is None  # no window at all
+    assert windows.pump() == []
 
 
 # =========================================================================== 2. a fold is set aside only on proof
@@ -796,14 +748,19 @@ def with_teams_id(window):
     window.page = page
 
 
-def test_teams_own_calendar_button_is_clicked_first(caplog):
-    """In each check against the real Teams it took the press and did nothing: ``WAY_S`` of waiting, in every run's
-    first look. Known by Teams' own id, it gets the click first."""
+def test_teams_own_calendar_button_is_pressed_its_own_way_first_and_clicked_after(caplog):
+    """In each check against the real Teams it took the press and did nothing, so (a2f92d6) it got the click first:
+    every look that began outside the calendar began with a click sent to the window. The click is the last way now,
+    and first only once it was seen to work there."""
     window = Window([MADE], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=True)
     with_teams_id(window)
-    got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
-    assert got.state == "found" and window.pressed.count("Calendar") == 0 and window.clicked == ["Calendar"], got
-    assert got.facts["calendar_ways"] == "click:view" and got.facts["calendar_by"] == "id"
+    app = App(window)
+    got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "found" and window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar"], got
+    assert got.facts["calendar_ways"] == "press:same+click:view" and got.facts["calendar_by"] == "id"
+    window.showing = False
+    assert cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY).state == "found"
+    assert window.pressed.count("Calendar") == 1 and window.clicked.count("Calendar") == 2  # seen to work: first now
 
 
 def test_its_press_comes_first_again_once_it_was_seen_to_work():

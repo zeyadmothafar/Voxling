@@ -1240,6 +1240,22 @@ def save_button(elements: list[Any], offscreen: Any = ()) -> Any:
     return seen[0] if len(seen) == 1 else None
 
 
+async def _one_event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    """One request of the user's, for what ``calendar_check`` sends in one at most (``CLICKS_REQUEST``): it goes on
+    from the finding of the event (``_one_prepare``) where there was one."""
+    from . import calendar_check
+
+    with calendar_check.request(str(getattr(ctx, "request", "") or ""), goes_on=True):
+        return await _event(args, ctx)
+
+
+async def _one_prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    from . import calendar_check
+
+    with calendar_check.request(str(getattr(ctx, "request", "") or "")):
+        return await _prepare(args, ctx)
+
+
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     """Deleting or changing an event: it is found before the user is asked anything (``calendar_change``). A new one
     with guests in Google Calendar: who would be invited, for the one question (``_risk``)."""
@@ -1322,5 +1338,5 @@ register(FunctionSkill(
                    "description": "A repeating event: this one or all, only as the user said."},
         **BROWSER_PARAMS},
      "required": ["title", "when"], "additionalProperties": False},
-    _event, _describe, _risk, prepare_fn=_prepare,
+    _one_event, _describe, _risk, prepare_fn=_one_prepare,
 )).normalize = tidy_app  # type: ignore[attr-defined]

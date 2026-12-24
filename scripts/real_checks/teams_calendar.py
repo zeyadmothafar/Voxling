@@ -197,7 +197,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
-             "list_left_open", "drifted", "steps_away")
+             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
@@ -457,6 +457,25 @@ def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Calla
                              "tops": len({i.screen_rect[1] // 8 for i in heads})}
     facts["views_the_skill_takes"] = {unit: len(cc.unit_controls(page, unit)) for unit, _words in cc._UNITS}
     facts["toolbar"] = tool_facts(page, today)
+    # What would hold a look, or a click of it (the second review of the click): counts and kinds only.
+    tell = getattr(hands, "dialogs", None)
+    told = tell(hwnd, page_only) if callable(tell) else None
+    facts["dialogs"] = None if told is None else len(told)  # a dialog open in the page: every press is held for one
+    facts["windows_named"] = sum(1 for i in page.items if i.role == "window" and i.n not in hidden)
+    facts["question_open"] = bool(cc.question_open(page))
+    place = getattr(hands, "place", None)
+    spots: dict[str, str] = {}
+    found = cc.calendar_button(page)
+    for what, item in (("calendar", found), ("next", getattr(view, "next", None)), ("previous", getattr(view, "prev", None))):
+        if item is None or not callable(place) or stop():
+            continue
+        x, y, w, h = item.screen_rect
+        at = place(item)  # asks the page what is at a point; nothing is moved or pressed
+        if at is False:
+            continue  # hands that can't tell
+        spots[what] = ("nowhere" if at is None else "middle" if tuple(at) == (int(x + w // 2), int(y + h // 2)) else "edge") \
+            + ("" if cc.click_place(page, item, today) else ", not a place the skill clicks")
+    facts["click_place"] = spots
     marks = [i for i in page.items if cc._hour_mark(i)]
     area = cc._hours(page)
     scrollers = []
@@ -785,13 +804,38 @@ class Guard:
         if check.probe and not is_calendar_button(item):
             check.refused[PROBE_ONLY] += 1
             return False
-        check.acts["click"] = check.acts.get("click", 0) + 1
         at, out = time.perf_counter(), False
         try:
             out = self._timed("click", lambda: self._inner.click(hwnd, item))
             return out
         finally:
+            # A click that was held back sent the pointer there at most, and no button: counted by why (a kind).
+            key = "click" if out else "click_held:" + (str(getattr(self._inner, "last_why", "") or "?"))
+            check.acts[key] = check.acts.get(key, 0) + 1
             self._trail("click", item, at, True if out else False)
+
+    @property
+    def last_to(self) -> str:
+        return str(getattr(self._inner, "last_to", "") or "")
+
+    @property
+    def last_why(self) -> str:
+        return str(getattr(self._inner, "last_why", "") or "")
+
+    @property
+    def last_via(self) -> str:
+        return str(getattr(self._inner, "last_via", "") or "")
+
+    def place(self, item: Any) -> Any:
+        """Where in a control a click would go, as the page itself answers; None when it says the control is on top
+        nowhere, False where the hands can't tell (asks what is at a point: reads only, the pointer is not moved)."""
+        tell = getattr(self._inner, "place", None)
+        return self._timed("place", lambda: tell(item)) if callable(tell) else False
+
+    def dialogs(self, hwnd: Any, page_only: bool = False) -> Any:
+        """Where a dialog is open in the window; None where the hands can't tell (reads only, and no name)."""
+        tell = getattr(self._inner, "dialogs", None)
+        return self._timed("dialogs", lambda: tell(hwnd, page_only)) if callable(tell) else None
 
     def fill(self, item: Any, text: str) -> Any:
         from voxling.skills import calendar_change as ch
@@ -837,7 +881,8 @@ class Check:
 
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
                  use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
-                 clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False) -> None:
+                 clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
+                 calendar_link: bool = False) -> None:
         if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
                                   or len([p for p in parts if p in ("app", "web")]) != 1):
             raise ValueError("clean: a title of the check's own, and one of app and web")
@@ -848,6 +893,7 @@ class Check:
         self.clean = clean  # {"title", "day", "at"}: delete that one event of an earlier run, and make nothing
         self.probe = probe  # read the Calendar view and write what is there: nothing is made, nothing pressed but its button
         self.watch = watch  # the first look after Save only reads, for ``WATCH_S``
+        self.calendar_link = calendar_link  # a run that only reads may hand Teams the Calendar's own link as well
         self.out, self.parts, self.browser = out, parts, browser
         self.use_open_tab, self.via_link, self.no_start = use_open_tab, via_link, no_start
         self.tabs_before: dict[int, str] = {}  # browser windows in which nothing is done while they show this title; never written
@@ -1027,6 +1073,18 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
             return True
         return False
 
+    def calendar_link(uri: Any) -> bool | None:
+        """The Calendar's own link, which the look hands the Teams app before it presses anything (it opens a view,
+        and makes nothing): True when the check lets it through, False when it refuses it, None for another link.
+        A run that only reads hands it only when it was asked to (``--calendar-link``)."""
+        if not cc.CALENDAR_LINK or str(uri) != cc.CALENDAR_LINK:
+            return None
+        if not STEP.get() or (check.probe and not check.calendar_link):
+            check.refused[PROBE_ONLY if check.probe and STEP.get() else AFTER] += 1
+            return False
+        check.acts["calendar_link"] = check.acts.get("calendar_link", 0) + 1
+        return True
+
     def guarded_launch(browser: Any, url: str) -> tuple[bool, str]:
         if no_form(url):
             return False, "refused by the check"
@@ -1054,6 +1112,9 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     def guarded_in_teams(uri: str, progid: str) -> tuple[bool, str]:
         if no_form(uri):
             return False, "refused by the check"
+        ours = calendar_link(uri)
+        if ours is not None:
+            return in_teams(uri, progid) if ours else (False, "refused by the check")
         if not (STEP.get() and STEP.get() == check.step_open):
             check.refused[AFTER] += 1
             return False, "refused by the check"
@@ -1804,6 +1865,8 @@ def main(argv: list[str] | None = None) -> int:
                         "controls it has (\"+N more\", the hour scale, the toolbar); presses its Calendar button at most")
     parser.add_argument("--watch", action="store_true", help=f"the first look after Save only reads, for {WATCH_S:.0f} s: "
                         "the step's log says each second whether the event was on the page")
+    parser.add_argument("--calendar-link", action="store_true", help="with --probe: the Teams app is also handed the "
+                        "Calendar's own link (it opens that view; nothing is made, pressed or clicked for it)")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
@@ -1851,7 +1914,8 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["VOXLING_HOME"] = str(home)  # none of Voxling's own data is read or written
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
-                  via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch)
+                  via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
+                  calendar_link=opts.calendar_link)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

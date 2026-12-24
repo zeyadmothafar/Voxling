@@ -56,8 +56,10 @@ def fast(monkeypatch):
                                  "AGAIN_S": 1.0}),
                            (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
                            (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001,
-                                 "WAY_S": 0.1, "TIDY_S": 2.0, "_WORKED": {}, "APP_OF": lambda hwnd: "ms-teams.exe"}),
-                           (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW})):
+                                 "WAY_S": 0.1, "TIDY_S": 2.0, "_WORKED": {}, "APP_OF": lambda hwnd: "ms-teams.exe",
+                                 "LINK_S": 0.05, "POINT_S": 0.0, "APP_WINDOWS": lambda hwnd: frozenset()}),
+                           (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW,
+                                     "TEAMS_APPS": lambda: events.TeamsApps()})):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value, raising=False)
     monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: False)
@@ -414,7 +416,8 @@ class Desk:
         self.runner = SkillRunner(Settings())
 
     def _open(self, uri, progid):
-        self.opened_in_teams.append(uri)
+        if "/l/entity/" not in uri:  # the Calendar's own link is counted by the window it went to
+            self.opened_in_teams.append(uri)
         return self.app.open_link(uri, progid)
 
     def call(self, name, words, **args):
@@ -1472,15 +1475,16 @@ def test_show_me_that_day_opens_the_calendar_by_a_click_when_the_press_does_noth
 
 def test_a_click_goes_to_the_window_alone_and_only_while_the_control_is_where_it_was(monkeypatch):
     """``WindowReader.click``: nothing is sent for a control that moved or is gone since it was read, or that has no
-    place on the screen."""
-    sent = []
-    reader = cc.WindowReader.__new__(cc.WindowReader)
-    reader.uia = SimpleNamespace(is_current=lambda item: item.n != 2, on_top=lambda item, x, y: True)
-    monkeypatch.setattr(cc, "_post_click", lambda hwnd, x, y: sent.append((hwnd, x, y)) or "inner")
+    place on the screen. (Its whole order: ``tests/test_teams_calendar_click.py``.)"""
+    from tests.click_page import Page, reader_on
+
+    page = Page()
+    page.is_current = lambda item: item.n != 2
+    reader = reader_on(monkeypatch, page)
     there = Element(1, "button", "Calendar", screen_rect=(10, 100, 80, 50))
-    assert reader.click(5, there) is True and sent == [(5, 50, 125)] and reader.last_to == "inner"
+    assert reader.click(5, there) is True and page.got() == ["move", "down", "up"] and reader.last_to == "inner"
     assert reader.click(5, Element(2, "button", "Calendar", screen_rect=(10, 100, 80, 50))) is False and reader.last_why == "moved"
-    assert reader.click(5, Element(3, "button", "Calendar", screen_rect=(0, 0, 0, 0))) is False and len(sent) == 1
+    assert reader.click(5, Element(3, "button", "Calendar", screen_rect=(0, 0, 0, 0))) is False and len(page.got()) == 3
 
 
 def test_in_the_tab_a_calendar_button_that_ignores_the_press_is_clicked_and_the_event_is_made_there(monkeypatch, caplog):
