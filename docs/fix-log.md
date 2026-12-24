@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `f9c3643` merged in,
+Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `fa5c771` merged in,
 which holds that branch at `65e9205` and the Gmail draft fixes; reviewed once, and the review's blocker and seven faults fixed;
 not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
@@ -800,7 +800,7 @@ with the undo step the run passed, the translation in 4.5 s and the way back in 
 of the check's stand-in on the real text model.
 
 ## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
-Status: Open (branch `claude/google-guests-39ee58`, not merged; tried on stand-ins only, never in the real Google Calendar).
+Status: Fixed (branch `claude/google-guests-39ee58`; reviewed twice, its findings fixed; merged into main in `f9c3643` and pushed; the fifth run in the real Google Calendar, on 24 Dec, was ok in 37 s: an event made, opened, renamed, moved, given a place and a description and deleted, and a made-up guest added and taken out at the first press, with nothing saved. Not yet tried by voice, and never with a guest that is saved).
 
 **Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
 new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
