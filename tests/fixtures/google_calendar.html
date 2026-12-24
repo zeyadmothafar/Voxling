@@ -12,9 +12,14 @@ body{margin:0;font:13px sans-serif;height:760px;overflow:hidden}
 </style></head><body><div id="grid"></div><div id="page"></div><script>
 const tab = document.body.dataset.tab = "TAB";
 let shown = "", busy = false;
-async function ask(what, body) {
-  const r = await fetch("/do/" + what + "?tab=" + tab, {method: "POST", body: JSON.stringify(body || {})});
-  draw(await r.json(), what === "enter");  // Enter in the guests field empties it, though the focus is in it
+// One after the other, in the order things happened on the page: what was typed last is known before a button's press.
+let queue = Promise.resolve();
+function ask(what, body) {
+  queue = queue.then(async () => {
+    const r = await fetch("/do/" + what + "?tab=" + tab, {method: "POST", body: JSON.stringify(body || {})});
+    draw(await r.json(), what === "enter");  // Enter in the guests field empties it, though the focus is in it
+  }).catch(() => {});
+  return queue;
 }
 const live = new Map();  // the fields and radio buttons on the page: they stay, only what they hold changes
 function make(i) {
@@ -29,7 +34,7 @@ function make(i) {
   } else if (i.input) {
     if (i.rich) {  // the description: a box of rich text as on the real page, which follows what is typed in it
       e.contentEditable = "true"; e.setAttribute("role", "textbox"); e.style.whiteSpace = "pre-wrap";
-      Object.defineProperty(e, "value", {get() { return e.textContent; }, set(v) { e.textContent = v; }});
+      Object.defineProperty(e, "value", {get() { return e.innerText.replace(/\n$/, ""); }, set(v) { e.textContent = v; }});
     }
     e.value = i.value; e.setAttribute("aria-label", i.name);
     if (i.role === "combobox") e.setAttribute("role", "combobox");
@@ -37,7 +42,8 @@ function make(i) {
     const tell = () => { if (e.value !== e.was) { e.was = e.value; ask("fill", {key: i.key, value: e.value}); } };
     if (!i.rich) e.onblur = tell;
     if (i.typed) e.oninput = tell;  // read as it is typed in, not when it is left
-    e.onkeydown = (k) => { if (k.key === "Enter") { e.was = e.value; ask("enter", {key: i.key, value: e.value}); } };
+    // Enter in the description is a new line of it, and nothing more
+    e.onkeydown = (k) => { if (k.key === "Enter" && !i.rich) { e.was = e.value; ask("enter", {key: i.key, value: e.value}); } };
     live.set(i.name, e);
   } else {
     const role = i.within === "listbox" ? "option" : i.within === "tree" ? "treeitem" : i.role;

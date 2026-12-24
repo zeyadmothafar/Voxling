@@ -42,10 +42,13 @@ UNGUEST = ("Remove kim@example.com from the dummy event", {"action": "change", "
                                                            "remove_guests": ["kim@example.com"]})
 PLACE = ("Put the dummy event in Room 4 and write in it: bring the slides",
          {"action": "change", "when": "today at 10 pm", "location": "Room 4", "details": "Bring the slides"})
+DESCRIBE = ("Write in the dummy event: bring the slides", {"action": "change", "when": "today at 10 pm", "details": "Bring the slides"})
+LINES = ("Write two lines in the dummy event", {"action": "change", "when": "today at 10 pm", "details": "Two lines\nof text"})
 OPEN = ("Open the dummy event", {"action": "open", "when": "today at 10 pm"})
 LATER = ("Create an event called Lunch in my Google calendar on Friday 1 January at 7 pm",
          {"action": "make", "title": "Lunch", "when": "Friday 1 January 2027 at 7 pm"})
 BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
+CHECK = "--the-check"
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
     "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
@@ -73,6 +76,9 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "guest, only from the list": ({"guest_way": "pick"}, [GUEST], 1, [BUDGET, DUMMY]),
     "guest, taken out": ({"people": ("kim@example.com", "sam@example.com")}, [UNGUEST], 0, [BUDGET, DUMMY]),
     "place and description": ({}, [PLACE], 0, [BUDGET, DUMMY]),
+    # 24 Dec 2026: with nothing else to fill, the empty box is the first thing on the page that gets the focus.
+    "description, alone": ({}, [DESCRIBE], 0, [BUDGET, DUMMY]),
+    "description, two lines, typed over": ({"notes": "Old words"}, [LINES], 0, [BUDGET, DUMMY]),
     "open": ({"people": ("sam@example.com",)}, [OPEN], 0, [BUDGET, DUMMY]),
     "open, closed": ({"showing": "closed", "slow": 3}, [(OPEN[0] + " in my Google calendar", OPEN[1])], 0, [BUDGET, DUMMY]),
 }
@@ -93,7 +99,7 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]),
            "VOXLING_HOME": str(tmp_path / "home")}
     with HiddenDesktop(f"VoxlingGoogle{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=590)  # 27 cases, about 15 s each
+        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=590)  # 29 cases, about 15 s each
     result = json.loads(out.read_text(encoding="utf-8"))
     print(f"\n[{key}] " + json.dumps(result, indent=1, ensure_ascii=False))
     assert code == 0, result
@@ -103,6 +109,33 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
         assert (got["verified"] is not True) if name in FAILS else (got["verified"] is True), (name, got)
         assert got["people"] == PEOPLE.get(name, []), (name, got)
     assert result["place and description"]["place"] == ["Room 4", "Bring the slides"]
+    assert result["description, alone"]["place"] == ["", "Bring the slides"]
+    assert result["description, two lines, typed over"]["place"] == ["", "Two lines\nof text"]
+
+
+@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
+def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_path, key, exe):
+    """``scripts/real_checks/google_calendar.py`` as it is run on the user's own calendar, here on the stand-in page: its
+    own event is made, opened, changed and taken away, and the two events that were there are as they were."""
+    from voxling.bench.desktop import HiddenDesktop
+
+    out = tmp_path / "result.json"
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]), "VOXLING_HOME": str(tmp_path / "home")}
+    env.pop("PYTEST_CURRENT_TEST", None)  # the check refuses to run on real hands under pytest; these are a stand-in's
+    with HiddenDesktop(f"VoxlingCheck{os.getpid()}") as desk:
+        code = desk.run([sys.executable, __file__, str(out), key, exe, CHECK], env=env, timeout_s=280)
+    got = json.loads(out.read_text(encoding="utf-8"))
+    print(f"\n[{key}] " + json.dumps({k: v for k, v in got.items() if k != "result"}, ensure_ascii=False))
+    assert code == 0 and "error" not in got, got
+    result = got["result"]
+    steps = {s["step"]: s["state"] for s in result["steps"]}
+    assert got["code"] == 0 and result["outcome"] == "ok" and result["left_behind"] == [], result
+    assert steps == {"make": "done", "look": "done", "open": "done", "rename": "done", "move": "done", "place": "done",
+                     "description": "done", "delete": "done", "gone": "done", "bin": "skipped"}, steps
+    assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
+    assert got["s"] < 170  # the check gives itself three minutes on the real calendar
 
 
 # --------------------------------------------------------------------------- the inner run (hidden desktop)
@@ -154,10 +187,13 @@ class Shop:
         if tab.asking:  # the question is a dialog of its own
             first = next(k for k, i in enumerate(items) if i.screen_rect[:2] == (500, 300))
             out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
+        # What a box holds, not how a reader gives it: an empty one is empty on the page (``fields`` gives its name then,
+        # as UI Automation does, and that name must not become text in the box).
+        holds = {key: tab.unheard.get(key, tab.form[key]) for key in ("location", "description")} if tab.form is not None else {}
         for k, f in enumerate([f for f in tab.fields(0) if f.role in ("field", "combobox") and f.ref != "bar"]):
             out.append({"n": 0, "role": f.role, "name": f.name, "rect": [100, 80 + 50 * k, 300, 30], "key": f.ref,
-                        "input": f.ref != "repeat", "value": f.value, "typed": f.ref in ("title", "location", "description", "guests"),
-                        "rich": f.ref == "description"})
+                        "input": f.ref != "repeat", "value": holds.get(f.ref, f.value),
+                        "typed": f.ref in ("title", "location", "description", "guests"), "rich": f.ref == "description"})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
                 "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading}
@@ -246,16 +282,21 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
         browsers.DEFAULT, browsers.LAUNCH, browsers.SAVE = (lambda: key), launch, (lambda s: None)
         web.OPENER = lambda url: launch(None, url)
         listed = browsers.WINDOWS
+        if only == [CHECK]:
+            report.update(_the_check(out, key, shop, listed, lambda pages: started.append(subprocess.Popen([*base, *pages]))))
+            code = 0
+            return code
         for name, (page, says, _asked, _left) in CASES.items():
             if only and name not in only:
                 continue
             page = dict(page)
             series, guests, showing = page.pop("series", ""), page.pop("guests", ""), page.pop("showing", "front")
-            people = page.pop("people", ())
+            people, notes = page.pop("people", ()), page.pop("notes", "")
             view = page.pop("view", "week")
             days = [TODAY, NEXT] if series else [TODAY]
             shop.events = [event("Budget", TODAY, "09:00", "10:00"),
-                           *(event(TITLE, d, "22:00", "22:30", series=series, guests=guests, people=people) for d in days)]
+                           *(event(TITLE, d, "22:00", "22:30", series=series, guests=guests, people=people, notes=notes)
+                             for d in days)]
             shop.emails, shop.open, shop.kw = [], [], page
             known = {w.hwnd for w in listed()}
             home, blank = f"{gc.HOME}/u/0/r/{view}/2026/12/22", f"http://127.0.0.1:{port}/nothing"
@@ -311,6 +352,43 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
                         + tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
                         "-ErrorAction SilentlyContinue }"], capture_output=True, timeout=30)
     return code
+
+
+def _the_check(out: Path, key: str, shop: Shop, listed, start) -> dict:
+    """The check for the real calendar, on the stand-in page: what came of it, and whether the other events are as they were."""
+    import importlib.util
+    from datetime import timedelta
+
+    from voxling.core.config import Settings
+    from voxling.skills import browsers, events
+    from voxling.skills import google_calendar as gc
+
+    def facts() -> list[tuple]:
+        return [(e.title, e.day, e.a, e.b, e.place, e.notes, e.people) for e in shop.events]
+
+    day = events.NOW().date() + timedelta(days=14)
+    shop.events = [event("Budget", TODAY, "09:00", "10:00"), event("Dentist", day, "09:00", "10:00", place="Clinic", people=("kim@example.com",))]
+    before = facts()
+    shop.emails, shop.open, shop.kw = [], [], {}
+    known = {w.hwnd for w in listed()}
+    start(["--new-window", f"{gc.HOME}/u/0/r/week/2026/12/22"])
+    mine: list = []
+    end = time.monotonic() + 25
+    while time.monotonic() < end and not any(gc.is_calendar_title(w.title) for w in mine):
+        time.sleep(0.2)
+        mine = [w for w in listed() if w.hwnd not in known and w.app == key]
+    time.sleep(0.6)
+    browsers.WINDOWS = lambda: [w for w in listed() if w.hwnd not in known and w.app == key]
+    events.FRONT = lambda: (browsers.WINDOWS() or [None])[0]
+    script = Path(__file__).resolve().parents[1] / "scripts" / "real_checks" / "google_calendar.py"
+    spec = importlib.util.spec_from_file_location("real_check_google_calendar", script)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    result = out.with_name("check.json")
+    t = time.monotonic()
+    code = asyncio.run(check.run(real=True, out=result, settings=Settings()))
+    return {"code": code, "s": round(time.monotonic() - t, 1), "result": json.loads(result.read_text(encoding="utf-8")),
+            "theirs": facts() == before, "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails}
 
 
 if __name__ == "__main__":

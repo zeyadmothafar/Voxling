@@ -420,6 +420,15 @@ def test_a_description_that_is_there_is_typed_over_and_an_empty_one_is_not_selec
     assert out["ok"] and "save" not in page.pressed and not [p for p in page.pressed if p.startswith("keys")], out
 
 
+def test_a_description_of_two_lines_is_read_back_though_the_box_gives_them_as_one(monkeypatch):
+    """24 Dec 2026, Chrome: two lines typed in a box of rich text read back as "Two linesof text", and the skill took the
+    right text for a wrong one, typed it again and gave up. The card shows each line by itself."""
+    page = page_of()
+    desk, out = change(page, monkeypatch, "Set its description to two lines", details="Two lines\nof text")
+    assert out["ok"] and out["verified"] is True, out
+    assert the_event(page).notes == "Two lines\nof text" and page.pressed.count("keys:description") == 1
+
+
 def test_no_key_is_typed_when_the_description_does_not_take_the_focus(monkeypatch):
     page = page_of()
     monkeypatch.setattr(page, "leave", lambda item: None)
@@ -463,11 +472,18 @@ def test_keys_go_the_way_the_mail_skills_post_them():
         patch.setattr(webmail, "_post_ctrl_key_windows", lambda hwnd, letter: sent.append((hwnd, "ctrl", letter)) or True)
         patch.setattr(webmail, "_post_clear_windows", lambda hwnd: sent.append((hwnd, "clear")) or True)
         patch.setattr(webmail, "_key_lparam", lambda vk, up, *a: int(up))
+        patch.setattr(gc, "READING", lambda hwnd: sent.append((hwnd, "reading?")) or True)
+        patch.setattr(gc, "KEY_GAP_S", 0.0)
         assert hands.enter(7) is True
         assert sent == [(7, [(0x0100, 0x0D, 0), (0x0101, 0x0D, 1)], ())]  # Enter down and up, to that window, nothing held
         sent.clear()
         assert hands.write(7, "a\nب\U0001F600") is True and hands.write(7, "") is True and hands.write(7, "b", over=False) is True
-    # all of it selected, then the characters (a line break as Enter, a character outside the first plane as two halves)
-    assert sent == [(7, "ctrl", "a"), (7, [(0x0102, 0x61, 1), (0x0100, 0x0D, 0), (0x0101, 0x0D, 1), (0x0102, 0x0628, 1),
-                                           (0x0102, 0xD83D, 1), (0x0102, 0xDE00, 1)], ()), (7, "ctrl", "a"), (7, "clear"),
-                    (7, [(0x0102, 0x62, 1)], ())]  # an empty box: nothing is selected first
+    # All of it selected, then the characters (a line break as Enter, a character outside the first plane as two halves).
+    # A key and the text after it never wait together: Chromium takes characters that wait behind a key as that key's own,
+    # so the browser is asked whether it is reading before each key and after it.
+    ask = (7, "reading?")
+    assert sent == [ask, (7, "ctrl", "a"), ask, (7, [(0x0102, 0x61, 1)], ()),
+                    ask, (7, [(0x0100, 0x0D, 0), (0x0101, 0x0D, 1)], ()), ask,
+                    (7, [(0x0102, 0x0628, 1), (0x0102, 0xD83D, 1), (0x0102, 0xDE00, 1)], ()),
+                    ask, (7, "ctrl", "a"), ask, (7, "clear"),
+                    (7, [(0x0102, 0x62, 1)], ())]  # an empty box: nothing is selected first, and no key waits
