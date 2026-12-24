@@ -290,6 +290,17 @@ page of its own (deleted) event open, and named it.
   address), and an event's page has one more row with no address even with no guest on it. So "take out X" for
   somebody who is no guest still ends with "it can't be told whether they are one of them" on the real page.
 
+**The sixth real run** (24 Dec, on `8ddbf66`, with the guests field): "ok" in 39.2 s, and nothing left open. Every step
+done: made 6.7 s, read 0.2, opened 0.9, renamed 3.3, moved 3.6, place 3.7, description 4.6, the guests step 8.1, deleted
+2.0, read to be gone 1.3, the bin read 3.4. In the guests step the made-up guest was added, and taken out at the first
+press again (the line gone after 0.2 s). The page was steady after 1.1 s; Close brought up the question as a window of
+its own; four buttons were new on the page by then, two of them inside that window; Discard was known among those two
+and pressed, and the page closed. Nothing was saved in that step, and no invitation can have gone out.
+
+So on the real page, with a made-up address: a guest is added by the skill, listed by the address, and taken out by a
+press on the button that names them. Still not tried there, since the check never saves a guest: Save with a new guest
+and Google's question about the invitation, and a guest whom the account knows by a name.
+
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
 | | before | after |
