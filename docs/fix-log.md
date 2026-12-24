@@ -15,9 +15,11 @@ updated.
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
 Status: Open (branch `claude/teams-calendar-a6ad32`, not merged). The main session ran the check against the real Teams
-twice: which Teams is used was right, the second run made the event in the Teams app, and its Calendar view did not
-open, so nothing is confirmed there yet (below). An independent review of the branch found one blocker and seven more
-faults in it; they are fixed on the branch (below).
+three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
+the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
+after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
+in a browser has not been tried at all. An independent review of the branch found one blocker and seven more faults in
+it; they are fixed on the branch (below).
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -221,6 +223,83 @@ branch as it was)
     display is off (`click_to` and `calendar_ways` in the next result say). Whether next and previous, an event's card
     and Delete take a press there (`calendar_change` has no second way for an event or for Delete). What the real
     calendar looks like to `view_of` on this PC today.
+- **The third check against the real Teams (24 Dec, commit `df38efc`, the app part, run by the main session, 42.1 s):
+  the Calendar view opened, the event was made, found and deleted, and two answers were wrong.** The view opened by the
+  click sent to the window (`calendar_ways` "press:same+click:view", `click_to` "inner") in 4.7 s. Save was pressed once.
+  The check found the event on its day in 0.3 s, the skill deleted it (its question asked once, plainly) and said
+  "Deleted", "is gone". But the make ended "could not be confirmed" after 12.7 s, and the check's own look after
+  Delete ended "not known: the calendar hides some of that day's events in this view".
+  - *Where the make's seconds went.* The form read right after 1.7 s and closed 1.0 s after Save. Then a look of 6.9 s
+    at the event's week: the moves there, the 5 s that a look after Save waits for a new event (`FRESH_S`), and a scroll
+    through the day in three stops. The page had 6 events in all of that time and the new one was not among them. Then
+    3.0 s at today's week, for an event that Teams put on another day. The next look at its own week, 3 s later, had 7
+    events and found it in 0.2 s.
+  - *Cause, as far as it is known.* The event was not on the page for at least 6.9 s after the form closed, and it was
+    there once the calendar had been to another week and back. Either Teams needed more than seven seconds, or it does
+    not draw a new event into a week that is already showing until it draws that week again. The file can not tell
+    which.
+  - *What changed for it.* A look after Save waits half of its time (2.5 s), turns the calendar one step on and back
+    (`_Looker.reload`, once in a look, with `RELOAD_S` 1.5 s for the turn), and waits the other half. It takes no longer
+    than before when the event does not show, and no time at all when it shows. And when the event is on none of the
+    days looked at, its own day is looked at once more (`event_form._look`, `AGAIN_S` 5 s at most, only while 3 s of
+    the 25 are left) before "could not be confirmed" is said. Save is never pressed a second time.
+  - *"The calendar hides some of that day's events".* Every look that did not find the event ended so, in each of the
+    three weeks the real Teams showed on 23 and 24 Dec: a name like "+2 more" anywhere on the page was enough. So "not
+    there" could never be said there, and the check could not see its event gone. Now `calendar_check.folds` says where
+    each such name is: in an event's own box, beside the hours, above the hours (an all-day row can not hide an event
+    that has a time), under another day's heading, or on the day itself. Only the last keeps "not there" from being
+    said; one whose place can not be told counts as on the day. The log line counts them (`more all 1 above 1`).
+  - *A day that really is folded.* When events of that day at one time are folded behind "+N more", the look goes to
+    the Day view, which lays them side by side, before anything else: by a Day button, or by the button named for the
+    view that shows ("Week"), which opens a list with Day in it. Each is pressed, and clicked when the press changes
+    nothing: in a real Chrome a button that opens a list took the press of UI Automation and opened nothing. A list
+    without Day is shut again, and a list is only opened while there is time to use it. Without a way to the Day view
+    the answer stays "not known" (`folded`, `day_view` in the log say which it was). The wait for a new event ends as
+    soon as the day is seen folded. The calendar is left in the Day view afterwards, where the event shows.
+  - *The skill's own "is gone" after Delete* does not rest on what a view hides: it compares the view before Delete with
+    the view after it (`left_its_place`): the same days, every other event still there, the same number hidden behind
+    "+N more", the same scroll, and the event neither at its place nor on its day, read twice. An event that went
+    behind a fold would make the hidden number one higher, and that is no proof. That is what answered in the real run
+    ("absent, step place"), and it is as it was. Of the 1.7 s that look took, 1.2 s are a wait before the comparison
+    (`SETTLE_S`). It stays: an app can take the event off the page at once and put it back when its server says no
+    (`test_an_event_that_comes_back_a_moment_later_is_not_gone`), and without the wait that would be called gone.
+  - *The check right after the make.* It read "failed, looked again 2". Two looks, because the check's own sentence was
+    "is the event X on ...": the skill tries the name as it was said first, so it looked for "event X" (2.9 s, nothing)
+    and then for X (0.2 s, found). The same happened in the delete step (2.5 s). The check now asks "is X on my Teams
+    calendar ..." and "delete X from my Teams calendar ...". And it judges by how the make ended (`after`): after
+    "unconfirmed" a look is right, and the step is ok when one look found the event; after "saved", or when the
+    calendar could not be got to, no look is right, as before. In the skill, a second name is answered from the first
+    look when that look read all of the day and no event it read has that name (3 s less in a browser for "is the
+    dummy event there?" when it is not).
+  - *Where Delete's 12.7 s went.* 2.5 s for the look for "event X" (the check's sentence; gone now). 0.2 s to find the
+    event. About 7.3 s in `calendar_change`: the event was pressed, something was left again (one `leave`) and it was
+    pressed a second time, then Delete, Teams' own question, and Delete in it, whose press Teams answered with an
+    error though it worked. 56 readings of the page took 6.3 s of the step. Then 1.5 s of doubt after that error and
+    1.7 s for the look. What happens between the presses is in `calendar_change`, another session's
+    file that has changed on main since; it was not changed here. The check now writes every press of a step with its
+    second, its kind and how it ended (`presses`: no names), so the next result shows where those seconds go.
+  - *What the stand-ins had wrong:* a saved event was on its day at once, a "+N more" was only ever on the day asked
+    about, and no day had two events at one time with only one of them showing. The tests' Teams has `shows_on_load`,
+    `shows_after_today`, `more_at`, `heads`, `folds`, `view_list` and `dead_views`; the page in the real browser has
+    `shows=2`, `more=above` / `more=side`, `fold=1` and `views=buttons` / `views=list`. 21 tests fail on the code
+    of `8370e8c` (15 of the skills', 6 of the check's).
+  - *The check* (result version 5): the two sentences, the judgement after the make, `presses`, and a click let
+    through for the calendar's views as well (the button named for the view that shows, and Day). The clean-up mode is
+    as it was: off unless given, and not used.
+  - *Measured* in a real Chrome out of sight, on the stand-in page. A saved event that shows only once its week is
+    drawn again: saved and found in 5.1 s in one look (on `8370e8c`: "could not be confirmed" after three looks). "Is it
+    there?" of an event that is not, with a "+1 more" above the hours or at the side: "not there" in 3.6 and 3.8 s
+    (before: "not known"). Two events at one time, one folded away: found in the Day view in 2.9 s by the list, and
+    "not there" in 3.9 s once the Day view was read. A new event behind another one of that time: saved and found in
+    3.9 s. The thirteen earlier cases are as they were, but for the three in a tab, which took 1.5 s more only because
+    the clock had passed 19:00 and the blank form's start had to be filled in too. The whole check on that page: every
+    step ok in 31 s (37 s on `8370e8c`; its delete step 5.0 s with two looks, 8.6 s with three before), 35 s with the
+    late event and a "+1 more", 37 s with its event behind another one of that time, which it left alone; nothing left
+    behind.
+  - *Not known.* What the real Teams' "+N more" is and where it is (`more` in the next result says). Whether the new
+    event shows by time or by the week being drawn again (`reloads` and "its own day once more" say). Whether the real
+    Teams has a Day button or a list of views, and whether they take a press or a click. Where the 7.3 s inside Delete
+    go (`presses`). None of this round was run against the real Teams.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

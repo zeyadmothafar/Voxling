@@ -31,6 +31,7 @@ PAGE = Path(__file__).parent / "fixtures" / "teams_event.html"
 TITLE = "dummy event"
 APP_S, WEB_S, TOTAL_S = 12.0, 15.0, 25.0  # the limits: the app, a browser, and the most anything may take
 SHOW_S = 6.0  # "show me that day"
+CHECK_S = 8.0  # "is it there?"
 # name: (where, the page's query, what is asked, the state it must end in, the limit in seconds)
 CASES = {
     # the Teams app, on its calendar, the event in the week after: the usual case
@@ -57,6 +58,22 @@ CASES = {
     "show_from_chat": ("show", "&open=chat", {}, "shown", SHOW_S),
     # ... and with a Calendar button and a next button that only a click works on: each is pressed first, for nothing
     "show_by_clicks": ("show", "&open=chat&deadcal=press&deadnav=press", {}, "shown", SHOW_S + 4.0),
+    # the third check against the real Teams: the saved event shows on its week only once the week was left and come
+    # back to. One look, a turn away and back in it, and the event is confirmed
+    "app_late": ("app", "&formdelay=900&savedelay=300&shows=2", {}, "saved", APP_S + 3.0),
+    # "is it there?" of an event that is not, with a "+1 more" over the hours of its day, or in the bar at the side:
+    # neither can hide an event that has a time, so the answer is "not there" (DAY: the day asked about)
+    "check_more_above": ("check", "&more=above&moreday=DAY", {}, "absent", CHECK_S),
+    "check_more_side": ("check", "&more=side", {}, "absent", CHECK_S),
+    # two events of that day at that time, of which the week shows one and "+1 more": found in the Day view, which the
+    # list of views opens; and "not there" only once the Day view was read
+    "check_folded": ("check", "&fold=1&views=list&event=Review%7CDAY%7C19:00%7C20:00&event=dummy%20event%7CDAY%7C19:00%7C20:00",
+                     {}, "found", CHECK_S),
+    "check_folded_absent": ("check", "&fold=1&views=buttons&event=Review%7CDAY%7C19:00%7C20:00&event=Standup%7CDAY%7C19:00%7C20:00",
+                            {}, "absent", CHECK_S + 3.0),
+    # a new event behind another one of that time (what an earlier check left): confirmed in the Day view
+    "app_behind_another": ("app", "&formdelay=900&savedelay=300&fold=1&views=list&event=Review%7CDAY%7C19:00%7C20:00", {},
+                           "saved", APP_S),
 }
 
 
@@ -82,6 +99,10 @@ def test_a_new_teams_event_is_made_and_seen_in_time(tmp_path, key, exe):
         assert got["state"] == want, (name, got)
         assert got["s"] <= limit, (name, got)
         assert got["looks"] <= 2, (name, got)  # never the same look again and again
+        if name == "app_late":  # the page itself says that the week was left and come back to, once
+            assert got["looks"] == 1 and got["saved"].split("|")[-1].count("prev") == 1, (name, got)
+        if "folded" in name or "behind" in name:
+            assert "day view" in got["saved"], (name, got)
         if want == "saved":
             assert got["verified"] is True and got["saved"].count(TITLE) == 1 and got["when"] in got["saved"], (name, got)
         if want == "shown":  # the page itself says that its week was moved on, and nothing was made
@@ -169,7 +190,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
         for name, (where, query, ask, _want, _limit) in _cases().items():
             cc._WORKED.clear()  # each case is a Voxling that has not opened this calendar before: the press comes first
             known = {w.hwnd for w in listed()}
-            head = PAGE.as_uri() + f"?today={today.isoformat()}" + query + "&event=" + quote(
+            head = PAGE.as_uri() + f"?today={today.isoformat()}" + query.replace("DAY", day.isoformat()) + "&event=" + quote(
                 f"Budget|{today.isoformat()}|09:00|10:00")
             opened: list[str] = []
             window = None
@@ -226,6 +247,10 @@ def _inner(out: Path, key: str, exe: str) -> int:
 
             if where == "show":
                 got = asyncio.run(runner.call(cc.NAME, {"when": day.isoformat()}, mode="background", confirm=confirm))
+            elif where == "check":
+                runner.drafts = DraftTracker("is the dummy event on my Teams calendar in the browser?")
+                got = asyncio.run(runner.call(cc.NAME, {"title": TITLE, "when": when, "app": "teams_web"}, mode="background",
+                                              confirm=confirm))
             else:
                 got = asyncio.run(runner.call(events.NAME, {"title": TITLE, "when": when, "action": "make",
                                                             "app": "teams" if where == "app" else "teams_web", **ask},
@@ -235,13 +260,15 @@ def _inner(out: Path, key: str, exe: str) -> int:
             for _ in range(20):
                 notes = [i.name for w in pages for i in reader.page(w.hwnd).items if i.name.startswith("saved ")]
                 saved = next((n for n in notes if TITLE in n), notes[0] if notes else "")
-                if TITLE in saved or (where == "show" and saved):
+                if TITLE in saved or (where in ("show", "check") and saved):
                     break
                 time.sleep(0.2)
             state = next((line.rsplit(": ", 1)[1].split(",")[0] for line in reversed(lines)
                           if "Teams save:" in line or "Teams in a browser" in line), "")
             if where == "show":
                 state = "shown" if (got.get("data") or {}).get("shown") else "not shown"
+            if where == "check":
+                state = {True: "found", False: "absent"}.get((got.get("data") or {}).get("found"), "unknown")
             if "click" in name:  # the page itself says that the press came first, and that a click did it
                 assert "calendar,calendar by click" in saved, (name, saved)
             elif "dead" in name:  # a button that nothing works on: pressed once and clicked once, and no more
@@ -253,7 +280,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
                             "looks": sum(line.startswith("calendar look:") for line in lines),
                             "hands": {k: list(v) for k, v in spent.items()},
                             "new_windows": len({w.hwnd for w in listed()} - before), "opened": len(opened),
-                            "steps": [f"{at - t:5.1f} s  {line[:230]}" for at, line in zip(stamps, lines)
+                            "steps": [f"{at - t:5.1f} s  {line[:460]}" for at, line in zip(stamps, lines)
                                       if line.startswith(("calendar look:", "after Save", "before the form", "the form reads",
                                                           "teams in the browser", "office.calendar_event"))],
                             "summary": got["summary"][:260]}

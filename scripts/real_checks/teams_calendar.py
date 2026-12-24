@@ -40,7 +40,8 @@ The user's limits, and how they are kept:
 * The check stands between the skills and their hands (``Guard``): what a skill presses or fills in after its step was
   ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow. A
   click sent to a window (the skills' way for a button whose own press does nothing) goes through for the Calendar
-  button and the calendar's next and previous only; the pointer is never moved.
+  button, the calendar's next and previous and its views (the button named for the view that shows, and Day) only;
+  the pointer is never moved.
 * What it made it deletes, and looks whether it is gone. Whether something was made is decided from what was pressed
   and filled in, not from what the skill answered: a skill that pressed Save and then failed has its event looked for
   all the same. What it could not see gone is named in ``left_behind``, by its own title, day and time only.
@@ -109,13 +110,13 @@ PARTS = ("pick", "app", "web")
 START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
-          "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0}
+          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
 OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
 NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
                "nothing was made")
-NOT_CALENDAR = "a click on a control that is not the Calendar button, next or previous"
+NOT_CALENDAR = "a click on a control that is not the Calendar button, next, previous or one of the calendar's views"
 SAVE_PRESSED = "an event that Save was pressed for (the skill did not say how it ended)"
 # The step a thread was started in (``asyncio.to_thread`` carries it along): 0 = none.
 STEP: contextvars.ContextVar[int] = contextvars.ContextVar("voxling_real_check_step", default=0)
@@ -135,8 +136,9 @@ PLAN = f"""Without --real nothing is touched. With --real, against the Teams tha
          the Teams app in front. Nothing is made.
   app    start the Teams app when it is not running; show its Calendar view (when that can't be done, nothing is made);
          make one event "{PREFIX} <code>" on the day {DAYS_AHEAD} days ahead at {AT['app']} in it, no attendees; ask the
-         check right after (no second look); show today, then that day; look the event up on its day; delete it (only
-         when exactly one event has that title); look whether it is gone.
+         check right after (a look only after a make that did not see the event); show today, then that day;
+         look the event up on its day; delete it (only when exactly one event has that title); look whether it is
+         gone.
   web    the same at {AT['web']} in Teams in a browser, in a tab of its own that it opens with Teams' address
          (--browser). A Teams tab that was open before is not used (--use-open-tab: it is the check's own).
          --via-link: through Teams' link, in one more tab.
@@ -167,9 +169,10 @@ DATA_KEYS = ("app", "saved", "opened", "date", "start", "teams", "shown", "delet
 LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated", "cut", "form_in_controls", "calendar_button",
              "calendar_tries", "calendar_by", "calendar_role", "calendar_in_view", "calendar_press", "press_via",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
-             "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time")
+             "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
+             "collapsed", "scrollers", "stops")
 KEEP = ("calendar look:", "calendar view:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
-        "the window's controls", "the form was put right", "not on its day",
+        "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
 # Names a button for a new event may have: which of them the page has is reported, never a name that is not in this list.
 PROBES = ("new", "new event", "new meeting", "new item", "add event", "create", "create event", "meet now",
@@ -184,16 +187,57 @@ _SENDS = re.compile(r"\b(?:send|cancel meeting|cancel event|cancel the meeting|c
                     r"إرسال|ارسال|enviar|envoyer|verzenden|versturen", re.I)
 
 
+def view_control(item: Any) -> bool:
+    """One of the calendar's own views by its whole name: the button named for the view that shows ("Week"), or Day."""
+    from voxling.skills import calendar_check as cc
+
+    try:
+        name = cc._flat(str(getattr(item, "name", "") or ""))
+        return getattr(item, "role", "") in ("button", "combobox", "menuitem", "tab", "radio") and bool(name) and (
+            name in cc._DAY_VIEW or any(re.fullmatch(words, name) for _unit, words in cc._UNITS))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def calendar_control(item: Any, today: date) -> bool:
-    """The Calendar button, or the calendar's next or previous: the only controls a click is ever sent to."""
+    """The Calendar button, the calendar's next or previous, or one of its views: the only controls a click is ever
+    sent to."""
     from types import SimpleNamespace
 
     from voxling.skills import calendar_check as cc
 
     try:
-        return bool(cc.calendar_buttons(SimpleNamespace(items=[item], offscreen=set()))) or cc._nav(item, today) is not None
+        return bool(cc.calendar_buttons(SimpleNamespace(items=[item], offscreen=set()))) or cc._nav(item, today) is not None \
+            or view_control(item)
     except Exception:  # noqa: BLE001 - a control that can't be judged is not one of them
         return False
+
+
+def kind_of(item: Any, titles: list[str], today: date) -> str:
+    """What kind of control a press went to, for the trail of a step: never its name."""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import events
+
+    name, role = str(getattr(item, "name", "") or ""), str(getattr(item, "role", "") or "control")
+    try:
+        if cc.is_entry(item):
+            return "own event" if any(cc.title_in(name, t) for t in titles) else "event"
+        if view_control(item):
+            return "day view" if cc._flat(name) in cc._DAY_VIEW else "views"
+        if calendar_control(item, today):
+            nav = cc._nav(item, today)
+            return "calendar" if nav is None else nav[0]
+        if events.save_like(name):
+            return "save"
+        pick = getattr(ch, "_pick", None)
+        for kind in ("delete", "cancel", "edit", "more", "open"):
+            words = getattr(ch, "_" + kind.upper(), None)
+            if pick is not None and words and pick([item], words) is not None:
+                return kind
+    except Exception:  # noqa: BLE001 - a control that can't be judged is told by its role alone
+        pass
+    return role
 
 
 def allowed_press(item: Any, titles: list[str], is_entry: Callable[[Any], bool]) -> str:
@@ -353,6 +397,15 @@ class Guard:
             elif name == "click":
                 check.spent.setdefault("click_sent" if out else "click_not_sent", [0, 0.0])[0] += 1
 
+    def _trail(self, way: str, item: Any, at: float, out: Any) -> None:
+        """One line of the step's trail: when a press was made (seconds into the step), how long it took, what kind of
+        control it went to and how it ended. Where a step's seconds go shows between these lines."""
+        check = self._check
+        if len(check.trail) < 60:
+            how = "ok" if out is True else "raised" if out is None else "refused" if way == "press" else "not sent"
+            check.trail.append([round(at - check.step_began, 2), round(time.perf_counter() - at, 2), way,
+                                kind_of(item, check.titles(), check.today), how])
+
     def page(self, hwnd: Any = 0, *a: Any, **k: Any) -> Any:
         out = self._timed("page", lambda: self._inner.page(hwnd, *a, **k))
         self._from(hwnd, [*(getattr(out, "items", ()) or ()), *(getattr(out, "scrollers", ()) or ())])
@@ -382,7 +435,12 @@ class Guard:
         check.acts["press"] = check.acts.get("press", 0) + 1  # counted before it is made: one that raises was made too
         if events.save_like(getattr(item, "name", "")):
             check.acts["save"] = check.acts.get("save", 0) + 1
-        return self._timed("press", lambda: self._inner.press(item))
+        at, out = time.perf_counter(), False
+        try:
+            out = self._timed("press", lambda: self._inner.press(item))
+            return out
+        finally:
+            self._trail("press", item, at, out)
 
     def click(self, hwnd: Any, item: Any) -> Any:
         """A click sent to the window at a control's place: for the Calendar button, next and previous only."""
@@ -393,7 +451,12 @@ class Guard:
             check.refused[NOT_CALENDAR] += 1
             return False
         check.acts["click"] = check.acts.get("click", 0) + 1
-        return self._timed("click", lambda: self._inner.click(hwnd, item))
+        at, out = time.perf_counter(), False
+        try:
+            out = self._timed("click", lambda: self._inner.click(hwnd, item))
+            return out
+        finally:
+            self._trail("click", item, at, True if out else False)
 
     def fill(self, item: Any, text: str) -> Any:
         from voxling.skills import calendar_change as ch
@@ -449,6 +512,8 @@ class Check:
         self.tap = Tap()
         self.spent: dict[str, list] = {}  # what the skills' hands did in the step: [how often, seconds]
         self.acts: dict[str, int] = {}  # what went through to the app in the step: press, save (a press on Save), fill
+        self.trail: list[list[Any]] = []  # the step's presses: [seconds in, seconds it took, way, kind of control, how it ended]
+        self.step_began = time.perf_counter()
         self.steps_begun = 0
         self.step_open = 0  # the step whose threads may act; 0: none
         self.refused: Counter = Counter()  # presses the check itself refused
@@ -458,7 +523,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 4, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 5, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
 
@@ -537,6 +602,8 @@ class Check:
         self.step_open = self.steps_begun
         self.spent.clear()
         self.acts = {}
+        self.trail = []
+        self.step_began = time.perf_counter()
         try:
             yield
         finally:
@@ -569,6 +636,8 @@ class Check:
             entry["hands"] = {k: list(v) for k, v in self.spent.items()}
         if self.acts:
             entry["acts"] = dict(self.acts)
+        if self.trail:
+            entry["presses"] = [list(row) for row in self.trail]
         lines = [(at, text) for at, text in self.tap.lines[mark:]]
         entry["looks"] = sum(text.startswith("calendar look:") for _at, text in lines)
         entry["log"] = [f"{at - started:6.1f} s  {self.scrub(text, 420)}" for at, text in lines]
@@ -1032,7 +1101,7 @@ async def run(check: Check) -> dict[str, Any]:
                     "a blank new-event form in the Teams tab (New event was pressed, and no form could be read)")
             state = next((text.rsplit(": ", 1)[1].split(",")[0] for _at, text in reversed(check.tap.lines[mark:])
                           if "Teams save:" in text or "Teams in a browser" in text), "")
-            facts["save"] = check.scrub(state, 30)
+            facts["save"] = ev["save"] = check.scrub(state, 30)
             if data.get("app") != app:
                 facts["why"] = "the skill used another calendar than the one asked for"
             # The skill's own word for how the save ended. "unseen" and "unconfirmed": Save was pressed and the form
@@ -1077,13 +1146,25 @@ async def run(check: Check) -> dict[str, Any]:
             return await asyncio.to_thread(read)
 
         async def check_again() -> tuple[str, dict[str, Any]]:
+            """"Is it there?" right after the make, as a user asks it. After a make that saw the event, or that could
+            not get to the calendar, the skill answers from what was just seen and looks at nothing. After one that
+            read the calendar without the event ("unconfirmed"), it has to look, once."""
             if ev["status"] == "not made":
                 return "skipped", {"why": "nothing was made"}
             mark = len(check.tap.lines)
-            out = await call(runner, cc.NAME, f"is the event {title} on my Teams calendar {said}?",
+            out = await call(runner, cc.NAME, f"is {title} on my Teams calendar {said}?",
                              {"title": title, "when": when(), "app": app})
             looks = sum(text.startswith("calendar look:") for _at, text in check.tap.lines[mark:])
-            return ("ok" if looks == 0 else "failed"), {**check.told(out), "looked_again": looks}
+            facts = {**check.told(out), "looked_again": looks, "after": ev.get("save") or "?"}
+            if ev.get("save") == "unconfirmed":
+                # Save was pressed, the form closed, and the calendar was read without the event: a look is right now,
+                # one of them, and its answer is the step's.
+                found = out.get("verified") is True
+                if found:
+                    ev["status"] = "an event on the calendar"
+                return ("ok" if found and looks == 1 else "unconfirmed" if looks else "failed"), facts
+            # It was seen a moment ago, or the calendar could not be got to at all: looking again says nothing new.
+            return ("ok" if looks == 0 else "failed"), facts
 
         def show(which: date) -> Callable[[], Any]:
             async def work() -> tuple[str, dict[str, Any]]:
@@ -1135,7 +1216,7 @@ async def run(check: Check) -> dict[str, Any]:
         async def delete() -> tuple[str, dict[str, Any]]:
             check.may_delete = title
             try:
-                out = await call(runner, events.NAME, f"delete the event {title} from my Teams calendar {said}",
+                out = await call(runner, events.NAME, f"delete {title} from my Teams calendar {said}",
                                  {"title": title, "when": when(), "action": "delete", "app": app})
             finally:
                 check.may_delete = ""

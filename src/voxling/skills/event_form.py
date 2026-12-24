@@ -55,6 +55,7 @@ MAX_STRAYS = 2  # days looked at then
 READ_S = 3.0  # a window that was read only in part is read again for so long before Save counts as not there
 LOOK_S = 9.0  # looking for the saved event on the calendar, at most
 SPARE_S = 3.0  # with less time left than this, no other day is looked at
+AGAIN_S = 5.0  # its own day once more, after the other days showed nothing new
 NEW_FORM_S = 5.0  # the form showing after the calendar's New event button was pressed
 LOAD_S = 15.0  # Teams' page loading in a tab that was opened for the form
 NO_PAGE_S = 6.0  # ... given up sooner when no browser window shows a page of Teams at all
@@ -681,6 +682,14 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
     if len(new) == 1:
         (d, t), = new
         return "elsewhere", f"the calendar shows {subject[:60]!r} on {long_day(d)} at {t}", new[0]
+    if not new and until - time.monotonic() >= SPARE_S:
+        # Its own day once more. On 24 Dec 2026 the real Teams had the new event on its day a few seconds after this
+        # job had said "could not be confirmed": it was not there for the seven seconds of the first look, and there
+        # once the week had been left (for today) and come back to.
+        again = cc.look(hands, hwnd, subject, day, at, page_only=place.web, seconds=min(AGAIN_S, until - time.monotonic()))
+        log.info("its own day once more: %s", again.state)
+        if again.state == "found" and (not there or (again.match is not None and again.match.copies > there)):
+            return "saved", cc.seen_text(again, subject, day) + (f" ({there} of them was there before)" if there else "")
     if new or unsure:
         some = " and ".join(f"on {long_day(d)} at {t}" for d, t in (new or unsure)[:3])
         seen += (f"; it shows one {some}, which may be the new one or one that was there before" if not new else

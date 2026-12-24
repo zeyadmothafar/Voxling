@@ -13,6 +13,14 @@
      &formdelay=900  a link's form shows after so long;  &savedelay=2500  the saved event shows after so long
      &launcher=1     Teams' launcher page first, with "Use the web app instead"
      &lands=2026-12-24  Teams puts the saved event on this day
+     &shows=2        the saved event shows only when its days have been drawn so many times since Save (the real Teams,
+                     24 Dec 2026: not on its day for the 7 s after Save, there once the week was left and come back to)
+     &more=above&moreday=2027-01-07  a "+1 more" over the hours of that day (the real Teams has such a name in every
+                     week);  &more=side  one in the bar at the left
+     &fold=1         in a week, of the events of one day at one time only the first shows, with "+1 more" under it;
+                     the Day view shows them side by side
+     &views=buttons  the calendar has a Day and a Week button;  &views=list  it has one button named for the view
+                     that shows, which opens the list of views
      A link: #/l/meeting/new?subject=..&startTime=..&endTime=.. in the address, or written into the "Link" box (the
      test's way of sending the app a link). The note at the end says what was saved and what was pressed.
      An event that is pressed shows its card (its name, its times, Edit, Delete, More options); Delete asks "Delete
@@ -30,11 +38,13 @@
   #card { position: fixed; left: 320px; top: 220px; background: #fff; border: 1px solid #888; padding: 10px; z-index: 5 }
   form input { display: block; margin: 6px 0; width: 260px }
   #link { position: fixed; right: 0; bottom: 0; width: 60px; opacity: .3 }
+  #log { position: fixed; left: 0; bottom: 0; width: 40px; opacity: .3 }
 </style></head><body>
 <nav aria-label="Apps"><button>Activity</button><button id="chatb">Chat</button><button id="cal">Calendar</button></nav>
 <main id="main"></main>
 <input id="link" aria-label="Link">
-<div id="log" role="note" aria-label="saved | pressed"></div>
+<!-- The test's own note: a field, so that nothing reads it as a line of the calendar. -->
+<input id="log" readonly aria-label="saved | pressed">
 <script>
 const q = new URLSearchParams(location.search), H = 80;
 const D = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -60,9 +70,11 @@ document.addEventListener("pointerdown", e => { if (over.has(e.target)) armed.ad
 const byMouse = e => { const yes = armed.has(e.currentTarget); armed.delete(e.currentTarget); return yes; };
 const dead = (name, mouse) => q.get(name) === "1" || (q.get(name) === "press" && !mouse);
 let day = today, view = q.get("open") === "chat" ? "chat" : "calendar", form = null;
+let unit = "week", listOpen = false, lastShown = "";
 const note = () => document.getElementById("log").setAttribute("aria-label",
   `saved ${events.map(e => `${e.title} ${e.day} ${clock(e.a)}-${clock(e.b)}`).join("; ")} | pressed ${pressed.join(",")}`);
-const start = () => add(day, -((day.getDay() + 6) % 7));
+const start = () => unit === "day" ? day : add(day, -((day.getDay() + 6) % 7));
+const inDays = (e, s, n) => { const i = Math.round((D(e.day) - s) / 864e5); return i >= 0 && i < n; };
 
 // ---- an event's card, and the question before it is deleted
 function closeCard() { const c = document.getElementById("card"); if (c) c.remove(); }
@@ -89,34 +101,57 @@ function card(e) {
 function calendar() {
   view = "calendar";
   closeCard();
-  const s = start();
+  const s = start(), n = unit === "day" ? 1 : 7, views = q.get("views");
+  if (`${unit} ${iso(s)}` !== lastShown)  // these days are drawn anew: what was saved before may show now
+    for (const e of events) if (e.need && inDays(e, s, n)) e.loads = (e.loads || 0) + 1;
+  lastShown = `${unit} ${iso(s)}`;
   main.innerHTML = `<div role="toolbar"><button id="todayb">Today</button>
-    <button id="prev" aria-label="Go to previous week ${long(add(s, -7))}">&lt;</button>
-    <button id="next" aria-label="Go to next week ${long(add(s, 7))}">&gt;</button>
-    ${q.get("new") === "0" ? "" : '<button id="new">New event</button>'}</div>
+    <button id="prev" aria-label="Go to previous ${unit} ${long(add(s, -n))}">&lt;</button>
+    <button id="next" aria-label="Go to next ${unit} ${long(add(s, n))}">&gt;</button>
+    ${q.get("new") === "0" ? "" : '<button id="new">New event</button>'}
+    ${views === "buttons" ? '<button data-v="Day">Day</button><button data-v="Week">Week</button>' : ""}
+    ${views === "list" ? `<button id="vlist" aria-haspopup="menu">${unit === "day" ? "Day" : "Week"}</button>` : ""}
+    ${views === "list" && listOpen ? '<span role="menu">' + ["Day", "Work week", "Week", "Month"].map(
+        v => `<button role="menuitem" data-v="${v}">${v}</button>`).join("") + "</span>" : ""}</div>
     <div id="heads" style="display:flex;margin-left:60px"></div>
+    <div id="allday" style="position:relative;height:22px"></div>
     <div id="scroll" tabindex="0" role="region" aria-label="Calendar grid"><div id="grid"></div></div>`;
-  for (let i = 0; i < 7; i++)
+  for (let i = 0; i < n; i++)
     heads.insertAdjacentHTML("beforeend", `<div role="heading" aria-level="2" style="flex:1">${full(add(s, i))}</div>`);
   prev.onclick = e => { const m = byMouse(e); pressed.push(m ? "prev by click" : "prev"); note(); if (dead("deadnav", m)) return;
-    day = add(day, -7); calendar(); note(); };
+    day = add(day, -n); calendar(); note(); };
   next.onclick = e => { const m = byMouse(e); pressed.push(m ? "next by click" : "next"); note(); if (dead("deadnav", m)) return;
-    day = add(day, 7); calendar(); note(); };
+    day = add(day, n); calendar(); note(); };
   const fresh = document.getElementById("new");
   if (fresh) fresh.onclick = () => { pressed.push("new"); note(); const now = new Date();
     const a = Math.min(22 * 60, (now.getHours() + 1) * 60); open({title: "", day: iso(today), a, b: a + 30}, 150); };
+  if (views === "list") vlist.onclick = () => { pressed.push("views"); listOpen = !listOpen; calendar(); note(); };
+  for (const b of main.querySelectorAll("[data-v]")) b.onclick = () => { pressed.push(b.dataset.v.toLowerCase() + " view");
+    listOpen = false; if (b.dataset.v === "Day" || b.dataset.v === "Week") unit = b.dataset.v.toLowerCase(); calendar(); note(); };
   for (let h = 0; h < 24; h++) grid.insertAdjacentHTML("beforeend", `<div class="hour" style="top:${h * H}px">${clock(h * 60)}</div>`);
-  const w = (grid.clientWidth - 60) / 7;
+  const w = (grid.clientWidth - 60) / n;
+  if (q.get("more") === "above" && inDays({day: q.get("moreday")}, s, n))
+    allday.insertAdjacentHTML("beforeend", `<button style="position:absolute;top:2px;height:18px;left:${
+      64 + Math.round((D(q.get("moreday")) - s) / 864e5) * w}px">+1 more</button>`);
+  const drawn = [];
   for (const e of events) {
-    const i = Math.round((D(e.day) - s) / 864e5);
-    if (i < 0 || i >= 7) continue;
+    if (!inDays(e, s, n) || (e.need && (e.loads || 0) < e.need)) continue;
+    const over = drawn.filter(k => k.e.day === e.day && k.e.a < e.b && e.a < k.e.b);
+    if (q.get("fold") && unit !== "day" && over.length) { over[0].behind++; continue; }
+    drawn.push({e, behind: 0, col: unit === "day" ? over.length : 0});
+  }
+  for (const k of drawn) {
+    const e = k.e, i = Math.round((D(e.day) - s) / 864e5), wide = unit === "day" ? (w - 6) / 4 : w - 6;
+    const top = e.a / 60 * H, tall = Math.max(24, (e.b - e.a) / 60 * H);
     const b = document.createElement("button");
     b.className = "event";
-    b.style = `top:${e.a / 60 * H}px;height:${Math.max(24, (e.b - e.a) / 60 * H)}px;left:${60 + i * w}px;width:${w - 6}px`;
+    b.style = `top:${top}px;height:${tall}px;left:${60 + i * w + k.col * (wide + 2)}px;width:${wide}px`;
     b.setAttribute("aria-label", `Event icon, ${e.title}, ${clock(e.a)} to ${clock(e.b)}, ${full(D(e.day))}`);
     b.innerHTML = `<span>${e.title}</span>`;
     b.onclick = () => { pressed.push("event"); note(); card(e); };
     grid.append(b);
+    if (k.behind) grid.insertAdjacentHTML("beforeend",
+      `<button style="position:absolute;height:16px;top:${top + tall + 2}px;left:${64 + i * w}px">+${k.behind} more</button>`);
   }
   document.getElementById("scroll").scrollTop = 8 * H;
 }
@@ -148,7 +183,10 @@ function open(e, delay) {
       const made = {title: f["Add title"].value, day: q.get("lands") || iso(new Date(y, m - 1, d)),
                     a: readClock(f["Start time"].value), b: readClock(f["End time"].value)};
       form = null; view = back; show(); note();
-      setTimeout(() => { events.push(made); if (view === "calendar") calendar(); note(); }, Number(q.get("savedelay") || 0));
+      setTimeout(() => {
+        made.need = Number(q.get("shows") || 0);  // drawn so many times from now on before it shows
+        made.loads = view === "calendar" && inDays(made, start(), unit === "day" ? 1 : 7) ? 1 : 0;
+        events.push(made); if (view === "calendar") calendar(); note(); }, Number(q.get("savedelay") || 0));
     };
   }, delay);
 }
@@ -168,6 +206,7 @@ document.getElementById("cal").onclick = e => { const m = byMouse(e); pressed.pu
   if (!dead("deadcal", m) && !form) calendar(); };
 document.getElementById("chatb").onclick = () => { if (!form) chat(); };
 
+if (q.get("more") === "side") document.querySelector("nav").insertAdjacentHTML("beforeend", "<button>+3 more</button>");
 if (q.get("launcher")) {
   document.title = "Join conversation";
   main.innerHTML = `<h1>Stay better connected with the Teams desktop app</h1><button id="web">Use the web app instead</button>`;
