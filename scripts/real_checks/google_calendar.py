@@ -202,12 +202,13 @@ def whole(item: Any) -> bool:
 
 
 def removes(items: list[Any]) -> list[Any]:
-    """The buttons whose name is, or begins with, a word for a guest's Remove."""
+    """The buttons whose name is, begins with or ends with a word for a guest's Remove."""
     from voxling.skills import calendar_change as ch
     from voxling.skills import google_calendar as gc
 
     return [i for i in items if i.role == "button" and i.enabled
-            and any(flat == word or flat.startswith(word + " ") for flat in [ch._flat(i.name)] for word in gc._REMOVE_GUEST)]
+            and any(flat == word or flat.startswith(word + " ") or flat.endswith(" " + word)
+                    for flat in [ch._flat(i.name)] for word in gc._REMOVE_GUEST)]
 
 
 def _middle(item: Any) -> tuple[float, float]:
@@ -235,10 +236,29 @@ def _second_rule(items: list[Any], line: Any) -> Any:
     return min(fits)[2] if fits else None
 
 
+def rows_facts(page: Any, items: list[Any], top: float | None = None) -> list[dict[str, Any]]:
+    """The page's rows that have a name, as sizes and counts (never a name): how many words name each, whether it carries
+    an address, whether it can be a guest's line (it is outside the page's boxes), its id of Google's if it has one, and
+    how far below the guest's own line it stands. The third real run read one such row on a page with no guest, and two
+    more than the guest's own once a guest was there: what they are, the next run tells."""
+    from voxling.skills import google_calendar as gc
+
+    lines = page.lines(items)
+    out = []
+    for i in [i for i in items if i.role == "row" and i.name.strip()][:8]:
+        fact = {"width": int(i.screen_rect[2]), "height": int(i.screen_rect[3]), "words": len(i.name.split()),
+                "with_an_address": bool(gc.addresses_in(i.name)), "can_be_a_guests": any(i is line for line in lines),
+                "google_id": google_id(i)}
+        if top is not None:
+            fact["below_the_guests_line_px"] = int(i.screen_rect[1] - top)
+        out.append(fact)
+    return out
+
+
 def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
     """A listed guest's line, as counts, kinds and sizes: what names the guest, in the page's order; the line itself; and
-    of every button that could be a Remove, where it is, how it is named (never the name), which one the skill takes and
-    which ones its two earlier rules took."""
+    of every button that could be a Remove, where it is, how it is named (never the name; ``kind``: "named" = for this
+    guest and nobody else, "bare" = the word alone), which one the skill takes and which ones its two first rules took."""
     from voxling.skills import google_calendar as gc
 
     named = page.naming(items, address)
@@ -252,6 +272,7 @@ def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
         return out
     x, y, w, h = line.screen_rect
     also = page.shown.get(address.casefold(), "")
+    out["rows"] = rows_facts(page, items, y)
 
     def where(item: Any) -> list[Any]:
         mx, my = _middle(item)
@@ -266,7 +287,8 @@ def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
                named_inside_the_line=sum(1 for i in named if i is not line and where(i)[0] == "inside the line"),
                removes=[{"where": where(i)[0], "px": where(i)[1], "whole_name": whole(i), "words": len(i.name.split()),
                          "names_the_guest": gc.names_guest(i.name, address, also),
-                         "counts_as_theirs": gc.removes_guest(i.name, address, also), "google_id": google_id(i)} for i in found],
+                         "counts_as_theirs": gc.removes_guest(i.name, address, also),
+                         "kind": gc.remove_kind(i.name, address, also), "google_id": google_id(i)} for i in found],
                takes=next((n for n, i in enumerate(found) if i is takes), None),
                the_rule_before_took=next((n for n, i in enumerate(found) if i is old), None),
                the_second_rule_took=next((n for n, i in enumerate(found) if i is second), None))
@@ -461,7 +483,19 @@ class Watch:
     def enter(self, hwnd: int) -> bool:
         if self._no_guest("Enter"):
             return False
-        return bool(self._mine(hwnd) and self._inner.enter(hwnd))
+        if not self._mine(hwnd):
+            return False
+        # Enter goes to whatever has the focus. On a Save it would save the guests step's page: the focus is read first.
+        from voxling.skills import events
+
+        try:
+            on_save = any(getattr(e, "focused", False) and events.save_button([e]) is not None for e in self._inner.fields(hwnd))
+        except Exception:  # noqa: BLE001 - not known where the focus is: no key
+            on_save = True
+        if on_save:
+            self._book.step["save_tried"] = True
+            return False
+        return bool(self._inner.enter(hwnd))
 
     def write(self, hwnd: int, text: str, *args: Any, **kw: Any) -> bool:
         if "@" in str(text) and self._no_guest("keys"):
@@ -762,7 +796,7 @@ class Check:
                     facts["field"] = page.named(gc._GUEST_FIELD) is not None
                     first = page.read()
                     fact("before", lambda: {"rows_on_the_page": sum(1 for i in first if i.role == "row" and i.name.strip()),
-                                            "removes": len(removes(first)),
+                                            "rows": rows_facts(page, first), "removes": len(removes(first)),
                                             "meeting_button": any(google_id(i) == MEETING_ID for i in first)})
                     facts["added"] = page.add_guest(address)
                     items = page.read()
@@ -774,6 +808,9 @@ class Check:
                 except ch.Stuck as exc:
                     facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
                 facts["took_out"] = page.took_out
+                # Each try to take the guest out: how (a press, a press with the focus on the line, Enter with the focus on
+                # the button), whether the line went, and after how many seconds; and whether the focus was read on the button.
+                fact("removal", lambda: dict(page.removal))
                 try:
                     if before is not None:
                         now = page.read()

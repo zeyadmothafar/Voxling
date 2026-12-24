@@ -50,11 +50,15 @@ LATER = ("Create an event called Lunch in my Google calendar on Friday 1 January
 BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
 CHECK = "--the-check"
 CHECK_CLOSED = "--the-check-closed"  # ... with another page in front of the browser's one window, and no calendar open
-# ... with its guests-field step, on a page as the second real run showed it (24 Dec 2026): a guest named by a button, a row
-# and a text, their Remove on the line only with the focus there, the meeting's own Remove at that height, and a question
-# whether to discard when the page is closed.
+# ... with its guests-field step, on a page as the third real run read it (24 Dec 2026): a guest named by a row, two
+# buttons and a text on a line 440 x 40 px, their Remove at the line's height 40 px beyond its end and named with the
+# guest, the organizer above them by a name with a Remove of their own, the meeting's and the notification's own
+# Remove, and a question whether to discard when the page is closed.
 CHECK_GUEST = "--the-check-guest"
-AS_REAL = {"guest_line": ("button", "row", "text"), "remove_shows": "focus", "asks_discard": True}
+AS_REAL = {"guest_line": ("row", "button", "remove", "text"), "organizer": "Dana Field", "asks_discard": True}
+# ... and as the run before it was taken to be: the Remove inside the line, and on the page only with the focus there.
+WITH_FOCUS = {"guest_line": ("button", "row", "text"), "remove_shows": "focus", "remove_at": "inside", "remove_says": "word",
+              "asks_discard": True}
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
     "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
@@ -83,10 +87,15 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "guest, taken out": ({"people": ("kim@example.com", "sam@example.com")}, [UNGUEST], 0, [BUDGET, DUMMY]),
     "guest, taken out, as the real page": ({"people": ("kim@example.com", "sam@example.com"), **AS_REAL}, [UNGUEST], 0,
                                            [BUDGET, DUMMY]),
+    "guest, taken out, shown with the focus": ({"people": ("kim@example.com", "sam@example.com"), **WITH_FOCUS}, [UNGUEST], 0,
+                                               [BUDGET, DUMMY]),
     "guest, taken out, heard with the focus": ({"people": ("kim@example.com", "sam@example.com"), "remove_shows": "always",
                                                 "remove_needs": "focus"}, [UNGUEST], 0, [BUDGET, DUMMY]),
     "guest, taken out, named with the guest": ({"people": ("kim@example.com", "sam@example.com"), "remove_says": "who"},
                                                [UNGUEST], 0, [BUDGET, DUMMY]),
+    # A Remove that hears no press: Enter, with the focus read on that very button (the third real run's line).
+    "guest, taken out, by the key": ({"people": ("kim@example.com", "sam@example.com"), "remove_needs": "keys", **AS_REAL},
+                                     [UNGUEST], 0, [BUDGET, DUMMY]),
     "place and description": ({}, [PLACE], 0, [BUDGET, DUMMY]),
     # 24 Dec 2026: with nothing else to fill, the empty box is the first thing on the page that gets the focus.
     "description, alone": ({}, [DESCRIBE], 0, [BUDGET, DUMMY]),
@@ -97,7 +106,8 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
 PEOPLE = {"guest": ["sam@example.com"], "guest, Arabic": ["sam@example.com"], "guest, from the list": ["kim@example.com"],
           "guest, only from the list": ["sam@example.com"], "guest, taken out": ["sam@example.com"], "open": ["sam@example.com"],
           "guest, taken out, as the real page": ["sam@example.com"], "guest, taken out, heard with the focus": ["sam@example.com"],
-          "guest, taken out, named with the guest": ["sam@example.com"]}
+          "guest, taken out, named with the guest": ["sam@example.com"],
+          "guest, taken out, shown with the focus": ["sam@example.com"], "guest, taken out, by the key": ["sam@example.com"]}
 FAILS = {"delete, other name", "make, wrong day"}
 EMAILS = {"make, French, guests": ["save"], "guest": ["save"], "guest, Arabic": ["save"], "guest, from the list": ["save"],
           "guest, only from the list": ["save"]}
@@ -155,11 +165,20 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
                      "description": "done", "delete": "done", "gone": "done", "bin": "skipped"}, steps
     if guest is not None:  # the made-up guest was on the page and off it again, and the page was closed without saving
         assert guest["added"] and guest["removed"] and guest["page_closed"] and guest["discarded"], guest
-        assert "save_tried" not in guest and guest["line"]["line"]["height"] >= 40  # a line as high as the review had it
-        assert guest["line"]["named_by"] == ["button", "row", "text"] and guest["took_out"] == "with the focus on the line"
-        # Before the focus is on the line: the meeting's and the notification's own Remove, both outside the guest's row.
-        assert [r["google_id"] for r in guest["line"]["removes"]] == ["xRemRtcBu", ""] and result["open_pages"] == []
-        assert all(r["where"] != "inside the line" and not r["counts_as_theirs"] for r in guest["line"]["removes"]), guest
+        line = guest["line"]
+        # The real page's line, 440 x 40 px as the third real run read it. The browser draws the page at the display's
+        # own scale (125% on the PC of that run), so sizes are told by their proportions here.
+        high = line["line"]["height"]
+        assert "save_tried" not in guest and line["line"]["role"] == "row" and high >= 40 and line["line"]["width"] == 11 * high
+        assert line["named_by"] == ["row", "button", "button", "text"] and guest["took_out"] == "at once"
+        # The meeting's, the notification's and the organizer's own Remove, and the guest's: at the line's height, one
+        # line's height beyond its end, named with the guest. Nothing that could be a Remove is inside the line.
+        assert sorted(r["google_id"] for r in line["removes"]) == ["", "", "", "xRemRtcBu"] and result["open_pages"] == []
+        own = [r for r in line["removes"] if r["kind"]]
+        assert own == [{"where": "at its height, beyond an end", "px": high, "whole_name": False, "words": 5, "names_the_guest": True,
+                        "counts_as_theirs": True, "kind": "named", "google_id": ""}], guest
+        assert line["takes"] == line["removes"].index(own[0]) and all(r["where"] != "inside the line" for r in line["removes"])
+        assert [(t[0], t[1], t[3]) for t in guest["removal"]["tries"]] == [("press", True, True)], guest
     assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
     assert got["s"] < 170  # the check gives itself three minutes on the real calendar
     if mode == CHECK_CLOSED:
@@ -213,7 +232,7 @@ class Shop:
                         "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and (
                             isinstance(i.ref, tuple) or i.ref in ("next", "prev", "mini", "edit", "delete", "options", "close", "more",
                                                                   "leave", "mail", "unmeet", "unnotify")),
-                        "id": i.automation_id})
+                        "id": i.automation_id, "own": isinstance(i.ref, tuple) and i.ref[0] == "unguest"})
             if isinstance(i.ref, Event):
                 out[-1]["box"] = i.ref.title
             elif isinstance(i.ref, tuple) and i.role == "row":  # a guest in the list of guests, or an option under the field
@@ -242,6 +261,10 @@ class Shop:
         elif what == "fill" and tab.form is not None:
             tab.fill(next(f for f in tab.fields(0) if f.ref == body["key"]), body["value"])
             tab._read_typed()
+        elif what == "enter" and "n" in body:  # the key came to a guest's Remove, which had the focus
+            if tab.form is not None and body["n"] in tab.last:
+                tab.focus = tab.last[body["n"]].ref
+                tab.enter(0)
         elif what == "enter" and tab.form is not None:  # the key came to this field, with what is in it
             tab.focus = body["key"]
             if body["key"] in ("title", "location", "description", "guests"):

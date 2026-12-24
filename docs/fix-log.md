@@ -222,9 +222,45 @@ more points, each made to fail first.
 - Smaller: the guests are read once more before Save (gone at one reading is not gone); Enter is pressed only with the
   focus read anew; a place of the one word "collapsed" is not told as set already; a Close that takes longer than a card
   takes to open is not a page left open; a lone new button called like Discard is not pressed.
-- Not known still: whether the real Remove is inside the guest's row (if it stands beyond the row's end, the skill leaves
-  it alone and the check says where it is), what it is called, and whether the focus that UI Automation puts on a line
-  shows it.
+- Not known then: whether the real Remove is inside the guest's row, what it is called, and whether the focus that UI
+  Automation puts on a line shows it. The third real run told all three (below).
+
+**The third real run** (24 Dec, on `58aba26`, with the guests field). Every step came out but the guests step, and that one
+failed without touching anything: the rule looked for a guest's Remove inside the guest's row only, and on the real page
+it stands beyond the row's end. "No Remove on their own line that Voxling knows"; nothing was pressed for it, the page was
+closed without saving (Close by its name and by Google's id, the question answered with Discard), the event deleted.
+- **What the run read of the line** (counts and sizes only): a row 440 x 40 px; the guest named by a row, two buttons and a
+  text, one of them inside the row; five buttons that begin with a word for Remove, of which the guest's own stands at the
+  row's height 40 px beyond its end, named in five words with the whole address, with no id. The four others are not at its
+  height (one of seven words 26 px above it, the meeting's with its id, two more). The same five before and after the focus
+  was asked onto the line, and the focus was never read to be on the line.
+- **The rule now** (`Page.remove_of`, `remove_kind`): a guest's own Remove is a button whose name begins or ends with a word
+  for Remove and names this guest and nobody else, at the height of their row, wherever along it; or a button that is only
+  called Remove, inside their row. As before: none of Google's ids, the only such button, never another guest's and never
+  the Remove of anything else. Each half is pinned by itself (a Remove that names the guest above or below their row, one
+  that is only called Remove beyond the row's end, one with an id, two of them, one for another guest at this height).
+- **A press that leaves the guest listed.** Both earlier rules would have taken this same button on this page, so the one
+  press of the second real run probably went to the right button and was not heard, or the list was still being drawn. So
+  such a press is followed by the same button once more (for a Remove that names the guest: the same name, wherever the
+  page has moved it), then by the Enter key with the focus on that very button, and then by one more reading of the page
+  (a line that goes late). Enter is posted only when the focus is read to be on a button that names this guest's Remove:
+  Enter anywhere else can save the page. From the first press that left the guest listed, no job goes on from that page and
+  nothing is saved, until one of these tries takes the guest out.
+- **The check** records each try (`removal`): how (a press, a press with the focus asked onto the line, Enter with the
+  focus on the button), whether the line went, after how many seconds, whether the press went out without an error from
+  the app, and whether the focus was read on the button. It also tells the page's rows by sizes and counts (the run read one row on a page with no guest and three with one guest:
+  what the two others are is not known). Its guard reads the focus before any Enter in the guests step, and refuses the key
+  when the focus is on a Save or can't be read.
+- **Stand-in first:** `tests/google_page.py` has the real line now (440 x 40, the Remove 40 px beyond its end and named with
+  the guest, on the page with or without the focus), and can list the organizer above the guests by a name with a Remove of
+  their own. On `58aba26` it fails as the real page did, with the same words and nothing pressed; 33 of the 41 new tests in
+  `tests/test_google_review2.py` fail there. A Remove that hears no press and hears Enter is a case of the stand-in in
+  memory and in a real Chrome (there, the focus put by UI Automation was read on the button, and the posted key reached it).
+- Not known still: whether the real Remove hears a press that UI Automation makes, or the Enter key (the next run says which
+  try took the guest out); how the page lists a guest whom the account knows by a name (if their row carries no address,
+  the skill says that it can't tell who is who, and saves nothing); and what the rows without an address are. With such a
+  row on the page, "take out X" for somebody who is no guest ends with "it can't be told whether they are one of them",
+  not with "not among its guests".
 
 **Measured** (the stand-in page in a real Chrome on a hidden desktop, the whole skill, one run each):
 
@@ -233,7 +269,7 @@ more points, each made to fail first.
 | New event, this week | 2.7 s | 2.7 s |
 | New event, next week (the 24 Dec case; 14.3 s on the real page) | 9.1 s | 2.8 s |
 | Guest added, saved and read back | failed in 0.1 s, then 62 s on the screen | 7.4 to 9.0 s |
-| Guest taken out | screen job | 5.5 s |
+| Guest taken out | screen job | 5.5 s (after the third real run: 2.5 s; 11.7 s when only the Enter key is heard) |
 | Place and description set | screen job | 9.0 to 9.3 s |
 | Description alone; two lines typed over an old one | screen job | 7.1 to 7.8 s; 8.5 to 9.0 s |
 | Open the event | screen job | 2.5 s (3.2 s when the calendar is closed) |
