@@ -456,6 +456,11 @@
     "note": "beside the orb while Voxling waits for the user's choice of a news website"
   },
   {
+    "text": "Which news site, and where should Voxling save the files?",
+    "where": "src/voxling/brain/live/asked.py:60",
+    "note": "beside the orb while Voxling waits for the user's choice of a news website and of a folder for the files it will make"
+  },
+  {
     "text": "Voxling could not hear that.",
     "where": "src/voxling/brain/live/cascade.py:512"
   },
@@ -6513,6 +6518,10 @@
   {
     "text": "No document is open in Word.",
     "where": "src/voxling/skills/office.py:5477"
+  },
+  {
+    "text": "Saving {file} took too long.",
+    "where": "src/voxling/skills/office.py:5594"
   },
   {
     "text": "office.word_replace only changes words already in an open document. To write new text, use office.word_new for a new document or office.word_append for the end of an open one.",

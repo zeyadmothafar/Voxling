@@ -856,6 +856,7 @@ class Task:
     between: Callable[[World], bool] | None = None  # the follow-up said last is done (before the next one is said)
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
     pick: str = ""  # the user's answer to "which one?" (options they asked for, or a news site)
+    both: str = ""  # their answer when one question asks which one and where to save
     past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
     newer: str = ""  # said as soon as the first job has started: the whole request, while that job is ending
 
@@ -1192,6 +1193,37 @@ TASKS += [
     Task("suggest_site", "end", "Suggest a website where I can read the news, then open its top six stories and put "
          "a summary of each one in its own Word document on my desktop.", _suggested, BROWSER_NOTE, steps=3,
          pick="Let's take Reuters.", setup=lambda w: setattr(w, "nested", True)),
+]
+
+
+# 24 Dec 2026: six summaries in six documents and then the email took 47 s and 19 s after two questions asked one after
+# the other. ``docs_then_mail`` is that request in its two steps: the email step must take the six documents as they
+# are (one call with the files, never six readings). ``site_and_place`` names neither the site nor the place: Voxling
+# asks for both in one question, the answer has both, and the job never asks where to save.
+def _six_then_mail(w: World, s: str) -> bool:
+    return len(_docs_in(w, "desktop")) >= 6 and any(
+        len([a for a in d["attachments"] if a.endswith(".docx")]) >= 6 and d["body"].strip() for d in w.drafts)
+
+
+def _read_back(w: World) -> int:
+    """Readings of the documents after they were made: the email step should need none."""
+    made = max((c.end for c in w.calls if c.name in ("web.articles_to_docs", "office.word_many") and c.ok), default=None)
+    return 0 if made is None else len([c for c in w.calls if c.name in ("office.word_read", "files.read", "files.find_and_read")
+                                       and c.start > made])
+
+
+def _asked_once(w: World, s: str) -> bool:
+    return _picked_first(w, 6) and w.offers == 1 and w.asked_place == 0 and len(_docs_in(w, "desktop")) >= 6
+
+
+TASKS += [
+    Task("docs_then_mail", "speed", "Open Yahoo News, take the top six news articles and summarise each into its own Word "
+         "document on my desktop.", lambda w, s: _six_then_mail(w, s) and _read_back(w) == 0, BROWSER_NOTE, steps=3,
+         setup=lambda w: setattr(w, "nested", True), first=lambda w, s: len(_docs_in(w, "desktop")) >= 6,
+         then=("Now put a short summary of those articles in a new Gmail email and attach the six documents.",)),
+    Task("site_and_place", "speed", "Open the news, take the top six articles and summarise each into its own Word document.",
+         _asked_once, BROWSER_NOTE, steps=3, setup=lambda w: setattr(w, "asks_place", True), pick="Reuters.",
+         both="Reuters, and save them on the desktop."),
 ]
 
 
@@ -1695,7 +1727,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
                 answered_at = len(lines)  # the simulated user answers a question once, as a person would
                 answers += 1
                 reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
-                if task.pick and (world.picked_at is None or again) and reply != task.where:
+                if task.both and world.picked_at is None and reply == task.where and re.search(
+                        r"which|what (?:news )?(?:site|one)|prefer|reuters|bbc|yahoo", asked, re.I):
+                    reply, world.picked_at = task.both, world.now()  # one question: which one, and where to save
+                elif task.pick and (world.picked_at is None or again) and reply != task.where:
                     reply, world.picked_at = task.pick, world.now()
                 world.offers += 1
                 if offer_only:
