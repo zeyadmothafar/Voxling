@@ -200,9 +200,11 @@ def _never_touch_the_real_browsers(monkeypatch):
     web_read._RECENT.clear()
     browsers.forget_session_choice()
     webmail.forget_presses()
+    webmail.forget_drafts()
     yield
     browsers.forget_session_choice()
     webmail.forget_presses()
+    webmail.forget_drafts()
 
 
 @pytest.fixture(autouse=True)

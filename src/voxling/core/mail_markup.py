@@ -34,6 +34,13 @@ class Block:
     number: int = 0  # a numbered point's number
 
 
+@dataclass(frozen=True)
+class Drawn(Block):
+    """A line read from a page, with the HTML of what stands in it (its links and bold words): ``to_html`` writes that
+    instead of reading ``text`` as light Markdown."""
+    html: str = ""
+
+
 _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(\S.*?)(?:\s+#+)?\s*$")
 _BULLET = re.compile(r"^(\s*)[-*•·▪◦‣]\s+(\S.*)$")
 _NUMBER = re.compile(r"^(\s*)(\d{1,3})[.)]\s+(\S.*)$")
@@ -196,6 +203,9 @@ def to_html(blocks: Sequence[Block], rtl: bool, *, word: bool = False) -> str:
     out: list[str] = []
     open_lists: list[str] = []  # the lists still open, outermost first
 
+    def inner(b: Block) -> str:
+        return b.html if isinstance(b, Drawn) and b.html else inline_html(b.text)
+
     def close(keep: int) -> None:
         while len(open_lists) > keep:
             out.append(f"</li></{open_lists.pop()}>")
@@ -212,13 +222,13 @@ def to_html(blocks: Sequence[Block], rtl: bool, *, word: bool = False) -> str:
             if len(open_lists) == depth:
                 out.append(f"<{b.kind}{way}>")
                 open_lists.append(b.kind)
-            out.append(f'<li dir="{"rtl" if rtl else "ltr"}">{inline_html(b.text)}')
+            out.append(f'<li dir="{"rtl" if rtl else "ltr"}">{inner(b)}')
             continue
         close(0)
         if b.kind == HEADING:
-            out.append(f"<h{b.level}{way}>{inline_html(b.text)}</h{b.level}>")
+            out.append(f"<h{max(1, b.level)}{way}>{inner(b)}</h{max(1, b.level)}>")
         else:
-            out.append(f"<{para}{line}>{inline_html(b.text) or empty}</{para}>")
+            out.append(f"<{para}{line}>{inner(b) or empty}</{para}>")
     close(0)
     return "".join(out)
 
@@ -296,6 +306,28 @@ def compare(now: Sequence[Block], want: Sequence[Block], before: Sequence[Block]
         return LAYOUT
     times = all_now.count(all_want)
     return DUPLICATE if times > 1 else LEFTOVER if times else OTHER
+
+
+def in_parts(now: Sequence[Block], want: Sequence[Block], keep: Sequence[Block] = (), *,
+             written: bool = True) -> dict[str, int] | None:
+    """When the page shows every block as written, in order and of its own kind, but some of them as more than one
+    line (a line break inside a list point, a heading on two lines): how many headings ("h"), list points ("li") and
+    paragraphs ("p") came in parts. None when the body is not there that way. (24 Dec 2026: 30 list points were read
+    back as 36, every word in its place, and the email was called not confirmed.)"""
+    have = _shape(now, written=False)
+    counted = {"h": 0, "li": 0, "p": 0}
+    i = 0
+    for kind, words in _shape(want, written=written) + _shape(keep, written=False):
+        got, parts = "", 0
+        while got != words and i < len(have) and have[i][0] == kind and words.startswith(got + have[i][1]):
+            got += have[i][1]
+            i += 1
+            parts += 1
+        if got != words:
+            return None
+        if parts > 1:
+            counted["h" if kind == HEADING else "li" if kind in LISTS else "p"] += 1
+    return counted if i == len(have) else None
 
 
 def counts(blocks: Iterable[Block]) -> dict[str, int]:

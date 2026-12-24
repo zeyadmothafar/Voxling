@@ -1138,6 +1138,11 @@ def _email_open(w: World) -> None:
     w.desk = mail_page.Desk(w.files, mail_page.OPEN_EMAIL + mail_page.SIGNATURE, "Your trip")
 
 
+def _email_kept(w: World) -> None:
+    _email_open(w)
+    w.desk.turns_back = False  # the translated email stays as it is until the user asks for the English one
+
+
 WORD_NOTE = ('[Voxling] In front: winword, window "' + mail_page.REPORTS[0][0] + '.docx - Word". Also open in Word: '
              + ", ".join(f"{t}.docx" for t, *_ in mail_page.REPORTS[1:]) + " (all on the desktop).")
 GMAIL_NOTE = '[Voxling] In front: chrome, window "Compose Mail - Gmail - Google Chrome".'
@@ -1148,6 +1153,11 @@ TASKS += [
          then=("Make the body right to left.",), first=lambda w, s: w.desk.six_parts()),
     Task("mail_open_arabic", "mail", "Translate this email to Arabic and make it right to left.",
          lambda w, s: w.desk.translated(), GMAIL_NOTE, steps=1, setup=_email_open),
+    # 24 Dec 2026: "bring back the English one" took 27 s (a Word file was read and its text written again). The draft's
+    # earlier text is kept now: one call of web.mail_draft with translate_to, no model and no file.
+    Task("mail_back_english", "mail", "Translate this email to Arabic and make it right to left.",
+         lambda w, s: w.desk.back(), GMAIL_NOTE, steps=1, setup=_email_kept, then=("Bring back the English one.",),
+         first=lambda w, s: w.desk.translated()),
 ]
 
 
