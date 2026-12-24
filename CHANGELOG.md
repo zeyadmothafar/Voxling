@@ -208,9 +208,11 @@ draft releases.
   (it then tells you that pictures, tables and colours are not kept). All the
   files go in through one file window. The text a draft held before is kept for
   the conversation, so "bring back the English one" or "undo that" puts it back
-  in about two seconds, without reading a file or asking a model. Reading an
+  in a few seconds, without reading a file or asking a model. Reading an
   email back from the page is much faster, and an Arabic numbered list is read
-  right.
+  right. Voxling also reads the whole mail page far less often while it changes
+  an email (three or four times, not nine to thirteen), which was most of the
+  wait in Gmail.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
   "done" and had made nothing. What it did in one calendar no longer counts for

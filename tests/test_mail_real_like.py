@@ -390,3 +390,73 @@ def test_a_file_window_that_is_just_opening_is_waited_for(monkeypatch, fast, dec
     assert result.ok and result.verified is True and fake.attached == [deck.name], result.summary
     assert [how for name, how in fake.acted if name == "Attach files"] == ["invoke", "invoke"], "no press on top of it"
     assert "came late" in caplog.text and "is gone" not in caplog.text
+
+
+# --------------------------------------------------------------------------- the whole page is not read over and over
+
+
+def reads_of(page) -> list[int]:
+    """Counts the reads of every control of the page (0.6 to 0.75 s each in the real Gmail on 24 Dec 2026)."""
+    count, real = [0], page.elements
+
+    def elements(hwnd):
+        count[0] += 1
+        return real(hwnd)
+
+    page.elements = elements
+    return count
+
+
+def test_a_read_of_the_whole_page_is_used_again_until_something_is_done_to_the_page(fast):
+    class Screen:
+        reads = 0
+
+        def elements(self, hwnd):
+            self.reads += 1
+            return [self.reads]
+
+        def post_ctrl_key(self, hwnd, letter):
+            return True
+
+        def body_lines(self, element):
+            return []
+
+    screen = Screen()
+    page = webmail._Page(screen)
+    first = page.elements(1)
+    first.append("changed by the one who asked")
+    assert page.elements(1) == [1] and screen.reads == 1, "one right after the other: read once, and each gets its own list"
+    assert page.elements(2) == [2], "another window"
+    assert page.body_lines(None) == [] and page.elements(2) == [2], "reading something changes nothing"
+    assert page.post_ctrl_key(2, "v") and page.elements(2) == [3], "after a key the page is read anew"
+    fast[0] += webmail.PAGE_KEPT_S
+    assert page.elements(2) == [4], "and when the read is no longer fresh: the page may have changed by itself"
+    assert getattr(page, "clipboard_free", None) is None, "a call the screen does not have stays missing"
+
+
+def test_every_wait_for_the_page_looks_less_often_than_a_read_is_kept():
+    """A wait that looked sooner would see the same read again, and so see a change that much later."""
+    assert webmail.PAGE_KEPT_S < min(webmail.STEP_S, webmail.SAME_STEP_S, webmail.SETTLE_STEP_S / 2)
+    assert {"act", "post_ctrl_key", "post_click", "select_text", "fill_file_name"} <= webmail._PAGE_CHANGERS
+    assert webmail._PAGE_CHANGERS <= {name for name in vars(webmail.MailUI) if not name.startswith("_")}
+
+
+def test_bringing_a_text_back_reads_the_whole_page_three_times_not_nine(monkeypatch, fast, tmp_path):
+    """The stand-in page was read in 0.14 s, so nine reads looked like nothing; in the real Gmail they were six seconds."""
+    page, _model, english, _first = translated(monkeypatch, tmp_path)
+    reads = reads_of(page)
+    back = draft(page, monkeypatch, tmp_path, "bring back the english one", edit=True, translate_to="English")
+    assert back.ok and back.verified is True and words(page) == english, back.summary
+    assert reads[0] <= 3, reads[0]
+
+
+def test_a_translation_reads_the_whole_page_four_times_not_thirteen(monkeypatch, fast, tmp_path):
+    """Once to find the email, once after the copy and the model's answer (the user may have changed the email
+    meanwhile), and twice for the subject: before it is set and to see that it took."""
+    model = Model()
+    monkeypatch.setattr(summarize, "provider_for", lambda ctx: model)
+    page = RichMail(html=TRIP + SIGNATURE, page_subject="Your trip")
+    reads = reads_of(page)
+    result = draft(page, monkeypatch, tmp_path, "translate the email body to arabic", edit=True, translate_to="Arabic")
+    assert result.ok and result.verified is True, result.summary
+    assert reads[0] <= 4, reads[0]

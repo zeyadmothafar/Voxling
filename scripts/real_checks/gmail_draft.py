@@ -1336,12 +1336,14 @@ if (q.get('left')) { const code = (asked.match(/subject:([^ ]+)/) || ['', ''])[1
     + 'aria-label="Draft, Voxling test ' + code + ', 10:00"><div role="gridcell">Draft</div><div role="gridcell">'
     + 'Voxling test ' + code + '</div></div></div>'; }
 </script></body></html>"""
-VARIANTS = ("plain", "two", "left", "who", "nodiscard")
+VARIANTS = ("plain", "two", "left", "who", "nodiscard", "heavy")
+HEAVY_S = 0.5  # added to each read of the whole page in "heavy": 0.65 s then, as in the real Gmail (0.6 to 0.75 s)
 
 
 class StandIn:
     """The made-up pages in a real browser with a throwaway profile. ``variant``: "plain"; "two" (the address opens
-    two drafts with the subject); "left" (the search still lists the draft); "who" (a recipient shows); "nodiscard"."""
+    two drafts with the subject); "left" (the search still lists the draft); "who" (a recipient shows); "nodiscard";
+    "heavy" (a read of the whole page takes as long as it took in the real Gmail: see ``_Slow``)."""
 
     def __init__(self, exe: str, variant: str, private: bool) -> None:
         self.exe, self.variant, self.private = exe, variant, private
@@ -1377,6 +1379,28 @@ class StandIn:
                         + self.tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
                         "-ErrorAction SilentlyContinue }"], capture_output=True)
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class _Slow:
+    """The real screen calls, with each read of the whole page as slow as in the real Gmail (the made-up page has
+    twenty controls and is read in 0.14 s: a job that reads it ten times looked fast here and was not there)."""
+
+    def __init__(self, ui: Any, extra: float) -> None:
+        self._ui, self._extra = ui, extra
+
+    def __enter__(self) -> "_Slow":
+        self._ui.__enter__()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._ui.__exit__(*exc)
+
+    def elements(self, hwnd: int) -> list[Any]:
+        time.sleep(self._extra)
+        return self._ui.elements(hwnd)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ui, name)
 
 
 def _visible_by_style() -> None:
@@ -1430,7 +1454,8 @@ def _inner_stand_in(out: Path, variant: str, asked: str, model: bool) -> int:
             re.sub(r"(?<![\w<])[A-Za-z]+(?![\w>])", word, s) for s in sources]
     win_input.clipboard_put("the text that was on the clipboard")
     time.sleep(0.3)
-    env = SimpleNamespace(mode="stand-in: " + variant, make_ui=webmail.MailUI, launcher=page.launch,
+    make_ui = (lambda: _Slow(webmail.MailUI(), HEAVY_S)) if variant == "heavy" else webmail.MailUI
+    env = SimpleNamespace(mode="stand-in: " + variant, make_ui=make_ui, launcher=page.launch,
                           title_of=_title_windows, ctx=_model_ctx)
     check = Check(env, out, browser=key)
     try:

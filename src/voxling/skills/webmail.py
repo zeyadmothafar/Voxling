@@ -763,6 +763,48 @@ class MailUI:
 MAIL_UI: Callable[[], Any] = MailUI
 SLEEP: Callable[[float], None] = time.sleep
 CLOCK: Callable[[], float] = time.monotonic
+PAGE_KEPT_S = 0.2  # a read of every control of the page counts this long, while nothing was done to the page
+# The screen calls that change the page, or may: what was read of it before them no longer counts.
+_PAGE_CHANGERS = frozenset({"act", "post_click", "mouse_click", "post_ctrl_key", "post_ctrl_insert", "post_clear",
+                            "post_direction", "select_text", "caret_start", "fill_file_name", "press_open",
+                            "cancel_dialog"})
+
+
+class _Page:
+    """The screen calls of one skill call, with the last read of the whole page kept for a moment.
+
+    Reading every control of a mail page took 0.6 to 0.75 s in the real Gmail (24 Dec 2026), and one change of an
+    open email asked for it nine to thirteen times, mostly several times in a row with nothing done in between (find
+    the email, count its bodies, find the body, find it again to paste into). A read is used again while it is
+    younger than ``PAGE_KEPT_S`` and nothing was done to the page since: no key, press, selection or file window.
+    A wait for the page to change by itself still reads it anew each time: every such wait sleeps longer than that
+    between two looks."""
+
+    def __init__(self, ui: Any) -> None:
+        self._ui = ui
+        self._kept: tuple[int, float, list[Any]] | None = None
+
+    def elements(self, hwnd: int) -> list[Any]:
+        kept = self._kept
+        if kept is not None and kept[0] == int(hwnd) and 0 <= CLOCK() - kept[1] < PAGE_KEPT_S:
+            return list(kept[2])
+        got = list(self._ui.elements(hwnd))
+        self._kept = (int(hwnd), CLOCK(), got)  # from when the read was done: the next one may come right after
+        return list(got)
+
+    def __getattr__(self, name: str) -> Any:
+        got = getattr(self._ui, name)
+        if name not in _PAGE_CHANGERS:
+            return got
+
+        def changing(*args: Any, **kwargs: Any) -> Any:
+            self._kept = None
+            try:
+                return got(*args, **kwargs)
+            finally:
+                self._kept = None
+
+        return changing
 
 
 # --------------------------------------------------------------------------- finding things
@@ -1315,6 +1357,7 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = 
         b = browsers.match(str(args["browser"]), browsers.installed())
         app = b.key if b else browsers.known_key(str(args["browser"]))
     with MAIL_UI() as ui:
+        ui = _Page(ui)
         found = _compose_window(ui, service, app)
         if found is None:
             raise AttachFailed("no_compose", NO_COMPOSE)
@@ -2191,6 +2234,9 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
     if before.empty:
         return {"state": "empty", "how": "", "body": ""}
     began = CLOCK()
+    # The subject is read with the body, before the copy: after it the whole page would be read once more for this.
+    field_ = _field(ui.elements(hwnd), SUBJECT_NAMES)
+    subject = str(getattr(field_[0], "value", "") or "").strip() if len(field_) == 1 else ""
     with _Clip(ui) as clip:  # the user has their clipboard back while the model works
         root, rebuilt = _open_body(ui, hwnd, clip, before)
     if root is None:
@@ -2200,8 +2246,6 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
     head, tail = mail_html.split_tail(root)
     old_head, old_tail, old_rtl = mail_html.write(head), mail_html.write(tail), _rtl_of(head)
     found = mail_html.pieces(head)
-    field_ = _field(ui.elements(hwnd), SUBJECT_NAMES)
-    subject = str(getattr(field_[0], "value", "") or "").strip() if len(field_) == 1 else ""
     asked = CLOCK()
     try:
         got = _translated([p.source for p in found] + ([subject] if subject else []), ctx, language)
@@ -2621,6 +2665,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         b = browsers.match(str(args["browser"]), browsers.installed())
         app = b.key if b else browsers.known_key(str(args["browser"]))
     with MAIL_UI() as ui:
+        ui = _Page(ui)
         found = _compose_window(ui, service, app)
         if found is None:
             result = _fail(NO_DRAFT_OPEN)
@@ -2870,6 +2915,7 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
     waits = bool(files or later or want_rtl)  # there is more to do on the page than to read it
     with MAIL_UI() as ui:
+        ui = _Page(ui)
         # The new email is read back at the end: a browser that took the address is not yet an email on the screen
         # (20 Dec: the call came back in 0.03 s, and nothing said what the email held).
         found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S if waits else DRAFT_SEEN_S)
@@ -2985,6 +3031,7 @@ def _mail_read(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         b = browsers.match(str(args["browser"]), browsers.installed())
         app = b.key if b else browsers.known_key(str(args["browser"]))
     with MAIL_UI() as ui:
+        ui = _Page(ui)
         found = _compose_window(ui, service, app)
         if found is None:
             result = _fail(NO_COMPOSE)
