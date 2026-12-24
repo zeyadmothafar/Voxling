@@ -50,6 +50,10 @@ function make(i) {
     if (i.role !== "text") { e.setAttribute("role", role); e.tabIndex = i.within === "tree" ? -1 : 0; e.onclick = () => ask("press", {n: i.n}); }
     if (i.id) e.id = i.id;  // Google's own id of the control, as the real page has them (xSaveBu, xCancelBu, xRemRtcBu)
     if (i.within === "tree") e.onfocus = () => ask("focus", {n: i.n});  // a guest's Remove can show only with the focus on their line
+    if (i.own) {  // a guest's own Remove: the page knows when it has the focus, and hears Enter on it as any button does
+      e.onfocus = () => ask("focus", {n: i.n});
+      e.onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); ask("enter", {n: i.n}); } };
+    }
     if (i.event) {  // the line for screen readers, then what the box shows, as on the real page
       const line = document.createElement("div"); line.className = "line"; line.textContent = i.name;
       const box = document.createElement("div"); box.setAttribute("aria-hidden", "true"); box.textContent = i.box;

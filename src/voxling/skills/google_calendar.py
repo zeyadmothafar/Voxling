@@ -288,17 +288,26 @@ def names_guest(line: str, address: str, also: str = "") -> bool:
     return address.strip().casefold() in addresses_in(line) or bool(name) and (flat == name or flat.startswith((name + ",", name + " (")))
 
 
-def removes_guest(name: str, address: str, also: str = "") -> bool:
-    """Is a button's name that of this guest's own Remove: a word for it alone, or that word before or after what names
-    this guest and nothing else?"""
+def remove_kind(name: str, address: str, also: str = "") -> str:
+    """How a button's name makes it a guest's Remove: "bare" = a word for Remove and nothing else; "named" = a name that
+    begins or ends with a word for Remove and names this guest and nobody else ("Remove kim@example.com from this
+    event"); "" = neither ("Remove notification", another guest's Remove, "Mark kim@example.com as optional"). The
+    real page's is "named": five words with the whole address (the third real run, 24 Dec 2026)."""
     flat = ch._flat(name)
     if flat in _REMOVE_GUEST:
-        return True
-    for word in _REMOVE_GUEST:
-        rest = flat[len(word) + 1:] if flat.startswith(word + " ") else flat[:-len(word) - 1] if flat.endswith(" " + word) else ""
-        if rest and (addresses_in(rest) == {address.strip().casefold()} or (also and normalize(rest) == normalize(also))):
-            return True
-    return False
+        return "bare"
+    if not any(flat.startswith(word + " ") or flat.endswith(" " + word) for word in _REMOVE_GUEST):
+        return ""
+    spaced = f" {flat} "
+    known = normalize(also)
+    if addresses_in(name) == {address.strip().casefold()} or (known and not addresses_in(name) and f" {known} " in spaced):
+        return "named"
+    return ""
+
+
+def removes_guest(name: str, address: str, also: str = "") -> bool:
+    """Can a button of that name be this guest's own Remove (``remove_kind``)?"""
+    return bool(remove_kind(name, address, also))
 
 
 def _within(item: Any, rect: tuple) -> bool:
@@ -490,6 +499,7 @@ class Page(ch._Window):
         self.filled = False  # a day or a time was put in its field
         self._snap: tuple[int, float, list[Any]] | None = None
         self.shown, self.done = {}, {"added": [], "there": [], "removed": [], "absent": []}
+        self.removal: dict[str, Any] = {}  # the last try to take a guest out: ways, whether each was heard, seconds
         self.times: dict[str, float] = {}  # when a change's page was open, and when it was filled
 
     def use(self, window: Any) -> None:
@@ -1049,7 +1059,10 @@ class Page(ch._Window):
         # The guests first: when one of them can't be told on the page, nothing else was put on it yet.
         self.done = {"added": [], "there": [], "removed": [], "absent": []}
         for address in self.plan.get("remove") or ():
-            self.done["removed" if self.remove_guest(address) else "absent"].append(address)
+            out = self.remove_guest(address)
+            self.done["removed" if out else "absent"].append(address)
+            if out:  # which way the page heard it (ways and seconds, never a name): a press, the second one, the key
+                log.info("google calendar: a guest taken out %s; tries %s", self.took_out, self.removal.get("tries"))
             changed = changed or bool(self.done["removed"])
         for address in self.plan.get("add") or ():
             self.done["added" if self.add_guest(address) else "there"].append(address)
@@ -1299,40 +1312,79 @@ class Page(ch._Window):
         if self.line_of(items, address) is None:
             raise ch.Stuck(f"{self.stands}: the guest is named there only in a line that names other people too, so their own "
                            "line can't be told")
+        also = self.shown.get(address.casefold(), "")
         first = self.remove_of(items, address)
-        # On the real page it shows when the pointer or the focus is on the guest.
+        # Where it shows only with the pointer or the focus on the guest, the focus is put on their line first.
         button = first if first is not None else self.remove_with_focus(address)
         if button is None:
             raise ch.Stuck(f"{self.stands}: the guest is listed there, with no Remove on their own line that Voxling knows")
-        self.press(button, "the guest's Remove")
+        # A Remove that names this guest can't be anything else's. One that is only called Remove is theirs by its place.
+        sure = remove_kind(button.name, address, also) == "named"
+        self.removal = {"at_first_look": first is not None, "names_the_guest": sure, "tries": []}
+
+        def gone(way: str, sent: Any) -> bool:
+            """Did the guest's line go? Each try is kept for the log and the check: how, whether the line went, after how
+            long, and whether the press or the key went out without an error from the app."""
+            begun = time.monotonic()
+            went = bool(self.until(lambda now: not self.listed(now, address), GUEST_S))
+            self.removal["tries"].append([way, went, round(time.monotonic() - begun, 1), bool(sent)])
+            return went
+
+        sent = self.press(button, "the guest's Remove")
         self.stands = "its own page is open and NOT saved"
-        if self.until(lambda now: not self.listed(now, address), GUEST_S):
+        if gone("press" if first is not None else "press, focus on the line", sent):
             self.took_out = "at once" if first is not None else "with the focus on the line"
             return True
-        # A Remove was pressed and the guest stayed. Whatever comes next, no job goes on from this page and nothing on it
-        # is saved: the press may have taken something else off it (in the second real run, 24 Dec 2026, it did nothing
-        # to the guest, and the page would have been handed to a screen job to be saved).
-        self.final = True
+        # A Remove was pressed and the guest stayed: no job goes on from this page, and nothing on it is saved, until one
+        # of the further tries here takes the guest out (the review of 24 Dec 2026: such a page went to a screen job
+        # with "click Save once").
         self.stands = "its own page is open and NOT saved, after a Remove that did not take the guest out"
+        self.final = True
         if first is not None:
             # A press can go unheard while neither the pointer nor the focus is on the guest's line: once more, with the
             # focus there, and only on the very same button. When the line's Remove is another button now, the first
-            # press went to something else: nothing more is pressed. (Until the review of 24 Dec 2026 that other button
-            # was pressed, the guest went, and the page was saved without what the first press had taken off it.)
+            # press went to something else: nothing more is pressed.
             again = self.remove_with_focus(address)
-            if again is not None and not self.same_button(again, first):
+            same = again is not None and (self.same_button(again, first) or (sure and ch._flat(again.name) == ch._flat(first.name)))
+            if again is not None and not same:
+                self.final = True
                 log.info("google calendar: a Remove was pressed and the guest stayed; their line's Remove is another button")
                 raise ch.Stuck("its own page is open and NOT saved: a Remove was pressed and the guest stayed, and with the "
                                "focus on the guest's line their Remove is another button, so the first press may have taken "
                                "something else off the page")
             if again is not None:
-                self.press(again, "the guest's Remove")
-                if self.until(lambda now: not self.listed(now, address), GUEST_S):
+                sent = self.press(again, "the guest's Remove")
+                if gone("press, focus on the line", sent):
                     self.took_out = "at the second press, with the focus on the line"
                     self.final, self.stands = False, "its own page is open and NOT saved"
                     log.info("google calendar: a guest's Remove was heard at the second press, with the focus on the line")
                     return True
+        # The key way, only for a Remove that names this guest: a web page hears Enter on the button that has the focus
+        # where it does not hear a press that comes without the pointer.
+        if sure and self.enter_on(address) and gone("enter, focus on the button", True):
+            self.took_out = "by Enter, with the focus on their Remove"
+            self.final, self.stands = False, "its own page is open and NOT saved"
+            log.info("google calendar: a guest's Remove was heard by Enter, with the focus on it")
+            return True
+        if not self.listed(self.read(), address):  # the line went later than a try was given up
+            self.took_out, self.removal["late"] = "late, after the last try was given up", True
+            self.final, self.stands = False, "its own page is open and NOT saved"
+            return True
+        log.info("google calendar: a guest's Remove did not take the guest out: %s", self.removal)
         raise ch.Stuck("its own page is open and NOT saved: the guest is still listed after their own Remove was pressed")
+
+    def enter_on(self, address: str) -> bool:
+        """Enter on the guest's own Remove: the focus is put on that very button, and the key is posted only when the focus
+        is read to be on a button that names this guest's Remove. Enter anywhere else can save the page."""
+        also = self.shown.get(address.casefold(), "")
+        button = self.remove_of(self.read(), address)
+        if button is None or remove_kind(button.name, address, also) != "named":
+            return False
+        self.hands.leave(button)
+        on = self.wait(lambda: any(e.focused and e.role == "button" and remove_kind(str(e.name or ""), address, also) == "named"
+                                   for e in self.hands.fields(self.hwnd)), FILL_S)
+        self.removal["focus_on_the_button"] = bool(on)
+        return bool(on) and bool(self.hands.enter(self.hwnd))
 
     def line_of(self, items: list[Any], address: str) -> Any:
         """A guest's own line on the page: the row that names them and nobody else (the smallest, when rows lie in one
@@ -1357,21 +1409,30 @@ class Page(ch._Window):
         return self.until(lambda now: self.remove_of(now, address), 2 * PICK_S)
 
     def remove_of(self, items: list[Any], address: str) -> Any:
-        """The Remove of a guest's own line (``line_of``), or None. It is a button
-        - with its middle inside that row: never beside it or beyond one of its ends, however near;
-        - whose name is a word for Remove, alone or with nothing more than this guest ("Remove kim@example.com"): never a
-          Remove of something else ("Remove notification", and every "Eliminar ...", "Supprimer ...", "حذف ...");
-        - that is none of the page's fixed controls (``_OWN_ID``);
-        - and the only such button in the row: with two of them, neither is taken.
-        The second real run (24 Dec 2026) pressed a Remove at the guest's height in the page's other column, and the guest
-        stayed. The rule after it still reached up to four line heights beyond a row's end, and took any button whose name
-        began with a word for Remove: a review pressed the notification's own Remove with it, and the page was saved."""
+        """The Remove of a guest's own line (``line_of``), or None. It is a button with none of the page's fixed ids
+        (``_OWN_ID``) that is
+        - named for this guest and nobody else ("Remove kim@example.com from this event"), at the height of their row,
+          wherever along it: on the real page it stands 40 px beyond the row's end (the third real run, 24 Dec 2026);
+        - or called by a word for Remove alone, with its middle inside their row: never beside the row or beyond an end;
+        and the only such button: with two of them, neither is taken. Never a Remove of something else ("Remove
+        notification", another guest's, every "Eliminar ...", "Supprimer ...", "حذف ...").
+        The second real run pressed a Remove at the guest's height and the guest stayed. The rule after it reached up to
+        four line heights beyond a row's end and took any button whose name began with a word for Remove: a review
+        pressed the notification's own Remove with it, and the page was saved. The rule after that took a Remove inside
+        the row only, and found none on the real page."""
         line = self.line_of(items, address)
         if line is None:
             return None
         also = self.shown.get(address.casefold(), "")
-        fits = [i for i in items if i.role == "button" and i.enabled and _within(i, line.screen_rect)
-                and not _OWN_ID.fullmatch(str(getattr(i, "automation_id", "") or "")) and removes_guest(i.name, address, also)]
+        _x, y, _w, h = line.screen_rect
+        fits = []
+        for i in items:
+            if i.role != "button" or not i.enabled or _OWN_ID.fullmatch(str(getattr(i, "automation_id", "") or "")):
+                continue
+            kind = remove_kind(i.name, address, also)
+            middle = i.screen_rect[1] + i.screen_rect[3] / 2
+            if (kind == "named" and y <= middle <= y + h) or (kind == "bare" and _within(i, line.screen_rect)):
+                fits.append(i)
         return fits[0] if len(fits) == 1 else None
 
     @staticmethod

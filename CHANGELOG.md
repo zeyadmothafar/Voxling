@@ -24,9 +24,11 @@ draft releases.
   The question says whether an invitation is emailed; say "without sending an
   invitation" and none goes. Taking a guest out, setting the place or the
   description, and "open the event" work the same way. To take a guest out,
-  only the Remove inside that guest's own line is pressed, never a button
-  beside it; when a press leaves the guest listed, nothing is saved and
-  Voxling tells you that the event's page is open. Words said before a spoken
+  only that guest's own Remove is pressed: the button on their line that
+  names them, never one beside it that takes something else off the event.
+  When a press leaves the guest listed, Voxling tries that same button once
+  more and then the Enter key on it; if the guest is still there, nothing is
+  saved and Voxling tells you that the event's page is open. Words said before a spoken
   address ("please add bob at example dot com") are never written into it:
   Voxling asks you to spell it. A guest is told by the
   whole address, and only that address on the event's page counts as added. A

@@ -411,11 +411,15 @@ def test_without_its_flag_nothing_reaches_the_guests_field(check, monkeypatch):
         def page(self, hwnd, page_only=False):
             return PageItems(url=self.url)
 
+        def fields(self, hwnd):
+            return list(self.controls)  # the controls, with the one that has the focus
+
     book = check.Book(Path("unused.json"), TITLE, DAY, True)
     monkeypatch.setattr(book, "write", lambda: None)
     guests, place = Element(1, "combobox", "Add guests", ref="guests"), Element(2, "field", "Add location", ref="location")
     inner = Inner()
     inner.url = "https://calendar.google.com/calendar/u/0/r/eventedit/M2E1"  # an event's own page is in front
+    inner.controls = [Element(1, "combobox", "Add guests", focused=True)]
     hands = check.Watch(inner, book, None, False)
     hands.page(7, True)
     hands.fill(guests, "x@example.com"), hands.leave(guests), hands.fill(place, "x@example.com")
@@ -439,6 +443,15 @@ def test_without_its_flag_nothing_reaches_the_guests_field(check, monkeypatch):
     # ... where nothing is ever saved, whatever asks for it.
     assert allowed.press(Element(9, "button", "Save", ref="save")) is False and book.step["save_tried"] is True
     assert done[-1] == ("press", "Remove")
+    # Enter goes to whatever has the focus: on a guest's Remove it is let through, on Save it is not, and neither is it
+    # when the focus can't be read.
+    del book.step["save_tried"]
+    inner.controls = [Element(5, "button", "Remove x@example.com from this event", focused=True), Element(9, "button", "Save")]
+    assert allowed.enter(7) is True and done[-1] == ("enter", 7) and "save_tried" not in book.step
+    inner.controls = [Element(5, "button", "Remove x@example.com from this event"), Element(9, "button", "Save", focused=True)]
+    assert allowed.enter(7) is False and book.step.pop("save_tried") is True and done[-1] == ("enter", 7) and len(done) == 8
+    del inner.controls
+    assert allowed.enter(7) is False and book.step["save_tried"] is True and len(done) == 8
 
 
 @pytest.mark.parametrize("lang", ["en", "es", "fr", "nl", "ar"])
@@ -519,27 +532,42 @@ def guest_step(check, monkeypatch, tmp_path, cls=GooglePage, **kw):
 
 
 def test_the_guest_step_tells_where_each_remove_is_and_which_one_it_took(check, monkeypatch, tmp_path):
-    """What the second real run could not tell (24 Dec 2026): which button named Remove got the press. The page here is
-    as that run and the review of it showed it: a guest named by a button, a row and a text, a Remove that is on the line
-    only with the focus there, the meeting's and the notification's own Remove at that height in the other column, and a
-    Close known only by Google's id."""
-    page, code, data, step = guest_step(check, monkeypatch, tmp_path, guest_line=("button", "row", "text"), asks_discard=True)
+    """The page as the third real run read it (24 Dec 2026): the guest named by a row, two buttons and a text; a line
+    440 x 40 px; the guest's own Remove at the line's height, 40 px beyond its end, named in five words with the guest;
+    the organizer listed by a name, with a Remove of their own; the meeting's and the notification's own Remove; and a
+    Close known only by Google's id. That run took nothing: the rule looked inside the line only."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, guest_line=("row", "button", "remove", "text"),
+                                        organizer="Dana Field", asks_discard=True)
     facts = step["facts"]
     assert code == 0 and step["state"] == "done" and facts["added"] and facts["removed"] and "save_tried" not in facts, data
-    assert facts["before"] == {"rows_on_the_page": 0, "removes": 1, "meeting_button": False}  # the notification's
+    assert facts["before"] == {"rows_on_the_page": 0, "rows": [], "removes": 1, "meeting_button": False}  # the notification's
     line = facts["line"]
-    assert line["named_by"] == ["button", "row", "text"] and line["line"] == {"role": "row", "width": 240, "height": 48}
-    assert line["named_inside_the_line"] == 2 and line["rows_on_the_page"] == 1 and line["rows_with_an_address"] == 1
-    assert line["rows_that_can_be_a_guests"] == 1
-    assert line["meeting_button"] is True and line["takes"] is None  # no Remove on the line before the focus is there
+    # The rows of the page by sizes and counts: the organizer's (a name of two words, no address) and the guest's own.
+    assert line["rows"] == [
+        {"width": 440, "height": 40, "words": 2, "with_an_address": False, "can_be_a_guests": True, "google_id": "",
+         "below_the_guests_line_px": -48},
+        {"width": 440, "height": 40, "words": 1, "with_an_address": True, "can_be_a_guests": True, "google_id": "",
+         "below_the_guests_line_px": 0}]
+    assert line["named_by"] == ["row", "button", "button", "text"] and line["line"] == {"role": "row", "width": 440, "height": 40}
+    assert line["named_inside_the_line"] == 1 and line["rows_on_the_page"] == 2 and line["rows_with_an_address"] == 1
+    assert line["rows_that_can_be_a_guests"] == 2 and line["meeting_button"] is True
     assert line["removes"] == [
         {"where": "at its height, beyond an end", "px": 128, "whole_name": False, "words": 2, "names_the_guest": False,
-         "counts_as_theirs": False, "google_id": "xRemRtcBu"},
+         "counts_as_theirs": False, "kind": "", "google_id": "xRemRtcBu"},
         {"where": "at its height, beyond an end", "px": 80, "whole_name": False, "words": 2, "names_the_guest": False,
-         "counts_as_theirs": False, "google_id": ""}]
-    # What each earlier rule pressed on such a page: the notification's own Remove, the nearest at that height.
-    assert line["the_rule_before_took"] == 1 and line["the_second_rule_took"] == 1
-    assert facts["took_out"] == "with the focus on the line" and not {"unmeet", "unnotify"} & set(page.pressed)
+         "counts_as_theirs": False, "kind": "", "google_id": ""},
+        {"where": "not at its height", "px": 28, "whole_name": False, "words": 7, "names_the_guest": False,
+         "counts_as_theirs": False, "kind": "", "google_id": ""},  # the organizer's
+        {"where": "at its height, beyond an end", "px": 40, "whole_name": False, "words": 5, "names_the_guest": True,
+         "counts_as_theirs": True, "kind": "named", "google_id": ""}]
+    # The skill takes the guest's own; so did its two first rules, by the place alone (as on the real page).
+    assert line["takes"] == 3 and line["the_rule_before_took"] == 3 and line["the_second_rule_took"] == 3
+    assert facts["took_out"] == "at once" and not {"unmeet", "unnotify", str(("organizer", "remove"))} & set(page.pressed)
+    # Was the press heard? Each try, how, and after how long: one press here, and the line went.
+    removal = facts["removal"]
+    assert removal["at_first_look"] is True and removal["names_the_guest"] is True
+    assert [t[:2] for t in removal["tries"]] == [["press", True]] and isinstance(removal["tries"][0][2], float)
+    assert removal["tries"][0][3] is True  # the press went out without an error from the app
     assert facts["after"]["still_named_by"] == [] and facts["after"]["rows_on_the_page"] == 0 and facts["after"]["still_listed"] is False
     assert "line_after" not in facts
     # The meeting that came with the guest is still on the page, so it asks whether to discard: the check says Discard.
@@ -550,38 +578,62 @@ def test_the_guest_step_tells_where_each_remove_is_and_which_one_it_took(check, 
     seen = step["page"]
     assert seen["id_names"]["xCancelBu"] == ["", 0, 0] and seen["id_names"]["xRemRtcBu"][0] == ""
     assert seen["id_names"]["xSaveBu"] == ["save", 4, 1]
-    assert seen["removes"] == {"named_so": 1, "begin_so": 2, "with_a_google_id": 1} and "eventedit" in seen["roles_of"]
+    assert seen["removes"] == {"named_so": 0, "begin_so": 4, "with_a_google_id": 1} and "eventedit" in seen["roles_of"]
+
+
+OWN_REMOVE = {"where": "at its height, beyond an end", "px": 40, "whole_name": False, "words": 5, "names_the_guest": True,
+              "counts_as_theirs": True, "kind": "named", "google_id": ""}
+
+
+def tries(facts):
+    return [t[:2] for t in facts["removal"]["tries"]]
 
 
 def test_a_guest_that_stays_listed_is_told_by_counts_and_its_page_is_discarded(check, monkeypatch, tmp_path):
-    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_shows="always", remove_needs="never",
-                                        asks_discard=True)
+    """No press and no key takes the guest out: the result says which button was taken, that each of the three tries
+    left the line there, and that the focus was read on the button before the key."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_needs="never", asks_discard=True)
     facts = step["facts"]
     assert code == 1 and step["state"] == "failed" and facts["added"] and not facts["removed"], data
     assert "still listed after their own Remove was pressed" in facts["why"] and facts["took_out"] == ""
     meeting, notification, own_one = facts["line"]["removes"]  # two in the other column, and the guest's own
-    assert meeting["google_id"] == "xRemRtcBu" and meeting["px"] == 128 and notification["px"] == 80
-    assert own_one == {"where": "inside the line", "px": 0, "whole_name": True, "words": 1, "names_the_guest": False,
-                       "counts_as_theirs": True, "google_id": ""}
+    assert meeting["google_id"] == "xRemRtcBu" and meeting["px"] == 128 and notification["px"] == 80 and own_one == OWN_REMOVE
     assert facts["line"]["takes"] == 2 and facts["line"]["the_rule_before_took"] == 2 and facts["line"]["the_second_rule_took"] == 2
-    assert facts["after"]["still_named_by"] == ["row"] and facts["after"]["rows_on_the_page"] == 1 and facts["after"]["still_listed"]
-    # The line as it reads after the try, and whether the focus was read to be on it.
+    assert tries(facts) == [["press", False], ["press, focus on the line", False], ["enter, focus on the button", False]]
+    assert facts["removal"]["focus_on_the_button"] is True and "save_tried" not in facts
+    assert facts["after"]["still_named_by"] == ["row", "button"] and facts["after"]["rows_on_the_page"] == 1 and facts["after"]["still_listed"]
+    # The line as it reads after the tries, and whether the focus was read to be on it.
     assert facts["line_after"]["takes"] == 2 and facts["focus_on_the_line"] is True
     assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
     assert states(data)["delete"] == "done" and data["left_behind"] == [] and not {"unmeet", "unnotify"} & set(page.pressed)
 
 
+def test_the_guest_step_says_which_try_was_heard(check, monkeypatch, tmp_path):
+    """What the second real run left open: its one press left the guest listed. Was a press heard at all, the second one
+    with the focus asked onto the line, or only the Enter key on the button?"""
+    _page, code, _data, step = guest_step(check, monkeypatch, tmp_path, remove_needs="focus", asks_discard=True)
+    facts = step["facts"]
+    assert code == 0 and facts["removed"] and facts["took_out"] == "at the second press, with the focus on the line", step
+    assert tries(facts) == [["press", False], ["press, focus on the line", True]] and "focus_on_the_button" not in facts["removal"]
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_needs="keys", asks_discard=True)
+    facts = step["facts"]
+    assert code == 0 and facts["removed"] and facts["took_out"] == "by Enter, with the focus on their Remove", step
+    assert tries(facts) == [["press", False], ["press, focus on the line", False], ["enter, focus on the button", True]]
+    assert facts["removal"]["focus_on_the_button"] is True and "save_tried" not in facts
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == [] and page.form is None
+
+
 def test_a_remove_that_the_skill_does_not_take_is_told_by_where_it_is(check, monkeypatch, tmp_path):
-    """Should the real Remove stand beyond the end of the guest's row, the skill leaves it alone, and the result says
-    where it is and how it is named, in counts: enough to settle the rule after one run."""
-    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_at="beyond", remove_says="who", asks_discard=True)
+    """A button that is only called Remove, beyond the end of the guest's row, is left alone, and the result says where it
+    is and how it is named, in counts: enough to settle the rule after one run."""
+    page, code, data, step = guest_step(check, monkeypatch, tmp_path, remove_at="beyond", remove_says="word", asks_discard=True)
     facts = step["facts"]
     assert code == 1 and not facts["removed"] and "no Remove on their own line" in facts["why"], data
-    assert facts["line"]["takes"] is None and len(facts["line"]["removes"]) == 2  # before the focus was on the line
+    assert facts["line"]["takes"] is None and facts["removal"] == {}
     after = facts["line_after"]
     assert after["takes"] is None and facts["focus_on_the_line"] is True
-    assert after["removes"][-1] == {"where": "at its height, beyond an end", "px": 20, "whole_name": False, "words": 2,
-                                    "names_the_guest": True, "counts_as_theirs": True, "google_id": ""}
+    assert after["removes"][-1] == {"where": "at its height, beyond an end", "px": 40, "whole_name": True, "words": 1,
+                                    "names_the_guest": False, "counts_as_theirs": True, "kind": "bare", "google_id": ""}
     assert not [p for p in page.pressed if "unguest" in p] and facts["page_closed"] is True and data["open_pages"] == []
 
 
