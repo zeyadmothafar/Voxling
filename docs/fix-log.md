@@ -46,7 +46,9 @@ actions".
   most). Then Voxling looks: a suggestion that *is* the typed text (the same words, or the one contact line with the typed address)
   is picked at once; the Enter the model asked for is pressed now, not before; and the step's result says what the box holds, what
   new thing on the page shows the text, or that a list is still open. A box that refuses a value is clicked and typed into without
-  another reply; what it held is selected only when the keyboard is seen to be in that box.
+  another reply. Nothing is typed, and nothing it held is selected, before the keyboard is seen to be in that box: in "In the
+  background" the first click goes through the app's accessibility, and where that left the keyboard elsewhere the keys went nowhere
+  (in a mail page they would have been its shortcuts). The real mouse clicks then, after the one question for the whole job.
 - **Not the same again.** The same text does not go into the same box while it is still there or once the page took it, a second
   time only after it was seen not to work and the box was emptied, and never a third time. A run of steps (one to six) done twice in
   a row on a screen that looks the same is not begun a third time. The model is told why; the second such step ends the job with what
@@ -69,6 +71,10 @@ actions".
 | two places from suggestion lists, then search | done, 56 s, 21 steps, 8 replies | done, 14 s, 5 steps, 1 reply |
 | a sign-up form | done, 13 s, 5 steps, 1 reply | done, 13 s, 5 steps, 1 reply |
 | three presses in a settings window | done, 6 s, all quick | done, 6 s, all quick |
+
+These are in "Use my mouse". In "In the background", the mode the app starts with, the three form jobs are done in 15 s, 21 s and
+19 s, with one question for the mouse and keyboard. The first try in that mode found the keys going nowhere (one job of three not
+done, one saved by the model's own second try), which is what the look at the keyboard before typing is for.
 
 **Not reached.** The aims were 60% of steps quick, 1.5 s for the middle step and 4 s for a reply. Typed steps still come from the
 screen model (now together in one reply): 39% of the steps of the five jobs needed no reply, a step takes 2 to 4.6 s, and a reply takes
