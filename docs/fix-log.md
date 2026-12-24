@@ -16,7 +16,8 @@ updated.
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` of 24 Dec and that branch's
 tip of the same day merged in; reviewed once, and the review's blocker and seven faults fixed; not merged into `main`; tried on
-stand-ins only, never in the real Google Calendar, Teams or Outlook).
+stand-ins, and its real check run once in the real Google Calendar, where nothing with a guest was saved; never in the real Teams
+or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
 list of names in the app or during the execution. Can the app type names and check the suggested names from Teams or Gmail calendar
@@ -145,19 +146,34 @@ the safety, consent, calendar-choice and verification tests (1,882 passed, 1 ski
 Four neighbouring tests passed an address the request's words did not hold (three files); their requests now say it, as a
 user's would. The check for "did the user say this address" reads a request's lines once and keeps the answer.
 
+**The first real run** (24 Dec, by the main session, with `--guest-field --guest-lookup`; the user allowed the made-up name).
+Nothing was saved, the check's event was deleted and read as gone, and no page was left open; 50.6 s in all.
+- The look-up on a blank new-event page works on the real page: it opened, showed its guests field, was emptied and closed by
+  its own Close with no question about discarding, in 7.8 s. Putting the name in through accessibility brought no list; the
+  keys were needed, and the look-up fell back to them by itself. The made-up name got no line (0 with an address, 0 without),
+  and the guest stayed "unknown", as it must for nobody's name.
+- On the check's own event the made-up address was added and listed by its address, the made-up name got an empty list that
+  held and settled, and the field was emptied. The page names the account it is signed in to. Leaving that page asked whether
+  to discard; Discard was known and pressed.
+- The step still counts as failed, for a reason that is not this branch's: the guest's own Remove was not taken. On the real
+  page it is a button named with the whole address, at the row's height, 40 px beyond the row's end. The Google guests session
+  is changing that rule.
+- Still not seen: how a line of the list reads for a name that exists. A made-up name has none and no check may type a real
+  one, so only the user's own trial can show it.
+
 **Only the real apps can show**
-- Whether a blank new-event page opens at `/r/eventedit`, shows its guests field to UI Automation, and closes again without a
-  question about discarding.
-- Whether the page names its account (the check with `--guest-field` now says yes or no, never the address), and how the
-  organiser's line reads on a saved event's card. No check can show the second without saving a guest, which no check does;
-  where neither is there, a guest list is told as "could not confirm" rather than as checked.
+- Seen in that run: a blank new-event page opens at `/r/eventedit`, shows its guests field to UI Automation, and closes again
+  without a question about discarding.
+- Seen in that run: the page names its account (the check says yes or no, never the address). Not seen: how the organiser's
+  line reads on a saved event's card. No check can show that without saving a guest, which no check does; where the card does
+  not mark it and the account is not named, a guest list is told as "could not confirm" rather than as checked.
 - What the list under the guests field reads as: the role of a line, whether a line holds the address beside the name, and
-  whether a name put in the field through accessibility opens the list at all or needs keys. The check
-  (`scripts/real_checks/google_calendar.py --guest-field`) now counts that list for a made-up name, also when the guest's Remove
-  did not work (as in the first real run with that flag); it was not run with `--real` from this branch. With `--guest-lookup`
-  beside it (off unless given, and only when the user allows it too) the check does the skill's own look-up of that made-up name
-  on a blank new-event page, which is closed again and never saved: the one run that shows the first point above.
-  For nobody's name the list is most likely empty: the shape of a real line shows only with a name of someone the account knows.
+  whether a name put in the field through accessibility opens the list at all or needs keys (seen: it needs keys). The check
+  (`scripts/real_checks/google_calendar.py --guest-field`) counts that list for a made-up name, also when the guest's Remove
+  did not work; this session never ran it with `--real`. With `--guest-lookup` beside it (off unless given, and only when the
+  user allows it too) the check does the skill's own look-up of that made-up name on a blank new-event page, which is closed
+  again and never saved. For nobody's name the list is empty: the shape of a real line shows only with a name of someone the
+  account knows.
 - How a saved event's card lists its guests (by address or by name, and the organiser's own line).
 - Whether the card window keeps the keyboard where it was on a real desktop, and takes it on a click into a box.
 
