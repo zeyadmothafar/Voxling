@@ -18,12 +18,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from tests.google_page import day_text
 from tests.teams_page import LABELS, TeamsApp, TeamsWindow
 from tests.test_calendar_check import WORDS, at
 from tests.test_calendar_events import zone
@@ -51,10 +52,11 @@ LAUNCHER = "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2F
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     for module, values in ((ef, {"GAP_S": 0.001, "STEADY_S": 0.02, "SET_S": 2.0, "STRAY_S": 1.0, "READ_S": 0.3, "LOOK_S": 2.0,
-                                 "SPARE_S": 0.05, "NEW_FORM_S": 0.3, "LOAD_S": 0.5, "WEB_SAVE_S": 0.3, "BEFORE_S": 0.5}),
+                                 "SPARE_S": 0.05, "NEW_FORM_S": 0.3, "LOAD_S": 0.5, "WEB_SAVE_S": 0.3, "BEFORE_S": 0.5,
+                                 "AGAIN_S": 1.0}),
                            (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
                            (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001,
-                                 "_WORKED": {}}),
+                                 "RELOAD_S": 0.05, "_WORKED": {}}),
                            (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW})):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value, raising=False)
@@ -79,14 +81,29 @@ class Window(TeamsWindow):
     As it was in the second check against it, the same day: ``dead_calendar`` with ``click_opens``: the Calendar button
     takes the press of UI Automation and nothing happens, and a click in the window opens the view; ``dead_moves``: the
     same of next and previous; ``settles``: so many readings after the form closed the window is still drawing, each
-    one different from the last."""
+    one different from the last.
+
+    As it was in the third check against it: ``shows_on_load``: a saved event shows on its week only when that week
+    has been drawn so many times since Save (2: not when the calendar first goes there, and once it has been left and
+    come back to); ``shows_after_today``: only once the calendar has shown today's week since Save (an event that takes
+    its time). ``more_at``: where a "+1 more" is that hides no event of the day (the real Teams had such a name in
+    every week): "above" the hours, at the "side" of them, in an "event"'s own box, under an "other day"'s heading; or
+    on the "day" itself. ``heads``: the days have headings. ``folds``: in a week, of events of one day at one time only
+    the first shows, with a "+1 more" beside it; the Day view shows them all. ``view_list``: the views are in a list
+    that a button named for the view showing opens; ``dead_views``: which takes the press and opens nothing, as a
+    button that opens a list does in a real browser, and opens for a click."""
 
     def __init__(self, entries=(), *, dead_calendar=False, new_button="New event", read_s=0.0, url="https://teams.microsoft.com/v2/",
                  closes_after=0.0, fill_s=0.0, save_keeps=False, cut_form=False, save_role="button", save_name="",
                  unnamed_save=False, save_after=0.0, two_saves=False, unnamed_title=False, click_opens=False,
-                 dead_moves=False, settles=0, **kw):
+                 dead_moves=False, settles=0, shows_on_load=0, shows_after_today=False, more_at="", heads=False,
+                 folds=False, view_list=False, dead_views=False, **kw):
         kw = {"at": TODAY, **kw}
         super().__init__(entries, **kw)
+        self.shows_on_load, self.shows_after_today, self.more_at, self.heads = shows_on_load, shows_after_today, more_at, heads
+        self.folds, self.view_list, self.list_open, self.dead_views = folds, view_list, False, dead_views
+        self.held: tuple | None = None  # the saved event, while the calendar does not show it yet
+        self.loads = 0  # how often its week was drawn since Save
         self.dead_calendar, self.new_button, self.read_s, self.url = dead_calendar, new_button, read_s, url
         self.closes_after, self.fill_s, self.save_keeps = closes_after, fill_s, save_keeps
         self.cut_form, self.save_role, self.save_name, self.unnamed_save = cut_form, save_role, save_name, unnamed_save
@@ -110,6 +127,70 @@ class Window(TeamsWindow):
     def _store(self):
         super()._store()
         self.drawing = self.settles
+        if self.shows_on_load or self.shows_after_today:
+            self.held, self.loads = self.entries[-1], int(self._week(self.at) == self._week(self.entries[-1][1]))
+
+    @staticmethod
+    def _week(day):
+        return day - timedelta(days=day.weekday())
+
+    def _turned(self) -> None:
+        """The calendar shows other days now."""
+        if self.held is None:
+            return
+        if self._week(self.at) == self._week(self.held[1]):
+            self.loads += 1
+        if (self.shows_on_load and self.loads >= self.shows_on_load) or (
+                self.shows_after_today and self._week(self.at) == self._week(TODAY)):
+            self.held = None
+
+    def _folded(self) -> dict:
+        """{the event that shows: the ones of its day behind it}, in a view of more days than one."""
+        out: dict = {}
+        if not self.folds or self.view == "day":
+            return out
+        for e in self.entries:
+            front = next((k for k in out if k[1] == e[1] and k[2] < e[3] and e[2] < k[3]), None)
+            out.setdefault(front if front is not None else e, [])
+            if front is not None:
+                out[front].append(e)
+        return {k: v for k, v in out.items() if v}
+
+    def _more(self, out) -> None:
+        """What the calendar has besides its events: headings of its days, "+1 more", its list of views."""
+        days = {"day": 1, "week": 7, "work week": 5, "month": 31}[self.view]
+        first, width = self.first(), 1000 // min(days, 7)
+
+        def add(role, name, rect, ref="", hours=False):
+            e = Element(len(out.items) + 4000, role, name, rect=rect, screen_rect=rect, ref=(self, ref or name))
+            out.items.append(e)
+            if hours and not 100 <= rect[1] < 1000:  # among the hours, and scrolled out of view
+                out.offscreen.add(e.n)
+
+        def column(day) -> int:
+            return 100 + (day - first).days * width
+
+        if self.heads and self.view != "month":
+            for i in range(days):
+                add("text", day_text(first + timedelta(days=i), "dddd, MMMM d, yyyy", "en"), (100 + i * width, 62, width - 5, 16))
+        for front, behind in self._folded().items():
+            if 0 <= (front[1] - first).days < days:
+                add("button", f"+{len(behind)} more", (column(front[1]) + 4, 100 + front[2] * 100 // 60 - self.top + 52, 60, 16),
+                    hours=True)
+        if self.more_at and 0 <= (DAY - first).days < days:
+            boxes = [i.screen_rect for i in out.items if cc.is_entry(i)]
+            other = column(DAY) + width if (DAY - first).days + 1 < days else column(DAY) - width
+            box = boxes[0] if boxes else (0, 0, 0, 0)  # "event": in the first event's own box
+            add("button", "+1 more", {"above": (column(DAY) + 4, 82, 60, 14), "side": (20, 300, 50, 16),
+                                       "event": (box[0] + 4, box[1] + 4, 30, 12),
+                                       "other day": (other + 4, 400, 60, 16), "day": (column(DAY) + 4, 400, 60, 16)}[self.more_at],
+                hours=self.more_at == "event")
+        if self.view_list:
+            unit = WORDS[self.lang][4][self.view]
+            add("button", unit.capitalize(), (700, 5, 60, 30), "views")
+            if self.list_open:
+                for i, name in enumerate(("Day", "Work week", "Week", "Month")):
+                    add("menuitem", name, (700, 40 + i * 30, 100, 28), "view " + name)
 
     def _moves(self, item) -> bool:
         _cal, nxt, prv = WORDS[self.lang][:3]
@@ -118,16 +199,19 @@ class Window(TeamsWindow):
     def click(self, hwnd, item):
         """A click sent to the window at the control's place: what a click by hand does there."""
         assert self.new is None, "nothing is clicked while a form is open"
-        assert item.name == WORDS[self.lang][0] or self._moves(item), "only the Calendar button, next and previous are clicked"
-        self.clicked.append(item.name)
+        ref = item.ref[1] if isinstance(item.ref, tuple) else ""
+        views = ref == "views" or item.name == "Day"
+        assert item.name == WORDS[self.lang][0] or self._moves(item) or views, \
+            "only the Calendar button, next, previous and the calendar's views are clicked"
+        self.clicked.append("views" if ref == "views" else item.name)
         if item.name == WORDS[self.lang][0]:
             self.showing = self.showing or self.click_opens
             return True
-        was, self.dead_moves = self.dead_moves, False
+        was, self.dead_moves, views_were, self.dead_views = self.dead_moves, False, self.dead_views, False
         try:
             return bool(self.press(item))
         finally:
-            self.dead_moves = was
+            self.dead_moves, self.dead_views = was, views_were
             self.pressed.pop()  # it was clicked, not pressed
 
     def _form(self):
@@ -155,7 +239,13 @@ class Window(TeamsWindow):
                          Element(2, "button", name, screen_rect=(100, 200, 200, 40), ref=(self, "web app"))]
             out.url = LAUNCHER if self.launcher else "https://login.microsoftonline.com/common/oauth2/authorize"
             return out
-        out = super().page(hwnd, page_only)
+        every = self.entries
+        hidden = [e for behind in self._folded().values() for e in behind] + ([self.held] if self.held is not None else [])
+        self.entries = [e for e in every if not any(e is h for h in hidden)]
+        try:
+            out = super().page(hwnd, page_only)
+        finally:
+            self.entries = every
         if self.new is not None:
             title = LABELS[self.lang][0]
             if self.unnamed_title:
@@ -166,6 +256,8 @@ class Window(TeamsWindow):
         if self.new is None and self.showing and self.new_button and not out.error:
             out.items.append(Element(len(out.items) + 2000, "button", self.new_button, rect=(260, 5, 120, 30),
                                      screen_rect=(260, 5, 120, 30), ref=(self, "new event")))
+        if self.new is None and self.showing and not out.error and not self.form:
+            self._more(out)
         if self.new is None and self.drawing > 0 and not out.error:  # still drawing: fewer of these with every reading
             out.items += [Element(3000 + i, "text", f"row {i}", screen_rect=(100, 300 + i, 200, 1), ref=(self, "row"))
                           for i in range(self.drawing * 40)]
@@ -212,7 +304,18 @@ class Window(TeamsWindow):
         if self.new is None and self.dead_moves and self._moves(item):
             self.pressed.append(item.name)
             return True
-        return super().press(item)
+        if ref == "views":
+            self.pressed.append("views")
+            self.list_open = self.list_open != (not self.dead_views)  # one that is dead takes the press and stays shut
+            return True
+        if isinstance(ref, str) and ref.startswith("view "):
+            self.list_open = False
+        was = self.at, self.view
+        try:
+            return super().press(item)
+        finally:
+            if (self.at, self.view) != was:
+                self._turned()
 
     def fill(self, item, text):
         if self.fill_s:
@@ -1385,3 +1488,135 @@ def test_in_the_tab_a_calendar_button_that_ignores_the_press_is_clicked_and_the_
     seen = [r.getMessage() for r in caplog.records if r.getMessage().startswith("calendar view:")]
     assert len(seen) == 1 and "showing" in seen[0] and "calendar_ways press:same+click:view" in seen[0], seen
     assert TITLE not in seen[0]
+
+
+# =========================================================================== 7. the third check against the real Teams
+#
+# 24 Dec 2026, 18:57: the Calendar view opened by the click, the event was made, found on its day and deleted. But the
+# make ended "could not be confirmed" after 12.7 s, with the event on its day three seconds later: it was not there for
+# the seven seconds of the look after Save, and it was there once the week had been left and come back to. And every
+# look that found nothing said "the calendar hides some of that day's events": the real Teams has a "+N more" somewhere
+# in every week it shows, whatever it belongs to.
+
+
+def test_an_event_that_shows_once_its_week_is_drawn_again_is_confirmed_in_the_same_look(monkeypatch, caplog):
+    window = Window(hwnd=5, kind="fields", shows_on_load=2)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams")
+    assert out["verified"] is True and out["data"]["saved"] is True and MADE in window.entries, out
+    seen = looks(caplog)
+    assert len(seen) == 1 and "found" in seen[0] and "reloads 1" in seen[0], seen  # one look: a turn away, and back
+    assert window.pressed.count("Save") == 1
+
+
+def test_an_event_that_takes_its_time_is_found_on_one_more_look_at_its_day(monkeypatch, caplog):
+    """Not there for the whole first look, turn or no turn; there by the time today was looked at for it."""
+    window = Window(hwnd=5, kind="fields", shows_after_today=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams")
+    assert out["verified"] is True and out["data"]["saved"] is True and not out["data"].get("unconfirmed"), out
+    seen = looks(caplog)
+    assert [line.split()[2] for line in seen] == ["absent", "absent", "found"], seen  # its day, today, its day once more
+    assert window.pressed.count("Save") == 1 and window.entries.count(MADE) == 1  # looked for again, never made again
+
+
+def test_an_event_that_never_shows_is_still_not_confirmed_and_is_not_made_again(monkeypatch, caplog):
+    window = Window(hwnd=5, kind="fields", shows_on_load=99)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams")
+    assert out.get("verified") is not True and out["data"].get("unconfirmed") and not out["data"].get("saved"), out
+    assert len(looks(caplog)) == 3 and window.pressed.count("Save") == 1
+
+
+OTHER = at(DAY, "19:00", "20:00", "Review")  # another event of that day, at that very time
+
+
+@pytest.mark.parametrize("where", ["above", "side", "event", "other day"])
+def test_a_more_that_can_not_hide_the_event_does_not_keep_the_look_from_saying_not_there(monkeypatch, caplog, where):
+    """The real Teams, 23 and 24 Dec 2026: "+N more" somewhere in every week, and so never "not there"."""
+    window = Window([OTHER], hwnd=5, kind="fields", more_at=where, heads=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my Teams calendar?", title=TITLE, when=WHEN, app="teams")
+    seen = looks(caplog)  # one look for each name it can have ("dummy event", "dummy")
+    assert seen and all(line.split()[2] == "absent" and "collapsed" not in line for line in seen), seen
+    assert "more all 1" in seen[0] and "on_day" not in seen[0], seen  # where it is, in counts
+    assert out["data"].get("found") is False and "Day" not in window.pressed, out
+
+
+def test_a_more_on_the_day_itself_still_keeps_it_from_saying_not_there(monkeypatch, caplog):
+    window = Window([OTHER], hwnd=5, kind="fields", more_at="day", heads=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my Teams calendar?", title=TITLE, when=WHEN, app="teams")
+    seen = looks(caplog)
+    assert seen[0].split()[2] == "unknown" and "collapsed True" in seen[0] and "on_day 1" in seen[0], seen
+    assert "day_view none" in seen[0] and out["data"].get("found") is None and out["summary"].startswith("Not known"), out
+
+
+def test_a_more_whose_place_the_page_does_not_tell_counts_for_the_day(monkeypatch):
+    """No heading says which day a column is: then it may be the event's."""
+    window = Window([OTHER], hwnd=5, kind="fields", more_at="other day")  # no headings
+    got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "unknown" and got.facts["collapsed"] is True and "on_day 1" in got.facts["more"], got
+
+
+@pytest.mark.parametrize("how", ["button", "list", "list by a click"])
+def test_events_at_one_time_that_the_week_folds_away_are_looked_for_in_the_day_view(monkeypatch, caplog, how):
+    """An event of the same day at the same time was there before (what an earlier run had left): the week shows one
+    of them and "+1 more". Found in the Day view, never "not there" from the week. In a real Chrome the button that
+    opens the list of views took the press of UI Automation and opened nothing: it is clicked then."""
+    window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, day_button=how == "button",
+                    view_list=how != "button", dead_views=how == "list by a click")
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my Teams calendar?", title=TITLE, when=WHEN, app="teams")
+    seen = looks(caplog)
+    assert out["verified"] is True and out["data"]["found"] is True, (out, seen)
+    assert len(seen) == 1 and "folded week" in seen[0] and f"day_view {how.split()[0]}" in seen[0] and "view day" in seen[0], seen
+    assert window.view == "day" and window.list_open is False
+    # the way that opened the list comes first for Day in it
+    assert window.clicked == (["views", "Day"] if how == "list by a click" else []), window.clicked
+
+
+def test_an_event_that_is_not_among_the_folded_ones_is_not_there_once_the_day_view_was_read(monkeypatch, caplog):
+    third = at(DAY, "19:00", "20:00", "Standup")
+    window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, day_button=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.check("is the dummy event on my Teams calendar?", title=TITLE, when=WHEN, app="teams")
+    seen = looks(caplog)
+    assert seen[0].split()[2] == "absent" and "folded week" in seen[0] and "day_view button" in seen[0], seen
+    assert all(line.split()[2] == "absent" for line in seen) and window.pressed.count("Day") == 1, seen
+    assert out["data"].get("found") is False and window.view == "day", out
+
+
+def test_a_list_of_views_without_day_is_shut_again_and_nothing_is_said_of_the_day(monkeypatch):
+    window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, view_list=True)
+    app = App(window)
+    real = window._more
+
+    def no_day(out):  # the list as this Teams has it: no Day in it
+        real(out)
+        out.items = [i for i in out.items if i.name != "Day"]
+
+    window._more = no_day
+    got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "unknown" and got.facts["day_view"] == "list without Day", got
+    assert window.pressed.count("views") == 1 and window.clicked == ["views"]  # each way once: the second shut it again
+    assert window.list_open is False and window.view == "week"
+
+
+def test_a_new_event_behind_another_of_that_time_is_confirmed_in_the_day_view(monkeypatch, caplog):
+    """The next real run, if what the second one left is still there: same day, same time."""
+    window = Window([OTHER], at=DAY, hwnd=5, kind="fields", folds=True, heads=True, view_list=True)
+    desk = Desk(App(window), monkeypatch)
+    with caplog.at_level(logging.INFO, logger="voxling"):
+        out = desk.say(app="teams")
+    seen = looks(caplog)
+    assert out["verified"] is True and out["data"]["saved"] is True, (out, seen)
+    assert len(seen) == 1 and "folded week" in seen[0] and "reloads" not in seen[0], seen  # one look, and no turn for it
+    assert window.entries == [OTHER, MADE] and window.pressed.count("Save") == 1

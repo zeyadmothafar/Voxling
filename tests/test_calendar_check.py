@@ -113,8 +113,9 @@ class Calendar:
 
         add("button", "Chat", (0, 60, 60, 50))
         add("button", cal, (0, 120, 60, 50))
-        for role, name in self.extra:
-            add(role, name, (900, 5, 200, 20))
+        for role, name, *where in self.extra:
+            # "+2 more" with no place given: at the edge of the hours, in no event's box, where it can hide an event
+            add(role, name, where[0] if where else (1090, 104, 10, 16) if cc._MORE.match(cc._flat(name)) else (900, 5, 200, 20))
         if self.form:
             add("field", "Add title", (100, 60, 400, 30))
             add("combobox", "Start time", (100, 100, 100, 30))

@@ -229,8 +229,19 @@ draft releases.
   be confirmed. Now, when a press changes nothing, Voxling clicks the button
   inside the Teams window without moving your mouse, and does the same for next
   and previous week. It says the calendar opened only after reading one, and
-  when nothing works you hear once that the Calendar view did not open. Not yet
-  confirmed on the real Teams.
+  when nothing works you hear once that the Calendar view did not open. A third
+  check against the real Teams opened its calendar this way.
+- **A saved Teams event is confirmed, and "+2 more" no longer stops Voxling
+  from saying whether an event is there.** In a third check against the real
+  Teams the event was made, found and deleted, and Voxling still said that it
+  could not confirm the save and could not tell whether the event was gone.
+  The new event did not show on its week for seven seconds, and the calendar
+  has a "+N more" somewhere in every week. Now Voxling turns to the next week
+  and back once while it waits, and looks at the day once more before it gives
+  up. A "+N more" that cannot hide the event (above the hours, at the side, on
+  another day) is left out of it. When events of that day really are folded
+  away, Voxling opens the Day view, which shows them all, before it says "not
+  there". Not yet confirmed on the real Teams.
 - **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
   Outlook on the web or Google Calendar to that day in a few seconds.
 - **"The same on my Gmail calendar" makes the event there.** An event was made in

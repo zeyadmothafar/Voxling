@@ -610,7 +610,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 4
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 5
 
 
 # =========================================================================== after the second run against the real Teams
@@ -748,7 +748,103 @@ def test_a_click_is_let_through_for_the_calendar_button_next_and_previous_only(m
             assert hands.click(5, Element(3, "button", "", automation_id="ef56c0de-36fc-4ef8-b417-3d82ba9d073c")) is True
             assert hands.click(5, Element(4, "button", "Go to next week January 4, 2027")) is True
             assert hands.click(5, Element(5, "button", "Go to previous week December 21, 2026")) is True
-        assert len(sent) == 4 and check.acts == {"click": 4} and check.spent["click_sent"][0] == 4
-        assert dict(check.refused) == {"after its step ended": 1, mod.NOT_CALENDAR: 9}
+            # the calendar's own views, by their whole name: the button named for the view that shows, and Day
+            assert hands.click(5, Element(6, "button", "Week")) is True and hands.click(5, Element(7, "menuitem", "Day")) is True
+            assert hands.click(5, Element(8, "button", "Day off, 9:00 AM to 10:00 AM")) is False
+            assert hands.click(5, Element(9, "text", "Week")) is False
+        assert len(sent) == 6 and check.acts == {"click": 6} and check.spent["click_sent"][0] == 6
+        assert [row[3] for row in check.trail] == ["calendar", "calendar", "next", "prev", "views", "day view"]
+        assert dict(check.refused) == {"after its step ended": 1, mod.NOT_CALENDAR: 11}
     finally:
         back()
+
+
+# =========================================================================== after the third run against the real Teams
+#
+# 24 Dec 2026, 18:57: made, found and deleted, and the check ended as if something were left. Its own sentences ("is the
+# event X on ...") made the skills look for "event X" first, a whole look for nothing each time; it called a look after
+# a make that could not be confirmed a fault; and its look after Delete said "the calendar hides some of that day's
+# events" of a "+N more" that the real Teams has in every week.
+
+
+def test_each_question_of_the_check_is_one_look_and_the_presses_are_told_with_their_seconds(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    by = {s["step"]: s for s in result["steps"]}
+    assert all(s["state"] == "ok" for s in result["steps"]), states(result)
+    assert by["app_check_again"]["looks"] == 0 and by["app_check_again"]["facts"]["after"] == "saved"
+    assert by["app_look"]["looks"] == 1 and by["app_gone"]["looks"] == 1
+    assert by["app_delete"]["looks"] == 2, by["app_delete"]["log"]  # the event before Delete, its place after: no other name
+    trail = by["app_delete"]["presses"]
+    assert [row[3] for row in trail] == ["own event", "delete", "delete"] and all(row[2] == "press" and row[4] == "ok" for row in trail), trail
+    assert all(isinstance(row[0], float) and isinstance(row[1], float) for row in trail) and trail == sorted(trail, key=lambda r: r[0])
+    assert [row[3] for row in by["app_make"]["presses"]] == ["save", "next", "next"], by["app_make"]["presses"]  # two weeks on
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Budget" not in text and mod.PREFIX not in text  # kinds and seconds, never a name
+
+
+def test_a_look_right_after_a_make_that_could_not_be_confirmed_is_right_and_its_answer_counts(monkeypatch, tmp_path):
+    """The third real run: "unconfirmed" after 12.7 s, and the event on its day three seconds later. Then the check
+    right after has to look, and what it finds is the answer."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", shows_on_load=99)  # not while the make looks
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    real = check.step
+
+    async def step(name, *a, **k):
+        out = await real(name, *a, **k)
+        if name == "app_make":
+            desktop.held = None  # and it is there a moment later
+        return out
+
+    check.step = step
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    by = {s["step"]: s for s in result["steps"]}
+    assert got["app_make"] == "unconfirmed" and by["app_make"]["facts"]["save"] == "unconfirmed", by["app_make"]
+    again = by["app_check_again"]
+    assert again["state"] == "ok" and again["facts"]["looked_again"] == 1 and again["facts"]["after"] == "unconfirmed", again
+    assert again["facts"]["verified"] is True
+    assert got["app_look"] == "ok" and got["app_delete"] == "ok" and got["app_gone"] == "ok", got
+    assert desktop.entries == [THEIRS] and result["left_behind"] == []
+    assert result["verdict"]["not_ok"] == {"app_make": "unconfirmed"}
+
+
+def test_a_look_after_an_unconfirmed_make_that_finds_nothing_is_not_ok(monkeypatch, tmp_path):
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", shows_on_load=99)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_check_again"]["state"] == "unconfirmed" and by["app_check_again"]["facts"]["looked_again"] >= 1
+    assert "app_delete" not in by and len(result["left_behind"]) == 1  # never seen: nothing is deleted unseen, and it is named
+
+
+def test_a_more_that_hides_nothing_of_the_day_does_not_keep_the_check_from_seeing_it_gone(monkeypatch, tmp_path):
+    """The real Teams has a "+N more" in every week: over the hours, here. The event has a time of day."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", more_at="above", heads=True)
+    desktop_day = DAY
+
+    def more(out, real=desktop._more):  # on the check's own day, which is not the tests' usual one
+        import tests.test_teams_calendar as t
+
+        was, t.DAY = t.DAY, desktop_day
+        try:
+            real(out)
+        finally:
+            t.DAY = was
+
+    desktop._more = more
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][-1])
+    assert result["left_behind"] == [] and desktop.entries == [THEIRS]
+    assert any("more all 1 above 1" in line for line in result["steps"][-1]["log"]), result["steps"][-1]["log"]
