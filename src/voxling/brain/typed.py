@@ -10,7 +10,8 @@ turn after turn.
 * ``offered`` picks the one suggestion that *is* the typed text (the address itself, or the one contact that has it),
   so the worker can take it at once. Anything less sure is left to the model, with the suggestions named.
 * ``Repeats`` knows the steps so far by what they were done to and what the window showed. A run of steps that was
-  done twice in a row on the same screen is not started a third time.
+  done twice in a row on the same screen is not started a third time; one step by itself only when it changed nothing
+  both times (a third Backspace or arrow key is not "the same again": each one did something).
 
 Nothing here logs or keeps a text longer than the job: the worker drops both with the job.
 """
@@ -54,20 +55,30 @@ class Typing:
     def __init__(self) -> None:
         self._seen: dict[tuple[Hashable, str], Typed] = {}
 
-    def why_not(self, box: Hashable, text: str, holds: str | None) -> str:
-        """Why this text should not be typed into this box now ("" = go ahead). ``holds`` is what the box holds at
-        this moment (None when it cannot be read)."""
+    def why_not(self, box: Hashable, text: str, has: bool | str | None) -> str:
+        """Why this text should not be typed into this box now ("" = go ahead). ``has``: does the box hold the text
+        at this moment (what it holds, as text, will do; None when that cannot be told)."""
         want = fold(text)
         rec = self._seen.get((box, want))
         if rec is None or not want:
             return ""
+        if isinstance(has, str):
+            has = want in fold(has)
         if rec.state == "chip":  # the page made something of it and emptied the box
             return IN_ALREADY.format(how=rec.how or "the page took it")
-        if holds is not None and want in fold(holds):
+        if has or (has is None and rec.state == "holds"):
             return IN_ALREADY.format(how=rec.how or "the box holds it") if rec.state == "holds" else STILL_THERE
         if rec.times >= MOST:
             return TWICE
         return ""  # seen to fail, and the box is empty or holds something else: once more
+
+    def state(self, box: Hashable, text: str) -> str:
+        rec = self._seen.get((box, fold(text)))
+        return rec.state if rec is not None else ""
+
+    def forget(self, box: Hashable, text: str) -> None:
+        """What the page made of this text is on the page no more (another chat, another event): a new start."""
+        self._seen.pop((box, fold(text)), None)
 
     def note(self, box: Hashable, text: str, state: str, how: str = "") -> Typed:
         rec = self._seen.setdefault((box, fold(text)), Typed())
@@ -97,26 +108,29 @@ def offered(text: str, names: Sequence[str]) -> int | None:
 
 
 class Repeats:
-    """The steps of a job as (what, on what, with what text, what the window showed). The same run of steps twice in a
-    row is how a job goes round in a circle; ``third`` says when a step would start it once more."""
+    """The steps of a job as (what, on what, with what text, what the window showed), each with whether it changed
+    anything in the window's picture. The same run of steps twice in a row is how a job goes round in a circle;
+    ``third`` says when a step would start it once more."""
 
     def __init__(self) -> None:
-        self._done: list[Hashable] = []
-
-    def second(self, sig: Hashable) -> bool:
-        """Would this be the very same step as the last one, on a screen that looks the same?"""
-        return bool(self._done) and self._done[-1] == sig
+        self._done: list[tuple[Hashable, bool]] = []
 
     def third(self, sig: Hashable) -> bool:
-        """Would this step begin a third round of a run of steps that was just done twice?"""
+        """Would this step begin a third round of what was just done twice? One step by itself: only when it changed
+        nothing either time (the window is told apart coarsely, and a third Backspace, arrow key or Tab each does
+        its small thing). A run of two to ``CYCLE`` steps: when it came back twice to a window that looks the same."""
         done = self._done
-        for k in range(1, CYCLE + 1):
-            if len(done) >= 2 * k and done[-k:] == done[-2 * k:-k] and done[-k] == sig:
+        if len(done) >= 2 and done[-1] == done[-2] == (sig, False):
+            return True
+        sigs = [s for s, _moved in done]
+        for k in range(2, CYCLE + 1):  # (one step over and over is no run of several: the rule above is for it)
+            if len(sigs) >= 2 * k and sigs[-k:] == sigs[-2 * k:-k] and sigs[-k] == sig and len(set(sigs[-k:])) > 1:
                 return True
         return False
 
-    def did(self, sig: Hashable) -> None:
-        self._done.append(sig)
+    def did(self, sig: Hashable, moved: bool = False) -> None:
+        """A step that was carried out; ``moved``: the window's picture, at its full size, changed with it."""
+        self._done.append((sig, bool(moved)))
         del self._done[:-6 * CYCLE]
 
 

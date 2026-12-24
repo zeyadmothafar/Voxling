@@ -24,7 +24,7 @@ from voxling.brain.screen_worker import ScreenWorker
 from voxling.brain.typed import AGAIN, IN_ALREADY, STILL_THERE, TWICE, Repeats, Typing, came_up, offered
 from voxling.core.config import Settings
 from voxling.core.safety import SafetyGate
-from voxling.core.types import ActionResult, Element, ElementTable, Frame, WindowInfo
+from voxling.core.types import ActionResult, Display, Element, ElementTable, Frame, WindowInfo
 
 GUEST = "sam@example.com"
 
@@ -49,6 +49,9 @@ class Page:
         self.row = 0  # a list in which the arrow keys move
         self.pointer = (0, 0)
         self.released = 0
+        self.box_h = 24  # the guests box's height in the picture
+        self.scale = 1.0  # the display's scaling
+        self.tiny = 0  # a small thing in the picture that some keys move (a caret, a highlight)
 
     # ---- the page itself
     def offering(self) -> bool:
@@ -67,7 +70,8 @@ class Page:
                            screen_rect=(rect[0] + 100, rect[1] + 50, rect[2], rect[3]), actions=frozenset(acts))
 
         out = [el(1, "field", "Add title", (20, 20, 200, 24), self.title, ("set_value", "focus"), self.focus == "title"),
-               el(2, "field", "Add guests", (20, 60, 200, 24), self.text, ("set_value", "focus"), self.focus == "guests"),
+               el(2, "field", "Add guests", (20, 60, 200, self.box_h), self.text, ("set_value", "focus"),
+                  self.focus == "guests"),
                el(3, "button", "Save", (20, 240, 60, 24))]
         if self.offering():
             out.append(el(4, "row", self.suggestion.format(text=self.text), (20, 86, 200, 22), None, ("select",)))
@@ -141,6 +145,8 @@ class Page:
                         self.take()
                 elif e.key == "down":
                     self.row += 1
+                elif e.key in ("backspace", "tab", "right"):
+                    self.tiny += 1
             elif e.kind == "key_up":
                 self.held.discard(e.key)
 
@@ -155,6 +161,9 @@ class PageScreen(Screen):
         super().__init__()
         self.page = page
 
+    def displays(self):
+        return [Display(id=1, x=0, y=0, width=800, height=600, primary=True, scale=self.page.scale)]
+
     def grab(self, display=None, *, max_edge=1280, quality=70):
         self.seq += 1
         img = Image.new("RGB", (800, 600), "white")
@@ -162,6 +171,8 @@ class PageScreen(Screen):
         for i, part in enumerate(self.page.stamp()):
             h = zlib.crc32(repr(part).encode())
             d.rectangle((120 + 50 * i, 200, 150 + 50 * i, 230 + h % 40), fill=(h % 200, (h >> 8) % 200, (h >> 16) % 200))
+        if self.page.tiny:  # two pixels wide: there at full size, lost in a coarse look at the window
+            d.rectangle((400 + 4 * self.page.tiny, 300, 401 + 4 * self.page.tiny, 301), fill="black")
         buf = io.BytesIO()
         img.save(buf, "PNG")
         return Frame(jpeg=buf.getvalue(), width=800, height=600, region=(0, 0, 800, 600), display_id=1, seq=self.seq)
@@ -424,6 +435,14 @@ def test_repeats_tell_a_third_round():
     assert not one.third("k")
     one.did("k")
     assert one.third("k") and not one.third("other")
+    moving = Repeats()  # one step by itself is "the same again" only when it changed nothing either time
+    for _ in range(5):
+        assert not moving.third("backspace")
+        moving.did("backspace", True)
+    moving.did("backspace", False)
+    assert not moving.third("backspace")
+    moving.did("backspace", False)
+    assert moving.third("backspace")
 
 
 def test_what_was_typed_where():
@@ -517,3 +536,296 @@ def test_what_is_typed_is_never_in_the_log(caplog):
 def test_a_click_into_a_text_box_puts_the_keyboard_there(role, acts, want):
     e = Element(n=1, role=role, name="Add guests", rect=(0, 0, 100, 20), actions=frozenset(acts))
     assert choose_click_action(e) == want
+
+
+# --------------------------------------------------------------------------- what a review of this found (S2 to S7)
+
+LONG = "Quarterly planning " + "with the whole team, room four, bring the numbers; " * 6  # more than 200 characters
+
+
+class LongPage(Page):
+    """A page as UI Automation reads it: a look keeps the first 199 characters of what a box holds, and "…"."""
+
+    def __init__(self, *, reads_all: bool, **kw):
+        super().__init__(**kw)
+        if reads_all:
+            self.full_text = lambda element, limit=20000: self.title if element.name == "Add title" else self.text
+
+    def controls(self):
+        from dataclasses import replace
+
+        def cut(v):
+            return v if v is None or len(v) <= 200 else v[:199] + "\u2026"
+
+        return [replace(e, value=cut(e.value)) for e in super().controls()]
+
+
+@pytest.mark.parametrize("reads_all", [True, False], ids=["all of it read", "only its beginning read"])
+def test_a_text_longer_than_a_look_keeps_is_not_called_missing_and_typed_again(reads_all):
+    """S2: the box was read back cut at 200 characters, a longer text was "not in it", and the model typed it again."""
+    step = [Action("control", {"id": "c1", "action": "set_value", "value": LONG})]
+    w, page, client, _ = form([list(step), list(step), FINISH], LongPage(reads_all=reads_all, offers=False))
+    out = run(w.run("write the title"))
+    assert out.state == "done" and page.title == LONG
+    assert page.acts.count(("Add title", "set_value", LONG)) == 1  # not a second time
+    assert "the text is not in it" not in client.seen[1][0] and 'the box "Add title" holds' in client.seen[1][0]
+    assert "NOT done" in client.seen[2][0] and "is in already" in client.seen[2][0]
+
+
+def test_what_a_cut_look_cannot_tell_is_said_so():
+    has = sw._has
+    assert has("abc", "b") is True and has("abc", "x") is False and has(None, "x") is None and has("abc", "") is False
+    cut = "x" * 199 + "\u2026"
+    assert has(cut, "x" * 300) is True  # the box begins with the text
+    assert has(cut, "xxx") is True  # the text is in the part that was read
+    assert has(cut, "at the end") is None  # it may be further on: not "not in it"
+    assert has("y" * 199 + "\u2026", "x" * 300) is None
+    t = Typing()
+    t.note("box", "Leeds", "holds")
+    assert "is in already" in t.why_not("box", "Leeds", None)  # last seen in it, and not readable now
+    t.note("list", "Lyon", "open")
+    assert t.why_not("list", "Lyon", None) == ""
+
+
+class ChatPage(Page):
+    """Three chats in one window whose title stays the same (as WhatsApp's): Enter in the box sends to the open one,
+    and what was sent shows in that chat."""
+
+    def __init__(self):
+        super().__init__(delay=0.0)
+        self.chat = "Sam"
+        self.sent: dict[str, list[str]] = {"Sam": [], "Alex": [], "Kim": []}
+
+    def stamp(self):
+        return self.chat, self.text, self.focus, tuple(tuple(v) for v in self.sent.values())
+
+    def take(self):
+        self.sent[self.chat].append(self.text)
+        self.text = ""
+
+    def controls(self):
+        def el(n, role, name, rect, value=None, acts=(), focused=False):
+            return Element(n=n, role=role, name=name, value=value, rect=rect, focused=focused,
+                           screen_rect=(rect[0] + 100, rect[1] + 50, rect[2], rect[3]), actions=frozenset(acts))
+
+        out = [el(1 + i, "row", name, (20, 20 + 30 * i, 80, 24), None, ("select",)) for i, name in enumerate(self.sent)]
+        out.append(el(5, "field", "Type a message", (120, 240, 200, 24), self.text, ("set_value", "focus"),
+                      self.focus == "guests"))
+        return out + [el(20 + i, "text", m, (120, 20 + 26 * i, 200, 22)) for i, m in enumerate(self.sent[self.chat])]
+
+    def press(self, name, role):
+        if role == "row":
+            self.chat, self.focus = name, ""
+        else:
+            self.focus = "guests" if role == "field" else ""
+
+
+def test_the_same_message_goes_to_the_next_person_and_never_twice_to_one():
+    """S3: once the page had made something of a text, that text was refused in that box for the rest of the job.
+    "Running late" to Sam, then to Alex and to Kim, is the same box and the same text, and not the same again."""
+    late = "Running late"
+
+    def to(i):
+        return [Action("click", {"x": 60, "y": 32 + 30 * i}), Action("click", {"x": 220, "y": 252}),
+                Action("type", {"text": late, "press_enter": True})]
+
+    again = [Action("click", {"x": 220, "y": 252}), Action("type", {"text": late, "press_enter": True})]
+    w, page, client, _ = form([to(0), to(1), to(2), again, FINISH], ChatPage())
+    out = run(w.run("tell Sam, Alex and Kim that I am running late"))
+    assert page.sent == {"Sam": [late], "Alex": [late], "Kim": [late]} and out.state == "done"
+    assert "NOT done" in client.seen[4][0] and "is in already" in client.seen[4][0]  # not twice to Kim
+
+
+def test_a_step_that_gets_somewhere_makes_the_next_refusal_a_first_one_again():
+    """S3: two refusals anywhere in a job ended it, however much was done in between."""
+    twice = [Action("click", BOX), Action("type", {"text": GUEST})]
+    w, page, client, _ = form([list(twice), list(twice),
+                               [Action("control", {"id": "c1", "action": "set_value", "value": "Lunch"})],
+                               list(twice), FINISH])
+    out = run(w.run("add the guest and name the event"))
+    assert out.state == "done" and page.guests == [GUEST] and page.title == "Lunch"
+    assert "NOT done" in client.seen[2][0] and "NOT done" in client.seen[4][0]
+
+
+def test_waiting_three_times_for_a_page_that_loads_is_no_circle():
+    """S4: a third wait on a screen that had not changed yet was refused."""
+    w, page, client, _ = form([[Action("wait", {"seconds": 0.01})] for _ in range(3)] + [FINISH])
+    out = run(w.run("wait for the page"))
+    assert out.state == "done" and not any("NOT done" in text for text, _pictures in client.seen)
+
+
+@pytest.mark.parametrize("key", ["backspace", "tab", "right"])
+def test_a_key_whose_small_effect_a_coarse_look_misses_may_be_pressed_a_third_time(key):
+    """S4: the window is told apart coarsely for "the same again", and a third Backspace, arrow or Tab was refused
+    though each had done its small thing. The picture at full size shows it."""
+    w, page, client, _ = form([[Action("press_key", {"key": key})] for _ in range(7)] + [FINISH])
+    out = run(w.run("seven times"))
+    assert page.tiny == 7 and out.state == "done"
+
+
+def test_a_key_that_shows_nothing_in_the_window_may_be_pressed_a_third_time():
+    w, page, client, _ = form([[Action("press_key", {"key": "volumeup"})] for _ in range(4)] + [FINISH])
+    out = run(w.run("volume up four notches"))
+    assert len([e for e in page.events if e.kind == "key_down" and e.key == "volumeup"]) == 4
+    assert not any("NOT done" in text for text, _pictures in client.seen)
+
+
+class LatePage(Page):
+    """A box that reports a failure for a value set through the app, and has taken it all the same (a browser may
+    apply it a moment late): a look made before still shows the box empty."""
+
+    def act(self, element, action, text=""):
+        result = super().act(element, action, text)
+        if action == "set_value" and not result.ok:
+            self.text = text
+        return result
+
+
+def test_typing_into_a_box_always_types_over_what_is_in_it():
+    """S5: Ctrl+A came only when the look before had shown a value, so the keys were put after a value that landed
+    late: "a@b.coa@b.co", read back as "holds"."""
+    w, page, client, _ = form([[Action("control", {"id": "c2", "action": "set_value", "value": GUEST})], FINISH],
+                              LatePage(offers=False))
+    run(w.run("add the guest"))
+    assert page.text == GUEST
+
+
+def test_a_box_is_one_line_by_its_height_at_the_displays_scaling():
+    """S6: 64 px of the picture was the limit whatever the display's scaling: at 200% an ordinary box is higher."""
+    box = Element(n=1, role="field", name="Add guests", rect=(0, 0, 300, 96))
+    assert not sw._one_line(box) and sw._one_line(box, 2.0) and not sw._one_line(box, 1.25)
+    frame = Frame(jpeg=b"", width=800, height=600, region=(0, 0, 800, 600))
+    assert sw._zoom_of(Display(id=1, x=0, y=0, width=800, height=600, scale=2.0), frame) == 2.0
+    small = Frame(jpeg=b"", width=1600, height=900, region=(0, 0, 3840, 2160))  # a large window, made smaller
+    assert round(sw._zoom_of(Display(id=1, x=0, y=0, width=3840, height=2160, scale=2.0), small), 2) == 0.83
+    assert sw._zoom_of(None, frame) == 1.0
+
+
+def test_the_loop_of_24_december_ends_the_same_on_a_display_set_to_200_percent():
+    again = [Action("hotkey", {"keys": ["ctrl", "a"]}), Action("press_key", {"key": "delete"}),
+             Action("type", {"text": GUEST})]
+    page = Page(offers=False)
+    page.box_h, page.scale = 96, 2.0
+    w, page, client, _ = form([[Action("click", BOX), Action("type", {"text": GUEST, "press_enter": True})],
+                               *[list(again) for _ in range(6)]], page)
+    out = run(w.run("add the guest"))
+    assert texts(page) == [GUEST, GUEST] and out.ended == "gave_up" and TWICE in client.seen[3][0]
+
+
+class AskPage(Page):
+    """Save brings up a question of the page's own, with these buttons."""
+
+    def __init__(self, buttons, **kw):
+        super().__init__(**kw)
+        self.buttons, self.asking = buttons, False
+
+    def stamp(self):
+        return (*super().stamp(), self.asking)
+
+    def controls(self):
+        out = super().controls()
+        if self.asking:
+            out += [Element(n=30 + i, role="button", name=name, rect=(60 + 90 * i, 150, 80, 24),
+                            screen_rect=(160 + 90 * i, 200, 80, 24), actions=frozenset({"invoke"}))
+                    for i, name in enumerate(self.buttons)]
+        return out
+
+    def press(self, name, role):
+        if name == "Save":
+            self.asking = True
+        super().press(name, role)
+
+
+@pytest.mark.parametrize("buttons, cut", [(("OK",), True), (("Yes", "No"), True), (("Send", "Don't send"), True),
+                                          (("Delete", "Keep it"), True), (("Send",), False), (("Share",), False)])
+def test_text_and_enter_planned_for_the_page_do_not_go_to_a_question_that_came_up(buttons, cut):
+    """S7: for a step with no place of its own (text, a key) only the window and "two new Delete buttons" were looked
+    at: a question that came up after an earlier step of the same reply got the text and the Enter."""
+    w, page, client, _ = form([[Action("control", {"id": "c3", "action": "invoke"}),
+                                Action("type", {"text": "see you", "press_enter": True})],
+                               [Action("finish", {"success": False, "summary": "a question came up"})]],
+                              AskPage(buttons, offers=False))
+    run(w.run("save, then write see you"))
+    assert (texts(page) == [] and not page.entered_at) is cut
+    assert ("the rest of that reply was not done" in client.seen[1][0]) is cut
+
+
+class StickyPage(Page):
+    """A list whose line can be picked and stays open all the same."""
+
+    def take(self):
+        pass
+
+
+def test_voxling_presses_no_enter_the_model_did_not_ask_for():
+    """A note of the review: with the picked line first in a list that stayed open, Voxling pressed Enter by itself.
+    In a form with no list that sends the form."""
+    w, page, client, _ = form([[Action("click", BOX), Action("type", {"text": GUEST})],
+                               [Action("finish", {"success": False, "summary": "it needs a choice"})]], StickyPage())
+    run(w.run("add the guest"))
+    assert not page.entered_at and "a list of suggestions is open" in client.seen[1][0]
+
+
+class MentionPage(Page):
+    """A chat whose message box offers a person after "@": the offered line has the keyboard focus (as a web chat
+    tells it), Enter takes the mention, and the next Enter sends the message."""
+
+    def __init__(self, window):
+        super().__init__(window=window)
+        self.focus, self.picked, self.sent = "guests", False, []
+
+    def popup(self):
+        return "@" in self.text and not self.picked
+
+    def offering(self):
+        return bool(self.text)  # Enter always does something here
+
+    def stamp(self):
+        return self.text, self.popup(), tuple(self.sent)
+
+    def take(self):
+        if self.popup():
+            self.picked = True
+        else:
+            self.sent.append(self.text)
+            self.text, self.picked = "", False
+
+    def controls(self):
+        def el(n, role, name, rect, value=None, acts=(), focused=False):
+            return Element(n=n, role=role, name=name, value=value, rect=rect, focused=focused,
+                           screen_rect=(rect[0] + 100, rect[1] + 50, rect[2], rect[3]), actions=frozenset(acts))
+
+        out = [el(1, "field", "Message to #general", (20, 240, 300, 24), self.text, ("set_value", "focus"),
+                  not self.popup())]
+        return out + ([el(2, "row", "Maria Lopez", (20, 212, 200, 22), None, ("select",), True)] if self.popup() else [])
+
+    def focused_element(self, frame, hwnd):
+        return next(e for e in self.controls() if e.focused)
+
+    def press(self, name, role):
+        pass
+
+
+def test_in_a_screen_job_the_enter_that_takes_a_mention_and_the_enter_that_sends_are_two_questions():
+    """B2 of the review, through a whole job: "... ready @maria", Enter takes the mention, Enter sends. The first
+    Enter is asked about as what it is, and a yes to it is no yes to the message."""
+    slack = WindowInfo(hwnd=7, pid=1, app="slack.exe", title="general - Acme - Slack", rect=(100, 50, 400, 300))
+    enter = [Action("press_key", {"key": "enter"})]
+    w, page, client, events = form([[Action("type", {"text": "the build is ready @maria"})], list(enter), list(enter),
+                                    FINISH], MentionPage(slack), window=slack)
+    out = run(w.run("tell the channel that the build is ready and mention Maria"))
+    assert [c["title"] for c in events.confirms] == ['Press Enter on "Maria Lopez"', 'Send the message to "#general"']
+    assert page.sent == ["the build is ready @maria"] and out.state == "done"
+
+    w, page, client, events = form([[Action("type", {"text": "the build is ready @maria"})], list(enter), list(enter)],
+                                   MentionPage(slack), window=slack)
+    answers = iter([True, False])  # yes to the mention, no to the message
+
+    async def confirm(request):
+        events.confirms.append(request)
+        return next(answers)
+
+    events.confirm = confirm
+    out = run(w.run("tell the channel that the build is ready and mention Maria"))
+    assert page.sent == [] and page.picked and out.state == "declined" and len(events.confirms) == 2
+
