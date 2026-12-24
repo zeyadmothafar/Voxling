@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
 from typing import Iterable, Sequence
 
@@ -32,6 +32,10 @@ class Block:
     text: str = ""
     level: int = 0  # a heading's size (1 to 3), a list point's depth (0 = the outer list)
     number: int = 0  # a numbered point's number
+    # Which list point of the page the line is part of, counted through the body (0: the page did not tell). A point
+    # with a line break in it is read as two lines with the same ``item``; two points never share one. It says where a
+    # line was read, not what it says, so two lines with the same words are equal whatever their ``item``.
+    item: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -283,6 +287,11 @@ def _shape(blocks: Iterable[Block], *, written: bool) -> list[tuple[str, str]]:
     return [(kind, words) for kind, words in out if words]
 
 
+def _items(blocks: Iterable[Block]) -> list[int]:
+    """``Block.item`` of the lines ``_shape`` keeps, in the same order."""
+    return [b.item for b in blocks if b.kind != BLANK and flat(b.text)]
+
+
 def compare(now: Sequence[Block], want: Sequence[Block], before: Sequence[Block] = (),
             keep: Sequence[Block] = (), *, written: bool = True) -> str:
     """How a body reads after a change. ``now``: what the page shows; ``want``: the body as written; ``before``: what
@@ -313,18 +322,32 @@ def in_parts(now: Sequence[Block], want: Sequence[Block], keep: Sequence[Block] 
     """When the page shows every block as written, in order and of its own kind, but some of them as more than one
     line (a line break inside a list point, a heading on two lines): how many headings ("h"), list points ("li") and
     paragraphs ("p") came in parts. None when the body is not there that way. (24 Dec 2026: 30 list points were read
-    back as 36, every word in its place, and the email was called not confirmed.)"""
-    have = _shape(now, written=False)
+    back as 36, every word in its place, and the email was called not confirmed.)
+
+    The lines of one list point must be one point of the page (``Block.item``): thirty points that the page shows
+    as thirty-six points are not the body as written, and neither are two points that it shows inside one. Where
+    the page does not tell which point a line is part of, a point in parts is not proven."""
+    have, items = _shape(now, written=False), _items(now)
     counted = {"h": 0, "li": 0, "p": 0}
     i = 0
+    last_item = 0
     for kind, words in _shape(want, written=written) + _shape(keep, written=False):
-        got, parts = "", 0
+        got, parts, start = "", 0, i
         while got != words and i < len(have) and have[i][0] == kind and words.startswith(got + have[i][1]):
             got += have[i][1]
             i += 1
             parts += 1
         if got != words:
             return None
+        if kind in LISTS:
+            mine = set(items[start:i])
+            if parts > 1 and (len(mine) != 1 or 0 in mine):
+                return None  # the page shows these lines as several points, or does not tell
+            if len(mine) == 1 and 0 not in mine and mine == {last_item}:
+                return None  # two points as written are one point of the page
+            last_item = next(iter(mine)) if len(mine) == 1 else 0
+        else:
+            last_item = 0
         if parts > 1:
             counted["h" if kind == HEADING else "li" if kind in LISTS else "p"] += 1
     return counted if i == len(have) else None

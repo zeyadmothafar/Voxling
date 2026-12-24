@@ -29,6 +29,13 @@ BRAVE = browsers.Browser("brave", "Brave", r"C:\Browsers\brave.exe")
 ID = "dQw4w9WgXcQ"
 
 
+# A new email was asked for and the browser has not been given its address yet: the page of that email is not there.
+# ``FakeMail`` stands for the page the address opens. Until 24 Dec 2026 it was there from the start, so nothing told
+# a new email from one that was open before. Set while the skill looks at what is open before the launch (a fixture
+# in ``conftest.py`` does that, whichever way a test runs the skill).
+NOT_YET = [False]
+
+
 @pytest.fixture
 def launched(monkeypatch) -> list[tuple[str, str]]:
     """Browsers started: (browser key or "default", url)."""
@@ -255,6 +262,7 @@ class FakeMail:
     presses: int = 0
     one_at_a_time: bool = False  # the file window takes one name only
     dialogs_used: int = 0  # file windows that took a name and closed
+    open_before: bool = False  # an email of the user's that was open before a new one is asked for
 
     def __enter__(self):
         return self
@@ -263,7 +271,7 @@ class FakeMail:
         return None
 
     def windows(self):
-        return [window(self.hwnd, self.app, self.title)]
+        return [] if NOT_YET[0] and not self.open_before else [window(self.hwnd, self.app, self.title)]
 
     def elements(self, hwnd):
         if hwnd == self.dialog_hwnd:

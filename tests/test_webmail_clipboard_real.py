@@ -100,11 +100,15 @@ def test_an_email_that_cannot_be_copied_is_made_again_from_the_page(tmp_path, ke
 @each
 def test_six_files_go_in_through_one_file_window_in_a_real_browser(tmp_path, key, exe):
     result = _outside(tmp_path / "result.json", key, exe, "files")
-    first, one, again = result["six"], result["one"], result["six_again"]
+    first, one, again, alike = result["six"], result["one"], result["six_again"], result["alike"]
     assert first["ok"] and first["chips"] == 6 and first["windows"] == 1 and first["pressed"] == 3, first
     assert one["ok"] and one["chips"] == 1 and one["windows"] == 1 and one["pressed"] == 1, one
     assert again["ok"] and again["chips"] == 6 and again["windows"] == 1 and again["pressed"] == 1, again
     assert again["s"] <= 12.0 and one["s"] <= 8.0, (again, one)
+    # Six names alike in their first 24 characters: the first by itself, then the other five through one file window,
+    # each told by a chip with its whole name. (One at a time they took 25.7 s here on 24 Dec 2026.)
+    assert alike["ok"] and alike["chips"] == 6 and alike["windows"] == 2 and alike["pressed"] == 2, alike
+    assert alike["s"] <= 16.0, alike
     assert result["kept"] == {f"{key}|gmail|attach button": "post_click"}
 
 
@@ -206,11 +210,15 @@ def _files(page, key: str) -> dict:
     folder = Path(tempfile.mkdtemp(prefix="voxling-clip-files-"))
     report: dict = {}
     with webmail.MAIL_UI() as ui:
-        for label, count in (("six", 6), ("one", 1), ("six_again", 6)):
+        for label, count in (("six", 6), ("one", 1), ("six_again", 6), ("alike", 6)):
             files = []
             for n in range(count):
-                files.append(folder / f"{label} report number {n} with a long name.docx")
+                # The number comes early, so each name is its own within its first 24 characters; not in "alike".
+                files.append(folder / (f"quarterly sales report 2026 part {n}.docx" if label == "alike" else
+                                       f"{label} {n} report with a long name.docx"))
                 files[-1].write_bytes(b"PK\x03\x04" + b"x" * 2000)
+            if label != "alike":
+                assert webmail.told_apart(files)[1] == [], label
             page.js("window.pressed=0;window.windows=0;document.getElementById('chips').innerHTML=''")
             time.sleep(0.5)
             at = time.time()

@@ -63,7 +63,7 @@ from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import quote, urlencode
 
 from voxling.core import mail_html, mail_markup as markup
@@ -134,6 +134,8 @@ DIALOG_CLOSE_S = 8.0  # the file dialog closing after Open
 DIALOG_STEP_S = 0.15  # between looks for the file dialog (a look at the windows, not at the page)
 GONE_WAIT_S = 3.0  # the file window showing when the page has stopped showing its attach button
 CHIP_WAIT_S = 30.0  # the attachment chip appearing (the upload starts)
+CHIPS_FIRST_S = 10.0  # the first chip of several files given together (each is tried by itself after that)
+CHIPS_STILL_S = 3.0  # no further chip for this long: the page took no more of the names
 STEP_S = 0.4
 ASK_MOUSE_S = 120.0  # the user answering "may Voxling use the mouse?"
 SKILL_TIMEOUT_S = 240.0
@@ -840,23 +842,79 @@ def _browse_item(elements: Iterable[Any]) -> Any | None:
     return None
 
 
-def chip_count(elements: Iterable[Any], filename: str) -> int:
-    """Controls that name the file (the attachment chip, its link, its remove button), outside text boxes:
-    the body may mention the file by name, so only a rise in this count shows an attachment."""
-    whole = filename.casefold()
+def _chip_key(filename: str) -> str:
+    """What a control must hold to count as naming the file, beside its whole name: the first 24 characters of its
+    name without the ending (a page may shorten a long name), or the whole name when that is very short."""
     stem = Path(filename).stem.casefold()
-    stem = stem[:24] if len(stem) >= 4 else whole
+    return stem[:24] if len(stem) >= 4 else filename.casefold()
+
+
+def told_apart(files: list[Path]) -> tuple[list[Path], list[Path]]:
+    """``(together, alone)``: the files whose chips can be told from one another's, and the rest. A file whose
+    ``_chip_key`` is also in another file's name (two names alike in their first 24 characters, the same name from
+    two folders, "plan.pdf" beside "trip plan.pdf") would count as shown when only the other one arrived. Such a
+    file is attached by itself, where a rise of its own count shows it (24 Dec 2026: with one file window for all,
+    one chip counted for both, and both were called attached)."""
+    names = [p.name.casefold() for p in files]
+    alone = {i for i, p in enumerate(files) if any(i != j and _chip_key(p.name) in other for j, other in enumerate(names))}
+    return [p for i, p in enumerate(files) if i not in alone], [p for i, p in enumerate(files) if i in alone]
+
+
+def chip_count(elements: Iterable[Any], filename: str, whole_name: bool = False) -> int:
+    """Controls that name the file (the attachment chip, its link, its remove button), outside text boxes:
+    the body may mention the file by name, so only a rise in this count shows an attachment. ``whole_name``: only
+    those that hold the whole name, ending included (for files whose names are alike at their start)."""
+    whole = filename.casefold()
+    stem = _chip_key(filename)
     count = 0
     for e in elements:
         if getattr(e, "role", "") in ("field", "document", "combobox"):
             continue
         text = _name(e)
-        if text and (whole in text or stem in text):
+        if text and (whole in text or (stem in text and not whole_name)):
             count += 1
     return count
 
 
-def _wait(test: Callable[[], Any], seconds: float, step: float = 0.0) -> Any:
+def by_whole_name(elements: Iterable[Any], shown: Path, rest: list[Path]) -> list[Path]:
+    """Those of ``rest`` (files with names alike at their start) that may go in through one file window after all,
+    each proven by a chip that holds its whole name. Only when the page was seen to do that: ``shown`` was attached
+    by itself a moment ago and a control now holds its whole name. A name longer than that one may be cut (by the page,
+    or by the reader, which keeps 80 characters of a control's name), and a name that is inside another of these
+    names cannot be told from it: those stay out, and go in one at a time."""
+    if chip_count(elements, shown.name, True) < 1:
+        return []
+    names = [p.name.casefold() for p in rest]
+    return [p for i, p in enumerate(rest) if len(p.name) <= len(shown.name)
+            and not any(i != j and names[i] in other for j, other in enumerate(names))]
+
+
+class GivenUp(Exception):
+    """The job this call was part of is over (its time was up, or it was cancelled) while the call's own thread was
+    still at work. The thread ends before its next change of the page: nothing is typed, pasted or attached in the
+    user's browser after the job was called over."""
+
+
+# Set by ``_run`` when the call is given up; the skill's thread looks at it where a change of the page would start.
+_GIVEN_UP: ContextVar[Any] = ContextVar("voxling_webmail_given_up", default=None)
+
+
+def _over() -> bool:
+    flag = _GIVEN_UP.get()
+    return bool(flag is not None and flag.is_set())
+
+
+def _go_on(before: str) -> None:
+    """Raise ``GivenUp`` when the call was given up. Called only where the page is whole: before a paste, a press or
+    a key that starts a change, never between the steps of one (a body that was cleared still gets its text)."""
+    if _over():
+        log.info("the call was given up: its thread stops before %s", before)
+        raise GivenUp(before)
+
+
+def _wait(test: Callable[[], Any], seconds: float, step: float = 0.0, *, leave: str = "") -> Any:
+    """``leave``: this wait may be left when the call is given up (it says what it waits for); a wait in the middle of
+    a change (for a cleared body, for a paste to show) is not."""
     end = CLOCK() + seconds
     while True:
         got = test()
@@ -864,6 +922,8 @@ def _wait(test: Callable[[], Any], seconds: float, step: float = 0.0) -> Any:
             return got
         if CLOCK() >= end:
             return got
+        if leave:
+            _go_on(leave)
         SLEEP(step or STEP_S)
 
 
@@ -897,6 +957,7 @@ def settle(ui: Any, hwnd: int, seconds: float = SETTLE_S, step: float = SETTLE_S
     last = shape(elements)
     end = CLOCK() + seconds
     while CLOCK() < end:
+        _go_on("the page stood still")
         SLEEP(step)
         elements = list(ui.elements(hwnd))
         now = shape(elements)
@@ -999,6 +1060,7 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
                     log.info("attach: the %s is gone before %s", what, how)
                     break
             control = fresh
+        _go_on(f"pressing the {what}")
         if how in ("invoke", "invoke_again"):
             got = ui.act(control, "invoke")
             done = bool(getattr(got, "ok", False) or getattr(got, "sent", False))  # raised, but it may still open
@@ -1079,12 +1141,13 @@ def dialog_text(paths: list[Path]) -> str:
 
 
 def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mouse | None = None, app: str = "",
-                 elements: list[Any] | None = None) -> list[Path]:
+                 elements: list[Any] | None = None, whole_names: bool = False) -> list[Path]:
     """Attach ``paths`` to the new email in window ``hwnd`` (a window of the browser ``app``) through one file window:
     the attach button is pressed once and every name goes into the File name box together. Returns the files the
     email then shows as attached (its chips), in order; raises ``AttachFailed`` saying why when the file window did
     not open or did not take the names (it is then cancelled; ``file_in_use`` when it said a file is in use instead
-    of taking it), or when the email shows none of them. ``elements``: the page's controls as read a moment ago."""
+    of taking it), or when the email shows none of them. ``elements``: the page's controls as read a moment ago.
+    ``whole_names``: a file counts as shown only by a chip that holds its whole name (``by_whole_name``)."""
     for stale in ui.file_dialogs(hwnd):
         # A file dialog already open in this browser (an earlier try, a click): nobody filled it in, it
         # blocks the window, and which page opened it is unknown, so the path never goes into it.
@@ -1102,7 +1165,7 @@ def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mou
         raise AttachFailed("no_attach_button", NO_ATTACH_BUTTON)
     if len(controls) > 1:
         raise AttachFailed("several_compose", SEVERAL_COMPOSE)
-    before = {p: chip_count(elements, p.name) for p in paths}
+    before = {p: chip_count(elements, p.name, whole_names) for p in paths}
 
     def one(found: list[Any]) -> Any:
         return found[0] if len(found) == 1 else None
@@ -1126,6 +1189,9 @@ def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mou
         found = ("dialog", dialogs[0])
     dialog = found[1]
     at = CLOCK()
+    if _over():  # never a file window left open in the user's browser
+        _cancel(ui, dialog)
+        _go_on("the file window was filled in")
     if not ui.fill_file_name(dialog, dialog_text(paths)):
         _cancel(ui, dialog)
         raise AttachFailed("no_file_box", NO_FILE_BOX)
@@ -1150,14 +1216,23 @@ def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mou
         _cancel(ui, dialog)
         raise AttachFailed("file_not_taken", FILE_NOT_TAKEN)
     seen: list[Path] = []
-    closed = CLOCK()
-
-    def all_seen() -> bool:
+    closed = last = CLOCK()
+    # One file: as long as an upload may take to start. Several: the first chip comes soon or not at all (each file
+    # is then tried by itself), and once no further chip comes the page has taken no more of the names: waiting the
+    # whole time for them made a page that takes one name slower than giving it the files one by one.
+    first = CHIP_WAIT_S if len(paths) == 1 else CHIPS_FIRST_S
+    while True:
         now = ui.elements(hwnd)
-        seen[:] = [p for p in paths if chip_count(now, p.name) > before[p]]
-        return len(seen) == len(paths)
-
-    _wait(all_seen, CHIP_WAIT_S)
+        found = [p for p in paths if chip_count(now, p.name, whole_names) > before[p]]
+        if len(found) > len(seen):
+            last = CLOCK()
+        seen[:] = found
+        waited = CLOCK() - closed
+        if len(seen) == len(paths) or waited >= CHIP_WAIT_S or (not seen and waited >= first) or (
+                seen and CLOCK() - last >= CHIPS_STILL_S):
+            break
+        _go_on("the email showed the files")
+        SLEEP(STEP_S)
     log.info("attach: the file window took %d name(s) and closed in %.1f s; the email showed %d of them after %.1f s more",
              len(paths), closed - at, len(seen), CLOCK() - closed)
     if not seen:
@@ -1197,8 +1272,9 @@ def _files(args: dict[str, Any], ctx: SkillContext) -> list[Path]:
     return out
 
 
-def _compose_window(ui: Any, service: str, app: str = "") -> tuple[int, str] | None:
-    """(hwnd, service) of the front browser window that has a new email open with an attach button."""
+def _composes(ui: Any, service: str, app: str = "") -> Iterator[tuple[int, str, str]]:
+    """``(hwnd, service, title)`` of each browser window that has an email open with an attach button, the front
+    one first."""
     for w in ui.windows():
         if app and str(getattr(w, "app", "")).lower() != app:
             continue
@@ -1207,8 +1283,112 @@ def _compose_window(ui: Any, service: str, app: str = "") -> tuple[int, str] | N
         if not kind or (service and kind != service):
             continue
         if attach_controls(ui.elements(int(w.hwnd)), kind):
-            return int(w.hwnd), kind
+            yield int(w.hwnd), kind, title
+
+
+# The emails that were open in browser windows before Voxling last opened a new one, by service: (when, what each
+# showed by window, whether the new one has been seen since). Such an email is the user's own (a draft popped out
+# into a window, an email being written in a second window): it is never taken for the new one, and no change meant
+# for the new one is made in it (24 Dec 2026: the first window with an attach button was "the new email").
+# Kept in this process only, and as a digest: no word of the user's email is held for it.
+_OPEN_BEFORE: dict[str, tuple[float, dict[int, str], bool]] = {}
+OPEN_BEFORE_S = 600.0  # as long as a job that opened a new email may still come back to it
+_left_alone = [False]  # the last look passed over an email that was open before
+# A list the call's thread adds to when a change went into Voxling's email while another one, open from before, stood
+# in front of it (``_run`` tells the model, which can ask the user which one was meant).
+_PASSED: ContextVar[Any] = ContextVar("voxling_webmail_passed_over", default=None)
+PASSED_OVER = (" This was done in the email Voxling opened. Another email, open in the browser from before, stands in "
+               "front of it and was left as it is: if the user may have meant that one, say which email was changed.")
+
+
+def forget_open_before() -> None:
+    """Tests; a new conversation."""
+    _OPEN_BEFORE.clear()
+    _left_alone[0] = False
+
+
+def _looks(ui: Any, hwnd: int, kind: str) -> str:
+    """What tells an email that stays as it was from a new one in the same window, as a digest: the recipients, the
+    subject and the text. Not the window's title: with an email being answered in Gmail's own tab, the title counts
+    the unread mail, and one that arrives must not make the user's own email look like a new one. Not its files: an
+    upload that ends changes nothing about whose it is."""
+    import hashlib
+
+    shows = read_compose(ui, hwnd, kind, direction=False)
+    parts = (shows.get("to", ""), shows.get("cc", ""), shows.get("bcc", ""),
+             tuple(shows.get("recipients_shown") or ()), shows.get("subject", ""), _flat(shows.get("body", "")))
+    return hashlib.sha256(repr(parts).encode("utf-8", "replace")).hexdigest()
+
+
+def open_before(ui: Any, service: str, app: str = "") -> dict[int, str]:
+    """Note the emails that are open now, right before a new one is opened; returns what each shows, by window."""
+    try:
+        found = {hwnd: _looks(ui, hwnd, kind) for hwnd, kind, _title in _composes(ui, service, app)}
+    except Exception:  # noqa: BLE001 - then nothing is known to be the user's own, as before
+        log.info("the emails open before the new one could not be read", exc_info=True)
+        found = {}
+    if found:
+        _OPEN_BEFORE[service] = (CLOCK(), found, False)
+        log.info("web.mail_draft: %d email(s) were open before the new one: they are left alone", len(found))
+    else:
+        _OPEN_BEFORE.pop(service, None)
+    return found
+
+
+def _as_before(ui: Any, hwnd: int, kind: str, before: dict[int, str]) -> bool:
+    """The window showed an email before Voxling opened its own, and shows the same one now. One that cannot be read
+    now counts as the same: it is left alone."""
+    if hwnd not in before:
+        return False
+    try:
+        return _looks(ui, hwnd, kind) == before[hwnd]
+    except Exception:  # noqa: BLE001
+        log.info("an email that was open before could not be read again: it is left alone", exc_info=True)
+        return True
+
+
+def _new_compose(ui: Any, service: str, app: str, before: dict[int, str]) -> tuple[int, str] | None:
+    """(hwnd, service) of the browser window that shows the email just opened: never one that was open before the
+    launch and shows what it showed then."""
+    _left_alone[0] = False
+    for hwnd, kind, _title in _composes(ui, service, app):
+        if before and _as_before(ui, hwnd, kind, before):
+            _left_alone[0] = True
+            continue
+        if service in _OPEN_BEFORE:
+            at, was, _seen = _OPEN_BEFORE[service]
+            _OPEN_BEFORE[service] = (at, was, True)
+        return hwnd, kind
     return None
+
+
+def _compose_window(ui: Any, service: str, app: str = "", change: bool = False) -> tuple[int, str] | None:
+    """(hwnd, service) of the front browser window that has an email open with an attach button. ``change``: it is
+    wanted to change it or to attach to it. An email that was open before Voxling's last new one, and shows what it
+    showed then, is then passed over for another one; and while that new email has not been seen at all (it may still
+    be loading), such an email is not taken: the change is meant for the new one."""
+    _left_alone[0] = False
+    noted = [(kind, note) for kind, note in _OPEN_BEFORE.items() if (not service or kind == service)
+             and CLOCK() - note[0] < OPEN_BEFORE_S] if change else []
+    if not noted:
+        return next(((hwnd, kind) for hwnd, kind, _title in _composes(ui, service, app)), None)
+    first = None
+    for hwnd, kind, _title in _composes(ui, service, app):
+        at, was, seen = next((note for k, note in noted if k == kind), (0.0, {}, True))
+        if was and _as_before(ui, hwnd, kind, was):
+            _left_alone[0] = True
+            if seen and first is None:
+                first = (hwnd, kind)  # the new one was seen, and is gone: then the user means this one
+            continue
+        if kind in _OPEN_BEFORE:
+            _OPEN_BEFORE[kind] = (at, was, True)
+        if _left_alone[0] and _PASSED.get() is not None:
+            _PASSED.get().append(kind)
+        _left_alone[0] = False
+        return hwnd, kind
+    if first is not None:
+        _left_alone[0] = False
+    return first
 
 
 def _attached(name: str, seen: list[str], where: str = "") -> SkillResult:
@@ -1303,32 +1483,53 @@ def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str
     elements = None if settled else settle(ui, hwnd, step=SETTLE_STEP_S / 2 if loaded else SETTLE_STEP_S)
     in_use_copies: list[str] = []
     left = list(files)
-    if len(files) > 1:
+    together, alike = told_apart(files)
+    if alike:
+        log.info("attach: %d of %d files have names too alike at their start to tell their chips apart by it",
+                 len(alike), len(files))
+    if len(together) > 1:
         try:
-            got = attach_files(ui, hwnd, service, files, mouse, app, elements)
+            got = attach_files(ui, hwnd, service, together, mouse, app, elements)
             elements = None
         except AttachFailed as exc:
-            log.info("attach: the %d files did not go in through one file window: %s", len(files), exc.code)
+            log.info("attach: the %d files did not go in through one file window: %s", len(together), exc.code)
             if exc.code in _NO_WINDOW:
                 result = _not_attached(name, originals.get(files[0], files[0]), exc, seen,
                                        [originals.get(p, p) for p in files[1:]], opened)
                 result.summary = copied + result.summary
                 return result
             got = []
-        log.info("attach: %d of %d files in through one file window, %.1f s", len(got), len(files), CLOCK() - began)
+        log.info("attach: %d of %d files in through one file window, %.1f s", len(got), len(together), CLOCK() - began)
         left = [p for p in files if p not in got]
-    for i, path in enumerate(left):
+    whole_tried = False
+    while left:
+        path = left.pop(0)
         try:
             attached = _attach_with_copy(ui, hwnd, service, path, mouse, app, elements if len(files) == 1 else None)
         except AttachFailed as exc:
             # The user's own file is the one to show in its folder, not Voxling's copy of it.
-            done = [p.name for p in files if p not in left[i:]]
-            result = _not_attached(name, originals.get(path, path), exc, done,
-                                   [originals.get(p, p) for p in left[i + 1:]], opened)
+            done = [p.name for p in files if p != path and p not in left]
+            result = _not_attached(name, originals.get(path, path), exc, done, [originals.get(p, p) for p in left],
+                                   opened)
             result.summary = copied + result.summary
             return result
         if attached != path:
             in_use_copies.append(path.name)
+        if path in alike and not whole_tried:
+            # The first of the files with names alike went in by itself, where the rise of its own count shows it.
+            # When its chip holds its whole name, the others like it can be told apart by theirs: one file window.
+            whole_tried = True
+            rest = by_whole_name(ui.elements(hwnd), path, [p for p in left if p in alike]) if attached == path else []
+            if len(rest) > 1:
+                try:
+                    got = attach_files(ui, hwnd, service, rest, mouse, app, whole_names=True)
+                except AttachFailed as exc:
+                    log.info("attach: the %d files with names alike did not go in through one file window: %s",
+                             len(rest), exc.code)
+                    got = []
+                log.info("attach: %d of %d files with names alike in through one file window, told apart by their "
+                         "whole names", len(got), len(rest))
+                left = [p for p in left if p not in got]
     seen = [p.name for p in files]
     log.info("attach: %d file(s) attached and shown in %.1f s", len(files), CLOCK() - began)
     result = _attached(name, seen, where)
@@ -1358,7 +1559,7 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = 
         app = b.key if b else browsers.known_key(str(args["browser"]))
     with MAIL_UI() as ui:
         ui = _Page(ui)
-        found = _compose_window(ui, service, app)
+        found = _compose_window(ui, service, app, change=True)
         if found is None:
             raise AttachFailed("no_compose", NO_COMPOSE)
         hwnd, kind = found
@@ -1625,7 +1826,14 @@ class _Clip:
                 self.seq = (again or got)[1]
                 return str((again or got)[0]), ""
             if CLOCK() >= end:
-                return None, "no_html" if changed and count is not None else "unchanged"
+                if changed and count is not None:
+                    # The browser's copy is on the clipboard, without HTML. That counts as Voxling's change of it:
+                    # without the counter the user's own would not be put back at the end, and the next step would
+                    # keep the browser's copy as theirs (24 Dec 2026).
+                    self.quiet()
+                    self.seq = count()
+                    return None, "no_html"
+                return None, "unchanged"
             SLEEP(CLIP_POLL_S * 2)
 
 
@@ -1772,6 +1980,7 @@ def put_body(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, *, star
     state, now, undone = "unchanged", before, False
     began = CLOCK()
     for attempt in range(2):
+        _go_on("pasting the body")  # the page is whole here: nothing pasted yet, or a wrong paste undone
         state, now = _paste(ui, hwnd, clip, body, before, start, CLIP_QUIET_AGAIN_S if attempt else CLIP_QUIET_S)
         log.info("edit: pasting the body (try %d): %s", attempt + 1, state)
         if state == "layout":
@@ -1793,7 +2002,9 @@ def put_body(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, *, star
         log.info("edit: the wrong paste was %s", "undone" if undone else "NOT undone")
         if not undone:
             if old_html and not start:
-                old = Body(old_html, before.text, before.lines, body.rtl, written=False)
+                # With its words as plain text too: a browser that cannot read the clipboard's HTML takes that, and
+                # an empty string there would empty the email (a body read line by line has no ``text``).
+                old = Body(old_html, before.text or _as_text(before.lines), before.lines, body.rtl, written=False)
                 again, now = _paste(ui, hwnd, clip, old, shown(ui, hwnd), False, CLIP_QUIET_AGAIN_S)
                 undone = again == "ok"
                 log.info("edit: pasting the old body back: %s", again)
@@ -1815,6 +2026,15 @@ def put_body(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, *, star
             if result == "ok":
                 return {"state": "ok", "how": "set_value", "body": now.body(), "shown": now}
     return out
+
+
+def _as_text(lines: Iterable[Block]) -> str:
+    """Lines read from a page as plain text, each on its own line, list points with their marks."""
+    out = []
+    for b in lines:
+        lead = "  " * b.level + ("- " if b.kind == markup.BULLET else f"{b.number}. ") if b.kind in markup.LISTS else ""
+        out.append(lead + b.text)
+    return "\n".join(out)
 
 
 def _clip_said(ui: Any) -> str:
@@ -1841,6 +2061,7 @@ def _copied(ui: Any, hwnd: int, clip: _Clip, before: Shown) -> Any | None:
     for attempt, way in enumerate(COPY_WAYS, 1):
         if attempt == 2 and why == "unchanged" and not clip.crowded:
             continue  # nobody was in the way: the same key again would give the same; the other key is next
+        _go_on("copying the body")
         at = CLOCK()
         if not _still_there(ui, target):
             target = _body(ui, hwnd)
@@ -1881,9 +2102,13 @@ def _piece_html(words: str, href: str, bold: bool) -> str:
 
 def _from_page(ui: Any, hwnd: int, before: Shown, rtl: bool | None = None) -> Any | None:
     """The open body made again from what the page shows, for when it cannot be copied: its headings, paragraphs and
-    list points in their places, with their links and bold words (``uia_text.read`` with ``rich``). What a page does
-    not tell that way is not in it: pictures, tables, colours and the sizes of the text. From a line that is only
-    "--" on it is the signature, which stays where it is. None when the lines cannot be read either."""
+    list points in their places, with their links and bold words (``uia_text.read`` with ``rich``). The signature
+    (from where the page marks it, else from a line that is only "--") stays where it is.
+
+    Only a body that is nothing but that is made again. One with a picture, a table, a line across or a quoted
+    message would come back without them, so it is left alone (None, as when the lines cannot be read either): the
+    user never loses part of a draft this way. Colours and text sizes are not seen and not kept, which the user is
+    told. A list point the page shows in two lines stays one point, with its line break."""
     from voxling.win.input import rtl_text
 
     target = _body(ui, hwnd)
@@ -1892,33 +2117,69 @@ def _from_page(ui: Any, hwnd: int, before: Shown, rtl: bool | None = None) -> An
     if read is not None and target is not None:
         try:
             got = read(target, True)
-        except Exception:  # noqa: BLE001 - then the plain lines
+        except Exception:  # noqa: BLE001 - then it is not made again
             got = None
-    lines = list(got.lines) if got is not None else list(before.lines) if before.exact else []
-    runs = list(got.runs) if got is not None and len(got.runs) == len(lines) else [[] for _ in lines]
+    if got is None:
+        log.info("edit: the body is not made again from the page: its parts could not be read")
+        return None
+    lines = list(got.lines)
+    runs = list(got.runs) if len(got.runs) == len(lines) else [[] for _ in lines]
     if not any(_flat(b.text) for b in lines):
         return None
     if before.exact and markup.compare(lines, before.lines, written=False) != "ok":
         log.info("edit: the page changed while its lines were read again")
         return None
-    drawn = [markup.Drawn(b.kind, b.text, b.level, b.number,
-                          "".join(_piece_html(*piece) for piece in pieces) if pieces else _piece_html(b.text, "", False))
-             for b, pieces in zip(lines, runs)]
-    said = [_flat(b.text) for b in drawn]
-    cut = len(said) - 1 - said[::-1].index("--") if "--" in said[1:] else len(drawn)
-    head, tail = drawn[:cut], [b for b in drawn[cut + 1:] if b.kind != markup.BLANK]
-    while head and head[-1].kind == markup.BLANK:
+    other = {k: int(n) for k, n in (getattr(got, "other", None) or {}).items() if n}
+    if other:
+        log.info("edit: the body is not made again from the page: it holds %s",
+                 ", ".join(f"{k} {n}" for k, n in sorted(other.items())))
+        return None
+    said = [_flat(b.text) for b in lines]
+    marked = getattr(got, "tail", None)
+    if marked is not None and 0 < marked <= len(lines):
+        cut = marked
+    else:
+        cut = len(said) - 1 - said[::-1].index("--") if "--" in said[1:] else len(lines)
+    dashed = cut < len(lines) and said[cut] == "--"
+
+    def drawn(part: list[tuple[Block, list[tuple[str, str, bool]]]]) -> list[markup.Drawn] | None:
+        out: list[markup.Drawn] = []
+        done: set[int] = set()
+        for b, pieces in part:
+            html = "".join(_piece_html(*piece) for piece in pieces) if pieces else _piece_html(b.text, "", False)
+            last = out[-1] if out else None
+            if b.item and last is not None and last.item == b.item and b.kind in markup.LISTS:
+                # The same point of the page, on its next line: one point, with the line break it has.
+                out[-1] = markup.Drawn(last.kind, f"{last.text} {b.text}", last.level, last.number, last.item,
+                                       html=f"{last.html}<br>{html}")
+                continue
+            if b.item and b.item in done:
+                return None  # more of a point after a list inside it: not something these lines can say
+            done.add(b.item)
+            out.append(markup.Drawn(b.kind, b.text, b.level, b.number, b.item, html=html))
+        return out
+
+    both = list(zip(lines, runs))
+    head = drawn(both[:cut])
+    tail = drawn([(b, p) for b, p in both[cut + (1 if dashed else 0):] if b.kind != markup.BLANK])
+    if head is None or tail is None:
+        log.info("edit: the body is not made again from the page: a list point goes on after a list inside it")
+        return None
+    while head and (head[-1].kind == markup.BLANK or _flat(head[-1].text) == "--"):
         head.pop()
     words = " ".join(b.text for b in head)
     way = rtl_text(words) if rtl is None else rtl
     html = markup.to_html(head, way)
-    if cut < len(drawn):
+    if cut < len(lines):
         tail_way = "rtl" if rtl_text(" ".join(b.text for b in tail)) else "ltr"
-        html += ('<div><br></div><div class="gmail_signature_prefix">-- </div>'
-                 f'<div dir="{tail_way}" class="gmail_signature">{markup.to_html(tail, tail_way == "rtl")}</div>')
-    log.info("edit: the body was made again from the page: %s; signature lines %d; links %d; bold %d",
-             _counts(lines), len(tail), sum(1 for pieces in runs for _w, href, _b in pieces if href),
-             sum(1 for pieces in runs for _w, _h, bold in pieces if bold))
+        html += ('<div><br></div>' + ('<div class="gmail_signature_prefix">-- </div>' if dashed else "")
+                 + f'<div dir="{tail_way}" class="gmail_signature">{markup.to_html(tail, tail_way == "rtl")}</div>')
+    log.info("edit: the body was made again from the page: %s; signature lines %d (%s); links %d; bold %d; "
+             "list points in more than one line %d", _counts(lines), len(tail),
+             "marked by the page" if marked is not None else "after a -- line" if dashed else "none",
+             sum(1 for pieces in runs for _w, href, _b in pieces if href),
+             sum(1 for pieces in runs for _w, _h, bold in pieces if bold),
+             sum(1 for b in lines if b.kind in markup.LISTS) - sum(1 for b in [*head, *tail] if b.kind in markup.LISTS))
     return mail_html.read(html)
 
 
@@ -1979,15 +2240,27 @@ class Kept:
     at: float
     exact: bool = True  # copied from the page; False: made again from the lines it showed
     family: int = 0  # the same text in its languages: a translation is of its source's family
+    draft: int = 0  # the email it is a text of: a text is only ever put back into its own email
 
 
+# By browser window, oldest first. One window shows one email after another, so each text says which email it is of
+# (``Kept.draft``): 24 Dec 2026, "the previous one" could paste the text of an earlier email into this one.
 _KEPT: dict[tuple[int, str], list[Kept]] = {}
 _families = [0]
+_drafts = [0]
+_BROKEN: dict[tuple[int, str], Kept] = {}  # the text an email held before a change that went wrong and stayed
+KEPT_IN_ALL = 24  # texts of all the emails one window showed
 
 
 def forget_drafts() -> None:
     """Forget every kept body (tests; a new conversation)."""
     _KEPT.clear()
+    _BROKEN.clear()
+
+
+def _new_draft() -> int:
+    _drafts[0] += 1
+    return _drafts[0]
 
 
 def _all(lines: Iterable[Block]) -> str:
@@ -2026,24 +2299,26 @@ def _kept(hwnd: int, kind: str) -> list[Kept]:
     return alive
 
 
-def remember(hwnd: int, kind: str, html: str, tail_html: str | None, rtl: bool, *, subject: str | None = None,
-             language: str = "", exact: bool = True, translated: bool = False, family: int = 0) -> None:
-    """Keep a body of the draft open in window ``hwnd``: the one it held before a change, or the one just written.
-    ``translated``: it is the body kept before it in another language (the same ``family``)."""
+def remember(hwnd: int, kind: str, html: str, tail_html: str | None, rtl: bool, *, draft: int,
+             subject: str | None = None, language: str = "", exact: bool = True, translated: bool = False,
+             family: int = 0) -> None:
+    """Keep a body of the email ``draft`` (``draft_of``) open in window ``hwnd``: the one it held before a change, or
+    the one just written. ``translated``: it is the body kept before it in another language (the same ``family``)."""
     lines = mail_html.blocks(mail_html.read(html))
     if not _all(lines):
         return
     kept = _kept(hwnd, kind)
-    new = Kept(html, tail_html, lines, rtl, language or _language_of(lines), subject, CLOCK(), exact)
+    new = Kept(html, tail_html, lines, rtl, language or _language_of(lines), subject, CLOCK(), exact, draft=draft)
+    last = kept[-1] if kept and kept[-1].draft == draft else None  # of this email: another one's text is no kin
     if family:
         new.family = family
-    elif translated and kept:
-        new.family = kept[-1].family
+    elif translated and last is not None:
+        new.family = last.family
     else:
         _families[0] += 1
         new.family = _families[0]
-    if kept and _all(kept[-1].lines) == _all(lines):  # the same text again: one entry, the better copy of it
-        old = kept[-1]
+    if last is not None and _all(last.lines) == _all(lines):  # the same text again: one entry, the better copy of it
+        old = last
         new.family = family or old.family
         if old.exact and not new.exact:
             new.html, new.lines, new.exact = old.html, old.lines, True
@@ -2054,7 +2329,22 @@ def remember(hwnd: int, kind: str, html: str, tail_html: str | None, rtl: bool, 
         kept[-1] = new
     else:
         kept.append(new)
-    _KEPT[(int(hwnd), kind)] = kept[-KEPT_BODIES:]
+    mine = [k for k in kept if k.draft == draft][-KEPT_BODIES:]
+    _KEPT[(int(hwnd), kind)] = [k for k in kept if k.draft != draft or any(k is m for m in mine)][-KEPT_IN_ALL:]
+
+
+def draft_of(hwnd: int, kind: str, now: "Shown") -> int:
+    """Which email the window shows, for the texts kept of it: the one whose kept text it shows (as it was left, or
+    changed a little by the user), else an email Voxling holds no text of yet, which gets a number of its own."""
+    kept = _kept(hwnd, kind)
+    at = _current(kept, now) if kept and not now.empty else None
+    return kept[at].draft if at is not None else _new_draft()
+
+
+def _kept_before(hwnd: int, kind: str) -> bool:
+    """Voxling holds an earlier text of the email it changed last (so "undo that" has something to put back)."""
+    kept = _kept(hwnd, kind)
+    return bool(kept) and sum(1 for k in kept if k.draft == kept[-1].draft) > 1
 
 
 def _current(kept: list[Kept], now: Shown) -> int | None:
@@ -2072,57 +2362,107 @@ def _current(kept: list[Kept], now: Shown) -> int | None:
     return None
 
 
+CHANGED_SINCE = ("The user had changed the email since Voxling's last change. Voxling kept that text too before it put "
+                 "the earlier one back: translate_to \"previous\" brings it back. Tell the user that in one sentence. ")
+STILL_HELD = ("Voxling still holds the text the email held before this change: web.mail_draft with edit true and "
+              "translate_to \"previous\" puts it back. ")
+# After these the page holds something else than before, unless the change was undone.
+_PASTED_WRONG = frozenset({"duplicate", "leftover", "other", "no_keys"})
+
+
+def _left_wrong(hwnd: int, kind: str, out: dict[str, Any], held: Kept | None) -> None:
+    """Note whether a change left the email wrong (a paste that came out wrong and could not be undone): the text it
+    held before is then the one "the previous one" puts back, though the email shows neither text now."""
+    key = (int(hwnd), kind)
+    if out.get("state") in ("ok", "layout"):
+        _BROKEN.pop(key, None)
+    elif out.get("state") in _PASTED_WRONG and not out.get("undone") and held is not None:
+        _BROKEN[key] = held
+        out["held"] = True
+        log.info("edit: the change stayed wrong on the page; the text from before is kept (%d kept)", len(_kept(hwnd, kind)))
+
+
 def restore_body(ui: Any, hwnd: int, kind: str, asked: str, translating: bool = True) -> dict[str, Any] | None:
-    """Put back a body this draft held earlier in the conversation, straight from what Voxling kept: no file is read
+    """Put back a body this email held earlier in the conversation, straight from what Voxling kept: no file is read
     and no model is asked. ``asked``: one of ``RESTORE_WORDS`` (the text before the last change) or a language (the
     latest kept text in it: "bring back the English one"). ``translating``: the user's words ask for a translation,
     or are not known; False ("bring back the English one"): the text this one took the place of counts too when it is
     in that language, also when Voxling did not translate it itself. Returns ``put_body``'s result with "restored":
     True and the fields ``translate_body`` gives; None when nothing kept fits (a language is then translated to as
-    usual)."""
+    usual).
+
+    The user never loses a text this way. Only a text of this same email is put back (``Kept.draft``). An email that
+    is not exactly as Voxling left it (the user wrote in it since) is not translated from what was kept: it is
+    translated as it is now. And before an earlier text is put back over it, it is read and kept as it is now, so
+    that "the previous one" brings the user's own changes back; when it cannot be read, nothing is changed."""
     back = " ".join(asked.casefold().split()) in RESTORE_WORDS
     kept = _kept(hwnd, kind)
     before = shown(ui, hwnd)
     nothing = {"state": "nothing_kept", "how": "", "body": before.body(), "undone": True}
-    if not kept or before.empty:
+    at = _current(kept, before) if kept and not before.empty else None
+    now = kept[at] if at is not None else None
+    whole = _all(before.lines)
+    as_left = bool(now is not None and now.tail_html is not None and whole == _all(now.lines) + _all(
+        mail_html.blocks(mail_html.read(now.tail_html))))
+    # An email whose last change went wrong and could not be undone may show neither text, or the old words without
+    # what stood under them: "the previous one" is then the text kept of it before that change, whatever it shows.
+    broken = _BROKEN.get((int(hwnd), kind)) if back else None
+    target = None
+    if broken is not None:
+        target = next((k for k in kept if k is broken), None) or next(
+            (k for k in reversed(kept) if k.draft == broken.draft), None)
+    if target is not None:
+        now, as_left = None, False
+    elif now is None:
         return nothing if back else None
-    at = _current(kept, before)
-    if at is None:
-        return nothing if back else None
-    now = kept[at]
-    if back:
-        target = kept[at - 1] if at >= 1 else None
+    elif back:
+        target = next((k for k in reversed(kept[:at]) if k.draft == now.draft), None)
         if target is None:
             return nothing
     else:
         code = _language_code(asked)
         if not code:
             return None
+        if translating and not as_left:
+            return None  # the user wrote in it since: it is translated as it is now, never from an older text
         if now.language == code:
             return {"state": "ok", "how": "same", "body": before.body(), "shown": before, "rtl": now.rtl, "subject": "",
                     "left": 0, "kept": [], "lines": now.lines, "restored": True}
-        # Only the same text in that language: another text the draft once held in it is not a translation of this one.
-        target = next((k for k in reversed(kept[:at] + kept[at + 1:]) if k.language == code and k.family == now.family),
-                      None)
-        if target is None and not translating and at >= 1 and kept[at - 1].language == code:
-            target = kept[at - 1]  # the text the job worker wrote this one over, in the language asked back
+        # Only the same text in that language: another text the email once held in it is no translation of this one.
+        target = next((k for k in reversed(kept[:at] + kept[at + 1:])
+                       if k.draft == now.draft and k.language == code and k.family == now.family), None)
+        if target is None and not translating:
+            before_it = next((k for k in reversed(kept[:at]) if k.draft == now.draft), None)
+            if before_it is not None and before_it.language == code:
+                target = before_it  # the text the job worker wrote this one over, in the language asked back
         if target is None:
             return None
     began = CLOCK()
-    whole = _all(before.lines)
+    held, changed = now, False
     with _Clip(ui) as clip:
-        tail_html, old_html = target.tail_html, ""
-        tail_lines = mail_html.blocks(mail_html.read(tail_html)) if tail_html is not None else []
-        if tail_html is None or not whole.endswith(_all(tail_lines)) or not whole.startswith(_all(now.lines)):
-            # What stands under the text is not known, or is not what it was: read the email as it is now.
-            root, _made = _open_body(ui, hwnd, clip, before)
+        if as_left:
+            tail_html, old_html = str(now.tail_html), now.html + str(now.tail_html)
+        elif before.empty:  # nothing to keep, and nothing left under it: with what stood under the text then
+            tail_html, old_html = target.tail_html or "", ""
+        else:
+            # Not the text Voxling left, or what stands under it is not known: the email is read as it is now.
+            root, made = _open_body(ui, hwnd, clip, before)
             if root is None:
                 return {"state": "not_copied", "how": "", "body": before.body(), "undone": True}
             old_html = mail_html.write(root)
-            _head, tail = mail_html.split_tail(root)
+            head, tail = mail_html.split_tail(root)
             tail_html = mail_html.write(tail)
-        elif now.tail_html is not None:
-            old_html = now.html + now.tail_html
+            lines = mail_html.blocks(head)
+            if now is None or _all(lines) != _all(now.lines):
+                # Kept before it is written over: the user's own words, or what a change that went wrong left.
+                language = _language_of(lines)
+                remember(hwnd, kind, mail_html.write(head), tail_html, _rtl_of(head), draft=target.draft,
+                         subject=_subject_now(ui.elements(hwnd)), language=language, exact=not made,
+                         family=now.family if now is not None and language == now.language else 0)
+                last = _kept(hwnd, kind)[-1:]
+                held, changed = (last[0] if last and last[0].draft == target.draft else held), now is not None
+                if now is None and not _all(mail_html.blocks(tail)) and target.tail_html:
+                    tail_html = target.tail_html  # the signature went with the wrong paste: it comes back too
         keep = [b for b in mail_html.blocks(mail_html.read(tail_html)) if _flat(b.text)]
         body = Body(target.html + tail_html, "\n".join(b.text for b in [*target.lines, *keep]), list(target.lines),
                     target.rtl, keep, written=False)
@@ -2130,14 +2470,16 @@ def restore_body(ui: Any, hwnd: int, kind: str, asked: str, translating: bool = 
     after = out.get("shown")
     if out["state"] == "layout" and after is not None and after.exact and _kinds(after.lines) == _kinds([*target.lines, *keep]):
         out["state"] = "ok"  # only the empty lines read differently from the HTML that was kept
+    _left_wrong(hwnd, kind, out, held if held is not None else target)
     if out["state"] in ("ok", "layout"):
-        remember(hwnd, kind, target.html, tail_html, target.rtl, subject=target.subject, language=target.language,
-                 exact=target.exact, family=target.family)
-        log.info("edit: an earlier body of the draft was put back in %.1f s (%s, %d kept)", CLOCK() - began,
-                 "the one before" if back else "by its language", len(kept))
-    subject = target.subject if target.subject is not None and target.subject != now.subject else ""
+        remember(hwnd, kind, target.html, tail_html, target.rtl, draft=target.draft, subject=target.subject,
+                 language=target.language, exact=target.exact, family=target.family)
+        log.info("edit: an earlier body of the draft was put back in %.1f s (%s, %d kept%s)", CLOCK() - began,
+                 "the one before" if back else "by its language", len(kept),
+                 "; the email had been changed since, and that text was kept first" if changed else "")
+    subject = target.subject if target.subject is not None and (now is None or target.subject != now.subject) else ""
     return {**out, "rtl": target.rtl, "subject": subject or "", "left": 0, "kept": keep, "lines": list(target.lines),
-            "restored": True, "language": target.language}
+            "restored": True, "language": target.language, "changed_since": changed}
 
 
 def _subject_now(elements: Iterable[Any]) -> str | None:
@@ -2160,6 +2502,8 @@ def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> di
         return {"state": "ok", "how": "same", "body": before.body(), "shown": before}
     tail_html: str | None = None
     made = False
+    number = draft_of(hwnd, kind, before) if kind else 0
+    held: Kept | None = None
     with _Clip(ui) as clip:
         root, made = _open_body(ui, hwnd, clip, before) if getattr(ui, "clipboard_html", None) is not None else (None, False)
         old_html = ""
@@ -2169,8 +2513,9 @@ def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> di
             tail_html = mail_html.write(tail)
             keep = [b for b in mail_html.blocks(tail) if _flat(b.text)]
             if kind:
-                remember(hwnd, kind, mail_html.write(head), tail_html, _rtl_of(head),
+                remember(hwnd, kind, mail_html.write(head), tail_html, _rtl_of(head), draft=number,
                          subject=_subject_now(elements), exact=not made)
+                held = next((k for k in reversed(_kept(hwnd, kind)) if k.draft == number), None)
             if keep:
                 body.lines, body.keep = _without(body.lines, keep), keep
                 if body.judge(before, Shown([], before.exact)) == "ok":
@@ -2181,8 +2526,11 @@ def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> di
     out["kept"] = body.keep
     if made:
         out["made_again"] = True
+    if kind:
+        _left_wrong(hwnd, kind, out, held)
     if kind and out["state"] in ("ok", "layout"):
-        remember(hwnd, kind, markup.to_html(body.lines, rtl), tail_html, rtl, subject=_subject_now(elements))
+        remember(hwnd, kind, markup.to_html(body.lines, rtl), tail_html, rtl, draft=number,
+                 subject=_subject_now(elements))
     return out
 
 
@@ -2200,25 +2548,50 @@ def write_new_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> 
     with _Clip(ui) as clip:
         out = put_body(ui, hwnd, clip, body, before, start=True)
     out["kept"] = body.keep
+    if kind:
+        _BROKEN.pop((int(hwnd), kind), None)
     if kind and out["state"] in ("ok", "layout"):
-        remember(hwnd, kind, body.html, None if body.keep else "", rtl)
+        # A new email: its texts are its own, whatever the window showed before (also the same words once more).
+        remember(hwnd, kind, body.html, None if body.keep else "", rtl, draft=_new_draft())
     return out
 
 
 # The running event loop, for the text model a skill asks while it works in its own thread.
 _LOOP: ContextVar[Any] = ContextVar("voxling_webmail_loop", default=None)
-TRANSLATE_WAIT_S = 150.0
+# For the text model, in all: the first call and the one for the lines that came back wrong share it. With the reads
+# and pastes around it (up to about 100 s when every one of them takes its whole time) a translation ends before the
+# skill's own limit (``SKILL_TIMEOUT_S``), with a reason, and is not cut off by it.
+TRANSLATE_WAIT_S = 120.0
+MODEL_POLL_S = 0.25
+_MODEL_UNTIL: ContextVar[float | None] = ContextVar("voxling_webmail_model_until", default=None)
 
 
 def _translated(sources: list[str], ctx: SkillContext, language: str) -> list[str | None]:
-    """``mail_translate.translate`` from the skill's thread."""
+    """``mail_translate.translate`` from the skill's thread. Its answer is waited for until ``_MODEL_UNTIL`` (on
+    ``CLOCK``; ``TRANSLATE_WAIT_S`` from now when that is not set); then ``summarize.Unavailable`` is raised. The
+    model's work is cancelled then, and also when the call is given up meanwhile (``GivenUp``)."""
+    from concurrent.futures import TimeoutError as NotYet
+
     from . import mail_translate
+    from .summarize import Unavailable
 
     loop = _LOOP.get()
     job = mail_translate.translate(sources, ctx, language)
     if loop is None:
         return asyncio.run(job)
-    return asyncio.run_coroutine_threadsafe(job, loop).result(TRANSLATE_WAIT_S)
+    asked = asyncio.run_coroutine_threadsafe(job, loop)
+    until = _MODEL_UNTIL.get()
+    end = CLOCK() + TRANSLATE_WAIT_S if until is None else until
+    while True:
+        try:
+            return asked.result(MODEL_POLL_S)
+        except NotYet:
+            pass
+        if _over() or CLOCK() >= end:
+            asked.cancel()
+            _go_on("the text model answered")
+            log.info("translate: the text model did not answer in time (%d lines)", len(sources))
+            raise Unavailable("the text model did not answer in time")
 
 
 def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: str = "") -> dict[str, Any]:
@@ -2247,6 +2620,7 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
     old_head, old_tail, old_rtl = mail_html.write(head), mail_html.write(tail), _rtl_of(head)
     found = mail_html.pieces(head)
     asked = CLOCK()
+    budget = _MODEL_UNTIL.set(asked + TRANSLATE_WAIT_S)  # for both calls together
     try:
         got = _translated([p.source for p in found] + ([subject] if subject else []), ctx, language)
         done = [p.made(t) if t else None for p, t in zip(found, got)]
@@ -2255,6 +2629,8 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
         single = _translated([t.source for t in retry], ctx, language) if retry else []
     except Unavailable as exc:
         return {"state": "no_model", "how": "", "why": str(exc), "body": before.body()}
+    finally:
+        _MODEL_UNTIL.reset(budget)
     left = 0
     for text, new in zip(retry, single):
         if new:
@@ -2278,8 +2654,17 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
     if shown(ui, hwnd) != before:
         return {"state": "moved", "how": "", "body": shown(ui, hwnd).body()}
     wrote = CLOCK()
+    number, held = 0, None
+    if kind:
+        # Kept before the new text is written over it: a paste that comes out wrong and cannot be undone must not
+        # cost the user the text (24 Dec 2026: it was kept only after a paste that worked).
+        number = draft_of(hwnd, kind, before)
+        remember(hwnd, kind, old_head, old_tail, old_rtl, draft=number, subject=subject or None, exact=not rebuilt)
+        held = next((k for k in reversed(_kept(hwnd, kind)) if k.draft == number), None)
     with _Clip(ui) as clip:
         out = put_body(ui, hwnd, clip, body, before, old_html=old_html)
+    if kind:
+        _left_wrong(hwnd, kind, out, held)
     log.info("translate: %d lines; reading the email %.1f s, the model %.1f s, writing it back %.1f s%s", len(found),
              read_s, model_s, CLOCK() - wrote, "; made again from the page (not copied)" if rebuilt else "")
     after = out.get("shown")
@@ -2290,9 +2675,9 @@ def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str, kind: s
         out["state"] = "ok"
     new_subject = (got[len(found)] or "") if subject and len(got) > len(found) else ""
     if kind and out["state"] in ("ok", "layout"):
-        remember(hwnd, kind, old_head, old_tail, old_rtl, subject=subject or None, exact=not rebuilt)
-        remember(hwnd, kind, mail_html.write(head), mail_html.write(tail), rtl, subject=new_subject.strip() or subject or None,
-                 language=_language_code(language), exact=not rebuilt, translated=True)
+        remember(hwnd, kind, mail_html.write(head), mail_html.write(tail), rtl, draft=number,
+                 subject=new_subject.strip() or subject or None, language=_language_code(language), exact=not rebuilt,
+                 translated=True)
     return {**out, "rtl": rtl, "subject": new_subject.strip(), "left": left, "kept": keep, "lines": lines,
             "made_again": rebuilt, "model_s": round(model_s, 1)}
 
@@ -2431,6 +2816,7 @@ def set_direction(ui: Any, hwnd: int, kind: str, *, rtl: bool = True, pasted: bo
     ways = ["keys"] if pasted else ["html", "keys"] if before.lists else ["keys", "html"]
     for way in [*ways, *(["button"] if rtl else [])]:
         reason = ""
+        _go_on("turning the body")
         if way == "keys":
             done = _turn_with_keys(ui, hwnd, rtl, before)
         elif way == "html":
@@ -2492,6 +2878,8 @@ def _body_said(outcome: dict[str, Any]) -> str:
         now = str(outcome.get("body") or "")
         said += (f"It could NOT be undone: the body now reads: \"{now[:600]}\". Tell the user exactly that. "
                  if now else "It could NOT be undone. ")
+    if outcome.get("held"):
+        said += STILL_HELD
     return said + ("Never paste or type into the body with act to fix it (that adds another copy). Tell the user, or "
                    "call web.mail_draft with edit true and the COMPLETE body once more. ")
 
@@ -2499,6 +2887,8 @@ def _body_said(outcome: dict[str, Any]) -> str:
 MADE_AGAIN = ("The email could not be copied with its formatting, so Voxling wrote it again from the text the page "
               "shows: headings, lists, links and bold words are kept; pictures, tables, colours and text sizes in the "
               "text are not. Tell the user that in one sentence. ")
+LEFT_ALONE = (" An email that was already open in the browser before Voxling opened its own is still open: Voxling "
+              "left that one as it is.")
 KEPT_NOTE = ("Voxling keeps the text this draft held before: to bring it back, call web.mail_draft with edit true and "
              "translate_to \"previous\" (or the language it was in). That pastes it back at once: do not read a file "
              "or write the text again for it. ")
@@ -2602,6 +2992,7 @@ def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -
     if len(found) != 1:
         return "not_found" if not found else "several"
     before = getattr(found[0], "value", None)
+    _go_on(f"setting the {what}")
     outcome = ui.act(found[0], "set_value", text)
     again = _field(ui.elements(hwnd), names)
     value = getattr(again[0], "value", None) if len(again) == 1 else None
@@ -2666,13 +3057,15 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         app = b.key if b else browsers.known_key(str(args["browser"]))
     with MAIL_UI() as ui:
         ui = _Page(ui)
-        found = _compose_window(ui, service, app)
+        found = _compose_window(ui, service, app, change=True)
         if found is None:
             result = _fail(NO_DRAFT_OPEN)
             result.summary = ("Not changed: the email Voxling opened is not open in a browser window any more (or it "
                               "is still loading). No new email was opened. Ask the user whether it is still open, or "
-                              "whether to open a new one.")
+                              "whether to open a new one.") + (LEFT_ALONE if _left_alone[0] else "")
             result.data = {"reason": "no_compose", "edit": True}
+            if _left_alone[0]:
+                result.data["other_email_left_alone"] = True
             return result
         hwnd, kind = found
         name = SERVICES[kind][0]
@@ -2730,9 +3123,10 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
                 body_note += MADE_AGAIN.replace("wrote it again", "wrote what stood under the new text again")
             if outcome.get("restored"):
                 body_note = _restored_said(outcome, language) + ("" if outcome.get("how") == "same" else body_note)
+                body_note += CHANGED_SINCE if outcome.get("changed_since") else ""
             elif new_body is None:
                 body_note = _translated_said(outcome, language) + body_note
-            if outcome.get("how") != "same" and len(_kept(hwnd, kind)) > 1:
+            if outcome.get("how") != "same" and _kept_before(hwnd, kind):
                 body_note += KEPT_NOTE
             if new_body is None:
                 if outcome["subject"] and subject is None:
@@ -2791,7 +3185,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         # "Undo that" puts back the text the draft held before, from what was kept of it (one paste, no model): when
         # this call changed the body and nothing that would not come back with it.
         back = None
-        if (outcome.get("state") in ("ok", "layout") and outcome.get("how") == "paste" and len(_kept(hwnd, kind)) > 1
+        if (outcome.get("state") in ("ok", "layout") and outcome.get("how") == "paste" and _kept_before(hwnd, kind)
                 and all(what == "body" for what, _names, _text in fields) and not files):
             back = [{"skill": "web.mail_draft", "args": {"edit": True, "service": kind, "translate_to": "previous"}}]
     ok = not failed and attached_ok
@@ -2902,24 +3296,31 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     if files and private.local_only():
         raise MailRefused("private_upload", PRIVATE_UPLOAD)
     choice = pick_browser(args, ctx, url, "web.mail_draft")
-    ok, detail = browsers.launch(choice.browser, url)
-    if not ok:
-        raise MailRefused("launch_failed", fmt("Could not open {what}: {detail}", what=marked(N_("a new email")),
-                                               detail=detail or "unknown error"))
     name = SERVICES[service][0]
-    where = opened_in(choice)
-    data: dict[str, Any] = {"service": name}
-    if choice.browser is not None:
-        data["browser"] = choice.browser.label
-    opened = saved + f"Opened a new {name} email{where}. "
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
     waits = bool(files or later or want_rtl)  # there is more to do on the page than to read it
     with MAIL_UI() as ui:
         ui = _Page(ui)
+        # The emails that are open already are looked at before the browser gets the address: none of them is the
+        # new one, whichever window comes first afterwards.
+        before = open_before(ui, service, app)
+        ok, detail = browsers.launch(choice.browser, url)
+        if not ok:
+            raise MailRefused("launch_failed", fmt("Could not open {what}: {detail}", what=marked(N_("a new email")),
+                                                   detail=detail or "unknown error"))
+        where = opened_in(choice)
+        data: dict[str, Any] = {"service": name}
+        if choice.browser is not None:
+            data["browser"] = choice.browser.label
+        opened = saved + f"Opened a new {name} email{where}. "
         # The new email is read back at the end: a browser that took the address is not yet an email on the screen
         # (20 Dec: the call came back in 0.03 s, and nothing said what the email held).
-        found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S if waits else DRAFT_SEEN_S)
+        found = _wait(lambda: _new_compose(ui, service, app, before), COMPOSE_WAIT_S if waits else DRAFT_SEEN_S,
+                      leave="the new email showed")
         if not found:
+            if _left_alone[0]:
+                opened += LEFT_ALONE.strip() + " "
+                data["other_email_left_alone"] = True
             if not files:
                 return _not_seen(opened, data, later, want_rtl)
             exc = AttachFailed("compose_not_ready", COMPOSE_NOT_READY)
@@ -2954,7 +3355,7 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
 
         shows, body = read()
         if _draft_misses(args, shows, body):  # the page may still be filling it in
-            _wait(lambda: not _draft_misses(args, *read()), SETTLE_S)
+            _wait(lambda: not _draft_misses(args, *read()), SETTLE_S, leave="the email showed its fields")
             shows, body = read()
         if "direction" in data:
             shows["direction"] = data["direction"]
@@ -3055,14 +3456,26 @@ def _mail_read(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
 
 def _run(name: str, fn: Callable[..., SkillResult]):
     async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+        import threading
+
         mouse = _mouse_asker(ctx, asyncio.get_running_loop())
         _LOOP.set(asyncio.get_running_loop())
+        given_up = threading.Event()
+        _GIVEN_UP.set(given_up)  # the skill's thread gets a copy of this context
+        passed: list[str] = []
+        _PASSED.set(passed)
         try:
             result = None
             if name == "web.mail_draft":
                 result = await _outlook_on_this_pc(args, ctx)
             if result is None:
                 result = await asyncio.to_thread(fn, args, ctx, mouse)
+        except asyncio.CancelledError:
+            # The runner's time limit, or the user's "stop": the thread cannot be ended from here, so it is told, and
+            # ends before its next change of the page (24 Dec 2026: it went on and pasted after the job was over).
+            given_up.set()
+            log.info("%s: given up while its thread was at work; the thread ends before its next change", name)
+            raise
         except AskBrowser as exc:
             result = exc.result()
         except AttachFailed as exc:
@@ -3076,6 +3489,9 @@ def _run(name: str, fn: Callable[..., SkillResult]):
             log.exception("skill %s failed", name)
             result = _fail(N_("Something went wrong while writing the email."))
             result.data = {"reason": "error"}
+        if passed and name != "web.mail_read":
+            result.summary = (result.summary or "") + PASSED_OVER
+            result.data = {**(result.data or {}), "other_email_left_alone": True}
         reason = result.data.get("reason") or ("ask_browser" if result.data.get("ask_browser") else
                                                "refused" if not result.ok else "")
         log.info("%s: ok=%s verified=%s reason=%s", name, result.ok, result.verified, reason or "-")

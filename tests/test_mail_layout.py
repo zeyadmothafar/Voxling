@@ -75,7 +75,9 @@ class RichMail(FakeMail):
     before: list = field(default_factory=list)
     busy: int = 0  # looks at the clipboard that find another program at it, after every change of it
     copy_fails: int = 0  # copies that put nothing on the clipboard (99: the page cannot be copied at all)
-    splits: int = 0  # list points shown on two lines (a line break inside them): read back as two points each
+    plain_copies: int = 0  # copies that put the words on the clipboard, but no HTML
+    splits: int = 0  # list points the page shows on two lines (read back as two lines of them)
+    split_as: str = "one"  # "one": a line break inside the point; "two": the page made two points of it
     seq: int = 1  # the clipboard's change counter
     crowd: int = 0  # looks still to come that find the clipboard open
     lost: list = field(default_factory=list)  # keys that came while another program had the clipboard
@@ -96,30 +98,52 @@ class RichMail(FakeMail):
     def root(self):
         return mail_html.read(self.html)
 
-    def body_lines(self, element):
+    def _lines(self, root):
+        """The lines of ``root`` as the page shows them; each says which list point it is part of (``Block.item``),
+        as the real reader does."""
         lines, left = [], self.splits
-        for b in mail_html.blocks(self.root):
+        for b in mail_html.blocks(root):
             words = b.text.split(" ")
             if left and b.kind in mail_markup.LISTS and len(words) > 1:  # a line break in the point: two lines of it
                 left -= 1
                 half = len(words) // 2
-                lines += [mail_markup.Block(b.kind, " ".join(words[:half]), b.level, b.number),
-                          mail_markup.Block(b.kind, " ".join(words[half:]), b.level, b.number)]
+                item = b.item if self.split_as == "one" else 1000 + left  # "two": the page made two points of it
+                lines += [mail_markup.Block(b.kind, " ".join(words[:half]), b.level, b.number, b.item),
+                          mail_markup.Block(b.kind, " ".join(words[half:]), b.level, b.number, item)]
             else:
                 lines.append(b)
         return lines
 
+    def body_lines(self, element):
+        return self._lines(self.root)
+
     def body_read(self, element, rich=False):
-        """As ``win.uia_text.read``: the lines, each line's pieces (words, link address, bold) and why points came
-        in more than one line."""
-        lines = self.body_lines(element)
+        """As ``win.uia_text.read``: the lines, each line's pieces (words, link address, bold), why points came in
+        more than one line, what the body holds besides text (pictures, tables, lines across, quoted messages) and
+        the line its signature or quoted message starts at, where the page marks that by a class or an id."""
+        root = self.root
+        lines = self._lines(root)
         runs = []
         if rich and not self.splits:
-            pieces = [list(_pieces(parent.children[a:b])) for parent, a, b in mail_html._runs(self.root)]
+            pieces = [list(_pieces(parent.children[a:b])) for parent, a, b in mail_html._runs(root)]
             pieces = [p for p in pieces if mail_markup.flat("".join(w for w, _h, _b in p))]
             words = iter(pieces)
             runs = [next(words, []) if b.kind != "blank" else [] for b in lines]
-        return SimpleNamespace(lines=lines, runs=runs, breaks={"br": self.splits} if self.splits else {})
+        other, first = {}, None
+        for node in root.walk():
+            mark = mail_html.tail_marked(node.attrs.get("class", ""), node.attrs.get("id", ""))
+            what = {"img": "picture", "table": "table", "hr": "rule"}.get(node.tag) or (
+                "quote" if mark == "quote" or node.tag == "blockquote" else "")
+            if what:
+                other[what] = other.get(what, 0) + 1
+            if mark and first is None:
+                first = node
+        tail = None
+        if first is not None:
+            tail = len(self._lines(_before(root, first)[0]))
+            assert [b.text for b in lines[:tail]] == [b.text for b in self._lines(_before(root, first)[0])]
+        return SimpleNamespace(lines=lines, runs=runs, breaks={"br": self.splits} if self.splits else {}, other=other,
+                               tail=tail)
 
     def sides(self, element):
         return list(_sided(self.root))
@@ -170,6 +194,10 @@ class RichMail(FakeMail):
             self.copies += 1
             if self.copy_fails and not crowded:
                 self.copy_fails -= self.copy_fails < 99
+            elif self.plain_copies and not crowded:
+                self.plain_copies -= self.plain_copies < 99
+                self.clip = ("page words", self.root.text())
+                self._changed()
             elif not crowded:  # the browser gets the clipboard: its copy is on it
                 self.clip = ("page", f"<html><body><!--StartFragment-->{self.html}<!--EndFragment--></body></html>")
                 self._changed()
@@ -225,6 +253,22 @@ class RichMail(FakeMail):
         self.clip = saved
         self._changed()
         return True
+
+
+def _before(node, stop):
+    """``(node without ``stop`` and all that comes after it, found)``."""
+    out = mail_html.Node(node.tag, dict(node.attrs))
+    for c in node.children:
+        if c is stop:
+            return out, True
+        if isinstance(c, mail_html.Node):
+            part, found = _before(c, stop)
+            out.children.append(part)
+            if found:
+                return out, True
+        else:
+            out.children.append(c)
+    return out, False
 
 
 def _pieces(nodes, href="", bold=False):
