@@ -7,7 +7,13 @@ settings were to blame.
 
 ``RichMail`` is a compose page that keeps the HTML it is given and behaves as Chrome, Edge and Brave were measured to
 (``tests/test_webmail_layout_real.py`` runs the same steps in them): a paste over a body that starts with a heading
-comes out inside that heading unless the body was cleared first, and one replaced body is three Ctrl+Z back."""
+comes out inside that heading unless the body was cleared first, and one replaced body is three Ctrl+Z back.
+
+It can also fail the way the real Gmail did on 24 Dec 2026 (``tests/test_mail_real_like.py``): ``busy`` (another
+program is at the clipboard right after every change of it; a key posted then is lost: a copy puts nothing on the
+clipboard, a paste comes in as plain text, as measured in Chrome with a program that keeps the clipboard open for
+120 ms), ``copy_fails`` (copies that come to nothing) and ``splits`` (list points the page shows on two lines, read
+back as two points each)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -67,6 +73,13 @@ class RichMail(FakeMail):
     selected: bool = False
     pastes: list = field(default_factory=list)
     before: list = field(default_factory=list)
+    busy: int = 0  # looks at the clipboard that find another program at it, after every change of it
+    copy_fails: int = 0  # copies that put nothing on the clipboard (99: the page cannot be copied at all)
+    splits: int = 0  # list points shown on two lines (a line break inside them): read back as two points each
+    seq: int = 1  # the clipboard's change counter
+    crowd: int = 0  # looks still to come that find the clipboard open
+    lost: list = field(default_factory=list)  # keys that came while another program had the clipboard
+    copies: int = 0  # Ctrl+C and Ctrl+Insert that reached the page
 
     def elements(self, hwnd):
         out = [e for e in super().elements(hwnd) if e.name != "Message Body"]
@@ -84,7 +97,29 @@ class RichMail(FakeMail):
         return mail_html.read(self.html)
 
     def body_lines(self, element):
-        return mail_html.blocks(self.root)
+        lines, left = [], self.splits
+        for b in mail_html.blocks(self.root):
+            words = b.text.split(" ")
+            if left and b.kind in mail_markup.LISTS and len(words) > 1:  # a line break in the point: two lines of it
+                left -= 1
+                half = len(words) // 2
+                lines += [mail_markup.Block(b.kind, " ".join(words[:half]), b.level, b.number),
+                          mail_markup.Block(b.kind, " ".join(words[half:]), b.level, b.number)]
+            else:
+                lines.append(b)
+        return lines
+
+    def body_read(self, element, rich=False):
+        """As ``win.uia_text.read``: the lines, each line's pieces (words, link address, bold) and why points came
+        in more than one line."""
+        lines = self.body_lines(element)
+        runs = []
+        if rich and not self.splits:
+            pieces = [list(_pieces(parent.children[a:b])) for parent, a, b in mail_html._runs(self.root)]
+            pieces = [p for p in pieces if mail_markup.flat("".join(w for w, _h, _b in p))]
+            words = iter(pieces)
+            runs = [next(words, []) if b.kind != "blank" else [] for b in lines]
+        return SimpleNamespace(lines=lines, runs=runs, breaks={"br": self.splits} if self.splits else {})
 
     def sides(self, element):
         return list(_sided(self.root))
@@ -117,15 +152,38 @@ class RichMail(FakeMail):
             self._change(mail_html.write(root))
         return True
 
-    def post_ctrl_key(self, hwnd, letter):
-        self.acted.append((f"ctrl+{letter}", "posted"))
+    def post_ctrl_insert(self, hwnd):
+        return self.post_ctrl_key(hwnd, "c", "insert")
+
+    def _changed(self):
+        self.seq += 1
+        self.crowd = self.busy
+
+    def post_ctrl_key(self, hwnd, letter, key=""):
+        self.acted.append((f"ctrl+{key or letter}", "posted"))
+        crowded = letter in "cv" and self.crowd > 0
+        if crowded:
+            self.lost.append(letter)
         if letter == "a":
             self.selected = self.selects
         if letter == "c" and self.selected:
-            self.clip = ("page", f"<html><body><!--StartFragment-->{self.html}<!--EndFragment--></body></html>")
+            self.copies += 1
+            if self.copy_fails and not crowded:
+                self.copy_fails -= self.copy_fails < 99
+            elif not crowded:  # the browser gets the clipboard: its copy is on it
+                self.clip = ("page", f"<html><body><!--StartFragment-->{self.html}<!--EndFragment--></body></html>")
+                self._changed()
         if letter == "z" and self.undoes and self.before:
             self.html = self.before.pop()
-        if letter == "v" and self.clip[0] == "voxling" and self.takes != "nothing":
+        if letter == "v" and self.clip[0] == "voxling" and crowded and self.takes != "nothing":
+            # The browser could not read the HTML while another program had the clipboard: the plain text comes in.
+            from html import escape
+
+            new = "".join(f"<div>{escape(line) or '<br>'}</div>" for line in self.clip[2].replace("\r", "").split("\n"))
+            self.pastes.append(self.clip[1])
+            self._change(new if self.selected else new + self.html)
+            self.selected = False
+        elif letter == "v" and self.clip[0] == "voxling" and self.takes != "nothing":
             root = mail_html.read(self.clip[1])
             for node in root.walk():
                 if not self.keeps_direction:
@@ -145,15 +203,38 @@ class RichMail(FakeMail):
         return self.clip
 
     def clipboard_put(self, text, html, rtl):
-        self.clip = ("voxling", html or "")
-        return 7
+        self.clip = ("voxling", html or "", text)
+        self._changed()
+        return self.seq
+
+    def clipboard_seq(self):
+        return self.seq
+
+    def clipboard_free(self):
+        if self.crowd > 0:
+            self.crowd -= 1
+            return False
+        return True
 
     def clipboard_html(self):
-        return (self.clip[1], 8) if self.clip[0] == "page" else None
+        return (self.clip[1], self.seq) if self.clip[0] == "page" else None
 
     def clipboard_restore(self, saved, seq):
+        if seq != self.seq:
+            return False  # something else was copied meanwhile: that stays
         self.clip = saved
+        self._changed()
         return True
+
+
+def _pieces(nodes, href="", bold=False):
+    """``(words, link address, bold)`` of a line's parts, as the page tells them."""
+    for c in nodes:
+        if isinstance(c, str):
+            yield c, href, bold
+        elif c.tag != "br":
+            yield from _pieces(c.children, c.attrs.get("href", href) if c.tag == "a" else href,
+                               bold or c.tag in ("b", "strong"))
 
 
 @pytest.fixture(autouse=True)

@@ -253,6 +253,8 @@ class FakeMail:
     attached: list[str] = field(default_factory=list)
     acted: list[tuple[str, str]] = field(default_factory=list)
     presses: int = 0
+    one_at_a_time: bool = False  # the file window takes one name only
+    dialogs_used: int = 0  # file windows that took a name and closed
 
     def __enter__(self):
         return self
@@ -293,7 +295,7 @@ class FakeMail:
         elif element.automation_id == "1148":
             return ActionResult(False, error="needs_drive", detail="did not accept the text")
         elif element.automation_id == "1" and self.dialog_takes_file:
-            self.attached.append(Path(self.typed).name)
+            self.attached += self._named()
             self.dialog_open = False
         elif element.automation_id == "2":
             self.dialog_open = False
@@ -312,9 +314,20 @@ class FakeMail:
         assert dialog == self.dialog_hwnd and self.dialog_open
         self.acted.append(("Open", "invoke"))
         if self.dialog_takes_file and self.typed:
-            self.attached.append(Path(self.typed).name)
+            self.dialogs_used += 1
+            self.attached += self._named()
             self.dialog_open = False
         return True
+
+    def _named(self):
+        """The files the File name box names: one path, or several in quotes (taken all at once, unless
+        ``one_at_a_time``: then the window takes none of them, as an older file window does)."""
+        import re as _re
+
+        many = _re.findall(r'"([^"]+)"', self.typed)
+        if many and self.one_at_a_time:
+            return []
+        return [Path(x).name for x in (many or [self.typed])]
 
     def cancel_dialog(self, dialog):
         self.acted.append(("Cancel", "invoke"))

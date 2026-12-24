@@ -13,6 +13,96 @@ updated.
 
 ---
 
+## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
+Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
+
+**Seen.** One morning, in Gmail in the browser:
+- A new email with six headings, thirty list points and six Word files took 83.5 s, 64.5 s of it in the email. The log:
+  "pasting the body (try 1): other", undone, "(try 2): layout", "written h6 p0 li30 blank11; shown h6 p0 li36 blank0", and
+  the body was "not confirmed". Attaching took 39 s: two presses of the attach button opened nothing, and then each
+  file had a file window of its own.
+- "Translate the email body to Arabic", twice: "the open body could not be copied", and nothing changed.
+- "Bring back the English one" worked, in 27 s: a Word file was read again and its text written again.
+- From the day before: an Arabic numbered list was read back wrong, and a right body was undone.
+
+**Why.**
+- **A key posted while another program had the clipboard open is lost.** Voxling changed the clipboard (it emptied it
+  before a copy, and put the new text on it before a paste) and posted Ctrl+C or Ctrl+V at once. A program that looks
+  at the clipboard whenever it changes (a clipboard manager, a remote-desktop client, an Office program) has it open
+  for a moment right then. The browser tries for about 25 ms and gives up without a word: a copy puts nothing on the
+  clipboard, and a paste gets the plain text instead of the HTML. With a program that keeps the clipboard open for
+  120 ms, Chrome out of sight failed to copy five times of five on the code before, with the same line in the log.
+  The log of that morning fits this (every key that failed came right after a change of the clipboard), but it cannot
+  prove it: nothing recorded who had the clipboard.
+- **The page's lines were asked for one property at a time.** Reading 37 lines back took 1.1 s in Chrome, and a paste is
+  read back at least twice; the last read of a new email took 5.7 s that morning.
+- **Thirty points shown as thirty-six.** Every word was there, in order. The six lines too many were parts of list
+  points: a list point with a line break or a block in it is read as two lines. What made those breaks in the real
+  Gmail is not known. The check compared the number of list lines and so called a right body "not confirmed".
+- **The attach button.** A press through UI Automation opened nothing, twice (about 10 s), and the posted click opened
+  the file window; that was learned again after every start of Voxling. A page whose button has a file input lying
+  over it behaves exactly so in Chrome (same lines in the log). Each file then had its own file window, about 4.5 s
+  each.
+- **Nothing kept the text a draft held before**, so bringing it back meant finding it again.
+- **The reader** took the number of a right-to-left list point (". 1") for text, lost the words inside bold, italic
+  and code, and could not say why a point came in two lines.
+
+**What changed** (`skills/webmail.py`, `win/uia_text.py`, `win/input.py`, `core/mail_markup.py`)
+- **No key while the clipboard is open elsewhere.** Before Ctrl+C and Ctrl+V Voxling waits until nobody has had the
+  clipboard open for 0.12 s (0.5 s on a second try; at most 1.5 s). It no longer empties the clipboard before a copy:
+  it watches the clipboard's change counter instead.
+- **Three tries to copy, two ways**: Ctrl+C, Ctrl+C again when another program was in the way, then Ctrl+Insert. The
+  log says for each try why it failed, what kinds of data the clipboard held, the window class of the program that had
+  it open and what was in front. No text.
+- **An email that cannot be copied is made again from the page**: its headings, paragraphs, list points, links and
+  bold words, with the signature left under it. The user is told that pictures, tables, colours and text sizes are not
+  kept that way. Only an email whose lines cannot be read either is refused.
+- **A body is read back in one call** (a UI Automation cache request): 0.01 s instead of 1.1 s for 37 lines. The last
+  read of a new email reads the body once, not three times.
+- **Proven on the first paste.** When every word is there in order and every heading and list point is made of the
+  lines read back, the body is confirmed. The log says how many came in more than one line and why (`br=`, `block=`).
+- **The reader**: the marker of a right-to-left list, words inside `<strong>`, `<em>` and `<code>`, and line breaks.
+- **All files through one file window** (every name in quotes in the File name box). Files the email does not show
+  afterwards go in one at a time, as before. The posted click that opened the file window is remembered between runs
+  for that browser and service (`mail_presses.json` in Voxling's data folder: which press, where; nothing of the
+  user's). A real mouse click is never remembered between runs.
+- **The draft's earlier texts are kept for the conversation** (in memory only, up to eight, four hours).
+  `translate_to: "previous"` puts back the text before the last change; a language whose text is kept ("English")
+  puts that one back: one paste, no model, no file. "Undo that" does the same: a changed body now has an undo step.
+  Another text in that language is not taken for a translation, and a kept text never goes into another email.
+- **Stand-ins fail like the real page**: `RichMail` (`busy`, `copy_fails`, `splits`), `FakeMail` (`one_at_a_time`,
+  several names in the file window), and the bench's page has them on (`bench_mail_page.REAL_LIKE`).
+
+**Measured.** Chrome out of sight on a local compose page, another program at the clipboard for 120 ms after every
+change; "before" is main at `542b990` on the same page.
+
+| | Real Gmail, 24 Dec | Stand-in, before | Stand-in, after |
+|---|---|---|---|
+| Six headings and thirty points written and read back | two pastes, about 7.5 s | 3.2 to 3.5 s | 1.5 to 2.2 s |
+| Last read of the new email | 5.7 s | 2.9 s | 0.2 s |
+| Six files | 39 s | 38.2 s (28.8 s once the click was known) | 4.5 to 5.4 s; 16.4 to 18.2 s the first time in a browser |
+| One file | about 14 s, then 4.4 s | 5.4 s | 4.7 to 5.5 s |
+| Translate 37 lines, without the model | failed twice | failed ("could not be copied") | 2.9 to 3.8 s |
+| The same when the page cannot be copied | | failed | 5.6 to 6.0 s |
+| Bring the earlier text back | 27 s | not there | 1.7 to 2.1 s |
+
+The model's part of a translation of that size, with real Gemini on the page in memory: 5.2 to 5.5 s of 7.1 to 7.4 s
+(four runs). So about 8.5 to 9.5 s in a browser. Sharing the lines over four calls instead of two was tried and is not
+in: 3.6 to 8.5 s over eight runs, no better on average.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether another
+program at the clipboard was the cause that morning (the new log lines will say who had it); what made six list
+points read as two lines each; why Gmail's attach button ignores a press through UI Automation; whether Gmail takes
+several names from one file window (its file input allows several files; the old way remains for the files it does
+not show); how long Gmail takes to load. The first email with files after this update still pays the two presses
+that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
+stand-in but is not used: Gmail puts pasted pictures into the text.
+
+**Tests.** `test_mail_real_like.py` (30), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`, and
+`test_webmail_clipboard_real.py` (opt-in, real browsers). With real Gemini on the stand-in (`mail_back_english` in
+`scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
+with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.35 in all.
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 
