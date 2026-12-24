@@ -29,7 +29,11 @@ def found(said, *people):
     ("Ahmed Sara", "Sara Ahmed", FULL),  # the family name first
     ("José", "Jose", FULL),  # an accent is no other name
     ("Sara", "Sara Ahmed", PART),  # a first name alone
-    ("Ahmed", "Sara Ahmed", PART),
+    ("Ahmed", "Sara Ahmed", NEAR),  # a word that is not the first of the name: offered, never taken (review, 24 Dec 2026)
+    ("Omar", "Sara Omar", NEAR),  # ... as likely another person's first name
+    ("Ali", "Mohammed Ali", NEAR),
+    ("Sara Omar", "Sara Omar Khan", PART),  # a part that begins the name
+    ("Omar Khan", "Sara Omar Khan", NEAR),
     ("Ann", "Joann", ""),  # never a part of a word
     ("Ann", "Joann Smith", ""),
     ("Ann", "Ann-Marie Lee", PART),  # a hyphen parts two words

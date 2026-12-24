@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
 YES, NO, CHANGED = "yes", "no", "changed"
 MAX_WORDS = 12  # a longer line is a sentence about something, never a plain yes
@@ -386,3 +387,83 @@ def spoken_answer(text: str) -> str | None:
     """``"yes"`` when a line is plainly a yes, ``"no"`` when it says no, else None ("yes, but..." included)."""
     kind = answer_kind(text)
     return kind if kind in (YES, NO) else None
+
+
+# --------------------------------------------------------------------------- a yes to a guest card
+
+_BEFORE_ARABIC = ("وال", "بال", "لل", "ال", "و", "ف", "ب", "ل", "ك")  # written onto the word after them: "وعمر" is "and Omar"
+_no_names: frozenset[str] | None = None
+
+
+def _not_a_name() -> frozenset[str]:
+    """The words of a yes itself, folded as names are: a guest is never named by "yes", "sure" or "send"."""
+    global _no_names
+    if _no_names is None:
+        from voxling.core import people as P
+
+        own = [*_YES, *_GLUE, *_NOUNS, *_OBJECTS, *_FILLER, *_FAMILY, *(w for p in (*_YES_PHRASES, *_FILLER_PHRASES) for w in p)]
+        _no_names = frozenset(w for word in own for w in P.words(word))
+    return _no_names
+
+
+def _said_names(text: str) -> list[str]:
+    """The words of a line that could be someone's name, with an Arabic word also without what is written onto it."""
+    from voxling.core import people as P
+
+    out: list[str] = []
+    for word in P.words(text):
+        if word in _not_a_name():
+            continue
+        out.append(word)
+        if any("\u0600" <= c <= "\u06ff" for c in word):
+            out += [word[len(p):] for p in _BEFORE_ARABIC if word.startswith(p) and len(word) - len(p) >= 2]
+    return out
+
+
+def _marks(guest: dict) -> list[str]:
+    """The words a guest on the card may be called by: their name as it was said and as it is written, and the part of
+    their address before the @."""
+    from voxling.core import people as P
+
+    texts = [str(guest.get("name") or "")]
+    said, address = str(guest.get("said") or ""), str(guest.get("address") or "")
+    if "@" not in said and guest.get("source") != "given":  # a name; an address that was said in words is no name
+        texts.append(said)
+    texts.append(re.sub(r"[._+\-]+", " ", address.partition("@")[0]))
+    return [w for text in texts for w in P.words(text) if len(w) >= 2 and not w.isdigit() and w not in _not_a_name()]
+
+
+def fewer_guests(text: str, card: Any) -> bool:
+    """A line that names some of the guests of a guest card (``core.guest_card``) and not every one of them: "yes, just
+    Sara" to a card that lists Sara and Omar.
+
+    24 Dec 2026, review: words after a yes that stand in the question count as a plain yes ("yes, send it to Sam" to
+    "Send an email to Sam"), and a guest card's question holds every guest's name. So "yes, Sara" was a yes to all of
+    them, and Omar got an invitation the user had just left out. A guest counts as named by a word that is theirs
+    alone on this card, as a transcript may write it (``people.may_be``); a line that names every guest so stays a
+    yes, and so does one that names nobody ("yes, invite them")."""
+    from voxling.core import people as P
+
+    guests = [g for g in (card.get("guests") if isinstance(card, dict) else None) or () if isinstance(g, dict)]
+    said = _said_names(text) if guests else []
+    if not said:
+        return False
+    marks = [_marks(g) for g in guests]
+
+    def named(by: list[str]) -> bool:
+        return any(P.may_be(word, mark) for word in said for mark in by)
+
+    if not any(named(by) for by in marks):
+        return False
+    for i, by in enumerate(marks):
+        others = [mark for j, other in enumerate(marks) if j != i for mark in other]
+        if not named([mark for mark in by if not any(P.may_be(mark, o) for o in others)]):
+            return True  # this guest was not named, or only by a word that is also another guest's
+    return False
+
+
+def answer_to_card(text: str, question: str, card: Any, *, fresh: bool = True) -> str | None:
+    """``answer_kind`` for a question that carries a guest card: a yes to fewer guests than the card lists is a change,
+    so nothing is saved and the user's words go to the model. ``card`` None: an ordinary question."""
+    kind = answer_kind(text, question, fresh=fresh)
+    return CHANGED if kind == YES and card is not None and fewer_guests(text, card) else kind

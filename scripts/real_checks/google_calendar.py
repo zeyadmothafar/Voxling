@@ -175,13 +175,13 @@ def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = Fals
         lines.append(f'before that page is left: type the made-up name "{GUEST_NAME}" in that field, count the lines the '
                      "calendar suggests under it (counts and kinds only, never a line's text), pick nothing, press no Enter, "
                      "and empty the field again")
+    lines.append("delete it (yes only to the question that names this title), and read the day again")
     if guest_field and guest_lookup:
-        lines.append('look that made-up name up as the skill does for a guest without an address: open a blank new-event '
-                     "page, type the name in its guests field, count the lines under it (counts and kinds only), empty the "
-                     "field and close the page; no event is made, nothing is picked, no Enter and no Save are pressed, and a "
-                     "page that does not close is left open, unsaved")
-    lines += ["delete it (yes only to the question that names this title), and read the day again",
-              "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
+        lines.append('after the deletion: look that made-up name up as the skill does for a guest without an address: open a '
+                     "blank new-event page in the same browser, type the name in its guests field, count the lines under it "
+                     "(counts and kinds only), empty the field and close the page; no event is made, nothing is picked, no "
+                     "Enter and no Save are pressed, and a page that does not close is left open, unsaved, and named")
+    lines += ["read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
               "read only the windows of the browser named with --browser whose title says Google Calendar: no other window, "
               "and no titles of tabs",
@@ -709,8 +709,13 @@ class Check:
                 page.to_form(page.open())
                 facts["field"] = page.named(gc._GUEST_FIELD) is not None
                 first = page.read()
+                from voxling.skills import guests
+
                 facts["before"] = {"rows_on_the_page": sum(1 for i in first if i.role == "row" and i.name.strip()),
                                    "removes": len(removes(first)), "meeting_button": any(google_id(i) == MEETING_ID for i in first)}
+                # Does the page say which account it is signed in to (yes or no, never the address)? After Save the skill
+                # holds an address on an event's card for the user's own only where the page or the card says so.
+                facts["account_named"] = bool(guests.account_of(first))
                 facts["added"] = page.add_guest(address)
                 items = page.read()
                 facts["listed_as"] = "another name" if page.shown else "its address"
@@ -741,6 +746,8 @@ class Check:
         try:
             facts = await asyncio.wait_for(gc._with_hands(work), max(5.0, min(STEP_S, self.left())))
         except asyncio.TimeoutError:
+            # Nobody saw its page close: the event's own page may still be open, with the made-up guest on it, unsaved.
+            self.book.data["open_pages"].append("guest field")
             self.book.end("timeout")
             await asyncio.sleep(2.0)
             return
@@ -759,9 +766,12 @@ class Check:
 
         self.book.begin("guest lookup")
         ctx = SkillContext(settings=getattr(self.runner, "settings", None) or Settings(), request="")
+        # In the browser the check itself works in (``--browser``), like every other step: never in another one.
+        named = {"browser": self.browser} if self.browser else {}
         try:
-            out, looked = await asyncio.wait_for(guests.lookup([guests.Guest(GUEST_NAME)], {"app": "google"}, ctx),
-                                                 max(5.0, min(STEP_S, self.left())))
+            out, looked = await asyncio.wait_for(
+                guests.lookup([guests.Guest(GUEST_NAME)], {"app": "google", **named}, ctx, browser=self.browser or None),
+                max(5.0, min(STEP_S, self.left())))
         except asyncio.TimeoutError:
             self.book.data["open_pages"].append("guest lookup")  # it may be: nobody saw it close
             self.book.end("timeout")
@@ -771,7 +781,7 @@ class Check:
         facts = {"page": looked.page, "why": self.book.clean(looked.why), "typed": [t or "no field" for t in looked.typed],
                  "with_address": looked.rows, "without_address": looked.nameless, "still_changing": looked.restless,
                  "taken": looked.took, "to_choose_from": len(one.options), "state": one.state}
-        if looked.page == "open":
+        if looked.page in ("open", "lost"):  # lost: a tab was opened and its page was never seen
             self.book.data["open_pages"].append("guest lookup")
         # Done: the page came, showed its guests field, was emptied and closed again. Who a made-up name fits is told in
         # the counts; nobody is called that, so on the real calendar nobody is taken.
@@ -877,10 +887,8 @@ class Check:
         again = await self.mine()
         book.end("done" if again == found and found[0] == (self.first, START) else "not as asked",
                  facts={"events_of_this_run": None if again is None else len(again), "at_the_asked_time": found[0][1] == START})
-        for step in ("open", *CHANGES, "guest field", "guest lookup"):
+        for step in ("open", *CHANGES, "guest field"):
             if step == "guest field" and not guest_field:
-                continue
-            if step == "guest lookup" and not (guest_field and guest_lookup):
                 continue
             if self.left() < 10.0:
                 book.skip(step, "no time left: the deletion comes first")
@@ -894,8 +902,6 @@ class Check:
                                 {"action": "open", "title": self.title, "when": when})
             elif step == "guest field":
                 await self.guest_field()
-            elif step == "guest lookup":
-                await self.guest_lookup()
             else:
                 await self.change(step)
         # The deletion: of exactly one event with a title of this run, or of none.
@@ -907,6 +913,8 @@ class Check:
             if found is None or found:
                 book.data["left_behind"].append(f'"{self.title}" on {self.day.isoformat()} ({why})')
             book.data["outcome"] = "stopped" if found else book.data["outcome"]
+            if guest_field and guest_lookup:
+                book.skip("guest lookup", "the check stopped before it")
             return
         self.title, self.at = found[0]
         when = when_words(self.day, self.at)
@@ -923,6 +931,13 @@ class Check:
             book.data["left_behind"].append(f'"{found[0][0]}" on {self.day.isoformat()} at {found[0][1]}')
         else:
             book.end("done")
+        # The look-up of a made-up name, on a blank page of its own. After the deletion, which it has nothing to do with:
+        # until 24 Dec 2026 it came before, and could use the time the deletion needed.
+        if guest_field and guest_lookup:
+            if self.left(4.0) > 12.0:
+                await self.guest_lookup()
+            else:
+                book.skip("guest lookup", "no time left")
         if bin_ and self.left(4.0) > 16.0:
             await self.bin()
         elif bin_:

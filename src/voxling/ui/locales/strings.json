@@ -990,252 +990,252 @@
   },
   {
     "text": "Clicking",
-    "where": "src/voxling/brain/live/tools.py:796",
+    "where": "src/voxling/brain/live/tools.py:823",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:796",
+    "where": "src/voxling/brain/live/tools.py:823",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Double-clicking",
-    "where": "src/voxling/brain/live/tools.py:797",
+    "where": "src/voxling/brain/live/tools.py:824",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Double-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:797",
+    "where": "src/voxling/brain/live/tools.py:824",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Right-clicking",
-    "where": "src/voxling/brain/live/tools.py:798",
+    "where": "src/voxling/brain/live/tools.py:825",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Right-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:798",
+    "where": "src/voxling/brain/live/tools.py:825",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Middle-clicking",
-    "where": "src/voxling/brain/live/tools.py:799",
+    "where": "src/voxling/brain/live/tools.py:826",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Middle-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:799",
+    "where": "src/voxling/brain/live/tools.py:826",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Triple-clicking",
-    "where": "src/voxling/brain/live/tools.py:800",
+    "where": "src/voxling/brain/live/tools.py:827",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Triple-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:800",
+    "where": "src/voxling/brain/live/tools.py:827",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Typing",
-    "where": "src/voxling/brain/live/tools.py:801",
+    "where": "src/voxling/brain/live/tools.py:828",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Typing {what}",
-    "where": "src/voxling/brain/live/tools.py:801",
+    "where": "src/voxling/brain/live/tools.py:828",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pasting",
-    "where": "src/voxling/brain/live/tools.py:802",
+    "where": "src/voxling/brain/live/tools.py:829",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pasting {what}",
-    "where": "src/voxling/brain/live/tools.py:802",
+    "where": "src/voxling/brain/live/tools.py:829",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing",
-    "where": "src/voxling/brain/live/tools.py:803",
+    "where": "src/voxling/brain/live/tools.py:830",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pressing {what}",
-    "where": "src/voxling/brain/live/tools.py:803",
+    "where": "src/voxling/brain/live/tools.py:830",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Scrolling",
-    "where": "src/voxling/brain/live/tools.py:804",
+    "where": "src/voxling/brain/live/tools.py:831",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Scrolling {what}",
-    "where": "src/voxling/brain/live/tools.py:804",
+    "where": "src/voxling/brain/live/tools.py:831",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Opening",
-    "where": "src/voxling/brain/live/tools.py:805",
+    "where": "src/voxling/brain/live/tools.py:832",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Opening {what}",
-    "where": "src/voxling/brain/live/tools.py:805",
+    "where": "src/voxling/brain/live/tools.py:832",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Moving",
-    "where": "src/voxling/brain/live/tools.py:806",
+    "where": "src/voxling/brain/live/tools.py:833",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Moving {what}",
-    "where": "src/voxling/brain/live/tools.py:806",
+    "where": "src/voxling/brain/live/tools.py:833",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Focusing",
-    "where": "src/voxling/brain/live/tools.py:807",
+    "where": "src/voxling/brain/live/tools.py:834",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Focusing {what}",
-    "where": "src/voxling/brain/live/tools.py:807",
+    "where": "src/voxling/brain/live/tools.py:834",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Dragging",
-    "where": "src/voxling/brain/live/tools.py:808",
+    "where": "src/voxling/brain/live/tools.py:835",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Dragging {what}",
-    "where": "src/voxling/brain/live/tools.py:808",
+    "where": "src/voxling/brain/live/tools.py:835",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Waiting",
-    "where": "src/voxling/brain/live/tools.py:809",
+    "where": "src/voxling/brain/live/tools.py:836",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Waiting {what}",
-    "where": "src/voxling/brain/live/tools.py:809",
+    "where": "src/voxling/brain/live/tools.py:836",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Showing",
-    "where": "src/voxling/brain/live/tools.py:810",
+    "where": "src/voxling/brain/live/tools.py:837",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Showing {what}",
-    "where": "src/voxling/brain/live/tools.py:810",
+    "where": "src/voxling/brain/live/tools.py:837",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Holding",
-    "where": "src/voxling/brain/live/tools.py:811",
+    "where": "src/voxling/brain/live/tools.py:838",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Holding {what}",
-    "where": "src/voxling/brain/live/tools.py:811",
+    "where": "src/voxling/brain/live/tools.py:838",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Releasing",
-    "where": "src/voxling/brain/live/tools.py:812",
+    "where": "src/voxling/brain/live/tools.py:839",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Releasing {what}",
-    "where": "src/voxling/brain/live/tools.py:812",
+    "where": "src/voxling/brain/live/tools.py:839",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pointing",
-    "where": "src/voxling/brain/live/tools.py:813",
+    "where": "src/voxling/brain/live/tools.py:840",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pointing {what}",
-    "where": "src/voxling/brain/live/tools.py:813",
+    "where": "src/voxling/brain/live/tools.py:840",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Circling",
-    "where": "src/voxling/brain/live/tools.py:814",
+    "where": "src/voxling/brain/live/tools.py:841",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Circling {what}",
-    "where": "src/voxling/brain/live/tools.py:814",
+    "where": "src/voxling/brain/live/tools.py:841",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Highlighting",
-    "where": "src/voxling/brain/live/tools.py:815",
+    "where": "src/voxling/brain/live/tools.py:842",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Highlighting {what}",
-    "where": "src/voxling/brain/live/tools.py:815",
+    "where": "src/voxling/brain/live/tools.py:842",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Drawing",
-    "where": "src/voxling/brain/live/tools.py:816",
+    "where": "src/voxling/brain/live/tools.py:843",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Drawing {what}",
-    "where": "src/voxling/brain/live/tools.py:816",
+    "where": "src/voxling/brain/live/tools.py:843",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Clearing",
-    "where": "src/voxling/brain/live/tools.py:817",
+    "where": "src/voxling/brain/live/tools.py:844",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clearing {what}",
-    "where": "src/voxling/brain/live/tools.py:817",
+    "where": "src/voxling/brain/live/tools.py:844",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1769",
+    "where": "src/voxling/brain/live/tools.py:1796",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2663, src/voxling/brain/live/tools.py:2751, src/voxling/brain/live/tools.py:2633",
+    "where": "src/voxling/brain/live/tools.py:2690, src/voxling/brain/live/tools.py:2778, src/voxling/brain/live/tools.py:2660",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3989",
+    "where": "src/voxling/brain/live/tools.py:4023",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:4121",
+    "where": "src/voxling/brain/live/tools.py:4155",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4186, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4220, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4721",
+    "where": "src/voxling/brain/live/tools.py:4755",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -3653,25 +3653,25 @@
   },
   {
     "text": "Your people list can't be opened right now because another program is using the file. Nothing was changed. Try again in a moment.",
-    "where": "src/voxling/core/people.py:49"
+    "where": "src/voxling/core/people.py:52"
   },
   {
     "text": "Give a name.",
-    "where": "src/voxling/core/people.py:51",
+    "where": "src/voxling/core/people.py:54",
     "note": "under the name field of a person in Settings > People, when it is empty"
   },
   {
     "text": "That is not an email address.",
-    "where": "src/voxling/core/people.py:52",
+    "where": "src/voxling/core/people.py:55",
     "note": "under the address field of a person in Settings > People"
   },
   {
     "text": "The people list is full.",
-    "where": "src/voxling/core/people.py:53"
+    "where": "src/voxling/core/people.py:56"
   },
   {
     "text": "{address} is in your people list already.",
-    "where": "src/voxling/core/people.py:318",
+    "where": "src/voxling/core/people.py:374",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
@@ -4530,82 +4530,82 @@
   },
   {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:1235, src/voxling/skills/calendar_change.py:2055",
+    "where": "src/voxling/skills/calendar_change.py:1237, src/voxling/skills/calendar_change.py:2057",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{weekday} {day} {month} {year}",
-    "where": "src/voxling/skills/calendar_change.py:1407",
+    "where": "src/voxling/skills/calendar_change.py:1409",
     "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-    "where": "src/voxling/skills/calendar_change.py:1413",
+    "where": "src/voxling/skills/calendar_change.py:1415",
     "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
-    "where": "src/voxling/skills/calendar_change.py:1420",
+    "where": "src/voxling/skills/calendar_change.py:1422",
     "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Add {people} to \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1805, src/voxling/skills/calendar_change.py:1807",
+    "where": "src/voxling/skills/calendar_change.py:1807, src/voxling/skills/calendar_change.py:1809",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Remove {people} from \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1809",
+    "where": "src/voxling/skills/calendar_change.py:1811",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1811",
+    "where": "src/voxling/skills/calendar_change.py:1813",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" to \"{new}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1813",
+    "where": "src/voxling/skills/calendar_change.py:1815",
     "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1814",
-    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Delete \"{title}\" from the calendar",
     "where": "src/voxling/skills/calendar_change.py:1816",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Delete all of \"{title}\"",
+    "text": "Delete \"{title}\" from the calendar",
     "where": "src/voxling/skills/calendar_change.py:1818",
+    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete all of \"{title}\"",
+    "where": "src/voxling/skills/calendar_change.py:1820",
     "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", today at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1821",
-    "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Delete \"{title}\", tomorrow at {time}",
     "where": "src/voxling/skills/calendar_change.py:1823",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Delete \"{title}\", tomorrow at {time}",
+    "where": "src/voxling/skills/calendar_change.py:1825",
+    "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Delete \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1824",
+    "where": "src/voxling/skills/calendar_change.py:1826",
     "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\"?",
-    "where": "src/voxling/skills/calendar_change.py:2057",
+    "where": "src/voxling/skills/calendar_change.py:2059",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:2058",
+    "where": "src/voxling/skills/calendar_change.py:2060",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5026,7 +5026,7 @@
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1615, src/voxling/skills/guests.py:401"
+    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1615, src/voxling/skills/guests.py:516"
   },
   {
     "text": "Could not open {what}: {detail}",
@@ -5035,12 +5035,12 @@
   },
   {
     "text": "Open the meeting \"{title}\", {when}, with {people}",
-    "where": "src/voxling/skills/events.py:1077",
+    "where": "src/voxling/skills/events.py:1101",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1078",
+    "where": "src/voxling/skills/events.py:1102",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5518,56 +5518,75 @@
   },
   {
     "text": "Voxling has no email address for a guest, so nothing was saved.",
-    "where": "src/voxling/skills/guests.py:63"
-  },
-  {
-    "text": "The event was saved, but its guest list is not what you approved.",
     "where": "src/voxling/skills/guests.py:64"
   },
   {
+    "text": "The event was saved, but its guest list is not what you approved.",
+    "where": "src/voxling/skills/guests.py:65"
+  },
+  {
     "text": "Voxling sends nothing: the meeting opens with them, and you press Send.",
-    "where": "src/voxling/skills/guests.py:65",
+    "where": "src/voxling/skills/guests.py:66",
     "note": "under the question \"Open the meeting \"Lunch\" with sam@example.com?\" in Outlook or Teams"
   },
   {
     "text": "Voxling sends nothing: the meeting's form stays open for you to check and send.",
-    "where": "src/voxling/skills/guests.py:66",
+    "where": "src/voxling/skills/guests.py:67",
     "note": "under the question \"Add sam@example.com to \"Lunch\"?\" for a meeting in Outlook or Teams"
   },
   {
+    "text": "A new-event tab that Voxling opened to look a name up is still open, with nothing saved in it. You can close it.",
+    "where": "src/voxling/skills/guests.py:68",
+    "note": "on the guest card and under its question: Voxling opened a blank \"new event\" page in the browser to read the calendar's suggestions for a guest's name, and could not close it again"
+  },
+  {
     "text": "{name} ({address})",
-    "where": "src/voxling/skills/guests.py:464",
+    "where": "src/voxling/skills/guests.py:587",
     "note": "Placeholders {address}, {name} are filled in by Voxling: keep them, you may move them. {address} is a web address. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "{address} (you did not say this address)",
+    "where": "src/voxling/skills/guests.py:589",
+    "note": "in a question, a guest's email address that came with the request and that the user did not say or type Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
+  },
+  {
     "text": "{name} (which one?)",
-    "where": "src/voxling/skills/guests.py:466",
+    "where": "src/voxling/skills/guests.py:591",
     "note": "in a question, a guest's name that fits more than one person Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} (no address yet)",
-    "where": "src/voxling/skills/guests.py:467",
+    "where": "src/voxling/skills/guests.py:592",
     "note": "in a question, a guest whose email address Voxling does not have Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling has no email address for {names}: type it on the card, or say it.",
-    "where": "src/voxling/skills/guests.py:481",
+    "where": "src/voxling/skills/guests.py:606",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "You did not say the address {address}: choose it on the card, or say the right one.",
+    "where": "src/voxling/skills/guests.py:609",
+    "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
+  },
+  {
     "text": "Which {name}: {options}? Choose on the card, or say which.",
-    "where": "src/voxling/skills/guests.py:485",
+    "where": "src/voxling/skills/guests.py:613",
     "note": "Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "What is the email address of {names}?",
-    "where": "src/voxling/skills/guests.py:564",
+    "where": "src/voxling/skills/guests.py:703",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Which {name} do you mean?",
-    "where": "src/voxling/skills/guests.py:565",
+    "where": "src/voxling/skills/guests.py:704",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "What is that guest's email address?",
+    "where": "src/voxling/skills/guests.py:705"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
@@ -7714,8 +7733,8 @@
   },
   {
     "text": "{weekday} {day} {month} {year}, {time}",
-    "where": "src/voxling/skills/when.py:705",
-    "note": "Placeholders {day}, {month}, {time}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
+    "where": "src/voxling/skills/when.py:705, src/voxling/ui/guest_card.py:71",
+    "note": "Placeholders {day}, {month}, {time}, {weekday}, {year} are filled in by Voxling: keep them, you may move them. an event's day and time on the guest card, such as \"Friday 25 December 2026, 19:00\": order it as your language does"
   },
   {
     "text": "Which do you mean: {first} or {second}?",
@@ -8851,92 +8870,126 @@
   },
   {
     "text": "The address you gave",
-    "where": "src/voxling/ui/guest_card.py:37",
+    "where": "src/voxling/ui/guest_card.py:43",
     "note": "on the guest card, under a guest's name: where the email address comes from"
   },
   {
     "text": "From your people list",
-    "where": "src/voxling/ui/guest_card.py:38",
+    "where": "src/voxling/ui/guest_card.py:44",
     "note": "on the guest card, under a guest's name: where the email address comes from"
   },
   {
     "text": "Suggested by the calendar",
-    "where": "src/voxling/ui/guest_card.py:39",
+    "where": "src/voxling/ui/guest_card.py:45",
     "note": "on the guest card, under a guest's name: where the email address comes from"
   },
   {
     "text": "Typed here",
-    "where": "src/voxling/ui/guest_card.py:40",
+    "where": "src/voxling/ui/guest_card.py:46",
     "note": "on the guest card, under a guest's name: the address was typed on this card"
   },
   {
+    "text": "Chosen on this card",
+    "where": "src/voxling/ui/guest_card.py:47",
+    "note": "on the guest card, under a guest's name: the user pressed the address offered on this card"
+  },
+  {
     "text": "No address yet",
-    "where": "src/voxling/ui/guest_card.py:42",
+    "where": "src/voxling/ui/guest_card.py:49",
     "note": "on the guest card, under a guest's name"
   },
   {
     "text": "More than one person fits. Choose one:",
-    "where": "src/voxling/ui/guest_card.py:43",
+    "where": "src/voxling/ui/guest_card.py:50",
     "note": "on the guest card, above the people a name fits"
   },
   {
+    "text": "You did not say this address. Choose it if it is right, or type another:",
+    "where": "src/voxling/ui/guest_card.py:51",
+    "note": "on the guest card, above an email address that came with the request although the user did not say or type it"
+  },
+  {
     "text": "Type or paste the email address",
-    "where": "src/voxling/ui/guest_card.py:44",
+    "where": "src/voxling/ui/guest_card.py:52",
     "note": "placeholder of an address box on the guest card"
   },
   {
+    "text": "Google Calendar",
+    "where": "src/voxling/ui/guest_card.py:55",
+    "note": "the name of Google's calendar, as Google writes it in your language"
+  },
+  {
+    "text": "Outlook on this PC",
+    "where": "src/voxling/ui/guest_card.py:56",
+    "note": "the Outlook program installed on the computer, not the website"
+  },
+  {
+    "text": "Outlook on the web",
+    "where": "src/voxling/ui/guest_card.py:57",
+    "note": "Outlook's website, not the installed program"
+  },
+  {
+    "text": "Microsoft Teams",
+    "where": "src/voxling/ui/guest_card.py:58"
+  },
+  {
+    "text": "Microsoft Teams on the web",
+    "where": "src/voxling/ui/guest_card.py:59",
+    "note": "the Teams website, not the installed program"
+  },
+  {
     "text": "Email address of {name}",
-    "where": "src/voxling/ui/guest_card.py:103",
+    "where": "src/voxling/ui/guest_card.py:133",
     "note": "Accessible name, read aloud by screen readers. the name of an address box for screen readers; {name} is a guest Placeholders {name} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Guests",
-    "where": "src/voxling/ui/guest_card.py:137",
+    "where": "src/voxling/ui/guest_card.py:171",
     "note": "the title of the card that lists who is invited to an event"
   },
   {
     "text": "No",
-    "where": "src/voxling/ui/guest_card.py:179, src/voxling/ui/onboarding.py:607",
+    "where": "src/voxling/ui/guest_card.py:215, src/voxling/ui/onboarding.py:607",
     "note": "Button label: keep it short. the button on the guest card that invites nobody setup, under No"
   },
   {
     "text": "Yes",
-    "where": "src/voxling/ui/guest_card.py:180, src/voxling/ui/onboarding.py:604",
+    "where": "src/voxling/ui/guest_card.py:216, src/voxling/ui/onboarding.py:604",
     "note": "Button label: keep it short. setup, under Yes: memory helps answers"
   },
   {
     "text": "Invite these guests?",
-    "where": "src/voxling/ui/guest_card.py:202",
+    "where": "src/voxling/ui/guest_card.py:238",
     "note": "the question at the top of the guest card"
   },
   {
     "text": "Add these guests?",
-    "where": "src/voxling/ui/guest_card.py:202",
+    "where": "src/voxling/ui/guest_card.py:238",
     "note": "the question at the top of the guest card"
   },
   {
     "text": "Yes, invite",
-    "where": "src/voxling/ui/guest_card.py:223",
+    "where": "src/voxling/ui/guest_card.py:261",
     "note": "the confirming button of the guest card"
   },
   {
     "text": "Yes, add them",
-    "where": "src/voxling/ui/guest_card.py:223",
+    "where": "src/voxling/ui/guest_card.py:261",
     "note": "the confirming button of the guest card"
   },
   {
     "text": "Yes, go on",
-    "where": "src/voxling/ui/guest_card.py:223",
+    "where": "src/voxling/ui/guest_card.py:261",
     "note": "the confirming button of the guest card"
   },
   {
     "text": "You can also say yes or no.",
-    "where": "src/voxling/ui/guest_card.py:224, src/voxling/ui/guest_card.py:259",
+    "where": "src/voxling/ui/guest_card.py:262, src/voxling/ui/guest_card.py:338",
     "note": "on the guest card, beside its buttons: the question can be answered by voice"
   },
   {
     "text": "Type the missing address, or say it.",
-    "where": "src/voxling/ui/guest_card.py:257",
+    "where": "src/voxling/ui/guest_card.py:336",
     "note": "on the guest card, while a guest has no email address yet"
   },
   {

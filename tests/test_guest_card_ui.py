@@ -20,7 +20,8 @@ INVITES = "Google Calendar emails them the invitation when it is saved."
 
 
 @pytest.fixture(autouse=True)
-def still(qapp):  # noqa: F811
+def still(qapp, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ui, "ARM_MS", 0)  # "Yes" can be pressed at once: the wait before it has tests of its own
     yield
     motion.set_preference("system")
     i18n.set_language("en")

@@ -176,7 +176,8 @@ def test_the_look_up_opens_a_blank_page_counts_what_is_under_the_name_and_closes
     assert not [s for s in saved if s[0] == "blank"], "the blank page is never saved"
     assert not any(people for _new, people in saved) and page.invited == [] and page.emails == [] and page.events == before
     assert not any(str(p).startswith("('pick'") for p in page.pressed)
-    assert [s["step"] for s in data["steps"]].index("guest lookup") < [s["step"] for s in data["steps"]].index("delete")
+    # After the deletion, which it has nothing to do with: it can never cost the deletion its time.
+    assert [s["step"] for s in data["steps"]].index("guest lookup") > [s["step"] for s in data["steps"]].index("gone")
 
 
 def test_who_the_name_fits_is_counted_and_never_told(check, monkeypatch, tmp_path):
@@ -228,7 +229,9 @@ def test_a_calendar_that_shows_no_guests_field_on_its_blank_page_is_told_so(chec
     _code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
     step = lookup_of(data)
     assert step["state"] == "failed" and step["facts"]["typed"] == [] and step["facts"]["taken"] == 0, step
-    assert step["facts"]["page"] in ("none", "open")
+    # Its own blank page, with nothing typed on it, is closed again, and seen to close: no tab is left behind.
+    assert step["facts"]["page"] == "closed" and step["facts"]["why"] == "the page did not show a guests field"
+    assert data["open_pages"] == [] and page.form is None and "leave" in page.pressed
 
 
 def test_it_says_before_a_run_that_it_would_open_a_blank_page(check):
@@ -237,3 +240,77 @@ def test_it_says_before_a_run_that_it_would_open_a_blank_page(check):
     assert "blank new-event page" in with_it and "no event is made" in with_it and "no Save" in with_it
     assert "blank new-event page" not in "\n".join(check.would_do(day, True, True))
     assert "blank new-event page" not in "\n".join(check.would_do(day, False, True, True))  # never without --guest-field
+
+
+# =========================================================================== the review of 24 Dec 2026
+
+
+def test_the_look_up_is_done_in_the_checks_own_browser_and_after_the_deletion(check, monkeypatch, tmp_path):
+    """It passed no browser, so its blank page could open in another one, and it could use the time the deletion needed."""
+    seen = []
+    real = G.lookup
+
+    async def lookup(guests, args, ctx, **kw):
+        seen.append((dict(args), dict(kw)))
+        return await real(guests, args, ctx, **kw)
+
+    monkeypatch.setattr(G, "lookup", lookup)
+    page = calendar(contacts=PEOPLE)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    assert code == 0 and len(seen) == 1, data
+    args, kw = seen[0]
+    assert args.get("browser") and kw.get("browser") == args["browser"]
+    steps = [s["step"] for s in data["steps"]]
+    assert steps.index("delete") < steps.index("gone") < steps.index("guest lookup")
+    lines = check.would_do(date(2027, 1, 7), True, True, True)
+    assert lines.index(next(x for x in lines if x.startswith("delete it"))) < lines.index(next(x for x in lines if "look that made-up name up" in x))
+
+
+def test_a_guest_step_that_runs_out_of_time_names_its_page_as_one_that_may_be_open(check, monkeypatch, tmp_path, capsys):
+    from voxling.skills import google_calendar as gc
+
+    real, state = gc._with_hands, {"in": False}
+    step = check.Check.guest_field
+
+    async def guest_field(self):
+        state["in"] = True
+        try:
+            return await step(self)
+        finally:
+            state["in"] = False
+
+    async def with_hands(work):
+        if state["in"] and work.__module__ == check.__name__:  # the step's own work on the event's page, and no other
+            raise asyncio.TimeoutError
+        return await real(work)
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(check.Check, "guest_field", guest_field)
+    monkeypatch.setattr(gc, "_with_hands", with_hands)
+    page = calendar(contacts=PEOPLE)
+    _code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    assert step_of(data)["state"] == "timeout" and "guest field" in data["open_pages"], data
+    assert "left open: a browser tab with the unsaved page of the check's own event (after: guest field)" in capsys.readouterr().out
+
+
+def test_the_check_says_whether_the_page_names_its_account_and_never_which(check, monkeypatch, tmp_path):
+    page = calendar(contacts=PEOPLE, account="me@example.com")
+    _code, data, text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    assert step_of(data)["facts"]["account_named"] is True and "me@example.com" not in text
+    (tmp_path / "none").mkdir()
+    page = calendar(contacts=PEOPLE)
+    _code, data, _text, _filled = run(check, page, monkeypatch, tmp_path / "none", guest_field=True)
+    assert step_of(data)["facts"]["account_named"] is False
+
+
+def test_a_blank_page_that_asks_whether_to_discard_is_left_open_and_named(check, monkeypatch, tmp_path, capsys):
+    """Close on a blank page in whose guests box a name was typed may ask whether to discard: nothing is pressed there."""
+    page = calendar(contacts=NAMESAKES, blank_asks=True)
+    before = copy.deepcopy(page.events)
+    _code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    step = lookup_of(data)
+    assert step["facts"]["page"] == "open" and data["open_pages"] == ["guest lookup"], data
+    assert "discard" not in page.pressed and page.events == before and page.invited == [] and page.emails == []
+    assert "left open: a browser tab with a blank new-event page, unsaved (after: guest lookup)" in capsys.readouterr().out

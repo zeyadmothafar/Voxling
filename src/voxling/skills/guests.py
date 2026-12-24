@@ -52,11 +52,12 @@ log = logging.getLogger("voxling.skills.guests")
 KEY = "invitees"  # in a prepared plan: the guests, as plain values (``Guest.to_dict``)
 TOKEN = "guest_token"  # ... and the token of their card's answers (``core.guest_card``)
 GIVEN, LIST, SUGGESTION, TYPED = "given", "list", "suggestion", "typed"  # where an address comes from
+PASSED = "passed"  # an address the call carried and the user did not say: offered on the card, never taken
 OK, WHICH, UNKNOWN, UNCLEAR = "ok", "which", "unknown", "unclear"
 MAX_GUESTS = 50
 MAX_OPTIONS = 6
 LIST_S = 1.5  # the list under the guests field, before a name counts as one the calendar does not know
-LIST_STEADY_S = 0.6  # ... and it is read once it has been the same for so long
+LIST_STEADY_S = 1.0  # ... and it is read once it has been the same for so long (0.6 s until the review of 24 Dec 2026)
 LIST_MAX_S = 3.5  # a list that is still changing after this is not one to take anything from
 LOOKUP_S = 30.0  # the whole look at the calendar's suggestions, its page loading included
 
@@ -64,6 +65,7 @@ NO_ADDRESS = N_("Voxling has no email address for a guest, so nothing was saved.
 NOT_AS_APPROVED = N_("The event was saved, but its guest list is not what you approved.")
 USER_SENDS = N_("Voxling sends nothing: the meeting opens with them, and you press Send.")  # tr: under the question "Open the meeting "Lunch" with sam@example.com?" in Outlook or Teams
 STAYS_OPEN = N_("Voxling sends nothing: the meeting's form stays open for you to check and send.")  # tr: under the question "Add sam@example.com to "Lunch"?" for a meeting in Outlook or Teams
+TAB_LEFT = N_("A new-event tab that Voxling opened to look a name up is still open, with nothing saved in it. You can close it.")  # tr: on the guest card and under its question: Voxling opened a blank "new event" page in the browser to read the calendar's suggestions for a guest's name, and could not close it again
 
 
 # --------------------------------------------------------------------------- one guest
@@ -123,6 +125,8 @@ def split(values: Any) -> list[tuple[str, str]]:
         text = " ".join(str(raw or "").split())
         if not text:
             continue
+        if "@" not in text:  # "Sara & Omar", "Sara/Omar": two people. Never inside a written address.
+            text = re.sub(r"\s*[&/]\s*", ", ", text)
         parts = [(p, spoken_address.written(p)) for p in (p.strip() for p in _BETWEEN.split(text)) if p]
         if len(parts) > 1 and all(address or not _meant_as_address(p) for p, address in parts):
             out += [(p if address else _a_name(p), address) for p, address in parts]
@@ -139,25 +143,94 @@ def split(values: Any) -> list[tuple[str, str]]:
     return out[:MAX_GUESTS]
 
 
-def resolve(values: Any, *, store: P.PeopleStore | None = None) -> list[Guest]:
-    """Steps 1 and 2: an address that was given, then the people list. Each person once."""
+def said_lines(ctx: Any) -> tuple[str, ...] | None:
+    """The user's own words for the request a call belongs to, line by line; None when they are not known."""
+    lines = tuple(str(line) for line in (getattr(ctx, "lines", None) or ()) if str(line).strip())
+    if not lines and str(getattr(ctx, "request", "") or "").strip():
+        lines = (str(ctx.request),)
+    return lines or None
+
+
+def in_words(address: str, lines: Any) -> bool:
+    """Did the user give this address themselves: written in one of their lines, or said in words there ("omar at
+    example dot com")?"""
+    from .google_calendar import addresses_in
+
+    want = address.strip().casefold()
+    for line in lines or ():
+        line = " ".join(str(line).split())
+        written = {a.rstrip(".!?'’‘،؛؟").casefold() for a in re.findall(r"[^\s<>,;:\"()\[\]\\]+@[^\s<>,;:\"()\[\]\\]+", line)}
+        if want in written | addresses_in(line):
+            return True
+        if not spoken_address._AT_WORD.search(normalize(line)):
+            continue
+        words = line.split()
+        for start in range(len(words)):
+            for end in range(start + 3, min(len(words), start + 16) + 1):  # "sam at example.com" is the shortest
+                piece = " ".join(words[start:end])
+                # One guest's words only: "sara and omar at example dot com" gives Omar's address, and never one that
+                # has Sara's name written into it (``split``).
+                if len([p for p in _BETWEEN.split(piece) if p.strip()]) == 1 and spoken_address.written(piece).casefold() == want:
+                    return True
+    return False
+
+
+def resolve(values: Any, *, store: P.PeopleStore | None = None, lines: Any = None) -> list[Guest]:
+    """Steps 1 and 2: an address that was given, then the people list. Each person once.
+
+    ``lines``: the user's own words (``said_lines``). An address counts as given only when it stands in them, written
+    or said: one the call carries without that came from the model (review of 24 Dec 2026: the user said "invite
+    Sara", an address arrived, and the card called it "the address you gave"). Such an address is taken only when it
+    is someone's in the people list; else it is offered on the card for the user to choose, never taken. ``lines``
+    None: their words are not known here, and the address is kept without saying where it comes from."""
     listed: list[P.Person] | None = None
     out: list[Guest] = []
-    for said, address in split(values):
-        if address:
+    todo = split(values)
+    while todo:
+        said, address = todo.pop(0)
+        if address and lines is None:
+            guest = Guest(said, address, "")
+        elif address and in_words(address, lines):
             guest = Guest(said, address, GIVEN)
+        elif address:
+            if listed is None:
+                listed = _people(store)
+            known = next((p for p in listed if P.same_address(p.address, address)), None)
+            guest = Guest(said, known.address, LIST, known.name) if known is not None else \
+                Guest(said, options=[{"name": "", "address": address, "source": PASSED}])
         elif _meant_as_address(said):
             guest = Guest(said, unclear=True)
         else:
             if listed is None:
                 listed = _people(store)
             guest = _from_list(said, listed)
+            parts = _with_waw(said, listed) if guest.state == UNKNOWN else None
+            if parts:  # "سارة وعمر": two people, each looked up by their own name
+                todo[:0] = [(part, "") for part in parts]
+                continue
         if guest.address and any(P.same_address(guest.address, g.address) for g in out):
             continue
         if not guest.address and any(not g.address and P.fold(g.said) == P.fold(said) for g in out):
             continue
         out.append(guest)
     return out
+
+
+def _with_waw(said: str, listed: list[P.Person]) -> list[str] | None:
+    """The names in words that Arabic joins with "و" written onto the next word ("سارة وعمر" is Sara and Omar), or None.
+    Many names begin with that letter themselves ("سارة وليد" may be one person), so the words are taken apart only when
+    every part is then someone the people list knows; else they stay one name, which the user is asked about."""
+    words = said.split()
+    at = [i for i, word in enumerate(words) if i and len(word) > 2 and word.startswith("و")]
+    if not at:
+        return None
+    parts, start = [], 0
+    for i in at:
+        parts.append(" ".join(words[start:i]))
+        words[i] = words[i][1:]
+        start = i
+    parts.append(" ".join(words[start:]))
+    return parts if all(any(how in (P.FULL, P.PART) for _p, how in P.find(part, listed)) for part in parts) else None
 
 
 def _people(store: P.PeopleStore | None) -> list[P.Person]:
@@ -182,6 +255,17 @@ def to_remove(values: Any, *, store: P.PeopleStore | None = None) -> tuple[list[
     for g in resolve(values, store=store):
         (found if g.state == OK else unclear).append(g.address or g.said)
     return found, unclear
+
+
+def tab_note(looked: Any) -> tuple[str, ...]:
+    """For the card's notice: the look-up's own blank page is still open in the browser, or may be (``Looked.page``).
+    Said to the user where they answer, since nothing else tells them whose tab that is."""
+    return (TAB_LEFT,) if getattr(looked, "page", "") in ("open", "lost") else ()
+
+
+def passed_only(guest: Guest) -> bool:
+    """A guest who has nothing but an address the user did not say."""
+    return not guest.address and bool(guest.options) and all(o.get("source") == PASSED for o in guest.options)
 
 
 # --------------------------------------------------------------------------- step 3: the calendar's own suggestions
@@ -213,7 +297,7 @@ def read_row(line: str) -> tuple[str, str] | None:
         return None
     rest = re.sub(r"[<>()\[\]\"«»“”]", " ", flat.replace(address, " , "))
     name = next((" ".join(p.split()) for p in re.split(r"[,;|،؛]", rest) if p.strip()), "")
-    return name, address
+    return name[:P.MAX_NAME], address  # what a page writes there goes into a question: no longer than a name in the list
 
 
 def judge(guest: Guest, offered: Offered) -> Guest:
@@ -250,6 +334,7 @@ def offered(page: Any, said: str) -> Offered:
     Nothing is picked and Enter is not pressed."""
     from . import google_calendar as gc
 
+    _go_on(page)
     box = page.named(gc._GUEST_FIELD, known=True)
     if box is None:
         return Offered(typed="")
@@ -281,6 +366,7 @@ def list_under(page: Any, before: set) -> tuple[list[Any], bool]:
     start = since = time.monotonic()
     last: tuple[str, ...] | None = None
     while True:
+        _go_on(page)
         rows = [i for i in page.new(page.read(), before) if i.role in ("row", "menuitem") and i.enabled and i.name.strip()]
         key, now = tuple(sorted(i.name for i in rows)), time.monotonic()
         if key != last:
@@ -294,6 +380,15 @@ def list_under(page: Any, before: set) -> tuple[list[Any], bool]:
         time.sleep(ch.GAP_S)
 
 
+def _go_on(page: Any) -> None:
+    """Nothing more is typed or read on a page whose job was stopped."""
+    from . import calendar_change as ch
+
+    stop = getattr(page, "stop", None)
+    if stop is not None and stop.is_set():
+        raise ch.Stuck("it was stopped")
+
+
 def clear_field(page: Any, typed: str = "") -> bool:
     """Empty the guests field again. True once it reads empty. ``typed``: how the name got in (``Offered.typed``)."""
     from . import google_calendar as gc
@@ -303,6 +398,7 @@ def clear_field(page: Any, typed: str = "") -> bool:
     for keys in ((True, False) if typed == "keys" else (False, True)):
         if not field_holds(page):
             return True
+        _go_on(page)
         box = page.named(gc._GUEST_FIELD)
         if box is None:
             return False
@@ -322,6 +418,8 @@ def _finder(hands: Any, stop: threading.Event | None) -> Any:
     from . import google_calendar as gc
 
     class Finder(gc.Page):
+        came = False  # the blank page was seen, with or without a guests field: it is this look-up's own to close
+
         def arrive(self, was: frozenset) -> bool:
             """Wait for the blank page that was just opened, until it shows its guests field."""
             end = min(self.end, time.monotonic() + gc.LOAD_S)
@@ -335,6 +433,7 @@ def _finder(hands: Any, stop: threading.Event | None) -> Any:
                     self.read()
                     if self.place is None or self.place.kind != "eventedit" or (w.hwnd, self.page.url) in was:
                         continue
+                    self.came = True
                     if self.named(gc._GUEST_FIELD) is not None:
                         return True
                     break
@@ -370,7 +469,9 @@ class Looked:
     asked: int = 0  # names that were looked up
     took: int = 0
     offered: int = 0  # names for which there is something to choose from
-    page: str = "none"  # none (it did not open) | closed | open (it was left open, with nothing saved)
+    # none (no tab was opened) | closed | open (it is there and was left open, with nothing saved) | lost (a tab was
+    # opened and its page was never seen: it may still be open)
+    page: str = "none"
     why: str = ""
     # What the lists under the field were like, over all the names: counts and kinds, for the real-calendar check.
     rows: int = 0  # lines with an address
@@ -379,9 +480,12 @@ class Looked:
     typed: tuple[str, ...] = ()  # how each name got into the field: fill | keys | "" (it did not)
 
 
-async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -> tuple[list[Guest], Looked]:
+async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext, *, browser: Any = None) -> tuple[list[Guest], Looked]:
     """Step 3, Google Calendar only: the guests whose names are still unknown, looked up in the calendar's own suggestions
-    on a blank event page. The page is never saved; its guests field is emptied and it is closed again."""
+    on a blank event page. The page is never saved; its guests field is emptied and it is closed again.
+
+    ``browser``: the browser this job works in (a ``browsers.Browser`` or its key), when the caller has chosen one: the
+    blank page opens there, and not in whichever browser has a calendar in front."""
     from . import browsers, web
     from . import calendar_change as ch
     from . import events
@@ -394,8 +498,12 @@ async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -
     address = f"{gc.HOME}/r/eventedit"
     try:
         was = await gc.open_pages()
-        windows = [w for w in await asyncio.to_thread(gc._browser_windows) if gc.is_calendar_title(w.title)]
-        key = str(getattr(windows[0], "app", "")).lower() if windows else ""
+        key = str(getattr(browser, "key", browser) or "").lower()
+        if key and not gc._may_open(key):
+            raise web.Refused("the user's settings do not let Voxling use that browser")
+        if not key:
+            windows = [w for w in await asyncio.to_thread(gc._browser_windows) if gc.is_calendar_title(w.title)]
+            key = str(getattr(windows[0], "app", "")).lower() if windows else ""
         browser = next((b for b in browsers.installed() if b.key == key), None)
         if browser is not None:
             ok, _detail = await asyncio.to_thread(browsers.launch, browser, address)
@@ -410,6 +518,7 @@ async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -
         looked.why = type(exc).__name__
         log.info("guests: the calendar's suggestions were not looked at (%s)", looked.why)
         return guests, looked
+    looked.page = "lost"  # a tab was opened: until its page is seen, nobody knows where it is
 
     def work(hands: Any, stop: threading.Event) -> list[Guest]:
         out = list(guests)
@@ -417,6 +526,11 @@ async def lookup(guests: list[Guest], args: dict[str, Any], ctx: SkillContext) -
         try:
             if not finder.arrive(was):
                 looked.why = "the page did not show a guests field"
+                if finder.came:  # its own blank page, with nothing typed on it: closed again, or said to be open
+                    looked.page = "open"
+                    finder.leave_page()
+                    if finder.left:
+                        looked.page = "closed"
                 return out
             looked.page = "open"
             for i in todo:
@@ -471,6 +585,8 @@ def addresses(plan: Any) -> list[str]:
 def _one(g: Guest) -> Any:
     if g.state == OK:
         return g.address if g.source in (GIVEN, TYPED) or not g.name else fmt("{name} ({address})", name=g.name, address=g.address)
+    if passed_only(g):
+        return fmt("{address} (you did not say this address)", address=g.options[0]["address"])  # tr: in a question, a guest's email address that came with the request and that the user did not say or type
     if g.state == WHICH:
         return fmt("{name} (which one?)", name=g.said)  # tr: in a question, a guest's name that fits more than one person
     return fmt("{name} (no address yet)", name=g.said)  # tr: in a question, a guest whose email address Voxling does not have
@@ -489,7 +605,10 @@ def open_points(plan: Any) -> Any:
     if unknown:
         parts.append(fmt("Voxling has no email address for {names}: type it on the card, or say it.", names=", ".join(unknown)))
     for g in guests:
-        if g.state == WHICH:
+        if passed_only(g):
+            parts.append(fmt("You did not say the address {address}: choose it on the card, or say the right one.",
+                             address=g.options[0]["address"]))
+        elif g.state == WHICH:
             options = "; ".join(f"{o['name']} <{o['address']}>" if o["name"] else o["address"] for o in g.options)
             parts.append(fmt("Which {name}: {options}? Choose on the card, or say which.", name=g.said, options=options))
     return join(*parts) if parts else ""
@@ -522,6 +641,8 @@ def card(args: dict[str, Any]) -> dict[str, Any] | None:
         "kind": guest_card.KIND, "token": str(plan.get(TOKEN) or ""),
         "title": str(plan.get("new_title") or plan.get("title") or ""),
         "when": str(shown(datetime.fromisoformat(start))) if start else "",
+        # For the card's own line in the interface's language: the start as it is, and which calendar by its key.
+        "start": str(start or ""), "app": app,
         "calendar": events.LABELS.get(app, ""), "new": plan.get("action") != "change",
         "notice": list(plan.get("guest_notice") or ()), "emails": plan.get("guest_emails"),
         "guests": [g.to_dict() for g in of(plan)],
@@ -538,13 +659,14 @@ def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
     out: list[Guest] = []
     for i, g in enumerate(of(plan)):
         if i in answers:
-            text = " ".join(answers[i].split())
-            address = spoken_address.written(text) if text else ""
-            if address and P.is_address(address):
+            address = P.box_address(answers[i])  # the rule the card itself reads a box with (``ui.guest_card``)
+            if address:
                 if not P.same_address(address, g.address):
                     option = next((o for o in g.options if P.same_address(o["address"], address)), None)
-                    g = replace(g, address=address, source=option["source"] if option else TYPED,
-                                name=option["name"] if option else "", options=[])
+                    # An address that came with the call and that the user chose on the card is theirs from the card.
+                    known = option is not None and option["source"] != PASSED
+                    g = replace(g, address=address, source=option["source"] if known else TYPED,
+                                name=option["name"] if known else "", options=[])
             else:
                 g = replace(g, address="")  # the box was emptied, or holds no address
         if g.address and any(P.same_address(g.address, o.address) for o in out):
@@ -559,19 +681,28 @@ def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
 def unsettled(missing: list[Guest], skill: str, nothing: str = "Nothing was saved") -> SkillResult:
     """Someone still has no address: nothing is saved, and the model is told what to ask."""
     unknown = [g.said for g in missing if g.state != WHICH]
-    which = [g for g in missing if g.state == WHICH]
+    passed = [g for g in missing if passed_only(g)]
+    which = [g for g in missing if g.state == WHICH and not passed_only(g)]
     parts = []
     if unknown:
         names = ", ".join(f'"{n[:60]}"' for n in unknown)
         parts.append(f"Voxling has no email address for {names}: ask the user for it (they can say it, type it, or add the "
                      f"person in Settings > People), then call {skill} again with the address in attendees in place of the name")
+    for g in passed:
+        parts.append(f"the user did not say the address {g.options[0]['address']} in this request, so Voxling does not take "
+                     "it. Ask the user for that guest's email address (they can say it, or choose it on the card), then call "
+                     f"{skill} again with what they said; never pass an address the user did not say")
     for g in which:
-        options = "; ".join(f"{o['name']} <{o['address']}>" if o["name"] else o["address"] for o in g.options)
-        parts.append(f'"{g.said[:60]}" fits more than one person, or only someone whose name is alike: {options}. Ask the user '
-                     f"which one, then call {skill} again with that person's address in attendees")
-    log.info("guests: %d guest(s) without an address after the question (%d to choose): nothing is saved", len(missing), len(which))
+        # Who the name fits is on the card and in the question, never here: a result is kept in the history of a job,
+        # and nobody from the people list who was not chosen belongs in it.
+        parts.append(f'"{g.said[:60]}" fits {len(g.options)} people, or only someone whose name is alike; the card and its '
+                     f"question name them. Ask the user which one, then call {skill} again with that person's full name in "
+                     "attendees (or the address, when the user says one)")
+    log.info("guests: %d guest(s) without an address after the question (%d to choose, %d not said by the user): nothing is "
+             "saved", len(missing), len(which), len(passed))
     question = fmt("What is the email address of {names}?", names=", ".join(n[:60] for n in unknown)) if unknown else \
-        fmt("Which {name} do you mean?", name=which[0].said[:60])
+        fmt("Which {name} do you mean?", name=which[0].said[:60]) if which else \
+        fmt("What is that guest's email address?")
     return SkillResult(False, f"{nothing}: {'; '.join(parts)}. Never guess or build an address.",
                        {"reason": "guest_address", "ask_user": True, "question": str(question), "without_address": len(missing)},
                        error=NO_ADDRESS)
@@ -586,9 +717,35 @@ def log_found(guests: list[Guest], where: str) -> None:
 # --------------------------------------------------------------------------- after Save
 
 
+# A word on an event's card that marks the organiser's own line, folded as names are (``people.words``).
+_ORGANISER = frozenset(w for text in ("organizer organiser organizers organisers organizador organizadora organizadores "
+                                      "organisateur organisatrice organisateurs organisator organisatoren",
+                                      "منظم المنظم منظمة المنظمة") for w in P.words(text))
+
+
+class CardLines(list):
+    """The lines of an event's card, with the address of the account the calendar's page is signed in to (``account_of``;
+    "" when the page does not name it)."""
+
+    own: str = ""
+
+
+def account_of(items: Any) -> str:
+    """The address of the account a Google page is signed in to, as its account button names it ("Google Account: Name
+    (me@example.com)"). "" when the page does not say, or names two."""
+    from .google_calendar import addresses_in
+
+    found: set[str] = set()
+    for item in items or ():
+        name = str(getattr(item, "name", "") or "")
+        if getattr(item, "role", "") in ("button", "link") and "google" in name.casefold():
+            found |= addresses_in(name)
+    return next(iter(found)) if len(found) == 1 else ""
+
+
 async def saved_card(title: str, start: datetime) -> list[str] | None:
-    """Open the saved event once more in Google Calendar and give what its card says, line by line. None when it could not
-    be read. Nothing is changed."""
+    """Open the saved event once more in Google Calendar and give what its card says, line by line (``CardLines``). None
+    when it could not be read. Nothing is changed."""
     from . import calendar_change as ch
     from . import google_calendar as gc
 
@@ -603,7 +760,10 @@ async def saved_card(title: str, start: datetime) -> list[str] | None:
             if got.state != "found" or len(got.entries) != 1:
                 return None
             page.end = time.monotonic() + gc.OPEN_S + gc.SETTLE_S + 2.0
-            return page.texts(page.open())
+            own = account_of(page.read())  # whose calendar this is: their address on the card is no guest
+            lines = CardLines(page.texts(page.open()))
+            lines.own = own
+            return lines
         except ch.Stuck:
             return None
 
@@ -622,19 +782,30 @@ class Compared:
     listed: list[str] = field(default_factory=list)  # approved, and on the card by the whole address
     by_name: list[str] = field(default_factory=list)  # approved, and on the card by the name the calendar itself gave it
     missing: list[str] = field(default_factory=list)  # approved, and not seen on the card
-    others: list[str] = field(default_factory=list)  # on the card, not approved and not there before
+    # On the card, not approved, not there before, and not the organiser's own (``organiser``).
+    others: list[str] = field(default_factory=list)
+    # The organiser's own address, where it is known to be that: it stands on a line the card marks as the organiser's,
+    # or it is the address of the account the calendar's page is signed in to.
+    organiser: list[str] = field(default_factory=list)
     guests_shown: bool = False  # the card shows guests at all
-    own: int = 1  # how many other addresses the card may list: the organiser's own, on an event that had no guests
+    # Nothing says whose calendar it is (no organiser's line, no account on the page), and the event's card listed no
+    # address before: one address nobody approved may then be the user's own. It is never taken for that silently.
+    may_be_own: bool = False
 
     @property
     def strangers(self) -> list[str]:
-        """Addresses on the card that nobody approved: more than the organiser's own, or one where an approved guest is
-        missing (the page may have written another address in that guest's place)."""
-        return self.others if len(self.others) > self.own or (self.missing and self.others) else []
+        """Addresses on the card that nobody approved and that are surely not the user's own: any, where the organiser's
+        own is known; two or more, where it is not (at most one can be the user's)."""
+        return self.others if self.others and (not self.may_be_own or len(self.others) > 1) else []
+
+    @property
+    def unsure(self) -> list[str]:
+        """The one address nobody approved that may be the user's own as the organiser: not confirmed either way."""
+        return self.others if self.others and not self.strangers else []
 
     @property
     def same(self) -> bool:
-        return self.read and not self.missing and not self.strangers
+        return self.read and not self.missing and not self.others
 
     @property
     def differs(self) -> bool:
@@ -642,18 +813,33 @@ class Compared:
         return self.read and (bool(self.strangers) or bool(self.missing and not self.guests_shown))
 
 
-def compare(approved: list[str], lines: list[str] | None, *, before: Any = (), shown_as: dict[str, str] | None = None) -> Compared:
+def compare(approved: list[str], lines: list[str] | None, *, before: Any = (), shown_as: dict[str, str] | None = None,
+            own: str = "") -> Compared:
     """Hold the card's lines against the approved addresses, by whole address. ``before``: the addresses the event's card
-    listed before the change; ``shown_as``: address -> the name the calendar itself showed for it (a suggestion's line)."""
+    listed before the change; ``shown_as``: address -> the name the calendar itself showed for it (a suggestion's line);
+    ``own``: the address of the account the calendar is signed in to (``CardLines.own`` when ``lines`` carries it).
+
+    Review of 24 Dec 2026: until then one address nobody approved passed as "the organiser's own" wherever it stood, so
+    a stranger beside an organiser shown by name was "the same list", and the user's own address beside a guest shown
+    by name was "not what was approved". The organiser's own is now only what the card marks as that, or the account's
+    address; one that cannot be told is said to be unconfirmed."""
     from .google_calendar import _GUESTS, addresses_in, names_guest
 
     if lines is None:
         return Compared(missing=list(approved))
     on_card: set[str] = set()
-    for line in lines:
+    theirs = {a.casefold() for a in (own or getattr(lines, "own", ""),) if a}
+    marked = False  # the card marks the organiser's line, by an address or by a name
+    for i, line in enumerate(lines):
         on_card |= addresses_in(line)
+        if set(P.words(line)) & _ORGANISER:  # "me@example.com, Organizer", or the mark on the line under the address
+            theirs |= addresses_in(line) or (addresses_in(lines[i - 1]) if i else set())
+            marked = True
     was = {str(a).casefold() for a in before}
-    out = Compared(read=True, own=0 if was else 1,
+    wanted = {a.casefold() for a in approved}
+    # Whose calendar it is is known from the account or from the card's own mark (which may stand beside a name: then
+    # no address on the card is the organiser's). Else one address nobody approved may be the user's own.
+    out = Compared(read=True, may_be_own=not was and not theirs and not marked, organiser=sorted((theirs & on_card) - wanted),
                    guests_shown=bool(on_card) or any(_GUESTS.search(normalize(line)) for line in lines))
     names = {k.casefold(): v for k, v in (shown_as or {}).items() if v}
     for address in approved:
@@ -664,7 +850,7 @@ def compare(approved: list[str], lines: list[str] | None, *, before: Any = (), s
             out.by_name.append(address)
         else:
             out.missing.append(address)
-    out.others = sorted(on_card - {a.casefold() for a in approved} - was)
+    out.others = sorted(on_card - wanted - was - theirs)
     return out
 
 
@@ -684,8 +870,17 @@ def shown_names(guests: list[Guest]) -> dict[str, str]:
     return {g.address: g.name for g in guests if g.source == SUGGESTION and g.name}
 
 
-def told(compared: Compared) -> str:
-    """The comparison in words for the model: what is listed, what is not, and what nobody approved."""
+NAMED = 6  # so many addresses are written out in a result; more are counted
+
+
+def _some(addresses: Any) -> str:
+    addresses = list(addresses)
+    return ", ".join(addresses[:NAMED]) + (f" and {len(addresses) - NAMED} more" if len(addresses) > NAMED else "")
+
+
+def told(compared: Compared, approved: Any = ()) -> str:
+    """The comparison in words for the model: what is listed, what is not, and what nobody approved. ``approved``: the
+    addresses the event was saved with, named where the list is the same (a result names what was saved)."""
     if not compared.read:
         return ("Its guest list could NOT be read again to compare it with what the user approved (its card did not open). "
                 "Tell the user that it was saved and that the guests were not checked; never say that the guests are confirmed.")
@@ -696,27 +891,44 @@ def told(compared: Compared) -> str:
         parts.append(f"NOT listed on its card: {', '.join(compared.missing)} ({how})")
     if compared.strangers:
         parts.append(f"listed on its card and NOT approved by the user: {', '.join(compared.strangers)}"
-                     + (" (one of them may be the user's own address as the organiser)" if compared.own else ""))
+                     + (" (one of them may be the user's own address as the organiser)" if compared.may_be_own else ""))
+    if compared.unsure:
+        parts.append(f"also listed on its card: {', '.join(compared.unsure)}, which nobody approved; it may be the user's own "
+                     "address as the organiser, and neither the card nor the page says so")
     if not parts:
-        extra = (" Its card also lists one more address, which is normally the organiser's own." if compared.others else "")
+        extra = (" Its card also lists the organiser's own address." if compared.organiser else "")
         named = (f" {', '.join(compared.by_name)} {'are' if len(compared.by_name) > 1 else 'is'} listed there by the name "
                  "Google Calendar showed for that address." if compared.by_name else "")
-        return f"Voxling opened the event again and its guest list is the one the user approved, by whole address.{named}{extra}"
+        whom = f": {_some(approved)}" if approved else ""
+        return f"Voxling opened the event again and its guest list is the one the user approved, by whole address{whom}.{named}{extra}"
     if compared.differs:
         return ("Voxling opened the event again and its guest list is NOT what the user approved: " + "; ".join(parts)
                 + ". Tell the user exactly this, with each address in full, and never say that the guests are done.")
+    if not compared.missing:
+        return ("Voxling opened the event again, and could not confirm its guest list: " + "; ".join(parts) + ". Tell the "
+                "user that it was saved and exactly this, with the address in full; never say that the guests are confirmed.")
     return ("Voxling opened the event again, and could not see every approved guest by the address: " + "; ".join(parts)
             + ". Tell the user that it was saved and which guests could not be checked; never say that they are confirmed.")
+
+
+def with_whom(approved: list[str]) -> str:
+    """The guests in a result, by the whole address: what the user approved on the card, which is what was typed in."""
+    return f"Its guests, as the user approved them on the card: {_some(approved)}." if approved else ""
 
 
 def after_new(out: SkillResult, compared: Compared, approved: list[str]) -> SkillResult:
     """A new event with guests, saved and found: what its card says of the guests decides whether it is done."""
     data = {**out.data, "guests_checked": compared.same, "guests_listed": len(compared.listed) + len(compared.by_name),
-            "guests_missing": len(compared.missing), "guests_not_approved": len(compared.strangers)}
-    log.info("guests: after Save: %s; %d of %d approved listed, %d by name, %d other(s)",
+            "guests_missing": len(compared.missing), "guests_not_approved": len(compared.strangers),
+            "guests_unsure": len(compared.unsure)}
+    log.info("guests: after Save: %s; %d of %d approved listed, %d by name, %d other(s), %d the organiser's own",
              "same" if compared.same else "differs" if compared.differs else "not read" if not compared.read else "not all seen",
-             len(compared.listed), len(approved), len(compared.by_name), len(compared.others))
-    summary = f"{out.summary} {told(compared)}"
+             len(compared.listed), len(approved), len(compared.by_name), len(compared.others), len(compared.organiser))
+    # What its card says of the guests comes first: a result that is told aloud is cut short, and this is the part that
+    # decides whether it is done. It names the addresses the event was saved with, as the card held them at the yes:
+    # one that was typed on the card is not the one the question named, and the voice must not confirm the old one.
+    verdict = told(compared, approved)
+    summary = f"{verdict} {out.summary}" if compared.same else f"{verdict} {with_whom(approved)} {out.summary}"
     if compared.same:
         return replace(out, summary=summary, data=data, seen=f"{out.seen}; its card lists the approved guests")
     if compared.differs:
@@ -725,7 +937,8 @@ def after_new(out: SkillResult, compared: Compared, approved: list[str]) -> Skil
     return replace(out, summary=summary, data=data, verified=None)
 
 
-__all__ = ["Compared", "Guest", "KEY", "Looked", "Offered", "TOKEN", "addresses", "after_new", "card", "card_addresses",
-           "clear_field", "compare", "field_holds", "found", "judge", "list_under", "log_found", "lookup", "notice_of", "of",
-           "offered", "open_points", "people_text", "read_row", "reason", "resolve", "saved_card", "settle", "shown_names",
-           "split", "to_remove", "told", "unsettled"]
+__all__ = ["CardLines", "Compared", "Guest", "KEY", "Looked", "Offered", "PASSED", "TOKEN", "account_of", "addresses",
+           "after_new", "card", "card_addresses", "clear_field", "compare", "field_holds", "found", "in_words", "judge",
+           "list_under", "log_found", "lookup", "notice_of", "of", "offered", "open_points", "passed_only", "people_text",
+           "read_row", "reason", "resolve", "said_lines", "saved_card", "settle", "shown_names", "split", "tab_note",
+           "to_remove", "told", "unsettled", "with_whom"]
