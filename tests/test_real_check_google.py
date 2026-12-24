@@ -71,7 +71,7 @@ def run(mod, page, monkeypatch, tmp_path, **kw):
     filled, fill = [], page.fill
     monkeypatch.setattr(page, "fill", lambda item, text: (filled.append((item.ref, text)), fill(item, text))[1])
     out = tmp_path / "result.json"
-    code = asyncio.run(mod.run(real=True, out=out, settings=Settings(), **kw))
+    code = asyncio.run(mod.run(real=True, out=out, settings=Settings(), **{"browser": "Chrome", **kw}))
     text = out.read_text(encoding="utf-8")
     return code, json.loads(text), text, filled
 
@@ -101,7 +101,7 @@ def test_without_real_it_says_what_it_would_do_and_touches_nothing(check, monkey
 def test_it_never_runs_on_the_real_page_under_pytest(check, monkeypatch, tmp_path):
     monkeypatch.setattr(gc, "HANDS", gc.Hands)  # no stand-in is installed: this would be the user's own browser
     with pytest.raises(RuntimeError, match="never runs under pytest"):
-        asyncio.run(check.run(real=True, out=tmp_path / "r.json", settings=Settings()))
+        asyncio.run(check.run(real=True, out=tmp_path / "r.json", settings=Settings(), browser="Chrome"))
     assert not (tmp_path / "r.json").exists()
 
 
@@ -121,6 +121,7 @@ def test_it_makes_one_event_changes_only_that_one_and_takes_it_away(check, monke
     assert code == 0 and data["outcome"] == "ok" and data["left_behind"] == [], data
     assert states(data) == {"make": "done", "look": "done", "open": "done", "rename": "done", "move": "done", "place": "done",
                             "description": "done", "delete": "done", "gone": "done", "bin": "not read"}
+    assert "guest_steps_refused" not in data and "refused_windows" not in data  # nothing of the kind was even tried
     assert page.events == before  # the user's own events are as they were, and the check's own one is gone
     assert page.emails == [] and page.invited == []  # nothing was sent to anyone
     assert not [ref for ref, _text in filled if ref == "guests"] and "keys:guests" not in page.pressed
@@ -150,8 +151,9 @@ def test_the_result_holds_nothing_of_the_users_calendar(check, monkeypatch, tmp_
     assert code == 0
     assert not [word for word in THEIRS if word.casefold() in text.casefold()]
     assert "calendar.google.com" not in text and "http" not in text
-    quoted = set(re.findall(r'\\"([^"\\]*)\\"', "\n".join(data["log"] + [s.get("why", "") for s in data["steps"]])))
-    assert quoted <= {"...", "<title>"}, quoted
+    lines = "\n".join(data["log"] + [s.get("why", "") for s in data["steps"]])
+    quoted = set(re.findall(r'"([^"]*)"', lines)) | set(re.findall(r"(?<!\w)'([^']*)'(?!\w)", lines))
+    assert quoted <= {"<title>"}, quoted  # nothing a line quotes is kept, but this run's own title
     assert data["title"] == TITLE and data["day"] == DAY.isoformat() and data["browser"] == "chrome" and data["tabs_opened"] >= 1
     page_facts = next(s["page"] for s in data["steps"] if s["step"] == "rename")
     assert page_facts["known"].get("save") and page_facts["fields"]["title"]["role"] == "field"
@@ -223,21 +225,122 @@ def test_an_event_that_was_not_made_leaves_nothing_to_delete(check, monkeypatch,
     assert page.events == before and not [p for p in page.pressed if "delete" in p.lower()]
 
 
-def test_without_a_browser_to_use_nothing_is_touched(check, monkeypatch, tmp_path):
-    """Two browsers, Google Calendar open in neither: the skill asks which one, and the check ends there."""
-    from voxling.skills import browsers
-
-    page = calendar(showing="closed")
+@pytest.mark.parametrize("browser", ["", "   ", "Netscape"])
+def test_without_its_browser_named_nothing_is_touched(check, monkeypatch, tmp_path, capsys, browser):
+    """``--browser`` is required with ``--real``: the check reads only that browser's windows, so it never picks one."""
+    page = calendar()
     before = copy.deepcopy(page.events)
     install(monkeypatch, page)
-    monkeypatch.setattr(browsers, "INSTALLED", lambda: [browsers.Browser(key, browsers.label_of(key), "C:/x.exe")
-                                                        for key in ("chrome", "msedge")])
-    monkeypatch.setattr(browsers, "DEFAULT", lambda: "")
-    out = tmp_path / "deep" / "result.json"  # its folder is made
-    code = asyncio.run(check.run(real=True, out=out, settings=Settings()))
-    data = json.loads(out.read_text(encoding="utf-8"))
-    assert code == 1 and data["outcome"].startswith("no browser was chosen") and data["left_behind"] == [], data
-    assert page.events == before and page.opened == [] and page.pressed == [] and data["tabs_opened"] == 0
+    out = tmp_path / "result.json"
+    assert asyncio.run(check.run(real=True, out=out, settings=Settings(), browser=browser)) == 1
+    assert check.main(["--real", "--out", str(out), *(["--browser", browser] if browser.strip() else [])]) == 1
+    assert "Nothing was touched" in capsys.readouterr().out and not out.exists()
+    assert page.events == before and page.reads == 0 and page.opened == [] and page.pressed == []
+
+
+def test_only_the_named_browsers_calendar_windows_are_read_and_no_tab_titles(check, monkeypatch, tmp_path):
+    """The app's rules for which windows may be looked at do not apply outside the app, so the check has its own: the
+    named browser's windows whose title says Google Calendar. Until the review of 24 Dec 2026 it could read the page in
+    front of up to four browser windows, and the titles of their tabs."""
+    from types import SimpleNamespace
+
+    from voxling.skills import browsers
+
+    page = calendar()
+    install(monkeypatch, page)
+    others = [SimpleNamespace(hwnd=9, app="chrome", title="Inbox (3) - Dana Smith - Google Chrome", own=False),
+              SimpleNamespace(hwnd=11, app="msedge", title="Google Calendar - Week of December 20, 2026 - Microsoft Edge", own=False),
+              SimpleNamespace(hwnd=13, app="brave", title="Bank - Brave", own=False)]
+    monkeypatch.setattr(browsers, "WINDOWS", lambda: [others[0], *page.windows(), *others[1:]])  # another one is in front
+    touched, tabs = set(), []
+    for name in ("page", "fields", "front", "enter", "write"):
+        monkeypatch.setattr(page, name, lambda hwnd, *a, _call=getattr(page, name), **kw: (touched.add(hwnd), _call(hwnd, *a, **kw))[1])
+    monkeypatch.setattr(page, "tabs", lambda hwnd: tabs.append(hwnd) or ["Inbox (3) - Dana Smith", "Google Calendar"])
+    monkeypatch.setattr(page, "to_tab", lambda hwnd, fits: tabs.append(hwnd) or True)
+    out, front = tmp_path / "result.json", events.FRONT
+    code = asyncio.run(check.run(real=True, out=out, settings=Settings(), browser="Chrome"))
+    text = out.read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert code == 0 and data["outcome"] == "ok", data
+    assert events.FRONT is front  # "the window in front" was one of its own during the run, and is put back
+    assert touched == {7} and tabs == []  # its own window only, and never a tab's title
+    assert data["windows"] == {"of_this_browser": 2, "with_a_calendar_title": 1, "title_scripts": ["latin"]}
+    assert "refused_windows" not in data and "Dana" not in text and "Inbox" not in text and "Bank" not in text
+    assert browsers.WINDOWS()[0] is others[0]  # the skill's own view of the windows is put back afterwards
+
+
+def test_a_calendar_behind_another_tab_is_not_looked_for_among_the_tabs(check, monkeypatch, tmp_path):
+    page = calendar(showing="behind")
+    tabs = []
+    monkeypatch.setattr(page, "tabs", lambda hwnd: tabs.append(hwnd) or [])
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path)
+    assert tabs == [] and data["windows"]["with_a_calendar_title"] == 0, data
+    assert code == 0 and data["tabs_opened"] >= 1  # the skill opened the day's page in that browser itself
+
+
+def test_a_line_for_the_result_keeps_nothing_of_an_event_that_was_there_before(check):
+    """With another event's page in front while the new one is made, the skill's own line says "the form's title reads
+    '...'": single quotes, which were not cut. Nothing a line quotes is kept, nor a day, a time or a word that is not the
+    skills' own."""
+    book = check.Book(Path("unused.json"), TITLE, DAY, True)
+    long_day = "Thursday 7 January 2027"
+    for line, kept, gone in [
+        ("the form's title reads 'Quarterly review with Dana', its day Monday 4 January 2027, its start time 09:15",
+         ["the form's title reads", "its day <another day>", "its start time <another time>"], ["Quarterly", "Dana", "Monday", "09:15"]),
+        ('the form\'s title reads "Dana\'s leaving do", its day could not be read', ["its day could not be read"], ["Dana", "leaving"]),
+        ("the form's title reads “Zahnarzt Müller”, «Réunion budget», `Standup`", ["the form's title reads"],
+         ["Zahnarzt", "Müller", "Réunion", "budget", "Standup"]),
+        (f'Changed "{TITLE}" on {long_day} at 14:00: it is now "{TITLE} B" on {long_day}, 15:30',
+         ['Changed "<title>" on', 'it is now "<title>" on', long_day, "14:00", "15:30"], [TITLE]),
+        (f"the form's title reads '{TITLE}', its day {long_day}", ["'<title>'", long_day], [TITLE]),
+        ("Saved Zahnarzt Kieferorthopaede for Dana at kim@example.com, see https://calendar.google.com/calendar/u/0/r/eventedit/abc",
+         ["Saved", "<address>", "<link>"], ["Zahnarzt", "Kieferorthopaede", "Dana", "kim@", "calendar.google", "abc"]),
+        ("Opened it. It says: Dentist; Room 1; kim@example.com", ["Opened it."], ["Dentist", "Room", "kim"]),
+    ]:
+        got = book.clean(line)
+        assert all(part in got for part in kept) and not [part for part in gone if part in got], (line, got)
+    assert check.shape("https://calendar.google.com/calendar/u/0/r/week/2027/1/7") == "calendar/u/N/r/week/N/N/N"
+    assert check.shape("https://calendar.google.com/calendar/u/1/r/eventedit/NjFxYWJj?pli=1") == "calendar/u/N/r/eventedit/ID?…"
+    assert check.shape("https://calendar.google.com/calendar/r/trash") == "calendar/r/trash"
+    assert check.shape("https://mail.example.com/inbox/secret") == "another site" and check.shape("") == "none"
+
+
+def test_without_its_flag_nothing_reaches_the_guests_field(check):
+    """Whatever a step asks of the hands: no text in the guests field, no focus on it, no Enter, no address typed."""
+    done = []
+
+    class Inner:
+        def fill(self, item, text):
+            done.append(("fill", item.name))
+
+        def leave(self, item):
+            done.append(("leave", item.name))
+
+        def enter(self, hwnd):
+            done.append(("enter", hwnd))
+            return True
+
+        def press(self, item):
+            done.append(("press", item.name))
+            return True
+
+        def write(self, hwnd, text, *a, **kw):
+            done.append(("write", text))
+            return True
+
+    book = check.Book(Path("unused.json"), TITLE, DAY, True)
+    guests, place = Element(1, "combobox", "Add guests", ref="guests"), Element(2, "field", "Add location", ref="location")
+    hands = check.Watch(Inner(), book, None, False)
+    hands.fill(guests, "x@example.com"), hands.leave(guests), hands.fill(place, "x@example.com")
+    assert hands.enter(7) is False and hands.write(7, "x@example.com") is False
+    assert hands.press(Element(3, "button", "Remove guest", ref="x")) is False
+    hands.fill(place, "Room 4"), hands.leave(place)
+    assert hands.write(7, "Made by Voxling's own check") is True and hands.press(Element(4, "button", "Save", ref="save")) is True
+    assert done == [("fill", "Add location"), ("leave", "Add location"), ("write", "Made by Voxling's own check"), ("press", "Save")]
+    assert book.data["guest_steps_refused"] == 6
+    allowed = check.Watch(Inner(), book, None, True)
+    allowed.fill(guests, "x@example.com")
+    assert allowed.enter(7) is True and done[-2:] == [("fill", "Add guests"), ("enter", 7)]
 
 
 def test_a_field_it_does_not_know_is_told_by_kind_never_by_name(check, monkeypatch, tmp_path):

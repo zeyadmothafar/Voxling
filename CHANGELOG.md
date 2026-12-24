@@ -18,11 +18,17 @@ draft releases.
   own page in a few seconds, instead of clicking through the screen for a
   minute. An address you say aloud is written out ("at", "dot", "underscore",
   "dash", in all five languages) and read back to you. When Voxling is not sure
-  of it, it asks you once to spell or type it, and it never guesses. An
-  invitation is emailed only after your yes to one question that names the
-  address; say "without sending an invitation" and none goes. Taking a guest
-  out, setting the place or the description, and "open the event" work the
-  same way. A description of several lines is typed line by line.
+  of it, it asks you once to spell or type it, and it never guesses. Before a
+  guest is added, Voxling asks you once, with every address in the question,
+  also when everything is allowed: the event goes on that person's calendar.
+  The question says whether an invitation is emailed; say "without sending an
+  invitation" and none goes. Taking a guest out, setting the place or the
+  description, and "open the event" work the same way. A guest is told by the
+  whole address, and only that address on the event's page counts as added. A
+  description of several lines is typed line by line, and the typing ends when
+  the focus has left its box. In Teams and Outlook the event is still moved or
+  renamed by Voxling, which says that guests, place and description are not
+  done there yet; no screen job is ever told to press Send.
 
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the

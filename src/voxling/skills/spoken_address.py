@@ -1,15 +1,21 @@
 """An email address as it was said, written: "sam at example dot com" is sam@example.com.
 
 24 Dec 2026: the user said "add a new participant" and spoke the address. Speech-to-text writes such an address in words
-("name at yahoo dot com"), with spaces ("name @ yahoo . com") or one letter at a time, in any of the app's languages.
+("name at example dot com"), with spaces ("name @ example . com") or one letter at a time, in any of the app's languages.
 
 ``written`` gives the address, or "" when the words do not make one: then the caller asks the user once to spell or type it
 (``ASK``). Nothing is guessed:
 
+* an address that is written already ("sam@example.com") is taken as it stands, and alone: the words around it are never
+  written into it ("to sam@example.com" was tosam@example.com until the review of 24 Dec 2026). With other words around
+  it than "to", "add", "and" and the like, it is not read: "";
 * the words for the signs are replaced ("at", "dot", "underscore", "dash", "plus" and their Spanish, French, Dutch and
-  Arabic names), and what is left is written together, in small letters;
-* single digits said one after the other at the end of the name are digits ("sam two three" is sam23). Any other number
-  ("twenty three": 23 or 203?) is not read: "";
+  Arabic names), and what is left is written together, in small letters. A name that begins with "to", "add" or "invite"
+  and goes on is not read ("to sam at ...": sam or tosam?);
+* single digits said one after the other at the end of the name are digits ("sam two three" is sam23), in the language the
+  signs were said in: "ms dos at example dot com" is msdos, "eme ese dos arroba ..." ends in 2. A digit between the
+  words of a name ("sam two lee": sam2lee or samtwolee?) and any other number ("twenty three": 23 or 203?) is not read: "";
+* after its first dot a domain has one word for each part: "example dot com and kim at example dot com" is not one;
 * a well-known provider said without its "dot" ("at gmail com") gets it, and the Arabic spellings of those providers are
   read. No other domain is completed or corrected: a wrong letter stays, and the result names the address so the user can.
 
@@ -45,11 +51,33 @@ _SIGNS = (
 _FILLER = re.compile(r"\b(?:all (?:in )?(?:lower ?case|small letters|one word)|(?:in )?lower ?case|no spaces?|without spaces?|"
                      r"todo junto|en minusculas?|sin espacios|tout attache|en minuscules?|sans espaces?|aan elkaar|"
                      r"kleine letters|zonder spaties)\b")
-_DIGITS = {w: str(n) for words in (
-    "zero one two three four five six seven eight nine", "cero uno dos tres cuatro cinco seis siete ocho nueve",
-    "zero un deux trois quatre cinq six sept huit neuf", "nul een twee drie vier vijf zes zeven acht negen",
-    "صفر واحد اثنين ثلاثه اربعه خمسه سته سبعه ثمانيه تسعه") for n, w in enumerate(words.split())}
-_DIGITS["اثنان"] = "2"
+# A digit's name, by the language it is one in: "dos" is 2 for someone who says "arroba", and letters for one who says "at".
+_DIGITS: dict[str, dict[str, str]] = {}
+for _lang, _names in (("en", "zero one two three four five six seven eight nine"),
+                      ("es", "cero uno dos tres cuatro cinco seis siete ocho nueve"),
+                      ("fr", "zero un deux trois quatre cinq six sept huit neuf"),
+                      ("nl", "nul een twee drie vier vijf zes zeven acht negen"),
+                      ("ar", "صفر واحد اثنين ثلاثه اربعه خمسه سته سبعه ثمانيه تسعه")):
+    for _n, _word in enumerate(_names.split()):
+        _DIGITS.setdefault(_word, {})[_lang] = str(_n)
+_DIGITS["اثنان"] = {"ar": "2"}
+# The language the signs were said in ("at" is said in Dutch too). Arabic letters are no part of an address, so an Arabic
+# digit is always one.
+_SIGN_LANGS = {
+    "en": frozenset("at sign|at symbol|at|under score|underscore|dash|hyphen|minus|dot|period|point".split("|")),
+    "es": frozenset("arroba|guion bajo|barra baja|guion medio|guion|punto".split("|")),
+    "fr": frozenset("a commercial|arobase|arrobase|tiret bas|tiret du 8|tiret du huit|sous-tiret|sous tiret|trait d'union|"
+                    "trait d union|tiret du 6|tiret du six|tiret|point".split("|")),
+    "nl": frozenset("at|apenstaartje|laag streepje|liggend streepje|onderstrepingsteken|streepje|koppelteken|punt".split("|")),
+}
+# Said beside an address that is written already, and no part of it.
+_AROUND = frozenset(
+    "to for add invite email e-mail mail address is its it's the guest participant attendee and also please with a an new "
+    "named called para y el la correo invitar invita anadir anade agregar agrega es direccion pour et le ajouter ajoute "
+    "inviter adresse est aan voor en de het toevoegen voeg uitnodigen nodig adres الي ل و اضف ادع البريد ايميل عنوان هو".split())
+# Said before a name: with more of the name after it, it can't be told whether it is part of it.
+_LEAD = frozenset("to for add invite email e-mail mail send tell para invita anade agrega pour ajoute aan voor voeg nodig "
+                  "الي اضف ادع".split())
 # A number of more than one digit can be written in more than one way.
 _NUMBER = re.compile(
     r"^(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|"
@@ -81,8 +109,13 @@ def written(text: Any) -> str:
     raw = (inside[1] if inside else re.sub(r"^mailto:", "", raw, flags=re.I)).strip(_EDGES)
     if _WRITTEN.fullmatch(raw):
         return raw
+    whole, rest = _tokens(raw)
+    if whole:  # written already: taken alone, or not at all
+        return whole[0] if len(whole) == 1 and all(normalize(t) in _AROUND for t in rest) else ""
     words = _FILLER.sub(" ", normalize(raw).replace(",", " "))
     words = _ARABIC_WORDS.sub(lambda m: f" {_ARABIC[m[0]]} ", words)
+    said = {m[0] for m in _AT_WORD.finditer(words)} | {m[0] for _sign, pattern in _SIGN_WORDS for m in pattern.finditer(words)}
+    langs = {lang for lang, names in _SIGN_LANGS.items() if said & names} or {"en"}
     if "@" not in words:
         ats = list(_AT_WORD.finditer(words))
         if not ats:
@@ -94,13 +127,16 @@ def written(text: Any) -> str:
     if words.count("@") != 1:
         return ""
     name, _, domain = words.partition("@")
-    name, parts = _name(_signs(name).split()), _signs(domain).replace(".", " . ").split()
+    name, parts = _name(_signs(name).split(), langs), _signs(domain).replace(".", " . ").split()
     if name is None:
         return ""
     if "." not in parts and len(parts) >= 2 and parts[-1] == "com" and "".join(parts[:-1]) in _PROVIDERS:
         parts[-1:] = [".", "com"]  # "gmail com"
-    if "." not in parts or parts[-2:-1] != ["."]:
-        return ""  # after its last dot a domain has one word, and nothing else follows
+    if "." not in parts:
+        return ""
+    after = parts[parts.index("."):]  # ".", a word, ".", a word: nothing else follows a dot
+    if len(after) % 2 or any((p == ".") != (i % 2 == 0) for i, p in enumerate(after)):
+        return ""
     out = f"{name}@{''.join(parts)}"
     return out if _SPOKEN.fullmatch(out) and ".." not in out else ""
 
@@ -111,18 +147,34 @@ def _signs(words: str) -> str:
     return words
 
 
-def _name(parts: list[str]) -> str | None:
-    """The name written together. Digits said one by one at its end are digits; None when it ends in a number that can be
-    written in more than one way."""
+def _tokens(raw: str) -> tuple[list[str], list[str]]:
+    """(the addresses that stand written in the text, each a word of its own; its other words)."""
+    words = [t.strip(_EDGES) for t in raw.split()]
+    return [t for t in words if _WRITTEN.fullmatch(t)], [t for t in words if t and not _WRITTEN.fullmatch(t)]
+
+
+def _name(parts: list[str], langs: set[str]) -> str | None:
+    """The name written together. Digits said one by one at its end are digits, in the language the signs were said in
+    (``langs``). None when it can be written in more than one way: it ends in a longer number, a digit stands between
+    its words, or it begins with a word that is said before a name."""
+
+    def digit(word: str) -> str | None:
+        names = _DIGITS.get(word) or {}
+        return next((d for lang, d in names.items() if lang in langs or lang == "ar"), None)
+
     end = len(parts)
-    while end and (parts[end - 1] in _DIGITS or _NUMBER.match(parts[end - 1])):
+    while end and (digit(parts[end - 1]) is not None or _NUMBER.match(parts[end - 1])):
         end -= 1
     tail = parts[end:]
     if any(_NUMBER.match(p) for p in tail):
         return None
     if end == 0:
         return "".join(parts)  # a name that is only such a word is letters ("uno at ...")
-    return "".join(parts[:end]) + "".join(_DIGITS[p] for p in tail)
+    if any(digit(p) is not None for p in parts[:end]):
+        return None  # "sam two lee": sam2lee or samtwolee?
+    if end > 1 and parts[0] in _LEAD and parts[1] not in "._-+":
+        return None  # "to sam at ...": sam or tosam?
+    return "".join(parts[:end]) + "".join(digit(p) or "" for p in tail)
 
 
 def read_all(values: Any) -> tuple[list[str], list[str]]:
@@ -135,7 +187,11 @@ def read_all(values: Any) -> tuple[list[str], list[str]]:
         if not text:
             continue
         got = written(text)
-        some = [got] if got else [written(p) for p in re.split(r"\s*[,;]\s*|\s+(?:and|y|et|en|و)\s+", text) if p.strip()]
+        whole, rest = _tokens(text)
+        if not got and len(whole) > 1 and all(normalize(t) in _AROUND for t in rest):
+            some = whole  # written one after the other, with nothing between them but "and"
+        else:
+            some = [got] if got else [written(p) for p in re.split(r"\s*[,;]\s*|\s+(?:and|y|et|en|و)\s+", text) if p.strip()]
         if not some or not all(some):
             unclear.append(text)
             continue

@@ -671,6 +671,15 @@ def _alternative(failed: str) -> tuple[str, str]:
 async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from . import calendar_check, web
 
+    if args.get("action") not in (None, "", "make", "delete", "change"):
+        # "open" is a change that only shows the event. The runner's ``normalize`` makes it one; a call that came without
+        # it made a second event of that name. Anything else is no action of this skill, and makes nothing.
+        from .calendar_change import NOT_CHANGED, tidy
+
+        args = tidy(dict(args))
+        if args.get("action") not in ("delete", "change"):
+            return SkillResult(False, f"Nothing was done: {NAME} has no action {str(args.get('action'))[:40]!r}. Its actions "
+                               "are make, change, open and delete.", {"reason": "action"}, error=NOT_CHANGED)
     if args.get("action") in ("delete", "change"):  # an event that is there already
         from . import calendar_change
 
@@ -1037,7 +1046,7 @@ def _describe(args: dict[str, Any]) -> str:
         return calendar_change.describe(args)
     plan = args.get(PLAN) or {}
     if plan.get("invite"):
-        people = ", ".join(plan["invite"][:3]) + (f" +{len(plan['invite']) - 3}" if len(plan["invite"]) > 3 else "")
+        people = ", ".join(plan["invite"])  # every address: the user says yes to each of them
         return fmt("Save \"{title}\", {when}, and invite {people}", title=plan["title"],
                    when=shown(datetime.fromisoformat(plan["start"])), people=people)
     where = LABELS.get(str(args.get("app") or ""), "the calendar in front")
@@ -1048,9 +1057,9 @@ def _describe(args: dict[str, Any]) -> str:
 register(FunctionSkill(
     NAME,
     "Make, change or delete a calendar event or meeting in Teams, Outlook or Google Calendar, the one in front or named, "
-    "or open one. A new event is saved and looked up; with attendees Voxling asks the user or leaves Send to them. change "
-    "also adds or removes guests, sets place or description. Deleting asks the user itself. When it asks a question, ask "
-    "the user. Never click through a calendar for this.",
+    "or open one. A new event is saved and looked up; with attendees Voxling asks the user or leaves Send to them. change: "
+    "also guests, place, description. Deleting asks the user itself. When it asks a question, ask the user. Never click "
+    "through a calendar for this.",
     {"type": "object", "properties": {
         "title": {"type": "string", "maxLength": MAX_TITLE},
         "when": {"type": "string", "maxLength": 200,
@@ -1064,9 +1073,9 @@ register(FunctionSkill(
                       "description": "Guests' email addresses, as the user said them (\"sam at example dot com\"). Invited "
                                      "only after the user's yes or their Send. change: guests to add."},
         "remove_guests": {"type": "array", "items": {"type": "string"}, "maxItems": 50,
-                          "description": "change: guests to take out, by email address."},
-        "location": {"type": "string", "maxLength": 300, "description": "The place. change: the new place."},
-        "details": {"type": "string", "maxLength": MAX_DETAILS, "description": "The description. change: the new one."},
+                          "description": "change: guests to take out."},
+        "location": {"type": "string", "maxLength": 300, "description": "The place (change: the new one)."},
+        "details": {"type": "string", "maxLength": MAX_DETAILS, "description": "The description (change: the new one)."},
         "action": {"type": "string", "enum": ["make", "delete", "change", "open"],
                    "description": "Always say which. delete, change or open (show it): an event that is there; title and "
                                   "when are its name, day and time as they are now."},

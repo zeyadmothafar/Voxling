@@ -96,9 +96,11 @@ def test_a_no_adds_nobody(monkeypatch):
 
 
 def test_no_invitation_when_the_user_said_so(monkeypatch):
+    """The guest is asked about all the same, with the address (``test_google_guests_review``): only the email is left out."""
     page = page_of()
     desk, out = change(page, monkeypatch, "Add sam@example.com to the dummy event without sending an invitation", attendees=[SAM])
-    assert out["verified"] is True and not desk.asked and the_event(page).people == (SAM,), out
+    assert out["verified"] is True and the_event(page).people == (SAM,), out
+    assert desk.asked == [(ADD[0], "No invitation is emailed. The event may still show on their calendar.", "send")]
     assert not page.emails and not page.invited and out["data"]["sent"] is False and "No email was sent to anyone" in out["summary"]
     assert page.pressed.count("dont") == 1
 
@@ -150,13 +152,15 @@ def test_an_address_that_stays_text_is_not_saved_and_the_job_goes_on_from_the_op
     assert "save" not in page.pressed and page.form is not None  # its page is open, not saved
     text = out["summary"]
     assert "did not become a guest" in text and "Nothing was saved, and no email was sent" in text
-    # The fallback gets the event, where its page stands, each step, and the answer to Google's question.
+    # The fallback gets the event, where its page stands and each step. Google's question about the email is never its to
+    # answer, and the user's yes does not go with it: that was a yes to this skill's own question.
     for part in ("screen_job", "the event dummy event on Friday 1 January 2027 at 19:00",
                  "its own page is open and NOT saved, with the address typed in the guests field and not added",
-                 "do not open the event a second time", "add the guest sam@example.com", "type the address ONCE", "press Enter once",
-                 "click Save once", "click Send", "The user has said yes already"):
+                 "do not open the event a second time", "add the guest sam@example.com", "type the address ONCE",
+                 "press Enter once only when no list is open under the field", "click Save once", "do NOT answer it"):
         assert part in text, part
-    assert consent.take("In Google Calendar, the event dummy event on Friday") is not None  # their yes goes with it
+    assert "click Send" not in text and "The user has said yes already" not in text
+    assert consent.take("In Google Calendar, the event dummy event on Friday") is None
 
 
 def test_enter_is_never_pressed_when_the_focus_is_not_in_the_guests_field(monkeypatch):
@@ -330,13 +334,14 @@ def test_an_event_that_does_not_open_is_said_so(monkeypatch):
 
 def test_in_teams_the_job_goes_to_the_screen_worker_with_every_step():
     plan = {"action": "change", "app": "teams", "title": TITLE, "day": "2027-01-01", "at": "19:00", "new_title": TITLE,
-            "new_start": "2027-01-01T19:00:00", "add": [SAM], "invite": True, "remove": [KIM], "new_place": "Room 4"}
+            "new_start": "2027-01-01T19:00:00", "add": [SAM], "email": True, "remove": [KIM], "new_place": "Room 4"}
     text = ch._by_screen(plan, "Microsoft Teams")
     for part in ("screen_job", "In Microsoft Teams, the event dummy event on Friday 1 January 2027 at 19:00", "Open the event",
-                 "set its location field to 'Room 4'", "remove the guest kim@example.com", "add the guest sam@example.com",
-                 "click Save once", "click Send"):
+                 "set its location field to 'Room 4'", "take kim@example.com out of its attendees", "add the guest sam@example.com",
+                 "click its attendees field", "Do NOT press Save, Send or Send update", "send it themselves"):
         assert part in text, part
-    assert "click Don't send" in ch._by_screen({**plan, "invite": False}, "Microsoft Teams")
+    # Sending is the user's: no job is told to click Send, and none to click Save on a form whose Save sends.
+    assert "click Send" not in text and "click Save" not in text and "Don't send" not in text
 
 
 def test_the_log_has_counts_and_times_and_never_an_address_or_a_name(monkeypatch, caplog):

@@ -125,6 +125,11 @@ def says_guests(line: str) -> bool:
     return bool(_GUESTS.search(normalize(line)))
 
 
+# "Don't forget to send him the invite" asks for the email (it read as "don't ... send" until the review of 24 Dec 2026).
+_REMINDS = re.compile(r"\b(?:forget\w*|fail\w*|hesitat\w*|olvid\w+|oubli\w+|vergeet|vergeten)\b|(?<!\w)تنس\w*")
+
+
 def says_no_email(line: str) -> bool:
-    """Did the user say that no email is to go out ("add her without sending an invitation")?"""
-    return bool(_NO_EMAIL.search(normalize(line)))
+    """Did the user say that no email is to go out ("add her without sending an invitation")? It only chooses the answer to
+    Google's question about the email: the user is asked about a new guest either way (``calendar_change.risk``)."""
+    return any(not _REMINDS.search(m[0]) for m in _NO_EMAIL.finditer(normalize(line)))
