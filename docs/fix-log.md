@@ -13,6 +13,97 @@ updated.
 
 ---
 
+## 2026-12-24: Every job waited seconds before its first step and after its last; a dropped connection took 18 s
+Status: Fixed on branch `claude/job-latency-aea579` (not merged; tried with real Gemini on stand-ins, not in the real apps).
+
+**Seen.** In the voice test of 24 Dec the user said that everything was slow. The log of 08:55 to 09:08 (`python
+scripts/request_times.py --jobs 2026-12-24` prints this table from it) shows where the seconds of its 11 jobs went:
+
+| Where | Middle | Longest |
+| --- | --- | --- |
+| Reading the window in front before the worker's model was asked | 0.6 s | 2.0 s |
+| The worker's first reply (it names the first step) | 2.7 s | 3.8 s |
+| Hand-over to the first step, together | 3.6 s | 5.7 s |
+| After the last step: one more reply, only to say "finish" | 2.4 s | 3.5 s |
+| A check of the screen, the two times there was one | 2.9 s | 4.2 s |
+
+The voice hands a job over up to a second after the user's last word, so a first step began 4 to 5 s after it. Most of
+that day's requests were one skill's work (make an event, documents from articles, an email with its files). Once the connection
+dropped (1006) and was away for 17.9 s; the user spoke meanwhile and was not heard; the job ended meanwhile, and back in
+a fresh session its end was told and the request was also called unfinished, so the user's next words ran its last step
+again. Text recognition failed for the rest of that run after two slow answers, and UI Automation failed to start once.
+The spending ledger for those 680 s of conversation: $1.67, which is $8.83 an hour (voice $4.08, the worker $2.11, the
+screen worker $1.30, checks on the big model $1.29).
+
+**Why.**
+- **Before the first step.** Every hand-over went to the worker's model first, also when the request was one skill's job
+  and the voice could have named it. That model gets about 30,000 tokens (its instruction and 126 tools) and answers in
+  1.7 to 3.4 s; two of 16 measured replies took 5 and 13 s to start. The window in front was read to the end before the
+  model was asked, and the connection to Google had been closed again after 5 s without use (httpx's default), so each
+  job opened a new one (0.15 to 0.2 s more).
+- **After the last step.** The worker only ends a job when its model calls `finish`, which is one more reply after
+  results that already said "done, and read back".
+- **The drop.** Google had not noticed that the connection was gone, so each resume was refused 2.5 s after it was asked
+  ("already connected to an existing client"). Voxling tried four times with waits of 1, 2 and 4 s between, then a fresh
+  session, which took 0.75 s. Audio of the microphone was dropped while it was away. The fresh session knew the request
+  and its steps but not that a job was running, and the check after a reconnect ran although the job's end was about
+  to be told.
+- **Start-up.** "Workers left behind" in text recognition was a count for the whole run that never went down: at two,
+  nothing was read any more. UI Automation was made once per thread and not tried again.
+
+**What changed**
+- **The voice can name the one skill** (`task` takes `skill` and `args`; `LiveTools._named_step`, `JobWorker._begin`).
+  That step runs at once, through the same checks as any skill call. The job ends there only when the step read back
+  what it made, Voxling's look at the end says verified, and the decision model, asked while the step runs, says it is
+  the whole request (`LiveSession.whole_request_done`, 0.9 and up, 2 s at most). In every other case (the arguments are
+  refused, the step fails, asks, is not confirmed, or is not all of it) the worker's model gets the request with that
+  step and its result and goes on as before; a step that worked is never run a second time.
+- **The last steps can be declared** (`finish_if_ok`). The planner adds it after its last step's call; when every step
+  of that reply worked, at least one read back what it made, and the look at the end says verified, the job ends without
+  another reply. Else the model gets the results and decides, as before.
+- **The start of every job.** The window's controls get half a second (`BACKGROUND_S`), then the job starts with the
+  window's name (the strong worker never clicks controls itself). The worker keeps its connection for 90 s and opens it
+  when a conversation starts and when the user starts to speak (a free read, `GeminiWorkerModel.warm`). Its requests go
+  out as a stream, and one that has not started to answer after 4 s goes out a second time (`HEDGE_S`); the one that
+  starts first counts, and both are booked.
+- **The drop** (`GeminiLiveBackend._resume_or_fresh`). A refused resume goes to a fresh session at once, and a resume
+  that has not answered after 1.2 s gets a fresh session started beside it; the first to be set up is used. The newest
+  10 s of the microphone are kept while the connection is away and sent when it is back. A fresh session is told when
+  the worker is doing the request right now, and nothing is checked or reminded while a job's end is still to be told.
+- **Start-up.** Text recognition counts the workers that are stuck now, not those that ever were, and forgets one when
+  Windows lets it go (`ocr._still_out`). UI Automation is started up to three times (`uia._start_ctx`, 0.55 s at most).
+- **Measuring.** The request line has `first_step_s`, `job_model_s` and `told_s`; each job writes a `job timing:` line;
+  `request_times.py --jobs` prints one row per job; `scripts/job_start_bench.py` times the worker's first reply and
+  `scripts/away_audio_probe.py` tries kept audio on the real service.
+
+**Measured** (real Gemini, stand-in skills that take 0.3 to 7 s; 26 runs of `job_brain_bench.py`, about $1.31 with the
+first-reply measurements).
+- **One-skill requests** (two event requests, 8 runs each side). Main: 5 went through the worker, 2.7 s from the
+  hand-over to the first step (2.0 to 3.1), two replies each, and the result was spoken 2.4 s after the step ended (2.3
+  to 2.7); 7 of 8 right. Branch: all 8 named their skill, 8 of 8 right. In 5 the step ran at once (0.01 to 0.11 s after
+  the hand-over, 0.2 to 0.9 s after the last word), with no reply of the worker's model, and the result was spoken 0.5 to
+  1.05 s after it ended. In 3 the skill refused the voice's arguments before doing anything and the planner made the
+  call (2.3 to 2.5 s), with one reply instead of two. A run cost $0.029 instead of $0.038.
+- **Several steps** (two requests, one run each side). Hand-over to first step 2.4 and 3.0 s on main, 3.3 and 2.7 s on
+  the branch: that is the planner's first reply, which this work does not shorten. One job declared its last step: two
+  replies instead of three, 11.8 s instead of 15.6 s, and the result spoken 0.7 s after the last step instead of 3.4 s.
+  The other asks for a number in words, so its model still has the last word (2.0 s).
+- **The drop.** Against a scripted service that refuses as Google did, the conversation is back before the refusal
+  comes; the tests of this fail on main the way the log shows (three waits, no fresh session, audio lost, the reminder
+  sent). On the real service, 4.6 s of speech sent in one burst was heard word for word and answered 1.7 s later.
+- **Cost.** The worker's share of 24 Dec ($2.11 an hour) comes to about $1.0 on that day's mix of jobs, the whole from
+  $8.83 to about $7.7 an hour. That is worked out from the trials and the ledger, not measured over an hour.
+
+**Not done, and why.** Warming Google's cache for the worker when a conversation starts: a cached first reply was no
+faster than an uncached one, Gemini 4 caches by itself and Google says priming guarantees nothing, and it would cost
+$0.047 per conversation in which no job follows ($0.059 from 12 Jan 2027, when cache writes cost 1.25 times the input).
+Giving the planner fewer tools: 0.5 to 1 s faster, but it would no longer see every skill. Starting the first skill
+while the reply still streams: the call is complete 0.03 s before the reply ends.
+
+**Not checked.** The real apps: real skills took 8 to 83 s on 24 Dec. Whether the voice names its skill for emails and
+articles (only events were tried). A real drop with Google holding the session. Whether Google charges for a request
+that is given up after 4 s (it is booked as charged). A job that needed the list of controls in its first reply.
+
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 

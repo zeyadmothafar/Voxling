@@ -199,6 +199,27 @@ draft releases.
 
 ### Fixed
 
+- **Less waiting before and after a job.** When you ask for something that one
+  skill makes (an event, an email with its files, documents from articles), the
+  work now starts as soon as Voxling has understood you: in trials about 0.3
+  seconds after your last word, where it used to wait 2 to 3 seconds for its
+  planning model to name a step your words had already named. You hear the result
+  within about a second of the work being done and read back, instead of 2 to 3
+  seconds later. Jobs of several steps lose that wait at their end too when the
+  last step has read back what it made. A job no longer waits more than half a
+  second for the window in front to be read, and a planning request Google does
+  not start to answer within 4 seconds is asked a second time.
+- **A dropped connection comes back in about 2 seconds.** On 24 December it took
+  18: Voxling kept asking Google for the old session, which Google refused four
+  times. Now a new session that carries the conversation starts at once. What you
+  say while the connection is away is kept (up to 10 seconds) and heard when it is
+  back. A job that keeps running meanwhile is not started a second time, and one
+  that ended meanwhile is told once and no longer also called unfinished.
+- **Reading text from the screen recovers by itself.** Two slow answers from
+  Windows used to switch it off until Voxling was started again. Now it works
+  again as soon as Windows answers. Reading a window's controls is tried again
+  when Windows refuses it at start-up.
+
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
   "done" and had made nothing. What it did in one calendar no longer counts for

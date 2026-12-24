@@ -353,11 +353,20 @@ BRAIN_TASK = ToolSpec(
     "and then another, or typing and pressing things in an app no skill covers (a form, a new entry). op delegate, text: the whole request in the user's "
     "words, with what it needs from the conversation (names, files, numbers, what it or that means, what the last "
     "job made). The worker plans and runs every step with the same skills, questions and checks, and answers this "
-    "call when the job ends. op status: still running? op stop stops it." + ONLY_ASKED,
+    "call when the job ends. When ONE skill makes the whole thing asked for (an event, an email with its files, "
+    "documents from articles), add skill: its name, and args: its arguments as JSON text, as for the skill tool; it "
+    "then starts at once. Leave both out when the request needs more than that one call. op status: still running? "
+    "op stop stops it." + ONLY_ASKED,
     {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
-                                      "text": {"type": "string"}}, "required": ["op"]},
+                                      "text": {"type": "string"}, "skill": {"type": "string"},
+                                      "args": {"type": "string"}}, "required": ["op"]},
     blocking=False,
 )
+# How long a job waits for the controls of the window in front before its model is asked (24 Dec 2026: 0 to 2.0 s,
+# 0.6 s in the middle, went by before every job's first request). Not read by then: the job starts with the window's
+# name alone. The strong worker never clicks controls itself (``job_worker._clicks_in_an_app``: that goes to the screen
+# worker, which reads the window on its own), and it can call look when it needs them.
+BACKGROUND_S = 0.5
 # The id of the live tool call running now, so a job it starts can answer that call in parts (interim results,
 # ``LiveSession.job_update``). Set by the session around each call.
 TOOL_CALL: contextvars.ContextVar[str] = contextvars.ContextVar("voxling_live_tool_call", default="")
@@ -4477,7 +4486,7 @@ class LiveTools:
     async def task(self, args: dict) -> dict:
         op = args.get("op")
         if op == "delegate":
-            text = _text_arg(args, "text", 2000)
+            text = handed = _text_arg(args, "text", 2000)
             if self._paused is not None and self.asked.something_else():
                 self._paused = None  # no answer to that job's question but another request: this one starts afresh
             if self.settings.mode != "guide":
@@ -4524,7 +4533,11 @@ class LiveTools:
                 self.job_line, self._spoken_step_at = "", 0.0
                 resume = self._paused_job()
                 self._paused = None
-                self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume, work=self.asked.started()))
+                # The one skill the voice named for the whole request starts at once. Not when the job goes on with an
+                # answer of the user's, and not when its words are no longer the ones the voice handed over.
+                named = self._named_step(args) if resume is None and text == handed and own is None else None
+                self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume, work=self.asked.started(),
+                                                                  first=named))
                 self.job._voxling_worker = True  # type: ignore[attr-defined]  # halt cancels it
                 if self.job_call:
                     return {"started": True, "continues": True, "note": PARTS_NOTE}
@@ -4555,6 +4568,42 @@ class LiveTools:
                 self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    def _named_step(self, args: dict) -> tuple[str, dict] | None:
+        """The skill and arguments the voice named in its hand-over (``BRAIN_TASK``), when both can be read: a skill
+        that exists, and arguments that are an object. None for anything else: the worker's model plans, as before."""
+        from ...skills.runner import parse_args_text
+
+        if not self.job_brain or self.lean or not args.get("skill"):
+            return None
+        name = self._skill_named(args.get("skill"))
+        inner, error = parse_args_text(args.get("args"))
+        if not name or inner is None or error:
+            log.info("live: the hand-over named a step that cannot be read (%s); the worker plans",
+                     "no such skill" if not name else "its arguments")
+            return None
+        log.info("live: the hand-over names its one step (%s): it starts at once", name)
+        return name, dict(inner)
+
+    def warm_worker(self) -> None:
+        """Open the worker's connection to Google now, so a job's first request finds it open (``GeminiWorkerModel.warm``).
+        Called when a conversation starts and when the user starts to speak; it never waits and never fails."""
+        if not (self.lean or self.job_brain) or not callable(getattr(job_worker.GeminiWorkerModel, "warm", None)):
+            return  # no worker in this conversation, or one that has no connection to open
+        try:
+            model = self._worker_model()
+        except Exception:  # noqa: BLE001
+            return
+        warm = getattr(model, "warm", None)
+        if not callable(warm):
+            return
+
+        async def run() -> None:
+            took = await warm()
+            if took is not None:
+                log.info("job worker: its connection was opened ahead in %.0f ms", took * 1000)
+
+        asyncio.ensure_future(run()).add_done_callback(_quiet_outcome)
 
     def busy_or_asking(self) -> bool:
         """A step or a job is under way, or one of them waits for the user's answer."""
@@ -4648,10 +4697,28 @@ class LiveTools:
         return model
 
     async def _job_background(self) -> str:
-        """What the worker knows before its first step: the window in front and its controls (their refs are
-        bound here, as a screen summary binds them for the live model)."""
+        """What the worker knows before its model's first reply: the window in front and its controls (their refs are
+        bound here, as a screen summary binds them for the live model). The controls get ``BACKGROUND_S``; a window
+        that takes longer to read is named without them, and its read goes on for whoever needs it next. The lean
+        worker clicks controls by their refs itself, so it waits for them as before."""
+        began = time.perf_counter()
+        read = asyncio.ensure_future(self.observe())
         try:
-            obs = await self.observe()
+            done, _ = await asyncio.wait({read}, timeout=None if self.lean else BACKGROUND_S)
+        except asyncio.CancelledError:
+            read.cancel()
+            raise
+        if not done:
+            read.add_done_callback(_quiet_outcome)
+            try:
+                window = await asyncio.wait_for(asyncio.to_thread(self.h.deps.shell.foreground), BACKGROUND_S)
+            except Exception:  # noqa: BLE001 - the job starts without it
+                window = None
+            log.info("job worker: the window's controls were not read in %.2f s; the job starts with its name%s",
+                     time.perf_counter() - began, "" if window is not None else " unknown")
+            return "" if window is None or window.own else f"[Voxling] {screen_sentence(window)}"
+        try:
+            obs = read.result()
         except Exception:
             return ""
         if obs.window is None or obs.window.own:
@@ -4707,10 +4774,12 @@ class LiveTools:
 
         spending.record("task", f"gemini:{model}", usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
 
-    async def _worker_job(self, text: str, model: Any, *, resume: Any = None, work: Any = None) -> None:
+    async def _worker_job(self, text: str, model: Any, *, resume: Any = None, work: Any = None,
+                          first: tuple[str, dict] | None = None) -> None:
         """A request of several steps on the job worker; one [Voxling] note to the live model when it ends.
         ``resume``: the worker of a job that stopped to ask the user; it goes on with ``text`` as their answer.
-        ``work``: the piece of work it is for (``asked.Work``), whatever the user says while it runs."""
+        ``work``: the piece of work it is for (``asked.Work``), whatever the user says while it runs.
+        ``first``: the one skill call the voice named for the whole request (``_named_step``): it runs at once."""
         token = job_worker.IN_WORKER.set(True)
         work = work or self.asked.started()
         self._job_work = work
@@ -4734,9 +4803,12 @@ class LiveTools:
                 out = await worker.resume(text)
             else:
                 own = self.own_job
-                background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background(),
-                                                     own.note if own is not None and not own.outcome else "") if x)
-                out = await worker.run(text, background)
+
+                async def background() -> str:  # read when the worker's model is about to be asked, not before
+                    return "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background(),
+                                                    own.note if own is not None and not own.outcome else "") if x)
+
+                out = await worker.run(text, background, first=first)
         except asyncio.CancelledError:
             self.job_last = "The job was stopped."
             self._ended("interrupted")
@@ -4756,6 +4828,14 @@ class LiveTools:
         log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
                  out.outcome, out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens,
                  out.usage.input_tokens)
+        # Where the job's waiting went, for scripts/request_times.py: only seconds, counts and fixed words.
+        log.info("job timing: first_step_s=%s model_s=%.2f tail_s=%s look_s=%.2f calls=%d steps=%d hedges=%d quick=%s "
+                 "end=%s", "-" if out.first_s is None else f"{out.first_s:.2f}", out.model_s,
+                 "-" if out.tail_s is None else f"{out.tail_s:.2f}", out.look_s, out.calls, out.steps, out.hedges,
+                 out.quick or "-", out.outcome)
+        timed = getattr(self.h, "job_timed", None)
+        if callable(timed):
+            timed(out)
         pc = self._answered_already(out)  # they were quicker than the end of the job: nothing waits for them
         outcome = getattr(self.h, "task_outcome", None)
         if callable(outcome) and (pc is None or pc.outcome is None):
