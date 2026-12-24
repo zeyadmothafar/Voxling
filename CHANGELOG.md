@@ -199,6 +199,22 @@ draft releases.
 
 ### Fixed
 
+- **Forms on the screen: typed once, taken, and many times faster.** In an app
+  without a skill, Voxling typed a guest's address into the box again and again
+  and it never became a guest, until you stopped it after a minute or more. Now
+  it types, waits a moment for the page, picks the suggestion that is the typed
+  text (or presses Enter then, not before), and looks at what the box holds.
+  The same text is not typed into the same box again, and the same steps are
+  not done a third time: Voxling goes another way or stops and says what is in
+  the way. A whole form is filled from one look. On test pages, adding a guest
+  took 14 seconds instead of 94 and failing, and a new event 16 seconds instead
+  of 158 and failing.
+- **"Press Enter?" is asked only where Enter sends something.** In Teams every
+  Enter after typing was asked about, also in a calendar form or a search box.
+  Now it is asked in a chat's message box only, and the question says what
+  would happen: "Send the message to …". In a mail app Enter is a new line and
+  is not asked about; Ctrl+Enter, which sends, still is.
+
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said
   "done" and had made nothing. What it did in one calendar no longer counts for
