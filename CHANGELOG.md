@@ -13,6 +13,18 @@ draft releases.
 
 ### Added
 
+- **Summaries in Word documents, and the email after them, take seconds.** "Open
+  the top six news articles, summarise each into its own Word document, then
+  email them" took 47 seconds for the documents and 19 more before the email
+  opened. Now the six documents take about 6 seconds, and the email opens at
+  once. The summaries are written by the fast model of your own AI service, all
+  at the same time, and your main model is asked only for one that did not
+  come. The Word files are written directly, without starting Word; they look
+  the same, and open in Word only when you ask to see them. The email uses the
+  summaries already written instead of reading the documents back. And Voxling
+  asks for the news site and the place to save in one question; when only the
+  place is missing, it already reads and summarises while you answer.
+
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
   voice pauses or you talk over it, words already there stay where they are,

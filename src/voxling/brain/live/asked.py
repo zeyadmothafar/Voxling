@@ -11,7 +11,9 @@ instruction says not to do either; nothing checked it.
 1. **A choice first.** The words ask to suggest or recommend something the job needs ("suggest a website and then
    open..."), or ask for the news with no site named, none in front and none preferred: nothing starts. The model is
    told to offer two or three options and wait. The whole request is kept here (``Held``), so after the answer the
-   job starts with all of it: how many, where to save, the format.
+   job starts with all of it: how many, where to save, the format. When the request makes files and names no place
+   for them, where to save is asked in that same question (24 Dec 2026: it was a second question, once the work
+   had started), and the place in the answer counts ("BBC, desktop").
 2. **Asked for.** ``judge`` compares the job's text with what the user said in this conversation and what Voxling
    offered: which things (news, a document, a tab, an email, a site...), how many, and whether their latest words ask
    for work at all or only ask a question. It knows the five languages and takes well under a millisecond. Only what
@@ -57,6 +59,7 @@ PIECES_S = 4.0  # two lines this close with nothing said between them are one se
 
 WHICH_ONE = N_("Which one would you like?")  # tr: beside the orb while Voxling offers the user two or three options and waits
 WHICH_NEWS_SITE = N_("Which news site should Voxling open?")  # tr: beside the orb while Voxling waits for the user's choice of a news website
+WHICH_SITE_AND_PLACE = N_("Which news site, and where should Voxling save the files?")  # tr: beside the orb while Voxling waits for the user's choice of a news website and of a folder for the files it will make
 
 
 # =========================================================================== words
@@ -903,6 +906,8 @@ class Held:
     site: bool = False  # no choice was asked for: only the news site is missing
     answers: list[str] = field(default_factory=list)
     offered: str = ""
+    place: bool = False  # the request makes files and names no place: where to save is asked in the same question
+    where: str = ""  # what they said about where to save, before they chose
 
 
 @dataclass
@@ -1410,17 +1415,38 @@ class Asked:
         return self.held
 
     def _undecided_yet(self, held: Held) -> bool:
-        """No answer yet: nothing said since, a question about the options, or another "suggest"."""
+        """No answer yet: nothing said since, a question about the options, another "suggest", or only where to save."""
         if held.heard == self.heard_n:
             return True
         answer = " ".join(held.answers)
         again = asks_choice(answer)
-        if again or not _answers(answer):
+        only_where = held.place and _only_place(answer)  # "on the desktop": half of the answer, kept; the site is still open
+        if again or only_where or not _answers(answer):
             if again:
                 held.request = f"{held.request} {answer}"
+            if only_where:
+                held.where = answer
             held.heard, held.answers, held.offered = self.heard_n, [], ""
             return True
         return False
+
+    def _asks_place(self, request: str) -> bool:
+        """The request makes files of its own (a document for each of several, or it says "save"), names no place for
+        them, and the user is asked where to save (the setting): so it is asked now, in the same question, and not as a
+        second question once the work has started (24 Dec 2026: two questions, one after the other)."""
+        from ...core import save_place
+        from ...skills.runner import DraftTracker
+
+        try:
+            if not save_place.asks(self.tools.settings):
+                return False
+            drafts = DraftTracker(request)
+            if drafts.save.places():
+                return False  # a place, or "don't save it"
+            return int((drafts.asked or {}).get("documents", 0)) >= 2 or drafts.save.wants_file()
+        except Exception:  # noqa: BLE001 - then the skill asks, as before
+            log.debug("asked: could not tell whether the request saves files", exc_info=True)
+            return False
 
     async def _choice(self, job: str) -> Held | None:
         """The request waits for the user's choice (the module docstring's 1), or its options were offered and
@@ -1453,8 +1479,10 @@ class Asked:
             log.info("asked: the user chose from what Voxling offered by itself")
             return held
         self.held = held
-        log.info("asked: held until the user chooses (%s)", "options asked for" if by_name else "which news site")
-        self.tools._show_question(WHICH_ONE if by_name else WHICH_NEWS_SITE)
+        held.place = self._asks_place(held.request)
+        log.info("asked: held until the user chooses (%s%s)", "options asked for" if by_name else "which news site",
+                 ", and where to save" if held.place else "")
+        self.tools._show_question(WHICH_ONE if by_name else WHICH_SITE_AND_PLACE if held.place else WHICH_NEWS_SITE)
         return held
 
     def _front_page(self) -> str:
@@ -1498,6 +1526,8 @@ class Asked:
         if not first:
             note = ("Still nothing started: the user has not chosen yet. Answer what they just said, if anything, then "
                     "ask in one short sentence which option they want, and wait. Do no step of it before that.")
+            if held.where:
+                note += " They told you where to save: do not ask that again."
         elif not held.site:
             note = ("Nothing has started: the user asked you to suggest first. Now offer two or three options that fit, "
                     "each with a reason of a few words, ask which one they want, and stop there. Your answer ends with "
@@ -1506,6 +1536,9 @@ class Asked:
         else:
             note = ("Nothing has started: the user named no news site. Ask which one they want, offering two or three "
                     "with a reason of a few words each, and stop there. Do no step of the job before they answer.")
+        if first and held.place:
+            note += (" They also named no place for the files this makes: ask where to save them in the SAME question "
+                     "(\"Which one, and where should I save them?\"). One question, never a second one later.")
         after = (" When they answer, call task with op delegate and text: their answer. Voxling keeps the whole request "
                  "(how many, where to save, the format): ask for none of that again."
                  if self._hands_over() else " When they answer, do the whole request with it, and ask for nothing they "
@@ -1516,11 +1549,20 @@ class Asked:
         """The choice is made: the request goes on as one, so its counts and its place to save still hold."""
         from ...skills.runner import DraftTracker
 
+        from ...core import save_place
+
         self.held = None
         answer = " ".join(held.answers)
         if held.news and answer and not _YOU_PICK.search(fold(answer)):
             self.news_site = answer[:200]
         drafts = DraftTracker(f"{held.request} {answer}".strip())
+        if held.place and not drafts.save.places():
+            # The place was asked with the site, so a bare "BBC, desktop" names it, as it does after "where should I
+            # save it?". Said on its own line before the choice ("on the desktop", then "BBC"), it counts too.
+            place = next((p for p in (save_place.answer_of(t) for t in (answer, held.where) if t) if p is not None), None)
+            if place is not None:
+                drafts.save.heard = place
+                log.info("asked: the answer also says where to save")
         self.tools.skills.drafts = drafts
         self.on = None
         self._keep(Work(drafts, held.request, self.tools.h.clock(), later=[(held.offered, answer)] if answer else []))
@@ -1559,6 +1601,20 @@ class Asked:
 
 
 _BROWSERS = frozenset("chrome msedge firefox brave opera vivaldi arc iexplore browser chromium zen librewolf".split())
+ONLY_PLACE_WORDS = 4  # "on the desktop", "in my documents": an answer this short that names a folder and nothing else
+_NTH = re.compile(r"\d|(?<!\w)(?:first|second|third|last|one|two|three|primer[oa]?|segund[oa]|tercer[oa]?|ultim[oa]|uno|dos|tres|"
+                  r"premiere?|deuxieme|troisieme|derniere?|un|deux|trois|eerste|tweede|derde|laatste|een|twee|drie|"
+                  r"الاول|الاولي|الثاني|الثانية|الثالث|الثالثة|الاخير|الاخيرة|واحد|اثنين|ثلاثة)(?!\w)")
+
+
+def _only_place(answer: str) -> bool:
+    """The answer says where to save and nothing about which one: no site, no "the second one", no "you pick"."""
+    from ...core import save_place
+
+    t = fold(answer)
+    if not t or len(t.split()) > ONLY_PLACE_WORDS or sites(answer) or _NTH.search(t) or _PICKS.search(t) or _YOU_PICK.search(t):
+        return False
+    return save_place.answer_of(answer) is not None
 
 
 def _inner(args: dict) -> Any:

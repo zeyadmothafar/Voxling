@@ -77,6 +77,9 @@ STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = con
 NEW_EACH: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_new_each", default=False)
 # While a whole-job skill runs its own steps: what it makes was decided with the call itself (``SkillRunner._several_in_one``).
 _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_nested_step", default=False)
+# While a whole-job skill prepares after its call has returned (``chains._prepare``: it finds and reads while the
+# user is asked where to save): its steps have no way to ask the user, so one that needs a yes is not done.
+QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_quiet_steps", default=False)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -1066,7 +1069,7 @@ class SkillRunner:
         info: dict = {"fixes": [], "problems": [], "args": None}
         info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
-        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=confirm))
+        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=None if QUIET.get() else confirm))
         try:
             out = await self._call(name, args, mode, confirm)
             out = await self._repeat_done(name, args, out, mode)
@@ -2276,7 +2279,7 @@ class SkillRunner:
             return
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         doc = str(data.get("document") or "")
-        if not doc:
+        if not doc or data.get("file_only"):  # written as a file (office.word_many): it is not open in Word
             return
         if name == "office.word_new":
             args = info_args if isinstance(info_args, dict) else {}

@@ -9,6 +9,9 @@ Now: ``web.read`` reads several pages in one call (fetched over HTTP, or the tex
 ``office.word_many`` makes every document in one call, saved under its title and read back; a retry or "continue"
 makes only the missing ones. Reading back Voxling's own copy from the clipboard asks nothing.
 
+Since 24 Dec 2026 ``office.word_many`` writes each document as its file and Word is not started for it (six took
+21 s through Word); ``tests/test_docs_speed.py`` has the tests of the files themselves.
+
 Pages come from a local HTTP server with synthetic articles (no real site, no real text). Word is the fake Word of
 ``test_skills_office``, except the "real Word" test, which starts its own hidden Word (never the user's).
 """
@@ -30,7 +33,7 @@ from tests.test_skills_office import _installed, com, ctx, private_com  # noqa: 
 from voxling.brain import prompt
 from voxling.brain.live import prompt as live_prompt, topics
 from voxling.core.types import Element
-from voxling.skills import chains, clipboard, office, web_read
+from voxling.skills import chains, clipboard, docx_write, office, web_read
 from voxling.skills.base import REGISTRY, SkillContext, load_all
 from voxling.skills.runner import ASKING, DONE, DraftTracker, SkillRunner
 
@@ -359,6 +362,11 @@ def word(com) -> Any:
     return com.running[office.WORD]
 
 
+def no_word(com) -> bool:
+    """Word was never started (the documents were written as files)."""
+    return com.running.get(office.WORD) is None and office.WORD not in com.created
+
+
 def test_safe_file_names():
     assert chains.safe_name('Q3: "Sales/Costs" <draft>?') == "Q3 Sales Costs draft"
     assert chains.safe_name("  ...  ") == "Document"
@@ -383,8 +391,13 @@ def test_five_documents_ask_once_where_then_are_made_saved_and_read_back(com, ru
     assert all((folder / n).is_file() for n in names) and out["data"]["folder"] == str(folder)
     assert out["data"]["made_now"] == 5 and out["data"]["count"] == 5
     assert all(d["verified"] for d in out["data"]["documents"])
-    assert len(word(com).docs) == 5 and [d.paras[0][0] for d in word(com).docs][0] == "Story 1: the market plan"
+    assert no_word(com)  # each is written as its file: Word is not started for them
+    assert docx_write.read_paragraphs(folder / names[0]) == [
+        ("Title", "Story 1: the market plan", False), ("Heading1", "Summary", False),
+        ("", "The market plan moved forward (story 1).", False), ("ListBullet", "Cost and timing were discussed.", False)]
     assert "Made 5 Word documents" in out["summary"] and str(folder / names[0]) in out["summary"]
+    assert "not opened in Word" in out["summary"] and out["data"]["shown"] == 0
+    assert runner.last_doc is None  # a file is not "the document open in Word" for a later "add to it"
     made = [m for m in runner.made if m["ext"] == "docx" and m["path"]]
     assert len(made) == 5 and {m["title"] for m in made} == {d["title"] for d in docs(5)}
 
@@ -397,7 +410,7 @@ def test_a_retry_makes_no_second_copy(com, runner, word_docs, tmp_path):
     assert again["status"] == DONE and again["verified"] is True
     assert again["data"]["made_now"] == 0 and again["data"]["made_before"] == 5
     assert [d["path"] for d in again["data"]["documents"]] == [d["path"] for d in first["data"]["documents"]]
-    assert len(word(com).docs) == 5 and len(list((tmp_path / "Documents" / "Voxling").glob("*.docx"))) == 5
+    assert no_word(com) and len(list((tmp_path / "Documents" / "Voxling").glob("*.docx"))) == 5
     assert "already made earlier in this conversation" in again["summary"]
 
 
@@ -410,7 +423,7 @@ def test_continue_makes_only_the_missing_ones_where_the_others_are(com, runner, 
     out = call(runner, "office.word_many", documents=docs(5))
     assert out["status"] == DONE, out  # no second "where should I save it?"
     assert out["data"]["made_now"] == 2 and out["data"]["made_before"] == 3
-    assert len(list((tmp_path / "Desktop").glob("*.docx"))) == 5 and len(word(com).docs) == 5
+    assert len(list((tmp_path / "Desktop").glob("*.docx"))) == 5 and no_word(com)
 
 
 def test_a_failure_part_way_keeps_what_was_made_and_the_retry_finishes(com, runner, word_docs, tmp_path, monkeypatch):
@@ -446,6 +459,7 @@ def test_the_same_title_twice_is_two_files_and_never_replaces_the_earlier_docume
     assert out["status"] == DONE, out
     assert [Path(d["path"]).name for d in out["data"]["documents"]] == ["Story.docx", "Story (2).docx"]
     assert [p[0] for p in word(com).docs[0].paras][:2] == ["Notes", "An earlier note."]  # untouched
+    assert len(word(com).docs) == 1 and runner.last_doc["name"] == word(com).docs[0].Name  # still the one in Word
     again = call(runner, "office.word_many", documents=same)
     assert again["data"]["made_now"] == 0 and again["data"]["made_before"] == 2
 
