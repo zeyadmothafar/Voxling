@@ -92,6 +92,7 @@ CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
 WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
 CLOSE_S = 12.0  # closing the page of its own event after the guests step, when that step did not get to it
+STEADY_S, STEADY_GAP_S = 2.0, 0.3  # how long Close waits for a page that still draws itself anew, and between two readings
 LATE_CLOSE_S = 6.0  # a Close that asks nothing gets so long to bring the calendar back, beyond the skill's own wait
 LET_GO_S = 6.0  # the hands of a step that was cut off are waited for so long before anything else touches the page
 IN_BIN = "is in Google's bin (it empties itself after 30 days)"
@@ -234,6 +235,52 @@ def _second_rule(items: list[Any], line: Any) -> Any:
         if not google_id(i) and y <= my <= y + h and away <= max(4 * h, 96):
             fits.append((away, len(fits), i))
     return min(fits)[2] if fits else None
+
+
+def steady(page: Any) -> tuple[list[Any], float | None]:
+    """The page as it reads once it draws itself no more: three readings in a row with the same things at the same
+    places, ``STEADY_GAP_S`` apart, within ``STEADY_S``. (What it read last, and after how many seconds it was steady:
+    None when it never was.) A page goes on drawing itself anew for a while after a guest's line went."""
+    begun = time.monotonic()
+    items = page.read()
+    keys, same = page.keys(items), 0
+    while same < 2 and time.monotonic() - begun < STEADY_S:
+        time.sleep(STEADY_GAP_S)
+        items = page.read()
+        now = page.keys(items)
+        same, keys = (same + 1 if now == keys else 0), now
+    return items, (round(time.monotonic() - begun, 1) if same >= 2 else None)
+
+
+def question_answers(now: list[Any], fresh: list[Any], known: frozenset = frozenset()) -> tuple[list[Any], str]:
+    """The buttons of the question that came up among what is new on the page (``fresh``, of the reading ``now``), and
+    how they were told. A question of the real page is a window of its own on it, which the page gives before what is
+    inside it: its answers are the new buttons after that window and inside its place. A window that has no size has
+    them after it. Only a page that shows no such window has every new button for an answer, as until the fifth real run
+    (24 Dec 2026): there the page had drawn itself anew, and 19 of its own buttons counted as answers.
+    ``known``: (role, name) of everything that was on the page before. When there are still more buttons than a question
+    has answers (a window as large as the page), the ones the page had before under the same name are left out: what a
+    page draws anew it had before, and a question's answers it had not."""
+    from voxling.skills import google_calendar as gc
+
+    buttons = [i for i in fresh if i.role == "button" and i.enabled]
+    boxes = [i for i in fresh if i.role == "window"]
+    found, how = buttons, "every new button"
+    if boxes:
+        box = boxes[-1]  # the last one the page gives: a question that came up over another
+        after = {id(i) for i in now[next(n for n, i in enumerate(now) if i is box) + 1:]}
+        behind = [i for i in buttons if id(i) in after]
+        _x, _y, w, h = box.screen_rect
+        inside = [i for i in behind if w > 0 and h > 0 and gc._within(i, box.screen_rect)]
+        if inside:
+            found, how = inside, "inside the new window"
+        elif behind:
+            found, how = behind, "after the new window"
+    if len(found) > 4 and known:
+        named_new = [i for i in found if (i.role, i.name) not in known]
+        if named_new:
+            return named_new, how + ", new by its name"
+    return found, how
 
 
 def rows_facts(page: Any, items: list[Any], top: float | None = None) -> list[dict[str, Any]]:
@@ -863,26 +910,31 @@ class Check:
     @staticmethod
     def _close(page: Any) -> dict[str, Any]:
         """Close the page of this run's own event, never Save. A page that asks whether to discard what was not saved
-        gets Discard: one button of the question that came up, known by its whole name, and nothing else."""
+        gets Discard: one button of the question that came up, known by its whole name, and nothing else. What is new
+        on the page is told from a reading made once the page draws itself no more (``steady``), and the question's
+        answers are the buttons of its own window (``question_answers``): the fifth real run pressed no Discard, since
+        the page had drawn itself anew after the guest went and 19 of its own buttons counted as answers."""
         from voxling.skills import calendar_change as ch
         from voxling.skills import google_calendar as gc
 
-        items = page.read()
-        was = page.keys(items)
+        items, steady_s = steady(page)
+        was, had = page.keys(items), frozenset((i.role, i.name) for i in items)  # what was on it, by place and by name
         out: dict[str, Any] = {"close_by_name": ch._pick(items, gc._CLOSE) is not None,
-                               "close_by_id": any(google_id(i) == gc._CLOSE_ID for i in items)}
+                               "close_by_id": any(google_id(i) == gc._CLOSE_ID for i in items), "steady_after_s": steady_s}
         page.leave_page()
         if not page.left:
-            fresh = page.new(page.read(), was)
+            now = page.read()
+            fresh = page.new(now, was)
             kinds: dict[str, int] = {}
             for i in fresh:
                 kinds[i.role] = kinds.get(i.role, 0) + 1
-            answers = [i for i in fresh if i.role == "button" and i.enabled]
+            answers, how = question_answers(now, fresh, had)
             discard = [i for i in answers if ch._flat(i.name) in ch._words(*DISCARD)]
             # A question has two answers at least. A lone new button of that name can be a note's Dismiss ("Ignorer" and
             # "Negeren" mean both): it is not pressed.
             known = len(discard) == 1 and 2 <= len(answers) <= 4
-            out["asked_on_close"] = {"new_on_the_page": dict(sorted(kinds.items())), "discard_known": known, "answers": len(answers)}
+            out["asked_on_close"] = {"new_on_the_page": dict(sorted(kinds.items())), "discard_known": known, "answers": len(answers),
+                                     "answers_by": how}
             if known and page.hands.press(discard[0]) is not False and page.until(lambda _items: page.back_there(), LATE_CLOSE_S):
                 page.left, out["discarded"] = True, True
             elif not answers and page.until(lambda _items: page.back_there(), LATE_CLOSE_S):

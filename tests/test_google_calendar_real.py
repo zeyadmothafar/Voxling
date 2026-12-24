@@ -179,6 +179,11 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
                         "counts_as_theirs": True, "kind": "named", "google_id": ""}], guest
         assert line["takes"] == line["removes"].index(own[0]) and all(r["where"] != "inside the line" for r in line["removes"])
         assert [(t[0], t[1], t[3]) for t in guest["removal"]["tries"]] == [("press", True, True)], guest
+        # The question on Close: a window of its own, read by a real browser's reader with a place that holds its two
+        # buttons. Whatever else the page had drawn anew by then, its answers are those two.
+        asked = guest["asked_on_close"]
+        assert asked["new_on_the_page"]["window"] == 1 and asked["answers"] == 2 and asked["discard_known"], asked
+        assert asked["answers_by"] == "inside the new window", asked
     assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
     assert got["s"] < 170  # the check gives itself three minutes on the real calendar
     if mode == CHECK_CLOSED:
@@ -228,6 +233,9 @@ class Shop:
         for i in items:
             if isinstance(i.ref, tuple) and i.ref[0] in ("box", "says"):
                 continue  # the page's own boxes are drawn from ``fields`` below, and a box shows its own text
+            if i.ref == "dialog":  # the question is a dialog of its own, with a place: what follows is inside it
+                out.append({"dialog": True, "name": i.name, "role": "group", "rect": list(i.screen_rect)})
+                continue
             out.append({"n": i.n, "role": i.role, "name": i.name, "rect": list(i.screen_rect), "on": tab.radio == i.ref,
                         "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and (
                             isinstance(i.ref, tuple) or i.ref in ("next", "prev", "mini", "edit", "delete", "options", "close", "more",
@@ -237,9 +245,6 @@ class Shop:
                 out[-1]["box"] = i.ref.title
             elif isinstance(i.ref, tuple) and i.role == "row":  # a guest in the list of guests, or an option under the field
                 out[-1]["within"] = "listbox" if i.ref[0] == "pick" else "tree"  # as public code that runs on the page has them
-        if tab.asking:  # the question is a dialog of its own
-            first = next(k for k, i in enumerate(items) if i.screen_rect[:2] == (500, 300))
-            out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
         # What a box holds, not how a reader gives it: an empty one is empty on the page (``fields`` gives its name then,
         # as UI Automation does, and that name must not become text in the box).
         # A box that opens a list (the guests, the place) says on the page whether the list is open; the reader makes
@@ -251,7 +256,8 @@ class Shop:
                         "typed": f.ref in ("title", "location", "description", "guests"), "rich": f.ref == "description"})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
-                "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading}
+                "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading,
+                "waits": tab.redraw_at is not None or bool(tab.going)}  # something on it changes by itself in a while
 
     def do(self, tab: Tab, what: str, body: dict) -> dict:
         if what == "focus" and body["n"] in tab.last:
@@ -436,7 +442,9 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = Fa
     day = events.NOW().date() + timedelta(days=14)
     shop.events = [event("Budget", TODAY, "09:00", "10:00"), event("Dentist", day, "09:00", "10:00", place="Clinic", people=("kim@example.com",))]
     before = facts()
-    shop.emails, shop.open, shop.kw = [], [], dict(AS_REAL) if guest else {}
+    # As the fifth real run: what is behind a question is read with it, and the page draws itself anew a while after the
+    # guest's line went (after the reading that Close starts from, when the PC is not slower than usual).
+    shop.emails, shop.open, shop.kw = [], [], {**AS_REAL, "hidden_behind": False, "redraw_s": 1.6} if guest else {}
     known = {w.hwnd for w in listed()}
     blank = gc.HOME.rsplit("/calendar", 1)[0] + "/nothing"
     start(["--new-window", blank if closed else f"{gc.HOME}/u/0/r/week/2026/12/22"])

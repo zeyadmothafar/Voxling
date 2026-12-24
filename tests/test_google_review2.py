@@ -472,3 +472,44 @@ def test_each_try_to_take_a_guest_out_is_kept_for_the_log(monkeypatch):
                                                                       ("enter, focus on the button", True)]
     # ... each with its seconds, and with whether the press or the key went out without an error from the app
     assert all(isinstance(s, float) and sent is True for _w, _g, s, sent in got["tries"]) and KIM not in str(got)
+
+
+# =========================================================================== the fifth real run (24 Dec 2026, on 65e9205)
+#
+# The guest went at the first press. The real-calendar check then counted what was new on the page to find the answers
+# of a question, at the moment the page had drawn itself anew, and took 19 of the page's own buttons for answers
+# (``tests/test_real_check_google.py``). The skill counts nothing: it takes an answer by its whole name among what is
+# new since the reading before Save. These tests draw the page anew in that very gap.
+
+
+def redrawn_at_save(*people, **kw):
+    """A page that draws itself anew at the moment Save is pressed (after the reading the skill's questions start from),
+    and whose own controls are read behind a question, as on the real page."""
+    page = page_of(*people, redraw_s=999.0, hidden_behind=False, **kw)
+    press = page.press
+
+    def anew(item):
+        if item.ref == "save":
+            page.moved += 16
+        return press(item)
+
+    page.press = anew
+    return page
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_googles_question_after_save_is_answered_on_a_page_that_drew_itself_anew(monkeypatch, lang):
+    """A new guest: Google asks whether to send the invitation, and the page's own buttons are new by their places too.
+    The answer is still the question's own, and it is pressed once."""
+    page = redrawn_at_save(lang=lang)
+    desk, out = change(page, monkeypatch, attendees=["sam at example dot com"])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
+    assert page.moved == 16 and page.pressed.count("save") == 1 and page.pressed.count("send") == 1 and page.lost == []
+    assert page.emails == ["save"] and not {"unmeet", "unnotify"} & set(page.pressed)
+
+
+def test_a_guest_is_taken_out_and_saved_on_a_page_that_drew_itself_anew(monkeypatch):
+    page = redrawn_at_save(KIM, SAM)
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,) and page.lost == [], out
+    assert page.moved == 16 and presses(page) == [OWN, "save"] and page.emails == []
