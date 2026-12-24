@@ -4985,7 +4985,7 @@
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1534, src/voxling/skills/guests.py:392"
+    "where": "src/voxling/skills/events.py:601, src/voxling/skills/google_calendar.py:1615, src/voxling/skills/guests.py:392"
   },
   {
     "text": "Could not open {what}: {detail}",

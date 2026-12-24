@@ -23,7 +23,8 @@ draft releases.
   also when everything is allowed: the event goes on that person's calendar.
   The question says whether an invitation is emailed; say "without sending an
   invitation" and none goes. Taking a guest out, setting the place or the
-  description, and "open the event" work the same way. A guest is told by the
+  description, and "open the event" work the same way. To take a guest out,
+  only the Remove on that guest's own line is pressed. A guest is told by the
   whole address, and only that address on the event's page counts as added. A
   description of several lines is typed line by line, and the typing ends when
   the focus has left its box. In Teams and Outlook the event is still moved or

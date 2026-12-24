@@ -113,6 +113,13 @@ _NOTES_FIELD = _w("description|add description", "الوصف|إضافة وصف",
 _REMOVE_GUEST = _w("remove|remove guest", "إزالة|إزالة الضيف|حذف", "quitar|eliminar|quitar invitado",
                    "exclure|supprimer|retirer|supprimer l'invité", "verwijderen|gast verwijderen")
 _FIELD_ROLES = ("field", "combobox", "document")
+# Google Calendar's own ids of the controls of an event's page say what a control is in every language (the real page,
+# 24 Dec 2026). The Close of an event's own page was not found by its name there. And a button that has such an id is one
+# of the page's fixed controls, never a guest's own Remove: a guest's line brought no id with it, and the one id that came
+# with the first guest (``xRemRtcBu``) is of the button that takes the video meeting off, whose name begins with a word
+# for Remove as a guest's does.
+_CLOSE_ID = "xCancelBu"
+_OWN_ID = re.compile(r"x[A-Z][A-Za-z]{2,24}")
 
 _GUESTS = re.compile(r"\b(?:guests?|invitees?|attendees?|invitados?|asistentes?|invites?|participants?|gasten|gast|genodigden?|"
                      r"deelnemers?)\b|المدعو|مدعو|ضيف|ضيوف|الحضور")
@@ -256,6 +263,21 @@ def addresses_in(line: str) -> set[str]:
     """The email addresses a line of the page holds, each as a whole word: "joann@example.com" does not hold
     "ann@example.com"."""
     return {word.strip(".'’‘").casefold() for word in _BETWEEN.split(_bare(line)) if "@" in word}
+
+
+_STATES = frozenset({"collapsed", "expanded", "checked", "unchecked", "mixed", "selected"})  # as ``win/uia.py`` writes them
+
+
+def text_in(item: Any) -> str:
+    """The text a box holds, without what the reader adds to it. A combo box that opens a list reads as its state when
+    it is empty ("collapsed"), and as "its text, expanded" while that list is open (``win/uia.py``). The guests and place
+    boxes of the real page are such boxes: in the check of 24 Dec 2026 they read, empty, as a text that was not their
+    name, where the stand-in's plain boxes read as nothing. An address in the guests field with its list open was
+    "sam@example.com, expanded" to the skill, which is not that address: the guest was never added."""
+    value = " ".join(str(getattr(item, "value", "") or "").split())
+    if value and all(part in _STATES for part in value.casefold().split(", ")):
+        return ""
+    return value[:-len(", expanded")] if value.casefold().endswith(", expanded") else value
 
 
 def names_guest(line: str, address: str, also: str = "") -> bool:
@@ -413,6 +435,7 @@ class Page(ch._Window):
     stands: str = ""  # where the page stands, for a job that goes on from here
     has_guests: bool = False  # its card said that other people are in it
     picked: str = ""  # the words beside the address in the entry that was picked for a guest, while that guest is looked for
+    took_out: str = ""  # how the last guest was taken out: "at once", "with the focus on the line", "at the second press"
     final: bool = False  # the page may hold something nobody asked for, or can't be told: no job goes on from it
 
     @property
@@ -1025,8 +1048,13 @@ class Page(ch._Window):
         want = "".join(text.split())
 
         def holds(item: Any) -> str | None:
-            """What the box holds; None: nothing (an empty box reads as its own name in Chromium)."""
+            """What the box holds; None: nothing (an empty box reads as its own name in Chromium, and one that opens a
+            list as its state)."""
             value = "".join(str(item.value or "").split())
+            if value == want:
+                return value
+            if item.role == "combobox":  # only such a box reads with a state: a description of the one word "expanded" is a text
+                value = "".join(text_in(item).split())
             return value if value and (value == want or value != "".join(str(item.name or "").split())) else None
 
         ended: list[str] = []
@@ -1094,7 +1122,7 @@ class Page(ch._Window):
 
         def typed() -> Any:
             now = self.named(_GUEST_FIELD)
-            return now if now is not None and same_address(str(now.value or ""), address) else None
+            return now if now is not None and same_address(text_in(now), address) else None
 
         box = self.wait(typed, FILL_S)
         if box is not None and self.becomes_guest(address, before, box, typed, ("pick", "enter")):
@@ -1179,7 +1207,7 @@ class Page(ch._Window):
         took from that list, was told as the guest, with their name kept for the look afterwards."""
         fresh = [i for i in self.new(now, before) if i.role not in ("field", "combobox")]
         box = self.named(_GUEST_FIELD)
-        if box is None or same_address(str(box.value or ""), address):
+        if box is None or same_address(text_in(box), address):
             return False
         if self.listed(fresh, address):
             return True
@@ -1193,7 +1221,7 @@ class Page(ch._Window):
     def strays(self, now: list[Any], before: set[tuple], address: str) -> bool:
         """The guests field was emptied, and the page lists something new that is not this address."""
         box = self.named(_GUEST_FIELD)
-        value = " ".join(str(box.value or "").split()) if box is not None else ""
+        value = text_in(box) if box is not None else ""
         if box is None or (value and value != " ".join(str(box.name or "").split())):
             return False  # the address, or something else, is still text in the field
         fresh = [i for i in self.new(now, before) if i.role == "row" and i.name.strip() and ch._flat(i.name) not in _REMOVE_GUEST]
@@ -1215,31 +1243,84 @@ class Page(ch._Window):
                                   "none of the people in it in a way Voxling can read")
                                + ", so it can't be told whether the guest to take out is one of them")
             return False
-        button = self.remove_of(items, rows[0])
+        line = self.line_of(items, address)
+        rowed = line.role == "row"
+        button, focus = self.remove_of(items, line), False
         if button is None:  # on the real page it shows when the pointer or the focus is on the guest
-            self.hands.leave(rows[0])
-            button = self.until(lambda now: next((b for r in self.listed(now, address)[:1] for b in [self.remove_of(now, r)]
-                                                  if b is not None), None), 2 * PICK_S)
+            button, focus = self.remove_with_focus(address), True
         if button is None:
-            raise ch.Stuck(f"{self.stands}: the guest is listed there, with no Remove that Voxling knows")
+            raise ch.Stuck(f"{self.stands}: the guest is listed there, with no Remove on their own line that Voxling knows")
         self.press(button, "the guest's Remove")
         self.stands = "its own page is open and NOT saved"
-        if not self.until(lambda now: not self.listed(now, address), GUEST_S):
-            raise ch.Stuck("its own page is open and NOT saved: the guest is still listed after Remove was pressed")
-        return True
+        if self.until(lambda now: not self.on_a_line(now, address, rowed), GUEST_S):
+            self.took_out = "with the focus on the line" if focus else "at once"
+            return True
+        if not focus:
+            # A press can go unheard while neither the pointer nor the focus is on the guest's line: once more, with the
+            # focus there. It is the Remove of the line that still names this guest, read anew.
+            button = self.remove_with_focus(address)
+            if button is not None:
+                self.press(button, "the guest's Remove")
+                if self.until(lambda now: not self.on_a_line(now, address, rowed), GUEST_S):
+                    self.took_out = "at the second press, with the focus on the line"
+                    log.info("google calendar: a guest's Remove was heard at the second press, with the focus on the line")
+                    return True
+        raise ch.Stuck("its own page is open and NOT saved: the guest is still listed after their own Remove was pressed")
+
+    def line_of(self, items: list[Any], address: str) -> Any:
+        """A guest's own line on the page. The real page names a guest in three kinds of things (a button, a row and a
+        text, 24 Dec 2026): the row is the line. Where no row names them it is the first thing that is no button."""
+        named = self.listed(items, address)
+        return (next((i for i in named if i.role == "row"), None) or next((i for i in named if i.role != "button"), None)
+                or (named[0] if named else None))
+
+    def on_a_line(self, items: list[Any], address: str, rowed: bool) -> bool:
+        """Is the guest still listed? A guest whose line was a row is listed while a row names them: a note of the page
+        that says who was taken out, with an Undo, names the address too, and is not the guest."""
+        named = self.listed(items, address)
+        return any(i.role == "row" for i in named) if rowed else bool(named)
+
+    def remove_with_focus(self, address: str) -> Any:
+        """The focus is put on the guest's line, and the Remove of that line is looked for again."""
+        line = self.line_of(self.read(), address)
+        if line is None:
+            return None
+        self.hands.leave(line)
+        # The focus can come a moment after it was asked for (in Chrome on a hidden desktop it came after the press that
+        # followed at once, and that press went unheard). The snapshot of the controls says where it is; when that never
+        # says so, the page has had this moment at least.
+        also = self.shown.get(address.casefold(), "")
+        self.wait(lambda: any(e.focused and e.role not in _FIELD_ROLES and names_guest(str(e.name or ""), address, also)
+                              for e in self.hands.fields(self.hwnd)), FILL_S)
+        return self.until(lambda now: next((b for at in [self.line_of(now, address)] if at is not None
+                                            for b in [self.remove_of(now, at)] if b is not None), None), 2 * PICK_S)
 
     @staticmethod
-    def remove_of(items: list[Any], row: Any) -> Any:
-        """The Remove button on a guest's own line: the nearest one whose name is, or begins with, a word for it."""
-        x, y, w, h = row.screen_rect
-        fits = [i for i in items if i.role == "button" and i.enabled
-                and abs(i.screen_rect[1] + i.screen_rect[3] / 2 - y - h / 2) <= max(h, 12)
-                and any(flat == word or flat.startswith(word + " ") for flat in [ch._flat(i.name)] for word in _REMOVE_GUEST)]
-        return min(fits, key=lambda i: abs(i.screen_rect[0] - x - w)) if fits else None
+    def remove_of(items: list[Any], line: Any) -> Any:
+        """The Remove button of a guest's own line: a button whose name is, or begins with, a word for it, with its
+        middle inside the line, or at the line's height a little beyond one of its ends (the nearest then). Never one
+        of the page's fixed controls (``_OWN_ID``), and never one further away at that height: until the second real
+        run (24 Dec 2026) the nearest such button within a line's height above or below counted, measured from whatever
+        named the guest first. That reaches into the page's other column, where the button that takes the video meeting
+        off had come with the guest. A Remove was pressed there and the guest stayed; which one, that run could not say."""
+        x, y, w, h = line.screen_rect
+        fits = []
+        for i in items:
+            flat = ch._flat(i.name)
+            if i.role != "button" or not i.enabled or _OWN_ID.fullmatch(str(getattr(i, "automation_id", "") or "")) \
+                    or not any(flat == word or flat.startswith(word + " ") for word in _REMOVE_GUEST):
+                continue
+            mx, my = i.screen_rect[0] + i.screen_rect[2] / 2, i.screen_rect[1] + i.screen_rect[3] / 2
+            away = max(x - mx, mx - (x + w), 0)
+            if y <= my <= y + h and away <= max(4 * h, 96):
+                fits.append((away, len(fits), i))
+        return min(fits)[2] if fits else None
 
     def leave_page(self) -> None:
         """Close an event's page on which nothing was changed. One that asks whether to discard is left as it is."""
-        close = ch._pick(self.read(), _CLOSE)
+        items = self.read()
+        close = next((i for i in items if i.role == "button" and i.enabled
+                      and str(getattr(i, "automation_id", "") or "") == _CLOSE_ID), None) or ch._pick(items, _CLOSE)
         if close is not None and self.hands.press(close) is not False and self.until(lambda _items: self.back_there(), OPEN_S):
             self.left, self.stands = True, "the calendar is open, with nothing changed"
 

@@ -50,6 +50,11 @@ LATER = ("Create an event called Lunch in my Google calendar on Friday 1 January
 BUDGET, DUMMY, LUNCH = "Budget 12-22 540", "dummy event 12-22 1320", "Lunch 12-25 1140"
 CHECK = "--the-check"
 CHECK_CLOSED = "--the-check-closed"  # ... with another page in front of the browser's one window, and no calendar open
+# ... with its guests-field step, on a page as the second real run showed it (24 Dec 2026): a guest named by a button, a row
+# and a text, their Remove on the line only with the focus there, the meeting's own Remove at that height, and a question
+# whether to discard when the page is closed.
+CHECK_GUEST = "--the-check-guest"
+AS_REAL = {"guest_line": ("button", "row", "text"), "remove_shows": "focus", "asks_discard": True}
 CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
     "delete": ({}, [DELETE], 1, [BUDGET]),
     "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
@@ -76,6 +81,10 @@ CASES = {  # how the page is, [(what the user says, the call)], questions asked,
     "guest, from the list": ({"contacts": {"kim@example.com": "Kim Park"}}, [KNOWN], 1, [BUDGET, DUMMY]),
     "guest, only from the list": ({"guest_way": "pick"}, [GUEST], 1, [BUDGET, DUMMY]),
     "guest, taken out": ({"people": ("kim@example.com", "sam@example.com")}, [UNGUEST], 0, [BUDGET, DUMMY]),
+    "guest, taken out, as the real page": ({"people": ("kim@example.com", "sam@example.com"), **AS_REAL}, [UNGUEST], 0,
+                                           [BUDGET, DUMMY]),
+    "guest, taken out, heard with the focus": ({"people": ("kim@example.com", "sam@example.com"), "remove_needs": "focus"},
+                                               [UNGUEST], 0, [BUDGET, DUMMY]),
     "place and description": ({}, [PLACE], 0, [BUDGET, DUMMY]),
     # 24 Dec 2026: with nothing else to fill, the empty box is the first thing on the page that gets the focus.
     "description, alone": ({}, [DESCRIBE], 0, [BUDGET, DUMMY]),
@@ -115,7 +124,7 @@ def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
-@pytest.mark.parametrize("mode", [CHECK, CHECK_CLOSED])
+@pytest.mark.parametrize("mode", [CHECK, CHECK_CLOSED, CHECK_GUEST])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
 def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_path, key, exe, mode):
     """``scripts/real_checks/google_calendar.py`` as it is run on the user's own calendar, here on the stand-in page: its
@@ -136,8 +145,14 @@ def test_the_check_for_the_real_calendar_runs_through_on_the_stand_in_page(tmp_p
     result = got["result"]
     steps = {s["step"]: s["state"] for s in result["steps"]}
     assert got["code"] == 0 and result["outcome"] == "ok" and result["left_behind"] == [], result
+    guest = next((s["facts"] for s in result["steps"] if s["step"] == "guest field"), None)
+    assert (steps.pop("guest field", None), guest is not None) == (("done", True) if mode == CHECK_GUEST else (None, False))
     assert steps == {"make": "done", "look": "done", "open": "done", "rename": "done", "move": "done", "place": "done",
                      "description": "done", "delete": "done", "gone": "done", "bin": "skipped"}, steps
+    if guest is not None:  # the made-up guest was on the page and off it again, and the page was closed without saving
+        assert guest["added"] and guest["removed"] and guest["page_closed"] and guest["discarded"] and not guest["saved"], guest
+        assert guest["line"]["named_by"] == ["button", "row", "text"] and guest["took_out"] == "with the focus on the line"
+        assert [r["google_id"] for r in guest["line"]["removes"]] == ["xRemRtcBu"] and result["open_pages"] == []
     assert got["theirs"] and got["emails"] == [] and got["left"] == [BUDGET, "Dentist 01-05 540"]
     assert got["s"] < 170  # the check gives itself three minutes on the real calendar
     if mode == CHECK_CLOSED:
@@ -188,7 +203,8 @@ class Shop:
             out.append({"n": i.n, "role": i.role, "name": i.name, "rect": list(i.screen_rect), "on": tab.radio == i.ref,
                         "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and (
                             isinstance(i.ref, tuple) or i.ref in ("next", "prev", "mini", "edit", "delete", "options", "close", "more",
-                                                                  "leave", "mail"))})
+                                                                  "leave", "mail", "unmeet")),
+                        "id": i.automation_id})
             if isinstance(i.ref, Event):
                 out[-1]["box"] = i.ref.title
             elif isinstance(i.ref, tuple) and i.role == "row":  # a guest in the list of guests, or an option under the field
@@ -198,17 +214,21 @@ class Shop:
             out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
         # What a box holds, not how a reader gives it: an empty one is empty on the page (``fields`` gives its name then,
         # as UI Automation does, and that name must not become text in the box).
-        holds = {key: tab.unheard.get(key, tab.form[key]) for key in ("location", "description")} if tab.form is not None else {}
+        # A box that opens a list (the guests, the place) says on the page whether the list is open; the reader makes
+        # "collapsed" or "..., expanded" of that by itself, so the page gets the text alone.
+        holds = {key: tab.unheard.get(key, tab.form[key]) for key in ("location", "description", "guests")} if tab.form is not None else {}
         for k, f in enumerate([f for f in tab.fields(0) if f.role in ("field", "combobox") and f.ref != "bar"]):
             out.append({"n": 0, "role": f.role, "name": f.name, "rect": [100, 80 + 50 * k, 300, 30], "key": f.ref,
-                        "input": f.ref != "repeat", "value": holds.get(f.ref, f.value),
+                        "input": f.ref != "repeat", "value": holds.get(f.ref, f.value), "expanded": tab.expanded(f.ref),
                         "typed": f.ref in ("title", "location", "description", "guests"), "rich": f.ref == "description"})
         words = WORDS[tab.lang]
         return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
                 "path": tab.address().split("calendar.google.com", 1)[1], "loading": loading}
 
     def do(self, tab: Tab, what: str, body: dict) -> dict:
-        if what == "press" and body["n"] in tab.last:
+        if what == "focus" and body["n"] in tab.last:
+            tab.focus = tab.last[body["n"]].ref  # the focus is on a guest's line
+        elif what == "press" and body["n"] in tab.last:
             tab.press(tab.last[body["n"]])
         elif what == "fill" and tab.form is not None:
             tab.fill(next(f for f in tab.fields(0) if f.ref == body["key"]), body["value"])
@@ -292,9 +312,9 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
         browsers.DEFAULT, browsers.LAUNCH, browsers.SAVE = (lambda: key), launch, (lambda s: None)
         web.OPENER = lambda url: launch(None, url)
         listed = browsers.WINDOWS
-        if only in ([CHECK], [CHECK_CLOSED]):
+        if only in ([CHECK], [CHECK_CLOSED], [CHECK_GUEST]):
             report.update(_the_check(out, key, shop, listed, lambda pages: started.append(subprocess.Popen([*base, *pages])),
-                                     closed=only == [CHECK_CLOSED]))
+                                     closed=only == [CHECK_CLOSED], guest=only == [CHECK_GUEST]))
             code = 0
             return code
         for name, (page, says, _asked, _left) in CASES.items():
@@ -365,9 +385,10 @@ def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
     return code
 
 
-def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = False) -> dict:
+def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = False, guest: bool = False) -> dict:
     """The check for the real calendar, on the stand-in page: what came of it, and whether the other events are as they were.
-    ``closed``: the browser's one window shows another page, and no calendar is open (the PC of the first real run)."""
+    ``closed``: the browser's one window shows another page, and no calendar is open (the PC of the first real run).
+    ``guest``: with its guests-field step, on a page as the second real run showed it (``AS_REAL``)."""
     import importlib.util
     from datetime import timedelta
 
@@ -381,7 +402,7 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = Fa
     day = events.NOW().date() + timedelta(days=14)
     shop.events = [event("Budget", TODAY, "09:00", "10:00"), event("Dentist", day, "09:00", "10:00", place="Clinic", people=("kim@example.com",))]
     before = facts()
-    shop.emails, shop.open, shop.kw = [], [], {}
+    shop.emails, shop.open, shop.kw = [], [], dict(AS_REAL) if guest else {}
     known = {w.hwnd for w in listed()}
     blank = gc.HOME.rsplit("/calendar", 1)[0] + "/nothing"
     start(["--new-window", blank if closed else f"{gc.HOME}/u/0/r/week/2026/12/22"])
@@ -399,7 +420,7 @@ def _the_check(out: Path, key: str, shop: Shop, listed, start, closed: bool = Fa
     spec.loader.exec_module(check)
     result = out.with_name("check.json")
     t = time.monotonic()
-    code = asyncio.run(check.run(real=True, out=result, settings=Settings(), browser=key))
+    code = asyncio.run(check.run(real=True, out=result, settings=Settings(), browser=key, guest_field=guest))
     # This test's own look at its own browser, after the check: the tab that was open is still one of the window's tabs.
     tabs = [t for w in listed() if w.hwnd not in known and w.app == key for t in gc.Hands().tabs(w.hwnd)]
     return {"code": code, "s": round(time.monotonic() - t, 1), "result": json.loads(result.read_text(encoding="utf-8")),
