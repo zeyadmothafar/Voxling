@@ -92,7 +92,22 @@ def docs_on(w: Any) -> list[str]:
 
 
 def texts_on(w: Any) -> dict[str, str]:
-    return {str(d.Name): str(d.Content.Text) for d in w.com.running[office.WORD].docs}
+    """What each document holds: the files on the desktop (``office.word_many`` writes them without Word), and the
+    documents in the fake Word."""
+    import zipfile
+
+    from voxling.skills import docx_write
+
+    out: dict[str, str] = {}
+    for p in w.desktop.glob("*.docx"):
+        try:
+            out[p.name] = "\r".join(text for _style, text, _rtl in docx_write.read_paragraphs(p))
+        except (zipfile.BadZipFile, KeyError):
+            continue  # a file the fake Word saved: its text is in the fake Word
+    word = w.com.running.get(office.WORD)
+    for d in (word.docs if word is not None else []):
+        out.setdefault(str(d.Name), str(d.Content.Text))
+    return out
 
 
 def do(w: Any, name: str, **args: Any) -> dict:

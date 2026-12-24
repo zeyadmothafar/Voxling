@@ -597,7 +597,7 @@ def test_six_stories_six_tabs_six_reads_six_documents(com, runner, word_docs, si
     assert [Path(p).parent for p in made["paths"]] == [tmp_path / "Documents" / "Voxling"] * 6
     assert "Checked: all 6 documents asked for exist, each read back." in second["summary"]
     assert second["count_check"] == "6 Word documents asked, 6 made: that count is complete."
-    assert len(com.running[office.WORD].docs) == 6
+    assert com.running.get(office.WORD) is None  # each is written as its file: Word is not started for them
     assert len(strip.launches) == 1  # the second call opened nothing
     print(f"\n[timing] 6 stories: web.links + web.open + web.read {found_s:.2f} s; office.word_many of 6 "
           f"(fake Word) {write_s:.2f} s; together {total:.2f} s")
