@@ -523,7 +523,7 @@ IN_A_BROWSER = sys.platform == "win32" and os.environ.get("VOXLING_REAL_BROWSER_
 
 
 @pytest.mark.skipif(not IN_A_BROWSER, reason="starts a real browser on a hidden desktop: set VOXLING_REAL_BROWSER_TESTS=1")
-@pytest.mark.parametrize("variant", ["plain", "who", "two", "left", "nodiscard"])
+@pytest.mark.parametrize("variant", ["plain", "who", "two", "left", "nodiscard", "heavy"])
 def test_the_whole_check_on_a_made_up_page_in_a_real_browser(check, tmp_path, variant):
     """``--stand-in``: the same steps as in the real Gmail, on a page that counts every press of its Send button and
     every Enter, Tab or Space key. Out of sight, with a clipboard of its own (so never two such runs at once)."""
@@ -534,13 +534,17 @@ def test_the_whole_check_on_a_made_up_page_in_a_real_browser(check, tmp_path, va
     assert result["clipboard"]["same_text_as_before"] is True
     assert result["addresses_opened"] == ["compose", "search"] and result["seconds"] < 165
     discarded = [c["discard_pressed"] for c in result["page_counted"]]
-    if variant == "plain":
+    if variant in ("plain", "heavy"):
         assert result["state"] == "ok" and set(steps.values()) == {"ok", "discarded", "gone"}, result
         assert result["left_behind"] == [] and result["gone_confirmed"] is True and discarded == [1]
         assert set(result["keys_sent"]) <= {"ctrl+a", "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+insert", "delete, backspace",
                                             "ctrl+shift"}, result["keys_sent"]
         attach = next(s for s in result["steps"] if s["step"] == "attach")
         assert attach["files_shown"] == 3 and attach["file_windows_filled"] == 1 and attach["names_per_file_window"] == [3]
+        if variant == "heavy":  # each read of the whole page as slow as in the real Gmail: they are few
+            reads = {s["step"]: s["reads_of_the_whole_page"]["times"] for s in result["steps"] if s["step"] in
+                     ("translate", "restore")}  # with the check's own looks; 18 and 14 before a read was kept
+            assert reads["translate"] <= 10 and reads["restore"] <= 9, reads
     elif variant == "who":  # a recipient shows: no key is sent, and the draft is discarded
         assert result["state"] == "stopped: recipient" and steps["new"] == "stopped: recipient", result
         assert result["keys_sent"] == {} and steps["discard"] == "discarded" and discarded == [1]

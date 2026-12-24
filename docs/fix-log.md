@@ -104,22 +104,41 @@ not show); how long Gmail takes to load. The first email with files after this u
 that open nothing, once for each browser (about 9 s). Putting files on the clipboard and pasting them works on the
 stand-in but is not used: Gmail puts pasted pictures into the text.
 
+**The whole page is read three or four times for a change, not nine to thirteen** (found with the check below, which
+counts them per step). Reading every control of a mail page took 0.6 to 0.75 s in the real Gmail and 0.14 s on the
+stand-in page, so a job that read it nine times ("bring back the English one") looked fast here and was not there:
+with reads made as slow as in Gmail the stand-in took 8.5 s for it, against a target of 5 s. Most reads came one right
+after another with nothing done in between (find the email, count its bodies, find the body, find it again to paste
+into). A read is now used again while it is younger than 0.2 s and nothing was done to the page since (`webmail._Page`:
+any key, press, selection or file window ends it; every wait for the page to change sleeps longer than that between
+looks). On that slow page, in Chrome out of sight:
+
+| | Before | After |
+|---|---|---|
+| Bring the earlier text back (the whole skill call) | 8.5 s, 11 reads | 4.4 s, 4 reads |
+| Translate, without the model | 11.7 s, 15 reads | 5.3 s, 5 reads |
+| A new email's body written and read back | 8.9 s, 8 reads | 6.8 s, 4 reads |
+| Three files (the first time in a browser) | 16.5 s | 16.0 s |
+
 **A check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, not run there yet; the main session runs it when
 the user is away). With `--real` it runs these skills on one draft of its own ("Voxling test" and a code made in the
 run): written, read back, copied, translated to Arabic, brought back, three files attached, discarded, and looked for
 in the drafts. A guard stands between the skills and the screen: no recipient, no key that can reach Send, no press
 but on the attach, formatting and discard buttons of that one draft, and nothing at all once the draft's window shows
 something else. `--stand-in` runs the same on a made-up page in a browser nobody sees, which counts presses of its
-Send button (none). Two things came out while writing it: the skill takes the first Gmail window with an attach
+Send button (none); `--stand-in heavy` makes each read of the whole page as slow as it was in Gmail. Two more things
+came out while writing it: the skill takes the first Gmail window with an attach
 button as "the new email" (another email being written in a second window could be taken), and it looks for
 recipients shown as "option" or "listitem", which the page reader calls "row". Neither is changed yet: both need a
 look at the real page first.
 
-**Tests.** `test_mail_real_like.py` (31), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`, and
-`test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and Brave; the 15 older file-window
-tests pass there too). With real Gemini on the stand-in (`mail_back_english` in
+**Tests.** `test_mail_real_like.py` (35), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`,
+`test_real_check_gmail.py` (38 on a made-up screen for the guard of the check, and six whole runs of the check in a
+real browser, opt-in), and `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and
+Brave; the older file-window and layout tests pass there too, 39 in all). With real Gemini on the stand-in (`mail_back_english` in
 `scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
-with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.35 in all.
+with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.36 in all, with one run
+of the check's stand-in on the real text model.
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
 Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `a064f32` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
