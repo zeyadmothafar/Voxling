@@ -17,6 +17,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from voxling.core.mail_html import tail_marked
 from voxling.core.mail_markup import BLANK, BULLET, HEADING, NUMBER, PARA, Block, flat
 
 from .uia import UIAElements
@@ -26,6 +27,11 @@ log = logging.getLogger("voxling.uia")
 _TEXT, _LINK, _LIST, _ITEM, _IMAGE = 50020, 50005, 50008, 50007, 50006
 _TABLE, _TYPE, _BELOW = 50036, 30003, 4  # a table; the ControlType property; TreeScope_Descendants
 _NAME, _ROLE, _ARIA = 30005, 30101, 30102  # the Name, AriaRole and AriaProperties properties
+# AutomationId, ClassName and LocalizedControlType. Chrome gives a part's HTML id and class as the first two (measured
+# on 24 Dec 2026), which is how a signature and a quoted message are told from the text of an email; a <blockquote>
+# is a group like any other but for the third, which the browser writes in its own language.
+_ID, _CLASS, _LOCAL = 30011, 30012, 30004
+_SEPARATOR = 50038
 _WHOLE = 7  # TreeScope: the element, its children and everything under them
 _START, _END = 0, 1  # TextPatternRangeEndpoint
 _PARAGRAPH = 4  # TextUnit
@@ -59,6 +65,10 @@ class Read:
     lines: list[Block]
     runs: list[list[tuple[str, str, bool]]] = field(default_factory=list)
     breaks: dict[str, int] = field(default_factory=dict)
+    # What the body holds that its lines do not tell, counted: "picture", "table", "rule" (a line across), "quote"
+    # (a quoted message or an indented quotation). A body made again from ``lines`` would be without them.
+    other: dict[str, int] = field(default_factory=dict)
+    tail: int | None = None  # the line the signature or the quoted message starts at, where the page marks it
 
 
 def lines(uia: UIAElements, element: Any) -> list[Block] | None:
@@ -83,7 +93,7 @@ def _whole(ctx: Any, box: Any) -> Any:
     and a paste is read back at least twice (measured in Chrome on 24 Dec 2026). None when the page does not give it."""
     try:
         want = ctx.auto.CreateCacheRequest()
-        for prop in (_TYPE, _NAME, _ROLE, _ARIA):
+        for prop in (_TYPE, _NAME, _ROLE, _ARIA, _ID, _CLASS, _LOCAL):
             want.AddProperty(prop)
         want.TreeScope = _WHOLE
         want.TreeFilter = ctx.auto.RawViewCondition
@@ -114,7 +124,10 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
     breaks: Counter = Counter()
     words: list[tuple[str, str, bool]] = []
     causes: list[str] = []  # of the lines ended inside the heading or list point being read
+    other: Counter = Counter()
+    tail: list[int] = []  # the line the signature or the quoted message starts at
     seen = 0
+    points = 0  # list points so far
     pattern = None
     if rich:
         try:
@@ -122,12 +135,12 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
         except Exception:  # noqa: BLE001 - then bold is not told
             pattern = None
 
-    def end(kind: str, level: int, number: int, broken: bool = False) -> bool:
+    def end(kind: str, level: int, number: int, broken: bool = False, item: int = 0) -> bool:
         text = "".join(w for w, _href, _bold in words)
         pieces = list(words)
         words.clear()
         if flat(text):
-            out.append(Block(kind, " ".join(text.split()), level, number))
+            out.append(Block(kind, " ".join(text.split()), level, number, item))
             runs.append(pieces)
             return True
         if broken or "\u00a0" in text:
@@ -160,6 +173,18 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
 
     def aria_of(node: Any) -> str:
         return str((node.CachedAriaProperties if cached else node.CurrentAriaProperties) or "")
+
+    def marked(node: Any) -> str:
+        """"quote", "signature" or "": what the page marks this part as (``mail_html.tail_marked``)."""
+        try:
+            if cached:
+                ident, name, local = node.CachedAutomationId, node.CachedClassName, node.CachedLocalizedControlType
+            else:
+                ident, name, local = node.CurrentAutomationId, node.CurrentClassName, node.CurrentLocalizedControlType
+        except Exception:  # noqa: BLE001 - a page that does not tell: text like any other
+            return ""
+        found = tail_marked(str(name or ""), str(ident or ""))
+        return found or ("quotation" if str(local or "").strip().lower() == "blockquote" else "")
 
     def marker(item: Any) -> str:
         """The bullet or number the page draws before a list point; it is no part of the text. The page marks it as
@@ -195,8 +220,8 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
         causes.clear()
 
     def visit(node: Any, kind: str, level: int, number: int, depth: int, skip: int = 0, href: str = "",
-              bold: bool = False) -> None:
-        nonlocal seen
+              bold: bool = False, point: int = 0) -> None:
+        nonlocal seen, points
         for i, child in enumerate(children(node)):
             if i < skip:
                 continue
@@ -205,8 +230,23 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
                 raise RuntimeError("too many parts")
             what = kind_of(child)
             role = role_of(child)
+            if what == _IMAGE:
+                other["picture"] += 1
+                continue
+            if what != _TEXT and what != _LINK:
+                mark = marked(child)
+                if mark:
+                    end(kind, level, number, False, point)
+                    if mark != "quotation" and not tail:
+                        tail.append(len(out))
+                    if mark != "signature":
+                        other["quote"] += 1
+                if what == _TABLE or role in ("grid", "table"):
+                    other["table"] += 1
+                elif what == _SEPARATOR or role == "separator":
+                    other["rule"] += 1
             if role == "heading":
-                end(kind, level, number)
+                end(kind, level, number, False, point)
                 found = _LEVEL.search(aria_of(child))
                 size = min(3, int(found[1])) if found else 2
                 before = len(out)
@@ -216,39 +256,41 @@ def _walk(ctx: Any, box: Any, rich: bool, cached: bool) -> Read:
                 parts(before, HEADING, size, "h:")
             elif what == _TEXT and first_of(child) is not None:
                 # Words the page marks up (<strong>, <em>, <code>): a text with no name of its own, its words inside it.
-                visit(child, kind, level, number, depth, 0, href, bold or role == "strong")
+                visit(child, kind, level, number, depth, 0, href, bold or role == "strong", point)
             elif what == _TEXT:
                 strong = bold or (rich and kind != HEADING and heavy(child))
                 for k, part in enumerate(name_of(child).split("\n")):
-                    if k and end(kind, level, number, True):
+                    if k and end(kind, level, number, True, point):
                         causes.append("br")
                     words.append((part, href, strong))
             elif what == _LINK:
-                visit(child, kind, level, number, depth, 0, address(child) if rich else "", bold)
+                visit(child, kind, level, number, depth, 0, address(child) if rich else "", bold, point)
             elif what == _LIST:
-                end(kind, level, number)
+                end(kind, level, number, False, point)
                 count = 0
                 for item in children(child):
                     if kind_of(item) == _ITEM:
                         count += 1
+                        points += 1
+                        mine = points
                         drawn = marker(item)
-                        point = NUMBER if any(ch.isalnum() for ch in drawn) else BULLET
+                        shape = NUMBER if any(ch.isalnum() for ch in drawn) else BULLET
                         before = len(out)
                         causes.clear()
-                        visit(item, point, depth, count, depth + 1, 1 if drawn else 0)
-                        end(point, depth, count)
-                        parts(before, point, depth)
+                        visit(item, shape, depth, count, depth + 1, 1 if drawn else 0, point=mine)
+                        end(shape, depth, count, False, mine)
+                        parts(before, shape, depth)
                     else:
-                        visit(item, kind, level, number, depth + 1)
-            elif what != _IMAGE:
-                if end(kind, level, number):
+                        visit(item, kind, level, number, depth + 1, point=point)
+            else:
+                if end(kind, level, number, False, point):
                     causes.append("block")
-                visit(child, kind, level, number, depth)
-                end(kind, level, number)
+                visit(child, kind, level, number, depth, point=point)
+                end(kind, level, number, False, point)
 
     visit(box, PARA, 0, 0, 0)
     end(PARA, 0, 0)
-    return Read(out, runs if rich else [], dict(breaks))
+    return Read(out, runs if rich else [], dict(breaks), dict(other), tail[0] if tail else None)
 
 
 def select(uia: UIAElements, element: Any, what: str = "all") -> bool:

@@ -80,9 +80,20 @@ def test_list_points_the_page_shows_on_two_lines_are_proven_on_the_first_paste(m
 
 def test_list_points_that_are_not_the_ones_written_are_still_not_proven():
     want = mail_markup.parse("## Plan\n\n- first point here\n- second point here")
-    two = [mail_markup.Block("h", "Plan", 2), mail_markup.Block("ul", "first point"), mail_markup.Block("ul", "here"),
-           mail_markup.Block("ul", "second point here")]
+    def point(words, item):
+        return mail_markup.Block("ul", words, 0, 0, item)
+
+    two = [mail_markup.Block("h", "Plan", 2), point("first point", 1), point("here", 1), point("second point here", 2)]
     assert mail_markup.in_parts(two, want) == {"h": 0, "li": 1, "p": 0}
+    # 24 Dec 2026: the lines of one point as written must be one point of the page.
+    as_three = [two[0], point("first point", 1), point("here", 2), point("second point here", 3)]
+    assert mail_markup.in_parts(as_three, want) is None, "three points on the page, not two"
+    untold = [two[0], point("first point", 0), point("here", 0), point("second point here", 0)]
+    assert mail_markup.in_parts(untold, want) is None, "the page does not tell which point a line is part of"
+    in_one = [two[0], point("first point here", 1), point("second point here", 1)]
+    assert mail_markup.in_parts(in_one, want) is None, "two points as written inside one point of the page"
+    whole = [two[0], point("first point here", 0), point("second point here", 0)]
+    assert mail_markup.in_parts(whole, want) == {"h": 0, "li": 0, "p": 0}, "nothing in parts: nothing to prove"
     other = [*two[:3], mail_markup.Block("ul", "second point there")]
     assert mail_markup.in_parts(other, want) is None, "other words"
     as_text = [two[0], mail_markup.Block("p", "first point"), mail_markup.Block("ul", "here"), two[3]]

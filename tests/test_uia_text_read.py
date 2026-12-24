@@ -18,9 +18,12 @@ TEXT, LINK, LIST, ITEM, GROUP = 50020, 50005, 50008, 50007, 50026
 
 
 class Part:
-    def __init__(self, kind, name="", role="description", props="", children=(), weight=400, href=""):
+    def __init__(self, kind, name="", role="description", props="", children=(), weight=400, href="", css="", ident="",
+                 local=""):
         self.CurrentControlType, self.CurrentName, self.CurrentAriaRole = kind, name, role
         self.CurrentAriaProperties, self.children, self.weight, self.href = props, list(children), weight, href
+        # The HTML class and id of the part, and what the browser calls its kind in its own language.
+        self.CurrentClassName, self.CurrentAutomationId, self.CurrentLocalizedControlType = css, ident, local
         self.parent = None
         for c in self.children:
             c.parent = self
@@ -32,6 +35,8 @@ class Kept:
     def __init__(self, part):
         self.CachedControlType, self.CachedName = part.CurrentControlType, part.CurrentName
         self.CachedAriaRole, self.CachedAriaProperties = part.CurrentAriaRole, part.CurrentAriaProperties
+        self.CachedClassName, self.CachedAutomationId = part.CurrentClassName, part.CurrentAutomationId
+        self.CachedLocalizedControlType = part.CurrentLocalizedControlType
         self.weight, self.href, self.kids = part.weight, part.href, [Kept(c) for c in part.children]
 
     def GetCachedChildren(self):  # noqa: N802 - UI Automation's own names
@@ -149,7 +154,8 @@ def test_a_body_is_asked_for_in_one_call(page):
     if page == "part by part":
         return
     want, = ASKED
-    assert want.TreeScope == 7 and want.TreeFilter == "raw view" and sorted(want.asked) == [30003, 30005, 30101, 30102]
+    assert want.TreeScope == 7 and want.TreeFilter == "raw view"
+    assert sorted(want.asked) == [30003, 30004, 30005, 30011, 30012, 30101, 30102]
 
 
 def test_a_page_that_does_not_give_the_whole_body_is_read_part_by_part(monkeypatch):
@@ -160,3 +166,53 @@ def test_a_page_that_does_not_give_the_whole_body_is_read_part_by_part(monkeypat
                                                      CreateCacheRequest=Request))
     monkeypatch.setattr(Part, "BuildUpdatedCache", refuse, raising=False)
     assert kinds(read(Part(LIST, children=[item(marker("1. "), text("one"))]))) == [("ol", "one")]
+
+
+# --------------------------------------------------------------------------- what the lines do not tell
+
+
+IMAGE, TABLE, ROW, SEPARATOR = 50006, 50036, 50029, 50038
+
+
+def group(*children, **more):
+    return Part(GROUP, role="group", children=children, **more)
+
+
+def test_each_line_says_which_list_point_of_the_page_it_is_part_of():
+    """A point with a line break is two lines of one point; two points are never one (24 Dec 2026: thirty points the
+    page showed as thirty-six lines could not be told from thirty-six points)."""
+    got = read(Part(LIST, children=[item(marker("• "), text("soft"), text("\n"), text("break")),
+                                    item(marker("• "), text("next"))]),
+               Part(LIST, children=[item(marker("• "), text("a list of its own"))]), group(text("no point")))
+    assert [(b.text, b.item) for b in got.lines] == [("soft", 1), ("break", 1), ("next", 2), ("a list of its own", 3),
+                                                     ("no point", 0)]
+    inner = Part(LIST, children=[item(marker("◦ "), text("inside"))])
+    got = read(Part(LIST, children=[item(marker("• "), text("outer"), inner, text("more of outer"))]))
+    assert [(b.text, b.level, b.item) for b in got.lines] == [("outer", 0, 1), ("inside", 1, 2), ("more of outer", 0, 1)]
+
+
+def test_pictures_tables_and_lines_across_are_counted():
+    """As Chrome gave them on 24 Dec 2026: an image (50006, "img"), a table (50036, "grid") with its rows and cells, a
+    line across (50038, "separator"). Their words are read as before; that they are there is told beside the lines."""
+    cells = Part(ROW, role="row", children=[Part(ROW, "cell a", role="gridcell", children=[text("cell a")]),
+                                            Part(ROW, "cell b", role="gridcell", children=[text("cell b")])])
+    got = read(group(text("See "), Part(IMAGE, "pic", role="img"), text(" here")), group(Part(IMAGE, "", role="img")),
+               Part(TABLE, role="grid", children=[cells]), Part(SEPARATOR, role="separator"), group(text("after")))
+    assert kinds(got) == [("p", "See here"), ("p", "cell a"), ("p", "cell b"), ("p", "after")]
+    assert got.other == {"picture": 2, "table": 1, "rule": 1} and got.tail is None
+    assert read(group(text("only text"))).other == {}
+
+
+def test_the_signature_and_a_quoted_message_are_found_by_what_the_page_calls_them():
+    """Chrome gives a part's HTML class and id (24 Dec 2026): Gmail's "-- " line, its signature and its quoted
+    message have classes of their own, Outlook's have ids. A <blockquote> is a group but for its localized name."""
+    got = read(group(text("Hello")), group(text("\n")), group(text("--"), css="gmail_signature_prefix"),
+               group(text("Sam Lee"), css="gmail_signature"), group(text("On Monday someone wrote:"), css="gmail_attr"),
+               group(text("Quoted line"), css="gmail_quote", local="blockquote"))
+    assert kinds(got)[-4:] == [("p", "--"), ("p", "Sam Lee"), ("p", "On Monday someone wrote:"), ("p", "Quoted line")]
+    assert got.lines[got.tail].text == "--" and got.other == {"quote": 2}
+    outlook = read(group(text("Hello")), group(text("Regards, Sam"), ident="Signature"))
+    assert outlook.lines[outlook.tail].text == "Regards, Sam" and outlook.other == {}
+    plain = read(group(text("Hello")), group(text("as someone said"), local="blockquote"))
+    assert plain.tail is None and plain.other == {"quote": 1}, "an indented quotation is no signature, and is counted"
+    assert read(group(text("Hello")), group(text("-- ")), group(text("Sam"))).tail is None, "not marked by the page"

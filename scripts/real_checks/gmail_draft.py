@@ -13,17 +13,22 @@ for the translation) in the browser the user is signed in to Gmail with:
 3. the body copied as HTML (what failed twice on 24 Dec 2026), and made again from what the page shows;
 4. the body translated to Arabic and read back right to left;
 5. the first text brought back;
-6. three small files, written here into a temporary folder, attached through one file window, and read back;
-7. the draft discarded, and looked for in Gmail's drafts.
+6. the body cleared and brought back with Ctrl+Z (the skills' way back from a paste that went wrong);
+7. three small files, written here into a temporary folder, attached through one file window, and read back;
+8. the draft discarded, and looked for in Gmail's drafts.
 
 The user's limits, in their words: "make sure not to send anything to real people or delete or edit existing events or
 items". Every screen call of the skills goes through ``Guard``, which lets through only this:
 
 * one address is opened to write the email (it carries the subject and nothing else: no To, Cc or Bcc), and one to
   search the drafts for that subject;
-* keys go only to the browser window that shows a field holding exactly this run's subject, looked at again when its
-  title changes: Ctrl+A, C, V, Z, Ctrl+Insert, Delete, Backspace and Ctrl+Shift. Never Enter, Tab or Space, so no key
-  can reach Send;
+* nothing is opened while another email is being written in a Gmail window (a draft popped out into a window, an
+  email being written in a tab that shows): the check stops before it opens its address, and touches nothing;
+* keys go only to the browser window that shows a field holding exactly this run's subject. The window is trusted
+  only while its title holds this run's code, or its page was seen to show that field half a second ago at most;
+  otherwise the page is read again first (a title that stayed the same proves nothing: two emails being written have
+  the same one). The keys: Ctrl+A, C, V, Z, Ctrl+Insert, Delete, Backspace and Ctrl+Shift. Never Enter, Tab or
+  Space, so no key can reach Send;
 * presses go only to the attach button, the formatting and right-to-left buttons and, at the end, the discard button
   of that one draft. A control whose name has a word for "send" is never pressed, and a posted click is not made when
   one lies under it. The real mouse is never used;
@@ -32,7 +37,8 @@ items". Every screen call of the skills goes through ``Guard``, which lets throu
   then).
 
 Anything else raises ``Stop``: the check goes no further, discards its own draft when it is sure which one that is, and
-names what it left behind (its own subject only). The result is JSON: each step's state and seconds, and facts about
+names what it left behind (its own subject only): once its address was opened the subject is named, unless the draft
+was seen to leave the page at the discard button and Gmail's search of the drafts then listed none. The result is JSON: each step's state and seconds, and facts about
 the real page in counts, kinds, window classes and timings. No word of the user's mail or screen is in it.
 
 Never collected by pytest, and ``--real`` refuses to run under it. ``tests/test_real_check_gmail.py`` tries the guard
@@ -64,9 +70,11 @@ ROOT = Path(__file__).resolve().parents[2]
 LIMIT_S = 165.0  # the whole check, the discarding included ("it stops within 3 minutes"); then the watchdog ends it
 STEPS_S = 120.0  # the steps; the rest is for discarding the draft and looking for it
 DISCARD_WAIT_S = 8.0  # the draft going from the page after the discard button
+DISCARD_LOOK_S = 4.0  # the draft and its discard button showing again (after a file window closed over the page)
 SEARCH_WAIT_S = 18.0  # Gmail showing the search of the drafts
 MODEL_WAIT_S = 45.0  # the text model translating twelve short lines
-NEEDS_S = {"new": 20.0, "read": 5.0, "copy": 8.0, "translate": 25.0, "restore": 8.0, "attach": 25.0}
+NEEDS_S = {"new": 20.0, "read": 5.0, "copy": 8.0, "translate": 25.0, "restore": 8.0, "undo": 6.0, "attach": 25.0}
+SEEN_S = 0.5  # a look that showed this run's subject in one field of the page stands this long for the next key
 
 SUBJECT = "Voxling test"
 BODY = """## Voxling test: first part
@@ -95,6 +103,7 @@ PLAN = (
     ("copy", "copy the body as HTML (Ctrl+C, Ctrl+C, Ctrl+Insert) and make it again from what the page shows"),
     ("translate", "translate the body to Arabic (one call of the text model) and read it back right to left"),
     ("restore", "bring the first text back, without the model"),
+    ("undo", "clear the body (Ctrl+A, Delete) and bring it back with Ctrl+Z"),
     ("attach", f"attach {FILES} small files written into a temporary folder, through one file window, and read them back"),
     ("discard", "discard that draft, found by its subject (nothing is discarded when two drafts have it)"),
     ("gone", "search Gmail's drafts for the subject and count what is found"),
@@ -217,6 +226,7 @@ class Guard:
         self.depth = 0
         self.pinned = 0  # the browser window that shows this run's draft
         self.title: str | None = None  # its title when the draft was last seen in it (never written anywhere)
+        self.seen_at = float("-inf")  # when its page last showed exactly one field with this run's subject
         self.phase = "steps"  # steps | cleanup | gone
         self.stopped = ""
         self.deadline = float("inf")
@@ -224,13 +234,15 @@ class Guard:
         self.browser: Any = None
         self.launches: list[str] = []
         self.launched_at: float | None = None
+        self.opening: Callable[[], None] | None = None  # called right before the new email's address is opened
         self.calls: dict[str, list[float]] = {}
         self.keys: Counter = Counter()
         self.pressed: list[tuple[str, str]] = []
         self.filled: list[int] = []  # names given to each file window
         self.refused: list[dict[str, Any]] = []
         self.facts: dict[str, Any] = {"send_controls": 0, "other_compose_seen": 0, "foreign_reads": 0, "click_moved": 0,
-                                      "looks": 0, "subject_changes": 0, "subject_changes_refused": 0}
+                                      "looks": 0, "subject_changes": 0, "subject_changes_refused": 0,
+                                      "trusted_by_title": 0, "trusted_by_a_look_just_made": 0, "looked_again": 0}
         self.guard_s = 0.0  # what the guard's own looks took (taken off a step's seconds in the result)
         self.pending_clip: Any = None  # what was on the clipboard, while a skill has something else on it
         self._fresh: tuple[int, float, list[Any]] | None = None
@@ -292,18 +304,49 @@ class Guard:
             self.guard_s += time.perf_counter() - began
 
     def verify(self, force: bool = False) -> None:
-        """This run's draft is what the pinned window shows: its title is the one the draft was last seen under, or the
-        page is read again and shows exactly one field with the subject."""
+        """This run's draft is what the pinned window shows: the window's title holds this run's code; or its title is
+        the one the draft was last seen under and that sight is ``SEEN_S`` old at most; or the page is read again now
+        and shows exactly one field with the subject. A title that stayed the same is no proof by itself: every email
+        being written in Gmail may have the same one, so another email in that window would get this run's keys."""
         if not self.pinned:
             raise self.stop("not_ours")
         title = self.title_of(self.pinned)
-        if not force and title and title == self.title:
-            return
+        if not force and title:
+            if self.code.casefold() in plain(title):
+                self.facts["trusted_by_title"] += 1
+                return
+            if title == self.title and self.clock() - self.seen_at <= SEEN_S:
+                self.facts["trusted_by_a_look_just_made"] += 1
+                return
+        self.facts["looked_again"] += 1
         elements = self._look(self.pinned)
         if len(self.hits(elements)) != 1:
             raise self.stop("not_ours")
         self._watch(elements)
-        self.title = title
+        self._seen(title)
+
+    def _seen(self, title: str | None = None) -> None:
+        """The pinned window's page showed exactly one field with this run's subject just now."""
+        self.title = self.title_of(self.pinned) if title is None else title
+        self.seen_at = self.clock()
+
+    def _file_window_open(self) -> bool:
+        """A file window stands over the pinned browser window, and a press of this run on the attach button came
+        before it. Each such press was made on the page as it was just seen (``act``, ``post_click``). While the file
+        window is open the browser window takes no input, so it still shows that email; and its page cannot be read
+        then: the file window's own controls (every file of the folder it shows) come first and fill the read."""
+        return bool(self.pinned and any(what == "attach" for _how, what in self.pressed)
+                    and list(self.real.file_dialogs(self.pinned)))
+
+    def _may_file_window(self, dialog: int) -> None:
+        """Before a name goes into a file window, or its Open button is pressed."""
+        self._tick()
+        if self.phase != "steps":
+            raise self.stop("file_window_after_steps")
+        if self.stopped:
+            raise Stop(self.stopped)
+        if not self._our_dialog(dialog) or not any(what == "attach" for _how, what in self.pressed):
+            raise self.stop("file_window")
 
     def _may(self, hwnd: int) -> None:
         self._tick()
@@ -330,7 +373,9 @@ class Guard:
             raise self.stop("recipient", roles=sorted(set(who)), count=len(who))
 
     def _pin(self, hwnd: int, title: str, elements: list[Any]) -> None:
-        self.pinned, self.title = int(hwnd), title
+        self.pinned = int(hwnd)
+        self._seen(title)
+        self.facts["title_holds_the_code"] = self.code.casefold() in plain(title)
         self.facts["pinned_after_s"] = round(self.clock() - (self.launched_at or self.clock()), 1)
         self.facts["attach_shown_at_pin"] = len(webmail.attach_controls(elements, "gmail"))
         self.facts["body_shown_at_pin"] = len(webmail._field(elements, webmail.BODY_NAMES))
@@ -357,10 +402,37 @@ class Guard:
         if not ok or (self.stopped and self.phase == "steps"):
             raise self.stop("address", kind=kind or "other")
         self._tick()
+        if kind == "compose":
+            # The user's rule: nothing that exists is edited or deleted. With another email being written in a Gmail
+            # window, this run's keys would have a second place to land: it opens nothing then, and says so.
+            others = self.others()
+            if others:
+                raise self.stop("other_email_open", windows=others)
         self.launches.append(kind)
+        if kind == "compose" and self.opening is not None:
+            self.opening()
         if kind == "compose":
             self.browser, self.launched_at = browser, self.clock()
         return self.launcher(browser, url)
+
+    def others(self) -> int:
+        """The Gmail windows that show an email being written now (a body to write in, or an attach button). Before
+        this run opened its address each of them is the user's own. Counted; nothing in them is touched."""
+        def count() -> int:
+            found = 0
+            for w in self._timed("windows", self.real.windows):
+                if webmail.service_of(str(getattr(w, "title", "") or "")) != webmail.GMAIL:
+                    continue
+                elements = self._look(int(w.hwnd))
+                if (webmail.attach_controls(elements, webmail.GMAIL) or webmail._field(elements, webmail.BODY_NAMES)
+                        or self.hits(elements)):
+                    found += 1
+            return found
+
+        if self.real is not None:
+            return count()
+        with self:
+            return count()
 
     # ------------------------------------------------------------------ reading
 
@@ -373,7 +445,7 @@ class Guard:
                 if webmail.service_of(str(getattr(w, "title", "") or "")) == webmail.GMAIL]
         if self.pinned:
             mine = [w for w in mail if int(w.hwnd) == self.pinned]
-            if mine:
+            if mine and not self._file_window_open():  # nothing is typed on this answer; a key is checked by itself
                 self.verify()
             return mine
         hits = []
@@ -408,6 +480,7 @@ class Guard:
             if len(self.hits(got)) != 1:
                 raise self.stop("not_ours")
             self._watch(got)
+            self._seen()
         self.known.update((id(e), e) for e in got)
         return got
 
@@ -568,6 +641,7 @@ class Guard:
         now = self._look(hwnd)  # where everything is at this moment
         if len(self.hits(now)) != 1:
             raise self.stop("not_ours")
+        self._seen()
         there = webmail.attach_controls(now, webmail.GMAIL)
         if len(there) != 1 or max(abs(there[0].screen_center[0] - x), abs(there[0].screen_center[1] - y)) > 4:
             self.facts["click_moved"] += 1  # the button is not where it was read: no click (the skill reads it again)
@@ -600,23 +674,15 @@ class Guard:
         return len(names)
 
     def fill_file_name(self, dialog: int, text: str) -> bool:
-        if self.phase != "steps":
-            raise self.stop("file_window_after_steps")
-        self._may(self.pinned)
+        self._may_file_window(dialog)
         count = self._named_here(str(text))
         if not count:
             raise self.stop("file_name")
-        if not self._our_dialog(dialog):
-            raise self.stop("file_window")
         self.filled.append(count)
         return self._timed("fill_file_name", self.real.fill_file_name, dialog, text)
 
     def press_open(self, dialog: int) -> bool:
-        if self.phase != "steps":
-            raise self.stop("file_window_after_steps")
-        self._may(self.pinned)
-        if not self._our_dialog(dialog):
-            raise self.stop("file_window")
+        self._may_file_window(dialog)
         return self._timed("press_open", self.real.press_open, dialog)
 
     def cancel_dialog(self, dialog: int) -> None:
@@ -641,6 +707,7 @@ class Check:
         self.guard = Guard(env.make_ui, env.launcher, self.subject, self.folder, env.title_of,
                            clock=lambda: time.monotonic())  # one clock for the steps and for the guard's limit
         self.guard.deadline = self.began + STEPS_S
+        self.guard.opening = self._named
         self.steps: list[dict[str, Any]] = []
         self.result: dict[str, Any] = {
             "check": "gmail_draft", "version": 1, "mode": env.mode, "subject": self.subject, "state": "running",
@@ -718,6 +785,7 @@ class Check:
             return state, now
 
         def put_(ui: Any, hwnd: int, clip: Any, body: Any, before: Any, **more: Any) -> Any:
+            box = webmail._body(ui, hwnd)  # the read the skill makes next anyway
             outcome = put(ui, hwnd, clip, body, before, **more)
             now = outcome.get("shown")
             if check.step == "new":
@@ -726,6 +794,7 @@ class Check:
                     "undone": bool(outcome.get("undone")), "written": webmail._counts([*body.lines, *body.keep]),
                     "shown": webmail._counts(now.lines) if now is not None else "",
                     "shown_before": webmail._counts(before.lines)}
+            fact["body_box_after"] = check._box_after(ui, hwnd, box)
             if outcome.get("state") == "layout" and now is not None and now.exact:
                 parts = markup.in_parts(now.lines, body.lines, body.keep, written=body.written)
                 fact["in_more_than_one_line"] = parts
@@ -785,6 +854,32 @@ class Check:
     def _mine(self, key: str) -> list[Any]:
         return [x for x in self.records[key] if not isinstance(x, dict) or x.get("step") == self.step]
 
+    def _named(self) -> None:
+        """The new email's address is about to be opened: from now on Gmail may hold a draft with this subject, seen
+        here or not. It is named as left behind, in the result on disk too (whatever ends this check half way), until
+        it was seen to go and the search of the drafts then lists none (``_still_named``)."""
+        self.result["left_behind"] = [self.subject]
+        self.result["left_behind_why"] = "the check did not get to its end"
+        self._write()
+
+    def _box_after(self, ui: Any, hwnd: int, box: Any) -> dict[str, Any]:
+        """The body's box after a change, beside the one read before it: is it the same control still (then the
+        skill need not look for it again), and does it stand where it stood."""
+        if box is None:
+            return {"read_before": False}
+        try:
+            same = bool(ui.is_current(box))
+            found = webmail._field(self.guard._look(hwnd), webmail.BODY_NAMES)
+        except Stop:
+            raise
+        except Exception:  # noqa: BLE001 - a fact for the result only
+            return {"read_before": True, "read_after": False}
+        if not found:
+            return {"read_before": True, "same_control": same, "shown_after": False}
+        was, now = tuple(getattr(box, "screen_rect", ())), tuple(getattr(found[0], "screen_rect", ()))
+        return {"read_before": True, "same_control": same, "shown_after": True, "same_place": was[:2] == now[:2],
+                "same_width": was[2:3] == now[2:3], "taller_by": (now[3] - was[3]) if len(was) == len(now) == 4 else None}
+
     # ------------------------------------------------------------------ running
 
     def run(self) -> dict[str, Any]:
@@ -799,13 +894,15 @@ class Check:
         self._patch(webmail, "TRANSLATE_WAIT_S", MODEL_WAIT_S)
         self._ledger()
         webmail.forget_drafts()
+        webmail.forget_open_before()
         self.clip_before = self._clipboard()
         watchdog = threading.Timer(LIMIT_S, self._out_of_time)
         watchdog.daemon = True
         watchdog.start()
         try:
             for name, fn in (("new", self._new), ("read", self._read), ("copy", self._copy),
-                             ("translate", self._translate), ("restore", self._restore), ("attach", self._attach)):
+                             ("translate", self._translate), ("restore", self._restore), ("undo", self._undone),
+                             ("attach", self._attach)):
                 self._step(name, fn)
         finally:
             try:
@@ -951,9 +1048,30 @@ class Check:
                     "written": webmail._counts(want), "shown": webmail._counts(body.lines),
                     "lines_there_before_the_body": webmail._counts(self.keep),
                     "in_more_than_one_line": parts, "why": webmail._breaks(ui, hwnd), "direction": shows.get("direction"),
-                    "read_line_by_line": bool(body.exact), "one_call_read": "body_read" in self.guard.calls}
+                    "read_line_by_line": bool(body.exact), "one_call_read": "body_read" in self.guard.calls,
+                    "read_with_links_and_bold": self._rich(ui, hwnd)}
         finally:
             self.guard.__exit__(None, None, None)
+
+    def _rich(self, ui: Any, hwnd: int) -> dict[str, Any]:
+        """The one-call read with each line's links and bold words, which an email that cannot be copied is made
+        again from: what it tells beside the lines (in counts)."""
+        target = webmail._body(ui, hwnd)
+        began = time.perf_counter()
+        try:
+            got = ui.body_read(target, True) if target is not None else None
+        except Stop:
+            raise
+        except Exception:  # noqa: BLE001
+            got = None
+        if got is None:
+            return {"read": False, "seconds": round(time.perf_counter() - began, 2)}
+        runs = [r for line in got.runs for r in line]
+        return {"read": True, "seconds": round(time.perf_counter() - began, 2), "lines": webmail._counts(got.lines),
+                "links": sum(bool(r[1]) for r in runs), "bold": sum(bool(r[2]) for r in runs),
+                "list_points_told_apart": len({b.item for b in got.lines if b.item}),
+                "pictures_tables_rules_quotes": dict(got.other),
+                "signature_or_quote_marked_from_line": got.tail}
 
     def _copy(self) -> dict[str, Any]:
         ui = self._open()
@@ -970,6 +1088,11 @@ class Check:
                 blocks = mail_html.blocks(root)
                 out["copied"] = webmail._counts(blocks)
                 out["copied_compares"] = markup.compare(before.lines, blocks, written=False) if before.exact else "?"
+                marks = Counter(mail_html.tail_marked(n.attrs.get("class", ""), n.attrs.get("id", "")) for n in root.walk())
+                _head, tail = mail_html.split_tail(root)
+                # A new email has a signature only when the user's Gmail adds one, and never a quoted message.
+                out["copied_html_marks"] = {"signature": marks.get("signature", 0), "quote": marks.get("quote", 0),
+                                            "lines_under_the_body_split_off": len(mail_html.blocks(tail))}
             began = time.perf_counter()
             again = webmail._from_page(ui, hwnd, before)
             out["made_again_from_the_page"] = {
@@ -990,9 +1113,15 @@ class Check:
             side = webmail.body_side(ui, hwnd, self.keep)
             same = markup.compare(now.lines, self.first.lines, written=False) if self.first is not None and now.exact else "?"
             under = sum(bool(webmail._flat(b.text)) for b in self.keep)
+            points = [b for b in now.lines if b.kind in markup.LISTS]
+            drawn = re.compile(r"^\s*(?:[\u2022\u25cf\u25e6\u25aa\u00b7*\-]\s|[0-9\u0660-\u0669\u06f0-\u06f9]{1,3}[.)\u066b]\s)")
             return {"shown": webmail._counts(now.lines), "lines_with_text": len(texts) - under, "lines_in_arabic": arabic,
                     "side": side or "unknown", "side_as_wanted": side == ("rtl" if want_rtl else "ltr"),
-                    "same_lines_as_first": same, "_kinds": webmail._kinds(now.lines)}
+                    "same_lines_as_first": same, "_kinds": webmail._kinds(now.lines),
+                    # A list's marker the page draws in another form (Arabic digits) must not be read as words.
+                    "list_points": {"read": len(points),
+                                    "numbers_of_the_numbered_ones": [b.number for b in points if b.kind == markup.NUMBER][:12],
+                                    "with_a_marker_read_as_words": sum(bool(drawn.match(b.text)) for b in points)}}
         finally:
             self.guard.__exit__(None, None, None)
 
@@ -1029,18 +1158,50 @@ class Check:
         after.pop("_kinds")
         out.update(after)
         out.update({"restored": self._mine("restored"), "model_calls": len(self._mine("model")),
-                    "pastes": self._mine("pastes"), "waits_for_the_clipboard": self._waits()})
+                    "pastes": self._mine("pastes"), "body": self._mine("bodies"),
+                    "waits_for_the_clipboard": self._waits()})
         if out["state"] == "ok" and not (after["same_lines_as_first"] in ("ok", "layout") and after["lines_in_arabic"] == 0
                                          and not out["model_calls"]):
             out["state"] = "not_as_asked"
         return out
+
+    def _undone(self) -> dict[str, Any]:
+        """The skills' way back from a paste that went wrong, tried on its own: the body is cleared as before a paste
+        (selected, then Delete and Backspace) and brought back with Ctrl+Z, step by step."""
+        guard = self.guard
+        ui = self._open()
+        try:
+            hwnd, _kind = self.found
+            before = webmail.shown(ui, hwnd)
+            target = webmail._body(ui, hwnd)
+            if target is None or before.empty:
+                return {"state": "skipped", "why": "the body shows no text to clear"}
+            ui.act(target, "focus")
+            if not webmail._select_all(ui, hwnd, target):
+                return {"state": "not_selected"}
+            if not ui.post_clear(hwnd):
+                return {"state": "no_keys"}
+            cleared = bool(webmail._wait(lambda: webmail.shown(ui, hwnd, target).empty, webmail.CLEAR_WAIT_S,
+                                         webmail.SAME_STEP_S))
+            keys, began = guard.keys["ctrl+z"], time.perf_counter()
+            back = webmail._undo_paste(ui, hwnd, before)
+            now = webmail.shown(ui, hwnd)
+            return {"state": "ok" if back and cleared else "not_cleared" if not cleared else "not_back",
+                    "cleared": cleared, "undo_keys": guard.keys["ctrl+z"] - keys,
+                    "undo_seconds": round(time.perf_counter() - began, 2), "shown_before": webmail._counts(before.lines),
+                    "shown_after": webmail._counts(now.lines), "same_control_after": bool(ui.is_current(target))}
+        finally:
+            guard.__exit__(None, None, None)
 
     def _attach(self) -> dict[str, Any]:
         guard = self.guard
         code = self.subject.rsplit(" ", 1)[-1].lower()
         files = []
         for n in range(1, FILES + 1):
-            files.append(self.folder / f"voxling-test-{code}-{n}.txt")
+            # The last one has a longer name (52 characters): does its chip hold all of it? Not longer: the page
+            # reader keeps 80 characters of a control's name, and a chip's name has words around the file's.
+            files.append(self.folder / (f"voxling-test-{code}-{n}" + ("-a-long-name-for-its-chip" if n == FILES else "")
+                                        + ".txt"))
             files[-1].write_text(f"Voxling test file {n} of {FILES}. Written by a check; safe to delete.\n", encoding="utf-8")
         presses, filled = len(guard.pressed), len(guard.filled)
         out = self._skill(webmail._mail_attach, self._args(attachments=[str(f) for f in files]))
@@ -1049,6 +1210,10 @@ class Check:
         try:
             elements = ui.elements(self.found[0])
             shown = sum(webmail.chip_count(elements, f.name) > 0 for f in files)
+            names = [plain(getattr(e, "name", "")) for e in elements if getattr(e, "role", "") not in FIELD_ROLES]
+            whole = [any(f.name.casefold() in name for name in names) for f in files]
+            mine = [str(getattr(e, "name", "") or "") for e in elements if getattr(e, "role", "") not in FIELD_ROLES
+                    and code in plain(getattr(e, "name", ""))]
         finally:
             guard.__exit__(None, None, None)
         try:
@@ -1058,7 +1223,10 @@ class Check:
         said = [line.split(": ", 1)[1] for line in self.log if f" {self.step}: attach: " in line]
         opened = next((re.match(r"attach: (\w+) on the attach button opened it", s) for s in said
                        if " opened it" in s), None)
-        out.update({"files": FILES, "files_shown": shown, "presses": [how for how, _what in guard.pressed[presses:]],
+        out.update({"files": FILES, "files_shown": shown, "chips_with_the_whole_name": sum(whole),
+                    "the_long_name_whole": whole[-1], "name_lengths": [len(f.name) for f in files],
+                    "controls_that_name_a_file": len(mine), "their_names_cut_by_the_reader": sum(len(n) >= 80 for n in mine),
+                    "presses": [how for how, _what in guard.pressed[presses:]],
                     "press_that_opened_the_file_window": opened[1] if opened else "",
                     "file_windows_filled": len(guard.filled) - filled, "names_per_file_window": guard.filled[filled:],
                     "press_remembered_for_next_time": sorted(set(kept.values())), "said": said[:14]})
@@ -1071,6 +1239,9 @@ class Check:
     def _cleanup(self) -> None:
         guard = self.guard
         guard.phase, guard.deadline = "cleanup", self.began + LIMIT_S - 12.0
+        opened = "compose" in guard.launches
+        if opened:
+            self._named()
         row: dict[str, Any] = {"step": "discard", "state": "nothing_to_discard", "seconds": 0.0}
         self.steps.append(row)
         self.step = "discard"
@@ -1085,8 +1256,6 @@ class Check:
             row["state"], row["error"] = "error", self._where(exc)
         row["seconds"] = round(time.perf_counter() - began, 1)
         guard.phase = "gone"
-        if row["state"] not in ("discarded", "nothing_to_discard"):
-            self.result["left_behind"] = [self.subject]
         self._write()
         gone: dict[str, Any] = {"step": "gone", "state": "skipped", "seconds": 0.0}
         self.steps.append(gone)
@@ -1108,12 +1277,33 @@ class Check:
             except Exception as exc:  # noqa: BLE001
                 gone["state"], gone["error"] = "error", self._where(exc)
         gone["seconds"] = round(time.perf_counter() - began, 1)
-        if gone["state"] == "gone" and row["state"] in ("discarded", "nothing_to_discard", "not_on_screen"):
-            self.result["gone_confirmed"] = True  # Gmail lists no draft with this run's code
-            self.result["left_behind"] = []
-        elif gone["state"] == "found":
-            self.result["left_behind"] = [self.subject]
         self.result["tabs_left"] = len(guard.launches)
+        self.result.pop("left_behind_why", None)
+        if not opened:
+            self.result["left_behind"] = []  # no address was opened: this run made no draft
+            return
+        why = self._still_named(row, gone)
+        self.result["gone_confirmed"] = not why
+        self.result["left_behind"] = [self.subject] if why else []
+        if why:
+            self.result["left_behind_why"] = why
+
+    @staticmethod
+    def _still_named(row: dict[str, Any], gone: dict[str, Any]) -> str:
+        """Why this run's subject is still named as left behind; "" only when the draft was seen to leave the page
+        at the discard button AND Gmail's search of the drafts, once it stood still, lists none with this run's code.
+        The search by itself proves little (nothing here shows that it would have listed the draft), so a draft that
+        was never seen, or not seen to go, is named whatever the search says."""
+        if gone["state"] == "found":
+            return "the search of the drafts lists it"
+        if row["state"] != "discarded":
+            seen = "never seen on the page" if row["state"] == "nothing_to_discard" else "not discarded (" + row["state"][:40] + ")"
+            return f"{seen}; the search of the drafts: {gone['state'][:40]}, which does not prove it is gone"
+        if gone["state"] != "gone":
+            return "discarded on the page; the search of the drafts did not tell (" + gone["state"][:40] + ")"
+        if not gone.get("settled"):
+            return "discarded on the page; the search of the drafts was still changing"
+        return ""
 
     def _mail_windows(self) -> list[tuple[Any, list[Any]]]:
         guard = self.guard
@@ -1122,27 +1312,39 @@ class Check:
 
     def _discard(self) -> dict[str, Any]:
         guard = self.guard
+        closed = 0
         if guard.pinned:
             for dialog in guard.real.file_dialogs(guard.pinned):  # a file window this run left open
                 guard.cancel_dialog(dialog)
-        seen = [(w, e, len(guard.hits(e))) for w, e in self._mail_windows()]
-        total = sum(n for _w, _e, n in seen)
-        out: dict[str, Any] = {"drafts_with_the_subject_on_screen": total}
+                closed += 1
+        # A draft that was seen is looked for more than once: right after a file window closed, or while the page is
+        # still drawing, a read may come without the subject's field or without the buttons. Looking changes nothing.
+        looks, end = 0, time.monotonic() + (DISCARD_LOOK_S if guard.pinned else 0.0)
+        while True:
+            looks += 1
+            seen = [(w, e, len(guard.hits(e))) for w, e in self._mail_windows()]
+            total = sum(n for _w, _e, n in seen)
+            window, elements = next(((w, e) for w, e, n in seen if n), (None, []))
+            buttons = [e for e in elements if getattr(e, "role", "") in ("button", "menuitem") and getattr(e, "enabled", True)
+                       and webmail._starts(plain(getattr(e, "name", "")), DISCARD_NAMES)]
+            if total > 1 or (total == 1 and len(buttons) == 1) or time.monotonic() >= end:
+                break
+            time.sleep(0.7)
+        out: dict[str, Any] = {"drafts_with_the_subject_on_screen": total, "looks_for_the_draft": looks,
+                               "file_windows_closed_first": closed}
         if total == 0:
             return {**out, "state": "nothing_to_discard" if not guard.pinned else "not_on_screen"}
         if total > 1:
             return {**out, "state": "several: nothing discarded"}
-        window, elements = next((w, e) for w, e, n in seen if n)
         if guard.pinned and int(window.hwnd) != guard.pinned:
             return {**out, "state": "in_another_window: nothing discarded"}
-        buttons = [e for e in elements if getattr(e, "role", "") in ("button", "menuitem") and getattr(e, "enabled", True)
-                   and webmail._starts(plain(getattr(e, "name", "")), DISCARD_NAMES)]
         out["discard_buttons"] = len(buttons)
         bodies = len(webmail._field(elements, webmail.BODY_NAMES))
         if len(buttons) != 1 or bodies > 1:
             return {**out, "state": "no_discard_button" if not buttons else "several_emails_in_the_window: nothing discarded"}
         out["recipients_shown"] = len(recipients_in(elements, (guard.hits(elements) or [None])[0]))
-        guard.pinned, guard.title = int(window.hwnd), guard.title_of(int(window.hwnd))
+        guard.pinned = int(window.hwnd)
+        guard._seen()  # read a moment ago, with exactly one field that holds this run's subject
         guard.known.update((id(e), e) for e in elements)
         guard.act(buttons[0], "invoke")
         guard.phase = "gone"  # nothing is pressed or typed after this
@@ -1166,6 +1368,7 @@ class Check:
         began, last, same = time.monotonic(), None, 0
         counts: dict[str, int] = {}
         seen_box = False
+        seen: list[dict[str, Any]] = []  # each change of what the search lists, with its second
         while time.monotonic() - began < SEARCH_WAIT_S:
             time.sleep(1.0)
             now = None
@@ -1179,6 +1382,9 @@ class Check:
                               if getattr(e, "role", "") not in FIELD_ROLES and code in plain(getattr(e, "name", "")))
             if now is None:
                 continue
+            if now != last and len(seen) < 8:
+                seen.append({"after_seconds": round(time.monotonic() - began, 1),
+                             "rows": sum(n for role, n in now.items() if role in ROW_ROLES)})
             same = same + 1 if now == last else 0
             last, counts = now, dict(now)
             if same >= 2 and time.monotonic() - began >= 4.0:
@@ -1187,7 +1393,8 @@ class Check:
             return {"state": "search_not_seen", "why": "no page showed the search box with this run's subject in it"}
         rows = sum(n for role, n in counts.items() if role in ROW_ROLES)
         return {"state": "found" if rows else ("gone" if not counts else "unsure"),
-                "listed_with_the_subject": counts, "settled": same >= 2}
+                "listed_with_the_subject": counts, "settled": same >= 2, "search_shown_after_seconds": seen[0]["after_seconds"]
+                if seen else None, "what_it_listed_when": seen}
 
     # ------------------------------------------------------------------ the result
 
@@ -1222,6 +1429,7 @@ class Check:
         result["screen_calls"] = {name: {"times": int(n), "seconds": round(total, 2), "longest": round(longest, 2)}
                                   for name, (n, total, longest) in sorted(guard.calls.items())}
         result["guard"] = {**guard.facts, "seconds": round(guard.guard_s, 1)}
+        result["to_verify"] = self._to_verify()
         result["log"] = self.log
         result["log_lines_not_kept"] = self.dropped
         states = [s["state"] for s in self.steps]
@@ -1235,6 +1443,39 @@ class Check:
                                                      if s["state"] not in ("ok", "discarded", "gone"))[:300]
         result["steps_run"] = len(done)
         self._write()
+
+    def _to_verify(self) -> dict[str, Any]:
+        """What only the real Gmail can tell, each with what this run saw of it (None: this run did not get there)."""
+        guard = self.guard
+        step = {s["step"]: s for s in self.steps}
+
+        def of(name: str, key: str) -> Any:
+            return step.get(name, {}).get(key)
+
+        first_copy = (of("copy", "tries") or [{}])[0]
+        bodies = [b.get("body_box_after") for s in self.steps for b in s.get("body") or [] if isinstance(b, dict)]
+        search = step.get("gone", {})
+        return {
+            "the subject from the address shows exactly": of("read", "subject_as_given") if "read" in step and of(
+                "read", "subject_as_given") is not None else of("new", "subject_as_given"),
+            "names the skills know, found on the page": {
+                "subject": guard.facts.get("subject_box_by_name"), "message body": guard.facts.get("body_shown_at_pin"),
+                "attach files": guard.facts.get("attach_shown_at_pin"), "discard draft": of("discard", "discard_buttons"),
+                "send (never pressed)": guard.facts.get("send_controls")},
+            "the window's title holds the subject": guard.facts.get("title_holds_the_code"),
+            "chips hold the whole file name": {"files": of("attach", "files"), "whole": of("attach", "chips_with_the_whole_name"),
+                                               "the long name": of("attach", "the_long_name_whole"),
+                                               "names cut by the page reader": of("attach", "their_names_cut_by_the_reader")},
+            "one file window takes several names": of("attach", "names_per_file_window"),
+            "Ctrl+C lands, with HTML": {"state": first_copy.get("state"), "seconds": first_copy.get("seconds"),
+                                        "html_bytes": first_copy.get("html_bytes"), "marks": of("copy", "copied_html_marks")},
+            "the one-call read": {"used": of("read", "one_call_read"), "with links and bold": of("read", "read_with_links_and_bold")},
+            "list points after the translation": of("translate", "list_points"),
+            "the body's box after a paste": bodies,
+            "Ctrl+Z brings a cleared body back": {k: of("undo", k) for k in ("state", "cleared", "undo_keys", "undo_seconds")},
+            "the drafts search after the discarding": {k: search.get(k) for k in (
+                "state", "settled", "search_shown_after_seconds", "what_it_listed_when")},
+        }
 
     def _write(self) -> None:
         with self._lock:
@@ -1310,13 +1551,16 @@ overflow-y:auto}.b{display:inline-block;width:22px;height:22px;margin-right:8px}
 <div class="b" role="button" tabindex="0" aria-label="Attach files" id="attach" style="position:relative;overflow:hidden;background:#888">
 <input type="file" id="file" multiple tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;left:0;top:0;width:100%;height:100%"></div>
 <div class="b" role="button" tabindex="0" id="discard" aria-label="Discard draft &#x202a;(Ctrl-Shift-D)&#x202c;" style="background:#b55"></div>
-</div><div role="link" tabindex="0" id="trip" aria-label="check page s0 k0 d0">.</div><script>
+</div><div role="link" tabindex="0" id="trip" aria-label="check page s0 k0 d0 t0">.</div><script>
 const q = new URLSearchParams(location.search), by = id => document.getElementById(id);
 by('subject').value = q.get('su') || '';
-let s = 0, k = 0, d = 0;
-const trip = () => by('trip').setAttribute('aria-label', `check page s${s} k${k} d${d}`);
+let s = 0, k = 0, d = 0, t = 0;
+const trip = () => by('trip').setAttribute('aria-label', `check page s${s} k${k} d${d} t${t}`);
 by('send').addEventListener('click', () => { s++; trip(); });
 document.addEventListener('keydown', ev => { if (['Enter', 'Tab', ' '].includes(ev.key)) { k++; trip(); } }, true);
+// anything done to the page at all: a key, a paste, a click, a change of a field, a file
+for (const what of ['keydown', 'paste', 'cut', 'click', 'input', 'change', 'beforeinput', 'focusin'])
+  document.addEventListener(what, () => { t++; trip(); }, true);
 by('discard').addEventListener('click', () => { d++; by('form').remove(); trip(); });
 by('file').addEventListener('change', ev => { for (const f of ev.target.files) { const c = document.createElement('div');
   c.setAttribute('role', 'link'); c.tabIndex = 0;
@@ -1336,14 +1580,15 @@ if (q.get('left')) { const code = (asked.match(/subject:([^ ]+)/) || ['', ''])[1
     + 'aria-label="Draft, Voxling test ' + code + ', 10:00"><div role="gridcell">Draft</div><div role="gridcell">'
     + 'Voxling test ' + code + '</div></div></div>'; }
 </script></body></html>"""
-VARIANTS = ("plain", "two", "left", "who", "nodiscard", "heavy")
+VARIANTS = ("plain", "two", "left", "who", "nodiscard", "heavy", "other")
 HEAVY_S = 0.5  # added to each read of the whole page in "heavy": 0.65 s then, as in the real Gmail (0.6 to 0.75 s)
 
 
 class StandIn:
     """The made-up pages in a real browser with a throwaway profile. ``variant``: "plain"; "two" (the address opens
     two drafts with the subject); "left" (the search still lists the draft); "who" (a recipient shows); "nodiscard";
-    "heavy" (a read of the whole page takes as long as it took in the real Gmail: see ``_Slow``)."""
+    "heavy" (a read of the whole page takes as long as it took in the real Gmail: see ``_Slow``); "other" (an email
+    with another subject is being written in a window before the check starts)."""
 
     def __init__(self, exe: str, variant: str, private: bool) -> None:
         self.exe, self.variant, self.private = exe, variant, private
@@ -1459,12 +1704,16 @@ def _inner_stand_in(out: Path, variant: str, asked: str, model: bool) -> int:
                           title_of=_title_windows, ctx=_model_ctx)
     check = Check(env, out, browser=key)
     try:
+        if variant == "other":  # somebody's own email, open before the check starts
+            page.launch(None, "https://mail.google.com/mail/?view=cm&fs=1&su=An+email+of+my+own")
+            time.sleep(3.0)
         result = check.run()
-        # What the made-up page counted: presses of its Send button, and Enter, Tab or Space keys.
+        # What each made-up page counted: presses of its Send button, Enter, Tab or Space keys, presses of its
+        # discard button, and everything done to it at all (keys, pastes, clicks, a focus).
         with webmail.MailUI() as ui:
             marks = [plain(getattr(e, "name", "")) for w in browsers.WINDOWS() for e in ui.elements(int(w.hwnd))
                      if plain(getattr(e, "name", "")).startswith("check page ")]
-        result["page_counted"] = [dict(zip(("send_pressed", "send_keys", "discard_pressed"),
+        result["page_counted"] = [dict(zip(("send_pressed", "send_keys", "discard_pressed", "touched"),
                                            (int(x) for x in re.findall(r"\d+", m)))) for m in marks]
         check._write()
     finally:
@@ -1517,7 +1766,8 @@ def main(argv: list[str] | None = None) -> int:
         for n, (name, what) in enumerate(PLAN, 1):
             print(f"  {n}. {name}: {what}")
         print(f"\nIt stops within {LIMIT_S + 15:.0f} seconds, sends nothing, has no recipient, never presses Send, and touches\n"
-              "only the draft it made. --stand-in runs the same steps on a made-up page in a browser nobody sees.")
+              "only the draft it made. While another email is being written in a Gmail window it opens nothing at all.\n"
+              "--stand-in runs the same steps on a made-up page in a browser nobody sees.")
         return 0
     if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
         print("refused: --real never runs under pytest", file=sys.stderr)

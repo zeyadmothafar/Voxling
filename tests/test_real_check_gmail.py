@@ -166,6 +166,13 @@ def screen():
 
 
 @pytest.fixture
+def alone(screen):
+    """No email is being written anywhere when the check starts: the other Gmail window shows the inbox."""
+    screen.show(OTHER, "Inbox - Gmail", [Element(1, "link", SECRET), Element(2, "button", "Compose")])
+    return screen
+
+
+@pytest.fixture
 def guard(check, screen, tmp_path):
     made = check.Guard(screen, screen.launcher, SUBJECT, tmp_path, screen.title_of)
     made.__enter__()
@@ -222,11 +229,32 @@ def test_only_the_new_email_and_the_search_for_it_are_opened(check, guard, scree
     assert screen.opened == []
 
 
-def test_a_second_new_email_is_never_opened(check, guard, screen):
+def test_a_second_new_email_is_never_opened(check, guard, screen, alone):
     url = webmail.compose_url("gmail", {"subject": SUBJECT})
+    screen.wins.pop(OURS)  # nothing of this run is open yet
     assert guard.launch(None, url) == (True, "Opened")
     stopped(check, guard, "address", guard.launch, None, url)
     assert screen.opened == [url]
+
+
+@pytest.mark.parametrize("title", ["Inbox - Gmail", "Compose Mail - Gmail", "Quarterly numbers - Gmail"])
+def test_nothing_is_opened_while_another_email_is_being_written(check, guard, screen, title):
+    """The user's rule: nothing that exists is edited or deleted. An email of theirs in a tab that shows, or popped
+    out into a window of its own: the check stops before it opens its address, and touches nothing."""
+    screen.wins.pop(OURS)
+    screen.show(OTHER, title, compose("Quarterly numbers", Element(9, "link", SECRET)))
+    stopped(check, guard, "other_email_open", guard.launch, None, webmail.compose_url("gmail", {"subject": SUBJECT}))
+    assert screen.opened == [] and screen.done == [] and guard.launches == []
+    assert guard.refused[-1]["windows"] == 1 and "Quarterly" not in json.dumps(guard.refused)
+
+
+def test_an_email_being_answered_counts_as_one_being_written(check, guard, screen):
+    """A reply box in an open conversation: a body to write in, with other names around it."""
+    screen.wins.pop(OURS)
+    screen.show(OTHER, "Quarterly numbers - Gmail", [Element(3, "field", "Message Body", "Thanks, I will"),
+                                                     Element(4, "button", "Send")])
+    stopped(check, guard, "other_email_open", guard.launch, None, webmail.compose_url("gmail", {"subject": SUBJECT}))
+    assert screen.opened == [] and screen.done == []
 
 
 # --------------------------------------------------------------------------- which email is touched
@@ -277,6 +305,54 @@ def test_a_window_that_shows_something_else_now_gets_no_key(check, guard, screen
     stopped(check, guard, "not_ours", guard.post_ctrl_key, OURS, "v")
     stopped(check, guard, "not_ours", guard.post_clear, OURS)
     assert screen.done == [("key", OURS, "ctrl+v")]
+
+
+def timed(check, screen, tmp_path):
+    now = [100.0]
+    guard = check.Guard(screen, screen.launcher, SUBJECT, tmp_path, screen.title_of, clock=lambda: now[0])
+    return guard, now
+
+
+def test_a_title_that_stayed_the_same_is_no_proof(check, screen, tmp_path):
+    """Every email being written in Gmail may have the same title. Another one in that window (the user's own, in
+    the tab that came to the front) got this run's keys while the title did not change (as before 24 Dec 2026)."""
+    guard, now = timed(check, screen, tmp_path)
+    with guard:
+        pinned(guard)
+        assert guard.post_ctrl_key(OURS, "a") is True
+        screen.show(OURS, "Compose Mail - Gmail", compose("Quarterly numbers"))  # the same title, another email
+        now[0] += check.SEEN_S + 0.1
+        stopped(check, guard, "not_ours", guard.post_ctrl_key, OURS, "v")
+        stopped(check, guard, "not_ours", guard.post_clear, OURS)
+        with pytest.raises(check.Stop):
+            guard.act(screen.elements(OURS)[4], "invoke")
+    assert screen.done == [("key", OURS, "ctrl+a")]
+
+
+def test_the_page_is_looked_at_again_before_a_key_unless_it_was_seen_just_now(check, screen, tmp_path):
+    guard, now = timed(check, screen, tmp_path)
+    with guard:
+        pinned(guard)
+        looks = guard.facts["looks"]
+        assert guard.post_ctrl_key(OURS, "a") and guard.facts["looks"] == looks, "seen a moment ago: no second look"
+        now[0] += check.SEEN_S + 0.1
+        assert guard.post_ctrl_key(OURS, "c") and guard.facts["looks"] == looks + 1, "an older sight is not trusted"
+        assert guard.post_ctrl_key(OURS, "v") and guard.facts["looks"] == looks + 1
+    assert guard.facts["trusted_by_title"] == 0 and guard.facts["looked_again"] == 1
+
+
+def test_a_title_that_holds_this_runs_code_is_trusted(check, screen, tmp_path):
+    """Where Gmail puts the subject in the window's title, no look is needed between two keys."""
+    guard, now = timed(check, screen, tmp_path)
+    screen.show(OURS, f"{SUBJECT} - Gmail", compose(SUBJECT))
+    with guard:
+        pinned(guard)
+        looks = guard.facts["looks"]
+        now[0] += 30.0
+        assert guard.post_ctrl_key(OURS, "a") and guard.post_ctrl_key(OURS, "v")
+        assert guard.facts["looks"] == looks and guard.facts["trusted_by_title"] == 2 and guard.facts["title_holds_the_code"]
+        screen.show(OURS, "Inbox - Gmail", compose("Quarterly numbers"))
+        stopped(check, guard, "not_ours", guard.post_ctrl_key, OURS, "v")
 
 
 def test_keys_go_only_to_that_window_and_none_can_reach_send(check, guard, screen):
@@ -367,7 +443,8 @@ def test_once_stopped_nothing_more_is_done(check, guard, screen):
 
 
 def test_a_file_window_gets_only_the_files_written_here(check, guard, screen, tmp_path):
-    pinned(guard)
+    guard.act(pinned(guard)["Attach files"], "invoke")
+    screen.done.clear()
     screen.dialogs[OURS] = [900]
     mine = [tmp_path / "voxling-test-1.txt", tmp_path / "voxling-test-2.txt"]
     for f in mine:
@@ -381,12 +458,41 @@ def test_a_file_window_gets_only_the_files_written_here(check, guard, screen, tm
 
 
 def test_a_file_window_of_another_window_is_left_alone(check, guard, screen, tmp_path):
-    pinned(guard)
+    guard.act(pinned(guard)["Attach files"], "invoke")
+    screen.done.clear()
     screen.dialogs[OTHER] = [901]
     mine = tmp_path / "voxling-test-1.txt"
     mine.write_text("x", encoding="utf-8")
     stopped(check, guard, "file_window", guard.fill_file_name, 901, str(mine))
     assert screen.done == []
+
+
+def test_a_file_window_this_run_did_not_open_is_left_alone(check, guard, screen, tmp_path):
+    """One that stands over the draft's window without a press of this run on the attach button."""
+    pinned(guard)
+    screen.dialogs[OURS] = [900]
+    mine = tmp_path / "voxling-test-1.txt"
+    mine.write_text("x", encoding="utf-8")
+    stopped(check, guard, "file_window", guard.fill_file_name, 900, str(mine))
+    assert screen.done == []
+
+
+def test_a_file_window_is_filled_while_the_page_under_it_cannot_be_read(check, screen, tmp_path):
+    """While a file window is open, a read of the browser window is filled by the file window's own controls (every
+    file of the folder it shows), so the subject's field is not in it. The press that opened the file window was
+    checked on the page, and the browser window takes no input until it closes: the names go in. A key does not."""
+    guard, now = timed(check, screen, tmp_path)
+    mine = tmp_path / "voxling-test-1.txt"
+    mine.write_text("x", encoding="utf-8")
+    with guard:
+        guard.act(pinned(guard)["Attach files"], "invoke")
+        screen.dialogs[OURS] = [900]
+        screen.show(OURS, "Compose Mail - Gmail", [Element(n, "row", f"a file of the folder {n}") for n in range(40)])
+        now[0] += 5.0  # the page was last seen long ago
+        assert [int(w.hwnd) for w in guard.windows()] == [OURS], "asking which window it is stops nothing"
+        assert guard.fill_file_name(900, str(mine)) and guard.press_open(900) and not guard.stopped
+        stopped(check, guard, "not_ours", guard.post_ctrl_key, OURS, "v")
+    assert [d[0] for d in screen.done] == ["act", "file name", "open"]
 
 
 def test_a_translated_subject_is_followed_while_it_holds_the_code(check, guard, screen):
@@ -489,6 +595,78 @@ def test_no_draft_was_opened_so_nothing_is_looked_for(check, run, screen):
     result = ended(run)
     assert [s["state"] for s in result["steps"]] == ["nothing_to_discard", "skipped"]
     assert result["left_behind"] == [] and screen.done == [] and screen.opened == []
+    assert "left_behind_why" not in result
+
+
+def test_a_draft_that_was_never_seen_is_named_whatever_the_search_says(check, run, screen):
+    """The address was opened and no draft with the subject ever showed (a slow page, a sign-in). Gmail may hold the
+    draft all the same, and a search that lists nothing has shown nothing: the subject was not named (24 Dec 2026)."""
+    screen.wins.pop(OURS)
+    result = ended(run)
+    steps = {s["step"]: s for s in result["steps"]}
+    assert steps["discard"]["state"] == "nothing_to_discard" and steps["gone"]["state"] == "gone"
+    assert result["left_behind"] == [SUBJECT] and result["gone_confirmed"] is False
+    assert "never seen on the page" in result["left_behind_why"]
+
+
+def test_a_draft_that_was_never_seen_is_named_when_the_search_is_skipped(check, run, screen):
+    screen.wins.pop(OURS)
+    run.search = False
+    result = ended(run)
+    assert result["left_behind"] == [SUBJECT] and result["gone_confirmed"] is False
+    assert result["steps"][1]["state"] == "skipped" and "skipped" in result["left_behind_why"]
+
+
+def test_a_discarded_draft_is_named_while_the_search_cannot_tell(check, run, screen):
+    run.search = False
+    result = ended(run)
+    assert result["steps"][0]["state"] == "discarded"
+    assert result["left_behind"] == [SUBJECT] and result["gone_confirmed"] is False
+    assert result["left_behind_why"].startswith("discarded on the page")
+
+
+def test_a_search_that_lists_something_else_with_the_code_leaves_the_draft_named(check, run, screen):
+    screen.search_rows = [Element(5, "button", f"Something about {SUBJECT}")]  # no row: what is it?
+    result = ended(run)
+    assert result["steps"][1]["state"] == "unsure" and result["left_behind"] == [SUBJECT]
+
+
+def test_the_subject_is_named_from_the_moment_the_address_is_opened(check, run, screen, alone):
+    """Whatever ends the check half way (the process is ended from outside), the result on disk already names it."""
+    guard = run.guard
+    guard.launches.clear()
+    screen.wins.pop(OURS)
+    on_disk = []
+    launcher = guard.launcher
+    guard.launcher = lambda browser, url: on_disk.append(json.loads(run.out.read_text("utf-8"))) or launcher(browser, url)
+    with guard:
+        assert guard.launch(None, webmail.compose_url("gmail", {"subject": SUBJECT})) == (True, "Opened")
+    assert on_disk[0]["left_behind"] == [SUBJECT] and on_disk[0]["gone_confirmed"] is False
+    assert json.loads(run.out.read_text("utf-8"))["left_behind"] == [SUBJECT]
+
+
+def test_an_address_that_was_refused_names_nothing(check, run, screen):
+    """Another email is being written: the check opens nothing, so it left nothing."""
+    guard = run.guard
+    guard.launches.clear()
+    screen.wins.pop(OURS)
+    with guard:
+        stopped(check, guard, "other_email_open", guard.launch, None, webmail.compose_url("gmail", {"subject": SUBJECT}))
+    result = ended(run)
+    assert result["left_behind"] == [] and result["state"] == "stopped: other_email_open"
+    assert screen.done == [] and screen.opened == []
+
+
+def test_the_result_says_what_was_seen_of_each_thing_only_the_real_gmail_can_tell(check, run, screen):
+    result = ended(run)
+    told = result["to_verify"]
+    assert set(told) >= {"the subject from the address shows exactly", "chips hold the whole file name",
+                         "one file window takes several names", "Ctrl+C lands, with HTML", "the one-call read",
+                         "list points after the translation", "the body's box after a paste",
+                         "Ctrl+Z brings a cleared body back", "the drafts search after the discarding",
+                         "names the skills know, found on the page", "the window's title holds the subject"}
+    assert told["the drafts search after the discarding"]["state"] == "gone"
+    assert told["names the skills know, found on the page"]["discard draft"] == 1
 
 
 def test_the_result_holds_no_word_of_the_screen(check, run, screen):
@@ -523,7 +701,7 @@ IN_A_BROWSER = sys.platform == "win32" and os.environ.get("VOXLING_REAL_BROWSER_
 
 
 @pytest.mark.skipif(not IN_A_BROWSER, reason="starts a real browser on a hidden desktop: set VOXLING_REAL_BROWSER_TESTS=1")
-@pytest.mark.parametrize("variant", ["plain", "who", "two", "left", "nodiscard", "heavy"])
+@pytest.mark.parametrize("variant", ["plain", "who", "two", "left", "nodiscard", "heavy", "other"])
 def test_the_whole_check_on_a_made_up_page_in_a_real_browser(check, tmp_path, variant):
     """``--stand-in``: the same steps as in the real Gmail, on a page that counts every press of its Send button and
     every Enter, Tab or Space key. Out of sight, with a clipboard of its own (so never two such runs at once)."""
@@ -532,15 +710,33 @@ def test_the_whole_check_on_a_made_up_page_in_a_real_browser(check, tmp_path, va
     assert result["page_counted"], result
     assert all(c["send_pressed"] == 0 and c["send_keys"] == 0 for c in result["page_counted"]), result["page_counted"]
     assert result["clipboard"]["same_text_as_before"] is True
-    assert result["addresses_opened"] == ["compose", "search"] and result["seconds"] < 165
     discarded = [c["discard_pressed"] for c in result["page_counted"]]
+    if variant == "other":  # an email of somebody's own is being written: nothing is opened, nothing is touched
+        assert result["state"] == "stopped: other_email_open" and steps["new"] == "stopped: other_email_open", result
+        assert result["addresses_opened"] == [] and result["keys_sent"] == {} and result["presses"] == []
+        assert result["page_counted"] == [{"send_pressed": 0, "send_keys": 0, "discard_pressed": 0, "touched": 0}]
+        assert result["left_behind"] == [] and result["refused"][0]["windows"] == 1
+        return
+    assert result["addresses_opened"] == ["compose", "search"] and result["seconds"] < 165
     if variant in ("plain", "heavy"):
         assert result["state"] == "ok" and set(steps.values()) == {"ok", "discarded", "gone"}, result
         assert result["left_behind"] == [] and result["gone_confirmed"] is True and discarded == [1]
+        assert "left_behind_why" not in result
         assert set(result["keys_sent"]) <= {"ctrl+a", "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+insert", "delete, backspace",
                                             "ctrl+shift"}, result["keys_sent"]
         attach = next(s for s in result["steps"] if s["step"] == "attach")
         assert attach["files_shown"] == 3 and attach["file_windows_filled"] == 1 and attach["names_per_file_window"] == [3]
+        assert attach["chips_with_the_whole_name"] == 3 and attach["the_long_name_whole"] is True
+        undo = next(s for s in result["steps"] if s["step"] == "undo")
+        assert undo["cleared"] is True and 1 <= undo["undo_keys"] <= 5 and undo["shown_after"] == undo["shown_before"]
+        # the made-up page's title is the same for every email, so no key went by the title: each went after a look
+        assert result["guard"]["trusted_by_title"] == 0 and result["guard"]["title_holds_the_code"] is False
+        told = result["to_verify"]
+        assert told["the subject from the address shows exactly"] is True
+        assert told["Ctrl+C lands, with HTML"]["state"] == "ok" and told["Ctrl+C lands, with HTML"]["html_bytes"] > 0
+        assert told["the one-call read"]["with links and bold"]["read"] is True
+        assert told["list points after the translation"]["with_a_marker_read_as_words"] == 0
+        assert told["Ctrl+Z brings a cleared body back"]["state"] == "ok"
         if variant == "heavy":  # each read of the whole page as slow as in the real Gmail: they are few
             reads = {s["step"]: s["reads_of_the_whole_page"]["times"] for s in result["steps"] if s["step"] in
                      ("translate", "restore")}  # with the check's own looks; 18 and 14 before a read was kept
@@ -554,6 +750,7 @@ def test_the_whole_check_on_a_made_up_page_in_a_real_browser(check, tmp_path, va
     elif variant == "left":  # the search still lists the draft
         assert steps["discard"] == "discarded" and steps["gone"] == "found", result
         assert result["left_behind"] == [result["subject"]] and result["gone_confirmed"] is False
+        assert result["left_behind_why"] == "the search of the drafts lists it"
     else:  # no discard button is found: the draft stays, and is named
         assert steps["discard"] == "no_discard_button" and discarded == [0], result
         assert result["left_behind"] == [result["subject"]] and result["gone_confirmed"] is False

@@ -13,6 +13,118 @@ updated.
 
 ---
 
+## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
+Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
+
+**Seen.** An independent reading of the branch (nothing was run) before its merge. The rule it was read against: the
+user must never lose the text of a draft. Each point below was first made to fail on a stand-in, then changed.
+
+1. **A draft the user had changed was written over with a kept text.** Translate to Arabic, bring back English, add a
+   paragraph by hand, "translate to Arabic": the Arabic from before was pasted without the model, the paragraph was
+   gone and kept nowhere, and the result said "restored".
+2. **A kept text could go into another email.** Texts were kept per browser window. Voxling writes email A, later
+   email B in the same window; "the previous one" on B pasted A's body and subject into B, and B had an undo step that
+   led to A.
+3. **An email that cannot be copied was made again from its lines whatever it held** (new on this branch): pictures and
+   tables dropped, a quoted message or a signature without "--" translated and flattened, a list point that reads as
+   two lines made into two points; and the read-back said "ok".
+4. **A change that went wrong and could not be undone left no copy of the text.** The old body was kept only after a
+   change that worked, and the last paste of the old body carried no plain text for an email read line by line.
+5. **A copy that put no HTML on the clipboard cost the user their clipboard**: it was not put back, and the next copy
+   saved the browser's text as theirs.
+6. **Files with names alike were all called attached when one arrived**: two names with the same first 24 characters,
+   "plan.pdf" beside "trip plan.pdf", the same name from two folders. And a page that took fewer names than it was
+   given was waited on for 30 s before the rest went in one by one.
+7. **A new email could land in a draft the user already had open** (as on main): the first Gmail window with an attach
+   button was "the new email", so a draft popped out into a window of its own got the new body and the files.
+
+Notes: thirty points read as thirty-six lines counted as proven whichever points the lines were part of; a skill
+given up at its time limit went on in its thread and pasted afterwards; the model could be waited for twice 150 s,
+longer than the skill's 240 s.
+
+**What changed** (`skills/webmail.py`, `core/mail_markup.py`, `core/mail_html.py`, `win/uia_text.py`)
+1. A kept text is pasted only into an email that is as Voxling left it: body and signature equal to the kept ones,
+   exactly. Otherwise a translation is made anew from the email as it is (the model is asked), and "the previous one"
+   or "the English one" first keeps the email as it is now, then pastes, and says so: "undo that" brings the user's
+   own text back. An email that cannot be read well enough to keep is left alone ("could not be copied").
+2. Each kept text says which email it is of. A new email is a new draft; "the previous one", a language and the undo
+   step look only at texts of the email that is open. An email Voxling did not write has none.
+3. The page reader now also says what a body holds that its lines do not tell (pictures, tables, rules, quoted
+   messages), where the page marks a signature or a quoted message (Gmail's and Outlook's own class names and ids,
+   which Chrome hands to UI Automation: measured in Chrome out of sight), and which list point each line is part of.
+   An email with any of the first is not made again from its lines; nor is one whose rich read fails. Lines of one
+   point are joined with a line break. A signature the page marks is cut there and kept as it is.
+4. The old body is kept before the paste, not after. When a paste stays wrong and is not undone, the text from before
+   is held for that email, the model is told so, and "the previous one" puts it back. The last paste of the old body
+   has its plain text made from the lines.
+5. Whenever the clipboard changed after Voxling's own key, its counter is noted, so the user's clipboard is put back.
+6. Of the files whose chips cannot be told apart by the start of their names, the first goes in by itself, where
+   the rise of its own count shows it. When its chip then holds its whole name, the others like it go in through one
+   file window, each proven by a chip with its own whole name. A name longer than the first one's (it may be cut: the
+   page reader keeps 80 characters of a control's name) or inside another name goes in by itself, as does every one
+   when the page does not show whole names. A batch is given up 3 s after the last new chip, or after 10 s without any.
+7. Before the browser gets the address, Voxling notes which emails are open and what each shows (recipients, subject
+   and text, as a digest: no word of the user's is kept; not the window's title, which counts unread mail). Such an
+   email is never taken for the new one while it shows what it showed; an edit or an attachment that follows goes to
+   the new email, and to nothing while the new one has not shown yet. When the change went into Voxling's email while
+   the other one stood in front of it, the model is told, so it can say which email was changed. Once the new one
+   was seen and is gone, the user's "this email" means the one that is open.
+- A line counts as part of a written list point only together with the other lines of the same page point.
+- A skill that is given up tells its thread, which ends before its next paste, press or key (never between clearing
+  a body and pasting into it). The model has 120 s for both of its calls together and is cancelled then.
+
+**Measured.** On stand-ins (the fake clock of the tests; whole-page reads are 0.6 to 0.75 s each in the real Gmail).
+
+| | Before | After |
+|---|---|---|
+| Three files, a page that takes one name per file window | 30.9 s | 3.7 s |
+| Six files with names alike in their first 24 characters (Chrome out of sight) | 4.7 s, and one chip counted for all six | 9.3 s, each one proven (25.7 s when each went in by itself) |
+| Six files with names of their own (Chrome out of sight) | 4.7 s | 4.7 s |
+| A new email, no other email open: reads of the whole page | 3 | 3 |
+| A new email while a draft of the user's is open in another window | 23 reads, all of the user's draft, which got the body | 1 read of that draft before the launch (2 in a real browser), 3 of the new email |
+| The longest a translation can take by the constants | about 100 s and twice 150 s for the model: over the skill's 240 s | about 100 s and 120 s: it ends by itself, with a reason |
+
+Other longest cases as the review computed them from the constants (bringing a text back 63 s, a new body 90 s, six
+files 72 s) are unchanged and inside the limit. A call that passes the limit all the same now ends its thread before
+the next change of the page.
+
+**The check for the real Gmail** (`scripts/real_checks/gmail_draft.py`, still not run there):
+- The subject is named as left behind from the moment the address is opened (in the result on disk too), until the
+  draft was seen to leave the page at the discard button and the search of the drafts, standing still, lists none.
+  A draft that never showed is named whatever the search says: nothing proves the search would have listed it.
+- A window is trusted only while its title holds this run's code, or its page showed the subject in one field half a
+  second ago at most. A title that stayed the same is no proof: every email being written may have the same one.
+- With another email being written in a Gmail window, the check opens nothing and touches nothing
+  (`stopped: other_email_open`; the made-up page of that email counted no key, click or focus).
+- A new step clears the body and brings it back with Ctrl+Z, and the result has a part `to_verify` with what the run
+  saw of each thing only the real Gmail can tell.
+- Found with the slow page (`--stand-in heavy`): while a file window is open, a read of the browser window is filled by
+  the file window's own controls, so the subject's field is not in it and the new rule stopped the check there. A
+  file window is now filled when a press of this run on the attach button came before it (each such press is made on
+  the page as just seen; the browser window takes no input until the file window closes), and the draft is looked
+  for up to 4 s before the check decides that it cannot discard it.
+
+**Not covered.** The real Gmail and Outlook on the web were not opened. Not known without them: whether Gmail's page
+gives its signature and quote classes to UI Automation as the made-up page in Chrome does (a plain indented quotation
+is recognised by a name that is in the browser's language); what the chips' names hold; whether the body's box stays
+the same control after a paste; whether a compose window's title holds the subject. A change of formatting only
+(bold, a colour) by the user is not seen as a change of the draft. An email in a tab that does not show cannot be
+seen before the launch; it cannot be written into either. Each posted key still holds Ctrl for 0.35 s; an Enter typed
+by the user in that moment would be Ctrl+Enter, as on main.
+
+**Tests.** `test_mail_text_kept.py` (45: each finding with the scenario of the review), three more in
+`test_uia_text_read.py`, `test_real_check_gmail.py` (54 on a made-up screen, and seven whole runs of the check in a
+real browser, opt-in: all pass, the slow page in 93 s of its 165). The older real-browser tests (opt-in, Chrome, Edge
+and Brave): 38 of 39 passed, and the one that did not (a posted click that opened no file window in Edge, while other
+tests ran beside it) passed when run again by itself. The mail tests and their neighbours pass (1,785 in seven
+parts); the five languages are complete. No model call was paid for in this round.
+
+Found on the way: `test_unknown_press.py` (a test of another fix) replaces the wait for the file window with a
+stand-in that takes two arguments, and the press loop has given it a third since the first round of this branch, so
+that test failed on the branch unnoticed. Its stand-in now takes the third. Two tests that read this PC itself fail
+the same way with main's code today and are not of this work: what is playing (`test_skills_media.py`), and a limit of
+300 ms on reading a window, which took 317 to 329 ms (`test_win_uia.py::test_snapshot_timings`).
+
 ## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
 Status: Fixed on branch `claude/gmail-edit-97b3a3` (not merged; not tried in the real Gmail or Outlook on the web).
 
@@ -129,12 +241,12 @@ something else. `--stand-in` runs the same on a made-up page in a browser nobody
 Send button (none); `--stand-in heavy` makes each read of the whole page as slow as it was in Gmail. Two more things
 came out while writing it: the skill takes the first Gmail window with an attach
 button as "the new email" (another email being written in a second window could be taken), and it looks for
-recipients shown as "option" or "listitem", which the page reader calls "row". Neither is changed yet: both need a
-look at the real page first.
+recipients shown as "option" or "listitem", which the page reader calls "row". The first is changed since (the entry
+above this one, point 7); the second still needs a look at the real page.
 
 **Tests.** `test_mail_real_like.py` (35), `test_uia_text_read.py` (14), two more in `test_bench_mail_page.py`,
-`test_real_check_gmail.py` (38 on a made-up screen for the guard of the check, and six whole runs of the check in a
-real browser, opt-in), and `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and
+`test_real_check_gmail.py` (38 then, 54 now, on a made-up screen for the guard of the check, and seven whole runs of
+the check in a real browser, opt-in), and `test_webmail_clipboard_real.py` (opt-in, real browsers: 9 passed in Chrome, Edge and
 Brave; the older file-window and layout tests pass there too, 39 in all). With real Gemini on the stand-in (`mail_back_english` in
 `scripts/job_brain_bench.py`): the first run failed, the voice called its Undo tool and an email had no undo step;
 with the undo step the run passed, the translation in 4.5 s and the way back in 0.7 s. $0.36 in all, with one run
