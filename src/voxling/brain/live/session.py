@@ -211,6 +211,14 @@ STUCK_TEXT = ("(Voxling: the user's request is stuck: \"{request}\". {why}Stop w
               "({status}){left}, and ask whether to try again. Never say it is done. Then wait for their answer.)")
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
 TIMING_FRESH_S = 15.0  # a sign the user stopped speaking older than this is not about the line just finished
+# Microphone audio kept during a drop goes out in one burst when the connection is back (``gemini._send_away``). The
+# service writes it out no slower than it was said, and a line can come this long after its words (as ``LATE_LINE_S``
+# in tools.py): a line that begins within that time may come from the kept audio. The kept audio can begin a little
+# before the drop was noticed (what had not gone out yet). Measured on the real service, 24 Dec 2026
+# (scripts/reconnect_probe.py): of 9.2 s sent in one piece, speech was reported 1.4 s after it went out and its line
+# was written 2.1 s after; the time allowed here for that burst is 12.2 s.
+KEPT_WRITTEN_S = 3.0
+KEPT_MARGIN_S = 0.5
 NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
 # A spoken request was heard to its end (a final line), but room noise keeps the speech detectors "on", so
 # the service never ends the user's turn and never answers (the PDF count sat 43 s in silence until the user
@@ -648,6 +656,12 @@ class LiveSession:
         self._reconnecting = False
         self._reconnects = 0  # the connection dropped and was restored this often in this conversation
         self._back_at: float | None = None  # it came back then, and the user has not heard so from the model yet
+        self._away_at: float | None = None  # the voice connection went away then (a drop, or Voxling's own renewal)
+        # Microphone audio kept during that time went out when it came back (``GeminiLiveBackend.kept_s``): (since
+        # when Voxling could not be heard, until when a line may still be written out of that audio).
+        self._kept: tuple[float, float] | None = None
+        self._line_kept: float | None = None  # the line being written out began in that time: since when (else None)
+        self._limit_asked_at = 0.0
         self._away_results = 0  # tool results sent while it was away: they carry the job on by themselves
         self._error = ""
         self._started_at = 0.0
@@ -1515,6 +1529,7 @@ class LiveSession:
         elif k == "transcript_in":
             if ev.text.strip() and not self._in_line.strip():
                 self.overheard.line_begins(self._reply_since is not None)
+                self._line_kept = self._kept_from(now)
             self._in_line += ev.text
             self._last_activity = now
             self._activity_at = now
@@ -1668,6 +1683,8 @@ class LiveSession:
                 self._usage.add(ev.usage)
                 self._book(ev.usage)
         elif k == "reconnecting":
+            if self._away_at is None:
+                self._away_at = now
             if self._renewing:
                 pass  # Voxling's own doing (``_start_again``), not a dropped connection
             elif not self._reconnecting:
@@ -1682,6 +1699,7 @@ class LiveSession:
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
+            self._note_kept(now)
             if self._renewing:
                 self._started_again()
             elif self._reconnecting:
@@ -2602,9 +2620,41 @@ class LiveSession:
             parts.append(f"Keep speaking {self._speak_as()}, as before.")
         return ("[Voxling] " + "\n".join(parts)) if parts else ""
 
+    def _note_kept(self, now: float) -> None:
+        """The connection is back. Did microphone audio of the time it was away go out with it? Then the lines written
+        out of that audio are marked (``_kept_from``): the user said them when Voxling could not be heard."""
+        away, self._away_at = self._away_at, None
+        try:
+            kept = float(getattr(self.d.backend, "kept_s", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            kept = 0.0
+        if kept <= 0.0:
+            return
+        since = min(now - kept, away if away is not None else now) - KEPT_MARGIN_S
+        until = now + kept + KEPT_WRITTEN_S
+        if self._kept is not None and self._kept[1] >= now:  # a second drop before the first one's words were out
+            since = min(since, self._kept[0])
+        self._kept = (since, until)
+        log.info("live: %.1f s of kept microphone audio went out; lines from it answer no question raised meanwhile",
+                 kept)
+
+    def _kept_from(self, now: float) -> float | None:
+        """A line of the user's begins to be written out now. Since when Voxling could not be heard, when the line may
+        come from microphone audio kept during a drop; None for a line said to a connection that was there."""
+        kept = self._kept
+        if kept is None:
+            return None
+        if now > kept[1]:
+            self._kept = None
+            return None
+        return kept[0]
+
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
         self._in_line = ""
+        kept: float | None = None
+        if line:
+            kept, self._line_kept = self._line_kept, None
         if line and not self.overheard.nothing_said(line):
             self._user_goes_on()
             self.d.events.caption("you", line, True)
@@ -2613,8 +2663,13 @@ class LiveSession:
             self._line_n += 1
             self._asked_words = f"{self._asked_words} {line}".strip() if self._line_piece else line
             self._may_speak = keep.may_speak(line, self._may_speak)
-            if self._limit_ask is not None and self._limit_reply(line):
+            if self._limit_ask is not None and (said := self._limit_answer(line)) is not None:
                 self._history.record("heard", line)
+                if kept is not None and self._limit_asked_at >= kept:
+                    # Said while the connection was away: they had not heard this question. It stays open.
+                    log.info("live: a line kept from a drop does not answer the limit question")
+                    return
+                self._answer_limit(said == "yes", "voice")
                 return  # the answer to the limit question, not a new request
             switch = self._phrase_switch(line)
             if switch is not None:
@@ -2630,7 +2685,10 @@ class LiveSession:
                 self._spawn(self._local_memory(line))
             asked, before = self._timing_asking(), self._unanswered(line)
             only_stop = stops_the_voice(line) and self._only_talks()
-            self.tools.on_user_line(line)
+            if kept is None:
+                self.tools.on_user_line(line)
+            else:  # it may come from audio kept during a drop: no answer to what was asked meanwhile
+                self.tools.on_user_line(line, kept_from=kept)
             self._new_job(before or line, answer=self._timing_answered(asked))
             self._owed = before
             if only_stop:
@@ -2990,9 +3048,11 @@ class LiveSession:
 
     async def whole_request_done(self, words: str, job: str, step: str) -> bool:
         """A worker's job starts with the one step the voice named for it. Is that step, once it has worked,
-        everything the user asked for? Then the job ends when the step has read back what it did, with no reply of
-        the worker's model (2.0-2.5 s on 24 Dec 2026). Asked while the step runs. Only a clear yes of the decision
-        model counts; anything else leaves the rest to the worker's model."""
+        everything the user asked for? One of the things a job needs to end with no reply of the worker's model
+        (2.0-2.5 s on 24 Dec 2026); the others are the step's own read-back, the look at the end, and
+        ``end_covers`` once the result is in. Asked while the step runs, so it knows the step and its arguments but
+        not its result. Only a clear yes of the decision model counts; anything else leaves the rest to the worker's
+        model."""
         from ..decide import Question, ask_or_none
         from .final_look import DRAFT_RULE
 
@@ -3019,6 +3079,16 @@ class LiveSession:
                  "yes" if p is not None and p >= WHOLE_AT else "not clearly",
                  "no answer" if p is None else f"{p:.2f}", (time.perf_counter() - began) * 1000)
         return p is not None and p >= WHOLE_AT
+
+    async def end_covers(self, begun: Any, job: str, end: Any) -> bool:
+        """A worker's job is about to end with no reply of its model after its last step (the step the voice named, or
+        the steps the planner declared its last). The steps' results are in and Voxling has read back what is there:
+        is everything the request asks for among it? The planner would have read those results in the reply that is
+        saved here; this is what stands in for that reading. Only a clear yes counts (``final_look.YES_AT``)."""
+        begun = begun if isinstance(begun, dict) else {}
+        request = str(begun.get("request") or job)
+        text = f"{request}\n(The job, in Voxling's words: {job})" if request != job else job
+        return await self.final.covers(text, end) == "yes"
 
     def job_timed(self, out: Any) -> None:
         """A worker's job ended: the seconds its model took go into the open request's timing line."""
@@ -4390,6 +4460,11 @@ class LiveSession:
                 log.debug("live: opening the worker's connection ahead failed", exc_info=True)
         else:
             self._quiet_at = now
+        try:
+            self.tools.read_ahead()  # ... and the window in front is read, for the job that may follow
+        except Exception:  # noqa: BLE001
+            log.debug("live: reading the window ahead failed", exc_info=True)
+        if not started:
             if self._timing is not None:
                 self._timing.heard(now)
 
@@ -4678,6 +4753,7 @@ class LiveSession:
         step = spending.raise_step(status.limit)
         log.info("live: the conversation spending limit is reached; asking whether to raise it")
         self._limit_ask = (status, step)
+        self._limit_asked_at = now
         wait = float(getattr(self.d.settings, "confirm_timeout_s", 30) or 30)
         self._limit_ask_until = now + max(5.0, wait) + LIMIT_ASK_SPOKEN_S
         self._spend_say = None
@@ -4706,8 +4782,9 @@ class LiveSession:
             return
         self._answer_limit(bool(approved), "click")  # "Not now", or the pill's own time ran out
 
-    def _limit_reply(self, line: str) -> bool:
-        """A line the user said while Voxling asks about the limit: True when it answered it."""
+    @staticmethod
+    def _limit_answer(line: str) -> str | None:
+        """What a line says to the question about the limit: "yes", "no", or None (it does not answer it)."""
         from .tools import _fold_arabic, spoken_answer
 
         answer = spoken_answer(line)
@@ -4715,6 +4792,11 @@ class LiveSession:
             folded = " " + " ".join(re.split(r"[^\w']+", _fold_arabic(line))) + " "
             if len(folded.split()) <= 12 and any(f" {_fold_arabic(p)} " in folded for p in _KEEP_GOING):
                 answer = "yes"
+        return answer
+
+    def _limit_reply(self, line: str) -> bool:
+        """A line the user said while Voxling asks about the limit: True when it answered it."""
+        answer = self._limit_answer(line)
         if answer is None:
             return False
         self._answer_limit(answer == "yes", "voice")

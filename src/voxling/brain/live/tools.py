@@ -363,10 +363,21 @@ BRAIN_TASK = ToolSpec(
     blocking=False,
 )
 # How long a job waits for the controls of the window in front before its model is asked (24 Dec 2026: 0 to 2.0 s,
-# 0.6 s in the middle, went by before every job's first request). Not read by then: the job starts with the window's
-# name alone. The strong worker never clicks controls itself (``job_worker._clicks_in_an_app``: that goes to the screen
-# worker, which reads the window on its own), and it can call look when it needs them.
+# 0.6 s in the middle, went by before every job's first request). The read starts when the user starts to speak and
+# again when they stop (``read_ahead``), so at the hand-over it is done or under way, and this is what is left of the
+# wait. Not read by then: the controls as they were read up to ``AHEAD_MAX_AGE_S`` ago while the same window is in
+# front and nothing has acted since, said to be that old; else the window's name alone. The strong worker never clicks
+# controls itself (``job_worker._clicks_in_an_app``: that goes to the screen worker, which reads the window on its
+# own), and it can call look when it needs them.
 BACKGROUND_S = 0.5
+AHEAD_FRESH_S = 3.0  # a read this new is not made again when the user starts or stops speaking
+AHEAD_MAX_AGE_S = 10.0
+# The skills the voice may name in a hand-over (``BRAIN_TASK``): each makes one whole thing in one call and reads back
+# what it made. Anything else it names is planned by the worker's model, as before; so is a call that deletes or
+# changes something that is there.
+NAMED_SKILLS = frozenset({"office.calendar_event", "web.mail_draft", "web.mail_with_files", "web.articles_to_docs",
+                          "office.word_many", "office.excel_to_word"})
+_NAMED_NEVER = frozenset({"delete", "change", "remove", "cancel", "send"})
 # The id of the live tool call running now, so a job it starts can answer that call in parts (interim results,
 # ``LiveSession.job_update``). Set by the session around each call.
 TOOL_CALL: contextvars.ContextVar[str] = contextvars.ContextVar("voxling_live_tool_call", default="")
@@ -3546,8 +3557,10 @@ class LiveTools:
         except Exception:  # noqa: BLE001
             return ""
 
-    def on_user_line(self, text: str) -> None:
-        """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
+    def on_user_line(self, text: str, *, kept_from: float | None = None) -> None:
+        """A finished line the user said (or typed). A clear yes or no answers a waiting step. ``kept_from``: the line
+        may come from microphone audio kept while the voice connection was away, and Voxling could not be heard since
+        then (``LiveSession._kept_from``). Such a line answers no question raised since: the user had not heard it."""
         self.last_user_line = (text, self.h.clock())
         self._copied = False  # a new line, a new request: what it may type is judged afresh
         self.user_lines.append(text)
@@ -3569,6 +3582,13 @@ class LiveTools:
                     self.skills.drafts.requested_time = self._calendar["start"]
             else:
                 self._calendar = {}
+            return
+        if kept_from is not None and pc.raised_at >= kept_from:
+            # 24 Dec 2026 review: a "yes" said to the room during a drop, sent on when the connection came back, would
+            # have allowed a step whose question went up meanwhile. Nothing risky runs without their yes to that very
+            # question: this line is no answer, the question stays up, and the voice asks it.
+            log.info("live: a line kept from a drop is no answer to a question raised while the voice was away")
+            self._old_line = self.last_user_line
             return
         words, when = self._said_since(pc, text)
         if when == "before":
@@ -4570,9 +4590,13 @@ class LiveTools:
         raise ValueError('op must be "delegate", "status" or "stop".')
 
     def _named_step(self, args: dict) -> tuple[str, dict] | None:
-        """The skill and arguments the voice named in its hand-over (``BRAIN_TASK``), when both can be read: a skill
-        that exists, and arguments that are an object. None for anything else: the worker's model plans, as before."""
+        """The skill and arguments the voice named in its hand-over (``BRAIN_TASK``), when they may start at once: a
+        skill that exists and may be named (``NAMED_SKILLS``), arguments that are an object and make something new, and
+        a step whose own sentence is what the user asked for (judged against their words as a skill call of the voice's
+        own is, ``Asked.before_step``: the hand-over's free text was judged before, but the skill and its arguments
+        are what runs). None for anything else: the worker's model plans, as before."""
         from ...skills.runner import parse_args_text
+        from .asked import RUN as ASKED_FOR, judge as asked_for
 
         if not self.job_brain or self.lean or not args.get("skill"):
             return None
@@ -4582,8 +4606,43 @@ class LiveTools:
             log.info("live: the hand-over named a step that cannot be read (%s); the worker plans",
                      "no such skill" if not name else "its arguments")
             return None
+        inner = dict(inner)
+        if name not in NAMED_SKILLS or str(inner.get("action") or "").strip().lower() in _NAMED_NEVER:
+            log.info("live: the hand-over named a step that is not one to start by name (%s); the worker plans", name)
+            return None
+        lines = list(getattr(self.asked, "lines", None) or [])
+        if lines:
+            try:
+                sentence = self._step_sentence(name, inner)
+                verdict = asked_for(f"{name.replace('.', ' ').replace('_', ' ')}. {sentence}", lines)
+            except Exception:  # noqa: BLE001 - not judged is not allowed
+                log.warning("live: judging the named step failed; the worker plans", exc_info=True)
+                return None
+            if verdict.what != ASKED_FOR:
+                log.info("live: the step the hand-over named is not clearly what the user asked for (%s); the worker "
+                         "plans", verdict.what)
+                return None
         log.info("live: the hand-over names its one step (%s): it starts at once", name)
-        return name, dict(inner)
+        return name, inner
+
+    def read_ahead(self) -> None:
+        """The user started or stopped speaking: read the controls of the window in front now, in the background, so a
+        job handed over in a moment finds them read (``_job_background`` then waits ``BACKGROUND_S`` at most for what is
+        left). Nothing is read while a job or a step runs, while a read is under way, or when one is ``AHEAD_FRESH_S``
+        new. It never waits and never fails."""
+        if not self.job_brain or self.lean or not self._idle():
+            return
+        inflight = self._inflight
+        if inflight is not None and not inflight.done():
+            return
+        cached = self._cache
+        if cached is not None and self.h.clock() - cached.t < AHEAD_FRESH_S:
+            return
+        try:
+            read = asyncio.ensure_future(self._background_observe())
+        except RuntimeError:  # no loop: nothing to read on
+            return
+        read.add_done_callback(_quiet_outcome)
 
     def warm_worker(self) -> None:
         """Open the worker's connection to Google now, so a job's first request finds it open (``GeminiWorkerModel.warm``).
@@ -4714,6 +4773,16 @@ class LiveTools:
                 window = await asyncio.wait_for(asyncio.to_thread(self.h.deps.shell.foreground), BACKGROUND_S)
             except Exception:  # noqa: BLE001 - the job starts without it
                 window = None
+            earlier = self._cache
+            age = self.h.clock() - earlier.t if earlier is not None else 0.0
+            if (window is not None and not window.own and earlier is not None and earlier.table is not None
+                    and earlier.window is not None and age <= AHEAD_MAX_AGE_S and self._cache_usable(earlier, window)):
+                # Read while the user was speaking; the screen has changed a little since (or this read is slow).
+                log.info("job worker: the window's controls were not read in %.2f s; the job starts with those read "
+                         "%.1f s ago", time.perf_counter() - began, age)
+                self._tell(earlier)
+                return (f"[Voxling] {screen_sentence(window)} Its controls as they were {max(1, round(age))} s ago "
+                        f"(call look for how they are now). {controls_text(earlier)}")
             log.info("job worker: the window's controls were not read in %.2f s; the job starts with its name%s",
                      time.perf_counter() - began, "" if window is not None else " unknown")
             return "" if window is None or window.own else f"[Voxling] {screen_sentence(window)}"
@@ -4821,6 +4890,9 @@ class LiveTools:
         except Exception as exc:
             log.warning("job worker failed: %s", type(exc).__name__)
             out = job_worker.JobOutcome("failed", "Voxling's worker could not reach its model.")
+            # What its steps made before that stays in the outcome: the note names it, and a follow-up knows it.
+            out.record = getattr(worker, "record", None)
+            out.steps = len(getattr(worker, "_log", None) or [])
         finally:
             job_worker.RULES_READ.reset(rules)
             job_worker.IN_WORKER.reset(token)

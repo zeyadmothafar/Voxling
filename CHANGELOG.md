@@ -204,21 +204,31 @@ draft releases.
   work now starts as soon as Voxling has understood you: in trials about 0.3
   seconds after your last word, where it used to wait 2 to 3 seconds for its
   planning model to name a step your words had already named. You hear the result
-  within about a second of the work being done and read back, instead of 2 to 3
-  seconds later. Jobs of several steps lose that wait at their end too when the
-  last step has read back what it made. A job no longer waits more than half a
-  second for the window in front to be read, and a planning request Google does
-  not start to answer within 4 seconds is asked a second time.
-- **A dropped connection comes back in about 2 seconds.** On 24 December it took
+  within about a second of the work being done, instead of 2 to 3 seconds later.
+  It ends that quickly only when the result was read back and Voxling's decision
+  model agrees that it is everything you asked for; otherwise the planning model
+  reads the result first, as before. Jobs of several steps lose the wait at
+  their end in the same way. The window in front is now read while you speak,
+  so a job waits half a second at most for it.
+- **Fewer jobs fail on a bad moment of the network.** A planning request that
+  fails before Google answers (the network changed, or Google was busy) is asked
+  once more. One that Google does not start to answer within 4 seconds is sent
+  a second time, at most once in a job and about once in ten requests, and only
+  on the standard planning model. When the planning model cannot be reached
+  after a step has run, you are still told what that step made.
+- **A dropped connection comes back in 2 to 3 seconds.** On 24 December it took
   18: Voxling kept asking Google for the old session, which Google refused four
-  times. Now a new session that carries the conversation starts at once. What you
-  say while the connection is away is kept (up to 10 seconds) and heard when it is
-  back. A job that keeps running meanwhile is not started a second time, and one
-  that ended meanwhile is told once and no longer also called unfinished.
+  times. Now a new session that carries the conversation is ready beside the old
+  one and is used as soon as Google refuses, or after a second of waiting. What
+  you say while the connection is away is kept (up to 10 seconds) and heard when
+  it is back. A "yes" said in that time never answers a question Voxling asked
+  meanwhile, since you could not hear it: Voxling asks you again. A job that
+  keeps running meanwhile is not started a second time, and one that ended
+  meanwhile is told once and no longer also called unfinished.
 - **Reading text from the screen recovers by itself.** Two slow answers from
-  Windows used to switch it off until Voxling was started again. Now it works
-  again as soon as Windows answers. Reading a window's controls is tried again
-  when Windows refuses it at start-up.
+  Windows, or one at start-up, used to switch it off until Voxling was started
+  again. Now it works again as soon as Windows answers. Reading a window's
+  controls is tried again when Windows refuses it at start-up.
 
 - **"The same on my Gmail calendar" makes the event there.** An event was made in
   Teams and deleted again; asked for the same one in Google Calendar, Voxling said

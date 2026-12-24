@@ -18,6 +18,7 @@ The worker never talks to the user. Its calls are booked in the ledger as this c
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextvars
 import json
 import logging
@@ -51,8 +52,27 @@ REQUEST_S = 60.0
 # come after 1.7-3.4 s (median 2.2 s, cached or not), and the reply is whole 0.03 s later; 2 of 16 replies took 5 and
 # 13 s to start. No first byte after this long: the same request goes out once more, and whichever starts first counts.
 HEDGE_S = 4.0
+# A second send is a second bill, so it is kept rare. Only a model whose start times were measured, and for which
+# this time is rarely reached, has a time at all. The others are never sent twice: neon started 2 replies after 2.7 and
+# 5.2 s the same day (4 s would have sent one of the two again, at $0.09 each), and the lean worker's flash-lite starts
+# in 0.7-1.8 s (8 replies) and has not needed it. On a day when replies start slowly the time grows
+# with them: never sooner than ``HEDGE_SLOW`` times what this conversation's last replies took to start. And one job
+# sends at most ``HEDGES_PER_JOB`` requests a second time. Both sends are booked in full (``JobWorker._steps``).
+HEDGE_AFTER_S = {"gemini-4-hydrogen": HEDGE_S}
+HEDGE_SLOW = 2.0
+HEDGES_PER_JOB = 1
+# ... and a conversation at most one, plus one for every ``HEDGE_ONE_IN`` requests it has made: whatever the service
+# does, second sends add at most about a tenth to the worker's requests.
+HEDGE_ONE_IN = 10
+# A request that fails before Google has started to answer is asked once more: a kept connection that a change of
+# network cut (it fails within milliseconds), a connection that could not be made, or an answer of "busy". Only while
+# the job has waited no longer than ``RETRY_WITHIN_S`` for this reply; after ``RETRY_PAUSE_S`` for a busy answer.
+RETRY_WITHIN_S = 15.0
+RETRY_PAUSE_S = 0.5
+RETRY_STATUS = (429, 500, 503)
 # httpx lets an idle connection go after 5 s, and a new one cost 0.17-0.22 s more than an open one (same day): it
 # stays open between the steps of a job and between jobs, and ``warm`` opens it before the first request needs it.
+# Google kept an idle connection for the 30, 60 and 85 s tried (scripts/reconnect_probe.py --idle, same day).
 KEEPALIVE_S = 90.0
 WARM_S = 3.0  # opening it, at most
 # The question whether one named step is the whole request, at most. It is asked when the step starts and runs beside
@@ -256,9 +276,14 @@ class GeminiWorkerModel:
         self._cache: tuple[str, str, float] | None = None  # (name, what it holds, usable until)
         self._cache_failed = False
         self.extra_usd = 0.0  # cache storage not yet booked (``take_extra``)
-        self.hedge_s = HEDGE_S
+        # After how long without an answer a request goes out a second time; None: never (``HEDGE_AFTER_S``).
+        self.hedge_s: float | None = HEDGE_AFTER_S.get(model)
+        self.may_hedge = True  # the job's worker says no once the job has had its second sends (``HEDGES_PER_JOB``)
         self.hedges = 0  # requests sent a second time (``_answer``)
+        self.requests = 0  # requests made in this conversation (``HEDGE_ONE_IN``)
+        self.resends = 0  # requests asked once more after a failure before any answer (``_answer``, ``next``)
         self.first_byte_s: float | None = None  # of the last reply: when the service started to answer
+        self._starts: collections.deque[float] = collections.deque(maxlen=5)  # of the last replies
         self._used_at: float | None = None  # when the connection was last used (``warm``)
 
     def _http(self) -> httpx.AsyncClient:
@@ -349,17 +374,29 @@ class GeminiWorkerModel:
                                        headers={"x-goog-api-key": self.key}, json=body)
         return await client.send(request, stream=True)
 
+    def hedge_after(self) -> float | None:
+        """After how long without an answer the request now going out is sent a second time; None: it is not."""
+        if self.hedge_s is None or not self.may_hedge or self.hedges >= 1 + self.requests // HEDGE_ONE_IN:
+            return None
+        if not self._starts:
+            return self.hedge_s
+        usual = sorted(self._starts)[len(self._starts) // 2]
+        return max(self.hedge_s, HEDGE_SLOW * usual)
+
     async def _answer(self, body: dict) -> httpx.Response:
-        """The open response to ``body``. When the service has not started to answer after ``hedge_s``, the same
-        request goes out a second time and the first that starts counts; the other is let go."""
+        """The open response to ``body``. When the service has not started to answer after ``hedge_after()``, the same
+        request goes out a second time and the first that starts counts; the other is let go. A send that fails before
+        any answer (the connection was cut, or could not be made) while no other is out is made once more."""
         began = time.monotonic()
+        self.requests += 1
         tries = [asyncio.ensure_future(self._open(body))]
         winner: asyncio.Future[httpx.Response] | None = None
         try:
-            done, _ = await asyncio.wait(tries, timeout=self.hedge_s)
+            after = self.hedge_after()
+            done, _ = await asyncio.wait(tries, timeout=after)
             if not done:
                 self.hedges += 1
-                log.info("job worker: no answer after %.1f s; the request goes out a second time", self.hedge_s)
+                log.info("job worker: no answer after %.1f s; the request goes out a second time", after)
                 tries.append(asyncio.ensure_future(self._open(body)))
             failed: BaseException | None = None
             refused: asyncio.Future[httpx.Response] | None = None
@@ -369,9 +406,20 @@ class GeminiWorkerModel:
                 for t in done:
                     if t.exception() is not None:
                         failed = t.exception()
+                        if (len(tries) == 1 and isinstance(failed, httpx.TransportError)
+                                and time.monotonic() - began < RETRY_WITHIN_S):
+                            # 24 Dec 2026 review: a connection kept open for the next job and cut by a change of
+                            # network failed within milliseconds, long before the second send, and the job failed.
+                            self.resends += 1
+                            log.info("job worker: the request failed before any answer (%s); it goes out once more",
+                                     type(failed).__name__)
+                            tries.append(asyncio.ensure_future(self._open(body)))
+                            waiting.add(tries[-1])
                     elif t.result().status_code == 200 or not waiting:
                         winner = t
                         self.first_byte_s = time.monotonic() - began
+                        if t.result().status_code == 200:
+                            self._starts.append(self.first_byte_s)
                         return t.result()
                     else:
                         refused = t  # its twin may still answer
@@ -429,14 +477,35 @@ class GeminiWorkerModel:
             await r.aclose()
             self._used_at = time.monotonic()
 
+    async def _asked(self, body: dict) -> tuple[int, dict]:
+        """``_ask``, with an error that came inside a stream that had begun as its status (it used to pass for a reply
+        with nothing in it, and the worker was told to "call the next tool")."""
+        status, data = await self._ask(body)
+        error = data.get("error") if isinstance(data, dict) else None
+        if status == 200 and isinstance(error, dict) and not data.get("candidates"):
+            try:
+                status = int(error.get("code") or 500)
+            except (TypeError, ValueError):
+                status = 500
+            status = status if status >= 400 else 500
+        return status, data
+
     async def next(self, system: str, tools: Sequence[ToolSpec], contents: list[dict]) -> tuple[dict, Usage]:
         """One reply: (the model's content, its usage)."""
         cache, made = await self._cached(system, tools)
+        began = time.monotonic()
         try:
-            status, data = await asyncio.wait_for(self._ask(self.body(system, tools, contents, cache)), REQUEST_S)
+            status, data = await asyncio.wait_for(self._asked(self.body(system, tools, contents, cache)), REQUEST_S)
             if status in (400, 403, 404) and cache:  # the cache is gone (expired early, deleted)
                 self._cache = None
-                status, data = await asyncio.wait_for(self._ask(self.body(system, tools, contents)), REQUEST_S)
+                status, data = await asyncio.wait_for(self._asked(self.body(system, tools, contents)), REQUEST_S)
+            if status in RETRY_STATUS and time.monotonic() - began < RETRY_WITHIN_S:
+                # Busy, or a fault on Google's side: nothing was made of the request, so it is asked once more.
+                self.resends += 1
+                log.info("job worker: Google answered %s; the request is asked once more", status)
+                await asyncio.sleep(RETRY_PAUSE_S)
+                status, data = await asyncio.wait_for(
+                    self._asked(self.body(system, tools, contents, cache if self._cache is not None else "")), REQUEST_S)
         except (httpx.HTTPError, asyncio.TimeoutError) as exc:
             raise WorkerError(f"Google did not answer ({type(exc).__name__}).") from exc
         if status != 200:
@@ -536,6 +605,10 @@ class JobWorker:
         # Is that one step the whole request? (the user's words, the job's text, the step in words) -> yes or no.
         # The session asks the decision model (``LiveSession.whole_request_done``); with nobody to ask, the model decides.
         self.whole: Callable[[str, str, str], Awaitable[bool]] | None = getattr(self._host, "whole_request_done", None)
+        # Before a job ends with no reply of its model after the last step: is everything the request asks for among
+        # what Voxling read back at the end? (what was known at the start, the job's text, the end state) -> yes or no
+        # (``LiveSession.end_covers``). With nobody to ask, the model reads the results and decides.
+        self.covers: Callable[[Any, str, Any], Awaitable[bool]] | None = getattr(self._host, "end_covers", None)
         self._last_end: float | None = None  # when the last step of this job ended
         self._look_s = 0.0  # what the looks at its end took
 
@@ -702,23 +775,45 @@ class JobWorker:
                     else:
                         last["parts"] = list(last.get("parts") or []) + [part]
                 asked_at = time.monotonic()
-                content, usage = await self.model.next(self.system, self.tools, contents)
+                if hasattr(self.model, "may_hedge"):
+                    self.model.may_hedge = out.hedges < HEDGES_PER_JOB
+                try:
+                    content, usage = await self.model.next(self.system, self.tools, contents)
+                except WorkerError:
+                    out.model_s += time.monotonic() - asked_at
+                    if not self._log:
+                        raise  # nothing was done: the job failed, as before
+                    # Steps of this job have run (the one the voice named runs before any reply): what they made is
+                    # read back and told, not lost with the model.
+                    log.warning("job worker: its model could not be reached after %d step(s); the job ends with what "
+                                "they made", out.steps)
+                    out.state = "failed"
+                    out.summary = "Voxling's worker could not reach its model, so the job stopped before its end."
+                    await self._look_at_end(out)
+                    return out
                 out.model_s += time.monotonic() - asked_at
                 out.calls += 1
-                out.usage.input_tokens += usage.input_tokens
-                out.usage.output_tokens += usage.output_tokens
-                out.usage.cached_tokens += usage.cached_tokens
                 take = getattr(self.model, "take_extra", None)
                 usd = self._cost(usage) + (take() if callable(take) else 0.0)
                 twins = int(getattr(self.model, "hedges", 0) or 0) - hedged - out.hedges
-                if twins > 0:  # sent a second time (``GeminiWorkerModel._answer``): the input of the one let go is paid too
-                    out.hedges += twins
-                    usd += twins * self._cost(Usage(input_tokens=usage.input_tokens, cached_tokens=usage.cached_tokens))
-                out.usd += usd
-                if self.book is not None:
-                    self.book(getattr(self.model, "model", MODEL), usage, usd)
+                # Sent a second time (``GeminiWorkerModel._answer``): the one that was let go is booked like the one
+                # that answered, input and output. Google may bill less for a request that was cut off; never more.
+                out.hedges += max(0, twins)
+                for n in range(1 + max(0, twins)):
+                    out.usage.input_tokens += usage.input_tokens
+                    out.usage.output_tokens += usage.output_tokens
+                    out.usage.cached_tokens += usage.cached_tokens
+                    cost = usd if n == 0 else self._cost(usage)
+                    out.usd += cost
+                    if self.book is not None:
+                        self.book(getattr(self.model, "model", MODEL), usage, cost)
                 parts = [p for p in content.get("parts") or [] if isinstance(p, dict)]
                 calls = [p["functionCall"] for p in parts if isinstance(p.get("functionCall"), dict)]
+                asked = list(calls)  # in the order the model made them: their answers go back in that order
+                # finish_if_ok speaks for the whole reply: it is read after every other call of it has run, wherever
+                # the model put it (a step that followed it used to be dropped when the job ended there).
+                calls = ([c for c in calls if str(c.get("name") or "") != FINISH_IF_OK]
+                         + [c for c in calls if str(c.get("name") or "") == FINISH_IF_OK])
                 contents.append({"role": "model", "parts": parts})  # thought signatures go back as they came
                 if not calls:
                     text = " ".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
@@ -791,11 +886,13 @@ class JobWorker:
                             continue
                         if declared:
                             ended.record = self.record
-                            if ended.outcome != "verified":
-                                # The model has not seen these results yet, and Voxling's look at them leaves a doubt:
-                                # it reads them and decides, as in any job.
+                            proven = ended.outcome == "verified"
+                            if not proven or not await self._covered(ended):
+                                # The model has not seen these results yet, and Voxling's look at them leaves a doubt
+                                # (or the decision model does not say that they are all the request asks for): it
+                                # reads them and decides, as in any job.
                                 log.info("job worker: finish_if_ok did not end the job (the look at the end: %s)",
-                                         ended.outcome)
+                                         ended.outcome if not proven else "not clearly all of the request")
                                 resp = {"name": FINISH_IF_OK, "response": {"ok": False, "error": (
                                     "Not ended: Voxling looked at what is there and could not confirm all of it. Look at "
                                     "the results in this message, check or redo what is unsure, then call finish with a "
@@ -805,6 +902,13 @@ class JobWorker:
                                 responses.append({"functionResponse": resp})
                                 ended = None
                                 continue
+                            if self._more:  # the user asked for more while that was asked: go on
+                                responses.append(self._go_on(call))
+                                ended = None
+                                continue
+                            if self.should_stop():
+                                out.state = "stopped"
+                                return out
                             out.quick = "+".join(x for x in (out.quick, "declared") if x)
                         break
                     if self.should_stop():
@@ -867,7 +971,7 @@ class JobWorker:
                             if rest.get("id"):
                                 skipped["id"] = rest["id"]
                             responses.append({"functionResponse": skipped})
-                        self.paused = contents + [{"role": "user", "parts": responses}]
+                        self.paused = contents + [{"role": "user", "parts": _in_order(asked, responses)}]
                         break
                 if ended is not None and ended.state == "asking" and not _only_they_can(ended.asking) and await self._heard_more():
                     contents, self.paused, self.record.question = self.paused or contents, None, ""
@@ -875,7 +979,7 @@ class JobWorker:
                 if ended is not None:
                     out.state, out.summary, out.asking, out.end = ended.state, ended.summary, ended.asking, ended.end
                     return out
-                contents.append({"role": "user", "parts": responses})
+                contents.append({"role": "user", "parts": _in_order(asked, responses)})
         finally:
             out.seconds = time.monotonic() - started
             out.tail_s = None if self._last_end is None else time.monotonic() - self._last_end
@@ -887,9 +991,13 @@ class JobWorker:
 
     async def _begin(self, contents: list[dict], out: JobOutcome, seen: dict, worked: set, started: float) -> JobOutcome | None:
         """Before the model's first reply. The step the voice named runs at once (24 Dec 2026: every job waited
-        2.3-3.8 s for the model to name a first step that the request had already named). When it worked, read back
-        what it did, and is the whole request, the job ends there. Then what is on the screen is read, after that
-        step and not before it. None: the model goes on from here, as in any job."""
+        2.3-3.8 s for the model to name a first step that the request had already named). The job ends there only when
+        all of this holds: the skill read back what it made (its own word: ``evidence.skill_verdict``); Voxling's look
+        at the end calls it verified with something there and nothing missing (that look reads again only what no
+        step confirmed, and counts documents, sheets and charts); the decision model said, beside the step, that the
+        step is the whole request; and it said, after the step, that everything the request asks for is among what was
+        read back (``_covered``). Nothing was added and nobody stopped it meanwhile. Otherwise what is on the screen is
+        read, after that step and not before it, and None is returned: the model goes on from here, as in any job."""
         first, self._first = self._first, None
         background, self._background = self._background, ""
         if first is not None and not self.should_stop():
@@ -960,8 +1068,13 @@ class JobWorker:
         done.record = self.record
         await self._look_at_end(done)
         if (done.end is None or done.outcome != "verified" or not done.end.there or done.end.missing
-                or whole is None or not await whole):
+                or whole is None or not await whole or not await self._covered(done)):
             log.info("job worker: the step the voice named was not the whole job; the model goes on")
+            return None
+        if self._more or self.should_stop():
+            # 24 Dec 2026 review: "...and email it to Sam" joined the job while its end was read back and asked about;
+            # the job ended "done" and those words were dropped. Looked at again after everything that waits.
+            log.info("job worker: more was asked (or it was stopped) while the named step's end was checked; no end here")
             return None
         return done
 
@@ -978,6 +1091,19 @@ class JobWorker:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - no answer in time, or no decision model: the worker's model decides
+            return False
+
+    async def _covered(self, out: JobOutcome) -> bool:
+        """A job is about to end with no reply of its model after its last step. Is everything the request asks for among
+        what Voxling read back at the end (``out.end``)? Asked of the decision model after the steps' results are in;
+        only a clear yes counts, within ``COVER_S``. No end state, nobody to ask or no answer: no."""
+        if self.covers is None or out.end is None:
+            return False
+        try:
+            return bool(await asyncio.wait_for(self.covers(self._begun, self.request, out.end), COVER_S))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - no answer in time: the worker's model reads the results and decides
             return False
 
     def _results_summary(self) -> str:
@@ -1104,6 +1230,22 @@ class JobWorker:
                     self.record.unverified.append(short)
         except Exception:  # noqa: BLE001 - the record never stops a job
             log.debug("job worker: recording a step failed", exc_info=True)
+
+
+def _in_order(calls: Sequence[dict], responses: Sequence[dict]) -> list[dict]:
+    """The answers to one reply's calls in the order the model made the calls (they are run in another order when
+    finish_if_ok was not the last of them). An answer that matches no call keeps its place at the end."""
+    left = list(responses)
+    out: list[dict] = []
+    for c in calls:
+        name, cid = str(c.get("name") or ""), c.get("id")
+        for r in left:
+            fr = r.get("functionResponse") if isinstance(r, dict) else None
+            if isinstance(fr, dict) and fr.get("name") == name and (not cid or fr.get("id") == cid):
+                left.remove(r)
+                out.append(r)
+                break
+    return out + left
 
 
 def _not_proven(ran: Sequence[end_state.Step]) -> str:

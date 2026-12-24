@@ -22,8 +22,9 @@ A thin client over the ``websockets`` package: no SDK.
   session: the resume is refused with 1008 "already connected to an existing
   client" (409 ALREADY_EXISTS), about 2.5 s after it was asked. A refused
   resume goes to a fresh session at once, and a resume that has not answered
-  after ``RESUME_HEDGE_S`` gets a fresh session started beside it, the first
-  to be set up being used (``_resume_or_fresh``). A fresh session starts with a
+  after ``RESUME_HEDGE_S`` gets a fresh session started beside it. The resumed
+  session is used when it comes within ``RESUME_GRACE_S`` of the fresh one
+  being ready, else the fresh one (``_resume_or_fresh``). A fresh session starts with a
   note of what was said (``summary_note``) and ``ready`` carries ``fresh=True``
   so the session can restore the request and its steps. Results of tool calls
   made in the old session go out as notes, since the new session has no such call.
@@ -392,11 +393,17 @@ class GeminiLiveBackend:
     quick_replies = True  # 240 requests of the user's log: 95 in 100 answered within 1.4 s, 99 within 2.2
     CONNECT_TIMEOUT = 10.0  # seconds for the socket plus setupComplete
     BACKOFF: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)  # between reconnect attempts
-    # A resume is set up in 0.7-0.8 s. One that has not come back by now gets a fresh session started beside it, and
-    # whichever is set up first is used. 24 Dec 2026: after a drop Google never saw, each resume was refused after 2.5 s
-    # ("already connected to an existing client"); four of them with waits of 1, 2 and 4 s between made the drop last
-    # 17.9 s before the fresh session (0.75 s) that ended it. Now that session is ready about 2 s after the drop.
+    # A resume is set up in 0.7-0.8 s. One that has not come back by now gets a fresh session started beside it.
+    # 24 Dec 2026: after a drop Google never saw, each resume was refused after 2.5 s ("already connected to an existing
+    # client"); four of them with waits of 1, 2 and 4 s between made the drop last 17.9 s before the fresh session
+    # (0.75 s) that ended it.
     RESUME_HEDGE_S = 1.2
+    # A fresh session that is set up while the resume has neither answered nor been refused waits this long for it: a
+    # resume that takes 2 s is still the whole conversation, a fresh session a summary of it. Measured on the real
+    # service the same day with the first connection still open (scripts/reconnect_probe.py, three runs): the resume
+    # was refused after 2.2-2.3 s, a fresh session was set up in 0.6 s, and this code was back, with the fresh
+    # session, 2.2-2.4 s after the drop; with a resume that stayed silent, after 2.8 s.
+    RESUME_GRACE_S = 1.0
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
     # Microphone audio waiting for the socket, 2 s at most. It was 50 ms: whenever this program was held up for longer
@@ -475,6 +482,10 @@ class GeminiLiveBackend:
         self._audio_pending = 0
         self._away: collections.deque[_Out] = collections.deque()  # microphone audio of a drop (``AWAY_AUDIO_BYTES``)
         self._away_bytes = 0
+        # Seconds of the microphone, kept while the connection was away, that went out when it last came back (0.0:
+        # none). The session reads it with ``ready``: a line written out of that audio was said before the user could
+        # hear anything Voxling asked meanwhile, so it never answers such a question (``LiveSession._kept_from``).
+        self.kept_s = 0.0
         self._context_blocked = False  # a user or model turn is in progress
         self._last_rx = 0.0  # when the service last sent anything
         self._voice_active = False
@@ -975,10 +986,10 @@ class GeminiLiveBackend:
 
     def _send_away(self) -> None:
         """The connection is back: what the microphone heard meanwhile goes out, after the notes that waited."""
+        self.kept_s = self._away_bytes / (INPUT_RATE * 2) if self._away else 0.0
         if not self._away:
             return
-        log.info("gemini live: %.1f s of the microphone, kept while the connection was away, go out now",
-                 self._away_bytes / (INPUT_RATE * 2))
+        log.info("gemini live: %.1f s of the microphone, kept while the connection was away, go out now", self.kept_s)
         self._out.extend(self._away)
         self._away.clear()
         self._away_bytes = 0
@@ -1238,44 +1249,75 @@ class GeminiLiveBackend:
     async def _resume_or_fresh(self, left: float) -> tuple[Any, bool]:
         """The socket of the restored conversation and whether it is a fresh session. The session is resumed; a resume
         Google refuses (it still holds the old connection, or no longer knows the session) goes to a fresh session at
-        once, and one that has not answered after ``RESUME_HEDGE_S`` gets a fresh session started beside it: the first
-        to be set up is used and the other is closed. The session restores what a fresh one needs (``_start_over``).
+        once, and one that has not answered after ``RESUME_HEDGE_S`` gets a fresh session started beside it. The resumed
+        session knows everything and a fresh one only a summary, so a fresh session that is ready first still waits
+        ``RESUME_GRACE_S`` for a resume that has not been refused. When the fresh session beside it fails and the resume
+        is then refused, one more fresh session is tried. The session restores what a fresh one needs (``_start_over``).
         Raises ``ProviderError`` when neither could be opened."""
-        resume: asyncio.Future[Any] = asyncio.ensure_future(self._open(resume=True, timeout=left))
+        began = self._clock()
+        opened: list[asyncio.Future[Any]] = []
+
+        def start(*, resuming: bool) -> "asyncio.Future[Any]":
+            timeout = left if resuming else max(0.1, left - (self._clock() - began))
+            task: asyncio.Future[Any] = asyncio.ensure_future(self._open(resume=resuming, timeout=timeout))
+            opened.append(task)
+            return task
+
+        def good(task: "asyncio.Future[Any] | None") -> bool:
+            return task is not None and task.done() and not task.cancelled() and task.exception() is None
+
+        def failed(task: "asyncio.Future[Any] | None") -> bool:
+            return task is not None and task.done() and not good(task)
+
+        resume = start(resuming=True)
         fresh: asyncio.Future[Any] | None = None
+        fresh_tries = 0
+        ready_at: float | None = None  # when a fresh session was set up while the resume had not answered
         winner: asyncio.Future[Any] | None = None
         try:
-            done, _ = await asyncio.wait({resume}, timeout=self.RESUME_HEDGE_S)
-            if not done:
+            await asyncio.wait({resume}, timeout=self.RESUME_HEDGE_S)
+            if not resume.done():
                 log.info("gemini live: the resume has not answered after %.1f s; a fresh session starts beside it",
                          self.RESUME_HEDGE_S)
-                fresh = asyncio.ensure_future(self._open(resume=False, timeout=max(0.1, left - self.RESUME_HEDGE_S)))
-            waiting = {resume} | ({fresh} if fresh is not None else set())
-            errors: dict[Any, BaseException] = {}
-            while waiting:
-                done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-                for t in (resume, fresh):  # the resumed session first, when both are ready: it knows everything
-                    if t is not None and t in done and not t.cancelled() and t.exception() is None:
-                        winner = t
-                        return t.result(), t is fresh
-                for t in done:
-                    if not t.cancelled() and t.exception() is not None:
-                        errors[t] = t.exception()  # type: ignore[assignment]
-                if resume in errors and fresh is None:
-                    err = errors[resume]
+                fresh, fresh_tries = start(resuming=False), 1
+            while True:
+                if good(resume):
+                    winner = resume
+                    return resume.result(), False
+                if failed(resume):
+                    if good(fresh):
+                        winner = fresh
+                        return fresh.result(), True  # type: ignore[union-attr]
+                    err = resume.exception() if not resume.cancelled() else _lost()
                     kind = getattr(err, "kind", "")
-                    if not isinstance(err, ProviderError) or kind not in ("expired", "handle", "busy"):
-                        raise err
-                    # Google no longer knows the old session, or still holds its connection: a fresh one now,
-                    # rather than wait for Google to notice (the waits used to add up to 15 s).
-                    log.warning("gemini live: could not resume the session (%s); starting a fresh one", kind)
-                    fresh = asyncio.ensure_future(self._open(resume=False,
-                                                             timeout=max(0.1, left - self.RESUME_HEDGE_S)))
-                    waiting = {fresh}
-            raise errors.get(fresh) or errors[resume]  # type: ignore[index]
+                    refused = isinstance(err, ProviderError) and kind in ("expired", "handle", "busy")
+                    if fresh is None or failed(fresh):
+                        if not refused or fresh_tries >= 2:
+                            other = fresh.exception() if fresh is not None and not fresh.cancelled() else None
+                            raise other or err  # type: ignore[misc]
+                        # Google no longer knows the old session, or still holds its connection: a fresh one now,
+                        # rather than wait for Google to notice (the waits used to add up to 15 s). Also when the
+                        # fresh session started beside the resume has failed meanwhile: one more.
+                        log.warning("gemini live: could not resume the session (%s); starting a fresh one", kind)
+                        fresh, fresh_tries = start(resuming=False), fresh_tries + 1
+                elif good(fresh):
+                    # Ready first, but the resume has not been refused: it gets a moment more (a resume that takes
+                    # 2 s is still the whole conversation; a fresh session is a summary of it).
+                    now = self._clock()
+                    ready_at = now if ready_at is None else ready_at
+                    if now - ready_at >= self.RESUME_GRACE_S:
+                        log.info("gemini live: the resume has not answered %.1f s after the fresh session was ready; "
+                                 "the fresh session is used", self.RESUME_GRACE_S)
+                        winner = fresh
+                        return fresh.result(), True  # type: ignore[union-attr]
+                    await asyncio.wait({resume}, timeout=max(0.01, self.RESUME_GRACE_S - (now - ready_at)))
+                    continue
+                waiting = {t for t in (resume, fresh) if t is not None and not t.done()}
+                if waiting:
+                    await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for t in (resume, fresh):
-                if t is None or t is winner:
+            for t in opened:
+                if t is winner:
                     continue
                 if not t.done():
                     t.cancel()
