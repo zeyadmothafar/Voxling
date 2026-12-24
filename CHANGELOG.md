@@ -213,6 +213,10 @@ draft releases.
   right. Voxling also reads the whole mail page far less often while it changes
   an email (three or four times, not nine to thirteen), which was most of the
   wait in Gmail.
+- **Reading a Gmail draft names the right recipients.** An email with nobody in
+  its To box was read as one to "collapsed" (the state of that box, not a
+  name), and your own address above the To line could be taken for a
+  recipient. Both are read as what they are now.
 - **Changing an email never costs you its text.** If you add to a draft after
   Voxling changed it and then ask for another change, Voxling works from the
   email as it is now: your words are translated with the rest, and "undo that"

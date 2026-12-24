@@ -298,6 +298,101 @@ def test_an_address_that_is_no_recipient_does_not_stop_the_check(check, guard, s
     assert pinned(guard) and guard.post_ctrl_key(OURS, "v") and not guard.stopped
 
 
+# What the real Gmail showed on 24 Dec 2026: the check stopped at its first look, for "a To box and a button".
+# The stand-ins had a plain To box and nothing of the account's above it.
+
+TITLE = "Compose Mail - me@example.com - Gmail"
+ACCOUNT = Element(20, "button", "\u062d\u0633\u0627\u0628 Google: Me (me@example.com)", screen_rect=(900, 0, 30, 8))
+FROM = Element(21, "button", "Me <me@example.com>", screen_rect=(60, 0, 200, 8))
+
+
+def real_like(*more: Element, to: str = "collapsed") -> list[Element]:
+    """The new email as the app's reader gives it: a box that opens a list reads as its state when it is empty."""
+    parts = compose(SUBJECT, *more)
+    parts[0].value = to
+    return parts
+
+
+@pytest.mark.parametrize("to", ["collapsed", "expanded"])
+def test_the_empty_to_box_of_the_real_page_is_no_recipient(check, guard, screen, to):
+    screen.show(OURS, TITLE, real_like(to=to))
+    assert pinned(guard) and guard.post_ctrl_key(OURS, "v") and not guard.stopped
+    shows = webmail.read_compose(screen, OURS, "gmail", direction=False)
+    assert shows["to"] == "" and "recipients_shown" not in shows, shows
+
+
+def test_text_in_the_to_box_is_a_recipient_whatever_the_reader_adds_to_it(check, guard, screen):
+    screen.show(OURS, TITLE, real_like(to="someone@example.com, expanded"))
+    assert webmail.read_compose(screen, OURS, "gmail", direction=False)["to"] == "someone@example.com"
+    stopped(check, guard, "recipient", guard.windows)
+    assert guard.refused[-1]["roles"] == ["combobox", "to box"] and "example" not in json.dumps(guard.refused)
+
+
+@pytest.mark.parametrize("own", [ACCOUNT, FROM], ids=["the account's button", "the From line"])
+def test_the_accounts_own_address_above_the_to_line_is_no_recipient(check, guard, screen, own):
+    screen.show(OURS, TITLE, real_like(own))
+    assert pinned(guard) and guard.post_ctrl_key(OURS, "v") and not guard.stopped
+    assert guard.facts["own_address_passed_over"] == 1
+    assert "recipients_shown" not in webmail.read_compose(screen, OURS, "gmail", direction=False)
+
+
+def test_the_users_own_address_in_the_to_line_is_a_recipient(check, guard, screen):
+    """An email to oneself: the same address, where recipients stand."""
+    chip = Element(21, "button", "Me <me@example.com>", screen_rect=(60, 12, 120, 16))
+    screen.show(OURS, TITLE, real_like(chip))
+    assert webmail.read_compose(screen, OURS, "gmail", direction=False)["recipients_shown"] == ["me@example.com"]
+    stopped(check, guard, "recipient", guard.windows)
+    assert guard.refused[-1]["roles"] == ["button"] and screen.done == []
+
+
+def test_the_accounts_own_is_known_again_when_the_page_is_scrolled(check, guard, screen):
+    """In a hidden Chrome the stand-in scrolled as the files were attached: the From line had no place any more."""
+    screen.show(OURS, TITLE, real_like(FROM))
+    assert pinned(guard)
+    gone = Element(21, "button", FROM.name)  # out of sight: no place
+    screen.show(OURS, TITLE, real_like(gone))
+    assert guard.elements(OURS) and guard.post_ctrl_key(OURS, "v") and not guard.stopped
+    assert guard.facts["own_address_known_by"] == ["seen", "title"]
+
+
+def test_an_address_with_no_place_that_was_never_seen_as_the_accounts_own_is_a_recipient(check, guard, screen):
+    screen.show(OURS, TITLE, real_like(Element(21, "button", FROM.name)))
+    stopped(check, guard, "recipient", guard.windows)
+    assert guard.refused[-1]["what"][0]["where"] == "not known"
+
+
+def test_another_address_above_the_to_line_is_a_recipient_and_the_stop_says_what_it_was(check, guard, screen):
+    other = Element(21, "button", "Other <other@example.com>", screen_rect=(60, 0, 200, 8))
+    screen.show(OURS, TITLE, real_like(other))
+    assert webmail.read_compose(screen, OURS, "gmail", direction=False)["recipients_shown"] == ["other@example.com"]
+    stopped(check, guard, "recipient", guard.windows)
+    told = guard.refused[-1]
+    assert told["roles"] == ["button"] and "example" not in json.dumps(told) and "Other" not in json.dumps(told)
+    assert told["what"] == [{"role": "button", "where": "above the To line", "the_accounts_own_address": False,
+                             "the_title_names_an_account": True, "can": []}]
+
+
+def test_an_address_above_the_to_line_counts_when_no_title_says_whose_it_is(check, guard, screen):
+    parts = real_like(FROM)
+    for part in parts:
+        if part.role in ("document", "tab"):
+            part.name = "Compose Mail - Gmail"
+    screen.show(OURS, "Compose Mail - Gmail", parts)
+    stopped(check, guard, "recipient", guard.windows)
+    assert guard.refused[-1]["what"][0]["the_title_names_an_account"] is False
+
+
+def test_the_check_says_when_the_body_first_showed(check, guard, screen):
+    parts = real_like()
+    late = [p for p in parts if p.name != "Message Body"]
+    screen.show(OURS, TITLE, late)
+    assert pinned(guard) and guard.facts["body_shown_at_pin"] == 0 and guard.facts["fields_under_the_subject_at_pin"] == 0
+    assert "body_first_shown_after_s" not in guard.facts
+    screen.show(OURS, TITLE, parts)
+    guard.elements(OURS)
+    assert guard.facts["body_first_shown_after_s"] >= 0
+
+
 def test_a_window_that_shows_something_else_now_gets_no_key(check, guard, screen):
     pinned(guard)
     assert guard.post_ctrl_key(OURS, "v") is True
