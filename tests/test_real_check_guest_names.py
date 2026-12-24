@@ -7,12 +7,13 @@ Enter is not pressed, and nothing is saved. Stand-ins only (``google_page.py``);
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import date
 
 import pytest
 
-from tests.google_page import GooglePage
+from tests.google_page import GooglePage, install
 from tests.test_real_check_google import calendar, check, fast, run  # noqa: F401 - the check's module and short waits
 from voxling.skills import guests as G
 
@@ -50,7 +51,7 @@ def test_a_made_up_name_is_typed_counted_and_taken_out_again(check, monkeypatch,
     assert got == {"typed": "keys", "held": True, "settled": True, "with_address": 0, "without_address": 0, "new_roles": {},
                    "cleared": True}
     typed = [value for ref, value in filled if ref == "guests"]
-    assert check.GUEST_NAME in typed and typed[-1] == ""
+    assert check.GUEST_NAME in typed and page.pressed.count("keys:guests") == 2  # typed with keys, and taken out with them
     assert step["facts"]["page_closed"] and not step["facts"]["saved"]
     assert saved and not any(saved) and page.emails == [] and page.invited == [] and page.events == before
     assert not any(str(p).startswith("('pick'") for p in page.pressed)  # no line of a list was ever picked
@@ -93,3 +94,146 @@ def test_it_says_before_a_run_that_it_would_type_a_name(check):
     lines = "\n".join(check.would_do(date(2027, 1, 7), True, True))
     assert check.GUEST_NAME in lines and "counts and kinds only" in lines and "press no Enter" in lines
     assert check.GUEST_NAME not in "\n".join(check.would_do(date(2027, 1, 7), False, True))
+
+
+def test_the_name_is_still_tried_when_the_guests_remove_does_not_work(check, monkeypatch, tmp_path):
+    """24 Dec 2026, the first real run with the flag: the address was added, and its Remove did not take it out. The
+    step fails as it must; what the calendar suggests for a name is read all the same, and the page is discarded."""
+    page = calendar(contacts=NAMESAKES, remove_needs="never", asks_discard=True)
+    before = copy.deepcopy(page.events)
+    code, data, text, filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    step = step_of(data)
+    facts = step["facts"]
+    assert code == 1 and step["state"] == "failed" and facts["added"] and not facts["removed"], data
+    got = facts["suggestions"]
+    assert got["with_address"] == 2 and got["settled"] and got["cleared"], got
+    assert facts["discarded"] is True and facts["page_closed"] is True and data["open_pages"] == []
+    assert page.invited == [] and page.emails == [] and page.events == before
+    assert not any(str(p).startswith("('pick'") for p in page.pressed)
+
+
+def test_a_field_that_took_no_address_is_not_typed_in_again(check, monkeypatch, tmp_path):
+    class Deaf(GooglePage):
+        """A guests field that takes nothing, put there or typed."""
+
+        def fill(self, item, text):
+            if item.ref != "guests":
+                super().fill(item, text)
+
+        def write(self, hwnd, text, over=True, go_on=None):
+            return True if self.focus == "guests" else super().write(hwnd, text, over, go_on)
+
+    page = calendar(cls=Deaf, contacts=NAMESAKES)
+    _code, data, _text, filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    facts = step_of(data)["facts"]
+    assert not facts["added"] and "suggestions" not in facts
+    assert check.GUEST_NAME not in [value for ref, value in filled if ref == "guests"]
+
+
+# =========================================================================== --guest-lookup: the skill's own look-up
+
+
+def lookup_of(data):
+    return next((s for s in data["steps"] if s["step"] == "guest lookup"), None)
+
+
+def blank_pages(page):
+    return [u for u in page.opened if u.endswith("/r/eventedit")]
+
+
+def test_the_look_up_is_done_only_with_its_own_flag(check, monkeypatch, tmp_path, capsys):
+    page = calendar(contacts=PEOPLE)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
+    assert code == 0 and lookup_of(data) is None and not blank_pages(page)
+    # It is a part of --guest-field: alone it touches nothing.
+    page = calendar(contacts=PEOPLE)
+    before = copy.deepcopy(page.events)
+    install(monkeypatch, page)
+    out = tmp_path / "alone.json"
+    code = asyncio.run(check.run(real=True, out=out, browser="Chrome", guest_lookup=True))
+    assert code == 1 and not out.exists() and page.events == before and not page.opened
+    assert "--guest-lookup is a part of --guest-field" in capsys.readouterr().out
+
+
+def test_the_look_up_opens_a_blank_page_counts_what_is_under_the_name_and_closes_it(check, monkeypatch, tmp_path):
+    saved = []
+
+    class Watched(GooglePage):
+        def _do(self):
+            if self.job == "save":
+                saved.append((self.new, tuple(self.people)))
+            super()._do()
+
+    page = calendar(cls=Watched, contacts=PEOPLE)
+    before = copy.deepcopy(page.events)
+    code, data, text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    step = lookup_of(data)
+    assert code == 0 and step["state"] == "done", data
+    # Nobody is called that: no line, nobody taken, nobody to choose from; the field emptied and the page closed.
+    assert step["facts"] == {"page": "closed", "why": "", "typed": ["keys"], "with_address": 0, "without_address": 0,
+                             "still_changing": 0, "taken": 0, "to_choose_from": 0, "state": "unknown"}
+    assert len(blank_pages(page)) == 1 and data["open_pages"] == [] and page.form is None
+    assert not [s for s in saved if s[0] == "blank"], "the blank page is never saved"
+    assert not any(people for _new, people in saved) and page.invited == [] and page.emails == [] and page.events == before
+    assert not any(str(p).startswith("('pick'") for p in page.pressed)
+    assert [s["step"] for s in data["steps"]].index("guest lookup") < [s["step"] for s in data["steps"]].index("delete")
+
+
+def test_who_the_name_fits_is_counted_and_never_told(check, monkeypatch, tmp_path):
+    page = calendar(contacts=NAMESAKES)
+    _code, data, text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    facts = lookup_of(data)["facts"]
+    assert facts["with_address"] == 2 and facts["taken"] == 0 and facts["to_choose_from"] == 2 and facts["state"] == "which"
+    assert facts["typed"] == ["fill"] and facts["page"] == "closed"
+    (tmp_path / "one").mkdir()
+    page = calendar(contacts={KIM: NAMESAKES[KIM]})
+    _code, data, more, _filled = run(check, page, monkeypatch, tmp_path / "one", guest_field=True, guest_lookup=True)
+    facts = lookup_of(data)["facts"]
+    assert facts["with_address"] == 1 and facts["taken"] == 1 and facts["state"] == "ok"
+    for private in (KIM, LEE, "Kim", "Lee", "example.com"):
+        assert private not in text and private not in more, private
+
+
+def test_a_blank_page_that_does_not_close_is_left_open_unsaved_and_named(check, monkeypatch, tmp_path, capsys):
+    class Sticky(GooglePage):
+        """A blank new-event page whose Close does nothing."""
+
+        def press(self, item, *args, **kw):
+            if getattr(item, "ref", "") == "leave" and self.blank:
+                self.pressed.append("leave")
+                return True
+            return super().press(item, *args, **kw)
+
+    page = calendar(cls=Sticky, contacts=PEOPLE)
+    before = copy.deepcopy(page.events)
+    code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    step = lookup_of(data)
+    assert step["state"] == "failed" and step["facts"]["page"] == "open", data
+    assert data["open_pages"] == ["guest lookup"] and code == 1
+    assert "discard" not in page.pressed, "no Discard is pressed on a page the skill would not press it on"
+    assert "left open: a browser tab with a blank new-event page, unsaved (after: guest lookup)" in capsys.readouterr().out
+    # Its own event is still taken away, and nothing of the user's is touched.
+    assert data["left_behind"] == [] and page.events == before and page.invited == [] and page.emails == []
+
+
+def test_a_calendar_that_shows_no_guests_field_on_its_blank_page_is_told_so(check, monkeypatch, tmp_path):
+    class NoField(GooglePage):
+        """A blank page without a guests field (another layout, or one that is still loading for good)."""
+
+        def fields(self, hwnd):
+            got = super().fields(hwnd)
+            return [i for i in got if getattr(i, "ref", "") != "guests"] if self.blank else got
+
+    page = calendar(cls=NoField, contacts=PEOPLE)
+    _code, data, _text, _filled = run(check, page, monkeypatch, tmp_path, guest_field=True, guest_lookup=True)
+    step = lookup_of(data)
+    assert step["state"] == "failed" and step["facts"]["typed"] == [] and step["facts"]["taken"] == 0, step
+    assert step["facts"]["page"] in ("none", "open")
+
+
+def test_it_says_before_a_run_that_it_would_open_a_blank_page(check):
+    day = date(2027, 1, 7)
+    with_it = "\n".join(check.would_do(day, True, True, True))
+    assert "blank new-event page" in with_it and "no event is made" in with_it and "no Save" in with_it
+    assert "blank new-event page" not in "\n".join(check.would_do(day, True, True))
+    assert "blank new-event page" not in "\n".join(check.would_do(day, False, True, True))  # never without --guest-field

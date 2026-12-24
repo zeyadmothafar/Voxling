@@ -424,6 +424,83 @@ def test_a_calendar_that_can_not_be_looked_at_asks_for_the_address(monkeypatch):
     assert states(desk.cards[0]) == [("Kim", "unknown", "", "")] and not out["ok"] and made(page) is None
 
 
+@pytest.mark.parametrize("states_shown", [True, False], ids=["boxes that open a list, as on the real page", "plain boxes"])
+@pytest.mark.parametrize("hears", ["", "keys only"], ids=["hears what is put in it", "hears only keys"])
+def test_the_lookup_reads_the_guests_box_however_the_page_shows_it(monkeypatch, states_shown, hears):
+    """24 Dec 2026, the real page: the guests box opens a list, so it reads as "collapsed" when it is empty and as its
+    text and "expanded" while the list is open. Read as it stands, an empty box held a guest, and a name with its list
+    open was no name. A page may also hear only what is typed with keys."""
+    page = page_of(contacts={KIM: "Kim Park", OMAR: "Omar Khan"}, states=states_shown, hears=hears)
+    desk, out = make(page, monkeypatch, attendees=["Kim"])
+    assert states(desk.cards[0]) == [("Kim", "ok", KIM, "suggestion")], desk.cards
+    assert out["verified"] is True and made(page).people == (KIM,) and page.invited == [KIM], out
+    assert sum(u.endswith("/r/eventedit") for u in page.opened) == 1 and "leave" in page.pressed
+
+
+class _Box:
+    def __init__(self, value, name="Add guests", role="combobox"):
+        self.value, self.name, self.role = value, name, role
+
+
+class _BoxPage:
+    def __init__(self, box):
+        self.box = box
+
+    def named(self, names, known=False):
+        return self.box
+
+
+@pytest.mark.parametrize("value, holds", [
+    ("collapsed", ""), ("expanded", ""), ("", ""), ("Add guests", ""),  # empty, however it reads
+    ("Zed, expanded", "Zed"), ("Zed", "Zed"), ("zed@example.com, expanded", "zed@example.com"),
+    ("  Omar   Khan , expanded", "Omar Khan"),
+])
+def test_what_the_guests_box_holds_is_read_without_its_state(value, holds):
+    assert G.field_holds(_BoxPage(_Box(value))) == holds
+    assert G.field_holds(_BoxPage(None)) == ""
+
+
+@pytest.mark.parametrize("line, got", [
+    ("Sara Ahmed (sara@example.com)", ("Sara Ahmed", SARA)),
+    ("Sara Ahmed, sara@example.com, External", ("Sara Ahmed", SARA)),
+    ("Sara Ahmed\nsara@example.com", ("Sara Ahmed", SARA)),
+    ("Sara Ahmed Sara@Example.com", ("Sara Ahmed", "Sara@Example.com")),  # the address as it stands there
+    ("sara@example.com Sara Ahmed", ("Sara Ahmed", SARA)),
+    ("Sara Ahmed sara@example.com.", ("Sara Ahmed", SARA)),
+    ("Sara Ahmed", None), ("Sara at example dot com", None),  # no address on the line: none is built
+    ("Sara Ahmed sara@example.com omar@example.com", None),  # two: whose line is it?
+    ("", None),
+])
+def test_a_line_of_the_list_as_a_calendar_may_write_it(line, got):
+    assert G.read_row(line) == got
+
+
+def test_a_line_that_only_repeats_what_was_typed_names_nobody(monkeypatch):
+    """A calendar may show the typed words themselves as a line ("Zed"), with no address: nobody is taken for it, and
+    it does not make a second person out of the one line that has an address."""
+    echo = G.judge(G.Guest("Zed"), offered(nameless=1, nameless_fit=1))
+    assert echo.state == "unknown" and not echo.options
+    beside = G.judge(G.Guest("Zed"), offered(("Zed Park", "zed@example.com"), nameless=1, nameless_fit=1))
+    assert beside.state == "which" and not beside.address, "a line without an address that fits may be another Zed"
+
+
+def test_every_name_is_looked_up_on_one_page_and_the_field_is_emptied_between_them(monkeypatch):
+    page = page_of(contacts={KIM: "Kim Park", OMAR: "Omar Khan", SARA: "Sara Ahmed"})
+    filled, fill = [], page.fill
+    monkeypatch.setattr(page, "fill", lambda item, text: (filled.append((item.ref, text)), fill(item, text))[1])
+    desk, out = make(page, monkeypatch, "Create an event called Budget review on Friday at 7 pm and invite Kim, Omar and Zed",
+                     answer=False, attendees=["Kim", "Omar", "Zed"])
+    assert states(desk.cards[0]) == [("Kim", "ok", KIM, "suggestion"), ("Omar", "ok", OMAR, "suggestion"),
+                                      ("Zed", "unknown", "", "")]
+    assert sum(u.endswith("/r/eventedit") for u in page.opened) == 1, "one blank page for all of them"
+    typed = [text for ref, text in filled if ref == "guests"]
+    # Kim and Omar came by what was put in the box, and went the same way; Zed, whom nothing was listed for, was
+    # typed with keys as well, and taken out with them.
+    assert [t for t in typed if t] == ["Kim", "Omar", "Zed"] and typed.count("") == 2, typed
+    assert page.pressed.count("keys:guests") == 2
+    assert page.pressed.count("leave") == 1 and made(page) is None and not page.invited
+
+
 # =========================================================================== after Save: what was approved, by whole address
 
 
