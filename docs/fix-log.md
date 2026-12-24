@@ -15,7 +15,7 @@ updated.
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
-which holds that branch and the Gmail draft fixes; reviewed twice, and what both reviews found is fixed; not
+which holds that branch and the Gmail draft fixes; reviewed three times, and what the reviews found is fixed; not
 merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -45,8 +45,9 @@ card, shown in place of the small pill: the event (title, day and time, which ca
 said, the whole address, where it comes from (given, people list, suggested by the calendar) and whether an invitation is
 emailed. It comes also when everything is allowed. Each guest's address stands in a box: one that is unknown or wrong is typed or
 pasted there during the job, and a name that fits several has their names and addresses to press. "Yes" can be pressed once every
-guest has an address. A spoken yes counts with what the card holds at that moment; a yes while a guest has no address saves
-nothing, and the user is asked for the address. The card waits two minutes (a yes-or-no question waits `confirm_timeout_s`). It
+guest has an address. The Yes button counts with what the card holds at that moment; a spoken yes approves the card as its
+question named it (the third review, below). A yes while a guest has no address saves nothing, and the user is asked for
+the address. The card waits two minutes (a yes-or-no question waits `confirm_timeout_s`). It
 does not take the keyboard from the app Voxling is working in: it shows without activating, its buttons take no focus, and only
 a click into an address box gives it the keyboard.
 
@@ -169,8 +170,8 @@ of the source one at a time, fails a test).
   Dale or زين was dropped as a word of an answer; a word of the title counted as the other guest; "yes, both" was refused.
 - *No loop.* When the voice passes the same guests again after such an answer, the next question begins "These are the same
   guests as before (N). Say only "yes" to go on with all of them, or say who to take out or add." The card's own Yes works as
-  before. What was typed on the card that was taken away is in the box of the next card for a guest who is on both (kept for
-  three minutes, in memory only).
+  before. What was typed on the card that was taken away went into the box of the next card for a guest who is on both; since
+  the third review it is that guest's address in the next question itself, for the same event and request only (below).
 - *A line said as the card came up.* Within the first seconds it is not sure that a line was said after the card. Such a line
   takes the card away too when it is no plain yes or no (to an ordinary question it is no answer). The request's own words
   written out late, after the user had stopped speaking, still leave the card up.
@@ -210,7 +211,77 @@ of the source one at a time, fails a test).
   Known cost: an address that was a calendar guest's is masked in later rows too while the app runs, so an email sent to it
   afterwards reads `***@domain` in the history.
 
-After these fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
+**The third review of 24 Dec** (of `0d8c359` at `81599c5`) found the blocker open a third time: a spoken answer that means
+one guest still invited all of them ("Sí, invítala.", "Oui, lui.", "Ja, nodig hem uit.", "نعم، اعزمها.", "Yes, that one."),
+and it ran a dozen more ways. Three rounds of weighing the words of an answer had each left a hole, so the main session
+decided that nothing is weighed any more. `test_guests_review3.py` holds each point (355 tests, the blockers through the
+live conversation and the real skill on the made-up calendar; each of 114 parts of the new code, taken out of a copy of the
+source one at a time, fails a test).
+- *A yes is a line of one table* (`core/card_answer.py`, new). The spoken line is folded (case, punctuation, accents, Arabic
+  letter forms) and compared whole with a table that is written out per language: the yes words; a yes word with a polite
+  word; a yes word with "go ahead", "do it", "invite them", "send it", "save it", "add them" and their like, with a plural or
+  neuter object only; "all of them", "everyone"; "both" on a card of two, "all three" on a card of three, and so on. A line
+  is `[yes] [what to do | everyone | both | all N] [polite]`, each part a whole phrase of one language's columns. What is not
+  a line of the table is no yes: no verb families, nothing stripped, nothing built by a rule. A test reads the whole table and
+  finds in it no singular pronoun, no "that one", no number and no verb of change. A plain no is a short exact list too. A
+  line that ends in a question mark is never a yes.
+- *A name of the card beats the table.* A line of the table that holds a word a guest of this card may be called by (the
+  name, what was said, the part of the address before the @, a person the name could be) is no yes for that card: "نعم" with
+  Naeem, "Okay." with Okan, "yes, both" with Beth, "yes, all of them" with all@, "yes, right" with Wright, "vale" with
+  Valentina. So that this never loops, the question of such a card names the first phrase of a fixed order that does not
+  collide, in each language ("yes", "موافق"), beside its Yes button: in the note to the voice, on the card, and in the note
+  that says why the card was taken away. Across two scripts a word is a name only when it reads as the same sounds (the same
+  consonants, with the Arabic word's long vowels written): "تمام" is not Tom and "يلا" is not Ali, which were refused every
+  round. Within one script the rule is as strict as it was, and wider by short forms and a name inside a word.
+- *Everything else takes the card away*, as before; polite words alone leave it up.
+- *When a yes counts.* Only when it was begun after this card was shown: the speech detector or the service heard the user
+  begin to speak 0.6 s or more after it came up. A yes begun before that, or as the card came up, does not count however late
+  it is written out: the card stays, and the voice is told once to ask again. And only after a hold of 1.2 s in which the
+  user says nothing more and is not speaking: a line that comes in the hold is joined to the first and the whole is judged
+  ("Yes," and then "just Sara." is a change; "Yes," and then "go ahead." is a yes). A new card that replaces an old one starts
+  this anew. The Yes button needs neither. The hold is for guest cards only.
+- *What a yes invites is what its question names.* The guests a spoken yes invites are the ones in the question's text and
+  on the card, and nothing else: a test holds the three sets against each other. What is typed on a card after its question
+  was asked is not what the question named: a spoken yes then saves nothing, the card goes, and the next question names the
+  typed address ("zed@example.com (you typed this on the card before)"). The Yes button takes what the card shows. Typed text
+  goes only to the next card of the same event and the same request, as that guest's address in the plan; text that is no
+  address is dropped. Nothing is kept for the whole app any more: the slot that carried a mistyped address behind a box of a
+  card whose question named another one is gone.
+- *Fail closed.* When the card cannot be made, nothing with guests is saved and the step says why. It was asked as a plain
+  question before, which took "yes, just Sara" for a yes.
+- *The line that took a card away is the user's.* An address said in it is one they gave: "Not Sara, invite bob at example dot
+  com instead." no longer comes back as "you did not say this address". 'Say only "yes" to go on' stands only on a card that
+  a spoken yes can approve: every guest has an address and no guest is called like a yes.
+- *The saved card against what was approved.* A line of the card that holds an address is never set aside because the
+  event's title or description reads the same. An address that stands only in such a line is told as "could not confirm",
+  approved or not; one that stands there oftener than the event's own text has it is on the guest list. Before, a stranger
+  whose address was also a line of the description was passed over, and an approved guest whose address was one was "NOT
+  listed".
+- *The history of jobs.* A workflow's own run keeps each step as the user wrote it, and a workflow saved from that run does
+  too; a step that holds a masked address is left out, never kept. `***@domain` is nobody's address anywhere: not for a
+  guest, not on the card, not for taking someone out. An address said in words ("sara at example dot com"), spaced out, or
+  with its sign written another way is masked in Voxling's own rows like a written one.
+- *Parts that no test noticed being removed*: each one that still exists now fails a test when it is taken out (the three
+  notes that name a card's step whole, the second reminder passing how the guests are said, every way a guest may be called,
+  the four places that learn an address, the bounded list of them, the guests named in the Outlook, Teams-web and
+  Outlook-web results, the event's own text on a change).
+
+My own choices inside that decision, for the main session to confirm or overrule: (1) bare "invite", "send", "save" and
+"both", "everyone" alone are lines of the table; (2) "wait", "hold on" and "okay, so" take the card away (they are no line
+of it); (3) a name on the card takes the card away rather than leaving it up, and the next question names the words that
+count; (4) where no start of speech was heard for a line at all and the user was quiet as the card came up, a yes counts
+when its line is written out more than 3 s after the card (a detector can miss one short word; without this such a yes
+could never be said); (5) a yes typed in the chat counts 0.6 s after the card came up, and is held like a spoken one; (6) a
+spoken yes after typing on the card costs one more question, the button does not; (7) what was typed is carried also when
+the user's next words speak of that guest: the next question names it, so they hear it. Known misses: a name that only
+sounds like a yes word in the same script and is neither one letter off, a short form nor inside it ("fine" for Fein) is
+not caught; a card with an Anderson or a Dana names its own words, because "and" and "dank" are alike enough by the rule.
+
+After the third review's fixes, with `main` at `d12209a` in the branch (stand-ins only; the whole suite as one run): 14,607
+passed, 33 skipped, none failed. Strings 3,167 in the five languages, `--check --strict` clean; the catalogue at 7,797 of
+7,797 bytes and the live instruction at 25,143 of 25,200, both as before. Nothing of this ran in a real app.
+
+After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
 failed; with their requests saying the address they pass, run again with their file); the voice, job, runner and question
 tests (1,762 passed); the interface and packaging tests (463 passed); the safety, consent, verification, workflow and history tests

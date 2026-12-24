@@ -885,6 +885,9 @@ def steps_from_run(rows: list[dict], request: str = "") -> list[Step]:
             title = str(r.get("title") or "")
             if r.get("provider") == "workflow":  # a workflow's own run: its steps, as requests
                 texts = [re.sub(r"^\d+\.\s*", "", str(x.get("raw") or "")) for x in rows if x.get("kind") == "step"]
+                # A step that holds a masked address ("***@...") is left out, never kept: nobody has that address.
+                # (A workflow's own run keeps its steps as the user wrote them: ``history.RunLog``.)
+                texts = [t for t in texts if not guest_card.kept_out(t)]
                 out = []
                 for t in texts:
                     try:

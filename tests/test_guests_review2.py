@@ -258,8 +258,10 @@ def test_naming_every_guest_costs_one_more_question_and_invites_nobody_by_mistak
 
 
 @pytest.mark.parametrize("said, kind", [("no", A.NO), ("no thanks", A.NO), ("no, don't invite anyone", A.NO), ("لا", A.NO),
-                                        ("non", A.NO), ("nee", A.NO), ("um", None), ("thanks", None), ("okay, so", None),
-                                        ("both", A.CHANGED), ("everyone", A.CHANGED)])
+                                        ("non", A.NO), ("nee", A.NO), ("um", None), ("thanks", None),
+                                        # Third review: "okay, so" is the start of something else, and no line of the
+                                        # table; "both" and "everyone" alone are lines of it.
+                                        ("okay, so", A.CHANGED), ("both", A.YES), ("everyone", A.YES)])
 def test_a_plain_no_is_a_no_and_polite_words_alone_leave_the_card_up(said, kind):
     assert to(TWO, said) == kind
 
@@ -350,18 +352,21 @@ def test_what_was_typed_on_the_card_is_on_the_next_one_for_the_guest_who_is_on_b
 
     first, second, gone = live.run(main())
     assert gone and [g["said"] for g in first["guests"]] == ["Sara", "Zed"]
-    assert [(g["said"], g["address"], g.get("typed")) for g in second["guests"]] == [("Zed", "", zed)]
+    # Third review: it is the guest's address on the new card, which its question names, and no text behind a box.
+    assert [(g["said"], g["address"], g["source"], g.get("typed")) for g in second["guests"]] == [("Zed", zed, G.BEFORE, None)]
     assert made(page).people == (zed,) and page.invited == [zed]
 
 
-def test_the_card_shows_what_was_typed_before_in_its_box(qapp, monkeypatch):  # noqa: F811
+def test_the_card_shows_what_was_typed_before_as_the_guests_address(qapp, monkeypatch):  # noqa: F811
+    """Third review: what was typed on the card before is the address the question names, shown as that; a box that
+    was filled behind a question naming another address is gone."""
     monkeypatch.setattr(ui, "ARM_MS", 0)
     c = asked_card(qapp)
     try:
-        c.ask(question({**guest("Zed"), "typed": "zed@example.com"}))
+        c.ask(question({**guest("Zed", "zed@example.com", "before"), "typed": "other@example.com"}))
         row, = c.rows
-        assert row.address() == "zed@example.com" and row.touched() and c.ready()
-        assert row.source.text() == ui.SOURCES["typed"] and c.answers() == {0: "zed@example.com"}
+        assert row.address() == "zed@example.com" and not row.touched() and c.ready()
+        assert row.source.text() == ui.SOURCES["before"] and c.answers() == {}
     finally:
         shut(c)
 
@@ -369,7 +374,7 @@ def test_the_card_shows_what_was_typed_before_in_its_box(qapp, monkeypatch):  # 
 def test_the_voice_is_told_what_takes_a_card_away(monkeypatch):
     for n in (2, 6):
         assert T.GUESTS_PLAIN in T.guests_ask(n)
-    assert "Only a plain yes invites them" in T.GUESTS_PLAIN and "takes the card away" in T.GUESTS_PLAIN
+    assert "Only a plain yes" in T.GUESTS_PLAIN and "takes the card away" in T.GUESTS_PLAIN
 
 
 # =========================================================================== F5: a guest question is never cut
@@ -584,7 +589,9 @@ def test_the_mark_counts_on_the_line_of_the_one_address_it_stands_with():
 def test_the_events_own_title_and_description_are_no_rows_of_its_guest_list():
     lines = [f"Organizer: {X}", "2 guests", SARA, X, f"ask {OMAR} about the room"]
     got = G.compare([SARA, OMAR], lines, beside=(f"Organizer: {X}", f"ask {OMAR} about the room"))
-    assert not got.organiser and got.missing == [OMAR] and got.listed == [SARA] and X in got.others
+    # Third review: the approved address that stands only in the description is not confirmed either way.
+    assert not got.organiser and got.in_doubt == [OMAR] and not got.missing and got.listed == [SARA] and X in got.others
+    assert not got.same and "is the one the user approved" not in G.told(got, [SARA, OMAR])
     loose = G.compare([SARA, OMAR], lines)  # control: without them, the description's address counted as a guest's row
     assert loose.listed == [SARA, OMAR]
 
@@ -597,7 +604,10 @@ def test_an_address_in_the_events_own_title_is_not_its_guests_row(monkeypatch):
     said = f"Create an event called {title} on Friday at 7 pm in my Google calendar and invite {OMAR}"
     _desk, out = make(page, monkeypatch, words=said, title=title, attendees=[OMAR])
     assert next(e for e in page.events if e.title == title).people == ("omar.k@example.com",)
-    assert not out["ok"] and f"NOT listed on its card: {OMAR}" in out["summary"], out["summary"]
+    # Third review: a line that holds an address is never set aside, so the title's is told as not confirmed.
+    assert not out["ok"] and "NOT approved by the user: omar.k@example.com" in out["summary"], out["summary"]
+    assert f"holds {OMAR} only in a line that reads as the event's own title" in out["summary"], out["summary"]
+    assert "is the one the user approved" not in out["summary"]
 
 
 def test_the_account_is_read_only_from_the_account_control():

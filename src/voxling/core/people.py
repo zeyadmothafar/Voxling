@@ -82,6 +82,8 @@ class Person:
 def is_address(text: Any) -> bool:
     """One email address, and nothing else."""
     value = str(text or "")
+    if value.startswith("***@"):
+        return False  # what the history of jobs keeps of a guest's address (``guest_card.MASK``): nobody's address
     return len(value) <= MAX_ADDRESS and _ADDRESS.fullmatch(value) is not None and ".." not in value
 
 

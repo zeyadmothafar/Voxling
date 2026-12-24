@@ -29,9 +29,16 @@ draft releases.
   told plainly. The same list and the same card come before a meeting in
   Outlook or Teams, where you still press Send yourself. The people list stays
   on this PC. Only a plain yes approves the card ("yes", "yes, invite them",
-  "yes, both"). Anything else you say to it ("yes, just Sara", "only Sara",
-  a question) takes the card away and invites nobody: Voxling asks again
-  with what you said, and what you typed on the card is kept. An address
+  "yes, both"): the whole of what you say must be one of a fixed list of
+  plain yeses, said after the card came up, and Voxling waits a moment for
+  the rest of your sentence before it acts. Anything else you say to it
+  ("yes, just Sara", "yes, her", "that one", "only Sara", a question) takes
+  the card away and invites nobody: Voxling asks again with what you said. A
+  yes word that may be the name of a guest on the card ("okay" with Okan) is
+  not taken for a yes; the card then tells you which words count. What you
+  typed on the card is kept for the next question about the same event, and
+  that question names it. A spoken yes invites exactly the guests its
+  question named; the Yes button takes what the card shows. An address
   counts as yours only when you said or typed it; one that came from
   anywhere else is offered on the card for you to choose, never taken, and
   never picks between two people of one name. The history of a job no longer

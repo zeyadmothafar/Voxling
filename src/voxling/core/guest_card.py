@@ -8,11 +8,13 @@ names and addresses to choose from.
 
 The yes itself travels like every other yes (``Bridge.confirmAnswered``). What the user typed or chose travels here: the
 card puts it under the card's token as it changes (``put``), and the skill takes it once when it runs (``take``). So a
-yes that was spoken counts with what the card held at that moment.
+yes pressed on the card counts with what the card holds at that moment.
 
 A spoken line that is neither a plain yes nor a plain no takes the card away (``withdraw``): only a new card can be
-approved. What was typed on the old one is kept for the next card that has that guest, and the next card knows when it
-lists the same guests again (``carried``).
+approved. What was typed on the old one goes to the next card of the same event and the same request, and to no other
+(``belongs``, ``carried``): there it is the guest's address in the question itself, so a yes never invites an address that
+its question did not name. A spoken yes counts with the card as its question named it: what was typed after that is
+read back in a new question first (``peek``, ``seal``).
 
 Addresses that stood on a card are kept out of the history of jobs (``for_history``): they are remembered here, in memory
 only, to be masked there.
@@ -25,11 +27,13 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from typing import Any
 
 TIMEOUT_S = 120.0  # a card with a box to type in waits this long for its answer
 KEEP_S = 600.0  # an answer nobody took is dropped after this
-CARRY_S = 180.0  # a card that was taken away counts for the next card this long
+CARRY_S = 180.0  # what was typed on a card that was taken away counts for the next card of its event this long
+SHOWN_S = 0.6  # a card counts as seen this long after it came up: a yes begun before that was not said to it
 OWN_WORDS = ("start", "heard")  # rows of the history that hold the user's own request and lines: stored as they said them
 KIND = "guests"
 CALENDAR_SKILL = "office.calendar_event"  # ``skills.events.NAME``: a row of the history that names it is a calendar step's
@@ -38,7 +42,11 @@ MAX_KNOWN = 2000
 
 _lock = threading.Lock()
 _answers: dict[str, tuple[float, dict[int, str]]] = {}
-_withdrawn: tuple[float, frozenset[str], dict[str, str]] | None = None
+_sealed: dict[str, float] = {}  # cards that a spoken yes approved as their question named them: nothing typed later counts
+_cards: dict[str, tuple[float, str, str]] = {}  # a card's token -> (when, the event it is for, the request it is for)
+# What a card that was taken away leaves for the next card of the same event: (when, the request, who was on it, what
+# was typed on it by the words that were said for the guest).
+_carry: dict[str, tuple[float, str, frozenset[str], dict[str, str]]] = {}
 _known: dict[str, None] = {}  # addresses that stood on a card or an event's page, folded; the oldest go first
 _ADDRESS = re.compile(r"[^\s<>()\[\]{},;:\"'`|\\/@=]+@((?:[^\s<>()\[\]{},;:\"'`|\\/@=.]+\.)+[^\W\d_]{2,})")
 
@@ -47,16 +55,23 @@ def new_token() -> str:
     return secrets.token_hex(8)
 
 
+def _old(table: dict, now: float, keep: float = KEEP_S) -> None:
+    for key in [k for k, v in table.items() if now - (v if isinstance(v, float) else v[0]) > keep]:
+        del table[key]
+
+
 def put(token: str, answers: dict[int, str]) -> None:
-    """The card: what the user typed or chose so far, by each guest's place in the list (whole, each time)."""
+    """The card: what the user typed or chose so far, by each guest's place in the list (whole, each time). Nothing
+    once a spoken yes has approved the card as its question named it (``seal``)."""
     if not token:
         return
     now = time.monotonic()
     clean = {int(k): str(v)[:400] for k, v in answers.items()}
     with _lock:
-        for old in [t for t, (at, _a) in _answers.items() if now - at > KEEP_S]:
-            del _answers[old]
-        _answers[str(token)] = (now, clean)
+        _old(_answers, now)
+        _old(_sealed, now)
+        if str(token) not in _sealed:
+            _answers[str(token)] = (now, clean)
 
 
 def take(token: str) -> dict[int, str]:
@@ -66,9 +81,26 @@ def take(token: str) -> dict[int, str]:
     return dict(got[1]) if got is not None else {}
 
 
+def peek(token: str) -> dict[int, str]:
+    """What the card holds now that its question did not name: what the user typed or chose on it. Nothing is taken."""
+    with _lock:
+        got = _answers.get(str(token or ""))
+    return dict(got[1]) if got is not None else {}
+
+
+def seal(token: str) -> None:
+    """A spoken yes approved this card as its question named it: nothing typed on it from now on reaches the skill."""
+    if not token:
+        return
+    with _lock:
+        _answers.pop(str(token), None)
+        _sealed[str(token)] = time.monotonic()
+
+
 def drop(token: str) -> None:
     with _lock:
         _answers.pop(str(token or ""), None)
+        _cards.pop(str(token or ""), None)
 
 
 def _said(guest: dict) -> str:
@@ -81,35 +113,58 @@ def _who(guest: dict) -> str:
     return address or "?" + _said(guest)
 
 
+def _flat(text: Any) -> str:
+    return " ".join(str(text or "").casefold().split())
+
+
+def belongs(token: str, event: str, job: str) -> None:
+    """This card is for this event, asked about for this request (the user's words for the job): what is typed on it can
+    only ever go to another card of the same two."""
+    if not token or not event or not _flat(job):
+        return
+    now = time.monotonic()
+    with _lock:
+        _old(_cards, now)
+        _cards[str(token)] = (now, str(event), _flat(job))
+
+
 def withdraw(card: Any) -> None:
     """The user answered a card with something else than a plain yes or no: the card is gone, and nothing on it is
-    approved any more. Who was on it and what was typed on it are kept for the next card (``carried``)."""
-    global _withdrawn
+    approved any more. Who was on it and what was typed on it are kept for the next card of the same event and request
+    (``carried``); for a card that is bound to none (``belongs``), nothing is kept."""
     guests = [g for g in (card.get("guests") if isinstance(card, dict) else None) or () if isinstance(g, dict)]
-    answers = take(str(card.get("token") or "")) if isinstance(card, dict) else {}
+    token = str(card.get("token") or "") if isinstance(card, dict) else ""
+    answers = take(token)
     typed = {_said(guests[i]): text for i, text in answers.items() if 0 <= i < len(guests) and _said(guests[i])}
+    now = time.monotonic()
     with _lock:
-        _withdrawn = (time.monotonic(), frozenset(_who(g) for g in guests), typed)
+        where = _cards.pop(token, None)
+        _old(_carry, now, CARRY_S)
+        if where is not None:
+            _carry[where[1]] = (now, where[2], frozenset(_who(g) for g in guests), typed)
 
 
-def carried(guests: Any) -> tuple[bool, dict[int, str]]:
-    """For a new card, once: (it lists the same guests as the card that was just withdrawn, what was typed on that card
-    for a guest who is on this one too, by their place here). (False, {}) when no card was withdrawn lately."""
-    global _withdrawn
+def carried(event: str, job: str, guests: Any) -> tuple[bool, dict[int, str]]:
+    """For a new card of ``event``, asked about for the request ``job``, once: (it lists the same guests as the card of
+    this event that was just taken away, what was typed on that card for a guest who is on this one too, by their place
+    here). (False, {}) for another event, another request (the same one may have more words after it now), or after
+    ``CARRY_S``: nothing typed on a card ever reaches a card of something else."""
+    now = time.monotonic()
     with _lock:
-        was, _withdrawn = _withdrawn, None
+        was = _carry.pop(str(event or ""), None) if event else None
     guests = [g for g in guests or () if isinstance(g, dict)]
-    if was is None or time.monotonic() - was[0] > CARRY_S or not guests:
+    if was is None or now - was[0] > CARRY_S or not guests or not _flat(job).startswith(was[1]):
         return False, {}
-    typed = {i: was[2][_said(g)] for i, g in enumerate(guests) if _said(g) in was[2]}
-    return frozenset(_who(g) for g in guests) == was[1], typed
+    typed = {i: was[3][_said(g)] for i, g in enumerate(guests) if _said(g) in was[3]}
+    return frozenset(_who(g) for g in guests) == was[2], typed
 
 
 def forget() -> None:
     """Nothing is kept of the cards so far: no card that was taken away, no address to mask (a fresh start, for tests)."""
-    global _withdrawn
     with _lock:
-        _withdrawn = None
+        _carry.clear()
+        _cards.clear()
+        _sealed.clear()
         _known.clear()
 
 
@@ -130,19 +185,72 @@ def remember(addresses: Any) -> None:
             del _known[next(iter(_known))]
 
 
+_UNSEEN = "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"
+_BETWEEN = f"[\\s{_UNSEEN}]*"
+_AT = "(?:@|\uff20|%40)"
+
+
+def _squeezed(text: str) -> str:
+    """A text with nothing between its letters, to find an address that was written with spaces or unseen marks in it."""
+    flat = unicodedata.normalize("NFKC", text).casefold().replace("%40", "@")
+    return "".join(c for c in flat if not c.isspace() and c not in _UNSEEN)
+
+
+def _spread(address: str) -> re.Pattern:
+    """An address as it may stand in a line with spaces or unseen marks between its letters, and its @ written out."""
+    local, _, domain = address.partition("@")
+    return re.compile(_BETWEEN.join(map(re.escape, local)) + _BETWEEN + _AT + _BETWEEN + _BETWEEN.join(map(re.escape, domain)),
+                      re.I)
+
+
+def _spoken(text: str, known: set[str], every: bool) -> str:
+    """``text`` with an address that is said in words ("sara at example dot com") masked like a written one."""
+    try:
+        from voxling.skills import spoken_address  # words only: no part of the skills' machinery is loaded with it
+        from voxling.skills.when import normalize
+    except Exception:  # noqa: BLE001 - without the reader, what is written is still masked
+        return text
+    if not spoken_address._AT_WORD.search(normalize(text)):
+        return text
+    words = text.split(" ")
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        hit = None
+        for end in range(min(len(words), i + 16), i + 2, -1):  # the longest stretch that reads as one address
+            piece = " ".join(words[i:end]).strip(" .,;:!?\"'()")
+            said = spoken_address.written(piece) if piece and "@" not in piece else ""
+            if said and "@" in said and (every or said.casefold() in known):
+                hit = (end, said)
+                break
+        if hit is None:
+            out.append(words[i])
+            i += 1
+            continue
+        out.append(f"{MASK}@{hit[1].partition('@')[2]}")
+        i = hit[0]
+    return " ".join(out)
+
+
 def mask(text: str, *, every: bool = False) -> str:
     """``text`` with the part before the @ masked in each address a calendar step had to do with (``remember``), or in
-    every address (``every``). The part after the @ stays: it says which organisation, not who."""
-    if "@" not in text:
-        return text
+    every address (``every``). The part after the @ stays: it says which organisation, not who. An address is found
+    also with spaces or unseen marks in it, with "%40" or a wide @ for its sign, and said in words."""
     with _lock:
         known = set(_known)
+    if not every and not known:
+        return text
+    if "@" in text or "\uff20" in text or "%40" in text.casefold():
+        squeezed = _squeezed(text)
+        for address in [a for a in known if a in squeezed]:
+            text = _spread(address).sub(lambda m, a=address: f"{MASK}@{a.partition('@')[2]}", text)
 
-    def one(match: re.Match) -> str:
-        whole = match.group(0).strip(".'’‘").casefold()
-        return f"{MASK}@{match.group(1)}" if every or whole in known else match.group(0)
+        def one(match: re.Match) -> str:
+            whole = match.group(0).strip(".'\u2019\u2018").casefold()
+            return f"{MASK}@{match.group(1)}" if every or whole in known else match.group(0)
 
-    return _ADDRESS.sub(one, text)
+        text = _ADDRESS.sub(one, text)
+    return _spoken(text, known, every)
 
 
 def _names_calendar(value: Any) -> bool:
@@ -165,18 +273,24 @@ def _masked(value: Any, every: bool) -> Any:
     return value
 
 
-def for_history(data: dict[str, Any], kind: str = "") -> dict[str, Any]:
+def for_history(data: dict[str, Any], kind: str = "", own: Any = ()) -> dict[str, Any]:
     """One row of a job's history (``brain.history.RunLog.event``) as it may be written: in a row of a calendar step
     (it names the calendar skill) no address keeps the part before its @; in every other row of Voxling's own (what it
     said, a receipt, the end of the job), the addresses a calendar step had to do with are masked the same way.
 
-    The user's own request and lines (``OWN_WORDS``) are stored as they were said: they are theirs, the app reads them
-    back to do a job again (a workflow, "as last time"), and an address in them is one the user gave."""
-    return data if kind in OWN_WORDS else _masked(data, _names_calendar(data))
+    The user's own words are stored as they were said: their request and lines (``OWN_WORDS``), and the fields of a row
+    that ``own`` names (a step of a workflow's own run is the request the user wrote for it). They are theirs, the app
+    reads them back to do a job again (a workflow, "as last time"), and an address in them is one the user gave."""
+    if kind in OWN_WORDS:
+        return data
+    kept = {k: data[k] for k in own or () if k in data}
+    rest = {k: v for k, v in data.items() if k not in kept}
+    return {**_masked(rest, _names_calendar(rest)), **kept} if kept else _masked(data, _names_calendar(data))
 
 
 def kept_out(text: Any) -> bool:
-    """Does this hold an address that was masked for the history? Such a step can not be done again from its row."""
+    """Does this hold an address that was masked for the history? Such a step can not be done again from its row, and
+    such an address is nobody's: it is never taken as a guest's."""
     return f"{MASK}@" in str(text or "")
 
 
@@ -191,5 +305,5 @@ def seconds(request: Any, usual: float) -> float:
     return max(float(usual), TIMEOUT_S) if of(request) is not None else float(usual)
 
 
-__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "TIMEOUT_S", "carried", "drop", "for_history", "forget", "kept_out", "mask",
-           "new_token", "of", "put", "remember", "seconds", "take", "withdraw"]
+__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "belongs", "carried", "drop", "for_history", "forget",
+           "kept_out", "mask", "new_token", "of", "peek", "put", "remember", "seal", "seconds", "take", "withdraw"]

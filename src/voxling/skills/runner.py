@@ -95,6 +95,7 @@ GUIDE_ERROR = N_("In “Show me how”, Voxling explains and points; it does not
 DECLINED_ERROR = N_("You did not allow this step.")  # tr: why a step did not work
 NO_ANSWER_ERROR = N_("Nobody answered in time, so Voxling did not do it.")  # tr: why a step did not work
 NO_WAY_TO_ASK = N_("This step needs your yes, and Voxling had no way to ask.")  # tr: why a step did not work
+NO_GUEST_CARD = N_("Voxling could not show the guest list to ask you, so nothing was saved.")  # tr: why a calendar step with guests did not work: the card that lists the guests could not be made
 INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
 TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
@@ -846,6 +847,14 @@ class DraftTracker:
         if time_said and self.requested_time != time_said:
             self.requested_time = ""  # two events in one job: neither time is the only right one
         self.save.go_on(line, rest=rest_of_sentence(line))
+
+    def said(self, line: str) -> None:
+        """Something the user said for this request that starts no work of its own: their answer to a guest card that
+        was no plain yes ("not Sara, invite bob at example dot com"). It is among their words from now on (``lines``),
+        so an address said in it is one they gave; nothing else about the request changes."""
+        text = " ".join(str(line or "").casefold().replace("’", "'").split())[:1500]
+        if text and self.lines[-1:] != [text]:
+            self.lines = [*self.lines, text][-12:]
 
     @staticmethod
     def fingerprint(args: dict) -> bytes:
@@ -2431,9 +2440,13 @@ class SkillRunner:
             # A calendar event's guests: the question comes as a card that lists every one of them (``skills.guests``).
             try:
                 shown = card(args)
-            except Exception as exc:  # the question is asked all the same, as a plain one
+            except Exception as exc:
+                # Never asked as a plain question instead: a plain question takes "yes, just Sara" for a yes, and the
+                # step would then invite everyone (review of 24 Dec 2026). Nothing with guests is saved without the card.
                 log.warning("skill %s: its card could not be made: %s", name, type(exc).__name__)
-                shown = None
+                return self._refuse(name, "confirm", FAILED, "Not done: the card that lists the guests could not be "
+                                    "made, so the user could not be asked and nothing was saved. Tell the user; never "
+                                    "say that anyone was invited.", NO_GUEST_CARD)
             if shown:
                 request["card"] = shown
                 # Its question names every guest, and the user's yes covers each of them: never cut at the 200
