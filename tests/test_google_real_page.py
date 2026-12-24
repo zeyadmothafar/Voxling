@@ -113,3 +113,79 @@ def test_a_description_of_one_word_that_is_also_a_state_is_a_text(monkeypatch):
     page = page_of(notes="Expanded")
     _desk, out = change(page, monkeypatch, "Set the description of the dummy event to Bring the slides", details="Bring the slides")
     assert out["ok"] and the_event(page).notes == "Bring the slides", out
+
+
+# =========================================================================== the second run: a guest taken out again
+#
+# With ``--guest-field`` the check put a made-up address in the guests field of its own event (24 Dec 2026, never saved).
+# The entry of the list under the field was pressed and the guest was listed, named by three kinds of things: a button, a
+# row and a text. Then a button whose name begins with a word for Remove was found at the guest's height at the first look
+# and pressed, and the guest was still listed. No control of the page was named just "Remove"; Google's own button that
+# takes the video meeting off (``xRemRtcBu``) had come with the guest. The page's Close was not found by name.
+
+GONE = "Remove kim@example.com from the dummy event"
+LINES = [("row",), ("row", "text", "button"), ("button", "row", "text"), ("text", "button", "row")]
+OWN, OTHERS_OWN = str(("unguest", KIM)), str(("unguest", SAM))
+
+
+@pytest.mark.parametrize("line", LINES)
+@pytest.mark.parametrize("shows", ["always", "focus"])
+def test_a_guest_is_taken_out_by_the_remove_of_their_own_line(monkeypatch, line, shows):
+    """Whatever names the guest first on the page, and whether their Remove is there before the focus is on their line:
+    the one Remove that is pressed is on their own line. The nearest button at that height that begins with a word for
+    Remove was the meeting's, in the other column."""
+    page = page_of(KIM, SAM, guest_line=line, remove_shows=shows)
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
+    assert page.pressed.count(OWN) == 1 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+
+
+def test_with_no_remove_on_the_guests_line_nothing_else_is_pressed(monkeypatch):
+    page = page_of(KIM, SAM, remove_shows="never")
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert not out["ok"] and the_event(page).people == (KIM, SAM) and "save" not in page.pressed, out
+    assert "unmeet" not in page.pressed and page.meeting_on and "no Remove on their own line" in out["summary"]
+
+
+@pytest.mark.parametrize("lag", [0, 3])
+def test_a_remove_that_is_heard_only_with_the_focus_on_the_line_is_pressed_once_more(monkeypatch, lag):
+    """The second press waits until the focus is read to be on the line: in Chrome it came after a press that followed
+    the call for it at once."""
+    page = page_of(KIM, SAM, remove_needs="focus", focus_lag=lag)
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
+    assert page.pressed.count(OWN) == 2 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+
+
+@pytest.mark.parametrize("line", LINES[:3])
+def test_a_line_that_says_who_was_taken_out_is_not_the_guest(monkeypatch, line):
+    """The guest's row is gone; a note of the page that names the address, with an Undo, is not the guest."""
+    page = page_of(KIM, SAM, after_remove="note", guest_line=line)
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
+    assert page.pressed.count(OWN) == 1 and "undo" not in page.pressed
+
+
+def test_a_guest_who_stays_listed_is_told_and_nothing_is_saved(monkeypatch):
+    page = page_of(KIM, SAM, remove_needs="never")
+    _desk, out = change(page, monkeypatch, GONE, remove_guests=[KIM])
+    assert not out["ok"] and the_event(page).people == (KIM, SAM) and "save" not in page.pressed, out
+    assert page.pressed.count(OWN) == 2 and OTHERS_OWN not in page.pressed and "unmeet" not in page.pressed
+    assert "still listed after their own Remove was pressed" in out["summary"] and "NOT saved" in out["summary"]
+
+
+def test_a_guest_put_in_is_taken_out_again_on_a_page_that_got_a_meeting(monkeypatch):
+    """One call adds a guest and takes another out: the meeting's button has come with the first, at the guests' height."""
+    page = page_of(KIM, guest_line=("button", "row", "text"), remove_shows="focus")
+    _desk, out = change(page, monkeypatch, "Add sam@example.com to the dummy event and take kim@example.com out",
+                        attendees=[SAM], remove_guests=[KIM])
+    assert out["ok"] and out["verified"] is True and the_event(page).people == (SAM,), out
+    assert "unmeet" not in page.pressed and page.pressed.count(OWN) == 1
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_an_unchanged_page_is_closed_whether_its_close_has_a_name_or_only_googles_id(monkeypatch, named):
+    """The Close of an event's own page was not found by name on the real page; Google's own id says which it is."""
+    page = page_of(place="Room 4", close_named=named)
+    _desk, out = change(page, monkeypatch, "Set the place of the dummy event to Room 4", location="Room 4")
+    assert "leave" in page.pressed and page.form is None and "save" not in page.pressed, out

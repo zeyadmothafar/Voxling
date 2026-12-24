@@ -25,7 +25,8 @@ The user's limits, and how they are kept:
   title of this run, the check stops and changes nothing more.
 - No guest is typed anywhere, unless ``--guest-field`` is given (not used unless the user allows it): then a made-up
   address at example.com is typed in the guests field of the check's own event, read, removed again, and the page is
-  left WITHOUT saving, so no invitation can be sent.
+  left WITHOUT saving, so no invitation can be sent. When that page then asks whether to discard what was not saved, the
+  check answers Discard (that step only, its own event's page only, and only a button of the question that came up).
 - What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
   that a step left open without saving.
 
@@ -88,6 +89,10 @@ BIN_GAP_S = 0.5
 WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
 IN_BIN = "is in Google's bin (it empties itself after 30 days)"
 _XID = re.compile(r"x[A-Za-z]{3,24}")  # Google Calendar's own ids of its controls (xSaveBu, xTiIn): no text of the user's
+MEETING_ID = "xRemRtcBu"  # Google's own button that takes the video meeting off an event: it came with the first guest
+# The answer that throws away what was not saved on a page, as its whole name. Only English is known; the others are the
+# likely words, and one that is wrong only means the page is left open as it is.
+DISCARD = "discard|discard changes", "تجاهل|تجاهل التغييرات", "descartar|descartar cambios", "ignorer", "negeren"
 # What a line of the skill's can quote: a title, a place, a name. One of these that holds anything else than this run's own
 # title is cut whole.
 _QUOTED = re.compile(r'"[^"\n]{0,400}"|“[^”\n]{0,400}”|«[^»\n]{0,400}»|`[^`\n]{0,400}`|(?<!\w)\'(?:[^\'\n]|\'(?=\w)){0,400}\'(?!\w)')
@@ -156,7 +161,8 @@ def would_do(day: date, guest_field: bool, bin_: bool) -> list[str]:
     ]
     if guest_field:
         lines.append("type a made-up address at example.com in its guests field, read whether it is listed, remove it "
-                     "again, and leave the page WITHOUT saving (no invitation can be sent)")
+                     "again, and leave the page WITHOUT saving (no invitation can be sent); Discard is pressed when the "
+                     "page asks whether to keep what was not saved")
     lines += ["delete it (yes only to the question that names this title), and read the day again",
               "read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
@@ -175,6 +181,86 @@ def _script(text: str) -> str:
     return "arabic" if re.search(r"[\u0600-\u06ff]", text) else "latin" if re.search(r"[A-Za-z]", text) else "other"
 
 
+def google_id(item: Any) -> str:
+    aid = str(getattr(item, "automation_id", "") or "")
+    return aid if _XID.fullmatch(aid) else ""
+
+
+def whole(item: Any) -> bool:
+    """Is the control's whole name a word for a guest's Remove?"""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import google_calendar as gc
+
+    return ch._flat(item.name) in gc._REMOVE_GUEST
+
+
+def removes(items: list[Any]) -> list[Any]:
+    """The buttons whose name is, or begins with, a word for a guest's Remove."""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import google_calendar as gc
+
+    return [i for i in items if i.role == "button" and i.enabled
+            and any(flat == word or flat.startswith(word + " ") for flat in [ch._flat(i.name)] for word in gc._REMOVE_GUEST)]
+
+
+def _middle(item: Any) -> tuple[float, float]:
+    x, y, w, h = item.screen_rect
+    return x + w / 2, y + h / 2
+
+
+def _old_rule(items: list[Any], first: Any) -> Any:
+    """The Remove the skill took until the second real run: the nearest at the height of whatever named the guest first."""
+    x, y, w, h = first.screen_rect
+    fits = [i for i in removes(items) if abs(_middle(i)[1] - y - h / 2) <= max(h, 12)]
+    return min(fits, key=lambda i: abs(i.screen_rect[0] - x - w)) if fits else None
+
+
+def line_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
+    """A listed guest's line, as counts, kinds and sizes: what names the guest, in the page's order; the line itself; and
+    of every button that could be a Remove, where it is, whether it names the guest, and which one the skill takes."""
+    from voxling.skills import google_calendar as gc
+
+    named = page.listed(items, address)
+    rows = [i for i in items if i.role == "row" and i.name.strip()]
+    out: dict[str, Any] = {"named_by": [i.role for i in named][:8], "rows_on_the_page": len(rows),
+                           "rows_with_an_address": sum(1 for i in rows if gc.addresses_in(i.name)),
+                           "meeting_button": any(google_id(i) == MEETING_ID for i in items)}
+    line = page.line_of(items, address)
+    if line is None:
+        return out
+    x, y, w, h = line.screen_rect
+
+    def where(item: Any) -> list[Any]:
+        mx, my = _middle(item)
+        away = int(max(x - mx, mx - (x + w), 0))
+        if not y <= my <= y + h:
+            return ["not at its height", int(min(abs(my - y), abs(my - y - h)))]
+        return ["inside the line", 0] if away == 0 else ["at its height, beyond an end", away]
+
+    found = removes(items)[:8]
+    takes, old = page.remove_of(items, line), _old_rule(items, named[0])
+    out.update(line={"role": line.role, "width": int(w), "height": int(h)},
+               named_inside_the_line=sum(1 for i in named if i is not line and where(i)[0] == "inside the line"),
+               removes=[{"where": where(i)[0], "px": where(i)[1], "whole_name": whole(i), "words": len(i.name.split()),
+                         "names_the_guest": gc.names_guest(i.name, address, page.shown.get(address.casefold(), "")),
+                         "google_id": google_id(i)} for i in found],
+               takes=next((n for n, i in enumerate(found) if i is takes), None),
+               the_rule_before_took=next((n for n, i in enumerate(found) if i is old), None))
+    return out
+
+
+def after_facts(page: Any, items: list[Any], address: str, before: set[tuple]) -> dict[str, Any]:
+    """After the guest's Remove: what still names the guest, and the kinds of what is new on the page since (a note that
+    says who was taken out would be a text, its Undo a button)."""
+    fresh: dict[str, int] = {}
+    for i in page.new(items, before):
+        fresh[i.role] = fresh.get(i.role, 0) + 1
+    return {"still_named_by": [i.role for i in page.listed(items, address)][:8],
+            "rows_on_the_page": sum(1 for i in items if i.role == "row" and i.name.strip()),
+            "new_on_the_page": dict(sorted(fresh.items())), "meeting_button": any(google_id(i) == MEETING_ID for i in items),
+            "removes": len(removes(items))}
+
+
 class Seen:
     """What one step read of the page: counts and kinds, and which of the names Voxling knows were there."""
 
@@ -183,6 +269,9 @@ class Seen:
         self.roles: dict[str, int] = {}
         self.known: dict[str, bool] = {}
         self.ids: dict[str, str] = {}
+        self.id_names: dict[str, list[Any]] = {}
+        self.removes: dict[str, int] = {}
+        self.roles_of: dict[str, dict[str, int]] = {}
         self.views: list[str] = []
         self.shapes: list[str] = []
         self.fields: dict[str, dict[str, Any]] = {}
@@ -197,19 +286,32 @@ class Seen:
         self.reads["page"] += 1
         if not items:
             return
+        sets = (("edit", gc._EDIT), ("delete", gc._DELETE | gc._REMOVE), ("close", gc._CLOSE), ("options", gc._MORE),
+                ("send", gc._SEND), ("dont_send", gc._DONT_SEND), ("back", gc._BACK), ("ok", gc._OK),
+                ("remove_guest", gc._REMOVE_GUEST))
         self.roles = {}
         for i in items:
             self.roles[i.role] = self.roles.get(i.role, 0) + 1
             aid = str(getattr(i, "automation_id", "") or "")
             if _XID.fullmatch(aid) and (aid in self.ids or len(self.ids) < 60):
                 self.ids[aid] = i.role
-        for key, names in (("edit", gc._EDIT), ("delete", gc._DELETE | gc._REMOVE), ("close", gc._CLOSE), ("options", gc._MORE),
-                           ("send", gc._SEND), ("dont_send", gc._DONT_SEND), ("back", gc._BACK), ("ok", gc._OK),
-                           ("remove_guest", gc._REMOVE_GUEST)):
+                # Of a control with one of Google's ids: which of Voxling's names for a control its name is (none: ""), and
+                # how long that name is. The Close of an event's own page (xCancelBu) was not found by name on 24 Dec 2026.
+                flat = ch._flat(i.name)
+                self.id_names[aid] = [next((key for key, names in sets if flat in names),
+                                           "save" if events.save_button([i]) is not None else ""), len(flat), len(flat.split())]
+        for key, names in sets:
             self.known[key] = self.known.get(key, False) or ch._pick(items, names) is not None
         self.known["save"] = self.known.get("save", False) or events.save_button(items) is not None
+        # Buttons whose name is, or begins with, a word for a guest's Remove: the most that one read of the page had. The
+        # skill pressed one that was not the guest's (24 Dec 2026), so how many there are, and whose, is worth knowing.
+        found = removes(items)
+        for key, n in (("named_so", sum(1 for i in found if whole(i))), ("begin_so", sum(1 for i in found if not whole(i))),
+                       ("with_a_google_id", sum(1 for i in found if google_id(i)))):
+            self.removes[key] = max(self.removes.get(key, 0), n)
         place = gc.place_of(str(getattr(got, "url", "") or ""))
         view = "not the calendar" if place is None else place.kind or "calendar"
+        self.roles_of[view] = dict(self.roles)  # the last read of each kind of page (one ``roles`` hid the others)
         if not self.views or self.views[-1] != view:
             self.views.append(view)
         built = shape(str(getattr(got, "url", "") or ""))
@@ -249,6 +351,8 @@ class Seen:
     def told(self) -> dict[str, Any]:
         return {"reads": self.reads, "views": self.views[-8:], "addresses": self.shapes, "roles": dict(sorted(self.roles.items())),
                 "known": {k: v for k, v in sorted(self.known.items()) if v}, "ids": dict(sorted(self.ids.items())),
+                "id_names": dict(sorted(self.id_names.items())), "removes": self.removes,
+                "roles_of": {view: dict(sorted(roles.items())) for view, roles in sorted(self.roles_of.items())},
                 "fields": self.fields, "other_fields": self.unknown}
 
 
@@ -568,18 +672,27 @@ class Check:
         def work(hands: Any, stop: threading.Event) -> dict[str, Any]:
             page = gc._page(hands, plan, stop)
             facts: dict[str, Any] = {"field": False, "added": False, "removed": False, "page_closed": False, "saved": False}
+            before: set[tuple] | None = None
             try:
                 page.to_form(page.open())
                 facts["field"] = page.named(gc._GUEST_FIELD) is not None
+                first = page.read()
+                facts["before"] = {"rows_on_the_page": sum(1 for i in first if i.role == "row" and i.name.strip()),
+                                   "removes": len(removes(first)), "meeting_button": any(google_id(i) == MEETING_ID for i in first)}
                 facts["added"] = page.add_guest(address)
+                items = page.read()
                 facts["listed_as"] = "another name" if page.shown else "its address"
-                facts["rows"] = sorted({i.role for i in page.listed(page.read(), address)})
+                facts["rows"] = sorted({i.role for i in page.listed(items, address)})
+                facts["line"] = line_facts(page, items, address)
+                before = page.keys(items)
                 facts["removed"] = page.remove_guest(address)
             except ch.Stuck as exc:
                 facts["why"] = self.book.clean(str(exc).replace(address, "<address>"))
+            facts["took_out"] = page.took_out
             try:
-                page.leave_page()  # Close, never Save: a page that asks whether to discard is left as it is
-                facts["page_closed"] = bool(page.left)
+                if before is not None:
+                    facts["after"] = after_facts(page, page.read(), address, before)
+                facts.update(self._close(page))
             except ch.Stuck:
                 pass
             facts["hands"] = page.hands.told()
@@ -595,6 +708,31 @@ class Check:
         if not facts["page_closed"]:
             self.book.data["open_pages"].append("guest field")
         self.book.end("done" if ok else "failed", facts=facts)
+
+    @staticmethod
+    def _close(page: Any) -> dict[str, Any]:
+        """Close the page of this run's own event, never Save. A page that asks whether to discard what was not saved
+        gets Discard: one button of the question that came up, known by its whole name, and nothing else."""
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import google_calendar as gc
+
+        items = page.read()
+        was = page.keys(items)
+        out: dict[str, Any] = {"close_by_name": ch._pick(items, gc._CLOSE) is not None,
+                               "close_by_id": any(google_id(i) == gc._CLOSE_ID for i in items)}
+        page.leave_page()
+        if not page.left:
+            fresh = page.new(page.read(), was)
+            kinds: dict[str, int] = {}
+            for i in fresh:
+                kinds[i.role] = kinds.get(i.role, 0) + 1
+            discard = [i for i in fresh if i.role == "button" and i.enabled and ch._flat(i.name) in ch._words(*DISCARD)]
+            out["asked_on_close"] = {"new_on_the_page": dict(sorted(kinds.items())), "discard_known": len(discard) == 1}
+            if len(discard) == 1 and page.hands.press(discard[0]) is not False \
+                    and page.until(lambda _items: page.back_there(), gc.OPEN_S):
+                page.left, out["discarded"] = True, True
+        out["page_closed"] = bool(page.left)
+        return out
 
     async def bin(self) -> None:
         """Read-only: how many lines of Google's bin carry this run's code. The address of the bin is a guess."""
