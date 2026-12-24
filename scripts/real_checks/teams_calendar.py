@@ -17,6 +17,9 @@ no voice, no Gemini Live, no screen job. What it does, in this order:
    is gone.
 3. **web**: the same in Teams in a browser (in the Teams tab that is open; through Teams' link when there is none).
 
+Without ``--clean-title`` a run looks for, opens and deletes no event but the one it made itself: what an earlier run
+left is not its business. The mode below is off unless it is given, and needs the user's yes each time it is used.
+
 ``--clean-title`` with ``--day`` makes nothing: it deletes one event an earlier run left behind. The title must be one of
 the check's own ("Voxling test" and six characters of 0-9 and A-F), given exactly. It looks at that day; with exactly one
 event of that title there it deletes that one and looks whether it is gone; with none, or more than one, it changes
@@ -149,6 +152,7 @@ it did not make. After a make that did not end saved it writes what the window s
 
   --clean-title "{PREFIX} <code>" --day <yyyy-mm-dd>   makes nothing: looks at that day in the Teams of --only (app,
          or web) and deletes the one event with exactly that title; with none or more than one it changes nothing.
+         Off unless given: a run without it touches only the event it made itself. Ask the user before each use.
 """
 
 # What a skill's summary says, as marks of the check's own: the summary itself is not written (it can quote a form).

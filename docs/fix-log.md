@@ -205,6 +205,12 @@ branch as it was)
     previous only. `--clean-title "<title>" --day <date>` makes nothing: it takes only a title of the check's own kind,
     deletes the event when exactly one of that title is on that day, looks whether it is gone, and changes nothing when
     there is none or more than one.
+  - *The clean-up mode is off unless it is given, and it has not been used.* The user deletes the event that the second
+    run left by hand, so no check looks for it. A run without `--clean-title` looks for, opens and deletes no title but
+    the one it made in that run, an earlier run's event on the same day and at the same time included
+    (`test_an_event_that_an_earlier_run_left_is_not_looked_for_and_not_touched`; in the real Chrome out of sight, with
+    such an event on the page, the check deleted its own and left the other, and wrote nothing of it down). The mode
+    needs a new yes from the user each time.
   - *Measured* in a real Chrome out of sight, on the stand-in page, with a Calendar button that ignores the press:
     the event in the app is found in 4.6 s (the button pressed once, then clicked once; on `8d9b691` it was pressed once and
     the view stayed shut), in the tab it is made in 11.2 s (9.4 s when the press works), "show me that day" from

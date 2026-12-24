@@ -632,6 +632,27 @@ def clean(mod, tmp_path, monkeypatch, *entries, code="7A9B3C", **kw):
     return desktop, asyncio.run(mod.run(check))
 
 
+def test_an_event_that_an_earlier_run_left_is_not_looked_for_and_not_touched(monkeypatch, tmp_path):
+    """The user's limit: a check touches only the event it made in that same run. What the second real run left is on
+    the day and at the time the next run uses; the user deletes it by hand. Without ``--clean-title`` no title but the
+    run's own is looked for, opened, deleted or written down."""
+    mod = load()
+    earlier = own("0F0F0F")  # another run's event: the same day, the same time
+    desktop = Window([THEIRS, earlier], hwnd=5, kind="fields")
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    assert check.clean is None
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"])
+    assert desktop.entries == [THEIRS, earlier] and result["left_behind"] == [] and "clean" not in result
+    assert [a["answered"] for a in result["asked"]] == ["yes"] and not result["refused"]  # its own event, once
+    by = {s["step"]: s for s in result["steps"]}
+    assert by["app_look"]["facts"]["own_title"] == 1 and by["app_gone"]["facts"]["others_changed"] is False
+    assert not any("0F0F0F" in name for name in desktop.pressed), desktop.pressed  # never pressed, never opened
+    assert "0F0F0F" not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
 def test_clean_deletes_the_one_event_of_that_title_and_nothing_else(monkeypatch, tmp_path):
     mod = load()
     other = own("0F0F0F", "11:00", "12:00")  # another run's event, on the same day: not this title
