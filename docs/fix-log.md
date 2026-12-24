@@ -29,6 +29,9 @@ still said "not known", because every week of the real Teams reads as one that m
 (below) is on stand-ins only: three things the deletion did for nothing are gone, and the check has a run that only
 reads (`--probe`) and one that watches a new event without pressing (`--watch`), so that the next change to the look
 is made from what the real Teams has and not from a guess. Teams in a browser met a sign-in page and stopped there.
+A second independent review, of `a2f92d6`, found the sent click still open: in a real Chrome it could land on a layer
+or a dialog over the button. What changed for it (below, "The second review of the click") was tried in real Chrome,
+Edge and Brave out of sight, with layers and dialogs that lie or come over the button, and not on the real Teams.
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -496,6 +499,77 @@ branch as it was)
     before). Whether the More menu's items read as menu items (if not, the wait at the menu is as before and the
     line about it is missing). Whether the real Teams puts a scroll back when asked (the probe says "put back" or
     fails). Teams in a browser: the web part met a sign-in page and typed nothing.
+- **The second review of the click (25 Dec, of `a2f92d6`, by an independent session, with runs in a real Chrome out of
+  sight): the sent click could still land on what lies over the button.**
+  - *What it showed.* "What is at this point", asked of Windows three times in 0.14 s, was the whole check. A
+    Chromium page answers that from the tree it has, which knows of no layer that is not in it, asks its page in the
+    background, and gives the page's own answer only from the next question on. On a page that was busy 300 of every
+    350 ms a plain layer over the button got the click 3 times of 3. With a dialog toggling over the button, 3 of 28
+    clicks missed on an idle page (one hit a button named Delete in a dialog that had come 20 to 60 ms before) and 20
+    of 31 on a busy one. And Teams' own Calendar button was clicked first, so most looks began with such a click.
+  - *The click now* (`calendar_check.WindowReader.click`, `place`, `proved`; `UIAElements.face`, `beside`, `on_top`
+    with `then`, all three read-only). In this order: the place (the control's middle, or the first place near an
+    edge where the page says it is the control: asked about the text of a button that opens a menu, a Chrome page
+    answers with the toolbar, and with the button only beside the text); the window's controls and dialogs are
+    read; the pointer alone is moved there; 0.25 s (`POINT_S`); the controls and dialogs are read twice, and must
+    be the same both times with nothing that was not there before the pointer moved, and no dialog open that the
+    control is not in; then the proof. The proof asks at a point of bare ground beside the control first (what the
+    control is in, where none of its other parts are; found from the app's own tree), sees that answer given for
+    the control's point too, which only happens once the page has replied, and takes a "yes" only after that: such
+    a "yes" is the page's own, and no older than the 2 ms between two questions. Twice in a row, and the button
+    goes down inside the very question that got the second "yes"; 30 ms; the same proof once more, and the button
+    comes up inside the question that got its "yes". Without the second proof the button does not come up (0.8 s at
+    most, `HOLD_S`), so a control never gets both halves unless the page said twice that it is on top.
+  - *Held while anything is open* (`_Looker.modal`, `hit`, `_Held`). Told by what it is: an element the app calls a
+    dialog (role dialog or alertdialog, or Windows' own mark for one), a window inside the page, another window of
+    the app that is owned by this one or was not there when the look began, a form, or a question (two answers of
+    at most four words, known by how they begin, so "Don't cancel / Cancel meeting", "Keep editing / Discard
+    changes", "Stay / Leave" and the rest of the review's ten all count). The look then presses and clicks
+    nothing, by UI Automation either, puts no view back, and answers "not known" with the reason. One second is
+    given to something that is just closing. After every sent click the page is read: a dialog, a form, a question
+    or a calendar that is gone ends the look there, and the answer says that it came after Voxling's click.
+  - *Without a click where that can be done* (`_Looker.by_link`, `CALENDAR_LINK`). In the Teams app the Calendar is
+    asked for with Teams' own link first (`msteams:/l/entity/<the Calendar's own id>/calendar`, handed to the new
+    Teams itself, never to a browser), and believed only when a reading shows a calendar within 2.5 s (`LINK_S`).
+    When it does not, that is remembered for this run of Voxling and costs nothing again. Microsoft documents no
+    link for Teams' own Calendar, so whether the real Teams takes it is not known: the check has `--calendar-link`
+    for a probe that hands it over once and writes what showed. In a browser tab nothing like it is done: the
+    Calendar's own address would load Teams anew in the user's tab, which ends a meeting and loses a form. The order
+    is now: the link, the button's own action, and the click last; the way that worked is tried first next time.
+  - *Where and how often* (`click_place`, `CLICKS_REQUEST`, `request`). Calendar: the button with Teams' own id; or,
+    without an id, the first of that name, and only in the app's bar at the left edge or the top. Next, previous
+    and the views: above the hours of the calendar, beside its heading; an item of the list of views only in the
+    list the look itself opened. One request (a make with its looks, a check, a show) sends four clicks at most,
+    whatever the places; the three per place stay.
+  - *In a real browser, out of sight* (`tests/test_teams_calendar_click_real.py`, 20 s per case, in Chrome, Edge and
+    Brave: 535 tries, 321 clicks made, none on what lay or came over the button). Nothing over the button, or a
+    layer that takes no clicks: 30 of 30 on the button, 0.53 to 0.55 s each (0.25 s before). A tooltip over its
+    middle: 15 of 15, at its edge, 0.8 s. A page busy 300 of every 350 ms: 18 of 18, 1.0 to 1.3 s, 2.1 s at most. A
+    plain layer, a layer hidden from the tree, a dialog, a menu and a frame over it, idle and busy: 72 tries, none
+    sent, 1.7 s each. A dialog or a plain layer that comes and goes every 1.2 s with the page busy 0, 150, 400 and
+    900 ms at a time: 400 tries, 258 clicks made, none on what came or on a control of it; 6 of the 258 ended on
+    the page behind both (the button went down on the button, and came up after the layer had come: no control gets
+    such a click), all six with the page busy 150 ms at a time.
+  - *The Teams stand-in with the new click* (`tests/test_teams_calendar_real.py`, 22 cases, out of sight): all pass
+    in Chrome and Edge. Within 0.5 s of what they took before, but for the ones that click: an event folded behind
+    another one, found by the list of views and the Day view (two clicks), 3.5 to 4.9 s; the same with the app behind
+    another window and the view put back (three clicks), 5.5 to 9.0 s; the Calendar and "next" by clicks, 5.8 to
+    7.0 s. New: a card that says it is a dialog over the bar, nothing pressed, "not shown" with the reason in 1.8 s;
+    a layer over the bar that says nothing, one press for nothing, no click, 3.5 to 4.1 s; a Calendar button with
+    Teams' own id whose own action does nothing, pressed and then clicked, 3.3 s. In Brave 21 of the 22 are as in
+    Chrome; "+1 more above the hours" answers "not known" there as it did before this change (the review's point 2).
+  - *A bar of the browser is no dialog* (`UIAElements._in_a_page`). In Brave the first run sent no click at all: the
+    info bar under its address bar is an alert dialog to Windows, so "a dialog is open" held every one. In a
+    Chromium window a dialog now counts only inside a page; the browser's own dialogs are windows of their own, and
+    those hold the look as windows. Where the app can not be asked, a window the page names still counts.
+  - *What it does not give.* The last milliseconds stay: a layer that comes after the page's "yes" and before the
+    page takes the button gets that half of the click (down alone, or up alone), never both. A layer outside the
+    tree, inside something that itself does not reach the point, is the one shape the proof was not tried on. And a
+    click that is held costs up to 1.7 s where it cost nothing.
+  - *Not known about the real Teams*: whether it takes the Calendar link; whether its buttons answer the page's
+    question at their middle (a button with a picture and a text may answer like the "Week" button did here);
+    whether something in its window says "dialog" all the time, which would hold every look (the probe now counts
+    the dialogs it reads); how busy its page is while a look runs (above 0.4 s at a time most clicks are held).
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

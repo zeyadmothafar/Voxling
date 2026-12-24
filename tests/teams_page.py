@@ -39,7 +39,7 @@ class TeamsWindow(EventWindow):
     nothing known; ``replaces``: a link takes the place of a form that is open (else it is ignored)."""
 
     def __init__(self, entries=(), *, hwnd=5, kind="button", opens_on=None, lands=None, picks=True, unread=False, saves=True,
-                 replaces=True, dead_fields=False, **kw):
+                 replaces=True, dead_fields=False, takes_calendar_link=False, **kw):
         kw = {"view": "week", "at": date(2026, 12, 23), **kw}
         super().__init__(entries, **kw)
         self.hwnd, self.kind, self.opens_on, self.lands, self.picks = hwnd, kind, opens_on, lands, picks
@@ -47,6 +47,8 @@ class TeamsWindow(EventWindow):
         self.new: dict[str, Any] | None = None
         self.month: date | None = None  # the small month that is open
         self.links: list[str] = []
+        self.calendar_links: list[str] = []  # the Calendar's own link, handed to this window
+        self.takes_calendar_link = takes_calendar_link  # False: as a Teams that does nothing for it
         self.guests_in = False
 
     # -- the form
@@ -56,6 +58,11 @@ class TeamsWindow(EventWindow):
         return self
 
     def link(self, uri: str) -> None:
+        if "/l/entity/" in uri:  # the Calendar's own link: this Teams shows its calendar for it, or does nothing
+            self.calendar_links.append(uri)
+            if self.takes_calendar_link:
+                self.showing = True
+            return
         self.links.append(uri)
         if self.new is not None and not self.replaces:
             return
@@ -192,6 +199,9 @@ class TeamsApp:
         return [SimpleNamespace(hwnd=w.hwnd, app="ms-teams", title="Calendar | Microsoft Teams", own=False) for w in self.windows]
 
     def open_link(self, uri, _progid):
+        if "/l/entity/" in uri:
+            self.windows[0].link(uri)
+            return True, ""
         if self.new_window is not None:
             self.new_window.link(uri)
             self.windows.insert(0, self.new_window)

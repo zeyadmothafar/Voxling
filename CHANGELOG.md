@@ -299,6 +299,20 @@ draft releases.
   view it had (the week, say), unless the Day view is what shows your event,
   and tells you in a few words when the view stays changed. Not yet tried on
   the real Teams.
+- **A click from Voxling can no longer land on what lies over a button.** A
+  second independent review showed, in a real Chrome, that the click Voxling
+  sends into the Teams window could still go to a layer, a card or a dialog
+  over the button: asked what is at that spot, the browser first says "the
+  button" and corrects itself only once the page has replied. Now Voxling moves
+  the pointer there first, waits for the page, and presses and lets go only
+  with the page's own answer that the button is on top, given at that moment.
+  While a dialog, a question, a form or another window of the app is open,
+  Voxling presses and clicks nothing in the calendar and tells you that
+  something is open. The Teams app's Calendar is opened by Teams' own link
+  first, with no click at all, where Teams takes it. One request gets at most
+  four such clicks, and they go only to the Calendar button in Teams' own bar
+  and to the buttons of the calendar's own toolbar. A click now takes about
+  half a second instead of a quarter. Not yet tried on the real Teams.
 - **Deleting a Teams event takes fewer steps.** A fourth check against the real
   Teams made an event, confirmed it and deleted it. The deletion took almost
   11 seconds: Voxling pressed the event three times where once is enough,

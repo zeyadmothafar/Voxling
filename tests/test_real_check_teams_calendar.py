@@ -131,7 +131,9 @@ def test_nothing_is_made_when_the_calendar_view_can_not_be_shown(monkeypatch, tm
     step = result["steps"][2]
     # the facts the real run is for: each way of pressing the button, and what the window did
     assert step["facts"]["calendar_ways"] == "press:same+click:same" and step["facts"]["changed_after_press"] is False
-    assert step["acts"] == {"press": 1, "click": 1} and step["hands"]["click_sent"][0] == 1 and "did not open" in step["facts"]["why"]
+    # the Calendar's own link first (this stand-in does nothing for it), then the button's own action, then the click
+    assert step["acts"] == {"calendar_link": 1, "press": 1, "click": 1} and step["facts"]["calendar_link"] == "same"
+    assert step["hands"]["click_sent"][0] == 1 and "did not open" in step["facts"]["why"]
     assert desktop.pressed == ["Calendar"] and desktop.clicked == ["Calendar"]
 
 
@@ -919,12 +921,34 @@ def test_the_probe_reads_the_calendar_makes_nothing_and_presses_nothing(monkeypa
     assert {"role": "button", "name": "week", "words": 1, "in_view": True, "enabled": True, "w": 60, "h": 30,
             "where": "above the days", "taken_as_a_view": True} in facts["toolbar"]
     assert any(t["name"] == "today" and not t["taken_as_a_view"] for t in facts["toolbar"])
+    # what would hold a look or one of its clicks: the stand-in's hands tell of no dialog and of no place
+    assert facts["dialogs"] is None and facts["windows_named"] == 0 and facts["question_open"] is False
+    assert facts["click_place"] == {}
     assert all(len(stop["more"]) <= 1 and "events" in stop for stop in facts["stops"])
     # The tests' Teams lists its events wherever it is scrolled: no stop lists one that was not listed before it.
     assert all(stop["events_not_listed_before"] == 0 and stop["events_no_longer_listed"] == 0 for stop in facts["stops"])
     text = (tmp_path / "result.json").read_text(encoding="utf-8")
     for private in ("Budget", "Standup", "Sam", "Private", "words here", "Microsoft Teams", "January", mod.PREFIX):
         assert private not in text, private
+
+
+def test_the_probe_says_what_would_hold_a_look_and_where_a_click_would_go(monkeypatch, tmp_path):
+    """The second review of the click: is a dialog open in the real Teams all the time, is a question, and does its
+    page say that the Calendar button is on top at its middle? Asked only; nothing is moved or pressed."""
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, extra=[("window", "Words of a dialog", (300, 200, 500, 300))])
+    app = Told(window)
+    asked = []
+    app.dialogs = lambda hwnd, page_only=False: [(300, 200, 500, 300)]
+    app.place = lambda item: asked.append(item.name) or (None if item.name == "Calendar" else (item.screen_rect[0] + 3, 5))
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)
+    result = asyncio.run(mod.run(check))
+    facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
+    assert facts["dialogs"] == 1 and facts["windows_named"] == 1 and facts["question_open"] is False
+    assert facts["click_place"]["calendar"].startswith("nowhere") and facts["click_place"]["next"].startswith("edge")
+    assert len(asked) == 3 and window.pressed == [] and window.clicked == [] and not result["refused"]
+    assert "Words of a dialog" not in (tmp_path / "result.json").read_text(encoding="utf-8")
 
 
 def test_the_probe_says_when_a_scroll_lists_events_that_were_not_listed_before(monkeypatch, tmp_path):

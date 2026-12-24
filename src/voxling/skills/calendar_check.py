@@ -20,12 +20,20 @@ visible hours. A snapshot of a window (``UIAElements.snapshot``) lists only what
 
 It answers found, at another time, not there (only after the whole day was read) or unknown, with why. The only
 controls it ever presses are the Calendar button, next / previous and the Day view, each matched on its whole name,
-so an event called "Next week planning" is never one of them; an entry is only ever scrolled into view. A click is
-only ever sent to the Calendar button, to next / previous and to the calendar's own views (the button named for the
-view that shows, and Day in its list): ``WindowReader.click`` itself refuses any other control, sends nothing unless
-UI Automation finds that very control at the point (a card, a menu or a dialog over it gets no click), and never more
-than ``CLICKS_AT`` times at one place in a look. While a new event's form or a question of the app is open it clicks
-nothing and changes no view. A view it changed, or a list of views it opened, is put back before the look ends.
+so an event called "Next week planning" is never one of them; an entry is only ever scrolled into view.
+
+A click sent to the window is the last way, after the control's own action (and, for the Teams app's Calendar, after
+its link): for a control that takes the press of UI Automation and does nothing. It is only ever sent to the Calendar
+button, to next / previous and to the calendar's own views, each by its whole name AND by its place (the app's own
+bar; above the calendar's days), at most ``CLICKS_AT`` times at one place in a look and ``CLICKS_REQUEST`` times in
+one request of the user's. ``WindowReader.click`` moves the pointer there first (a message to that window: the real
+pointer stays), waits for the page to be the same twice with nothing new on it, has the page itself prove that the
+control is what is on top (``WindowReader.proved``: a page's first answer about a point is a guess), puts the button
+down, has that proved again, and only then lets it go: what came over the control in between gets a button that
+went down or one that came up, never both, so nothing of it is clicked. After a click the look reads the page, and
+stops if something opened. While a dialog, a window of the app over its own, a new event's form or a question of the
+app is open the look presses and clicks nothing: UI Automation presses a control behind a dialog as if nothing were
+over it. A view it changed, or a list of views it opened, is put back before the look ends.
 
 The same page is behind Teams, Teams on the web, the new Outlook and Outlook on the web. Google Calendar is left as it
 was (the user is happy with it), and classic Outlook draws its calendar itself, without these controls.
@@ -67,6 +75,18 @@ FRESH_S = 5.0  # the same for an event saved a moment ago: half of it, a turn aw
 FRESH_TURN = True
 WATCH_MARKS = 48  # marks of one look's timeline (``_Looker.note``), at most
 CLICKS_AT = 3  # clicks sent to one place in one look, at most
+CLICKS_REQUEST = 4  # clicks sent in one request of the user's (a make and its looks, one check), whatever the places
+POINT_S = 0.25  # after the pointer was moved to a control: so long before anything is believed about what is there
+PROVE_S = 1.2  # the page proving what is on top at a point, at most (a busy page answers late: then nothing is sent)
+HOLD_S = 0.8  # the same with the button down, at most: without the proof the button is not let go there
+PRIME_S = 0.04  # between the question beside a control and the one at it
+PLACE_S = 0.3  # finding the place in a control where the page says the control is on top: so long for its middle
+LINK_S = 2.5  # a link handed to the app showing its calendar
+# The Teams app's Calendar, opened without pressing or clicking anything: a link of the documented form for a tab of an
+# app, with the id Teams gives its own Calendar (the one its Calendar button carries). Microsoft documents no link for
+# the Calendar itself, so whether the app takes this one is only known from a reading that shows a calendar; where it
+# does not, the link is not tried again while Voxling runs. "" turns it off.
+CALENDAR_LINK = "msteams:/l/entity/ef56c0de-36fc-4ef8-b417-3d82ba9d073c/calendar"
 TIDY_S = 4.0  # shutting a list of views the look opened and putting its view back: its own time, after the look's
 KEPT_S = 90.0  # how long a view that was kept for the event it shows is remembered as changed, for the looks after it
 MAX_STEPS = 62  # presses of next / previous (two months a day at a time)
@@ -389,6 +409,48 @@ def may_click(item: Any, near: date) -> bool:
         return False
 
 
+def _grid_top(page: Any, near: date) -> int | None:
+    """Where the calendar's days begin, from the top: what scrolls its hours, else its row of day headings, else its
+    first event. None when the page shows none of these (no calendar that a control could stand above)."""
+    area = _hours(page)
+    if area is not None and area.role != "document" and area.screen_rect[3] > 0:
+        return int(area.screen_rect[1])
+    seen = [i for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0]
+    heads = [i.screen_rect[1] for i in seen if i.role not in ("button", "link", "menuitem") and len(only_dates(i, near)) == 1]
+    if len(heads) >= 2:
+        return int(min(heads))
+    entries = [i.screen_rect[1] for i in seen if is_entry(i)]
+    return int(min(entries)) if entries else None
+
+
+def click_place(page: Any, item: Any, near: date, *, listed: bool = False) -> bool:
+    """Is ``item`` where the calendar's own control of that name is? A name alone is not enough for a click: a page
+    can have a second button called Calendar, and a card or a picker its own "Next". The Calendar button: the one with
+    Teams' own id; else the first one of that name, and only in the app's own bar (narrow at the left edge of what was
+    read, or low along its top). Next, previous and a view: above the calendar's days. A view in the list of views
+    that the look itself opened (``listed``) is in its place wherever that list is."""
+    def same(a: Any) -> bool:
+        return a is item or (a.role, a.name, tuple(a.screen_rect)) == (item.role, item.name, tuple(item.screen_rect))
+
+    seen = [i.screen_rect for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+    x, y, w, h = item.screen_rect
+    found = calendar_buttons(page)
+    mine = next(((i, how) for i, how in found if same(i)), None)
+    if mine is not None:
+        if mine[1] == "id":
+            return True
+        if not same(found[0][0]) or not seen:
+            return False  # a second button of that name
+        left, top = min(r[0] for r in seen), min(r[1] for r in seen)
+        return (0 < w <= 120 and x - left <= 24) or (0 < h <= 64 and y - top <= 96)
+    if listed and item.role == "menuitem" and view_control(item):
+        return True
+    if _nav(item, near) is None and not view_control(item):
+        return False
+    top = _grid_top(page, near)
+    return top is not None and h > 0 and y + h <= top + 6
+
+
 class _One:
     """A page of one control in view, for the selectors that read a page."""
 
@@ -406,16 +468,34 @@ _ASK_YES = frozenset(normalize(w) for w in (
     "envoyer|ja|verwijderen|bevestigen|doorgaan|opslaan|verzenden").split("|"))
 
 
+# The same by how a name begins, for the answers that say what they do ("Delete event", "Don't send", "Keep editing").
+_ASK_NO_STARTS = re.compile(r"(?:don'?t|do not|keep|stay|close|not now|dismiss|go back|later|no,?)\b")
+_ASK_YES_STARTS = re.compile(r"(?:delete|remove|discard|send|save|leave|join|continue|confirm|update|sign out|end|"
+                             r"cancel (?!$)|yes,?)\b")
+
+
+def _asks(item: Any) -> tuple[bool, bool]:
+    """(says no, says yes): what a button of a question says, by its whole name or by how its few words begin."""
+    name = normalize(events.plain_name(item.name))
+    words = name.split()
+    if not words or len(words) > 4:
+        return False, False
+    no = name in _ASK_NO or bool(_ASK_NO_STARTS.match(name)) or (len(words) > 1 and words[0] in _ASK_NO and words[0] != "cancel")
+    yes = name in _ASK_YES or bool(_ASK_YES_STARTS.match(name)) or (len(words) > 1 and words[0] in _ASK_YES)
+    return no, yes and not (no and name in _ASK_NO)
+
+
 def question_open(page: Any) -> bool:
     """A question of the app is open on the page, or a form with its own Save and Cancel: a button that says no,
-    cancel or discard close to one that says yes, delete, OK or save, both in view. While one is open the look clicks
-    nothing and changes no view: a press of UI Automation goes to a control behind a question as if nothing were
-    over it."""
-    def named(words: frozenset[str]) -> list[Any]:
-        return [i for i in page.items if i.role in ("button", "menuitem") and i.enabled and i.n not in page.offscreen
-                and normalize(events.plain_name(i.name)) in words]
-
-    no, yes = named(_ASK_NO), named(_ASK_YES)
+    cancel, keep or "don't" close to another one that says yes, delete, send, leave or save, both in view ("Cancel"
+    and "Delete event", "Don't cancel" and "Cancel meeting", "Keep editing" and "Discard changes", "Stay" and
+    "Leave", "Close" and "Join now"). What a dialog is is asked of the app itself first (``_Looker.modal``); this is
+    for a question that does not say that it is one. While one is open the look presses and clicks nothing: a press
+    of UI Automation goes to a control behind a question as if nothing were over it. An event of the calendar is
+    never one of the two, whatever it is called ("Leave 7 PM")."""
+    said = [(i, *_asks(i)) for i in page.items if i.role in ("button", "menuitem") and i.enabled
+            and i.n not in page.offscreen and not is_entry(i)]
+    no, yes = [i for i, n, _y in said if n], [i for i, _n, y in said if y]
     return any(a is not b and abs(a.screen_rect[0] - b.screen_rect[0]) <= 640 and abs(a.screen_rect[1] - b.screen_rect[1]) <= 220
                for a in no for b in yes)
 
@@ -705,13 +785,13 @@ class Look:
     aside: str = ""  # how the calendar was left when not as it was found, in a few words for the answer
 
 
-def _post_click(hwnd: int, x: int, y: int) -> str:
-    """A left click at screen ``(x, y)`` sent to window ``hwnd`` alone, as window messages: the pointer stays where it
-    is, and no other window gets it. A web page makes real mouse events of these, as of a click by hand. It goes to the
-    window that takes the mouse there: the innermost Chromium window under the point (an app that shows a web view
-    has one inside its own window), else ``hwnd`` itself. "inner" or "window": where it went; "": it was not sent."""
+def _click_target(hwnd: int, x: int, y: int) -> tuple[int, int, str] | None:
+    """Where a click at screen ``(x, y)`` in window ``hwnd`` is to be sent, as window messages: (the window that takes
+    the mouse there, the point as that window's messages carry it, "inner" or "window"). The innermost Chromium window
+    under the point (an app that shows a web view has one inside its own window), else ``hwnd`` itself. None when the
+    point is no place of that window."""
     if sys.platform != "win32":
-        return ""
+        return None
     import ctypes
     from ctypes import wintypes as W
 
@@ -723,7 +803,6 @@ def _post_click(hwnd: int, x: int, y: int) -> str:
     u.GetParent.argtypes, u.GetParent.restype = [W.HWND], W.HWND
     u.EnumChildWindows.argtypes = [W.HWND, proc, W.LPARAM]
     u.ScreenToClient.argtypes = [W.HWND, ctypes.POINTER(W.POINT)]
-    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 
     def holds(h: int) -> bool:
         r = W.RECT()
@@ -736,7 +815,7 @@ def _post_click(hwnd: int, x: int, y: int) -> str:
         return n
 
     if not u.IsWindow(hwnd) or u.IsIconic(hwnd) or not holds(hwnd):
-        return ""
+        return None
     inner: list[int] = []
 
     def visit(h: int, _lparam: int) -> bool:
@@ -751,18 +830,122 @@ def _post_click(hwnd: int, x: int, y: int) -> str:
     point, area = W.POINT(int(x), int(y)), W.RECT()
     if not u.ScreenToClient(target, ctypes.byref(point)) or not u.GetClientRect(target, ctypes.byref(area)) \
             or not (0 <= point.x < area.right and 0 <= point.y < area.bottom):
-        return ""
-    at = (point.y & 0xFFFF) << 16 | (point.x & 0xFFFF)
-    sent = [u.PostMessageW(target, 0x0200, 0, at)]  # the mouse moves there,
-    time.sleep(0.03)
-    sent.append(u.PostMessageW(target, 0x0201, 0x0001, at))  # its left button goes down,
-    time.sleep(0.06)
-    sent.append(u.PostMessageW(target, 0x0202, 0, at))  # and up
-    return ("inner" if inner else "window") if all(sent) else ""
+        return None
+    return target, (point.y & 0xFFFF) << 16 | (point.x & 0xFFFF), "inner" if inner else "window"
+
+
+# The mouse moves to a point of a window, its left button goes down there, comes up, or what it holds is let go
+# without a click (WM_CANCELMODE): each a message to that one window. The pointer stays where it is.
+_MOUSE = {"move": (0x0200, 0), "down": (0x0201, 0x0001), "up": (0x0202, 0), "cancel": (0x001F, 0)}
+
+
+def _post(target: int, what: str, at: int) -> bool:
+    """One message of ``_MOUSE`` to window ``target``. A web page makes real mouse events of these, as of a hand's."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes as W
+
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    message, wparam = _MOUSE[what]
+    return bool(u.PostMessageW(target, message, wparam, 0 if what == "cancel" else at))
+
+
+def _app_windows(hwnd: int) -> frozenset[tuple[int, bool]]:
+    """The other windows of the program that ``hwnd`` belongs to which can lie over it and take what is meant for it:
+    in view, with a frame of their own or owned by ``hwnd`` (a dialog of the app), big enough to be one, over some of
+    ``hwnd``. A toast or a tooltip is none (it takes no input). (handle, is it owned by ``hwnd``) of each."""
+    if sys.platform != "win32":
+        return frozenset()
+    import ctypes
+    from ctypes import wintypes as W
+
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    proc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    u.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+    u.IsWindowVisible.argtypes = u.IsIconic.argtypes = [W.HWND]
+    u.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
+    u.GetWindow.argtypes, u.GetWindow.restype = [W.HWND, W.UINT], W.HWND
+    u.GetWindowLongW.argtypes = [W.HWND, ctypes.c_int]
+    u.EnumWindows.argtypes = [proc, W.LPARAM]
+    pid, mine = W.DWORD(), W.RECT()
+    if not u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value or not u.GetWindowRect(hwnd, ctypes.byref(mine)):
+        return frozenset()
+    out: set[tuple[int, bool]] = set()
+
+    def visit(h: int, _lparam: int) -> bool:
+        other, r = W.DWORD(), W.RECT()
+        if int(h) == int(hwnd) or not u.IsWindowVisible(h) or u.IsIconic(h) or not u.GetWindowThreadProcessId(h, ctypes.byref(other)) \
+                or other.value != pid.value or not u.GetWindowRect(h, ctypes.byref(r)):
+            return True
+        style, ex = u.GetWindowLongW(h, -16), u.GetWindowLongW(h, -20)
+        owned = int(u.GetWindow(h, 4) or 0) == int(hwnd)
+        if not (owned or style & 0x00C00000 == 0x00C00000) or ex & 0x00000080 or ex & 0x08000000 \
+                or r.right - r.left < 200 or r.bottom - r.top < 120:
+            return True  # no caption and not owned by it, a tool window, one that takes no input, or too small
+        if r.left < mine.right and mine.left < r.right and r.top < mine.bottom and mine.top < r.bottom:
+            out.add((int(h), owned))
+        return True
+
+    u.EnumWindows(proc(visit), 0)
+    return frozenset(out)
+
+
+APP_WINDOWS: Callable[[int], frozenset[tuple[int, bool]]] = _app_windows
+
+
+def _pause(seconds: float) -> None:
+    """A few milliseconds, kept to: Windows' own sleep can take 15 ms for 2, and what a click was proved against must
+    not be that much older when the click is sent."""
+    if seconds > 0.008:
+        time.sleep(seconds)
+        return
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        pass
+
+# One request of the user's (a make and its looks, a deletion from finding the event to the look after it, one
+# check): the clicks sent in it, whatever the places and however many looks it takes. Outside a request each look has
+# the same number for itself.
+_REQUEST: dict[str, Any] = {"key": None, "sent": 0, "at": 0.0, "open": 0, "asked": False}
+
+
+def request_began(key: Any = None, *, goes_on: bool = False) -> None:
+    """A request starts. ``goes_on``: it is the doing of what was just found and asked about (the same words, within
+    three minutes of its finding), so what was sent then counts on. A request whose words are not known is its own."""
+    now = time.monotonic()
+    same = goes_on and key is not None and key == _REQUEST["key"] and _REQUEST["asked"] and now - _REQUEST["at"] <= 180.0
+    if not same and not _REQUEST["open"]:
+        _REQUEST["sent"] = 0
+    _REQUEST.update(key=key, at=now, asked=not goes_on)
+    _REQUEST["open"] += 1
+
+
+def request_ended() -> None:
+    _REQUEST["open"] = max(0, _REQUEST["open"] - 1)
+
+
+class request:  # noqa: N801 - used as ``with request(words):``
+    """One request of the user's, for the number of clicks that may be sent in it (``CLICKS_REQUEST``). ``words``: what
+    tells it from another one (only a hash of them is kept, in memory, and never logged); "" when not known."""
+
+    def __init__(self, words: str = "", *, goes_on: bool = False) -> None:
+        self.key, self.goes_on = (hash(words) if words else None), goes_on
+
+    def __enter__(self) -> "request":
+        request_began(self.key, goes_on=self.goes_on)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        request_ended()
 
 
 class WindowReader:
     """The window through UI Automation: read, press, scroll. Tests replace it."""
+
+    read_as: dict[int, bool] | None = None  # how each window was read last: its web page alone, or all of it
+    near: list[tuple[int, int]] | None = None  # bare ground beside the control that is being clicked
 
     def __init__(self) -> None:
         from voxling.win.uia import UIAElements
@@ -771,6 +954,9 @@ class WindowReader:
         self.last_via = self.last_to = self.last_why = ""
 
     def page(self, hwnd: int, page_only: bool = False) -> Any:
+        if self.read_as is None:
+            self.read_as = {}
+        self.read_as[int(hwnd)] = bool(page_only)
         return self.uia.page_items(hwnd, page_only=page_only)
 
     def press(self, item: Any) -> bool | None:
@@ -780,31 +966,166 @@ class WindowReader:
         self.last_via = str(getattr(got, "via", "") or "")  # which way it was pressed (a kind), for the log
         return True if got.ok else None if getattr(got, "sent", False) else False
 
+    def face(self, hwnd: int, page_only: bool | None = None) -> tuple[Counter, tuple] | None:
+        """What a click must not find changed (``UIAElements.face``): the window's controls in view by kind and name,
+        and where a dialog is open in it. None when the window can't be read. ``page_only``: as it was read last."""
+        if page_only is None:
+            page_only = (self.read_as or {}).get(int(hwnd), False)
+        try:
+            got = self.uia.face(hwnd, page_only=page_only)
+        except Exception:  # noqa: BLE001
+            got = None
+        if got is None:
+            return None
+        return Counter(got[0]), tuple(got[1])
+
+    def dialogs(self, hwnd: int, page_only: bool = False) -> list[tuple[int, int, int, int]] | None:
+        """Where a dialog is open in the window; None when that can't be told."""
+        got = self.face(hwnd, page_only)
+        return None if got is None else list(got[1])
+
+    def beside(self, item: Any) -> list[tuple[int, int]]:
+        """Bare ground beside a control (``UIAElements.beside``); [] where the reader can't tell."""
+        tell = getattr(self.uia, "beside", None)
+        try:
+            return list(tell(item)) if callable(tell) else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    def proved(self, item: Any, at: tuple[int, int], seconds: float, times: int = 2,
+               beside: list[tuple[int, int]] | None = None, then: Callable[[], Any] | None = None) -> str:
+        """Has the page itself said that ``item`` is what is on top at ``at``? "" when it has, ``times`` in a row; else
+        why not: "unproven" (the page gave no answer of its own in time: it is busy, or it is no page that answers
+        this way) or "covered" (its answer is something else).
+
+        ``UIAElements.on_top`` alone can't tell: a Chromium page answers a point from the tree it has, which knows of
+        no cover that is not in it (a plain layer, a backdrop), asks the page in the background, and gives the page's
+        own answer from the next question on, for any point inside what the page found. On a busy page that answer
+        comes late, and three questions in a row all got the guess (24 Dec 2026: three clicks of three on a cover).
+        So the question is put beside the control first (``beside``: bare ground of what the control is in, where
+        the app tells it). Once that answer has come from the page, the control's own point gets it too, and it is
+        not the control: a "yes" after that can only be the page's own answer for the control's point, given after
+        this began. ``then`` is called with the last "yes", at once and by the thread that got it: what a caller
+        does with the proof (the button going down, or coming up) is done before the proof is a millisecond older."""
+        x, y, w, h = item.screen_rect
+        px, py = at
+        if beside is None:
+            beside = self.beside(item)
+        middle = (int(x + w // 2), int(y + h // 2))
+        # Bare ground beside the control, as its own place in the app tells it; then points just outside its edges;
+        # then its own middle, for a point near its edge (over the text of some controls a page finds what they are in).
+        points = [*beside, (px, y - 6), (px, y + h + 5), (x - 4, py), (x + w + 5, py), (x + w + 40, py), (x - 30, py),
+                  *([middle] if tuple(at) != middle else [])]
+        ask = self.uia.on_top
+        end = time.monotonic() + seconds
+        tries, other = 0, False
+        while time.monotonic() < end:
+            point = points[tries % len(points)]
+            tries += 1
+            ask(item, *point)  # the page is asked about that point; its answer comes a moment later
+            time.sleep(PRIME_S)
+            if ask(item, *at):
+                continue  # not the page's own answer yet (a busy page), or one this point is outside of: once more
+            # The page has answered since: what it found beside the control is given for the control's point too.
+            # From here a "yes" is the page's own answer for that point, and no older than the pause before it.
+            run, until = 0, min(end, time.monotonic() + 0.3)
+            while time.monotonic() < until:
+                _pause(0.002)
+                if then is not None and run + 1 >= times:
+                    run = run + 1 if ask(item, *at, then=then) else 0
+                else:
+                    run = run + 1 if ask(item, *at) else 0
+                if run >= times:
+                    return ""
+            other = True
+        return "covered" if other else "unproven"
+
+    def place(self, item: Any) -> tuple[int, int] | None:
+        """Where in ``item`` a click is to go: its middle; or, when the page says that something else is there, the
+        first place near one of its edges where the page says it is the control. None when the page says so nowhere
+        (something lies over all of it). A page that has not answered yet gets the middle, and the time of the
+        click's own proof.
+
+        Not every control is "at" its own middle for the page that draws it: asked what is under the text of a
+        button that opens a menu, a Chromium page answers with what the button is in, and with the button only
+        beside the text (25 Dec 2026, a real Chrome: the proof at the middle of the calendar's "Week" button never
+        came, and the look could not get to the Day view). A click beside the text is as good as one on it."""
+        x, y, w, h = item.screen_rect
+        middle = int(x + w // 2), int(y + h // 2)
+        beside = self.near = self.beside(item)
+        why = self.proved(item, middle, PLACE_S, beside=beside)
+        if why != "covered":
+            return middle  # proved, or not answered yet
+        dx, dy = max(3, min(w // 8, 12)), max(3, min(h // 7, 8))
+        for at in ((x + dx, middle[1]), (x + w - 1 - dx, middle[1]), (middle[0], y + h - 1 - dy), (middle[0], y + dy)):
+            if not self.proved(item, (int(at[0]), int(at[1])), PLACE_S * 2 / 3, beside=beside):
+                return int(at[0]), int(at[1])
+        # Nowhere. A page that is busy most of the time looks the same for a moment (it has answered for the ground
+        # beside the control and not yet for the control): the middle once more, for longer than such a page is busy.
+        return middle if not self.proved(item, middle, 2 * PLACE_S, beside=beside) else None
+
     def click(self, hwnd: int, item: Any) -> bool:
-        """A left click in the middle of ``item``, sent to its window alone (``_post_click``): for a control whose own
-        action does nothing. Only for the calendar's own controls (``may_click``), only while the control is still
-        where it was read (``UIAElements.is_current``), and only while it is what UI Automation finds at that very
-        point (``UIAElements.on_top``, asked three times: a page may answer the first time from what it knew): a card,
-        a menu or a dialog over it would get the click otherwise. False: it was not sent, and ``last_why`` says which
-        it was ("other", "moved", "covered", "not sent")."""
+        """A left click on ``item`` (``place``: its middle, as a rule), sent to its window alone as window messages:
+        for a control whose own action does nothing. Only for the calendar's own controls (``may_click``) and only
+        while the control is where it was read (``UIAElements.is_current``), and never while the page says that
+        something else is on top of all of it. The pointer is moved there first (in that window's eyes; the
+        real one stays), and ``POINT_S`` later the window must read the same twice, with no control or dialog that
+        was not there before the move, and with no dialog open that the point is not in. Then the page itself must
+        say that the control is on top there (``proved``), the button goes down, the page must say so again, and
+        only then the button comes up. What came over the control between the first proof and the button going down
+        got that button: it is not let go there, so nothing of what came is clicked. What comes in the few
+        milliseconds between the second proof and the button coming up gets that alone: the page then sees a click on
+        what the control and the newcomer are both in (the page itself), never on a control of the newcomer (in a
+        real Chrome with a dialog coming and going every 2.4 s: 1 of 164 clicks sent, none on the dialog). False: no
+        click was made, and ``last_why`` says which it was ("other", "moved", "unread", "changing", "dialog",
+        "unproven", "covered", "let go", "not sent")."""
         self.last_to = self.last_why = ""
         x, y, w, h = item.screen_rect
+
+        def held(why: str) -> bool:
+            self.last_why = why
+            return False
+
         if not may_click(item, events.NOW().date()):
-            self.last_why = "other"
-            return False
+            return held("other")
         if w <= 0 or h <= 0 or not self.uia.is_current(item):
-            self.last_why = "moved"
-            return False
-        at = int(x + w // 2), int(y + h // 2)
-        for ask in range(3):
-            if ask:
-                time.sleep(0.07)
-            if not self.uia.on_top(item, *at):
-                self.last_why = "covered"
-                return False
-        self.last_to = _post_click(int(hwnd), *at)
-        self.last_why = "" if self.last_to else "not sent"
-        return bool(self.last_to)
+            return held("moved")
+        at = self.place(item)
+        if at is None:
+            return held("covered")  # the page has answered, and nowhere in the control is the control on top
+        target = _click_target(int(hwnd), *at)
+        if target is None:
+            return held("not sent")
+        before = self.face(hwnd)
+        if before is None:
+            return held("unread")
+        if not _post(target[0], "move", target[1]):
+            return held("not sent")
+        time.sleep(POINT_S)
+        first, second = self.face(hwnd), self.face(hwnd)
+        if first is None or second is None:
+            return held("unread")
+        if first != second or first[0] - before[0] or len(first[1]) > len(before[1]):
+            return held("changing")  # something came, or the window is still drawing: nothing is sent into that
+        if any(not (rx <= at[0] < rx + rw and ry <= at[1] < ry + rh) for rx, ry, rw, rh in first[1]):
+            return held("dialog")  # a dialog is open, and the control is not in it
+        if not self.uia.is_current(item):
+            return held("moved")
+        down: list[bool] = []
+        why = self.proved(item, at, PROVE_S, beside=self.near, then=lambda: down.append(_post(target[0], "down", target[1])))
+        if why:
+            return held(why)
+        if down != [True]:
+            return held("not sent")
+        time.sleep(0.03)  # the window takes the message before the page is asked again
+        up: list[bool] = []
+        # Once is enough here: the sooner the button comes up after the page said so, the less can come between.
+        if self.proved(item, at, HOLD_S, times=1, beside=self.near, then=lambda: up.append(_post(target[0], "up", target[1]))) \
+                or up != [True]:
+            _post(target[0], "cancel", 0)
+            return held("let go")
+        self.last_to = target[2]
+        return True
 
     def parents(self, item: Any, limit: int = 6) -> list[tuple[str, str]]:
         """(role, name) of what ``item`` is inside of, the nearest first; [] when the app does not tell. Reads only."""
@@ -915,6 +1236,22 @@ class _Stopped(Exception):
     pass
 
 
+class _Held(Exception):
+    """Something is open over the calendar (``_Looker.modal``): the look presses nothing more."""
+
+    def __init__(self, kind: str, after_click: bool = False) -> None:
+        super().__init__(kind)
+        self.kind, self.after_click = kind, after_click
+
+    def why(self) -> str:
+        what = {"dialog": "a dialog is open in that window", "window": "another window of the app is open over it",
+                "form": "a form is open there", "question": "a question is open there",
+                "gone": "the calendar does not show any more"}.get(self.kind, "something is open there")
+        if self.after_click:
+            return f"{what} since Voxling clicked a button of the calendar, so nothing more was pressed"
+        return f"{what}, and Voxling presses nothing behind it"
+
+
 class _Looker:
     def __init__(self, reader: Any, hwnd: int, title: str, day: date, at: str, *, page_only: bool, seconds: float,
                  fresh: bool, today: date, stop: threading.Event | None, was: Spot | None = None,
@@ -933,6 +1270,11 @@ class _Looker:
         self.reloaded = False
         self.fold: dict[str, int] = {}  # ``folds`` of the pages that were looked through, the most of each
         self.clicks: Counter = Counter()  # clicks sent, by place
+        self.sent = 0  # clicks sent in this look
+        try:
+            self.windows_were = frozenset(h for h, _owned in APP_WINDOWS(hwnd))  # the app's other windows over this one
+        except Exception:  # noqa: BLE001 - a window that went away
+            self.windows_were = frozenset()
         self.lost_at = 0.0  # when the last move was sent that the calendar was not seen to make
         self.unit_was = ""  # the view the look changed away from ("week"); "" when it changed none
         self.list: tuple | None = None  # the list of views the look opened and has not seen shut again
@@ -1025,13 +1367,12 @@ class _Looker:
         self.facts["entries"] = len(self.entries)
         return Look(state, why, match, in_view, len(self.entries), self.facts, frozenset(self.names))
 
-    def ways(self, what: str, how: str = "") -> list[str]:
-        """How a control of the calendar can be pressed here, the way that worked last in this app first: "press" (its
-        own action), "click" (a click sent to the window, where the reader can). Teams' own Calendar button, known by
-        its id (``how`` "id"), is clicked first until its press is seen to work: in each of the checks against the real
-        Teams it took the press and did nothing."""
+    def ways(self, what: str) -> list[str]:
+        """How a control of the calendar can be pressed here: "press" (its own action), then "click" (a click sent to
+        the window, where the reader can): the click is for a control whose own action was seen to do nothing. The
+        way that was seen to work last in this app comes first."""
         out = ["press"] + (["click"] if callable(getattr(self.r, "click", None)) else [])
-        first = _WORKED.get((self.app or "", what)) or ("click" if how == "id" else "")
+        first = _WORKED.get((self.app or "", what)) or ""
         if first in out:
             out.remove(first)
             out.insert(0, first)
@@ -1041,30 +1382,90 @@ class _Looker:
         _WORKED[(self.app or "", what)] = way
 
     def in_the_way(self) -> str:
-        """What is open over the calendar: "form", "question", or "" when nothing is. While something is, the look
-        clicks nothing and changes no view."""
+        """What the page that was read shows open over the calendar: "form", "question", or "" when nothing."""
         if self.page is None:
             return ""
         return "form" if form_open(self.page) else "question" if question_open(self.page) else ""
 
+    def modal(self) -> str:
+        """What is open over the calendar, told by what it is and not by what its buttons are called: "dialog" (an
+        element that says it is a dialog or an alert dialog, a window inside the window), "window" (another window of
+        the app over this one: one it owns, or one that was not there when the look began), "form" (a new event's
+        form), "question" (two buttons that answer one, for an app whose question says nothing of what it is). ""
+        when nothing is. While something is, the look presses and clicks nothing."""
+        page = self.page
+        ask = getattr(self.r, "dialogs", None)
+        told = ask(self.hwnd, self.page_only) if callable(ask) else None
+        if told:
+            return "dialog"
+        # Where the app itself can't be asked: a window inside the window, as the page that was read names it. (Asked,
+        # the app tells a dialog of the page from a bar of the browser's own frame; the names alone do not.)
+        if told is None and page is not None and any(
+                i.role == "window" and i.n not in page.offscreen and i.screen_rect[2] >= 40 and i.screen_rect[3] >= 30
+                for i in page.items):
+            return "dialog"
+        try:
+            others = APP_WINDOWS(self.hwnd)
+        except Exception:  # noqa: BLE001 - a window that went away
+            others = frozenset()
+        if any(owned or h not in self.windows_were for h, owned in others):
+            return "window"
+        return self.in_the_way()
+
+    def clear(self, seconds: float = 1.0) -> str:
+        """``modal``, after giving what is open ``seconds`` to go (a dialog that is just closing)."""
+        end = min(self.end, time.monotonic() + seconds)
+        while True:
+            kind = self.modal()
+            if not kind or time.monotonic() >= end:
+                return kind
+            self.wait(READ_GAP_S)
+            self.read()
+
+    def clicks_sent(self) -> int:
+        """Clicks sent in this request of the user's; in this look when no request is known."""
+        return int(_REQUEST["sent"]) if _REQUEST["open"] else self.sent
+
     def hit(self, item: Any, way: str) -> bool | None:
-        """One press of a control of the calendar, the way asked. As ``WindowReader.press`` answers. A click is only
-        sent to one of the calendar's own controls (``may_click``), with nothing open over the calendar, and at most
-        ``CLICKS_AT`` times at one place in a look; ``click_held`` says which of these kept one back (a kind)."""
+        """One press of a control of the calendar, the way asked. As ``WindowReader.press`` answers. Nothing is
+        pressed or clicked while something is open over the calendar (``modal``): the look ends there (``_Held``).
+        A click is only sent to one of the calendar's own controls, by its name (``may_click``) and its place
+        (``click_place``), at most ``CLICKS_AT`` times at one place in a look and ``CLICKS_REQUEST`` times in one
+        request; ``click_held`` says which of these kept one back (a kind). After a click the page is read before
+        anything else: when something opened, or the calendar that showed is gone, the look ends there too."""
+        f = self.facts
+        kind = self.clear()
+        if kind:
+            f["held"] = kind
+            raise _Held(kind)
         if way != "click":
             got = self.r.press(item)
             if got is not False:
                 self.note(None)
             return got
-        f = self.facts
         x, y, w, h = item.screen_rect
         at = (int(x + w // 2) // 8, int(y + h // 2) // 8)
-        held = "other" if not may_click(item, self.today) else self.in_the_way() or ("often" if self.clicks[at] >= CLICKS_AT else "")
+        held = ("other" if not may_click(item, self.today) else
+                "place" if not click_place(self.page, item, self.today, listed=self.list is not None) else
+                "often" if self.clicks[at] >= CLICKS_AT else "many" if self.clicks_sent() >= CLICKS_REQUEST else "")
         if not held:
+            had = self.view is not None
             if self.r.click(self.hwnd, item):
                 self.clicks[at] += 1
+                self.sent += 1
+                if _REQUEST["open"]:
+                    _REQUEST["sent"] += 1
                 f["click_to"] = str(getattr(self.r, "last_to", "") or "?")
+                f["clicks"] = self.sent
                 self.note(None)
+                self.wait(READ_GAP_S)  # what the click did, before anything else is pressed
+                self.read()
+                kind = self.modal()
+                if not kind and had and self.view is None and not self.until(lambda: self.view is not None, 1.0):
+                    kind = "gone"  # a calendar showed, and after the click none does: another view than was asked for
+                if kind:
+                    f["held"] = "after a click, " + kind
+                    raise _Held(kind, after_click=True)
                 return True
             held = str(getattr(self.r, "last_why", "") or "not sent")
         f["click_to"], f["click_held"] = "not sent", held
@@ -1073,18 +1474,19 @@ class _Looker:
     def held_why(self) -> str:
         """Why a click was held back, for the answer: the user can close what is in the way and ask again."""
         return {"covered": "; no click was sent to it, because something else is on top of it",
-                "form": "; no click was sent to it, because a form is open there",
-                "question": "; no click was sent to it, because a question is open there",
-                "often": "; no more clicks were sent to it"}.get(str(self.facts.get("click_held") or ""), "")
+                "dialog": "; no click was sent to it, because a dialog is open there",
+                "changing": "; no click was sent to it, because the window was changing",
+                "unproven": "; no click was sent to it, because the app did not say in time what is on top of it",
+                "let go": "; a click on it was broken off, because something came over it",
+                "place": "; no click was sent to it, because it is not where the calendar's own button is",
+                "often": "; no more clicks were sent to it",
+                "many": "; no more clicks were sent in this request"}.get(str(self.facts.get("click_held") or ""), "")
 
     def switch(self, item: Any, done: Callable[[], bool]) -> str:
         """A control of the calendar's views, pressed its own way and then, where that changed nothing, clicked (a
         button that opens a list takes the press of UI Automation in a real browser and opens nothing). Each way has
         ``WAY_S`` to change the page; a page that changed has ``MOVE_S`` in all to get where it was sent, and nothing
-        more is pressed in it. The way that did it, "" when none did. Nothing while a form or a question is open."""
-        if self.in_the_way():
-            self.facts["view_held"] = self.in_the_way()
-            return ""
+        more is pressed in it. The way that did it, "" when none did."""
         for way in self.ways("view"):
             if self.left() < 0.5:
                 break
@@ -1268,16 +1670,47 @@ class _Looker:
         self.facts["form_in_controls"] = found
         return found
 
+    def by_link(self) -> bool:
+        """The Teams app's Calendar by its own link (``CALENDAR_LINK``), handed to the new Teams itself as the link of
+        a new event's form is: nothing is pressed and nothing is clicked. True only when a reading then shows a
+        calendar. A Teams that does not take the link is not handed it again while Voxling runs. Not while something
+        is open over the window, and never in a browser: there the link would load Teams anew in the user's tab, and
+        end a meeting or lose a form that is open in it."""
+        f = self.facts
+        app = self.app or ""
+        if not CALENDAR_LINK or self.page_only or app.split("|")[0] != "ms-teams.exe" or _WORKED.get((app, "link")) == "no" \
+                or self.left() < LINK_S + 1.0 or self.modal():
+            return False
+        try:
+            progid = str(events.TEAMS_APPS().new_progid or "")
+            sent = bool(progid) and bool(events.OPEN_IN_TEAMS(CALENDAR_LINK, progid)[0])
+        except Exception:  # noqa: BLE001 - no Teams that takes links here
+            sent = False
+        if not sent:
+            f["calendar_link"] = "not sent"
+            _WORKED[(app, "link")] = "no"
+            return False
+        self.note(None)
+        was = _shape(self.page)
+        if self.until(lambda: self.view is not None, LINK_S):
+            f.update(calendar_link="view", calendar_way="link", calendar_ways="link:view")
+            _WORKED[(app, "link")] = "yes"
+            return True
+        f["calendar_link"] = "changed" if _changed(was, _shape(self.page)) else "same"
+        _WORKED[(app, "link")] = "no"
+        return False
+
     def open_calendar(self) -> str:
         """The Calendar view from whatever view the app shows, with its own Calendar button: "" when a calendar shows,
         else why not, in one sentence. A way of pressing is only believed when the window changed: on 24 Dec 2026 the
         button was pressed five times, the window stayed as it was, and each time five seconds were waited for a
         calendar. The real Teams' button takes the press of UI Automation and does nothing, in its app and in a browser
-        (the first two checks against it), as Gmail's attach button does. So each way gets ``WAY_S`` to change the
-        window: the button's own action, on a second button too when the window has two that can be it, then a click
-        sent to the window (for Teams' own button, known by its id, the click comes first). A window that changed is
-        given ``OPEN_S`` to show its days, and nothing more is pressed in it. "Opened" is only ever said of a reading
-        that shows a calendar."""
+        (the first two checks against it), as Gmail's attach button does. So the Teams app is first handed the
+        Calendar's own link (``by_link``: nothing is pressed or clicked for it). Then each way gets ``WAY_S`` to change
+        the window: the button's own action, on a second button too when the window has two that can be it, then a
+        click sent to the window (``WindowReader.click``; never to a second button of that name). A window that
+        changed is given ``OPEN_S`` to show its days, and nothing more is pressed in it. "Opened" is only ever said of
+        a reading that shows a calendar."""
         f = self.facts
         found = calendar_buttons(self.page)
         f["calendar_button"] = bool(found)
@@ -1287,10 +1720,12 @@ class _Looker:
             self.steady()
             if self.view is not None:
                 return ""
+        if self.by_link():
+            return ""
         tried: list[str] = []
         done: list[str] = []  # the ways that went through to the app
         changed = False
-        for way in self.ways("calendar", found[0][1]):
+        for way in self.ways("calendar"):
             for index in (0, 1):
                 found = calendar_buttons(self.page)  # as the window has them now: what was read before may be gone
                 if index >= len(found) or self.left() < 1.0 or changed:
@@ -1492,13 +1927,9 @@ class _Looker:
     def to_view(self, unit: str, fact: str) -> bool:
         """The calendar's own view ``unit`` ("day", "week"): by the one control in view that is named for it; or, where
         the views are in a list that the control named for the view showing opens ("Week"), through that list. A list
-        this opened is shut again whatever came of it. Nothing while a form or a question is open. True when that view
-        shows; ``fact`` gets how it went (kinds)."""
+        this opened is shut again whatever came of it. True when that view shows; ``fact`` gets how it went (kinds)."""
         f = self.facts
         if self.view is None:
-            return False
-        if self.in_the_way():
-            f[fact] = "held, " + self.in_the_way()
             return False
         found = unit_controls(self.page, unit)
         target = found[0] if len(found) == 1 else None
@@ -1531,8 +1962,6 @@ class _Looker:
         def new() -> list[Any]:
             return [i for i in self.page.items if i.n not in self.page.offscreen and view_control(i) and self._key(i) not in before]
 
-        if self.in_the_way():
-            return None
         for way in self.ways("view"):
             if self.left() < 0.5:
                 break
@@ -1590,7 +2019,11 @@ class _Looker:
             return
         self.facts["drifted"] = True
         self.end = time.monotonic() + 2 * MOVE_S
-        if self.go_to_day():
+        try:
+            lost = self.go_to_day()
+        except _Held:  # something is open over the calendar: nothing is pressed behind it
+            lost = "held"
+        if lost:
             out.aside = "the calendar may show other days now"
 
     def tidy(self, out: Look, show: bool) -> None:
@@ -1607,7 +2040,11 @@ class _Looker:
         self.end = time.monotonic() + TIDY_S
         left: list[str] = []
         self.read()
-        if not self.shut_list():
+        try:
+            shut = self.shut_list()
+        except _Held:  # something is open over the calendar: nothing is pressed behind it, and the answer says so
+            shut = False
+        if not shut:
             left.append("its list of views was left open")
         now = self.view.unit if self.view is not None else ""
         was = self.unit_was
@@ -1620,7 +2057,7 @@ class _Looker:
                 if out.state != "shown":  # a day that was asked to be shown is the user's own view from now on
                     _kept(self.r, self.hwnd, (was, now, time.monotonic()))
                     left.append(f"the calendar is in its {now} view now, which shows it")
-            elif self.to_view(was, "view_back"):
+            elif self.back_to(was):
                 if out.state in ("found", "other_time"):
                     out.in_view = False
                     f["put_back"] = True
@@ -1630,6 +2067,14 @@ class _Looker:
             out.aside = "; ".join([*([out.aside] if out.aside else []), *left])
             if out.state == "unknown" and out.why:
                 out.why = f"{out.why} ({out.aside})"
+
+    def back_to(self, unit: str) -> bool:
+        """The view the calendar had, put back; False when it could not be (also: something is open over it)."""
+        try:
+            return self.to_view(unit, "view_back")
+        except _Held:
+            self.facts["view_back"] = "held, " + str(self.facts.get("held") or "")
+            return False
 
     def settled_match(self, seconds: float = 0.0, unfolded: bool = True) -> Match | None:
         """The entry, waiting a moment for the day's entries to load. ``unfolded`` False: nor any longer than until
@@ -1763,6 +2208,8 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
         out = looker.run()
     except _Stopped:
         out, stopped = looker.out("unknown", "the look was stopped"), True
+    except _Held as held:  # something is open over the calendar: nothing was pressed behind it
+        out = looker.out("unknown", held.why())
     except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
         log.info("calendar look failed (%s)", type(exc).__name__)
         out = looker.out("unknown", "the calendar could not be read")
@@ -1807,6 +2254,8 @@ def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: f
             why = looker.open_calendar()
     except _Stopped:
         why = "it was stopped"
+    except _Held as held:
+        why = held.why()
     except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
         log.info("calendar view failed (%s)", type(exc).__name__)
         why = "the calendar could not be read"
@@ -2138,6 +2587,12 @@ async def _show(day: date, args: dict[str, Any], ctx: SkillContext) -> SkillResu
                        "for this.", {**data, "why": got.why}, error=NOT_SHOWN, read_only=True)
 
 
+async def _one_check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    """One check is one request of the user's (``request``)."""
+    with request(str(getattr(ctx, "request", "") or "")):
+        return await _check(args, ctx)
+
+
 async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     show = day_to_show(args, ctx)
     if show is not None:
@@ -2269,5 +2724,5 @@ register(FunctionSkill(
                  "description": "The user's own words for its day and time; left out for the event just made."},
         "app": {"type": "string", "enum": list(events.APPS), "description": "Only a calendar the user named."}},
      "additionalProperties": False},
-    _check, _describe, lambda args, ctx: SAFE, read_only=True,
+    _one_check, _describe, lambda args, ctx: SAFE, read_only=True,
 )).normalize = events.tidy_app  # type: ignore[attr-defined]
