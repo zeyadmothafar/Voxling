@@ -28,10 +28,14 @@ draft releases.
   again and its guests are compared with what you approved; a difference is
   told plainly. The same list and the same card come before a meeting in
   Outlook or Teams, where you still press Send yourself. The people list stays
-  on this PC. A yes that names only some of the guests ("yes, just Sara")
-  invites nobody: Voxling asks again with what you said. An address counts as
-  yours only when you said or typed it; one that came from anywhere else is
-  offered on the card for you to choose, never taken. A single word that is
+  on this PC. Only a plain yes approves the card ("yes", "yes, invite them",
+  "yes, both"). Anything else you say to it ("yes, just Sara", "only Sara",
+  a question) takes the card away and invites nobody: Voxling asks again
+  with what you said, and what you typed on the card is kept. An address
+  counts as yours only when you said or typed it; one that came from
+  anywhere else is offered on the card for you to choose, never taken, and
+  never picks between two people of one name. The history of a job no longer
+  keeps a guest's address beyond what you said yourself. A single word that is
   not someone's first name ("Omar" for Sara Omar) is offered, not taken. The
   card's "Yes" can be pressed a moment after it comes up, so a click meant
   for the app underneath approves nothing. Tried on stand-in pages; in the

@@ -876,6 +876,7 @@ def steps_from_run(rows: list[dict], request: str = "") -> list[Step]:
     A job done by skill calls alone (every acting step a ``do`` line that worked) is kept as those
     calls; anything that clicked or typed is kept as the user's own request(s), which the planner
     works out again next time. Never what Voxling read from the screen."""
+    from ..core import guest_card
     from ..core.commands import CommandError, parse_line, skill_call
 
     title = ""
@@ -908,7 +909,9 @@ def steps_from_run(rows: list[dict], request: str = "") -> list[Step]:
         if cmd.verb in ("say", "ask", "done", "point", "circle", "arrow", "highlight", "clear", "wait"):
             continue
         acted = True
-        if cmd.verb != "do" or r.get("ok") is False:
+        if cmd.verb != "do" or r.get("ok") is False or guest_card.kept_out(raw):
+            # ``kept_out``: a guest's address is not kept in the history, so this call can not be made again from its
+            # row. The user's own request is kept instead, and worked out again.
             only_skills = False
             continue
         try:

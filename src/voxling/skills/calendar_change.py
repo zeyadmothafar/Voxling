@@ -1209,7 +1209,9 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
 
         # A name that is in nobody's list yet: Google Calendar's own suggestions, on a blank page of its own that is closed
         # again. Before the event is looked for, so that its calendar is in front again for the look.
-        people, looked = await guests.lookup(guests.of(more), args, ctx)
+        # In the browser the change itself will work in (``google_calendar.plan``): the one that has the calendar open,
+        # else the one the request's choice of browser gives.
+        people, looked = await guests.lookup(guests.of(more), args, ctx, browser=await guests.calendar_browser(args, ctx, NAME))
         more.update(add=[g.address for g in people if g.address], invitees=[g.to_dict() for g in people])
         tab = guests.tab_note(looked)  # its blank page could not be closed again: said on the card
     plan: dict[str, Any] = {}
@@ -2316,13 +2318,22 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
 
         # An address on its card that nobody approved and that was not there before: the page wrote someone else in.
         compared = guests.compare([*added, *there], out.card, before=guests.card_addresses(plan), shown_as=out.shown,
-                                  own=getattr(out, "own", ""))
+                                  own=getattr(out, "own", ""),
+                                  beside=(plan.get("title"), plan.get("new_title"), plan.get("new_details"), plan.get("new_place")))
         strangers = compared.strangers
         if strangers:
             return SkillResult(False, f"Saved {_what(plan)} in {label}, but its card now lists {_listed(strangers)}, which the user "
                                f"did not approve and which was not on it before.{mail} Tell the user exactly this, with each address "
                                "in full, and never say that the guests are done.", data, verified=False,
                                seen="the event's card lists a guest nobody approved", error=NOT_CHANGED)
+        gone = [a for a in added if any(spoken_address.same(a, m) for m in compared.missing)]
+        if compared.unsure and gone:
+            # The guest that was added is not on the card by that address, and an address nobody approved is: the page may
+            # have written another one in. Never "added the guest" then (review of 24 Dec 2026: the early return below came
+            # before this was looked at, and the result named the approved address as added). Told as a new event's is.
+            return SkillResult(True, f"Saved the change to {_what(plan)} in {label}. {guests.told(compared, [*added, *there])}{mail} "
+                               f"Never say that {_listed(gone)} was added: its card does not list that address.", data,
+                               verified=None, seen="the event's card does not list the added guest by the address")
         if compared.unsure:
             # One address nobody approved, on a card that listed none before, and nothing says whose calendar it is: it may
             # be the user's own as the organiser. Never called the same list, and never called a stranger.

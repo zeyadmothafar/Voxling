@@ -343,8 +343,8 @@ class PeopleStore:
             person = _person(item)
             if person is not None and not any(same_address(p.address, person.address) for p in out):
                 out.append(person)
-            elif person is None and isinstance(item, dict):
-                unread.append(item)  # an entry this version can't read: it stays in the file, and is not shown
+            elif person is None:
+                unread.append(item)  # an entry this version can't read, whatever it is: it stays in the file, not shown
         if unread and to_change:
             log.info("people: %d entry(ies) of the list could not be read; they are kept in the file as they are", len(unread))
         self._unread = unread[:MAX_PEOPLE]
