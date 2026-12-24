@@ -73,15 +73,15 @@ def test_the_whole_check_makes_shows_and_deletes_only_its_own_events(monkeypatch
     mod = load()
     desktop, tab = Window([THEIRS], hwnd=5, kind="fields"), Window([THEIRS], hwnd=9, kind="fields")
     wire(Both(desktop, tab), monkeypatch)
-    check = mod.Check(tmp_path / "result.json", mod.PARTS, today=TODAY)
+    check = mod.Check(tmp_path / "result.json", mod.PARTS, today=TODAY, use_open_tab=True)
     result = asyncio.run(mod.run(check))
     got = states(result)
     assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
     assert list(got) == ["pick_web_in_front", "pick_app_in_front",
-                         "app_controls", "app_make", "app_check_again", "app_show_today", "app_show_day", "app_look",
-                         "app_delete", "app_gone",
-                         "web_controls", "web_make", "web_check_again", "web_show_today", "web_show_day", "web_look",
-                         "web_delete", "web_gone"]
+                         "app_start", "app_controls", "app_make", "app_check_again", "app_show_today", "app_show_day",
+                         "app_look", "app_delete", "app_gone",
+                         "web_start", "web_controls", "web_make", "web_check_again", "web_show_today", "web_show_day",
+                         "web_look", "web_delete", "web_gone"]
     assert result["left_behind"] == [] and result["verdict"]["left_behind"] == 0 and not result["verdict"]["not_ok"]
     assert desktop.entries == [THEIRS] and tab.entries == [THEIRS]  # what was there is there, and nothing else
     assert desktop.new is None and tab.new is None  # no form left open
@@ -269,11 +269,11 @@ def test_a_form_of_the_users_that_is_open_stops_the_part_before_anything_is_pres
     tab.fields = lambda hwnd: []  # no control of it is given to the skills' form reader
     app = Both(tab)
     wire(app, monkeypatch)
-    check = mod.Check(tmp_path / "result.json", ("web",), today=TODAY)
+    check = mod.Check(tmp_path / "result.json", ("web",), today=TODAY, use_open_tab=True)
     result = asyncio.run(mod.run(check))
-    assert states(result) == {"web_controls": "blocked"}, states(result)
+    assert states(result) == {"web_start": "ok", "web_controls": "blocked"}, states(result)
     assert not tab.pressed and not app.launched and tab.new["title"] == "Their own" and tab.entries == [THEIRS]
-    facts = result["steps"][0]["facts"]
+    facts = result["steps"][1]["facts"]
     assert facts["draft_open"] is True and facts["signs"] and result["left_behind"] == []
     text = (tmp_path / "result.json").read_text(encoding="utf-8")
     assert "Their own" not in text and "Budget" not in text and "10:00" not in text and "10:30" not in text
@@ -285,7 +285,168 @@ def test_a_form_the_skill_can_read_stops_it_too(monkeypatch, tmp_path):
     wire(Both(desktop), monkeypatch)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
     result = asyncio.run(mod.run(check))
-    assert states(result) == {"app_controls": "blocked"} and not desktop.pressed and desktop.new["title"] == "Their own"
+    assert states(result) == {"app_start": "ok", "app_controls": "blocked"}, states(result)
+    assert not desktop.pressed and desktop.new["title"] == "Their own"
+
+
+class Pc(Both):
+    """The PC as it was for the first real run: Teams not running, one browser window whose tab in front is not
+    Teams. ``opens``: what Teams' own address shows in the tab the check opens ("teams" or "sign_in")."""
+
+    OLD = "Inbox - Mail - Google Chrome"
+
+    def __init__(self, desktop, tab, opens="teams"):
+        super().__init__(tab)
+        self.desktop, self.tab, self.opens = desktop, tab, opens
+        self.teams_tab = False  # the tab in front is still the user's own
+        self.started: list[str] = []
+        self.homes: list[str] = []
+        self.read_old = 0
+
+    def list(self):
+        out = []
+        for w in self.windows:
+            title = "Calendar | Microsoft Teams" if w.hwnd == 5 else (
+                self.OLD if not self.teams_tab else "Sign in to your account - Google Chrome" if self.opens == "sign_in"
+                else "Calendar | Microsoft Teams - Google Chrome")
+            out.append(SimpleNamespace(hwnd=w.hwnd, app="ms-teams" if w.hwnd == 5 else "chrome", own=False, title=title))
+        return out
+
+    def page(self, hwnd=0, page_only=False):
+        if hwnd == 9 and not self.teams_tab:  # the user's own tab: a page with a button of its own
+            from voxling.win.uia import PageItems
+
+            self.read_old += 1
+            out = PageItems()
+            out.items = [Element(1, "button", "Compose", screen_rect=(10, 10, 80, 30), ref=(self.tab, "theirs"))]
+            out.url = "https://mail.example.com/inbox"
+            return out
+        return super().page(hwnd, page_only)
+
+    def start_teams(self, uri, progid):
+        if uri == "msteams:":  # Teams' own address and nothing after it: Teams starts, and opens no form
+            self.started.append(uri)
+            self.windows.insert(0, self.desktop)
+            return True, ""
+        return self.open_link(uri, progid)
+
+    def launch(self, browser, url):
+        if url == events.TEAMS_WEB.split("#")[0]:  # Teams' own address: a new tab, in front
+            self.homes.append(url)
+            self.teams_tab = True
+            self.tab.sign_in = self.opens == "sign_in"
+            return True, "Opened"
+        return super().launch(browser, url)
+
+
+def pc(monkeypatch, opens="teams"):
+    desktop, tab = Window([THEIRS], hwnd=5, kind="fields"), Window([THEIRS], hwnd=9, kind="fields")
+    app = Pc(desktop, tab, opens)
+    wire(app, monkeypatch)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", app.start_teams)
+    return app, desktop, tab
+
+
+def test_the_app_part_starts_teams_itself_when_it_is_not_running(monkeypatch, tmp_path):
+    mod = load()
+    app, desktop, tab = pc(monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert app.started == ["msteams:"] and all(v == "ok" for v in got.values()), got
+    assert list(got)[:3] == ["app_start", "app_controls", "app_make"] and got["app_gone"] == "ok"
+    assert result["steps"][0]["facts"]["started"] is True and desktop.entries == [THEIRS] and result["left_behind"] == []
+    assert not tab.pressed and not app.launched and not app.homes  # the browser was not touched
+
+
+def test_no_start_starts_nothing(monkeypatch, tmp_path):
+    mod = load()
+    app, desktop, tab = pc(monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("pick", "app", "web"), today=TODAY, no_start=True)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"pick_web_in_front": "skipped", "pick_app_in_front": "skipped", "app_start": "skipped",
+                              "web_start": "skipped"}, states(result)
+    assert not app.started and not app.homes and not app.launched and not desktop.pressed and not tab.pressed
+
+
+def test_the_web_part_opens_a_teams_tab_of_its_own_and_works_only_there(monkeypatch, tmp_path):
+    """No Teams tab is open: the check opens Teams' own address in a tab of its own, makes its event there, and
+    presses nothing while the user's tab is the one in front."""
+    mod = load()
+    app, desktop, tab = pc(monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("web",), "chrome", today=TODAY)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert all(v == "ok" for v in got.values()), (got, [s for s in result["steps"] if s["state"] != "ok"])
+    assert len(app.homes) == 1 and not app.launched and not app.started  # one tab, Teams' own address, no link
+    assert tab.entries == [THEIRS] and result["left_behind"] == [] and not result["refused"]
+    assert result["left_open"] == ["1 browser tab(s) that the check opened with Teams' own address (it closes none)"]
+    assert result["steps"][0]["facts"]["opened"] is True
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Inbox" not in text and "Compose" not in text and "example.com" not in text and "Budget" not in text
+
+
+def test_a_sign_in_ends_the_part_and_nothing_is_typed_or_pressed(monkeypatch, tmp_path):
+    mod = load()
+    app, desktop, tab = pc(monkeypatch, opens="sign_in")
+    filled: list = []
+    monkeypatch.setattr(tab, "fill", lambda item, text: filled.append(text))
+    check = mod.Check(tmp_path / "result.json", ("web",), "chrome", today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"web_start": "sign_in"}, states(result)
+    assert not tab.pressed and not filled and not app.launched and tab.entries == [THEIRS]
+    assert result["blocked"]["web"] and result["left_behind"] == [] and result["left_open"]
+
+
+def test_a_teams_tab_that_was_open_before_is_not_used_unless_it_is_said_to_be_the_checks_own(monkeypatch, tmp_path):
+    mod = load()
+    tab = Window([THEIRS], hwnd=9, kind="fields")
+    app = Both(tab)
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("web",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result) == {"web_start": "blocked"} and not tab.pressed and not app.launched and tab.entries == [THEIRS]
+
+
+def test_through_teams_link_when_asked(monkeypatch, tmp_path):
+    mod = load()
+    tab = Window([THEIRS], hwnd=9, kind="fields")
+    app = Both(tab)
+    wire(app, monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("web",), today=TODAY, use_open_tab=True, via_link=True)
+    result = asyncio.run(mod.run(check))
+    got = states(result)
+    assert len(app.launched) == 1 and "new event" not in tab.pressed and got["web_make"] == "ok", got
+    assert got["web_gone"] == "ok" and result["left_behind"] == [] and result["left_open"]
+
+
+def test_nothing_is_done_in_a_tab_that_was_in_front_before_and_only_teams_addresses_are_opened(monkeypatch, tmp_path):
+    mod = load()
+    app, desktop, tab = pc(monkeypatch)
+    check = mod.Check(tmp_path / "r.json", ("web",), today=TODAY)
+    check.tabs_before = {9: Pc.OLD}
+    back = mod._guard_and_time(check)
+    try:
+        with check.open_step():
+            hands = ch.HANDS()
+            theirs = hands.page(9, True).items[0]
+            assert hands.press(theirs) is False and hands.show(theirs) is False and not tab.pressed
+            check.may_fill = True
+            hands.fill(theirs, "anything")
+            assert events.browsers.LAUNCH(CHROME, "https://example.com/") == (False, "refused by the check")
+            assert events.browsers.LAUNCH(CHROME, events.TEAMS_WEB.split("#")[0])[0] is True and app.teams_tab
+            ours = next(i for i in hands.page(9, True).items if i.name == "New event")  # the tab in front is the check's now
+            assert hands.press(ours) is True and tab.pressed == ["new event"]
+            search = Element(7, "field", "Search", ref=(tab, "search"))
+            secret = Element(8, "field", "Add title", ref=(tab, "title"))
+            secret.secure = True
+            hands.fill(search, "anything")
+            hands.fill(secret, "anything")
+            assert tab.new["title"] == ""  # neither went through: not a field of the event's form, and a password field
+        assert dict(check.refused) == {mod.OLD_TAB: 3, mod.NOT_TEAMS: 1, mod.NOT_FORM: 2}, dict(check.refused)
+        assert check.opened == 1
+    finally:
+        back()
 
 
 def test_what_a_form_that_was_open_before_reads_is_never_written(tmp_path):

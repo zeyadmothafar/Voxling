@@ -3,6 +3,7 @@
     python scripts/real_checks/teams_calendar.py                      # prints what it would do; touches nothing
     python scripts/real_checks/teams_calendar.py --real               # runs it against the Teams that is open
     python scripts/real_checks/teams_calendar.py --real --only app    # one part: pick, app or web (comma-separated)
+    python scripts/real_checks/teams_calendar.py --real --only web --browser chrome
     python scripts/real_checks/teams_calendar.py --real --out result.json
 
 It calls the calendar skills themselves (``office.calendar_event``, ``office.calendar_check``) through the skill runner:
@@ -38,9 +39,25 @@ The user's limits, and how they are kept:
 
 Voxling's own data is not used either: ``VOXLING_HOME`` is a temporary folder for the run.
 
-Before a run: Teams is signed in. For the pick and the web parts a browser window shows Teams (its tab in front). The
-part the fix of 24 Dec 2026 is about, opening the Calendar view from another view, is only tried when Teams shows another
-view (its chat, say) when the check starts; ``view`` in the ``*_controls`` step says which it was.
+What it starts itself, and what it never does:
+
+* **app**: when the Teams app is not running, it starts it (Teams' own ``msteams:`` address through the opener the skill
+  uses, which opens no form) and waits up to 45 s for a window it can read (``app_start``). ``--no-start``: it does not.
+* **web**: when no browser window has a Teams tab in front, it opens Teams' own address in a tab of its own, in the
+  browser of ``--browser`` (else one that has a window open, else the default one), and waits for it (``web_start``).
+  It works in that tab only. A Teams tab that was open before the run is not used: the part ends ``blocked``, unless
+  ``--use-open-tab`` says that tab is the check's own from an earlier run. ``--via-link``: the event is made through
+  Teams' link, which opens one more tab, instead of with the New event button of the tab.
+* **pick** starts nothing: it is skipped for a Teams that is not open. Run it after the other parts.
+* It closes no tab, reloads none and goes to no other address in a tab, its own included. In a browser window whose
+  tab in front is the one that was there when the part began, nothing is pressed, filled in or scrolled (``Guard``). The
+  only addresses it opens are Teams' own (``left_open`` counts the tabs).
+* A sign-in ends the part at once (``sign_in``): nothing is typed anywhere, ever. The only fields that are filled in at
+  all are the title, the day and the times of the check's own event form, and never a password field.
+
+Before a run: nothing is needed, but a Teams that is signed in. The part the fix of 24 Dec 2026 is about, opening the
+Calendar view from another view, is only tried when Teams shows another view (its chat, say); ``view`` in the
+``*_controls`` step says which it was.
 
 It uses a few private helpers of the calendar skills (``calendar_check._windows``, ``events._front_calendar``): when
 they are renamed, this file is changed with them (``tests/test_real_check_teams_calendar.py`` runs it on the tests' Teams).
@@ -76,7 +93,8 @@ PREFIX = "Voxling test"
 AT = {"app": "19:00", "web": "21:00"}  # two times, should the first event still be there when the second is made
 PARTS = ("pick", "app", "web")
 # The most a step may take. The skills have their own, shorter, limits; these only stop a step that hangs.
-LIMITS = {"pick": 8.0, "controls": 14.0, "make": 45.0, "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0,
+START_S = 45.0  # Teams starting, or its page loading in a new tab
+LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "make": 45.0, "check_again": 8.0, "show": 9.0, "look": 13.0, "delete": 40.0,
           "gone": 13.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
@@ -84,15 +102,28 @@ SAVE_PRESSED = "an event that Save was pressed for (the skill did not say how it
 # The step a thread was started in (``asyncio.to_thread`` carries it along): 0 = none.
 STEP: contextvars.ContextVar[int] = contextvars.ContextVar("voxling_real_check_step", default=0)
 AFTER = "after its step ended"
+OLD_TAB = "in a tab that was open before"
+NOT_FORM = "a field that is not the event form's"
+NOT_TEAMS = "an address that is not Teams' own"
+# What a page that asks for a sign-in calls it (the whole name of a control), in the languages Voxling speaks.
+SIGN_IN = frozenset(("sign in", "sign-in", "sign in to microsoft teams", "sign in to your account", "pick an account",
+                     "use another account", "sign-in options", "enter password", "iniciar sesión", "iniciar sesion",
+                     "elegir una cuenta", "se connecter", "connexion", "choisir un compte", "aanmelden",
+                     "een account kiezen", "تسجيل الدخول", "اختيار حساب"))
 
 PLAN = f"""Without --real nothing is touched. With --real, against the Teams that is open, within three minutes:
 
   pick   bring a browser window that shows Teams to the front and ask events.pick which Teams it takes; the same with
          the Teams app in front. Nothing is made.
-  app    make one event "{PREFIX} <code>" on the day {DAYS_AHEAD} days ahead at {AT['app']} in the Teams app, no attendees;
-         ask the check right after (no second look); show today, then that day; look the event up on its day;
-         delete it (only when exactly one event has that title); look whether it is gone.
-  web    the same at {AT['web']} in Teams in a browser: in the Teams tab that is open, else through Teams' link in a new tab.
+  app    start the Teams app when it is not running; make one event "{PREFIX} <code>" on the day {DAYS_AHEAD} days ahead
+         at {AT['app']} in it, no attendees; ask the check right after (no second look); show today, then that day;
+         look the event up on its day; delete it (only when exactly one event has that title); look whether it is gone.
+  web    the same at {AT['web']} in Teams in a browser, in a tab of its own that it opens with Teams' address
+         (--browser). A Teams tab that was open before is not used (--use-open-tab: it is the check's own).
+         --via-link: through Teams' link, in one more tab.
+
+It closes, reloads and redirects no tab, and presses nothing in a tab that was in front before the part began. A
+sign-in ends the part: nothing is typed.
 
 It never has attendees, never presses Send, never opens an event without the check's own title, and names in
 "left_behind" what it could not see gone. Before a part presses anything it reads its Teams windows, and does not run
@@ -187,6 +218,30 @@ def draft_signs(page: Any, fields: list[Any], today: date) -> list[str]:
     return signs
 
 
+def sign_in_signs(page: Any, fields: list[Any], today: date, web: bool) -> list[str]:
+    """Signs that a window asks for a sign-in (kinds only). A window that shows anything of Teams' own, its Calendar
+    button or a calendar, is signed in whatever else it says."""
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import event_form as ef
+
+    signs: list[str] = []
+    if web and ef._kind(getattr(page, "url", "")) == "sign_in":
+        signs.append("the address of a sign-in page")
+    items = [*(getattr(page, "items", ()) or ()), *fields]
+    if getattr(page, "error", "") or not items:
+        return signs
+    try:
+        if cc.calendar_buttons(page) or cc.view_of(page, today) is not None:
+            return signs
+    except Exception:  # noqa: BLE001
+        pass
+    if any(getattr(i, "secure", False) for i in items):
+        signs.append("a password field")
+    if any(" ".join(str(getattr(i, "name", "") or "").casefold().split()) in SIGN_IN for i in items):
+        signs.append("a control named like signing in")
+    return signs
+
+
 class Guard:
     """The skills' hands (``calendar_change.HANDS``, ``calendar_check.READER``) with the check in front of them. Reading
     goes through and is timed. What acts (a press, a fill, leaving a field, a scroll, bringing a window forward) goes
@@ -195,6 +250,34 @@ class Guard:
 
     def __init__(self, check: "Check", inner: Any) -> None:
         self._check, self._inner = check, inner
+        self._window: dict[int, int] = {}  # the window each control was read from, by the control's id
+        self._read: list[Any] = []  # the readings themselves, so that those ids stay theirs
+
+    def _from(self, hwnd: Any, things: Any) -> None:
+        try:
+            self._read.append(things)
+            for item in things:
+                self._window[id(item)] = int(hwnd)
+        except Exception:  # noqa: BLE001 - a reading that can't be walked: its controls count as of no known window
+            pass
+
+    def _old_tab(self, item: Any) -> bool:
+        """The control is in a browser window whose tab in front is the one that was there when the part began: a tab
+        of the user's, in which the check does nothing."""
+        from voxling.skills import events
+
+        check = self._check
+        hwnd = self._window.get(id(item))
+        if hwnd is None or hwnd not in check.tabs_before:
+            return False
+        try:
+            now = next((str(getattr(w, "title", "") or "") for w in events.browsers.WINDOWS() if w.hwnd == hwnd), None)
+        except Exception:  # noqa: BLE001 - not known: then nothing is done there
+            now = check.tabs_before[hwnd]
+        if now is None or now != check.tabs_before[hwnd]:
+            return False
+        check.refused[OLD_TAB] += 1
+        return True
 
     def __getattr__(self, name: str) -> Any:  # ``uia``, ``close`` and whatever else the skills ask of their hands
         return getattr(self._inner, name)
@@ -226,18 +309,22 @@ class Guard:
                 kind = "press_ok" if out is True else "press_raised" if out is None else "press_refused"
                 check.spent.setdefault(kind, [0, 0.0])[0] += 1
 
-    def page(self, *a: Any, **k: Any) -> Any:
-        return self._timed("page", lambda: self._inner.page(*a, **k))
+    def page(self, hwnd: Any = 0, *a: Any, **k: Any) -> Any:
+        out = self._timed("page", lambda: self._inner.page(hwnd, *a, **k))
+        self._from(hwnd, [*(getattr(out, "items", ()) or ()), *(getattr(out, "scrollers", ()) or ())])
+        return out
 
-    def fields(self, *a: Any, **k: Any) -> Any:
-        return self._timed("fields", lambda: self._inner.fields(*a, **k))
+    def fields(self, hwnd: Any = 0, *a: Any, **k: Any) -> Any:
+        out = self._timed("fields", lambda: self._inner.fields(hwnd, *a, **k))
+        self._from(hwnd, out)
+        return out
 
     def press(self, item: Any) -> Any:
         from voxling.skills import calendar_check as cc
         from voxling.skills import events
 
         check = self._check
-        if self._late():
+        if self._late() or self._old_tab(item):
             return False
         why = allowed_press(item, check.titles(), cc.is_entry)
         if why:
@@ -249,26 +336,35 @@ class Guard:
         return self._timed("press", lambda: self._inner.press(item))
 
     def fill(self, item: Any, text: str) -> Any:
+        from voxling.skills import calendar_change as ch
+
         check = self._check
-        if self._late():
+        if self._late() or self._old_tab(item):
             return None
         if not check.may_fill:
             check.refused["a fill outside making the event"] += 1
+            return None
+        if getattr(item, "secure", False) or not ch.field_key(item):
+            check.refused[NOT_FORM] += 1  # only an event form's title, day and times are ever typed into
             return None
         check.acts["fill"] = check.acts.get("fill", 0) + 1
         return self._timed("fill", lambda: self._inner.fill(item, text))
 
     def leave(self, *a: Any, **k: Any) -> Any:
-        return None if self._late() else self._timed("leave", lambda: self._inner.leave(*a, **k))
+        if self._late() or any(self._old_tab(x) for x in a[-1:]):
+            return None
+        return self._timed("leave", lambda: self._inner.leave(*a, **k))
 
     def show(self, *a: Any, **k: Any) -> Any:
-        return False if self._late() else self._timed("show", lambda: self._inner.show(*a, **k))
+        if self._late() or any(self._old_tab(x) for x in a[:1]):
+            return False
+        return self._timed("show", lambda: self._inner.show(*a, **k))
 
     def front(self, *a: Any, **k: Any) -> Any:
         return False if self._late() else self._timed("front", lambda: self._inner.front(*a, **k))
 
     def scroll(self, area: Any, percent: float | None = None) -> Any:
-        if percent is not None and self._late():  # without a place to go to it only asks where the page is
+        if percent is not None and (self._late() or self._old_tab(area)):  # without a place to go to it only asks
             return None
         return self._timed("scroll", lambda: self._inner.scroll(area, percent))
 
@@ -276,8 +372,12 @@ class Guard:
 class Check:
     """One run: its clock, its steps, its events, and the result as it stands."""
 
-    def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None) -> None:
+    def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
+                 use_open_tab: bool = False, via_link: bool = False, no_start: bool = False) -> None:
         self.out, self.parts, self.browser = out, parts, browser
+        self.use_open_tab, self.via_link, self.no_start = use_open_tab, via_link, no_start
+        self.tabs_before: dict[int, str] = {}  # browser windows in which nothing is done while they show this title; never written
+        self.opened = 0  # tabs the check opened, with Teams' own address
         self.began = time.monotonic()
         self.today = today or date.today()
         self.day = self.today + timedelta(days=DAYS_AHEAD)
@@ -354,6 +454,13 @@ class Check:
         except OSError:
             pass
 
+    def may_open(self, url: str) -> bool:
+        """Only Teams' own address and its "new meeting" link are ever opened, and only while a step is open."""
+        from voxling.skills import events
+
+        home = events.TEAMS_WEB.split("#")[0]
+        return bool(STEP.get()) and STEP.get() == self.step_open and (url == home or url.startswith(events.TEAMS_WEB))
+
     # -- one step
 
     @contextlib.contextmanager
@@ -423,12 +530,32 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     from voxling.skills import calendar_change as ch
     from voxling.skills import calendar_check as cc
 
-    reader, hands = cc.READER, ch.HANDS
+    from voxling.skills import events, web
+
+    reader, hands, launch, opener = cc.READER, ch.HANDS, events.browsers.LAUNCH, web.OPENER
     cc.READER = lambda: Guard(check, reader())
     ch.HANDS = lambda: Guard(check, hands())
 
+    def guarded_launch(browser: Any, url: str) -> tuple[bool, str]:
+        if not check.may_open(url):
+            check.refused[NOT_TEAMS if STEP.get() == check.step_open and STEP.get() else AFTER] += 1
+            return False, "refused by the check"
+        check.opened += 1
+        return launch(browser, url)
+
+    def guarded_opener(uri: str) -> tuple[bool, str]:
+        if str(uri).startswith("msteams:") and STEP.get() and STEP.get() == check.step_open:
+            return opener(uri)  # the Teams app's own link
+        if not check.may_open(uri):
+            check.refused[NOT_TEAMS if STEP.get() == check.step_open and STEP.get() else AFTER] += 1
+            return False, "refused by the check"
+        check.opened += 1
+        return opener(uri)
+
+    events.browsers.LAUNCH, web.OPENER = guarded_launch, guarded_opener
+
     def back() -> None:
-        cc.READER, ch.HANDS = reader, hands
+        cc.READER, ch.HANDS, events.browsers.LAUNCH, web.OPENER = reader, hands, launch, opener
 
     return back
 
@@ -472,6 +599,7 @@ async def run(check: Check) -> dict[str, Any]:
     from voxling.core.config import Settings
     from voxling.skills import calendar_change as ch
     from voxling.skills import calendar_check as cc
+    from voxling.skills import event_form as ef
     from voxling.skills import events
     from voxling.skills.base import load_all
     from voxling.skills.runner import DraftTracker, SkillRunner
@@ -564,10 +692,93 @@ async def run(check: Check) -> dict[str, Any]:
         title = f"{PREFIX} {secrets.token_hex(3).upper()}"
         ev = {"title": title, "day": check.day.isoformat(), "at": AT[place], "where": app, "status": "not made"}
         check.events[place] = ev
-        more = {"browser": check.browser} if check.browser and place == "web" else {}
+        more: dict[str, Any] = {"browser": check.browser} if check.browser and place == "web" else {}
+        if check.via_link and place == "web":
+            more["details"] = PREFIX  # an event with a description goes through Teams' link, not the tab's New event
+        check.tabs_before = {} if place == "app" else {
+            w.hwnd: str(getattr(w, "title", "") or "") for w in ef._browsers()
+            if not (check.use_open_tab and events._front_calendar(w)[0] == "teams_web")}
 
         def when() -> str:
             return f"{ev['day']} {ev['at']}"
+
+        def read_once(window: Any) -> Any:
+            reader = cc.READER()
+            try:
+                return reader.page(window.hwnd, page_only)
+            finally:
+                reader.close()
+
+        def shows_teams(page: Any) -> bool:
+            return not page.error and len(page.items) >= 3 and (
+                bool(cc.calendar_buttons(page)) or cc.view_of(page, check.today) is not None)
+
+        def wait_for(began: float, facts: dict[str, Any], candidates: Callable[[], list[Any]]) -> tuple[str, dict[str, Any]]:
+            """Until a window of this Teams can be read as Teams, or as a sign-in page. Reads only."""
+            while time.monotonic() - began < START_S:
+                for window in candidates()[:3]:
+                    facts.setdefault("window_s", round(time.monotonic() - began, 1))
+                    page = read_once(window)
+                    signs = sign_in_signs(page, [], check.today, place == "web")
+                    if signs:
+                        return "sign_in", {**facts, "signs": signs, "why": "Teams asks for a sign-in: nothing was typed or pressed"}
+                    if shows_teams(page) and (place == "app" or ef._kind(getattr(page, "url", "")) in ("teams", "")):
+                        return "ok", {**facts, "ready_s": round(time.monotonic() - began, 1), "items": len(page.items)}
+                time.sleep(1.0)
+            return "failed", {**facts, "why": "Teams did not show a window that could be read as Teams in time"}
+
+        async def start() -> tuple[str, dict[str, Any]]:
+            """The Teams of this part, started when it is not there: the app itself, or Teams' address in a tab of the
+            check's own. Nothing is made, pressed or typed here."""
+            def app_start() -> tuple[str, dict[str, Any]]:
+                if app_windows():
+                    return "ok", {"was_running": True, "started": False}
+                if check.no_start:
+                    return "skipped", {"why": "the Teams app is not running, and --no-start was given"}
+                route, _which, apps = events._teams_app()
+                facts: dict[str, Any] = {"was_running": False, "started": True, "route": route or "none"}
+                if not route:
+                    return "failed", {**facts, "started": False, "why": "no Teams app that the skill can open"}
+                began = time.monotonic()
+                if route == "new":
+                    ok, _detail = events.OPEN_IN_TEAMS("msteams:", apps.new_progid)
+                else:
+                    try:
+                        events._open_uri("msteams:")
+                        ok = True
+                    except Exception:  # noqa: BLE001
+                        ok = False
+                if not ok:
+                    return "failed", {**facts, "started": False, "why": "Windows did not start Teams"}
+                return wait_for(began, facts, app_windows)
+
+            def web_start() -> tuple[str, dict[str, Any]]:
+                if web_windows():
+                    if not check.use_open_tab:
+                        return "blocked", {"was_open": True, "why": "a Teams tab was open in front before the run, and the "
+                                           "check only works in a tab it opened itself (--use-open-tab: that tab is its own)"}
+                    return "ok", {"was_open": True, "opened": False}
+                if check.no_start:
+                    return "skipped", {"why": "no Teams tab is in front in a browser, and --no-start was given"}
+                found = events.browsers.installed()
+                running = {str(getattr(w, "app", "")).lower() for w in ef._browsers()}
+                wanted = check.browser or next((b.key for b in found if b.key in running), "") or events.browsers.default_key()
+                browser = next((b for b in found if b.key == wanted), None)
+                facts: dict[str, Any] = {"was_open": False, "opened": True, "browser_running": wanted in running}
+                if browser is None:
+                    return "failed", {**facts, "opened": False, "why": "the browser to open Teams in is not installed (--browser)"}
+                more["browser"] = browser.key  # Teams' link, should the skill use it, goes to the same browser
+                began = time.monotonic()
+                ok, _detail = events.browsers.LAUNCH(browser, events.TEAMS_WEB.split("#")[0])
+                if not ok:
+                    return "failed", {**facts, "opened": False, "why": "the browser did not open Teams' address"}
+
+                def fresh() -> list[Any]:  # a window that is new, or whose tab in front is another one now
+                    return [w for w in ef._browsers() if check.tabs_before.get(w.hwnd) != str(getattr(w, "title", "") or "")]
+
+                return wait_for(began, facts, fresh)
+
+            return await asyncio.to_thread(app_start if place == "app" else web_start)
 
         async def controls() -> tuple[str, dict[str, Any]]:
             """What the window shows, in counts and kinds; and, before anything is pressed in it, whether any window
@@ -588,6 +799,9 @@ async def run(check: Check) -> dict[str, Any]:
                     hands.close()
                 facts = {"fronted": fronted, "windows_read": len(windows), "draft_open": bool(signs),
                          **census(first, check.today, place == "web")}
+                asks = sign_in_signs(first, [], check.today, place == "web")
+                if asks:
+                    return "sign_in", {**facts, "signs": asks, "why": "Teams asks for a sign-in: nothing was typed or pressed"}
                 if signs:
                     return "blocked", {**facts, "signs": sorted(set(signs)),
                                        "why": "an event form or a draft is open that the check did not make: nothing was pressed"}
@@ -609,8 +823,6 @@ async def run(check: Check) -> dict[str, Any]:
             acts = {"presses": check.acts.get("press", 0), "fills": check.acts.get("fill", 0),
                     "save_presses": check.acts.get("save", 0)}
             facts["acts"] = acts
-            if place == "web" and "in a new tab" in facts["marks"]:
-                check.result.setdefault("left_open", []).append("a browser tab that Teams' link opened")
             if "blank form may be open" in facts["marks"]:
                 check.result.setdefault("left_open", []).append(
                     "a blank new-event form in the Teams tab (New event was pressed, and no form could be read)")
@@ -710,10 +922,15 @@ async def run(check: Check) -> dict[str, Any]:
         window = await asyncio.to_thread(find)
         check.result["windows"][place] = 0 if window is None else 1
         cc.KEEP_S = kept
+        began = await check.step(f"{place}_start", LIMITS["start"], start)
+        if began["state"] != "ok":
+            if began["state"] in ("blocked", "sign_in"):
+                check.result.setdefault("blocked", {})[place] = began["facts"].get("signs") or [began["state"]]
+            return  # no Teams to work in: not there and not started, a tab of the user's, or a sign-in
         shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
-        if shown["state"] == "blocked":
+        if shown["state"] in ("blocked", "sign_in"):
             check.result.setdefault("blocked", {})[place] = shown["facts"].get("signs", [])
-            return  # something of the user's is open and not saved: this Teams is not touched
+            return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
         made = await check.step(f"{place}_make", LIMITS["make"], make, keep=CLEANUP_S, whole=True)
         if made["facts"].get("said") is False:  # ended by the clock, or it raised: the acts say what may be there
             done = made.get("acts", {})
@@ -776,6 +993,9 @@ async def run(check: Check) -> dict[str, Any]:
         logger.removeHandler(check.tap)
         logger.setLevel(level)
         states = {s["step"]: s["state"] for s in check.result["steps"]}
+        if check.opened:
+            check.result.setdefault("left_open", []).append(
+                f"{check.opened} browser tab(s) that the check opened with Teams' own address (it closes none)")
         check.result["verdict"] = {
             "steps_ok": sum(1 for v in states.values() if v == "ok"), "steps": len(states),
             "not_ok": {k: v for k, v in states.items() if v != "ok"},
@@ -796,7 +1016,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Real-app check for Teams calendar events. Touches nothing without --real.")
     parser.add_argument("--real", action="store_true", help="run it against the Teams that is open on this PC")
     parser.add_argument("--only", default="", help="comma-separated parts: pick, app, web (default: all)")
-    parser.add_argument("--browser", default="", help="the browser for Teams' link, when the skill asks which")
+    parser.add_argument("--browser", default="", help="the browser the check opens Teams in: chrome, msedge, brave ...")
+    parser.add_argument("--use-open-tab", action="store_true",
+                        help="web: work in the Teams tab that is in front already (it is the check's own, from an earlier run)")
+    parser.add_argument("--via-link", action="store_true", help="web: make the event through Teams' link, in one more tab")
+    parser.add_argument("--no-start", action="store_true", help="start nothing: a Teams that is not open is skipped")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
@@ -813,7 +1037,8 @@ def main(argv: list[str] | None = None) -> int:
     home = Path(tempfile.mkdtemp(prefix="voxling-realcheck-"))
     os.environ["VOXLING_HOME"] = str(home)  # none of Voxling's own data is read or written
     sys.path.insert(0, str(ROOT / "src"))
-    check = Check(out.resolve(), parts, opts.browser.strip())
+    check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
+                  via_link=opts.via_link, no_start=opts.no_start)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing
@@ -838,6 +1063,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {entry['step']:<24} {entry['state']:<12} {entry['seconds']:6.1f} s")
     for event in check.left_behind():
         print(f"  LEFT BEHIND: {event['what']}: \"{event['title']}\" on {event['day']} at {event['at']} ({event['where']})")
+    for what in check.result.get("left_open", []):
+        print(f"  LEFT OPEN: {what}")
+    for place, signs in check.result.get("blocked", {}).items():
+        print(f"  NOT RUN ({place}): {'; '.join(signs)}")
     sys.stdout.flush()
     os._exit(code)  # worker threads of a step that was stopped do not keep the process alive
 
