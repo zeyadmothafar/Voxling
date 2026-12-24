@@ -1708,6 +1708,7 @@ class Edited:
     asked: bool = False  # Google asked it
     stands: str = ""
     card: list[str] | None = None  # what the event's card says afterwards; None: it was not read
+    own: str = ""  # the address of the account the page is signed in to, where the page names it (``guests.account_of``)
     shown: dict[str, str] = field(default_factory=dict)  # address -> the name of the entry that was picked for that guest
     final: bool = False  # stuck, and no job goes on from the page (``Page.final``)
     names: list[str] = field(default_factory=list)  # the card's buttons and links: a place can be one of them
@@ -1760,6 +1761,9 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
                     if card is not None:
                         out.card = page.texts(card)
                         out.names = [" ".join(i.name.split()) for i in card if 0 < len(i.name.strip()) <= 300][:80]
+                        from . import guests
+
+                        out.own = guests.account_of(page.read())  # whose calendar this is: their address there is no guest
             log.info("google calendar: change: %s in %.1f s (page open %.1f, filled %.1f, saved %.1f, looked %.1f); guests +%d -%d, "
                      "email %s; %s", out.state, time.monotonic() - t0, page.times.get("page", t0) - t0,
                      page.times.get("filled", t1) - page.times.get("page", t0), t1 - page.times.get("filled", t1),

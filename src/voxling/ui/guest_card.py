@@ -11,37 +11,66 @@ The card comes up without taking the keyboard: Voxling is working in another app
 astray. Its buttons work without that. Only a click into an address box gives the card the keyboard, because the user
 then wants to type there.
 
+It comes up at a fixed place, over whatever the user is doing: "Yes" can be pressed only a moment after that
+(``ARM_MS``), so a click that was on its way to the app underneath approves nothing. Every question is placed anew, on
+the screen the pointer is on, and sized so that its buttons are on that screen.
+
 Voxling never acts on its own windows, so it cannot press "Yes" itself. An address is never logged here.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QCursor, QGuiApplication, QKeyEvent
+from PySide6.QtCore import QEvent, QLocale, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QGuiApplication, QKeyEvent, QScreen
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ..core import guest_card
-from ..core.people import is_address
+from ..core.people import box_address, same_address
 from . import overlay_win32 as win32
 from . import widgets as W
 from .bridge import AppContext
-from .i18n import N_, tr
+from .i18n import N_, current, tr
 
 WIDTH = 480
 MAX_LIST_H = 400  # more guests than fit scroll
 AROUND_LIST_H = 330  # the rest of the card and the room it leaves on a small screen
 EDGE = 24  # between the card and the side of the screen
+ARM_MS = 600  # "Yes" can be pressed this long after the card came up, and not before
 LRI, PDI = "\u2066", "\u2069"  # an address reads left to right, also inside a line that reads right to left
 SOURCES = {
     "given": N_("The address you gave"),  # tr: on the guest card, under a guest's name: where the email address comes from
     "list": N_("From your people list"),  # tr: on the guest card, under a guest's name: where the email address comes from
     "suggestion": N_("Suggested by the calendar"),  # tr: on the guest card, under a guest's name: where the email address comes from
     "typed": N_("Typed here"),  # tr: on the guest card, under a guest's name: the address was typed on this card
+    "passed": N_("Chosen on this card"),  # tr: on the guest card, under a guest's name: the user pressed the address offered on this card
 }
 NO_ADDRESS = N_("No address yet")  # tr: on the guest card, under a guest's name
 WHICH = N_("More than one person fits. Choose one:")  # tr: on the guest card, above the people a name fits
+NOT_SAID = N_("You did not say this address. Choose it if it is right, or type another:")  # tr: on the guest card, above an email address that came with the request although the user did not say or type it
 TYPE_IT = N_("Type or paste the email address")  # tr: placeholder of an address box on the guest card
+# The calendar an event is made in, by the app's key (``skills.events.LABELS`` has the same in the model's English).
+CALENDARS = {
+    "google": N_("Google Calendar"),  # tr: the name of Google's calendar, as Google writes it in your language
+    "outlook": N_("Outlook on this PC"),  # tr: the Outlook program installed on the computer, not the website
+    "outlook_web": N_("Outlook on the web"),  # tr: Outlook's website, not the installed program
+    "teams": N_("Microsoft Teams"),
+    "teams_web": N_("Microsoft Teams on the web"),  # tr: the Teams website, not the installed program
+}
+
+
+def when_text(start: str, written: str = "") -> str:
+    """An event's day and time in the interface's language: "Friday 25 December 2026, 19:00". ``written``: what the
+    question itself says (in the model's English), for a start that can't be read."""
+    try:
+        at = datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return written
+    names = QLocale(current())
+    return tr("{weekday} {day} {month} {year}, {time}",  # tr: an event's day and time on the guest card, such as "Friday 25 December 2026, 19:00": order it as your language does
+              weekday=names.standaloneDayName(at.isoweekday(), QLocale.FormatType.LongFormat), day=at.day,
+              month=names.monthName(at.month, QLocale.FormatType.LongFormat), year=at.year, time=f"{at:%H:%M}")
 
 
 def side_place(area: tuple[int, int, int, int], size: tuple[int, int], margin: int, rtl: bool) -> tuple[int, int]:
@@ -87,7 +116,8 @@ class _Row(QWidget):
         self.choices: list[W.GlassButton] = []
         options = [o for o in guest.get("options") or () if isinstance(o, dict) and o.get("address")]
         if options and not self.first:
-            lay.addWidget(W.label(tr(WHICH), "caption", wrap=True))
+            unsaid = all(o.get("source") == "passed" for o in options)
+            lay.addWidget(W.label(tr(NOT_SAID if unsaid else WHICH), "caption", wrap=True))
             for option in options:
                 choice = W.button(option_text(option), "example")
                 choice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -108,8 +138,12 @@ class _Row(QWidget):
     def text(self) -> str:
         return " ".join(self.box.text().split())
 
+    def address(self) -> str:
+        """The one address the box holds, as the skill will read it too (``people.box_address``), or ""."""
+        return box_address(self.text())
+
     def ok(self) -> bool:
-        return is_address(self.text())
+        return bool(self.address())
 
     def touched(self) -> bool:
         return self.text() != self.first
@@ -121,8 +155,8 @@ class _Row(QWidget):
         elif text == self.first:
             self.source.setText(tr(SOURCES.get(str(self.guest.get("source") or ""), "")) if self.guest.get("source") else "")
         else:
-            option = next((o for o in self.guest.get("options") or () if str(o.get("address") or "").casefold() == text.casefold()), None)
-            self.source.setText(tr(SOURCES[str(option.get("source") or "list")]) if option else tr(SOURCES["typed"]))
+            option = next((o for o in self.guest.get("options") or () if same_address(o.get("address"), self.address() or text)), None)
+            self.source.setText(tr(SOURCES.get(str(option.get("source") or ""), SOURCES["list"])) if option else tr(SOURCES["typed"]))
         self.box.set_error(bool(text) and not self.ok())
         if tell:
             self.changed.emit()
@@ -143,6 +177,8 @@ class GuestCard(W.Window):
         self.rows: list[_Row] = []
         self.has_keys = False  # the user clicked into a box: the card may have the keyboard
         self._answered = False
+        self._armed = False  # "Yes" can be pressed: not in the first moment of a question (``ARM_MS``)
+        self._asked = 0  # how many questions this card has shown
 
         root = QVBoxLayout(self.body)
         root.setContentsMargins(0, 0, 0, 0)
@@ -200,7 +236,9 @@ class GuestCard(W.Window):
         self._no_keys()
         new, emails = bool(card.get("new", True)), card.get("emails")
         self.heading.setText(tr("Invite these guests?") if new and emails is not False else tr("Add these guests?"))  # tr: the question at the top of the guest card
-        parts = [f"\u201c{card.get('title')}\u201d" if card.get("title") else "", str(card.get("when") or ""), str(card.get("calendar") or "")]
+        calendar = tr(CALENDARS[card["app"]]) if card.get("app") in CALENDARS else str(card.get("calendar") or "")
+        parts = [f"\u201c{card.get('title')}\u201d" if card.get("title") else "",
+                 when_text(str(card.get("start") or ""), str(card.get("when") or "")), calendar]
         self.about.setText(" \u00b7 ".join(p for p in parts if p))
         # At the leading side whatever script the title is in (a line of Latin letters would stand at the left).
         self.about.setAlignment((Qt.AlignmentFlag.AlignRight if self.isRightToLeft() else Qt.AlignmentFlag.AlignLeft)
@@ -222,21 +260,62 @@ class GuestCard(W.Window):
         self.notice.setVisible(bool(self.notice.text()))
         self.yes.setText(tr("Yes, invite") if emails is True else tr("Yes, add them") if emails is False else tr("Yes, go on"))  # tr: the confirming button of the guest card
         self.hint.setText(tr("You can also say yes or no."))  # tr: on the guest card, beside its buttons: the question can be answered by voice
+        # A click that was on its way to the app underneath when the card came up approves nothing: "Yes" is not to
+        # press yet. A yes that is spoken, and "No", do not wait for it.
+        self._asked += 1
+        self._armed = ARM_MS <= 0
+        if not self._armed:
+            QTimer.singleShot(ARM_MS, lambda asked=self._asked: self._arm(asked))
         self._update()
         self._fit()
+        self._place()  # every question anew: this one may be longer, and the pointer may be on another screen now
         self.present()
         missing = next((row for row in self.rows if not row.ok()), None)
         if missing is not None:  # the guest who still needs an address is in sight, also in a long list
             self.area.ensureWidgetVisible(missing)
 
+    def _arm(self, asked: int) -> None:
+        if asked == self._asked and not self._answered:
+            self._armed = True
+            self._update()
+
+    def _screen(self) -> Any:
+        """The screen this question is shown on: the one the pointer is on, else the main one."""
+        return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+
     def _fit(self) -> None:
+        """Size the card for its guests, no higher than the screen: a long list scrolls, and the buttons stay in sight."""
         W.settle_layouts(self)
         want = self.list.sizeHint().height()
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        room = screen.availableGeometry().height() - AROUND_LIST_H if screen is not None else MAX_LIST_H
-        self.area.setFixedHeight(min(max(160, min(MAX_LIST_H, room)), max(60, want + 4)))
-        W.settle_layouts(self)
-        self.set_pane_size(WIDTH, max(200, self.body.sizeHint().height()))
+        screen = self._screen()
+        high = screen.availableGeometry().height() if screen is not None else 0
+        room = high - AROUND_LIST_H if high else MAX_LIST_H
+        list_h = min(max(160, min(MAX_LIST_H, room)), max(60, want + 4))
+        pane = 200
+        for _ in range(3):
+            self.area.setFixedHeight(list_h)
+            W.settle_layouts(self)
+            pane = max(200, self.body.sizeHint().height())
+            over = pane - (high - 2 * EDGE) if high else 0
+            if over <= 0 or list_h <= 60:
+                break
+            list_h = max(60, list_h - over)  # a long notice, or people to choose from: the list gives the room
+        self.set_pane_size(WIDTH, pane)
+
+    def _place(self) -> None:
+        """At the side of the screen the pointer is on, not over the middle of the app Voxling works in: the trailing
+        side (the right; the left while the interface reads right to left), and wholly on that screen."""
+        screen = self._screen()
+        if screen is None:
+            return
+        handle = self.windowHandle()
+        if handle is not None and isinstance(screen, QScreen) and handle.screen() is not screen:
+            handle.setScreen(screen)
+        area = screen.availableGeometry()
+        x, y = side_place((area.x(), area.y(), area.width(), area.height()), (self.width(), self.height()), self.M,
+                          self.isRightToLeft())
+        self.move(x, y)
+        self._placed = True
 
     def ready(self) -> bool:
         """Every guest has an email address: "Yes" can be pressed."""
@@ -251,7 +330,7 @@ class GuestCard(W.Window):
         self._update()
 
     def _update(self) -> None:
-        self.yes.setEnabled(self.ready())
+        self.yes.setEnabled(self.ready() and self._armed)
         missing = sum(1 for row in self.rows if not row.ok())
         if missing:
             self.hint.setText(tr("Type the missing address, or say it."))  # tr: on the guest card, while a guest has no email address yet
@@ -259,7 +338,7 @@ class GuestCard(W.Window):
             self.hint.setText(tr("You can also say yes or no."))
 
     def _answer(self, approved: bool) -> None:
-        if self._answered or (approved and not self.ready()):
+        if self._answered or (approved and not (self.ready() and self._armed)):
             return
         self._answered = True
         if approved:
@@ -306,21 +385,9 @@ class GuestCard(W.Window):
             self.raise_()
 
     def before_show(self) -> None:
-        """At the side of the screen the pointer is on, not over the middle of the app Voxling works in: the trailing
-        side (the right; the left while the interface reads right to left). Once: the user may move it."""
-        if self._placed:
-            return
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        handle = self.windowHandle()
-        if handle is not None:
-            handle.setScreen(screen)
-        area = screen.availableGeometry()
-        x, y = side_place((area.x(), area.y(), area.width(), area.height()), (self.width(), self.height()), self.M,
-                          self.isRightToLeft())
-        self.move(x, y)
-        self._placed = True
+        """Placed by ``ask``, for every question: while one is open the user may move it."""
+        if not self._placed:
+            self._place()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - only while the user types in a box
         if event.key() == Qt.Key.Key_Escape:
@@ -340,4 +407,5 @@ class GuestCard(W.Window):
         super().closeEvent(event)
 
 
-__all__ = ["GuestCard", "NO_ADDRESS", "SOURCES", "TYPE_IT", "WHICH", "WIDTH", "option_text", "side_place"]
+__all__ = ["ARM_MS", "CALENDARS", "GuestCard", "NOT_SAID", "NO_ADDRESS", "SOURCES", "TYPE_IT", "WHICH", "WIDTH", "option_text",
+           "side_place", "when_text"]

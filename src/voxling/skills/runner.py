@@ -2436,6 +2436,12 @@ class SkillRunner:
                 shown = None
             if shown:
                 request["card"] = shown
+                # Its question names every guest, and the user's yes covers each of them: never cut at the 200
+                # characters of an ordinary question's title (``describe``), which took the last guests off it.
+                try:
+                    request["title"] = " ".join(str(skill.describe(args)).split())[:4000] or what
+                except Exception:  # noqa: BLE001 - the short title, as before
+                    pass
         limit = self.confirm_timeout_s
         if limit is None:
             usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))

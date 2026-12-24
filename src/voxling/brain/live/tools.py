@@ -44,7 +44,7 @@ from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import hand_over, job_worker, silent, topics
-from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
+from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
@@ -694,8 +694,35 @@ VOICE_CUT = ("Your voice has stopped; nothing else was running. If the user aske
              "If not, say nothing.")
 
 
+GUESTS_EACH = 4  # up to so many guests are each said aloud; more are counted, and the card lists them
+GUESTS_RESULT = 1400  # characters of the result of a step that had a guest card, in the note after the user's yes
+
+
+def guests_ask(n: int) -> str:
+    """What the voice is told to do for a question that has a guest card. The user's yes covers every guest on the card,
+    so the question they hear names every one of them, or says how many there are: never only the first few (review of
+    24 Dec 2026: on the hand-over path the question was cut at 200 characters and asked "in a few words", so a sixth
+    guest was invited by a yes to five)."""
+    if n <= GUESTS_EACH:
+        return ("Ask the user aloud now, before saying or doing anything else: name every guest of this question, each "
+                "with the whole address as it is written here (or say that it has none yet), then wait for their "
+                "answer. Leave nobody out: their yes covers exactly the guests on the card on their screen. Ask once: "
+                "never say the question again while you wait.")
+    return (f"Ask the user aloud now, before saying or doing anything else: say that this has {n} guests, that the card "
+            "on their screen lists every one with the address, and ask whether to go on. Name all of them or none of "
+            "them, never only some: their yes covers every guest on the card. Ask once: never say the question again "
+            "while you wait.")
+
+
 def _asking(pc: "Pending", quick: bool = False) -> dict:
-    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
+    from voxling.core import guest_card
+
+    out = {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
+    card = guest_card.of(pc.request)
+    if card is not None:  # never the quick check: every guest is said, or counted, whatever the request allowed
+        out["guests"] = sum(1 for g in card.get("guests") or () if isinstance(g, dict))
+        out["ask"] = guests_ask(out["guests"])
+    return out
 
 
 @dataclass
@@ -3540,8 +3567,12 @@ class LiveTools:
             if pc.skill:
                 from ...skills.runner import short_result
 
+                from voxling.core import guest_card
+
                 state = {silent.CONFIRMED: "It is done. ", silent.UNCONFIRMED: STEP_UNPROVEN}.get(end, "It did not work. ")
-                state += short_result(out, 600)
+                # A step that had a guest card names every address it was saved with and what its card says of them
+                # afterwards: cut at 600 characters, that was the part that was lost.
+                state += short_result(out, GUESTS_RESULT if guest_card.of(pc.request) is not None else 600)
             elif out.get("ok"):
                 state = "It is done." if end == silent.CONFIRMED else STEP_SENT
             else:
@@ -3597,7 +3628,10 @@ class LiveTools:
         if when == "before":
             self._old_line = self.last_user_line  # no answer, and no sign that they moved on either
             return
-        answer = answer_kind(words, f"{pc.what} {pc.why}", fresh=when == "after")
+        from voxling.core import guest_card
+
+        # A guest card's question names every guest: a yes that names only some of them is a change, not a yes to all.
+        answer = answer_to_card(words, f"{pc.what} {pc.why}", guest_card.of(pc.request), fresh=when == "after")
         if answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:

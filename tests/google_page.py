@@ -19,6 +19,8 @@ from voxling.core.types import Element
 from voxling.win.uia import PageItems
 
 WORDS = json.loads((Path(__file__).parent / "fixtures" / "google_calendar_words.json").read_text(encoding="utf-8"))
+# The word under the organiser's line of an event's card, as Google Calendar writes it in each language.
+ORGANISER = {"en": "Organizer", "ar": "المنظِّم", "es": "Organizador", "fr": "Organisateur", "nl": "Organisator"}
 LANGUAGES = ("en", "es", "fr", "nl", "ar")
 HWND = 7
 
@@ -75,7 +77,8 @@ class GooglePage:
                  guest_line: tuple[str, ...] = ("row",), meeting: bool | None = None, remove_needs: str = "",
                  after_remove: str = "", close_named: bool | None = None, asks_discard: bool = False,
                  focus_lag: int = 0, list_slow: int = 0, list_restless: bool = False,
-                 row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "") -> None:
+                 row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "",
+                 account: str = "", own_mark: bool = False, own_name: str = "", blank_asks: bool = False) -> None:
         self.events, self.lang, self.view, self.at, self.today = list(events), lang, view, at, today
         self.app, self.showing = app, showing  # "front", "behind" (another tab is in front) or "closed"
         self.names = names or {}  # what the page calls something else than expected: {word key: other text}
@@ -103,6 +106,13 @@ class GooglePage:
         # place when it is saved; ``card_own``: the organiser's own address, listed on an event's card with its guests.
         self.list_slow, self.list_restless, self.row_form = list_slow, list_restless, row_form
         self.rewrites, self.card_own = rewrites or {}, card_own
+        # ``account``: the address of the account the page is signed in to, named by its account button as Google's
+        # pages do; "" (the default): the page does not name it. ``own_mark``: the organiser's line on an event's card
+        # has "Organizer" under it; ``own_name``: the organiser is listed there by this name, not by an address.
+        # ``blank_asks``: Close on a blank new-event page in whose guests box something was typed asks whether to
+        # discard, also when the box is empty again (the real page may count it as a change).
+        self.account, self.own_mark, self.own_name, self.blank_asks = account, own_mark, own_name, blank_asks
+        self.blank_typed = False
         self.list_reads = 0  # reads of the page since the text in the guests field changed
         self.blank = False  # a new event's page that was opened without anything in its address
         # ``states``: the guests and place boxes are combo boxes that open a list, as on the real page (the check of
@@ -300,6 +310,8 @@ class GooglePage:
                 out.offscreen.add(e.n)
 
         w = self.w
+        if self.account:
+            add("button", f"Google Account: Test User  \n({self.account})", (1180, 10, 40, 40), "account")
         behind = self.asking and self.hidden_behind  # a dialog that hides the page behind it
         if self.form is not None and not behind:
             add("button", w("close") if self.close_named or self.new else "", (20, 10, 40, 40), "leave", aid="xCancelBu")
@@ -339,7 +351,9 @@ class GooglePage:
                     offered = offered[:1]  # ... or never stops changing
             for i, person in enumerate(offered):
                 name = self.contacts.get(person, "")
-                line = name if self.row_form == "name" and name else person if self.row_form == "address" else f"{name} {person}"
+                # "lines": the name and the address on two lines of one entry, as a list may read them
+                line = name if self.row_form == "name" and name else person if self.row_form == "address" else \
+                    f"{name}\n{person}" if self.row_form == "lines" else f"{name} {person}"
                 add("row", line.strip(), (700, 170 + 30 * (i + 1) + 400, 260, 28), ("pick", person))
             if self.note:
                 add("text", self.note, (700, 175, 260, 20))
@@ -385,8 +399,11 @@ class GooglePage:
                 add("text", w("guests_n").format(n=len(e.people)), (440, 340, 200, 20))
                 for i, person in enumerate(e.people):
                     add("text", self.shown_as(person), (440, 362 + 20 * i, 300, 20))
-                if self.card_own:  # the organiser, listed with the guests
-                    add("text", self.card_own, (440, 362 + 20 * len(e.people), 300, 20))
+                y = 362 + 20 * len(e.people)
+                if self.card_own or self.own_name:  # the organiser, listed with the guests
+                    add("text", self.own_name or self.card_own, (440, y, 300, 20))
+                    if self.own_mark or self.own_name:
+                        add("text", ORGANISER[lang], (440, y + 20, 300, 20))
             elif e.guests:
                 add("text", w("guests"), (440, 340, 200, 20))
             if e.place:
@@ -474,6 +491,8 @@ class GooglePage:
         elif ref == "leave" and self.form is not None and not self.new and self.asks_discard and (
                 self.form != self._values(self.editing) or tuple(self.people) != self.editing.people
                 or self.meeting_on != (self.meeting and bool(self.editing.people))):
+            self.asking = "discard"
+        elif ref == "leave" and self.form is not None and self.blank and self.blank_asks and self.blank_typed:
             self.asking = "discard"
         elif ref == "leave" and self.form is not None and (not self.new or (self.blank and not self.unheard)) \
                 and self.form == self._values(self.editing) and tuple(self.people) == self.editing.people:
@@ -676,6 +695,7 @@ class GooglePage:
         if item.ref in ("title", "location", "description", "guests"):
             if item.ref == "guests" and self.form["guests"] != text:
                 self.list_reads = 0
+                self.blank_typed = self.blank_typed or bool(text.strip())
             self.form[item.ref], self.note = text, ""
             return
         self.typed = (item.ref, self.form[item.ref])

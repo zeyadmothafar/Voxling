@@ -23,6 +23,7 @@ Pure Python, no Qt. Nothing here is logged: a name and an address are someone's.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import unicodedata
@@ -34,6 +35,8 @@ from typing import Any, Iterable
 from . import safe_file
 from .config import data_dir
 from .text import N_, fmt
+
+log = logging.getLogger(__name__)
 
 FILE_NAME = "people.json"
 VERSION = 1
@@ -169,15 +172,52 @@ def _pair(said: tuple[str, ...], name: tuple[str, ...], near: bool) -> bool:
 
 
 def fits(said: Any, name: Any) -> str:
-    """How a name that was said fits a name that is written: "full", "part", "near" or ""."""
+    """How a name that was said fits a name that is written: "full", "part", "near" or "".
+
+    "Part" is a part that begins the name: "Sara" for "Sara Omar". Words that fit only further on ("Omar" for "Sara
+    Omar", "Ali" for "Mohammed Ali") are "near": someone to offer, never someone to take, since they are as likely
+    another person's first name."""
     a, b = words(said), words(name)
     if not a or not b:
         return ""
     if a == b or sorted(a) == sorted(b):
         return FULL
     if _pair(a, b, False):
-        return PART
+        return PART if b[0] in a else NEAR
     return NEAR if _pair(a, b, True) else ""
+
+
+def may_be(word: str, of_a_name: str) -> bool:
+    """Could a word of a line that was spoken be this word of a name, as a transcript may write it: the same word, one
+    letter apart in the same script ("Sarah" for "Sara"), or the same consonants in the other script ("سارة")? Looser
+    than ``alike``, and only for a question that is asked again when it is true: never to take anyone by."""
+    a, b = fold(word), fold(of_a_name)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if _is_arabic(a) != _is_arabic(b):
+        return bool(_bones(a)) and _bones(a) == _bones(b) and min(len(a), len(b)) >= 3
+    return min(len(a), len(b)) >= 4 and a[0] == b[0] and _distance(a, b, 1) <= 1
+
+
+def box_address(text: Any) -> str:
+    """The one address a box holds that the user typed or pasted an address in, or "": the address alone, with a name
+    before it ("Sara Ahmed <sara@example.com>"), after "mailto:", or said in words ("sara at example dot com"). The guest
+    card and the skill both read a box with this, so a card that calls a box not ready is never passed by a spoken yes.
+    Anything else is no address: two of them, or one with a space in it ("sara@exa mple.com" is not made whole)."""
+    raw = " ".join(str(text or "").split())
+    if not raw:
+        return ""
+    if "@" not in raw:
+        from voxling.skills import spoken_address  # words only: no part of the skills' machinery is loaded with it
+
+        got = spoken_address.written(raw)
+        return got if got and is_address(got) else ""
+    inside = re.fullmatch(r"[^<>@]*<\s*([^<>\s]+)\s*>", raw)  # a name, then the address between angle brackets
+    one = inside[1] if inside else re.sub(r"^mailto:", "", raw, flags=re.I)
+    one = one.strip(" \t.,;:!?\"'`«»“”‘’()[]{}<>،؛؟")
+    return one if is_address(one) else ""
 
 
 def find(said: Any, people: Iterable[Person]) -> list[tuple[Person, str]]:
@@ -296,13 +336,29 @@ class PeopleStore:
             got = safe_file.load(self.path, "people", valid=_is_store, rescue=_empty_store)
         if got.state == "locked" and to_change:
             raise PeopleError(NOT_READABLE)
-        out = [p for p in (_person(item) for item in (got.data or {}).get("people", [])[:MAX_PEOPLE]) if p is not None]
+        data = got.data or {}
+        out, unread = [], []
+        kept = data.get("unread") if isinstance(data.get("unread"), list) else []
+        for item in [*data.get("people", []), *kept][:MAX_PEOPLE]:
+            person = _person(item)
+            if person is not None and not any(same_address(p.address, person.address) for p in out):
+                out.append(person)
+            elif person is None and isinstance(item, dict):
+                unread.append(item)  # an entry this version can't read: it stays in the file, and is not shown
+        if unread and to_change:
+            log.info("people: %d entry(ies) of the list could not be read; they are kept in the file as they are", len(unread))
+        self._unread = unread[:MAX_PEOPLE]
         return out
 
     def _save(self, people: list[Person]) -> None:
         with _lock:
+            data: dict[str, Any] = {"version": VERSION, "people": [p.to_dict() for p in people]}
+            if getattr(self, "_unread", None):
+                # What the last read could not make a person of (an entry written by hand, or by a later version) is
+                # written back as it was: until 24 Dec 2026 the next change of the list dropped it without a word.
+                data["unread"] = list(self._unread)
             try:
-                safe_file.save(self.path, {"version": VERSION, "people": [p.to_dict() for p in people]}, valid=_is_store)
+                safe_file.save(self.path, data, valid=_is_store)
             except PermissionError:  # another program holds the file: it is as it was
                 raise PeopleError(NOT_READABLE) from None
 
@@ -353,5 +409,5 @@ class PeopleStore:
         return True
 
 
-__all__ = ["FULL", "NEAR", "PART", "PeopleError", "PeopleStore", "Person", "alike", "checked", "find", "fits", "fold",
-           "is_address", "parse_lines", "same_address", "store_path", "words"]
+__all__ = ["FULL", "NEAR", "PART", "PeopleError", "PeopleStore", "Person", "alike", "box_address", "checked", "find", "fits",
+           "fold", "is_address", "may_be", "parse_lines", "same_address", "store_path", "words"]

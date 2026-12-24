@@ -97,7 +97,8 @@ def test_two_people_of_one_name_are_asked_about_in_outlook(outlook, launched, tm
     desk = Asking(_runner(tmp_path))
     out = desk.call(SAID, title="Review", when="next Monday 10 to 11", attendees=["Sara"])
     assert desk.cards[0]["guests"][0]["state"] == "which" and len(desk.cards[0]["guests"][0]["options"]) == 2
-    assert not out["ok"] and not outlook.items and "s.khan@example.com" in out["summary"]
+    assert not out["ok"] and not outlook.items and '"Sara" fits 2 people' in out["summary"]
+    assert "s.khan@example.com" not in out["summary"]  # who it fits is on the card, never in a result that is kept
 
 
 # =========================================================================== the Teams app: a new meeting

@@ -10,6 +10,7 @@ is touched. Every address is made up, at example.com.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import date, datetime
 
@@ -130,7 +131,7 @@ def test_words_that_were_meant_as_an_address_are_no_name_to_look_up():
 
 def test_sara_takes_her_address_from_the_list_and_a_typed_address_is_taken_as_given():
     people("Sara Ahmed <sara@example.com>", "Lee Park <lee@example.com>")
-    sara, omar = G.resolve(["Sara", "omar@example.com"])
+    sara, omar = G.resolve(["Sara", "omar@example.com"], lines=(SAID,))
     assert (sara.address, sara.source, sara.name, sara.state) == (SARA, "list", "Sara Ahmed", "ok")
     assert (omar.address, omar.source, omar.state) == (OMAR, "given", "ok")
 
@@ -309,8 +310,12 @@ def test_a_name_with_two_matches_asks_which_with_the_name_and_address_of_each(mo
     assert states(card) == [("Sara", "which", "", "")] and [o["address"] for o in card["guests"][0]["options"]] == [SARA, "s.khan@example.com"]
     # A yes without a choice saves nothing: the model is told to ask which.
     assert not out["ok"] and out["data"]["reason"] == "guest_address" and out["data"]["ask_user"] is True
-    assert made(page) is None and not page.opened and "Sara Khan <s.khan@example.com>" in out["summary"]
+    assert made(page) is None and not page.opened and '"Sara" fits 2 people' in out["summary"]
     assert "Never guess" in out["summary"]
+    # Who the name fits is on the card and in its question. A result is kept in the history of a job: nobody from the
+    # people list who was not chosen is in it.
+    for private in (SARA, "s.khan@example.com", "Sara Ahmed", "Sara Khan"):
+        assert private not in json.dumps(out, ensure_ascii=False, default=str), private
 
 
 def test_the_one_chosen_on_the_card_is_invited(monkeypatch):
@@ -506,7 +511,7 @@ def test_every_name_is_looked_up_on_one_page_and_the_field_is_emptied_between_th
 
 def test_an_address_the_page_rewrote_is_told_and_never_called_done(monkeypatch):
     people("Sara Ahmed <sara@example.com>")
-    page = page_of(rewrites={SARA: "sara.a@example.org"})
+    page = page_of(rewrites={SARA: "sara.a@example.org"}, account="me@example.com")  # the page says whose calendar it is
     _desk, out = make(page, monkeypatch, attendees=["Sara"])
     assert not out["ok"] and out["verified"] is False and out["error"] == G.NOT_AS_APPROVED, out
     text = out["summary"]
@@ -515,10 +520,13 @@ def test_an_address_the_page_rewrote_is_told_and_never_called_done(monkeypatch):
     assert out["data"]["guests_checked"] is False and out["data"]["guests_not_approved"] == 1 and out["data"]["saved"] is True
 
 
-def test_the_organisers_own_address_on_the_card_is_no_stranger(monkeypatch):
-    page = page_of(card_own="me@example.com")
+@pytest.mark.parametrize("how", [{"own_mark": True}, {"account": "me@example.com"}, {"own_mark": True, "lang": "ar"}])
+def test_the_organisers_own_address_on_the_card_is_no_stranger(monkeypatch, how):
+    """Where the card marks the organiser's line, or the page names the account: that address is no guest."""
+    page = page_of(card_own="me@example.com", **how)
     _desk, out = make(page, monkeypatch, attendees=[OMAR])
-    assert out["verified"] is True and "one more address, which is normally the organiser's own" in out["summary"], out
+    assert out["verified"] is True and "Its card also lists the organiser's own address" in out["summary"], out
+    assert out["data"]["guests_checked"] is True and out["data"]["guests_unsure"] == 0
 
 
 def test_guests_the_card_lists_by_a_name_are_saved_and_not_called_checked(monkeypatch):
@@ -541,14 +549,14 @@ def test_a_card_that_does_not_open_again_is_said_so(monkeypatch):
 
 def test_the_comparison_is_by_the_whole_address():
     lines = ["Budget review", "2 guests", "joann@example.com", "omar@example.com"]
-    got = G.compare(["ann@example.com", OMAR], lines)
+    got = G.compare(["ann@example.com", OMAR], lines, own="me@example.com")
     assert got.listed == [OMAR] and got.missing == ["ann@example.com"] and got.strangers == ["joann@example.com"] and got.differs
     same = G.compare([OMAR, "Joann@Example.com"], lines)
     assert same.same and not same.strangers
     none = G.compare([OMAR], ["Budget review", "Friday"])
     assert none.differs and not none.guests_shown and none.missing == [OMAR]
     before = G.compare([OMAR], ["old@example.com", OMAR, "new@example.com"], before={"old@example.com"})
-    assert before.strangers == ["new@example.com"] and before.own == 0
+    assert before.strangers == ["new@example.com"] and not before.may_be_own
     named = G.compare([KIM], ["1 guest", "Kim Park, Awaiting"], shown_as={KIM: "Kim Park"})
     assert named.same and named.by_name == [KIM]
     assert not G.compare([OMAR], None).read
@@ -604,7 +612,7 @@ def test_a_guest_is_taken_out_by_a_name_from_the_list(monkeypatch):
 
 
 def test_an_address_on_the_card_that_nobody_approved_is_not_called_done(monkeypatch):
-    page = week_of(rewrites={OMAR: "omar.k@example.org"})
+    page = week_of(rewrites={OMAR: "omar.k@example.org"}, account="me@example.com")
     _desk, out = change(page, monkeypatch, "Add omar@example.com to the dummy event", attendees=[OMAR])
     assert not out["ok"] and out["verified"] is False, out
     assert "its card now lists omar.k@example.org, which the user did not approve" in out["summary"]
@@ -619,7 +627,7 @@ def test_the_log_has_counts_and_kinds_and_never_a_name_or_an_address(monkeypatch
         make(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=["Lee", "omar@example.com", "Kim"])
         make(page_of(), monkeypatch, on_card={0: "s.khan@example.com", 1: "zed@example.com"}, attendees=["Sara", "Zed"])
         make(page_of(), monkeypatch, attendees=["Zed", "sam two lee at example dot com"])
-        make(page_of(rewrites={OMAR: "omar.k@example.org"}), monkeypatch, attendees=[OMAR])
+        make(page_of(rewrites={OMAR: "omar.k@example.org"}, account="me@example.com"), monkeypatch, attendees=[OMAR])
     text = caplog.text
     for part in ("guests: a new event: 3 guest(s): 1 given, 1 list, 1 suggestion", "guests: looked up 1 name(s) in the calendar: 1 taken",
                  "guests: suggestions for a name: 1 line(s) with an address, 0 without, settled", "1 which, 1 unknown",
