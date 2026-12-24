@@ -1423,6 +1423,7 @@ class Made:
     state: str
     seen: str = ""
     sent: bool = False  # the invitation went to the guests
+    asked: bool = False  # Google asked about an email to the guests, and was answered as the user said
 
 
 async def open_pages() -> frozenset[tuple[int, str]]:
@@ -1459,7 +1460,7 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
         t1 = time.monotonic()
         why = page.save_new()
         if why:
-            return Made("unsaved", why, page.emailed)
+            return Made("unsaved", why, page.emailed, page.asked)
         page.end = time.monotonic() + LOOK_S
         t2 = time.monotonic()
         got = page.find(title, day, at, seconds=SAVED_S)
@@ -1470,10 +1471,10 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
                  time.monotonic() - t2, ", its day was opened" if page.opened else "", page.hands.told())
         if got.state == "found":
             twice = f", {len(got.entries)} times" if len(got.entries) > 1 else ""
-            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed)
+            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed, page.asked)
         if got.state == "other_time" and first is not None:
-            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.emailed)
-        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.emailed)
+            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.emailed, page.asked)
+        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.emailed, page.asked)
 
     if not await asyncio.to_thread(_browser_windows) and any(
             str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS for w in browsers.WINDOWS()):

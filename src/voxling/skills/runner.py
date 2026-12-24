@@ -1784,7 +1784,7 @@ class SkillRunner:
 
                     risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
                                 risk.kind)
-                answer = await self._ask(skill, name, what, risk, confirm)
+                answer = await self._ask(skill, name, what, risk, confirm, args)
                 if answer is not True:
                     return answer
             elif self._allow_all():
@@ -2358,7 +2358,8 @@ class SkillRunner:
             log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
             return "unclear"
 
-    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
+    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None,
+                   args: dict | None = None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""
         if confirm is None:
             return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
@@ -2367,19 +2368,36 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        from ..core import guest_card
+
+        card = getattr(skill, "card", None)
+        if card is not None and args is not None:
+            # A calendar event's guests: the question comes as a card that lists every one of them (``skills.guests``).
+            try:
+                shown = card(args)
+            except Exception as exc:  # the question is asked all the same, as a plain one
+                log.warning("skill %s: its card could not be made: %s", name, type(exc).__name__)
+                shown = None
+            if shown:
+                request["card"] = shown
         limit = self.confirm_timeout_s
         if limit is None:
-            limit = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+            usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))
+            limit = guest_card.seconds(request, usual) + 5.0  # a card with a box to type in waits longer
+        token = str((request.get("card") or {}).get("token") or "")  # what was typed on a card nobody said yes to is dropped
         try:
             approved = await asyncio.wait_for(confirm(request), limit)
         except asyncio.TimeoutError:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: nobody answered in time.", NO_ANSWER_ERROR)
         except asyncio.CancelledError:
+            guest_card.drop(token)
             raise
         except Exception as exc:
             log.warning("skill %s: asking the user failed: %s", skill.name, type(exc).__name__)
             approved = False
         if approved is not True:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
         return True
 

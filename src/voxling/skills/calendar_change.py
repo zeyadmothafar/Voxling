@@ -1138,17 +1138,23 @@ def unclear_address(ctx: SkillContext, said: list[str], nothing: str = "Nothing 
 def _more(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     """What a change is to do beside a new name and a new time: guests to add or remove, a place, a description, or only
     showing the event. An address that can't be read is an error plan (``unclear_address``)."""
-    add, bad = spoken_address.read_all(args.get("attendees"))
-    remove, worse = spoken_address.read_all(args.get("remove_guests"))
-    if bad or worse:
-        return unclear_address(ctx, bad + worse)
+    from . import guests
+
+    # Who is added: each by one address, as it was said or from the user's own people list; a name nobody knows yet is
+    # looked up in the calendar or asked for on the guest card (``guests``). Who is taken out: an address, or the one
+    # person in the people list whom the name fits; anything else is asked for (``unclear_address``).
+    people = guests.resolve(args.get("attendees"))
+    remove, worse = guests.to_remove(args.get("remove_guests"))
+    if worse:
+        return unclear_address(ctx, worse)
+    add = [g.address for g in people if g.address]
     if (add or remove) and isinstance(ctx.opened_tabs, dict):
         ctx.opened_tabs.pop(SPELLED, None)  # every address was read: the next one that is not is asked for again
     out: dict[str, Any] = {}
-    if add:
+    if people:
         # A new guest is someone else's calendar, and an address that was spoken can be off by a letter: every one is asked
         # about, with the address in the question (``risk``). "Without an email" only chooses Google's "Don't send".
-        out.update(add=add, email=not says_no_email(ctx.request))
+        out.update(add=add, email=not says_no_email(ctx.request), **{guests.KEY: [g.to_dict() for g in people]})
     if remove:
         out["remove"] = [a for a in remove if not any(spoken_address.same(a, b) for b in add)]
     place, details = " ".join(str(args.get("location") or "").split())[:300], str(args.get("details") or "").strip()[:events.MAX_DETAILS]
@@ -1162,7 +1168,8 @@ def _more(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
 
 
 def _more_of(plan: dict[str, Any]) -> bool:
-    return bool(plan.get("add") or plan.get("remove") or plan.get("new_place") is not None or plan.get("new_details") is not None)
+    return bool(plan.get("add") or plan.get("invitees") or plan.get("remove") or plan.get("new_place") is not None
+                or plan.get("new_details") is not None)
 
 
 async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
@@ -1196,6 +1203,13 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
         question = fmt("Which calendar is \"{title}\" in: {calendars}?", title=title,
                        calendars=", ".join(events.LABELS[a] for a in app))
         return _ask(question, "more than one calendar is open; call again with app: " + " or ".join(app), {})
+    if app == "google" and more.get("invitees"):
+        from . import guests
+
+        # A name that is in nobody's list yet: Google Calendar's own suggestions, on a blank page of its own that is closed
+        # again. Before the event is looked for, so that its calendar is in front again for the look.
+        people, _looked = await guests.lookup(guests.of(more), args, ctx)
+        more.update(add=[g.address for g in people if g.address], invitees=[g.to_dict() for g in people])
     plan: dict[str, Any] = {}
     for day in days:
         base["day"] = day.isoformat()
@@ -1236,17 +1250,32 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
                           "time they mean.", NO_NEW_TIME, reason="when")
         plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=" ".join(
             str(args.get("new_title") or "").split())[:events.MAX_TITLE] or plan["title"], **more)
+        if plan.get("invitees"):
+            from . import guests
+
+            # The guest card that goes with the question (``risk``): who they are, and whether an invitation is emailed.
+            google = plan["app"] == "google"
+            notice = (guests.STAYS_OPEN,) if not google else (NO_INVITE,) if not plan.get("email") else \
+                (events.INVITES, ALSO_TOLD) if plan.get("guests") else (events.INVITES,)
+            guests.log_found(guests.of(plan), "a change")
+            plan.update(guests.found(guests.of(plan), emails=bool(plan.get("email")) if google else None, notice=notice))
         if _more_of(plan) and plan["app"] != "google":
             # Teams and Outlook: its name and time are changed all the same, as before guests, place and description
             # came to this skill (a move that also named a place was refused whole, 24 Dec 2026).
             label = events.LABELS.get(plan["app"], "the calendar")
             left = {k: plan.pop(k) for k in LEFT_KEYS if k in plan}
             if _unchanged(plan) and not plan.get("show"):
-                return _error(f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes "
-                              f"{ONLY_GOOGLE}. {_by_screen({**plan, **left}, label)}",
-                              NOT_CHANGED, app=plan["app"], found=True, reason="not_built")
+                if not plan.get("invitees"):
+                    return _error(_only_left(plan, left, label), NOT_CHANGED, app=plan["app"], found=True, reason="not_built")
+                plan["only_left"] = True  # its guests are asked about first, on the card; ``run`` says the rest
             plan["left"] = left
     return plan
+
+
+def _only_left(plan: dict[str, Any], left: dict[str, Any], label: str) -> str:
+    """Teams and Outlook, and nothing but guests, a place or a description to change: said, with how the job goes on."""
+    return (f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes {ONLY_GOOGLE}. "
+            f"{_by_screen({**plan, **left}, label)}")
 
 
 LEFT_KEYS = ("add", "email", "remove", "new_place", "new_details")
@@ -1770,6 +1799,10 @@ def describe(args: dict[str, Any]) -> str:
     title = _short(plan.get("title") or args.get("title"))
     if args.get("action") == "change":
         when = shown(datetime.fromisoformat(plan["new_start"])) if plan.get("new_start") else ""
+        if plan.get("invitees") and when:  # each with the whole address, and who has none yet (``guests``)
+            from . import guests
+
+            return fmt("Add {people} to \"{title}\", {when}", people=guests.people_text(plan), title=title, when=when)
         if plan.get("add") and when:
             return fmt("Add {people} to \"{title}\", {when}", people=_people(plan["add"]), title=title, when=when)
         if plan.get("remove") and when:
@@ -1804,10 +1837,14 @@ def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     whether an invitation is emailed, and whether the guests the event has already may hear of the change."""
     plan = args.get(PLAN) or {}
     if args.get("action") != "delete":
-        if plan.get("add") and "ask" not in plan and "error" not in plan:
+        if (plan.get("add") or plan.get("invitees")) and "ask" not in plan and "error" not in plan:
             from voxling.core import allow_all
 
             told = NO_INVITE if not plan.get("email") else join(events.INVITES, ALSO_TOLD) if plan.get("guests") else events.INVITES
+            if plan.get("invitees"):  # the guest card: also what the user still has to give, and Teams' and Outlook's own line
+                from . import guests
+
+                told = guests.reason(plan)
             return Risk("confirm", told, "" if allow_all.active(ctx.settings) else "send")
         return SAFE
     if "ask" in plan or "error" in plan or plan.get("yes"):
@@ -1841,6 +1878,25 @@ async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _deleted(plan, ctx, _seen_gone(plan), " Voxling had pressed Delete for it a moment ago.")
     if plan["action"] == "delete":
         return await _delete(plan, ctx)
+    if plan.get("invitees"):
+        from . import guests
+
+        # The guests as the card held them at the user's yes. One who still has no address: nothing is changed.
+        people, missing = guests.settle(plan)
+        if missing:
+            return guests.unsettled(missing, NAME, "Nothing was changed")
+        add = [g.address for g in people]
+        if "left" in plan:  # Teams and Outlook: they go on to the job that fills its form
+            plan["left"]["add"] = add
+            plan.pop("invitees")
+        else:
+            plan.update(add=add, invitees=[g.to_dict() for g in people])
+            if plan.get("remove"):
+                plan["remove"] = [a for a in plan["remove"] if not any(spoken_address.same(a, b) for b in add)]
+    if plan.get("only_left"):
+        label = events.LABELS.get(plan["app"], "the calendar")
+        return SkillResult(False, _only_left(plan, plan["left"], label), {"app": plan["app"], "found": True, "reason": "not_built"},
+                           error=NOT_CHANGED)
     out = await _change(plan, ctx)
     return _with_left(out, plan) if plan.get("left") else out
 
@@ -2237,6 +2293,16 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
     said = (f" Tell the user the address{'es' if len(added) > 1 else ''} exactly as written here, so that they can correct "
             f"{'them' if len(added) > 1 else 'it'}: {_listed(added)}.") if added else ""
     what = "; ".join(parts) or "saved it"
+    if out.card is not None and (added or there):
+        from . import guests
+
+        # An address on its card that nobody approved and that was not there before: the page wrote someone else in.
+        strangers = guests.compare([*added, *there], out.card, before=guests.card_addresses(plan), shown_as=out.shown).strangers
+        if strangers:
+            return SkillResult(False, f"Saved {_what(plan)} in {label}, but its card now lists {_listed(strangers)}, which the user "
+                               f"did not approve and which was not on it before.{mail} Tell the user exactly this, with each address "
+                               "in full, and never say that the guests are done.", data, verified=False,
+                               seen="the event's card lists a guest nobody approved", error=NOT_CHANGED)
     if missing:
         return SkillResult(False, f"Saved {_what(plan)} in {label}, but its card shows no guests: {_listed(missing)} did not get "
                            f"in.{mail} Tell the user.", data, verified=False, seen="the event's card shows no guests", error=NOT_CHANGED)
