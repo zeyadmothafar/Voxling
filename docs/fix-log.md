@@ -125,7 +125,10 @@ branch as it was)
   every press and fill; what a step's thread wants to press after the step was ended is refused; whether an event may be
   there is decided from what was pressed, not from what the skill answered; before a part presses anything it reads its
   Teams windows and does not run when an event form or a draft is open there; and nothing that a form open before reads
-  goes into the result.
+  goes into the result. For a PC where Teams is not open: it starts the Teams app itself and opens Teams' own address in
+  a browser tab of its own, works only in that tab, and never closes, reloads or redirects a tab. In a browser window
+  whose tab in front is the one that was there before, nothing is pressed. A sign-in ends the part, and nothing is
+  typed: only the title, the day and the times of its own event form are ever filled in.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).
