@@ -9,6 +9,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from tests.mac_window import away
 from voxling.mac import orb
 
 
@@ -25,8 +26,7 @@ def controls(qt, monkeypatch):
     controller = orb.VoiceOrbController(window)
     yield window, controller
     controller.shutdown()
-    window.close()
-    qt.processEvents()
+    away(window)
 
 
 def test_orb_and_menu_keep_start_and_stop_in_sync(qt, controls):

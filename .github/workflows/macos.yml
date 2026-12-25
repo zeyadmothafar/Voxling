@@ -52,18 +52,6 @@ jobs:
             exit "$crashed"
           fi
 
-      - name: Diagnosis of the crash, for now
-        if: always()
-        env:
-          VOXLING_HOME: ${{ runner.temp }}/voxling-home
-        run: |
-          for keep in "" 1; do
-            echo "== closed windows left to Python: ${keep:-no}"
-            KEEP=$keep python -m pytest -p tests.mac_timer_watch -p no:cacheprovider -s tests/test_mac_*.py > watch.log 2>&1 || python packaging/macos/crash_report.py
-            grep -E "WATCH (Qt|freed)|Fatal|^FAILED|passed" watch.log | tail -n 60
-            tail -n 45 watch.log | cut -c1-200 | head -n 12
-          done
-
       - name: Build the disk image, then start the app that is in it
         run: |
           PYTHON=python bash packaging/macos/build.sh
