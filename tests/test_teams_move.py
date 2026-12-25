@@ -15,6 +15,7 @@ from tests.teams_guest_page import GuestWindow
 from tests.test_calendar_change import TOMORROW, Desk, fast  # noqa: F401
 from tests.test_calendar_check import LATE, MORNING, TITLE, TODAY, at, quick  # noqa: F401
 from voxling.core import guest_card, guest_field
+from voxling.core.types import Element
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import event_form as ef
@@ -189,6 +190,148 @@ def test_keys_go_only_to_the_field_that_has_the_focus(monkeypatch):
     assert untouched(cal, out) and not cal.keys
 
 
+# =========================================================================== the dialog with the times, as the real Teams has it
+
+
+EIGHTH = (TITLE, date(2027, 1, 8), 1140, 1200)
+
+
+def real(monkeypatch, new_when, entry=EIGHTH, meddle=None, say=None, answer=True, **how):
+    """The form of the real run (25 Dec 2026, 23:55): the dialog hides it, and dates have the day first."""
+    cal = GuestWindow([entry], made=True, at=entry[1], dmy=True, **how)
+    if meddle is not None:
+        meddle(cal)
+    desk = Desk(cal, monkeypatch)
+    out = desk.say(f"Move the dummy event to {new_when}", when=f"{entry[1]} {entry[2] // 60:02}:00", action="change", answer=answer,
+                   **(say or {"new_when": new_when}))
+    return cal, desk, out
+
+
+@pytest.mark.parametrize("new_when, want", [
+    ("8 pm", ("2027-01-08", 1200, 1260)), ("January 9 at 3:30 pm", ("2027-01-09", 930, 990)), ("two hours long", ("2027-01-08", 1140, 1260)),
+    ("January 9", ("2027-01-09", 1140, 1200)), ("February 1 at 8 pm for 45 minutes", ("2027-02-01", 1200, 1245)),
+    ("11:30 pm", ("2027-01-08", 1410, 30))])
+def test_the_dialog_is_shut_before_the_form_is_read(monkeypatch, new_when, want):
+    cal, _desk, out = real(monkeypatch, new_when)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date.fromisoformat(want[0]), *want[1:])], out
+    assert cal.done.count("open when") == 1 and "escape" in cal.done and not cal.keys and cal.done[-1] == "Save"
+
+
+@pytest.mark.parametrize("how", [{"lists_first": 2}, {"shown_only": "keys help"}, {"sticks": "keys"}])
+def test_the_dialog_with_a_list_open_and_with_fields_that_hear_only_keys(monkeypatch, how):
+    cal, _desk, out = real(monkeypatch, "January 9 at 3:30 pm", **how)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 9), 930, 990)], out
+
+
+def test_the_last_field_is_left_before_escape(monkeypatch):
+    """A field that is heard only when the focus goes on, and an Escape that throws away what was not heard."""
+    cal, _desk, out = real(monkeypatch, "8 pm for 45 minutes", meddle=lambda c: setattr(c, "when_left", True))
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1245)] and not cal.keys, (out, cal.keys)
+
+
+def test_a_box_that_has_no_field_for_it_is_shut_with_the_form(monkeypatch):
+    def endless(cal):
+        rows = cal._when_rows
+        cal._when_rows = lambda: [r for r in rows() if r[4] != "b"]
+    cal, _desk, out = real(monkeypatch, "two hours long", meddle=endless)
+    assert untouched(cal, out, EIGHTH) and "no end time" in out["summary"] and "still open" not in out["summary"]
+
+
+def test_a_box_that_stays_counts_as_the_form_also_when_no_dialog_is_told(monkeypatch):
+    cal, _desk, out = real(monkeypatch, "8 pm", sticks=True, meddle=lambda c: setattr(c, "dialogs", lambda *_a: None))
+    assert not out["ok"] and "form is still open" in out["summary"] and cal.new is not None, out
+
+
+def test_a_question_over_the_calendar_is_answered_too(monkeypatch):
+    """The form is gone, the calendar can be read, and the app still asks whether to discard."""
+    asks = []
+
+    def over(cal):
+        press, page, told = cal.press, cal.page, cal.dialogs
+
+        def pressed(item):
+            if item.name == "Discard":
+                asks.clear()
+                return True
+            if item.ref[1] == "close":
+                cal.new = cal.selected = None
+                asks.append("open")
+                return True
+            return press(item)
+
+        def seen(*a, **kw):
+            got = page(*a, **kw)
+            rect = (600, 340, 80, 30)
+            got.items += [Element(9000, "button", "Discard", rect=rect, screen_rect=rect, ref=(cal, "over"))] if asks else []
+            return got
+
+        cal.press, cal.page = pressed, seen
+        cal.dialogs = lambda *a: [(1, 1, 9, 9)] if asks else told(*a)
+
+    cal, _desk, out = real(monkeypatch, "8 pm", strays=600, meddle=over)
+    assert not out["ok"] and not asks and cal.entries == [EIGHTH] and "still open" not in out["summary"], out
+
+
+def test_a_new_name_and_a_new_time_at_once(monkeypatch):
+    cal, _desk, out = real(monkeypatch, "8 pm", say={"new_when": "8 pm", "new_title": "team lunch"})
+    assert out.get("verified") is True and cal.entries == [("team lunch", date(2027, 1, 8), 1200, 1260)], out
+
+
+def test_a_page_that_takes_the_day_for_the_month_is_not_saved(monkeypatch):
+    """"9/1/2027" that the page hears as the 1st of September: its button says so once the dialog is shut."""
+    cal, _desk, out = real(monkeypatch, "January 9", meddle=lambda c: setattr(c, "strays_to", date(2027, 9, 1)))
+    assert untouched(cal, out, EIGHTH)
+
+
+def test_a_change_that_is_not_saved_is_thrown_away_by_the_apps_own_question(monkeypatch):
+    cal, _desk, out = real(monkeypatch, "8 pm", strays=600)
+    assert untouched(cal, out, EIGHTH) and cal.done[-2:] == ["close", "discard"] and "still open" not in out["summary"], (cal.done, out)
+
+
+def test_a_dialog_that_stays_is_said_to_be_open(monkeypatch):
+    """The real run: "shut", it was said, with the dialog there, and the form behind it."""
+    cal, _desk, out = real(monkeypatch, "8 pm", sticks=True)
+    assert not out["ok"] and "still open" in out["summary"] and cal.new is not None and not cal.sent and cal.entries == [EIGHTH], out
+
+
+def test_a_question_nobody_knows_is_said_to_be_open(monkeypatch):
+    """Its words are none that Voxling knows, and the form can't be read behind it."""
+    def other(cal):
+        form = cal._form
+        cal._form = lambda: [("text", "?", "", (600, 300, 300, 30), "ask"), ("button", "Hm", "", (600, 340, 80, 30), "hm")] \
+            if cal.throwing else form()
+    cal, _desk, out = real(monkeypatch, "8 pm", strays=600, meddle=other)
+    assert not out["ok"] and "dialog of Teams is still open" in out["summary"] and "hm" not in cal.done, (out, cal.done)
+
+
+def test_escape_goes_only_where_the_focus_is(monkeypatch):
+    cal, _desk, out = real(monkeypatch, "8 pm", meddle=lambda c: setattr(c, "focused", lambda item: False))
+    assert "escape" not in cal.done and not cal.sent and "still open" in out["summary"], (out, cal.done)
+
+
+@pytest.mark.parametrize("held, on, first, want", [
+    ("8/1/2027", date(2027, 1, 8), None, True), ("1/8/2027", date(2027, 1, 8), None, False),  # the form's own way of writing a known day
+    ("5/5/2027", date(2027, 5, 5), True, True), ("5/5/2027", date(2027, 5, 5), False, False), ("5/5/2027", date(2027, 5, 5), None, None)])
+def test_which_number_is_the_day(monkeypatch, held, on, first, want):
+    """Told by the day the event is known to be on, else by Windows, else not at all: then a numeric day is not believed."""
+    monkeypatch.setattr(ch, "DAY_FIRST", lambda: first)
+
+    def item(name, value):
+        return SimpleNamespace(role="combobox", name=name, value=value, secure=False, screen_rect=(1, 1, 9, 9))
+
+    window = tm.Move(SimpleNamespace(), 1, {"title": TITLE, "day": f"{on}", "at": "19:00", "minutes": 60}, False, None, seconds=1.0)
+    window._order([item("Start date", held)])
+    assert window.plan.get("day_first") is want
+    old, new = datetime.combine(on, datetime.min.time()), datetime.combine(on + timedelta(days=1), datetime.min.time())
+    text = ch._like(held, old, new, True, want)
+    assert text == ("" if want is None else f"{new.day}/{new.month}/{new.year}" if want else f"{new.month}/{new.day}/{new.year}")
+    fields = [item("Add title", TITLE), item("Start time", "7:00 PM"), item("End time", "8:00 PM")]
+    good, bad = (f"{new.day}/{new.month}/2027", f"{new.month}/{new.day}/2027")[::1 if want else -1]
+    start = new.replace(hour=19)
+    assert window._judged([*fields, item("Start date", good)], start, TITLE)[0] is (None if want is None else True)
+    assert window._judged([*fields, item("Start date", bad)], start, TITLE)[0] is None
+
+
 # =========================================================================== nothing is saved that does not read as asked
 
 
@@ -214,7 +357,7 @@ def test_an_end_that_does_not_read_as_asked_is_not_saved(monkeypatch, shape):
 
 
 def test_an_end_on_another_day_is_not_saved(monkeypatch):
-    cal = GuestWindow([LATE], made=True)
+    cal = GuestWindow([LATE], made=True, unfolds="beside")
     real = cal._hears
 
     def hears(ref, text):

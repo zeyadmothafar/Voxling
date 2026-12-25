@@ -934,6 +934,8 @@ class _Window:
             if keys and any(key != "title" for key, _now, _text in want):
                 self.unfold()  # the button was shut to be read, and its fields went with it
             why = self._put(want, start, keys)
+            if not self.fold() and not why:
+                why = "the box with its day and times did not shut, so what it changed could not be read"
             right, seen = self.reads_right(start, title, FILL_S) if not why else (None, why)
             if right is True and (not want or self.heard()):
                 return
@@ -969,6 +971,7 @@ class _Window:
         read = self.hands.fields(self.hwnd)
         button = event_form.when_button(read, self.day)
         if "start time" in _form_fields(read) or button is None:
+            self._order(read)
             return read
         self.open_up(button, "the button with its day and times")
         self.until(lambda _now: "start time" in _form_fields(self.hands.fields(self.hwnd)), OPEN_S)
@@ -976,7 +979,55 @@ class _Window:
         if "start time" not in _form_fields(read):
             raise Stuck("its day and times stand on one button, and no field to change them in showed when that was opened; "
                         "nothing was changed")
+        self._order(read)
         return read
+
+    def fold(self) -> bool:
+        """The box with the day and the times shut, where it hides the rest of the form: can the form be read again? In the real
+        Teams (25 Dec 2026) that box is a dialog. While it is open there is no title, no Save and no Close, and it has no button
+        that shuts it, so it gets Escape, and only while one of its own fields is read to have the focus. One that stays all the
+        same loses the focus, to the app's own Calendar button, which is not pressed."""
+        keys = ("start date", "start time", "end date", "end time")
+        for _ in range(3):  # a list that a field has open takes the first one
+            fields = _form_fields(self.hands.fields(self.hwnd))
+            its = [fields[k] for k in keys if k in fields]
+            if "title" in fields:
+                return True
+            if its:
+                if not hasattr(self.hands, "escape_in"):
+                    return False
+                item = next((i for i in its if self.hands.focused(i) is True), None)
+                if item is None and not self._focus(item := its[0]) or not self.hands.escape_in(item):
+                    return False
+            if self.until(lambda _now: "title" in _form_fields(self.hands.fields(self.hwnd)), OPEN_S / 2):
+                return True
+        away = cc.calendar_button(self.page) if self.page is not None else None
+        if away is not None:
+            self.hands.leave(away)
+        return bool(self.until(lambda _now: "title" in _form_fields(self.hands.fields(self.hwnd)), OPEN_S / 2))
+
+    def _order(self, read: list[Any]) -> None:
+        """Which number is the day in "8/1/2027": as the form itself writes the day that the event is known to be on, else (5/5)
+        as Windows writes dates. Kept in the plan: the form is read once more, by another one of these, before it is saved."""
+        item = _form_fields(read).get("start date")
+        m = _NUMBERS.search(str(getattr(item, "value", "") or ""))
+        if m is not None and self.plan.get("day_first") is None:
+            pair, day = (int(m[1]), int(m[2])), self.day
+            self.plan["day_first"] = DAY_FIRST() if day.day == day.month else True if pair == (day.day, day.month) else \
+                False if pair == (day.month, day.day) else None
+
+    def _told(self, read: list[Any], day: date) -> bool | None:
+        """Does the form show ``day``, where all it says is "8/1/2027"? By the order it writes dates in; never a guess. None: it
+        says more than that, a weekday, and that was read."""
+        from . import event_form
+
+        form = event_form.read(read, day)
+        if form is None or not form.days or any(len(d) == 1 for d in form.days):
+            return None
+        item = _form_fields(read).get("start date")
+        m = _NUMBERS.search(str(item.value or "") if item is not None else event_form._text(event_form.when_button(read, day)))
+        first = self.plan.get("day_first")
+        return m is not None and first is not None and (int(m[1]), int(m[2])) == ((day.day, day.month) if first else (day.month, day.day))
 
     def _wanted(self, fields: dict[str, Any], start: datetime, title: str) -> list[tuple[str, Any, str]]:
         """(field, the moment or the name it is to show, that written as the field writes it) for all that changes."""
@@ -989,7 +1040,7 @@ class _Window:
             if key.endswith("date") and now.date() == was.date():
                 continue  # it stays: "1/8/2027" alone, as the real form writes it, can be read as two days
             if key in fields and (new_length or not key.startswith("end")) and not _shows(key, fields[key], now):
-                want.append((key, now, _like(str(fields[key].value or ""), was, now, key.endswith("date"))))
+                want.append((key, now, _like(str(fields[key].value or ""), was, now, key.endswith("date"), self.plan.get("day_first"))))
             elif key == "start date" and key not in fields and now.date() != was.date():
                 want.append((key, now, ""))  # its day is a button, not a field
         return want
@@ -998,8 +1049,10 @@ class _Window:
         """Put all of it in the form's fields. ``keys``: typed, each in its field with the focus read to be there. Why it
         did not work, or ""."""
         last = None
-        for key, now, text in want:
+        for key, now, text in sorted(want, key=lambda w: w[0] == "title"):  # the name last: the box with the times can hide it
             item = _form_fields(self.hands.fields(self.hwnd)).get(key)  # filling one field can move the others
+            if item is None and key == "title" and self.fold():
+                item = _form_fields(self.hands.fields(self.hwnd)).get(key)
             if item is None and key != "start date":
                 continue  # an end's day that only shows when it is another one
             right = item is not None and (_plain(item.value) == _plain(text) if text else _shows(key, item, now))
@@ -1032,13 +1085,17 @@ class _Window:
         """``text`` over what the field holds, by keys that go to that very field only (``teams_guests.Hands.write_in``)."""
         if getattr(item, "role", "") not in ("field", "combobox") or not str(item.value or ""):
             return False  # "select all" in an empty field takes the whole page
+        return self._focus(item) and bool(self.hands.write_in(item, text, True))
+
+    def _focus(self, item: Any) -> bool:
+        """The focus put on a field, and read to be there."""
         self.hands.leave(item)  # puts the focus on it
         end = min(self.end, time.monotonic() + FILL_S)
         while self.hands.focused(item) is not True:
             if time.monotonic() >= end:
                 return False
             time.sleep(GAP_S)
-        return bool(self.hands.write_in(item, text, True))
+        return True
 
     def heard(self) -> bool:
         """Did the page hear of what its fields show? Not known here; a form that offers Save only then tells."""
@@ -1073,6 +1130,12 @@ class _Window:
         (old, length, new_length), (right, seen) = self.aim(), form.judge(title, start)
         if right is None and start.date() == old.date() and form.title_right(title) and form.start_right(f"{start:%H:%M}"):
             right = True  # its day stays, and the event that was opened is on that day: its card said so
+        told = self._told(read, start.date()) if right is not False and start.date() != old.date() else None
+        if told is not None:  # the day the user asked for, as "9/1/2027" and no weekday
+            right = told or None
+            seen += "" if told else ", and which day it is on can't be told"
+            if told and not (form.title_right(title) and form.start_right(f"{start:%H:%M}")):
+                right = None
         if right is not True or not new_length or (start == old and new_length == length):
             return right, seen
         finish, day = start + new_length, _form_fields(read).get("end date")
@@ -1166,7 +1229,8 @@ class _Window:
 
     def _leave(self, fields: list[Any], item: Any) -> None:
         """To another field of the form: a page reads a day or a time when its field is left."""
-        other = next((e for key, e in _form_fields(fields).items() if e is not item and key == "title"), None)
+        known = {key: e for key, e in _form_fields(fields).items() if field_key(e) != field_key(item)}
+        other = known.get("title") or next(iter(known.values()), None)  # the box with the times can hide the title
         if other is not None:
             self.hands.leave(other)
 
@@ -1312,13 +1376,33 @@ def _shows(key: str, item: Any, moment: datetime) -> bool:
     return days_meant(value, moment.date()) == {moment.date()} if key.endswith("date") else cc.clocks_of(value) == [f"{moment:%H:%M}"]
 
 
-def _like(shown_text: str, was: datetime, now: datetime, is_date: bool) -> str:
+_NUMBERS = re.compile(r"(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}(?!\d)")
+
+
+def _windows_day_first() -> bool | None:
+    """Does Windows write the day before the month in a short date, for this user? None when it does not say."""
+    try:
+        import ctypes
+
+        value = ctypes.c_uint32(9)  # LOCALE_IDATE | LOCALE_RETURN_NUMBER: 0 month first, 1 day first, 2 year first
+        if ctypes.WinDLL("kernel32").GetLocaleInfoEx(None, 0x21 | 0x20000000, ctypes.byref(value), 2):
+            return {0: False, 1: True}.get(value.value)
+    except Exception:  # noqa: BLE001 - not known
+        pass
+    return None
+
+
+DAY_FIRST: Callable[[], bool | None] = _windows_day_first
+
+
+def _like(shown_text: str, was: datetime, now: datetime, is_date: bool, day_first: bool | None = None) -> str:
     """``now`` written the way the field shows ``was`` ("12/22/2026", "22-12-2026", "10:00 PM", "22:00"), or "" when
-    that way is not known, or could be read as another day."""
+    that way is not known, or could be read as another day. ``day_first``: how the form writes "5/5/2027"."""
     ways: list[Callable[[datetime], str]]
     if is_date:
         ways = [lambda d, a=a, s=s, z=z: a.format(d=f"{d.day:0{z}}", m=f"{d.month:0{z}}", y=d.year).replace("/", s)
-                for a in ("{m}/{d}/{y}", "{d}/{m}/{y}", "{y}/{m}/{d}") for s in "/-." for z in (1, 2)]
+                for a in ("{m}/{d}/{y}", "{d}/{m}/{y}", "{y}/{m}/{d}")
+                if day_first is None or not a.startswith("{m}/{d}" if day_first else "{d}/{m}") for s in "/-." for z in (1, 2)]
         ways += [lambda d, f=f: _long(d, f) for f in ("{wd}, {mon} {d}, {y}", "{mon} {d}, {y}", "{w}, {mo} {d}, {y}",
                                                       "{mo} {d}, {y}", "{w} {m}/{d}/{y}", "{w}, {m}/{d}/{y}")]
     else:
