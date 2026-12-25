@@ -141,9 +141,53 @@ START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
           "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0, "away": 14.0,
-          "ways": 125.0}
+          "ways": 125.0, "holds": 12.0}
+HOLDS_GAP_S = 0.7  # --probe: so long between the two readings of what holds a look
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
+def what_holds(looker: Any, reader: Any, hwnd: int) -> dict[str, Any]:
+    """One reading of what could hold a look on the page ``looker`` has just read: each kind with what was taken for it,
+    in kinds, sizes and counts. ``would_hold`` is what the look itself says ("" when nothing holds it). No names."""
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import events
+
+    page = looker.page
+    seen = [i for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+    bounds = cc._around_all(seen) if seen else (0, 0, 1, 1)
+
+    def at(rect: Any) -> list[int]:  # where in the page, in hundredths of its width and height
+        return [round(100 * (rect[0] - bounds[0]) / max(1, bounds[2])), round(100 * (rect[1] - bounds[1]) / max(1, bounds[3]))]
+
+    out: dict[str, Any] = {"items": len(page.items), "in_view": len(seen)}
+    tell = getattr(reader, "dialogs", None)
+    try:
+        told = tell(hwnd, looker.page_only) if callable(tell) else None
+    except Exception:  # noqa: BLE001
+        told = None
+    out["dialog"] = {"told": told is not None, "count": len(told or []),
+                     "each": [{"w": int(r[2]), "h": int(r[3]), "at": at(r)} for r in list(told or [])[:4]],
+                     "windows_in_the_page": sum(1 for i in seen if i.role == "window")}
+    try:
+        others = list(cc.APP_WINDOWS(hwnd))
+    except Exception:  # noqa: BLE001
+        others = []
+    out["window"] = {"others": len(others), "owned": sum(1 for _h, owned in others if owned),
+                     "new": sum(1 for h, _owned in others if h not in looker.windows_were)}
+    fields = [i for i in page.items if i.role in ("field", "combobox")]
+    out["form"] = {"open": bool(cc.form_open(page)), "fields": len(fields),
+                   "title_like": sum(1 for i in fields if cc._FORM_TITLE.search(i.name)),
+                   "start_like": sum(1 for i in fields if cc._FORM_START.search(i.name)),
+                   "save_like": sum(1 for i in page.items if i.role in ("button", "menuitem", "text")
+                                    and events.plain_name(i.name) in cc._FORM_BUTTONS)}
+    asked = [(i, *cc._asks(i)) for i in seen if i.role in ("button", "menuitem") and i.enabled and not cc.is_entry(i)]
+    found = cc.question_found(page, getattr(reader, "parents", None))
+    out["question"] = {"by_names_alone": bool(cc.question_open(page)), "say_no": sum(1 for _i, no, _yes in asked if no),
+                       "say_yes": sum(1 for _i, _no, yes in asked if yes), **found}
+    out["box"] = dict(cc.box_found(page, looker.today))
+    out["would_hold"] = looker.modal()
+    return out
+
+
 OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
 WATCH_S = 12.0  # --watch: so long the first look after Save only reads
 STOPS = 4  # --probe: places in the day's hours that are read, at most, besides the one found
@@ -260,7 +304,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
-             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held", "box",
+             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held", "box", "question",
              "calendar_lists", "calendar_kin", "calendar_late_wait", "calendar_late_s", "key_held", "keys")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
@@ -1271,7 +1315,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 14, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 15, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -1921,6 +1965,32 @@ async def run(check: Check) -> dict[str, Any]:
                 return wait_for(began, facts, fresh)
 
             return await asyncio.to_thread(app_start if place == "app" else web_start)
+
+        async def holds() -> tuple[str, dict[str, Any]]:
+            """What holds a look on the view the window shows now: for a dialog, another window, a form, a question
+            and a box, what was taken for it, in kinds, sizes and counts, on two readings. Reads only; no name of
+            anything on the page is written."""
+            def read() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "skipped", {"why": "no window of it is open"}
+                reader = ch.HANDS()
+                try:
+                    looker = cc._Looker(reader, window.hwnd, "", check.today, "", page_only=page_only,
+                                        seconds=LIMITS["holds"] - 2.0, fresh=False, today=check.today, stop=None, show_only=True)
+                    readings: list[dict[str, Any]] = []
+                    for n in range(2):
+                        if n:
+                            time.sleep(HOLDS_GAP_S)
+                        if not looker.read():
+                            return "failed", {"readings": readings, "why": "the window could not be read"}
+                        readings.append(what_holds(looker, reader, window.hwnd))
+                    kinds = [r["would_hold"] for r in readings]
+                    return "ok", {"would_hold": kinds[-1], "the_same_on_both": kinds[0] == kinds[1], "readings": readings}
+                finally:
+                    reader.close()
+
+            return await asyncio.to_thread(read)
 
         async def controls() -> tuple[str, dict[str, Any]]:
             """What the window shows, in counts and kinds; and, before anything is pressed in it, whether any window
@@ -2574,6 +2644,10 @@ async def run(check: Check) -> dict[str, Any]:
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
         if shown["state"] != "ok":
             return
+        if check.probe:
+            # What would hold a look on the view the window shows now, whatever view that is: read twice, nothing
+            # pressed. Before the steps that a hold ends, so that a run that is held says what held it.
+            await check.step(f"{place}_holds", LIMITS["holds"], holds)
         if check.from_another_view and place == "app":
             left = await check.step(f"{place}_away", LIMITS["away"], away)
             if left["facts"].get("left"):

@@ -308,6 +308,11 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **Teams left on a chat no longer stops every calendar look.** With Teams on a chat or a channel, Voxling said
+  "a question is open there" and opened no calendar: a poll's Yes and No, or a meeting's Join beside Close, were
+  taken for a question by their names. A question now holds a look only when it lies over the page: its two
+  answers stand beside each other, cover something the page listed before them, and are not inside a message,
+  a list or a tree of the page.
 - **A deletion answers the question, not a notice beside it.** Of everything new on the page that looks like a
   question (a notice with OK and Close, a message's preview beside Dismiss, the event page's own Delete and
   Close), the one answered is the pair whose answer is a button that says Delete, under words about deleting,

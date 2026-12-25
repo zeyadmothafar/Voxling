@@ -563,7 +563,8 @@ def _asks(item: Any) -> tuple[bool, bool]:
 
 
 def question_open(page: Any) -> bool:
-    """A question of the app is open on the page, or a form with its own Save and Cancel: a button that says no,
+    """Two buttons on the page have the names of a question's answers (which alone holds no look: ``question_found``).
+    A question of the app is open on the page, or a form with its own Save and Cancel: a button that says no,
     cancel, keep or "don't" close to another one that says yes, delete, send, leave or save, both in view ("Cancel"
     and "Delete event", "Don't cancel" and "Cancel meeting", "Keep editing" and "Discard changes", "Stay" and
     "Leave", "Close" and "Join now"). What a dialog is is asked of the app itself first (``_Looker.modal``); this is
@@ -575,6 +576,102 @@ def question_open(page: Any) -> bool:
     no, yes = [i for i, n, _y in said if n], [i for i, _n, y in said if y]
     return any(a is not b and abs(a.screen_rect[0] - b.screen_rect[0]) <= 640 and abs(a.screen_rect[1] - b.screen_rect[1]) <= 220
                for a in no for b in yes)
+
+
+# What a page's own list, tree or message is, among the parents of a control: what is inside one is part of the page.
+_PAGE_PARTS = ("row", "list", "tree")
+QUESTION_PAIRS = 60  # so many pairs of answers are weighed on one page
+QUESTION_ASKED = 3   # of so many of them the app is asked what they are inside of
+
+
+def question_found(page: Any, inside: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """The question that is open OVER the page, if one is: kinds, sizes and counts only, for the log and the check's
+    probe; ``held`` says whether it holds a look. {} when no two buttons in view have the names of a question's
+    answers (``question_open``).
+
+    The names alone hold nothing. On 25 Dec 2026 they did: the real Teams, left on a chat (81 buttons, 76 rows), was
+    held as "question" for every look, and its Calendar view was never opened. A chat is full of such pairs: a poll's
+    "Yes" and "No", a meeting's "Join" beside "Close", "Send" beside "Discard". A pair holds a look only when
+
+    * its two buttons stand beside each other: in one row, or one right above the other;
+    * it lies over the page: the rectangle around its two buttons, with the text listed right before them and drawn
+      above them, covers by 6 px or more each way something a person reads or presses that the page listed BEFORE
+      it (a page lists what it draws over itself after its own content, and lays its own parts beside each other).
+      What the pair lies wholly inside holds it and is not covered by it (a message's row, the compose box);
+    * and the app does not say that it is inside a row, a list or a tree of the page (``inside``: the parents of a
+      control, ``WindowReader.parents``; asked of ``QUESTION_ASKED`` pairs at most, the last listed first). Where
+      the app tells nothing, the place alone decides.
+
+    Not held, on purpose: a question that covers nothing the page listed before it (one over bare ground). A dialog
+    that says it is one, a form and another window are told without this (``_Looker.modal``)."""
+    seen = [i for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+    said = [(n, i, *_asks(i)) for n, i in enumerate(seen) if i.role in ("button", "menuitem") and i.enabled and not is_entry(i)]
+    def beside(a: Any, b: Any) -> bool:
+        """The two answers of one question stand in one row, or one right above the other."""
+        ax, ay, aw, ah = a.screen_rect
+        bx, by, bw, bh = b.screen_rect
+        if ay <= by + bh / 2 <= ay + ah or by <= ay + ah / 2 <= by + bh:
+            return max(bx - (ax + aw), ax - (bx + bw), 0) <= 3 * (aw + bw)
+        if ax <= bx + bw / 2 <= ax + aw or bx <= ax + aw / 2 <= bx + bw:
+            return max(by - (ay + ah), ay - (by + bh), 0) <= 2 * max(ah, bh)
+        return False
+
+    pairs = [(max(na, nb), min(na, nb), a, b) for na, a, no, _y in said if no for nb, b, _n, yes in said if yes
+             and a is not b and beside(a, b)]
+    if not pairs:
+        return {}
+    out: dict[str, Any] = {"held": False, "pairs": len(pairs), "over": 0, "in_rows": 0, "asked": 0, "weighed": []}
+    bounds = _around_all(seen)
+    for _last, first, a, b in sorted(pairs, key=lambda p: (-p[0], -p[1]))[:QUESTION_PAIRS]:  # the last listed first
+        top = min(a.screen_rect[1], b.screen_rect[1])
+        left, right = min(a.screen_rect[0], b.screen_rect[0]), max(a.screen_rect[0] + a.screen_rect[2], b.screen_rect[0] + b.screen_rect[2])
+        at, texts = first, []
+        while at and len(texts) < 4:  # the text right before them and above them: what they answer
+            t = seen[at - 1]
+            x, y, w, h = t.screen_rect
+            if not (t.role == "text" and y + h <= top + 6 and top - (y + h) <= 300 and x < right + 300 and left - 300 < x + w):
+                break
+            at -= 1
+            texts.append(t)
+        rect = _around_all([a, b, *texts])
+        covers: Counter = Counter()
+        for i in seen[:at]:
+            if i.role not in _BOX_LEAVES and not is_entry(i):
+                continue
+            x, y, w, h = i.screen_rect
+            if min(x + w, rect[0] + rect[2]) - max(x, rect[0]) < 6 or min(y + h, rect[1] + rect[3]) - max(y, rect[1]) < 6:
+                continue
+            if x <= rect[0] and y <= rect[1] and x + w >= rect[0] + rect[2] and y + h >= rect[1] + rect[3]:
+                continue  # what it lies wholly inside holds it, and is not covered by it
+            covers[i.role] += 1
+        if not covers:
+            continue
+        out["over"] += 1
+        # One that lies over something, for the log and the probe: its size, where in the page it is (in hundredths
+        # of the page's width and height), what it covers, how far from the page's end it is listed. No names.
+        one: dict[str, Any] = {
+            "w": int(rect[2]), "h": int(rect[3]), "roles": f"{a.role}+{b.role}", "texts": len(texts),
+            "at": [round(100 * (rect[0] - bounds[0]) / max(1, bounds[2])), round(100 * (rect[1] - bounds[1]) / max(1, bounds[3]))],
+            "covers": sum(covers.values()), "covered": dict(covers), "listed_from_end": len(seen) - 1 - _last}
+        if len(out["weighed"]) < 6:
+            out["weighed"].append(one)
+        if callable(inside) and out["asked"] < QUESTION_ASKED:
+            out["asked"] += 1
+            try:
+                told = [[str(role) for role, *_rest in inside(item, 12)] for item in (a, b)]
+            except Exception:  # noqa: BLE001 - "the app does not tell"
+                told = [[], []]
+            one["inside"] = told[0]  # the roles of what its first button is inside of, the nearest first
+            if {role for roles in told for role in roles} & set(_PAGE_PARTS):
+                one["part_of_page"] = True
+                out["in_rows"] += 1
+                continue
+        elif callable(inside):
+            continue  # more of them than the app is asked about: a page full of pairs, not a question over it
+        one["held"] = True
+        out.update(held=True, w=one["w"], h=one["h"], texts=one["texts"], covers=one["covers"])
+        break
+    return out
 
 
 # What a box can lie over: the things of a page that a person reads or presses. Not a picture (a page's background is
@@ -1862,7 +1959,13 @@ class _Looker:
         """What the page that was read shows open over the calendar: "form", "question", or "" when nothing."""
         if self.page is None:
             return ""
-        return "form" if form_open(self.page) else "question" if question_open(self.page) else ""
+        if form_open(self.page):
+            return "form"
+        found = question_found(self.page, getattr(self.r, "parents", None))
+        if found:  # what was weighed, in counts: for the log, and for the check
+            self.facts["question"] = "pairs {pairs} over {over} in_rows {in_rows} asked {asked}".format(**found) + (
+                " held {w}x{h} covers {covers}".format(**found) if found["held"] else "")
+        return "question" if found.get("held") else ""
 
     def modal(self) -> str:
         """What is open over the calendar, told by what it is and not by what its buttons are called: "dialog" (an
