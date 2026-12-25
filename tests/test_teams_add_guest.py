@@ -159,6 +159,28 @@ def test_a_page_that_opens_to_be_read_is_opened_for_editing_once(monkeypatch):
     assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))] and cal.done.count("edit") == 1, out
 
 
+def test_a_page_to_be_read_that_has_its_title_in_a_field_is_opened_for_editing(monkeypatch):
+    """25 Dec 2026, the real Teams: what opened showed the event's name in a field, and no time that could be read."""
+    cal = GuestWindow([LATE], to_read="field")
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))] and cal.done.count("edit") == 1, out
+
+
+def test_a_form_whose_day_and_time_come_after_its_name_is_waited_for(monkeypatch):
+    monkeypatch.setattr(ch, "WHEN_S", 2.0)
+    cal = GuestWindow([LATE], when_after=0.4)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))], out
+
+
+def test_a_form_that_never_shows_its_time_gets_no_guest(monkeypatch):
+    """The user's own event has nothing else that proves it is the one: nothing is typed, and it is shut."""
+    cal = GuestWindow([LATE], when_after=1e9)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert not out["ok"] and "start time could not be read" in out["summary"] and untouched(cal) and not cal.keys, out
+    assert not any(str(d).startswith("option") for d in cal.done)
+
+
 # =========================================================================== how an address becomes a guest
 
 

@@ -14,7 +14,8 @@ updated.
 ---
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
-Status: Fixed on stand-ins, never tried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
+Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and the fix for that has not been run in
+the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
 with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
 without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
 `test_skills_apps` (`apps.install`), which also fails on `main`).
@@ -56,12 +57,25 @@ each case above in five languages where words matter, and one conversation throu
 (two of them the real check's) were each switched off in a copy of the code; a test failed for every one, plain text taken for an
 entry of the list among them.
 
+**The first real check** (25 Dec 2026, 17:23, at `66fa595`, `--guest`). The check's own event was made, found and deleted. Its page
+opened, its name was read about a second after Open, and neither its day nor its start time could be read, so the skill stopped:
+nothing was typed, and the form was shut unsaved. The result did not hold what the page showed, so why is not known: the form may be
+drawn in parts, or what opened was a page to be read, with the name in a field.
+- The skill now waits up to 3 s for the start time once the name shows (and 1 s more for the day). Where none comes and the page has
+  an Edit of its own, that is pressed, once. Before, one reading decided, and Edit was looked for only while no name showed.
+- The check lists the page, and what each press led to, also when the skill does not accept the form.
+- **What the skill accepts for an event of the user's own is as it was.** The entry with that name, on that day and at that time, was pressed
+  on the calendar; what opened names it, and shows no other time. Its form must then show exactly that name and that start time. A
+  day that reads as another one stops it; a day that can't be read is let through only when the event is not moved to another day. A
+  start time that can't be read always stops it.
+- The check alone has one more proof, for its own event only: the title with the code that this run made up, one event of it on the
+  calendar, and nothing in the form that reads as another day or time. It lets the attendees field be tried even if the skill stops.
+
 **What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
 whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
 question are called; whether Teams asks something after Send (Voxling answers nothing there, and says that the form is open).
 `scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
-takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page. Neither has been
-run. The Send itself can't be checked that way: it would email somebody.
+takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
 
 **Known limits.** "All of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are
 still only in Google Calendar. Guests for an event in classic Outlook are still not added.

@@ -73,6 +73,7 @@ CARD_S = 0.6  # an event's card that has just opened: read until two readings sh
 CARD_DRIFT = 12  # pixels a card's control may be from where it was read, against its event, and still be that control
 FORM_S = 6.0
 EDIT_S = 1.0  # an event's page that shows no field for its name after so long is one to read: its own Edit is pressed
+WHEN_S, DAY_S = 3.0, 1.0  # a form whose name shows: so long for its start time to show too, and for its day after that
 FILL_S = 1.5  # a field showing the text that was put in it
 
 GONE = N_("Voxling did not find that event on the calendar.")
@@ -866,20 +867,36 @@ class _Window:
         asked = time.monotonic()
         end = min(self.end, time.monotonic() + FORM_S)
         fields: dict[str, Any] = {}
-        while time.monotonic() < end and "title" not in fields:
+        named = timed = 0.0  # when its name, and then its start time, first showed
+        while time.monotonic() < end:
             fresh = self.new(self.read(), before)
             choice = _pick(fresh, _ALL if self.plan.get("which") == "all" else _THIS)
             if choice is not None and _pick(fresh, _THIS) is not None and _pick(fresh, _ALL) is not None:
                 self.press(choice, "the choice between this event and its series")
                 self.chose = True
                 before = self.keys(self.page.items)
-            fields = _form_fields(self.hands.fields(self.hwnd))
-            if "title" not in fields and self.edit_on_page and time.monotonic() - asked >= EDIT_S:
+            read = self.hands.fields(self.hwnd)
+            fields, form, now_ = _form_fields(read), event_form.read(read, self.day), time.monotonic()
+            if "title" in fields:
+                # The form is drawn in parts. In the real Teams (25 Dec 2026) its name was there about a second after Open,
+                # and nothing could be read of its day and its time yet, if they were to come at all.
+                if not named:
+                    named, end = now_, min(self.end, max(end, now_ + WHEN_S))
+                if form is not None and form.starts:
+                    timed = timed or now_
+                    if form.days or now_ - timed >= DAY_S:
+                        break
+                elif now_ - named >= WHEN_S:
+                    break
+            if not timed and self.edit_on_page and now_ - asked >= EDIT_S:
                 edit = _pick(self.new(self.page.items, before), _EDIT)
                 if edit is not None:  # "Open" showed the event to be read: its own Edit opens the form, once
-                    self.edit_on_page = False
+                    self.edit_on_page, named = False, 0.0
+                    end = min(self.end, now_ + FORM_S)
                     self.press(edit, "the page's own Edit")
             time.sleep(GAP_S)
+        log.info("%s: the event's form: its name after %s, its start time after %s", NAME,
+                 *(f"{t - asked:.1f} s" if t else "no time at all" for t in (named, timed)))
         if "title" not in fields or normalize(str(fields["title"].value or "")) != normalize(self.title):
             raise Stuck("its form did not open, or does not show the event's name")
         old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
