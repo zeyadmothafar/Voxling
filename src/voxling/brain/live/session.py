@@ -61,7 +61,7 @@ from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
 from ..receipt import JobLedger
 from ...win.capture import CaptureError
-from ..stall import run_blocking, within
+from ..stall import look, run_blocking, within
 from .base import OUTPUT_RATE, LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
 from . import final_look
@@ -551,6 +551,7 @@ class LiveSession:
         self._offer_fixes = 0  # corrections of an offer that was no question, in this request
         self.offers_stopped = 0  # ... of them, those cut off because the model said it starts (the bench reads it)
         self._confirmed_unproven = False  # the next confirmed act finishes a worker job's step: not proof
+        self._frames_stuck = False  # Windows gives no picture at all just now (said once in the log)
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -4870,7 +4871,7 @@ class LiveSession:
         if not self._running:
             return
         try:
-            window = await asyncio.to_thread(d.shell.foreground)
+            window = await look(d.shell.foreground, limit_s=FRAME_LIMIT_S, name="window")
             if not self._running:
                 return
             camera = self._camera
@@ -4886,7 +4887,7 @@ class LiveSession:
                         await self.set_camera(None, lost=True)
                     return
             else:
-                frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
+                frame = await look(self.tools.grab, window, d.settings.max_edge, limit_s=FRAME_LIMIT_S, name="frame")
         except asyncio.CancelledError:
             raise
         except CaptureError as exc:
@@ -4896,9 +4897,16 @@ class LiveSession:
             if not getattr(exc, "repeated", False):
                 log.info("live frame skipped: %s", exc)
             return
+        except TimeoutError:
+            # Windows gives no picture (a full-screen video's window can do that): no frame, and no thread more for it.
+            if not self._frames_stuck:
+                self._frames_stuck = True
+                log.warning("live: Windows gives no picture of the screen; frames wait until it does")
+            return
         except Exception:
             log.warning("capturing a live frame failed", exc_info=True)
             return
+        self._frames_stuck = False
         if not self._running:
             return
         black = frame_is_black(frame) and self._camera is None
@@ -4932,6 +4940,8 @@ class LiveSession:
             return "error", self._error[:80]
         if self._reconnecting:
             return ("thinking" if self._renewing else "reconnecting"), ""
+        if getattr(self.d.backend, "stalled", False) is True:
+            return "reconnecting", ""  # nothing goes out any more: say so now, not when the connection is given up
         if self.overheard.pausing:
             return "speaking", ""
         if self._user_speaking():

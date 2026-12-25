@@ -151,16 +151,14 @@ def pace(folder: Path | None = None, now: float | None = None) -> float | None:
 def plan_scale(status: S.SubscriptionStatus | None, folder: Path | None = None, now: float | None = None) -> float:
     """The share of a plan's allowance that one dollar of this PC's record stands for: what the service
     says was used, spread over what this month's record holds (its own estimates), so every share on
-    screen adds up to the service's figure. 0 without a plan."""
+    screen adds up to the service's figure. 0 while nothing says it yet."""
     if status is None:
         return 0.0
     try:
         local = R.report(R.this_month(now), folder, now).total
     except Exception:
         local = 0.0
-    if local > 0 and status.used_share > 0:
-        return status.used_share / local
-    return 1.0 / status.allowance_usd if status.allowance_usd > 0 else 0.0
+    return status.used_share / local if local > 0 else 0.0
 
 
 def plan_hours_left(status: S.SubscriptionStatus, folder: Path | None = None, now: float | None = None) -> float | None:
@@ -168,7 +166,7 @@ def plan_hours_left(status: S.SubscriptionStatus, folder: Path | None = None, no
     per_hour = pace(folder, now)
     if per_hour is None:
         return None
-    return S.hours_left(status, per_hour * plan_scale(status, folder, now) * status.allowance_usd)
+    return S.hours_left(status, per_hour * plan_scale(status, folder, now))
 
 
 def when_text(epoch: float, now: float | None = None) -> str:
@@ -579,6 +577,8 @@ class SpendingWindow(W.Window):
         self._views: list[R.View] = []
         self._relay = _StatusRelay(self)
         self._relay.got.connect(self._on_status)
+        self._manage_answer = W.Said(self)
+        self._manage_answer.said.connect(self._on_manage_said)
         self._export_to: Callable[[str], str] | None = None  # tests: where "Export as CSV" saves
         self.conversation_rows: list[QWidget] = []
         self.plain_lines: list[str] = []
@@ -852,7 +852,7 @@ class SpendingWindow(W.Window):
                 left = hours_left_text(plan_hours_left(st, self._folder(), now))
                 resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
                 self.left_words.setText(" ".join(x for x in (left, resets) if x))
-                self._manage_holder.setVisible(bool(st.portal))
+                self._manage_holder.setVisible(st.can_manage)
                 if not st.active:
                     notices.insert(0, tr("Your subscription isn't active, so paid conversations and tasks don't start. "
                                          "Manage subscription to start it again."))
@@ -1065,8 +1065,11 @@ class SpendingWindow(W.Window):
 
     def _manage(self) -> None:
         st = self.status
-        if st is not None and st.portal:
-            W.open_url(st.portal)
+        if st is not None and st.can_manage:
+            W.manage_subscription(self.ctx, self._manage_answer.said)
+
+    def _on_manage_said(self, _level: str, message: str, hint: str) -> None:
+        self.left_words.setText(" ".join(tr(x) for x in (message, hint) if x))
 
     def _open_folder(self) -> None:
         folder = self._folder()

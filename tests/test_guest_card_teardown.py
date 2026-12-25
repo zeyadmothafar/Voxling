@@ -143,3 +143,18 @@ def test_a_glass_control_is_deleted_while_it_has_the_focus(clean, make, animate)
     assert not shiboken6.isValid(control)
     window.close()
     window.deleteLater()
+
+
+def test_a_replaced_row_gives_up_the_focus_at_once_and_its_box_tells_the_card_nothing(card, monkeypatch):
+    """The card's own part of the fix, each half by what it does: the old box has no focus as soon as the next
+    question is up (not only once Qt has deleted it), and what is typed into it afterwards is put nowhere."""
+    card.ask(question(guest("Zed")))
+    old = type_into(card)
+    card.ask(question(guest("Zed"), cid="c-2"))
+    assert not old.hasFocus() and QApplication.focusWidget() is not old
+    put: list = []
+    monkeypatch.setattr(guest_card, "put", lambda *a: put.append(a))
+    old.setText("late@example.com")  # still there until the event loop comes round
+    assert put == [], "an old row is no part of this card any more"
+    card.rows[0].box.setText("now@example.com")
+    assert put, "the row of the question that is up still tells it"

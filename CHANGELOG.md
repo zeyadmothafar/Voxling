@@ -20,6 +20,21 @@ draft releases.
   not end an answer there either. It does less than the Windows version, and nobody has tried
   this version on a real Mac yet. `docs/macos-preview.md` lists what works.
 
+- **A Voxling key: one key for everything.** Subscribe, get a key by email,
+  paste it, and Voxling works, with no Google or OpenAI account of your own.
+  "Voxling key" is the first choice in Settings > Your key and in the first
+  setup. Voxling checks the key before it saves it, and shows your plan, how
+  much of this month's allowance is used, the day it starts again, and a button
+  to manage the subscription (the link comes by email). When the allowance is used up, the plan is off or
+  the key is wrong, it says so in plain words. It never uses another key
+  instead. Your own key keeps working exactly as before. Voxling keeps the key
+  to itself: it sends it to no other service or address, hides it from what the
+  assistant reads, types it nowhere, and runs no command that reads your saved
+  passwords, also when everything is allowed. In a conversation with a Voxling
+  key it answers from what it knows and offers to open a web search for what
+  changes, such as news and prices; Settings says so. No request that may
+  have counted in your month is sent a second time by itself. Voxling's service is
+  not online yet, so there are no Voxling keys to buy so far.
 - **Invite people by name.** "Create an event called Budget review on Friday
   at 7 pm and invite Sara and omar at example dot com": Voxling takes an
   address you gave as it is, looks a name up in your own people list
@@ -60,11 +75,20 @@ draft releases.
   pick a guest in the guests field, and does not type through several fields
   with one text that holds a Tab: it is sent to the calendar step and its
   card instead. Voxling does not open a calendar link that carries guests.
-  This holds under any setting, and it is the direct route only: a guest who
-  gets onto a page some other way is not yet stopped when the page is saved.
-  Ordinary work on those pages (a description of several lines, a start
-  time, any key, saving an event that already has guests) is not held up,
-  and on a page Voxling cannot tell for sure the rule does nothing. A new
+  This holds under any setting, and it is the direct route only. For every
+  other way a guest may have got onto such a page, Voxling asks before it
+  saves or sends: when the page shows a guest that no card of yours covered,
+  or the button is a Send, you get a question that names the guests and says
+  that saving can email them. It is asked even when everything is allowed,
+  and one yes covers that page and those guests, the calendar's own "Send?"
+  after it too. Google Calendar in Gmail's side panel and an event's form of
+  Outlook on the web under a mail address count as such pages now. Ordinary
+  work on those pages (a description of several lines, a start time, any
+  key, saving an event without guests) is not held up, and on a page Voxling
+  cannot tell for sure the rule does nothing. While a card is up, a line
+  about the card itself ("it doesn't work", "not yet", "will it email
+  them?", "I just pressed it") leaves it up, and "call it lunch" or "I
+  changed my mind" takes it away as any change does. A new
   guest for an event that is already in Teams or Outlook is not added for now:
   Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and
@@ -306,6 +330,24 @@ draft releases.
 
 ### Fixed
 
+- **A job ends when its result is seen, also when the internet drops.** "Open
+  a video and make it full screen" was done, and then Voxling looked frozen:
+  the connection was gone for 20 seconds, and the last check of the job waited
+  for an answer without a limit. Now the last check takes seconds at most, a
+  check nobody answers is told as "could not be checked" (never as done, and
+  nothing is pressed a second time), and the orb says "Reconnecting" as soon as
+  nothing goes out. A picture of the screen or a window's controls that Windows
+  never gives cannot hold up a job, the conversation or the rest of Voxling.
+- **Emailing a new file that was never saved works in one go.** "Take this
+  file, attach it to a new Gmail email and put a summary in it", with a new
+  workbook, document or presentation that is only open: Voxling saves it first.
+  When you did not say where, it asks at once, before it writes anything, and
+  your answer finishes the email. A place you chose earlier in the conversation
+  is used again. The summary is written once, also when the email has to be
+  tried again. An older file of the same name is no longer attached in place of
+  the open one. The email's text no longer stays out when Gmail shows its body
+  late, and attaching starts with the press Gmail has answered before: at
+  most about 4 seconds of waiting before the mouse is used, not 12.
 - **Teams events are made in the Teams you are looking at.** With the Teams
   calendar open in a browser tab, "on my Teams calendar" opened the form in the
   Teams app behind it, or a new tab that ended on a Teams landing page. Voxling

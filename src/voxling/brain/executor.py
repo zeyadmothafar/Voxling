@@ -201,6 +201,15 @@ def _skipped_question() -> None:
         held.append(True)
 
 
+def _guests_yes(verdict: Any) -> None:
+    """The user said yes to a step the gate asked about: when the question was about an event's guests
+    (``core.guest_field.question``), that page and those guests are covered, and the calendar's own question after
+    Save is not asked about again."""
+    from ..core import guest_field
+
+    guest_field.yes(getattr(verdict, "reason", ""))
+
+
 def forget_session_approvals() -> None:
     """Esc twice (or a change of the setting): the next step that needs the mouse asks again."""
     SESSION.mouse_ok = False
@@ -412,6 +421,7 @@ class Executor:
             )
             if not approved:
                 return _fail("cancelled", N_("You did not allow this step."))
+            _guests_yes(verdict)
             if ctx.consent is not None:
                 ctx.consent.give(verdict.risk, f"{asked} {verdict.reason}")
             if moved is not None:
@@ -612,6 +622,7 @@ class Executor:
             })
             if not approved:
                 return _fail("cancelled", N_("You did not allow this step."))
+            _guests_yes(verdict)
             if ctx.consent is not None:
                 ctx.consent.give(verdict.risk, f"{asked} {verdict.reason}")
         self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
@@ -1178,6 +1189,7 @@ class Executor:
              "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:
             return _fail("cancelled", N_("You did not allow this step."))
+        _guests_yes(verdict)
         self._follow_mode(ctx)
         if ctx.mode == "guide":
             return _fail("refused", GUIDE_REFUSAL)

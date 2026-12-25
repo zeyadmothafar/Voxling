@@ -442,6 +442,9 @@ def main(argv: list[str] | None = None) -> int:
         secrets = MemorySecretStore()
 
     bridge = Bridge()
+    from .core import service, subscription
+
+    subscription.use_source(service.BackendSource())  # how a Voxling key's plan stands; asked only when one is saved
     controller = Controller(settings, secrets, bridge)
     # Apps connected through their own MCP servers (Settings > Connections): their tools become
     # skills. The manager runs on a thread of its own and starts only when something is switched on.
@@ -488,7 +491,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         log.exception("the tray could not be created")
 
+    interface: list = []  # what watches the interface thread, once it runs
+
     def shutdown() -> None:
+        for watch in interface:
+            watch.stop()
         if _instance is not None:
             _instance.close()
         if overlay is not None:
@@ -582,4 +589,12 @@ def main(argv: list[str] | None = None) -> int:
 
     build = "installed" if frozen.is_frozen() else f"from source {frozen.source_revision()}".strip()
     log.info("Voxling %s started (%s, mode=%s, provider=%s)", __version__, build, settings.mode, settings.provider)
+    try:  # like the brain loop's: a call that blocks the interface is named in the log
+        from .brain.stall import LoopWatchdog
+        from .ui.heartbeat import QtLoop
+
+        interface.append(LoopWatchdog(QtLoop(), name="interface"))
+        QTimer.singleShot(0, interface[0].start)  # once it runs: building the windows is not a stall
+    except Exception:
+        log.warning("nothing watches the interface thread", exc_info=True)
     return int(app.exec())
