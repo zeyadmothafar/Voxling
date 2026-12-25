@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `dcd1357`
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `98de845`
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.
@@ -970,15 +970,18 @@ suggestions of Teams' people picker; both wait for the session that owns the Tea
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `50246c1`; merged
-into main in `cfbdb26` and `90a3b81` and pushed; full suite on merged main: 14,337 passed, none failed). Tried in the
-real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps: from the Calls view the Calendar view
-opened in 3.5 s by the Calendar button's own Toggle (Teams' own links for the Calendar opened nothing there); the event
-was made and found on its day in 8.9 s, deleted with one answer to the app's question and seen gone in 7.4 s, and the
-check's later look said "not there". Still open, from a review of `2b792bb..50246c1` (stand-ins only, and not new in
-that range): a deletion does not read the app's question before it answers, so a meeting with attendees can have its
-cancellation sent, or a whole series deleted, on a yes that was for one plain event; and Teams in a browser does not
-make an event yet. How it got there: the main session ran the check against the real Teams
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `964687a`; merged
+into main in `cfbdb26`, `90a3b81` and `1b0f74e` and pushed; whole suite on `964687a`: 16,383 passed, none failed). Tried
+in the real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps, twice: from the Calls view, and from
+a chat view, where every look had been held as "question" until `a212712` (a pair of buttons with a question's names
+holds a look only when it lies over the page, not inside a row, a list or a message of it). On the chat view the
+Calendar view opened in 1.8 s by the Calendar button's own Toggle (Teams' own links for the Calendar open nothing on
+this PC); the event was made and found on its day in 9.2 s, deleted with one answer to the app's question and seen
+gone in 7.5 s, and the check's later look said "not there". Since `f8f0957`, `224bf37` and `4a0e8e6` a deletion reads
+the app's question before it answers: guests on the event's own page are read before Delete, a question that says
+people are told or that names a series is kept and the user is asked, and only the question's own pair of buttons is
+answered. That part is tried on stand-ins only: a real check may not make an event with guests or a series. Still
+open: Teams in a browser does not make an event yet. How it got there: the main session ran the check against the real Teams
 three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
@@ -1854,6 +1857,97 @@ branch as it was)
     did; two say that nothing is done). *Not known:* what the real button lists, whether the link only needs longer
     (and how long), and whether the real Teams' window takes a posted key at all (it is a WebView2 window, not a
     browser's). If the keyboard turns out to be the only way, turning it on is one constant and its test.
+  - *The real Teams app on `50246c1` (25 Dec 07:58, `real-teams-14-ways.json`), and the order that follows from it
+    (on the branch, not merged).* The Calendar button lists **Toggle and no Invoke**; what wraps it is a named group
+    that lists Invoke. Toggle showed the calendar after 1.2 s and the wrapper's press after 0.9 s; the button's own
+    press was answered "ok" and nothing came in 4 s; the Calendar's link showed no calendar in 12.3 s, and none of
+    its three other forms did in 8 s. From the Calls view the look took 3.5 s (`toggle:view`), 2.5 of them waiting
+    for the link; the whole app part was 10 of 10 with nothing left behind. So the link costs time and opens nothing
+    on this Teams. *The order now:* what the button itself lists is asked for first, before the link: Toggle, Select
+    and Expand where it lists them, and a press only where it lists Invoke (a button that lists none answers "done"
+    to a press and the page gets nothing); the way that worked last in this app first among them. The link is handed
+    only when none of these showed a calendar and the window did not change, and what was asked before it is not
+    asked again after it. Hands that can not tell what a button lists (and a button that lists nothing) get the link
+    first, as before. An own action is given 1.5 s to change the window (0.9 before: the real Toggle took about a
+    second). *Measured on the stand-in:* with a link that is waited 5 s for, a button that takes Toggle is opened in
+    under 3 s with no link handed (before: more than 5 s). On the real Teams the look from another view should take
+    about a second instead of 3.5; not run there yet. The keyboard stays off; it was not needed.
+  - *A deletion reads the question before it answers (review of `2b792bb..50246c1`, findings A to C; on the branch,
+    not merged; stand-ins only).* What was wrong, and not new: the other people in an event were looked for on its
+    card and by a few words in the app's question, and any new pair of a yes and a no was answered yes. So after
+    a yes to "It comes off your calendar", Voxling pressed yes for "A cancellation will be sent to 3 people",
+    "Everyone will be notified of this" (five languages), "Let people know that it was cancelled?", and for a
+    plain "Delete event?" on an event whose guests show only on its own page; it deleted a whole series for "This
+    will delete all events in the series"; and it answered "Discard changes?", "Leave the meeting?", a second
+    question a moment later, and one that named another event. Now (`skills/calendar_change.py`): (A) the event's
+    own page is read for other people before its Delete is pressed (a filled attendees field, a person who can
+    be removed, a guest's answer, a count of people); if there are any and the user's yes did not name them, the
+    page is shut again with its own Close and the user is asked Voxling's question that says people are told. The
+    question's words are read for notify, let know, cancellation, people, everyone, the others, will be sent,
+    email, in the five languages: then the answer that tells nobody is pressed (the keep button, or "Don't send")
+    and the user is asked. Where that answer is a "No" or "Don't send", it may be the app's "delete and tell
+    nobody": Voxling looks at the calendar, and says "deleted, nobody was told" only when the event is gone, and
+    asks the user when it is still there. It no longer says "Nothing was changed" for it without that look. (B)
+    A question that speaks of all events, all occurrences or the whole series is kept: the user is asked "this
+    one or all" where they had not said, and Voxling stops where they said "this one". (C) A bare Yes, OK or
+    Continue is given only to a question whose words speak of deleting; a question that names another event (a
+    name in quotation marks that is not this event's) is not answered; and one question is answered for one
+    deletion. Checked: 48 new tests in `tests/test_calendar_change_question.py`, made from the review's probes
+    (36 of the first 46 failed on the code before); 20 parts taken out one at a time, 18 noticed (the two
+    others are second guards behind one that is noticed); the neighbours (1,776 tests) passed; delete and move
+    in a hidden Chrome passed. Not tried on the real Teams, and it can not be by the check, which may not make an
+    event with guests: what the real Teams' question says for a meeting with attendees, and what its event page
+    shows of them, is not known; the words are a guess from the review's cases.
+  - *What is pressed for the Calendar view (the same review, finding E; on the branch, not merged).* (1) What lies at
+    the button's place is asked only when it is a box, or a button or link with the button's own name or none: a
+    button "Unpin" there got a press in the review's probe. (2) After a Toggle or Select the control is asked
+    whether it is on (`UIAElements.switched`, a read): one that says on and shows no calendar yet is given
+    `OPEN_S + LATE_S` and nothing more is pressed or handed (a second Toggle would switch it off); one that is
+    on already is not toggled. In a hidden Chrome a button that stays pressed and a tab say "off" before, and a
+    plain button says nothing. What the real Teams' Calendar button says is not known: the look's
+    `calendar_ways` will show "toggle:on" or "is on" where it does. (3) A calendar that comes late is
+    remembered as the link's ("late") only where no own action was taken before it; otherwise nothing is
+    remembered about the link, not "it takes none" either. Where a calendar shows during a later way and the
+    control says nothing of its state, the later way is still the one remembered: if that was wrong, it costs
+    one wait of 1.5 s at the next look, and the way that then opens it replaces it. (4) `_changed` lets at most
+    8 things differ on a page of any size (it was a fortieth of the page: 15 on a page of 300). (5) "Remove"
+    listed before Delete on an event's page: Delete is preferred (in the commit before this one). Tests for
+    what a review took out unnoticed: the pressing ends with the way that changed the window (four places),
+    and the size limit of what wraps a control, with fields and passwords never among them, on a made-up tree.
+    Checked: 19 new tests, 19 parts taken out one at a time, 18 noticed (the one other is a second guard in
+    the same function); neighbours passed; the ways test in a hidden Chrome passed. Not run on the real Teams.
+  - *Which pair of buttons is the question (the same review, finding D, new in `3336dd9`; on the branch, not
+    merged; stand-ins only).* The keep button was the first one listed, and only what stood beside it counted: a
+    notice "[OK] [Close]" listed before the question got its OK and the question was never answered; a
+    message's preview (the text "ok" beside "Dismiss") got its text pressed; the event page's own Delete and
+    Close, moved 16 px under the question, got the page's Delete again. All failed safe. Now every keep button
+    that is new is tried with what says yes beside it (`_Window._keep`), and the question is the pair ranked
+    highest by: its answer is a button and not a text; its answer says what it does ("Delete", not a bare
+    "OK"); words that speak of deleting stand above it; it is listed last. The same button is the one pressed
+    to keep the event where people would be told. Checked: 13 new tests (5 of the first 9 failed before), 6
+    parts taken out one at a time, all noticed; neighbours 1,806 passed; delete and move in a hidden Chrome
+    passed. Not known of the real Teams: where its question is listed among what is new, and what else is new
+    there at that moment.
+  - *A chat is no question (real Teams app, 25 Dec, run on `4a0e8e6`; on the branch, not merged).* On the view the
+    user had left Teams on (382 things, 81 buttons, 76 rows, a slider, one field) every look was held as
+    "question" in 0.3 s and nothing was tried: no Calendar view, no event. The hold is on main too.
+    `question_open` went by names alone: a button that says no within 640 x 220 px of one that says yes. Which
+    two buttons it was on the real view is not known. Now `question_found` (`skills/calendar_check.py`): a pair
+    holds only when its two buttons stand beside each other (one row, or one right above the other), the
+    rectangle around them and the text right above them covers something the page listed before them (what
+    they lie wholly inside is not covered), and the app does not say that they are inside a row, a list or a
+    tree (`WindowReader.parents`, asked of 3 pairs at most, each a read of at most 3 s). A dialog that says it
+    is one, a form and another window are told as before. A form and a box were not changed: on a stand-in of a
+    chat (compose field, Send, a slider, a search box) neither holds, and tests pin that. Given up on purpose:
+    a question of an app that does not say it is a dialog and that lies over bare ground holds nothing. The
+    tests' stand-in question now lies over the app's bar (it lay on bare ground and was listed before the
+    page's content). The check (result version 15) has a step `*_holds` with `--probe`, before the steps a hold
+    ends: two readings 0.7 s apart of what was taken for a dialog, another window, a form, a question and a
+    box, in kinds, sizes and counts, and what the look itself would say. Checked: 15 new tests (9 of the
+    first 11 failed before, the look among them with the real run's own sentence); 10 parts taken out, all
+    noticed; neighbours 1,821 passed; the Teams cases, the open-question cases and the click cases in a
+    hidden Chrome passed. Not run on the real Teams: whether its chat's pairs cover anything listed before
+    them, and what its parents say, is what the new step will show.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of

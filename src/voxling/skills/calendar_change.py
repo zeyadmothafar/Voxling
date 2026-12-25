@@ -103,6 +103,8 @@ _DELETE = _words(
     "حذف|حذف الحدث|حذف الاجتماع|إزالة|إزالة من التقويم", "eliminar|eliminar evento|eliminar reunión|borrar|quitar del calendario",
     "supprimer|supprimer l'événement|supprimer la réunion|retirer du calendrier",
     "verwijderen|gebeurtenis verwijderen|vergadering verwijderen|uit agenda verwijderen")
+# "Remove" alone can be the Remove of something on the event's page (an attachment): one that says Delete comes first.
+_REMOVE = _words("remove", "إزالة", "quitar", "retirer")
 # These tell the people in the event.
 _CANCEL = _words(
     "cancel event|cancel meeting|cancel the meeting|cancel the event|send cancellation|cancel and send|delete and send",
@@ -125,7 +127,8 @@ _THIS = _words("this event|only this event|this occurrence|just this one|this on
                "cet événement|uniquement cet événement|cette occurrence|un événement",
                "deze gebeurtenis|alleen deze gebeurtenis|dit exemplaar|één gebeurtenis")
 _ALL = _words("all events|all events in the series|the series|series|entire series|the entire series|the whole series|"
-              "delete series|edit series|delete the series|cancel series|cancel the series",
+              "delete series|edit series|delete the series|cancel series|cancel the series|delete all|"
+              "delete all events|delete all events in the series|all occurrences|delete all occurrences",
               "كل الأحداث|جميع الأحداث|السلسلة|كل السلسلة|السلسلة بأكملها|جميع الأحداث في السلسلة",
               "todos los eventos|todos los eventos de la serie|la serie|serie|toda la serie",
               "tous les événements|tous les événements de la série|la série|série|toute la série",
@@ -136,6 +139,94 @@ _CARD_CONTROLS = _DELETE | _CANCEL | _CANCEL_SHORT | _MORE | _EDIT | _OPEN  # wh
 _KEEP = _words("no|cancel|don't delete|do not delete|keep|keep event|keep meeting|don't cancel|go back|close|dismiss",
                "لا|إلغاء|عدم الحذف|إغلاق|الاحتفاظ بالاجتماع|رجوع", "no|cancelar|no eliminar|cerrar|conservar",
                "non|annuler|ne pas supprimer|fermer|conserver", "nee|annuleren|niet verwijderen|sluiten|behouden")
+
+# What shuts an event's own page with nothing changed on it, the surest first.
+_SHUT = (_words("close|back|go back", "إغلاق|رجوع", "cerrar|atrás|volver", "fermer|retour", "sluiten|terug"),
+         _words("cancel|discard|discard changes", "إلغاء|تجاهل", "cancelar|descartar|descartar cambios", "annuler|ignorer",
+                "annuleren|negeren|wijzigingen negeren"))
+# A "no" that may be the app's "delete it and tell nobody": only the calendar says what came of it.
+_NO = _words("no|don't send|do not send|don’t send", "لا|عدم الإرسال|لا ترسل", "no|no enviar", "non|ne pas envoyer",
+             "nee|niet verzenden")
+_DONT_SEND = _words("don't send|do not send|don’t send", "عدم الإرسال|لا ترسل", "no enviar", "ne pas envoyer", "niet verzenden")
+_BARE = _words("yes|ok|confirm|continue", "نعم|موافق|تأكيد|متابعة", "sí|aceptar|confirmar|continuar", "oui|ok|confirmer|continuer",
+               "ja|ok|bevestigen|doorgaan")  # an answer that says nothing of what it does
+
+
+def _phrases(*texts: str) -> re.Pattern[str]:
+    """Whole words and phrases, as ``normalize`` writes them; one that ends in "*" is the start of a word."""
+    parts = []
+    for word in sorted({normalize(w) for t in texts for w in t.split("|")}, key=len, reverse=True):
+        stem = word.endswith("*")
+        parts.append(re.escape(word.rstrip("*")) + (r"\w*" if stem else ""))
+    return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")(?!\w)")
+
+
+# A question that says other people hear of it: whoever answers yes tells them.
+_TOLD = _phrases(
+    "notif*|let people know|let them know|let everyone know|let attendees know|let the attendees know|cancellation*|people|"
+    "everyone|everybody|the others|others|will be sent|be informed|inform*|email*|e-mail*|an update|invitation*|invite*",
+    "notific*|avis*|cancelación|cancelaciones|personas|a todos|todo el mundo|los demás|se enviará|se enviarán|correo*|invitación|invitados",
+    "averti*|préven*|informé*|annulation*|personnes|tout le monde|les autres|sera envoyé|sera envoyée|seront envoyés|"
+    "e-mail*|courriel*|invitation*",
+    "op de hoogte|bericht*|annulering*|personen|mensen|iedereen|de anderen|anderen|wordt verzonden|worden verzonden|"
+    "uitnodiging*|e-mail*",
+    "إعلام|إشعار|إخطار|إبلاغ|الإلغاء|الأشخاص|الجميع|الآخرين|سيتم إرسال|بريد|دعوة")
+# ... that every event of a series goes.
+_EVERY = _phrases(
+    "all events|all the events|all occurrences|all * occurrences|every event|every occurrence|entire series|whole series|"
+    "all of them|all meetings|delete series|delete the series|delete all",
+    "todos los eventos|todas las repeticiones|toda la serie|la serie completa",
+    "tous les événements|toutes les occurrences|toute la série|la série entière",
+    "alle gebeurtenissen|alle exemplaren|de hele reeks|hele reeks",
+    "كل الأحداث|جميع الأحداث|السلسلة بأكملها|كل السلسلة|جميع التكرارات")
+_EVERY_N = re.compile(r"(?<!\w)all \d+ (?:occurrences|events|meetings)(?!\w)")
+# ... that it is about deleting.
+_DELETING = _phrases(
+    "delet*|remov*|cancel*", "حذف*|إزالة*|إلغاء*|يحذف*|تحذف*", "elimin*|borr*|quitar*|cancel*", "supprim*|retir*|annul*",
+    "verwijder*|annuler*")
+_QUOTED = re.compile(r"[\"“”„«‘’']\s*([^\"“”„«»‘’']{2,80}?)\s*[\"“”»‘’']")
+# What an event's own page shows of the other people in it. Its "Add required attendees" field is there for every
+# event, with nobody in it.
+_ANSWERS = _phrases("accepted|declined|tentative|no response|didn't respond|not responded|required attendee|optional attendee",
+                    "aceptado|rechazado|provisional|sin respuesta", "accepté|refusé|provisoire|pas de réponse",
+                    "geaccepteerd|geweigerd|voorlopig|geen reactie", "مقبول|مرفوض|لم يرد")
+_HOW_MANY = re.compile(r"(?<!\w)\d+\s+(?:attendees?|participants?|guests?|people|invitees?|asistentes|invitados|personas|"
+                       r"invites|personnes|deelnemers|genodigden|personen)(?!\w)")
+_REMOVE_ONE = re.compile(r"^(?:remove|quitar|eliminar|supprimer|retirer|verwijderen|verwijder|ازاله|حذف)\s+\S")
+
+
+def _tells_people(text: str) -> bool:
+    """The text says that other people hear of it (or names them): a notification, a cancellation, an email."""
+    text = normalize(text)
+    return bool(_TOLD.search(text) or _GUESTS.search(text))
+
+
+def _all_of_them(text: str) -> bool:
+    """The text speaks of every event of a series, not of one."""
+    text = normalize(text)
+    return bool(_EVERY.search(text) or _EVERY_N.search(text))
+
+
+def _speaks_of_deleting(text: str) -> bool:
+    return bool(_DELETING.search(normalize(text)))
+
+
+def _page_guests(new: list[Any], fields: list[Any], title: str) -> str:
+    """What on an event's own page says that other people are in it: "" when nothing does, else which kind of sign (for
+    the log): a field for attendees that holds something, a person who can be removed, a guest's answer, a count."""
+    for field_ in fields:
+        if field_.role in ("field", "combobox") and _GUESTS.search(normalize(field_.name)) and str(field_.value or "").strip():
+            return "a filled field"
+    own = normalize(title)
+    for item in new:
+        text = normalize(item.name).replace(own, " ")
+        flat = _flat(item.name)
+        if item.role in ("button", "link", "menuitem") and _REMOVE_ONE.match(flat) and flat not in _DELETE | _CANCEL:
+            return "someone who can be removed"
+        if item.role not in ("field", "combobox") and (_ANSWERS.search(text) or _HOW_MANY.search(text)):
+            return "an answer or a count"
+    return ""
+
 
 _GUESTS = re.compile(
     r"\b(?:attendees?|participants?|invitees?|guests?|invited|accepted|declined|no response|didn'?t respond|"
@@ -162,7 +253,7 @@ def _named(items: list[Any], names: frozenset[str]) -> list[Any]:
 
 def _pick(items: list[Any], names: frozenset[str]) -> Any:
     """The control with one of these whole names; a real button before the text inside it."""
-    found = sorted(_named(items, names), key=lambda i: (i.role == "text", i.role == "row"))
+    found = sorted(_named(items, names), key=lambda i: (i.role == "text", i.role == "row", _flat(i.name) in _REMOVE))
     return found[0] if found else None
 
 
@@ -234,7 +325,9 @@ class _Window:
     sent: bool = False  # a press that can delete or save went to the app: from here on only the calendar says what is so
     doubt: bool = False  # one of those raised an error: it may have worked or not
     unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
-    answer_at: float = 0.0  # when the app's own question was last answered (``DOUBT_S``: it may still be closing)
+    answer_at: float = 0.0  # when the app's own question was answered: no second one is, for one deletion
+    page_before: set | None = None  # the window before the event's own page was opened; None when it was not
+    page_guests: str = ""  # what on the event's own page says that other people are in it (a kind), "" when nothing
     answers: int = 0  # how many answers were pressed
     began: float = 0.0  # when ``delete`` began, and when Delete was pressed: for the log's timings
     deleted_at: float = 0.0
@@ -434,7 +527,8 @@ class _Window:
         button = self._controls(card) or self._from_menu(card) or self._from_page(card)
         if button is None:
             raise Stuck("the event shows no Delete that Voxling can press")
-        if _tells(button) and not self.plan.get("guests"):
+        if (_tells(button) or self.page_guests) and not self.plan.get("guests"):
+            self._shut_page(button)  # nothing was pressed on it; left open, it would be in the way of the user's yes
             return "told"
         items = self.read()
         before = self.keys(items)
@@ -503,6 +597,7 @@ class _Window:
         before = self.keys(self.read())
         if self.hands.press(way) is False:
             return None
+        self.page_before = before
         began = time.monotonic()
         found = self.until(lambda now: _pick(self.new(now, before), _DELETE | _CANCEL), OPEN_S)
         # How long the app took to show the event's own page with its Delete (the real Teams: about two seconds between
@@ -511,12 +606,34 @@ class _Window:
         if found is None:
             log.info("%s: delete: the event's own page showed no Delete in %.1f s", NAME, shown - began)
             return None
-        values = [str(e.value or "") for e in self.hands.fields(self.hwnd) if e.role in ("field", "combobox")]
-        log.info("%s: delete: the event's own page showed its Delete (a %s) after %.1f s; its fields were read in %.1f s",
-                 NAME, found.role, shown - began, time.monotonic() - shown)
+        fields = list(self.hands.fields(self.hwnd))
+        values = [str(e.value or "") for e in fields if e.role in ("field", "combobox")]
+        # The other people in the event may show here and nowhere else (its card named none, and the app's question
+        # may say "Delete event?" and no more): read before its Delete is pressed.
+        self.page_guests = _page_guests(self.new(self.page.items, before), fields, self.title)
+        log.info("%s: delete: the event's own page showed its Delete (a %s) after %.1f s; its fields were read in %.1f s; "
+                 "other people on it: %s", NAME, found.role, shown - began, time.monotonic() - shown,
+                 self.page_guests or "none seen")
         named = any(normalize(v) == normalize(self.title) for v in values) or any(
             cc.title_in(i.name, self.title) for i in self.new(self.page.items, before))
         return found if named else None
+
+    def _shut_page(self, delete: Any) -> bool:
+        """The event's own page, which Voxling opened and changed nothing on, shut again with its own Close (or Back,
+        or Cancel, or Discard): one press of a button, and no answer to anything it asks. True when its Delete is
+        off the window afterwards."""
+        if self.page_before is None:
+            return False
+        new = [i for i in self.new(self.read(), self.page_before) if i.role == "button" and i.enabled]
+        shut = next((i for names in _SHUT for i in new if _flat(i.name) in names), None)
+        if shut is None or self.hands.press(shut) is False:
+            log.info("%s: delete: the event's own page was left open (no Close on it that could be pressed)", NAME)
+            return False
+        key = (delete.role, delete.name)
+        gone = bool(self.until(lambda now: key not in {(i.role, i.name) for i in self.new(now, self.page_before)}, OPEN_S))
+        log.info("%s: delete: the event's own page was %s", NAME, "shut again" if gone else "asked to shut, and is still open")
+        self.page_before = None
+        return gone
 
     def _answer(self, before: set[tuple]) -> str:
         """After Delete was pressed: the app's own questions (this one or the series, "Delete event?"), answered as
@@ -528,15 +645,29 @@ class _Window:
         while time.monotonic() < min(self.end, last + GONE_S):
             items = self.read()
             fresh = [i for i in self.new(items, before) if (i.role, i.name) not in self.pressed]
-            keep = _pick(fresh, _KEEP)
-            texts = " ".join(normalize(i.name) for i in fresh)
-            if keep is not None and not self.plan.get("guests") and (
-                    _GUESTS.search(texts.replace(normalize(self.title), " ")) or _pick(fresh, _CANCEL) is not None):
-                self.hands.press(keep)
+            keep = self._keep(self.new(items, before), fresh)
+            # What the question says, without its own answers and without the event's name.
+            said = " ".join(normalize(i.name) for i in fresh if _flat(i.name) not in _KEEP | _AGREE | _DONT_SEND
+                            ).replace(normalize(self.title), " ")
+            quiet = keep if keep is not None else _pick(fresh, _DONT_SEND)
+            if quiet is not None and not self.plan.get("guests") and (
+                    _tells_people(said) or _pick(fresh, _CANCEL) is not None or _pick(fresh, _DONT_SEND) is not None):
+                # Other people would hear of it, and the user's yes did not name them: the answer is the one that
+                # tells nobody. A plain "No" or "Don't send" can be the app's "delete it and tell nobody": then the
+                # event goes, and only the calendar can say so.
+                quiet = _pick(fresh, _DONT_SEND) or quiet
+                log.info("%s: delete: the app's question says that other people are told; its answer that tells nobody "
+                         "was pressed (a %s of %d word(s))", NAME, quiet.role, len(quiet.name.split()))
+                self.hands.press(quiet)
+                if _flat(quiet.name) in _NO and self._went():
+                    self.left = True
+                    return "quiet"
                 return "told"
             this, every = _pick(fresh, _THIS), _pick(fresh, _ALL)
+            which = self.plan.get("which")
+            if every is not None and this is None and which == "all" and keep is not None:
+                this = every  # the one button that says "all": the choice is that button
             if this is not None and every is not None:
-                which = self.plan.get("which")
                 if not which:
                     if keep is not None:
                         self.hands.press(keep)
@@ -551,8 +682,20 @@ class _Window:
                 if not taken or choice.role != "radio":
                     time.sleep(GAP_S)
                     continue
+            if keep is not None and which != "all" and (_all_of_them(said) or (not which and _SERIES.search(said))):
+                # The question speaks of the series, and the user's yes was for one event (or said nothing of a
+                # series): it is kept. Asked "this one or all" where they have not said; stopped where they said
+                # "this one" and the app would take them all.
+                self.hands.press(keep)
+                if not which:
+                    return "series"
+                raise Stuck("the app's question says that every event of the series would be deleted, and only this one "
+                            "was asked for: Voxling pressed its Cancel")
             agree, near, could = self._the_answer(self.new(items, before), fresh, keep)
-            held = agree is not None and time.monotonic() - self.answer_at < DOUBT_S
+            # One question is answered for one deletion: what the app asks after it (about the meeting's chat, or
+            # the same once more) is not Voxling's to answer. And a question that is not about deleting this event
+            # is not answered at all.
+            held = agree is not None and (self.answer_at > 0 or not self._ours(fresh, agree))
             if agree is not None and not held and (keep is not None or _tells(agree)):
                 self.answers += 1
                 log.info("%s: delete: answer %d to the app's own question, %.1f s after Delete: a %s of %d word(s), %s; "
@@ -573,6 +716,65 @@ class _Window:
                 return ""
             time.sleep(GAP_S)
         return ""
+
+    def _went(self) -> bool:
+        """After a "No" that may have deleted the event: did it leave the page? Three readings in a row without it
+        say yes; the event there for a second, reading after reading, says no."""
+        off = on = 0
+        began = time.monotonic()
+        while time.monotonic() < min(self.end, began + GONE_S):
+            self.read()
+            if self.away():
+                off, on = off + 1, 0
+                if off >= 3:
+                    return True
+            else:
+                off, on = 0, on + 1
+                if on >= 6 and time.monotonic() - began >= min(1.0, GONE_S / 2):
+                    return False
+            time.sleep(GAP_S)
+        return False
+
+    def _ours(self, fresh: list[Any], agree: Any) -> bool:
+        """Is the question that ``agree`` answers about deleting this event? Not when it names another one (a name in
+        quotation marks that is not this event's); and a bare "Yes", "OK" or "Continue" answers it only when its
+        words speak of deleting ("Discard changes?" and "Leave the meeting?" have a yes too)."""
+        words = [i.name for i in fresh if i is not agree and _flat(i.name) not in _KEEP | _AGREE]
+        for text in words:
+            for name in _QUOTED.findall(text):
+                if normalize(name) and not (cc.title_in(name, self.title) or normalize(name) == normalize(self.title)):
+                    log.info("%s: delete: a question that names something else is open: not answered", NAME)
+                    return False
+        told = bool(self.plan.get("guests")) and any(_tells_people(text) for text in words)  # the user said yes to that
+        if _flat(agree.name) in _BARE and not told and not any(_speaks_of_deleting(text) for text in words):
+            log.info("%s: delete: a question with a bare yes that does not speak of deleting is open: not answered", NAME)
+            return False
+        return True
+
+    def _keep(self, new: list[Any], fresh: list[Any]) -> Any:
+        """The "keep" button of the app's own question, among everything new that is named like one. A page shows
+        more of them than the question's: a notice with "OK" and "Close", a message's preview beside "Dismiss", the
+        Close of the event's own page, which reads as new when the page moves under the question. Each is tried
+        with what says yes beside it, and the question is the pair whose answer is a button and not a bare text (a
+        preview that says "ok"), then the one whose answer says what it does ("Delete", not a bare "OK"), then the
+        pair under words that speak of deleting, then the one listed last (a question is drawn over the page,
+        after it). With no pair at all, the first one listed, as before."""
+        best: tuple[tuple, Any] | None = None
+        for n, keep in enumerate(_named(fresh, _KEEP)):
+            answers = [i for i in _named([i for i in new if i is not keep], _AGREE | _CANCEL) if _beside(keep, i) is not None]
+            if not answers:
+                continue
+            kx, ky, kw, kh = keep.screen_rect
+            left = min([kx, *(i.screen_rect[0] for i in answers)])
+            right = max([kx + kw, *(i.screen_rect[0] + i.screen_rect[2] for i in answers)])
+            asks = any(i.role not in ("button", "link", "menuitem") and _speaks_of_deleting(i.name)
+                       and 0 <= ky - i.screen_rect[1] <= 12 * max(kh, 1)
+                       and i.screen_rect[0] < right and i.screen_rect[0] + i.screen_rect[2] > left
+                       for i in fresh if i is not keep and not any(i is a for a in answers))
+            rank = (any(i.role not in ("text", "row") for i in answers), any(_flat(i.name) not in _BARE for i in answers), asks, n)
+            if best is None or rank > best[0]:
+                best = (rank, keep)
+        return best[1] if best else _pick(fresh, _KEEP)
 
     def _the_answer(self, new: list[Any], fresh: list[Any], keep: Any) -> tuple[Any, bool, int]:
         """(the control that answers the app's own question with yes, whether it stands beside the question's "keep"
@@ -811,7 +1013,9 @@ def _through(window: _Window, look: Callable[[], Any]) -> tuple[str, Any]:
                 # A question of the app that is open now is answered before the calendar is looked at: the look
                 # clicks nothing and changes no view while one is open, and a press it sent would go on behind it.
                 state = window.answer_late() or ""
-            got = look() if not state else ""
+            got = look() if state in ("", "quiet") else ""
+            if state == "quiet" and _gone(got, window.plan) is False:
+                state = "told"  # its "No" closed the question and the event is there: nothing was changed
             if not state and got.state != "found":
                 late = window.answer_late()
                 if late is not None:
@@ -2117,6 +2321,8 @@ def _deleted(plan: dict[str, Any], ctx: SkillContext, seen: str, more: str = "")
 
 
 def _told_them(plan: dict[str, Any], sent: bool) -> str:
+    if plan.get("quiet"):
+        return " The app asked whether to tell the other people in it; Voxling answered no, so nobody was told."
     return " The other people in it were told that it is cancelled." if sent else \
         " No email went to the other people in it." if plan["app"] == "google" and plan["guests"] and not plan["invited"] else ""
 
@@ -2191,6 +2397,10 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if state == "stuck":
             return SkillResult(False, f"Not deleted yet: {got}. {_hand_over(plan, ctx, label, pressed=False)}", data,
                                error=NOT_DELETED)
+        if state == "quiet":
+            # The app asked whether the other people in it are to be told, Voxling answered with its "No", and the
+            # event left the page: deleted, and nobody was told. What the calendar shows now decides what is said.
+            plan = {**plan, "quiet": True}
         if state in ("told", "series"):  # the app said something the user was not asked about: ask, with that said
             question = _late_question(plan, state)
             _remember_question(ctx, action="delete", app=plan["app"], title=plan["title"],

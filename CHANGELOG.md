@@ -376,6 +376,29 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **Teams left on a chat no longer stops every calendar look.** With Teams on a chat or a channel, Voxling said
+  "a question is open there" and opened no calendar: a poll's Yes and No, or a meeting's Join beside Close, were
+  taken for a question by their names. A question now holds a look only when it lies over the page: its two
+  answers stand beside each other, cover something the page listed before them, and are not inside a message,
+  a list or a tree of the page.
+- **A deletion answers the question, not a notice beside it.** Of everything new on the page that looks like a
+  question (a notice with OK and Close, a message's preview beside Dismiss, the event page's own Delete and
+  Close), the one answered is the pair whose answer is a button that says Delete, under words about deleting,
+  listed last. Before, a notice's OK was pressed and the question was never answered.
+- **Opening Teams' Calendar: nothing is pressed that is not the button, or twice.** Another button that lies on
+  the Calendar button ("Unpin") is no longer pressed as if it were the button. A button that took its Toggle
+  and says it is on is given its time to show the calendar and is asked nothing more; one that is on already
+  is not toggled off. A menu of a dozen items now counts as a change of the window on a large page too, so
+  nothing more is pressed behind it.
+- **A deletion reads the app's question before it answers.** After you said yes to deleting one plain event,
+  Voxling answered yes to whatever the calendar app asked next. Now it reads the question first. If it says that
+  other people will be told (a cancellation, a notification, an email; in the five languages), or the event's
+  own page shows other people in it, nothing is pressed that tells them: Voxling keeps the event and asks you its
+  own question, which says so. If it asks only whether to tell them, the answer is no, and Voxling looks at the
+  calendar before it says what happened. A question about the whole series is kept and you are asked "this one
+  or all". A question that is not about deleting this event ("Discard changes?", one that names another event),
+  and a second question after the first, are left for you. On stand-ins only: the real-app check may not make an
+  event with guests.
 - **Teams' Calendar from another view, without a click.** With Teams on its
   Chat or Calls view a new event was saved and then "could not be seen on the
   calendar": Teams' Calendar button answered a press and did nothing. In real
@@ -383,8 +406,9 @@ draft releases.
   Voxling now asks the Calendar button for each of its own actions (press,
   Toggle, Select, Expand), does the same for the box around the button, and
   gives a Teams that was handed its Calendar link more time to draw its
-  calendar. Still no mouse click and no key is sent. Not yet tried on the real
-  Teams.
+  calendar. Still no mouse click and no key is sent. In the real Teams app the
+  button's Toggle opens the Calendar in about a second, so it is asked for
+  before Teams' link, which opened nothing there.
 - **Deleting a Teams event answers Teams' question once.** Teams asks "Delete
   event?" and Voxling pressed its Delete, then one more thing called Delete on
   the page behind it, which Teams answered with an error, so a deletion that

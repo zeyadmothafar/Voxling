@@ -163,7 +163,7 @@ def test_a_look_that_ran_out_of_time_says_so_also_when_it_put_the_view_back():
 def test_a_look_that_ended_in_time_is_not_out_of_time():
     third = at(DAY, "19:00", "20:00", "Standup")
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, day_button=True, extra=[
-        ("button", "Stay", (400, 300, 80, 30)), ("button", "Leave", (500, 300, 80, 30))])
+        ("button", "Stay", (10, 125, 80, 30)), ("button", "Leave", (100, 125, 80, 30))])  # over the bar
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=5.0)
     assert got.state == "unknown" and got.facts["held"] == "question" and not got.facts.get("out_of_time"), got
 

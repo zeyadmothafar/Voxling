@@ -322,7 +322,8 @@ TWO = [("Cancel", "Delete"), ("Cancel", "Delete event"), ("Don't cancel", "Cance
 
 
 def question(*names):
-    return [("button", name, (400 + 130 * n, 300, 120, 30)) for n, name in enumerate(names)]
+    # over the app's own bar, which every page of the stand-in lists first: a question lies over the page
+    return [("button", name, (10 + 130 * n, 125, 120, 30)) for n, name in enumerate(names)]
 
 
 @pytest.mark.parametrize("names", TWO, ids=[" / ".join(n) for n in TWO])
