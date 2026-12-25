@@ -115,6 +115,7 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
     "test_skills_office.py": {
         "test_private_mode_never_uses_outlook": _OUTLOOK, "test_save_as_xlsx_csv_pdf_and_in_place": _PATHS,
         "test_save_risks": _FOLDERS},
+    "test_teams_add_guest.py": {"test_keys_go_only_to_the_control_that_has_the_focus": _USER32},
     "test_teams_calendar_review.py": {
         "test_a_new_event_that_shows_behind_another_one_after_the_turn_is_found_in_the_first_look": _CALENDARS},
     "test_teams_calendar_second.py": dict.fromkeys((
