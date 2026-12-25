@@ -66,7 +66,7 @@
   },
   {
     "text": "Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.",
-    "where": "src/voxling/brain/computer_use.py:208"
+    "where": "src/voxling/brain/computer_use.py:209"
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
@@ -207,7 +207,7 @@
   },
   {
     "text": "Open Settings > Your key and paste your Gemini key.",
-    "where": "src/voxling/brain/decide.py:706, src/voxling/brain/live/gemini.py:1419, src/voxling/brain/live/gemini.py:825",
+    "where": "src/voxling/brain/decide.py:706, src/voxling/brain/live/gemini.py:1425, src/voxling/brain/live/gemini.py:831",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -255,7 +255,7 @@
   },
   {
     "text": "Finished, not confirmed",
-    "where": "src/voxling/brain/evidence.py:26, src/voxling/brain/live/session.py:3406",
+    "where": "src/voxling/brain/evidence.py:26, src/voxling/brain/live/session.py:3407",
     "note": "beside the orb and in History: Voxling did the steps but could not check that they worked Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -335,7 +335,7 @@
   },
   {
     "text": "That did not work.",
-    "where": "src/voxling/brain/executor.py:727, src/voxling/brain/loop.py:574, src/voxling/brain/workflows.py:1103",
+    "where": "src/voxling/brain/executor.py:727, src/voxling/brain/loop.py:579, src/voxling/brain/workflows.py:1103",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -430,7 +430,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:1021, src/voxling/brain/executor.py:1039, src/voxling/brain/executor.py:1147, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:543, src/voxling/brain/loop.py:576, src/voxling/brain/loop.py:688, src/voxling/brain/loop.py:766, src/voxling/brain/screen_worker.py:104, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:1021, src/voxling/brain/executor.py:1039, src/voxling/brain/executor.py:1147, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:693, src/voxling/brain/loop.py:771, src/voxling/brain/screen_worker.py:110, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -474,7 +474,7 @@
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:664, src/voxling/brain/live/session.py:1716, src/voxling/brain/live/session.py:1718",
+    "where": "src/voxling/brain/live/cascade.py:664, src/voxling/brain/live/session.py:1717, src/voxling/brain/live/session.py:1719",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -530,7 +530,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:100, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:836, src/voxling/brain/live/session.py:832, src/voxling/controller.py:1378, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:274",
+    "where": "src/voxling/brain/live/gemini.py:100, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:837, src/voxling/brain/live/session.py:833, src/voxling/controller.py:1378, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:274",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -630,37 +630,37 @@
   },
   {
     "text": "A part Voxling needs for conversations is missing.",
-    "where": "src/voxling/brain/live/gemini.py:828, src/voxling/brain/live/openai_realtime.py:888",
+    "where": "src/voxling/brain/live/gemini.py:834, src/voxling/brain/live/openai_realtime.py:893",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Reinstall Voxling, then try again.",
-    "where": "src/voxling/brain/live/gemini.py:829, src/voxling/brain/live/openai_realtime.py:889",
+    "where": "src/voxling/brain/live/gemini.py:835, src/voxling/brain/live/openai_realtime.py:894",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google closed the conversation before it started.",
-    "where": "src/voxling/brain/live/gemini.py:911",
+    "where": "src/voxling/brain/live/gemini.py:917",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google did not answer in time.",
-    "where": "src/voxling/brain/live/gemini.py:914",
+    "where": "src/voxling/brain/live/gemini.py:920",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not reach Google.",
-    "where": "src/voxling/brain/live/gemini.py:916",
+    "where": "src/voxling/brain/live/gemini.py:922",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The live conversation stopped unexpectedly.",
-    "where": "src/voxling/brain/live/gemini.py:1026, src/voxling/brain/live/openai_realtime.py:1111",
+    "where": "src/voxling/brain/live/gemini.py:1032, src/voxling/brain/live/openai_realtime.py:1116",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "No Google (Gemini) key is saved.",
-    "where": "src/voxling/brain/live/gemini.py:1418, src/voxling/brain/live/gemini.py:824",
+    "where": "src/voxling/brain/live/gemini.py:1424, src/voxling/brain/live/gemini.py:830",
     "note": "Error message, shown to the user in a notice."
   },
   {
@@ -795,27 +795,27 @@
   },
   {
     "text": "OpenAI closed the conversation before it started.",
-    "where": "src/voxling/brain/live/openai_realtime.py:961",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "OpenAI did not answer in time.",
-    "where": "src/voxling/brain/live/openai_realtime.py:964",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "Voxling could not reach OpenAI.",
     "where": "src/voxling/brain/live/openai_realtime.py:966",
     "note": "Error message, shown to the user in a notice."
   },
   {
+    "text": "OpenAI did not answer in time.",
+    "where": "src/voxling/brain/live/openai_realtime.py:969",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
+    "text": "Voxling could not reach OpenAI.",
+    "where": "src/voxling/brain/live/openai_realtime.py:971",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "No OpenAI key is saved.",
-    "where": "src/voxling/brain/live/openai_realtime.py:1645, src/voxling/brain/live/openai_realtime.py:884",
+    "where": "src/voxling/brain/live/openai_realtime.py:1650, src/voxling/brain/live/openai_realtime.py:889",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Open Settings > Your key and paste your OpenAI key.",
-    "where": "src/voxling/brain/live/openai_realtime.py:1646, src/voxling/brain/live/openai_realtime.py:885",
+    "where": "src/voxling/brain/live/openai_realtime.py:1651, src/voxling/brain/live/openai_realtime.py:890",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -840,132 +840,132 @@
   },
   {
     "text": "The conversation service did not answer in time.",
-    "where": "src/voxling/brain/live/session.py:831",
+    "where": "src/voxling/brain/live/session.py:832",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:836",
+    "where": "src/voxling/brain/live/session.py:837",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:855",
+    "where": "src/voxling/brain/live/session.py:856",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:856",
+    "where": "src/voxling/brain/live/session.py:857",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Something went wrong inside Voxling, so the conversation ended.",
-    "where": "src/voxling/brain/live/session.py:889, src/voxling/controller.py:1233",
+    "where": "src/voxling/brain/live/session.py:890, src/voxling/controller.py:1233",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new one. The details are in the log file.",
-    "where": "src/voxling/brain/live/session.py:890, src/voxling/controller.py:1234",
+    "where": "src/voxling/brain/live/session.py:891, src/voxling/controller.py:1234",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1496",
+    "where": "src/voxling/brain/live/session.py:1497",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1496",
+    "where": "src/voxling/brain/live/session.py:1497",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1830",
+    "where": "src/voxling/brain/live/session.py:1831",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1831",
+    "where": "src/voxling/brain/live/session.py:1832",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1834",
+    "where": "src/voxling/brain/live/session.py:1835",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/voxling/brain/live/session.py:1835",
+    "where": "src/voxling/brain/live/session.py:1836",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1841",
+    "where": "src/voxling/brain/live/session.py:1842",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling kept answering in the wrong language, so you didn't hear it.",
-    "where": "src/voxling/brain/live/session.py:2181",
+    "where": "src/voxling/brain/live/session.py:2182",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Ask again, or choose your language in Settings > Voice.",
-    "where": "src/voxling/brain/live/session.py:2182",
+    "where": "src/voxling/brain/live/session.py:2183",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:2571",
+    "where": "src/voxling/brain/live/session.py:2572",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:3196, src/voxling/controller.py:1683, src/voxling/controller.py:1690",
+    "where": "src/voxling/brain/live/session.py:3197, src/voxling/controller.py:1683, src/voxling/controller.py:1690",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:3221, src/voxling/brain/live/session.py:3407, src/voxling/ui/widgets.py:3653",
+    "where": "src/voxling/brain/live/session.py:3222, src/voxling/brain/live/session.py:3408, src/voxling/ui/widgets.py:3653",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:3821, src/voxling/brain/live/session.py:3404",
+    "where": "src/voxling/brain/live/session.py:3822, src/voxling/brain/live/session.py:3405",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Still to do: {left}. Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:3822",
+    "where": "src/voxling/brain/live/session.py:3823",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {left} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:3823, src/voxling/brain/live/session.py:3405",
+    "where": "src/voxling/brain/live/session.py:3824, src/voxling/brain/live/session.py:3406",
     "note": "Hint under a notice or an error: what the user can do about it. Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:4673",
+    "where": "src/voxling/brain/live/session.py:4674",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:4674",
+    "where": "src/voxling/brain/live/session.py:4675",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:4680",
+    "where": "src/voxling/brain/live/session.py:4681",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:4681",
+    "where": "src/voxling/brain/live/session.py:4682",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:4947, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
+    "where": "src/voxling/brain/live/session.py:4957, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -990,252 +990,252 @@
   },
   {
     "text": "Clicking",
-    "where": "src/voxling/brain/live/tools.py:969",
+    "where": "src/voxling/brain/live/tools.py:971",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:969",
+    "where": "src/voxling/brain/live/tools.py:971",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Double-clicking",
-    "where": "src/voxling/brain/live/tools.py:970",
+    "where": "src/voxling/brain/live/tools.py:972",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Double-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:970",
+    "where": "src/voxling/brain/live/tools.py:972",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Right-clicking",
-    "where": "src/voxling/brain/live/tools.py:971",
+    "where": "src/voxling/brain/live/tools.py:973",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Right-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:971",
+    "where": "src/voxling/brain/live/tools.py:973",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Middle-clicking",
-    "where": "src/voxling/brain/live/tools.py:972",
+    "where": "src/voxling/brain/live/tools.py:974",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Middle-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:972",
+    "where": "src/voxling/brain/live/tools.py:974",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Triple-clicking",
-    "where": "src/voxling/brain/live/tools.py:973",
+    "where": "src/voxling/brain/live/tools.py:975",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Triple-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:973",
+    "where": "src/voxling/brain/live/tools.py:975",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Typing",
-    "where": "src/voxling/brain/live/tools.py:974",
+    "where": "src/voxling/brain/live/tools.py:976",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Typing {what}",
-    "where": "src/voxling/brain/live/tools.py:974",
+    "where": "src/voxling/brain/live/tools.py:976",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pasting",
-    "where": "src/voxling/brain/live/tools.py:975",
+    "where": "src/voxling/brain/live/tools.py:977",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pasting {what}",
-    "where": "src/voxling/brain/live/tools.py:975",
+    "where": "src/voxling/brain/live/tools.py:977",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing",
-    "where": "src/voxling/brain/live/tools.py:976",
+    "where": "src/voxling/brain/live/tools.py:978",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pressing {what}",
-    "where": "src/voxling/brain/live/tools.py:976",
+    "where": "src/voxling/brain/live/tools.py:978",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Scrolling",
-    "where": "src/voxling/brain/live/tools.py:977",
+    "where": "src/voxling/brain/live/tools.py:979",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Scrolling {what}",
-    "where": "src/voxling/brain/live/tools.py:977",
+    "where": "src/voxling/brain/live/tools.py:979",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Opening",
-    "where": "src/voxling/brain/live/tools.py:978",
+    "where": "src/voxling/brain/live/tools.py:980",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Opening {what}",
-    "where": "src/voxling/brain/live/tools.py:978",
+    "where": "src/voxling/brain/live/tools.py:980",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Moving",
-    "where": "src/voxling/brain/live/tools.py:979",
+    "where": "src/voxling/brain/live/tools.py:981",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Moving {what}",
-    "where": "src/voxling/brain/live/tools.py:979",
+    "where": "src/voxling/brain/live/tools.py:981",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Focusing",
-    "where": "src/voxling/brain/live/tools.py:980",
+    "where": "src/voxling/brain/live/tools.py:982",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Focusing {what}",
-    "where": "src/voxling/brain/live/tools.py:980",
+    "where": "src/voxling/brain/live/tools.py:982",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Dragging",
-    "where": "src/voxling/brain/live/tools.py:981",
+    "where": "src/voxling/brain/live/tools.py:983",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Dragging {what}",
-    "where": "src/voxling/brain/live/tools.py:981",
+    "where": "src/voxling/brain/live/tools.py:983",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Waiting",
-    "where": "src/voxling/brain/live/tools.py:982",
+    "where": "src/voxling/brain/live/tools.py:984",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Waiting {what}",
-    "where": "src/voxling/brain/live/tools.py:982",
+    "where": "src/voxling/brain/live/tools.py:984",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Showing",
-    "where": "src/voxling/brain/live/tools.py:983",
+    "where": "src/voxling/brain/live/tools.py:985",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Showing {what}",
-    "where": "src/voxling/brain/live/tools.py:983",
+    "where": "src/voxling/brain/live/tools.py:985",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Holding",
-    "where": "src/voxling/brain/live/tools.py:984",
+    "where": "src/voxling/brain/live/tools.py:986",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Holding {what}",
-    "where": "src/voxling/brain/live/tools.py:984",
+    "where": "src/voxling/brain/live/tools.py:986",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Releasing",
-    "where": "src/voxling/brain/live/tools.py:985",
+    "where": "src/voxling/brain/live/tools.py:987",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Releasing {what}",
-    "where": "src/voxling/brain/live/tools.py:985",
+    "where": "src/voxling/brain/live/tools.py:987",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pointing",
-    "where": "src/voxling/brain/live/tools.py:986",
+    "where": "src/voxling/brain/live/tools.py:988",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pointing {what}",
-    "where": "src/voxling/brain/live/tools.py:986",
+    "where": "src/voxling/brain/live/tools.py:988",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Circling",
-    "where": "src/voxling/brain/live/tools.py:987",
+    "where": "src/voxling/brain/live/tools.py:989",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Circling {what}",
-    "where": "src/voxling/brain/live/tools.py:987",
+    "where": "src/voxling/brain/live/tools.py:989",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Highlighting",
-    "where": "src/voxling/brain/live/tools.py:988",
+    "where": "src/voxling/brain/live/tools.py:990",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Highlighting {what}",
-    "where": "src/voxling/brain/live/tools.py:988",
+    "where": "src/voxling/brain/live/tools.py:990",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Drawing",
-    "where": "src/voxling/brain/live/tools.py:989",
+    "where": "src/voxling/brain/live/tools.py:991",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Drawing {what}",
-    "where": "src/voxling/brain/live/tools.py:989",
+    "where": "src/voxling/brain/live/tools.py:991",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Clearing",
-    "where": "src/voxling/brain/live/tools.py:990",
+    "where": "src/voxling/brain/live/tools.py:992",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clearing {what}",
-    "where": "src/voxling/brain/live/tools.py:990",
+    "where": "src/voxling/brain/live/tools.py:992",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1942",
+    "where": "src/voxling/brain/live/tools.py:1944",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2836, src/voxling/brain/live/tools.py:2924, src/voxling/brain/live/tools.py:2806",
+    "where": "src/voxling/brain/live/tools.py:2865, src/voxling/brain/live/tools.py:2953, src/voxling/brain/live/tools.py:2835",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:4381",
+    "where": "src/voxling/brain/live/tools.py:4410",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:4513",
+    "where": "src/voxling/brain/live/tools.py:4542",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4578, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4607, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:5113",
+    "where": "src/voxling/brain/live/tools.py:5142",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -1341,86 +1341,86 @@
   },
   {
     "text": "Voxling could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.",
-    "where": "src/voxling/brain/loop.py:80"
+    "where": "src/voxling/brain/loop.py:85"
   },
   {
     "text": "Something went wrong.",
-    "where": "src/voxling/brain/loop.py:381",
+    "where": "src/voxling/brain/loop.py:386",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Voxling hit an internal error ({error}).",
-    "where": "src/voxling/brain/loop.py:407",
+    "where": "src/voxling/brain/loop.py:412",
     "note": "How a request ended, shown with the task in the panel and in History. Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "The details are in the log file.",
-    "where": "src/voxling/brain/loop.py:408, src/voxling/controller.py:1418",
+    "where": "src/voxling/brain/loop.py:413, src/voxling/controller.py:1418",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Waiting for your answer",
-    "where": "src/voxling/brain/loop.py:454, src/voxling/ui/history.py:41",
+    "where": "src/voxling/brain/loop.py:459, src/voxling/ui/history.py:41",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Stopped",
-    "where": "src/voxling/brain/loop.py:456, src/voxling/brain/workflows.py:1263, src/voxling/controller.py:1073",
+    "where": "src/voxling/brain/loop.py:461, src/voxling/brain/workflows.py:1263, src/voxling/controller.py:1073",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Done.",
-    "where": "src/voxling/brain/loop.py:577, src/voxling/brain/loop.py:818, src/voxling/brain/loop.py:813",
+    "where": "src/voxling/brain/loop.py:582, src/voxling/brain/loop.py:823, src/voxling/brain/loop.py:818",
     "note": "How a request ended, shown with the task in the panel and in History. {done} is what Voxling did, such as \"Moved the chart.\""
   },
   {
     "text": "{done} I could not confirm that it worked.",
-    "where": "src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:813",
+    "where": "src/voxling/brain/loop.py:586, src/voxling/brain/loop.py:818",
     "note": "How a request ended, shown with the task in the panel and in History. {done} is what Voxling did, such as \"Set the volume to 40%.\" Placeholders {done} are filled in by Voxling: keep them, you may move them. {done} is what Voxling did, such as \"Moved the chart.\""
   },
   {
     "text": "I ran out of steps before finishing.",
-    "where": "src/voxling/brain/loop.py:690",
+    "where": "src/voxling/brain/loop.py:695",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "That was taking too long, so I stopped.",
-    "where": "src/voxling/brain/loop.py:692",
+    "where": "src/voxling/brain/loop.py:697",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Looking at the screen",
-    "where": "src/voxling/brain/loop.py:697",
+    "where": "src/voxling/brain/loop.py:702",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Thinking",
-    "where": "src/voxling/brain/loop.py:697, src/voxling/ui/panel.py:92, src/voxling/ui/shell_live.py:48",
+    "where": "src/voxling/brain/loop.py:702, src/voxling/ui/panel.py:92, src/voxling/ui/shell_live.py:48",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). a one-word state beside the name Voxling at the top of the panel the live button; best under ~22 characters"
   },
   {
     "text": "Checking the result",
-    "where": "src/voxling/brain/loop.py:782",
+    "where": "src/voxling/brain/loop.py:787",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "I am not sure it worked. A check of the screen says: {reason}.",
-    "where": "src/voxling/brain/loop.py:799",
+    "where": "src/voxling/brain/loop.py:804",
     "note": "How a request ended, shown with the task in the panel and in History. {reason} is what a quick look at the screen found, in the model's words Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "I did not get any steps I could carry out.",
-    "where": "src/voxling/brain/loop.py:825",
+    "where": "src/voxling/brain/loop.py:830",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "I got stuck repeating the same step without any effect.",
-    "where": "src/voxling/brain/loop.py:851",
+    "where": "src/voxling/brain/loop.py:856",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Type into the password field",
-    "where": "src/voxling/brain/loop.py:948, src/voxling/brain/loop.py:566, src/voxling/brain/loop.py:1001",
+    "where": "src/voxling/brain/loop.py:953, src/voxling/brain/loop.py:571, src/voxling/brain/loop.py:1006",
     "note": "a step in the panel's list of what Voxling did"
   },
   {
@@ -2163,12 +2163,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/voxling/brain/screen_worker.py:105",
+    "where": "src/voxling/brain/screen_worker.py:111",
     "note": "a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:763",
+    "where": "src/voxling/brain/screen_worker.py:795",
     "note": "why a step did not work, shown under the step"
   },
   {
