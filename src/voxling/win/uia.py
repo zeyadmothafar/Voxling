@@ -1387,6 +1387,175 @@ class UIAElements:
         except Exception:  # noqa: BLE001 - "cannot tell"
             return []
 
+    def kin(self, element: Element, limit: int = 3) -> list[Element]:
+        """What wraps ``element`` at its own place, and what it wraps there: its parents and its children in the raw
+        tree whose rectangle is the control's own within a few pixels, the nearest first, up to ``limit``. A web
+        page often draws one button as a box in a box, and only one of them takes an action. ``[]`` when none.
+
+        Reads only. Each comes back as an ``Element`` that ``act`` takes; never a field, never a password's.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return self._submit(lambda ctx: self._kin(ctx, ref, int(limit)), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return []
+
+    @staticmethod
+    def _kin(ctx: _Ctx, ref: _Ref, limit: int) -> list[Element]:
+        out: list[Element] = []
+        try:
+            r = ref.el.CurrentBoundingRectangle
+            box = (int(r.left), int(r.top), int(r.right), int(r.bottom))
+            if box[2] <= box[0] or box[3] <= box[1]:
+                return []
+            slack = max(6, min(box[2] - box[0], box[3] - box[1]) // 5)
+
+            def same(el: Any) -> tuple[int, int, int, int] | None:
+                k = el.CurrentBoundingRectangle
+                got = (int(k.left), int(k.top), int(k.right), int(k.bottom))
+                return got if all(abs(a - b) <= slack for a, b in zip(got, box)) else None
+
+            def add(el: Any, got: tuple[int, int, int, int]) -> None:
+                ct = el.CurrentControlType
+                if el.CurrentIsPassword or ct in (CT_EDIT, CT_DOCUMENT) or ct in _SKIP_TYPES:
+                    return
+                role = _ROLE_BY_TYPE.get(ct, "group")
+                rect = (got[0], got[1], got[2] - got[0], got[3] - got[1])
+                name = _WS.sub(" ", str(el.CurrentName or "")).strip()[:NAME_MAX]
+                out.append(Element(len(out) + 1, role, name, enabled=bool(el.CurrentIsEnabled), rect=rect, screen_rect=rect,
+                                   ref=_Ref(el, ref.hwnd, rect, 0, role, name, False)))
+
+            walker = ctx.auto.RawViewWalker
+            cursor = walker.GetParentElement(ref.el)
+            for _ in range(2):
+                got = same(cursor) if cursor else None
+                if got is None:
+                    break
+                add(cursor, got)
+                cursor = walker.GetParentElement(cursor)
+            cursor = ref.el
+            for _ in range(2):
+                found = cursor.FindAll(ctx.U.TreeScope_Children, ctx.auto.RawViewCondition)
+                nxt = None
+                for i in range(min(int(found.Length if found else 0), 8)):
+                    child = found.GetElement(i)
+                    got = same(child)
+                    if got is not None:
+                        add(child, got)
+                        nxt = child
+                        break
+                if nxt is None:
+                    break
+                cursor = nxt
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        return out[:limit]
+
+    def patterns(self, element: Element) -> list[str]:
+        """Which of its own actions ``element`` lists now: of "Invoke", "Toggle", "SelectionItem", "ExpandCollapse"
+        and "LegacyIAccessible". Reads only; ``[]`` when that cannot be established."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+
+        def read(ctx: _Ctx) -> list[str]:
+            out = []
+            for name in ("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "LegacyIAccessible"):
+                try:
+                    if ctx.pattern(ref.el, name) is not None:
+                        out.append(name)
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+            return out
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def key_names(self, element: Element) -> dict[str, str]:
+        """The keys the element itself says it takes: {"accelerator": "Ctrl+4", "access": "Alt+C"}, each only where
+        the app gives one. Reads only; ``{}`` when it gives none or that cannot be established."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return {}
+
+        def read(ctx: _Ctx) -> dict[str, str]:
+            out: dict[str, str] = {}
+            for key, name in (("accelerator", "CurrentAcceleratorKey"), ("access", "CurrentAccessKey")):
+                try:
+                    text = _WS.sub(" ", str(getattr(ref.el, name) or "")).strip()[:24]
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+                if text:
+                    out[key] = text
+            return out
+
+        try:
+            return dict(self._submit(read, 3.0) or {})
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def has_focus(self, element: Element) -> bool | None:
+        """Is the keyboard focus on this very element now (the same element, not one like it)? None when that cannot
+        be established. Reads only.
+
+        Two readings, and either says yes: the element that has the focus on this desktop is this one; or the element
+        says of itself that it has the keyboard focus, which a web page's control says when it is the focused one of
+        its page while another window is in front (a key that is posted to the page's window goes to that one)."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+
+        def read(ctx: _Ctx) -> bool | None:
+            known = False
+            try:
+                el = ctx.auto.GetFocusedElement()
+                known = True
+                if el and ctx.auto.CompareElements(el, ref.el):
+                    return True
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            try:
+                return bool(ref.el.CurrentHasKeyboardFocus)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                return False if known else None
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def key_window(self, element: Element) -> int:
+        """The window of the element's own program that takes its keys: the nearest thing around it that has a window
+        handle of its own, inside the element's top-level window. 0 when there is none. Reads only."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return 0
+
+        def read(ctx: _Ctx) -> int:
+            w32 = _w32()
+            try:
+                walker = ctx.auto.RawViewWalker
+                cursor = ref.el
+                for _ in range(40):
+                    handle = int(cursor.CurrentNativeWindowHandle or 0)
+                    if handle:
+                        return handle if w32.root(handle) == ref.hwnd else 0
+                    cursor = walker.GetParentElement(cursor)
+                    if not cursor:
+                        break
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            return 0
+
+        try:
+            return int(self._submit(read, 3.0) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
     def parents(self, element: Element, limit: int = 6) -> list[tuple[str, str]]:
         """What ``element`` is inside of, the nearest first: (role, name) of up to ``limit`` of its parents in the raw
         tree, as far as the app tells them. ``[]`` when that cannot be established.
