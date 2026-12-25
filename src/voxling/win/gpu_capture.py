@@ -58,11 +58,31 @@ DXGI_MODE_ROTATION_UNSPECIFIED = 0
 DXGI_MODE_ROTATION_IDENTITY = 1
 
 MAX_RECTS = 48  # more changed rectangles than this are folded into their bounding box
+LOCK_S = 2.0  # how long a grab waits for the one before it (they take 5 to 50 ms, a new session up to about 0.5 s)
 FIRST_FRAME_MS = 250  # a new duplication or session: how long to wait for its first picture
 
 
 class GpuCaptureError(RuntimeError):
     """This backend cannot capture (now or at all); the caller falls back to the next one."""
+
+
+class GpuBusy(GpuCaptureError):
+    """Another grab has held the GPU capture for ``LOCK_S``: Windows is not answering it."""
+
+
+class _InTurn:
+    """The lock of a GPU capture, waited for ``LOCK_S`` at most: a grab that never comes back must not take every
+    later one, the closing of the capture and with them all of Voxling's looks at the screen down too."""
+
+    def __init__(self, lock) -> None:
+        self.lock = lock
+
+    def __enter__(self) -> None:
+        if not self.lock.acquire(timeout=LOCK_S):
+            raise GpuBusy("an earlier grab has not come back")
+
+    def __exit__(self, *_exc) -> None:
+        self.lock.release()
 
 
 class NoPictureYet(GpuCaptureError):
@@ -552,7 +572,7 @@ class DxgiCapture:
         raise GpuCaptureError(f"no DXGI output at {rect}")
 
     def grab(self, display_rect: Rect, box: Rect, after: int | None = None, wait_ms: int = 0) -> Grabbed:
-        with self._lock:
+        with _InTurn(self._lock):
             out = self._find(display_rect)
             try:
                 return out.grab(box, after, wait_ms)
@@ -572,7 +592,7 @@ class DxgiCapture:
                     ignore: list[Rect] | None = None) -> bool:
         end = time.monotonic() + timeout_s
         while True:  # in slices, so a grab from another thread (a live frame) is not held up
-            with self._lock:
+            with _InTurn(self._lock):
                 out = self._find(display_rect)
                 if not out.have:
                     raise NoPictureYet("nothing drawn yet")
@@ -586,10 +606,13 @@ class DxgiCapture:
                 return False
 
     def close(self) -> None:
-        with self._lock:
-            for rect in list(self._outputs):
-                self._drop(rect)
-            self._gpus.clear()
+        try:
+            with _InTurn(self._lock):
+                for rect in list(self._outputs):
+                    self._drop(rect)
+                self._gpus.clear()
+        except GpuBusy:
+            pass  # in use by a grab that hangs: let go with it
 
 
 # --------------------------------------------------------------------------- Windows Graphics Capture
@@ -810,7 +833,7 @@ class WgcCapture:
         return src
 
     def grab(self, display_rect: Rect, box: Rect, after: int | None = None, wait_ms: int = 0) -> Grabbed:
-        with self._lock:
+        with _InTurn(self._lock):
             src = self._source(display_rect)
             try:
                 return src.grab(box, after, wait_ms)
@@ -824,7 +847,7 @@ class WgcCapture:
     def grab_window(self, hwnd: int, wait_ms: int = FIRST_FRAME_MS) -> Grabbed:
         """One window's own pixels, even where it is covered (a session made for this grab).
         Not used for sharing: a window's menus and dialogs are other windows and would be missing."""
-        with self._lock:
+        with _InTurn(self._lock):
             _init_apartment()
             item = _winrt().cap_interop.create_for_window(int(hwnd))
             src = _WgcSource(self.gpu, self.winrt_device, item, (0, 0))
@@ -834,7 +857,10 @@ class WgcCapture:
                 src.close()
 
     def close(self) -> None:
-        with self._lock:
-            for src in self._sources.values():
-                src.close()
-            self._sources.clear()
+        try:
+            with _InTurn(self._lock):
+                for src in self._sources.values():
+                    src.close()
+                self._sources.clear()
+        except GpuBusy:
+            pass  # in use by a grab that hangs: let go with it

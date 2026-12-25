@@ -13,6 +13,63 @@ updated.
 
 ---
 
+## 2026-12-25: "Open a video and make it full screen" was done, and then Voxling looked frozen
+Status: Fixed on branch `claude/video-freeze-592317`, not merged. Whole suite: 16,433 passed
+and 2 failed, both settled (under "Tests").
+**Seen** (`voxling.log`, 15:24). The video was full screen and the quick check of the job said so with 0.958 at 15:24:36. Then
+nothing for 21 s; the conversation's connection dropped (1006) at 15:24:57 and came back at 15:24:59; the job was still
+"checking" when the user ended the conversation at 15:25:18 (`check 45.9 s`).
+
+**Why** (the first guess, a blocked event loop, was wrong).
+- *The PC had no internet for about 20 s.* Windows' own event log: name lookups timed out at 15:24:38 and 15:24:50, the
+  connectivity of the network went from "internet" to "local" at 15:24:46 to 15:24:48 and back at 15:24:56 to 15:24:57. The live
+  connection fits that and not a blocked loop: Google still held it after the drop (1008 "already connected"), so no close ever
+  reached it, and the drop is not at a time a missed ping would give.
+- *The last check had no limit.* The decision model's yes counts alone from 0.97. 0.958 went to the slower model for the last
+  word (`screen_worker.model_checker`, `slow`), whose stream only had the HTTP client's 120 s read limit. Its connection died with
+  the network and stayed dead when the network was back: 41 of the 45.9 s.
+- *Nothing said so.* The orb went on showing the job until the socket gave up.
+- *The loop was not blocked for long:* its watchdog (8 s) logged nothing. That alone was no proof: a call that keeps Python's lock
+  stops the watchdog as well, and then there was no line either. It is logged now.
+- *What was not the cause and could have been* (each reproduced with a stand-in): a capture that Windows never answers hung the
+  worker for good; one a second from the live frames used up the threads that `asyncio.to_thread` shares among all of Voxling, and
+  then every tool waited for ever; a grab stuck in DXGI kept its lock, so every later grab, and closing it, hung too; the worker
+  cut, shrank and packed its pictures on the loop, so pings and audio waited for that at each look.
+
+**What changed.**
+- *The end of a job* (`brain/screen_worker.py`). Quick check (3 s at most) 0.97 or more: done. 0.90 to 0.97: the slower model has 4 s
+  to say otherwise and its no stands; no answer, and the quick yes stands (on the labelled set done cases score 0.967 to 0.995 and
+  not-done ones 0.21 at most). Less, or no quick answer: the slower model has 8 s, and 8 s more on a new connection. So about 7 s after a
+  sure quick check, about 20 s at the very most (a model on this PC: 90 s). When nobody answers, the job ends as "could not check, it may be
+  done". It used to be told "not done yet", and the next step could have pressed full screen again, which ends it.
+- *A reply of the screen model:* 30 s, once more on a new connection, then the job ends plainly (120 s for a model on this PC).
+- *Looks* (`stall.look`, new): off the loop, on threads of their own, with a limit, and no more than 4 of one kind left behind.
+  Worker: a picture 5 s, tried twice; controls 2.5 s; the window in front 2 s. Conversation and typed tasks: a picture 7 s and 6 s,
+  controls 5 s, the window 2 s. A look that fails is told as such. The pictures are cut and packed on those threads too.
+- *GPU capture* (`win/gpu_capture.py`, `win/capture.py`): a grab waits 2 s for the one before it, then GDI takes over for 30 s.
+- *A typed task's look at its end* (`brain/loop.py`): 15 s (90 s on this PC).
+- *The orb* says "Reconnecting" once 2 s of the microphone wait to go out (`stalled` in `live/gemini.py`, `openai_realtime.py`).
+- *Watchdog* (`brain/stall.py`): 2.5 s instead of 8, and the first line names the call; every thread's stack after 8 s; the interface
+  thread is watched too (`ui/heartbeat.py`, new); "everything in Voxling stood still" when one call held up all threads (not when the
+  PC slept). Code locations only. In that last case the stacks are taken right after the call, so its name is likely, not certain.
+- *A control that went stale* was already looked for again once and not pressed again; now a test holds it.
+- *The reconnect* was right: one resume, one fresh session beside it, the resume refused, one session live, the job neither lost nor
+  run twice. A test plays that very order with a job running.
+
+**Tests:** `tests/test_video_freeze.py` (25; 19 fail without the fix, 6 hold what was right). The whole suite ran in six
+parts side by side without the real-window tests: 16,433 passed, 88 skipped, 2 failed.
+`test_audit2_skills.py::test_cancelling_a_command_ends_its_whole_process_tree` passes alone.
+`test_job_followups.py::test_a_done_said_while_the_job_runs_is_never_played_and_is_corrected` expected a note in the very instant
+the outcome was recorded; the note goes out 0.1 ms later, before and after this fix, and the test waits for it now (28 of 28). The
+real-window tests on their own: 45 of 46, and `test_scrolling_a_list_without_the_wheel` passes alone.
+**Not covered.** Whether DXGI or UI Automation hangs on a real full-screen video: tried with a page of our own
+in a browser of our own, but it could not be confirmed that the page was full screen and in front, so it proves nothing. The limits
+hold either way. Why the internet dropped just then is not
+known (a video that starts loading is a guess). Found on the way and left alone: `ScreenCapture.wait_change` calls
+`gpu_capture._qpc_frequency`, which is gone since `56371a9`, so a job always waits the full 0.35 s after a step.
+
+---
+
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `cfb5e43` at `3fae0a8` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google

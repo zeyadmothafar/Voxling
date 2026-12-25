@@ -23,6 +23,7 @@ Checked against each provider's documentation in December 2026.
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import re
@@ -530,6 +531,14 @@ class PlannerComputerUse:
         self.spec = spec
         self.model = split_spec(spec)[1]
         self.effort = effort
+
+    @functools.cached_property
+    def local(self) -> bool:
+        """A model on this PC: it gets more time for a reply than a service."""
+        try:
+            return getattr(self.make_provider(self.spec), "local", False) is True
+        except Exception:  # noqa: BLE001 - ``next`` says what is wrong with it
+            return False
 
     async def next(self, text: str, pictures: list[Picture]) -> Turn:
         from io import BytesIO
