@@ -738,7 +738,7 @@ class Executor:
             return page
         from ..core import guest_field
 
-        if not guest_field.calendar(ctx.window):
+        if not guest_field.may_hold(ctx.window):
             return None
         try:
             table = await asyncio.to_thread(self.elements.snapshot, ctx.frame, ctx.window.hwnd)

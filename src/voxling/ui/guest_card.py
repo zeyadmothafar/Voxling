@@ -185,7 +185,10 @@ class GuestCard(W.Window):
         self.has_keys = False  # the user clicked into a box: the card may have the keyboard
         self._answered = False
         self._armed = False  # "Yes" can be pressed: not in the first moment of a question (``ARM_MS``)
-        self._asked = 0  # how many questions this card has shown
+        self._arming = QTimer(self)  # one for the card, started again by each question, and gone with the card
+        self._arming.setSingleShot(True)
+        self._arming.setTimerType(Qt.TimerType.PreciseTimer)  # never early: a coarse one may be, by 5%
+        self._arming.timeout.connect(self._arm)
 
         root = QVBoxLayout(self.body)
         root.setContentsMargins(0, 0, 0, 0)
@@ -250,11 +253,7 @@ class GuestCard(W.Window):
         # At the leading side whatever script the title is in (a line of Latin letters would stand at the left).
         self.about.setAlignment((Qt.AlignmentFlag.AlignRight if self.isRightToLeft() else Qt.AlignmentFlag.AlignLeft)
                                 | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-        while self.list_lay.count():
-            item = self.list_lay.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
-        self.rows = []
+        self._drop_rows()
         rtl = self.isRightToLeft()
         for i, guest in enumerate(g for g in card.get("guests") or () if isinstance(g, dict)):
             row = _Row(i, guest, rtl)
@@ -269,10 +268,10 @@ class GuestCard(W.Window):
         self.emails = emails
         # A click that was on its way to the app underneath when the card came up approves nothing: "Yes" is not to
         # press yet. A yes that is spoken, and "No", do not wait for it.
-        self._asked += 1
+        self._arming.stop()
         self._armed = ARM_MS <= 0
         if not self._armed:
-            QTimer.singleShot(ARM_MS, lambda asked=self._asked: self._arm(asked))
+            self._arming.start(ARM_MS)
         self._update()
         self._fit()
         self._place()  # every question anew: this one may be longer, and the pointer may be on another screen now
@@ -281,8 +280,21 @@ class GuestCard(W.Window):
         if missing is not None:  # the guest who still needs an address is in sight, also in a long list
             self.area.ensureWidgetVisible(missing)
 
-    def _arm(self, asked: int) -> None:
-        if asked == self._asked and not self._answered:
+    def _drop_rows(self) -> None:
+        """Take down the guests of the question before. A box the user was typing in gives up the focus first, and
+        nothing of an old row reaches the card any more: the rows themselves go when Qt is back in its event loop."""
+        for row in self.rows:
+            row.box.clearFocus()
+            row.box.removeEventFilter(self)
+            row.changed.disconnect(self._changed)
+        self.rows = []
+        while self.list_lay.count():
+            item = self.list_lay.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+
+    def _arm(self) -> None:
+        if not self._answered:
             self._armed = True
             self._update()
 

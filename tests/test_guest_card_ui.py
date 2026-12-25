@@ -6,7 +6,7 @@ address is made up, at example.com.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -23,6 +23,8 @@ INVITES = "Google Calendar emails them the invitation when it is saved."
 def still(qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ui, "ARM_MS", 0)  # "Yes" can be pressed at once: the wait before it has tests of its own
     yield
+    # No event loop runs here, so what was told to go (``deleteLater``) would stay for some later test file to delete.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     motion.set_preference("system")
     i18n.set_language("en")
     qapp.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -51,6 +53,7 @@ def card(qapp):  # noqa: F811
     yield c
     c._answered = True
     c.close()
+    c.deleteLater()
     guest_card.drop("t-1")
 
 
@@ -241,6 +244,7 @@ def test_arabic_reads_right_to_left_and_an_address_stays_left_to_right(qapp):  #
     finally:
         c._answered = True
         c.close()
+        c.deleteLater()
         guest_card.drop("t-1")
 
 

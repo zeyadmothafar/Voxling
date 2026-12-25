@@ -16,7 +16,7 @@ updated.
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
-fifth review's fixes; reviewed five times; since the fourth review a guest card is approved
+fifth review's fixes; reviewed six times; since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -450,7 +450,9 @@ blocker and the routes around the skill. Its first three findings, fixed as one 
 guest", and the message of commit `44cd95b` said "not a screen job". Both were wrong: they were true of a call of the
 calendar skill, and a screen job never called it. What holds now: no call of the calendar skill, and no step through
 the safety gate on a calendar page this module knows, puts a guest on an event or saves one that holds a guest no
-pressed card named. What stays outside it, by decision or because it can't be seen:
+pressed card named. (Since the sixth review this sentence is narrower: what the gate covers and what it does not
+is said under "The sixth review, the gate made precise" below, and that is what holds.) What stays outside it, by
+decision or because it can't be seen:
 
 - a connected app (MCP) that has its own tool for making events: it is asked about as any tool of a connection is,
   with no guest card, and under Allow everything not at all (the review's finding 9: a session of its own, and what
@@ -467,7 +469,8 @@ pressed card named. What stays outside it, by decision or because it can't be se
   batch are judged on the page as it was before the first of them;
 - the strict side of the second lock: an event that had guests before, shown by address, is not saved by a screen job
   or `act` either (they are not "named by a pressed card of this request"). The skill itself changes such events with
-  its own hands; when it has to hand over, the job fills the page and the user presses Save.
+  its own hands; when it has to hand over, the job fills the page and the user presses Save. (Ended by the sixth
+  review: such an event is saved as before, see below.)
 
 Open for a decision: a screen job could be let to type exactly an address that a pressed card named (the registry is
 there), which would bring back the new guest for an event in Teams and Outlook. The review's rule (a) says no, so it
@@ -489,6 +492,8 @@ The whole suite as one run on `32dfeb6`: 15,004 passed, 35 skipped, 25 failed. F
 (`tests/test_gpu_capture.py`), which fail on this PC in the night as they did on a copy of `7748837`. The other 21 are
 tests of the Enter rule (`tests/test_enter_sends.py`, another session's) that the new gate rule failed, and none of
 the test files run before the commit had them. Fixed in `2384148`:
+
+(The sixth review replaced what follows: no title tells a page any more, and no word in a name a field.)
 
 - Seven were a fault of the new rule: every window of Teams and of Outlook was taken for the calendar, so a text box
   named "Add participants" or "Invite someone or dial a number" in a chat, and "Required" in a mail window, were
@@ -637,8 +642,136 @@ Teams (`tests/test_teams_calendar.py`) answered every question with yes, which n
 in it, so it now presses the guest card's button as the user does; and this branch's test of Teams on the web moved
 to `tests/test_guests_teams_web.py`, on main's own stand-in page, with one more test: nothing opens with guests
 before the card's button. Main's Teams tests, the calendar tests and the guest tests together on the merged tree:
-3,517 passed, 6 skipped (with the gate, Enter and typing tests). The whole suite as one run on the merge runs as
-this is committed: its counts come in a commit of this entry alone.
+3,517 passed, 6 skipped (with the gate, Enter and typing tests). The whole suite as one run on the merge (`71c61d3`):
+15,816 passed, 37 skipped, 4 failed: the four DXGI capture tests (`tests/test_gpu_capture.py`), which fail on this PC
+in the night. Run in one process here, it did not end in the access violation the main session saw in parts.
+
+**The sixth review, the gate made precise.** The sixth review (of `32dfeb6`) found the time fix sound and three
+blockers in `core/guest_field.py`: one route left open, and two kinds of refusal of ordinary work.
+
+1. *Tabs and line breaks inside typed text were not judged.* The keyboard turns a Tab in typed text into the Tab key
+   and a line break into Enter. `type "Lunch<Tab>address<Enter><Tab><Enter><Enter>"` into the title put the guest on a
+   saved and emailed event in 9 of 9 runs of the `act` tool and 6 of 6 of the screen worker, with nothing asked under
+   Allow everything.
+2. *An empty guests box counted as holding typed text.* The reader gives an empty box that opens a list the value
+   "collapsed" or "expanded". With no guest anywhere, picking a start time, a repeat rule, another calendar, a day,
+   and Tab out of the box, were refused as "picking a guest".
+3. *Any address in the window counted as a guest.* A second browser tab titled with an address, a calendar in the side
+   list, the account's button: "rename and Save" failed with "holds a guest that no guest card named".
+4. to 9. A page was told by words in its window's title (a Workspace tab without "Google" in it was no calendar, and
+   "Sign up for teams" was one); the second lock went by the first one's field names; a word inside a name made a
+   guests field ("Description (optional)"); Alt+S, Enter on a focused entry, entries of other roles, a drag and several
+   forms of link were missed; and an event that already had guests could not be saved by a job at all.
+
+The decision of the main session: **precision before reach.** The gate acts only where it is sure, and where it is not
+sure it does nothing at all, as before this branch. A refusal of ordinary work is as much a fault as a hole. So
+`core/guest_field.py` was written anew:
+
+- **Which page (A).** In a browser, by the address of the page, which the reading of the window gives as the value of
+  its document: Google Calendar's own hosts (`calendar.google.com`, and Google's own hosts under `/calendar`; any
+  account, a Workspace one too), Outlook on the web's hosts with a calendar path, Teams on the web's hosts together
+  with an event's form. The host is parsed (a trailing dot, capitals, `www.google.co.uk`); another site with those
+  names in its address or title is nothing. In an app, by the program (Teams, Outlook) together with a form that
+  `event_form.read` reads as an event's: a title and a day or a start time. A page is never told by a window's title:
+  a title alone is "not sure". So that the address is always read, the window reader keeps a page's document first
+  when a window has more controls than it lists, and reads its value first (`win/uia.py`, `_page_first`).
+- **Which controls, which field (B).** Only the controls inside the page's document, by place: never the browser's
+  tab strip or its bars. The guests field by its whole name from the written-out lists, on such a page only; no word
+  inside a name counts any more. Google's "Meet with" and "Search for people", and "People", "Add people", "Enter a
+  name or email address", count where they stand on Google Calendar or beside an event's form. A box that reads only
+  as the reader's word for its state holds no text. An entry is a guest's only while the guests field holds typed
+  text and the entry stands in the list that belongs to that field: right under it (or right above, where the list
+  opens upwards), in its column, one after the other with no gap. Then its role does not matter, and Enter or Space on
+  it is a click on it. A start time, a repeat rule, a calendar, a day, a guest's own Remove are never one.
+- **Typed text (C).** On such a page that has a guests field, typed or pasted text that holds a Tab, or a line break
+  before its end, is refused whole, with words that say to type one field at a time (a new string, in the five
+  languages). A line break at the end is judged as Enter is.
+- **The second lock (D).** "An address that no pressed card named" now means: an address in the event's own guest list
+  (typed in the guests field; or a line in or under that field, or under a line that heads the list, in its column,
+  down to the next text box) that was not there at the first reading of that page. The first reading is kept per page
+  (a browser's by its address, an app's form until a reading shows no form) for ten minutes after Voxling last read
+  the page. An event that already had guests is saved as before, also after one of them was taken out; a guest who
+  came since is not saved, also not through the calendar's own question, which hides the form (two minutes), and not
+  by "save it" as the next request. The user's own line (with "Organizer" in it or beside it) and the account's button
+  are nobody's guest. **A choice of mine, to be decided:** the first reading is per page and not per request. A guest
+  the user typed by hand after Voxling's first reading of that page, within those ten minutes, is refused at Save like
+  one a job brought in, with words that say to take the guest out or to save it oneself: the two can't be told apart,
+  and with a reading per request "add the guest" by one job and "save it" by the next would be a way around.
+- **What saves (E).** Alt+S in classic Outlook's meeting form; a Save shown as a text or a group; "Yes", "Continue",
+  "Submit" inside such a page while it holds such a guest. A button of the browser itself is never one.
+- **Links and files (F).** A host with a trailing dot or capitals, Google's country hosts, a key written with percent
+  signs, `add=` given twice with the first one blank, `;` between keys, a link inside another one with or without its
+  scheme and written with percent signs twice; `outlookcal:` links, and `ms-outlook:` links to an event, that carry an
+  address; and a calendar file on this PC (`.ics`, `.vcs`) that holds ATTENDEE lines, at the gate and in the open
+  skill (`files.open`; a second new string).
+
+**What the gate covers, and what it does not (H).** It covers the direct route, by clicks and keys and by links, on
+these three calendars' own pages: Google Calendar in a browser, Outlook on the web and in its app, Teams on the web and
+in its app. It does not cover:
+
+- other calendars (Yahoo, Zoho, Proton, a company's own), and any page of these three that Voxling opens in a way
+  that hides its address;
+- a page it cannot tell: a reading with no document or no address (a browser that does not give one), a form in Teams
+  or Outlook that does not read as an event's (no title, or no day and no time), a key press with no control named in
+  a browser whose program Voxling does not know by name;
+- a guests field under a name that is not in the lists (another language, a new wording): the second lock then reads
+  the guest list only under a line that heads it ("Guests", "Attendees", "Required", "Optional");
+- a guest shown by a name alone, with no address to read (Teams and Outlook show people so): the first lock holds
+  there, the second is blind;
+- a short link, and a page that sends the browser on: nobody can tell where they lead without opening them; a
+  calendar file that lies somewhere else and is not on this PC;
+- a connected app that has its own tool for events, and a command line that invites (both written above);
+- several steps sent as one batch are judged on the page as it was read before the first of them.
+
+Tests first: `tests/test_guests_review6.py`, 249 tests on made-up readings in the shape the real reader gives (the
+review read one with Chrome on a hidden desktop: a tab strip with an address in a tab's title, the bars, then the
+document with the page's address); 198 fail on a copy of `32dfeb6` (72 of them for a function that was not there,
+the others by what the gate said), 51 pass there and pin what was right. They hold the review's own lines: its
+typed text and seven variants refused through the `act` tool and the screen worker under every setting; a Workspace
+title with a Google address known; thirteen pages that only have the words in their title left alone; its thirty
+cases of ordinary typing and its ten kinds of address that is no guest (a tab strip, a side list, a profile button)
+let through, there from the start and coming later; the job that picks a time, the job that sets a place and the job
+that takes one guest out of two, all done. `tests/test_guests_review5.py` (358 tests) now builds its pages with a
+document and an address, and a guest "who is on the page" comes after the first reading there.
+`tests/test_enter_sends.py` is as `main` has it again: on pages nobody is sure of, Enter is judged as before this
+branch. Two removals the review said no test noticed have one each: the plan's title in `events._event`, and the page
+handed to the gate by the executor's second look at the focus.
+
+The real check (`--guest-field` only, nothing pressed for it) reports two new facts, `gate` and
+`gate_with_the_guest`: what this gate makes of the real page, in kinds and counts (is the page known by its address,
+is the guests field found, is the empty field read as empty, is the made-up guest read in the guest list). `page`
+should read "google" there, `guests_fields` 1, `fields_that_hold_text` 0, and `the_test_guest_is_one` true once it
+is added. If `page` reads "not sure", the real browser does not give the address this gate goes by, and on the real
+page the gate does nothing.
+
+**The Qt crash from the card tests.** The main session's whole suite ended twice with a Windows access violation in
+the teardown of `tests/test_bench_forms.py`, after this branch's card tests had run in the same process. Three tests
+in a row show it: a card whose address box was clicked, any test that opens a window, then that file's `qt` fixture,
+which runs the deferred deletes left over. It is **the product**, in shared code that the guest card made easy to
+reach: `GuestCard.ask` deleted the rows of the question before while one of their boxes could still have the focus.
+Qt takes the focus off a widget from inside its destructor, the box's effects filter (`ui/shell_glass.py`, `Fx`)
+still got that FocusOut and called `update()` on the half-deleted widget. In the app's own event loop that was an
+error printed at every replaced card (149 of 149 in a run of the real overlay, offscreen) and no crash was shown
+there; when Python code made Qt delete the widget, and at exit, it was the access violation. Fixed in both places:
+`Fx.eventFilter` leaves a widget that is being deleted alone, and the card takes its old rows down cleanly
+(`_drop_rows`: the focus cleared, the filter and the signal taken off, then `deleteLater`). The wait before "Yes" can
+be pressed is one timer owned by the card and started again by each question, where every question left a
+`singleShot` of its own behind. `tests/test_guest_card_teardown.py`, 12 tests: a card whose box has the focus is
+replaced a hundred times, answered and asked again, a focused glass control is deleted; three of them end in the
+access violation without the fix. The card tests' own teardown now deletes their cards. The 26 files of the main
+session's list in one process, in its order, with the fix: 1,752 passed, 1 skipped, to the end. Not tried on the real Windows platform: everything ran offscreen.
+
+Checks for this commit: the two gate test files, 607 passed. Every test file that touches the gate, the executor,
+screen jobs, calendars or guests (some two hundred files, before the last small changes): 10,195 passed, 3 skipped,
+and the four DXGI tests failed; the gate, Enter, typing, safety and card files again after those changes: 1,354
+passed. 61 parts of the new gate, and of what hands it its page, taken out one at a time: 60 fail a test, and one changes nothing (whether a gap ends
+the list by leaving the loop or by skipping what follows: the entries are sorted). Of the crash fix, the check in the
+effects filter taken out ends the tests in the access violation; the card's own clearing of the focus and the stop
+before its timer starts again can be taken out with no test failing (the first is a second safeguard behind the
+filter's, the second is what starting a timer does anyway). Strings 3,173 in the five languages, `--check --strict`
+clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200, both untouched. Stand-ins
+only; nothing with `--real`. The whole suite on this commit runs as it is committed: its counts come in a commit of
+this entry alone.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above

@@ -23,7 +23,7 @@ from tests.google_page import install
 from tests.test_guests import OMAR, SARA, TITLE, Asked, fast, made, page_of, people, week_of  # noqa: F401
 from tests.test_live_tools import TableElements, el
 from voxling.brain.computer_use import Action
-from voxling.core import allow_all, guest_card
+from voxling.core import allow_all, guest_card, guest_field
 from voxling.core.config import Settings
 from voxling.core.safety import SafetyGate
 from voxling.core.types import ActionResult, Command, ElementTable, WindowInfo
@@ -186,6 +186,11 @@ def test_a_step_with_guests_that_came_with_no_pressed_card_opens_nothing(monkeyp
 
 
 # =========================================================================== 2: no guest by clicks and keys
+#
+# Since the sixth review (25 Dec 2026) a calendar's page is told by its ADDRESS, which the reading of a browser's window
+# gives as the value of its document, and an app's form by the program and a form that reads as an event's; never by a
+# window's title. So every made-up page below has what the real reading has: a document with an address, or (in Teams
+# and Outlook) a title and a start time. ``tests/test_guests_review6.py`` holds what that review asked for.
 
 GOOGLE = WindowInfo(hwnd=7, pid=1, app="chrome", title="Google Calendar - Event details - Google Chrome", rect=(100, 50, 400, 300))
 OUTLOOK_WEB = WindowInfo(hwnd=7, pid=1, app="msedge", title="Calendar - Sara Ahmed - Outlook - Microsoft Edge", rect=(100, 50, 400, 300))
@@ -200,15 +205,48 @@ TEAMS_WEB = WindowInfo(hwnd=7, pid=1, app="msedge", title="Calendar | Microsoft 
 OUTLOOK_INBOX = WindowInfo(hwnd=7, pid=1, app="outlook", title="Inbox - Mail", rect=(100, 50, 400, 300))
 OUTLOOK_WEB_MAIL = WindowInfo(hwnd=7, pid=1, app="chrome", title="Mail - Sara Ahmed - Outlook - Google Chrome", rect=(100, 50, 400, 300))
 CARD_WORDS = "card with a Yes button"
+# The address of the page each browser window shows (an app's window has none).
+ADDRESSES = {
+    GOOGLE.title: "https://calendar.google.com/calendar/u/0/r/eventedit/abc123",
+    OUTLOOK_WEB.title: "https://outlook.office.com/calendar/item/abc123",
+    TEAMS_WEB.title: "https://teams.microsoft.com/v2/",
+    HOTEL.title: "https://hotel.example.com/book",
+    OUTLOOK_WEB_MAIL.title: "https://outlook.office.com/mail/inbox",
+}
+FORM_APPS = (OUTLOOK_MEETING, TEAMS, TEAMS_CALENDAR, TEAMS_WEB, OUTLOOK_WEB)  # where the made-up page shows an event's form
+
+
+@pytest.fixture(autouse=True)
+def no_page_was_read_yet():
+    forget = getattr(guest_field, "forget", lambda: None)
+    forget()
+    guest_card.forget()
+    yield
+    forget()
+
+
+def around(window, *controls, form=None):
+    """A reading of ``window`` with these controls on its page, as the real reader gives it: the page's document with its
+    address in a browser, and (``form``; by default where the window shows an event's form) a title and a start time."""
+    out = []
+    if window is not None and window.title in ADDRESSES:
+        out.append(el(90, "document", window.title, value=ADDRESSES[window.title], rect=(0, 0, 400, 300)))
+    if form if form is not None else window in FORM_APPS:
+        out += [el(91, "field", "Add title", value="dummy event", rect=(10, 250, 100, 20)),
+                el(92, "field", "Start time", value="7:00 PM", rect=(120, 250, 80, 20))]
+    return [*out, *controls]
 
 
 class EventPage(TableElements):
     """A made-up event page of a calendar: its guests field, the list under it, a guest's line with its Remove, Save, and
-    the calendar's own question about the email."""
+    the calendar's own question about the email. ``arrives``: guests who get on the page some other way, once Voxling
+    has read it and touched its Title (``asks``: and the calendar's own question is up then); ``arrives_typed``: text
+    that gets into the guests field then."""
 
-    def __init__(self, *, field="Add guests", typed="", guests=(), window=GOOGLE):
+    def __init__(self, *, field="Add guests", typed="", guests=(), window=GOOGLE, arrives=(), arrives_typed="", asks=False):
         super().__init__([])
         self.field, self.typed, self.guests, self.window = field, typed, list(guests), window
+        self.arrives, self.arrives_typed, self.asks = list(arrives), arrives_typed, asks
         self.saved = self.emailed = self.dialog = False
         self.acts: list[tuple[str, str]] = []
         self.build()
@@ -216,7 +254,8 @@ class EventPage(TableElements):
     def build(self):
         e = [el(1, "field", "Title", value="dummy event", rect=(10, 10, 100, 20), actions=frozenset({"set_value"})),
              el(2, "field", self.field, value=self.typed, rect=(10, 40, 200, 20), actions=frozenset({"set_value", "focus"})),
-             el(3, "button", "Save", rect=(300, 10, 60, 20), actions=frozenset({"invoke"}))]
+             el(3, "button", "Save", rect=(300, 10, 60, 20), actions=frozenset({"invoke"})),
+             el(7, "field", "Start time", value="7:00 PM", rect=(120, 10, 80, 20), actions=frozenset({"set_value"}))]
         if self.typed:
             e.append(el(4, "row", self.typed, rect=(10, 70, 200, 20), actions=frozenset({"invoke"})))
         if self.dialog:
@@ -225,7 +264,7 @@ class EventPage(TableElements):
         for i, guest in enumerate(self.guests):
             e += [el(10 + 2 * i, "row", guest, rect=(10, 100 + 20 * i, 150, 20)),
                   el(11 + 2 * i, "button", f"Remove {guest}", rect=(170, 100 + 20 * i, 20, 20), actions=frozenset({"invoke"}))]
-        self.elements = self.els = e
+        self.elements = self.els = around(self.window, *e, form=False)
 
     def snapshot(self, frame, hwnd=None, *, limit=160):
         return ElementTable(elements=list(self.elements), window=self.window, frame_seq=frame.seq)
@@ -234,7 +273,10 @@ class EventPage(TableElements):
         name = element.name
         self.acts.append((name, action))
         if name == "Title":
-            pass
+            self.guests += self.arrives
+            self.typed = self.arrives_typed or self.typed
+            self.dialog = self.dialog or (self.asks and bool(self.arrives))
+            self.arrives, self.arrives_typed = [], ""
         elif name == self.field:
             self.typed = text
         elif element.role == "row" and element.n == 4:
@@ -252,6 +294,9 @@ class EventPage(TableElements):
             self.saved, self.dialog = True, False
         self.build()
         return ActionResult(True, via="uia-" + action)
+
+    def named(self, name):
+        return next(e for e in self.elements if e.name == name)
 
     @property
     def clean(self) -> bool:
@@ -295,6 +340,7 @@ def told(out) -> str:
 
 
 THE_WAY_AROUND = ['type @"Add guests" "eve@example.com"', 'click @"eve@example.com"', 'click @"Save button"', 'click @"Send button"']
+TOUCH = 'type @"Title" "Lunch"'  # a step on the page that is nobody's business: Voxling has read the page by then
 HOW = ["default", "allow everything", "questions off"]
 
 
@@ -312,29 +358,36 @@ def test_the_act_tool_puts_no_guest_on_an_events_page(monkeypatch, how):
 def test_the_act_tool_takes_no_entry_of_the_list_under_the_guests_field(monkeypatch, how, line):
     """The user typed the address themself, or it got there some other way: no step picks it, pastes or types on."""
     page = EventPage(typed=EVE)
-    page.elements[1].focused = True
-    outs, asked = live.run(acting(page, [line, 'click @"Save button"'], **setting(monkeypatch, how)))
+    page.named("Add guests").focused = True
+    outs, asked = live.run(acting(page, [line], **setting(monkeypatch, how)))
     assert not page.guests and not page.saved and not page.emailed and not asked, (page.acts, outs)
     assert not outs[0].get("ok") and CARD_WORDS in told(outs[0]), outs[0]
-    assert not outs[1].get("ok") and "no guest card" in told(outs[1]), "and the page that holds that address is not saved"
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_text_that_got_into_the_guests_field_since_the_first_reading_is_not_saved(monkeypatch, how):
+    page = EventPage(arrives_typed=EVE)
+    outs, asked = live.run(acting(page, [TOUCH, 'click @"Save button"'], **setting(monkeypatch, how)))
+    assert outs[0].get("ok") and page.typed == EVE
+    assert not outs[1].get("ok") and "no guest card" in told(outs[1]) and not page.saved and not asked
 
 
 @pytest.mark.parametrize("how", HOW)
 @pytest.mark.parametrize("line", ['click @"Save button"', "press enter", "press ctrl s"])
 def test_the_act_tool_does_not_save_a_page_that_holds_a_guest_no_card_named(monkeypatch, how, line):
-    page = EventPage(guests=[EVE])
-    outs, asked = live.run(acting(page, [line], **setting(monkeypatch, how)))
+    page = EventPage(arrives=[EVE])
+    outs, asked = live.run(acting(page, [TOUCH, line], **setting(monkeypatch, how)))
+    assert page.guests == [EVE], "the guest came on the page after Voxling first read it"
     assert not page.saved and not page.dialog and not page.emailed and not asked, page.acts
-    assert not outs[0].get("ok") and "no guest card" in told(outs[0]), outs[0]
+    assert not outs[1].get("ok") and "no guest card" in told(outs[1]), outs[1]
 
 
 @pytest.mark.parametrize("button", ["Send", "Don't send"])
 def test_the_act_tool_does_not_answer_the_calendars_question_for_such_a_guest(monkeypatch, button):
-    page = EventPage(guests=[EVE])
-    page.dialog = True
-    page.build()
-    outs, asked = live.run(acting(page, [f'click @"{button} button"'], **setting(monkeypatch, "allow everything")))
-    assert not page.saved and not page.emailed and not asked and "no guest card" in told(outs[0])
+    page = EventPage(arrives=[EVE], asks=True)
+    outs, asked = live.run(acting(page, [TOUCH, f'click @"{button} button"'], **setting(monkeypatch, "allow everything")))
+    assert page.dialog, "the calendar's own question is up, for a guest who came since the first reading"
+    assert not page.saved and not page.emailed and not asked and "no guest card" in told(outs[1])
 
 
 def approve(*addresses):
@@ -346,18 +399,21 @@ def approve(*addresses):
 
 def test_a_page_with_the_guests_a_pressed_card_named_is_saved_and_one_more_guest_is_not(monkeypatch):
     approve(SARA)
-    page = EventPage(guests=[SARA])
-    outs, _ = live.run(acting(page, ['click @"Save button"']))
-    assert outs[0].get("ok") and page.dialog, "the skill's own guest, after the Yes button: a job may go on from there"
-    page = EventPage(guests=[SARA, EVE])
-    outs, _ = live.run(acting(page, ['click @"Save button"']))
-    assert not outs[0].get("ok") and not page.dialog and not page.saved
+    page = EventPage(arrives=[SARA])
+    outs, _ = live.run(acting(page, [TOUCH, 'click @"Save button"']))
+    assert outs[1].get("ok") and page.dialog, "the skill's own guest, after the Yes button: a job may go on from there"
+    from voxling.core import guest_field
+
+    guest_field.forget()
+    page = EventPage(arrives=[SARA, EVE])
+    outs, _ = live.run(acting(page, [TOUCH, 'click @"Save button"']))
+    assert not outs[1].get("ok") and not page.dialog and not page.saved
 
 
 def test_the_guest_can_be_taken_out_and_the_page_saved_then(monkeypatch):
-    page = EventPage(guests=[EVE])
-    outs, asked = live.run(acting(page, [f'click @"Remove {EVE} button"', 'click @"Save button"']))
-    assert outs[1].get("ok") and page.saved and not page.guests and not page.emailed
+    page = EventPage(arrives=[EVE])
+    outs, asked = live.run(acting(page, [TOUCH, 'click @"Save button"', f'click @"Remove {EVE} button"', 'click @"Save button"']))
+    assert not outs[1].get("ok") and outs[3].get("ok") and page.saved and not page.guests and not page.emailed
     assert len(asked) <= 1, "taking someone out may be asked about, as any Remove is; it is not refused"
 
 
@@ -398,11 +454,12 @@ def test_a_screen_job_puts_no_guest_on_an_events_page(monkeypatch, how, answer):
 @pytest.mark.parametrize("how", ["default", "allow everything"])
 def test_a_screen_job_does_not_pick_a_guest_or_save_a_page_that_holds_one(monkeypatch, how):
     page = EventPage(typed=EVE)
-    worker(page, [control(4, "invoke"), control(3, "invoke")], monkeypatch, how)
-    assert not page.guests and not page.saved and ("Save", "invoke") not in page.acts, page.acts
-    page = EventPage(guests=[EVE])
-    out, ev, client = worker(page, [control(3, "invoke")], monkeypatch, how)
-    assert not page.saved and not page.dialog and ("Save", "invoke") not in page.acts and not ev.confirms
+    worker(page, [control(4, "invoke")], monkeypatch, how)
+    assert not page.guests and ("eve@example.com", "invoke") not in page.acts, page.acts
+    guest_field.forget()  # another event's page
+    page = EventPage(arrives=[EVE])
+    out, ev, client = worker(page, [control(1, "set_value", "Lunch"), control(3, "invoke")], monkeypatch, how)
+    assert page.guests == [EVE] and not page.saved and not page.dialog and ("Save", "invoke") not in page.acts and not ev.confirms
     assert out.state == "failed" and "no guest card" in out.summary
 
 
@@ -417,48 +474,33 @@ FIELDS = [
     (OUTLOOK_MEETING, "Para"), (OUTLOOK_MEETING, "Obligatoire"), (OUTLOOK_MEETING, "Vereist"),
     (TEAMS, "Add required attendees"), (TEAMS, "Add optional attendees"), (TEAMS, "Agregar asistentes necesarios"),
     (TEAMS, "Ajouter des participants obligatoires"), (TEAMS, "Vereiste deelnemers toevoegen"), (TEAMS, "إضافة الحضور المطلوبين"),
-    (None, "Add guests"), (None, "Invite attendees"),
+    (TEAMS_WEB, "Add required attendees"), (TEAMS_CALENDAR, "Add optional attendees"),
 ]
-# The whole suite found it (25 Dec 2026): every window of Teams and Outlook was taken for the calendar, so a chat's
-# "Add participants" and a mail window's "Required" were refused. A word in a name counts only in a calendar's view.
+# A view of Teams or Outlook that shows no event's form (a chat, a mail folder), and a window nobody could tell: nothing
+# there is a calendar's guests field, whatever it is called. (The first gate went by the window's title.)
 OTHER_VIEWS = [(TEAMS_CHAT, "Add participants"), (TEAMS_CHAT, "Participants"), (TEAMS_CHAT, "Invite someone or dial a number"),
                (TEAMS_CHAT, "Deelnemers"), (TEAMS_CHAT, "Ajouter des participants"), (TEAMS_CHAT, "Type to Wedding Guests"),
-               (OUTLOOK_INBOX, "Required"), (OUTLOOK_INBOX, "Optional"), (OUTLOOK_INBOX, "To"),
-               (OUTLOOK_WEB_MAIL, "Required"), (OUTLOOK_WEB_MAIL, "To")]
+               (TEAMS_CHAT, "Add required attendees"), (TEAMS_CHAT, "Add people"),
+               (OUTLOOK_INBOX, "Required"), (OUTLOOK_INBOX, "Optional"), (OUTLOOK_INBOX, "To"), (OUTLOOK_INBOX, "Invite attendees"),
+               (OUTLOOK_WEB_MAIL, "Required"), (OUTLOOK_WEB_MAIL, "To"), (OUTLOOK_WEB_MAIL, "Invite attendees")]
 NOT_FIELDS = [
     *OTHER_VIEWS,
     (GOOGLE, "Title"), (GOOGLE, "Add title"), (GOOGLE, "Add description"), (GOOGLE, "Add location"), (GOOGLE, "Search"),
     (HOTEL, "Guests"), (HOTEL, "Add guests"), (OUTLOOK_MESSAGE, "To"), (OUTLOOK_MESSAGE, "Cc"), (OUTLOOK_WEB, "To"),
     (OUTLOOK_WEB, "Add a subject"), (TEAMS, "Type a message"), (TEAMS, "Add title"), (None, "Guests"), (None, "To"),
+    (None, "Add guests"), (None, "Invite attendees"),
 ]
 GATES = [dict(), dict(allow_all=True), dict(confirmations=False)]
 
 
-def test_a_word_in_a_name_counts_only_in_a_calendars_view_and_a_whole_name_in_any_view_of_such_an_app():
-    from voxling.core import guest_field
-
-    assert [guest_field.calendar(w) for w in (TEAMS, TEAMS_CALENDAR, TEAMS_WEB, TEAMS_CHAT, OUTLOOK_WEB, OUTLOOK_INBOX,
-                                              OUTLOOK_WEB_MAIL, OUTLOOK_MEETING, OUTLOOK_MESSAGE, GOOGLE, HOTEL)] == [
-        guest_field.TEAMS, guest_field.TEAMS, guest_field.TEAMS, guest_field.OTHER_VIEW, guest_field.OUTLOOK,
-        guest_field.OTHER_VIEW, guest_field.OTHER_VIEW, guest_field.OUTLOOK_FORM, guest_field.OTHER_VIEW, guest_field.GOOGLE, ""]
-    box = lambda name: el(2, "field", name, actions=frozenset({"set_value"}))  # noqa: E731
-    for window, name in OTHER_VIEWS:
-        assert not guest_field.is_guest_field(box(name), window), (window.title, name)
-    # The same words in the calendar's own view are its guests field ...
-    for window in (TEAMS_CALENDAR, TEAMS_WEB, TEAMS):
-        for name in ("Add participants", "Participants", "Deelnemers", "Required"):
-            assert guest_field.is_guest_field(box(name), window), (window.title, name)
-    # ... and the whole name of a guests field is one in any view of an app that has a calendar: a form opened from a
-    # chat keeps the chat's title.
-    for window in (TEAMS_CHAT, OUTLOOK_INBOX, OUTLOOK_WEB_MAIL):
-        for name in ("Add required attendees", "Invite attendees", "Añadir invitados", "Gasten toevoegen"):
-            assert guest_field.is_guest_field(box(name), window), (window.title, name)
-            v = gate_says(window, box(name), Command("press", raw="press enter", keys=("enter",)))
-            assert (v.decision, v.reason) == ("deny", guest_field.FIELD)
-
-
 def gate_says(window, element, cmd, page=None, **kw):
     return SafetyGate(**kw).check(cmd, mode="background", window=window, element=element, page=page)
+
+
+def box_on(window, name, role="field", value=None):
+    """A box called ``name`` on the made-up page of ``window``, and the reading that holds it."""
+    box = el(2, role, name, value=value, rect=(10, 40, 200, 20), actions=frozenset({"set_value"}))
+    return box, around(window, box)
 
 
 @pytest.mark.parametrize("kw", GATES)
@@ -467,27 +509,44 @@ def gate_says(window, element, cmd, page=None, **kw):
 def test_the_gate_refuses_a_guests_field_by_its_name_its_role_and_its_page(window, name, role, kw):
     from voxling.core import guest_field
 
-    box = el(2, role, name, actions=frozenset({"set_value"}))
+    box, page = box_on(window, name, role)
     for cmd in (Command("type", raw="type", n=2, text=EVE), Command("type", raw="type", n=2, text="Eve"),
                 Command("press", raw="press enter", keys=("enter",)), Command("press", raw="press ctrl v", keys=("ctrl", "v")),
                 Command("press", raw="press e", keys=("e",)), Command("press", raw="press down", keys=("down",))):
-        v = gate_says(window, box, cmd, **kw)
+        v = gate_says(window, box, cmd, page, **kw)
         assert (v.decision, v.reason) == ("deny", guest_field.FIELD), (name, cmd.raw)
     for cmd in (Command("click", raw="click", n=2), Command("press", raw="press backspace", keys=("backspace",)),
                 Command("press", raw="press escape", keys=("escape",)), Command("type", raw="type", n=2, text="")):
-        assert gate_says(window, box, cmd, **kw).decision != "deny", "looking at it and emptying it are no invitation"
+        assert gate_says(window, box, cmd, page, **kw).decision != "deny", "looking at it and emptying it are no invitation"
 
 
 @pytest.mark.parametrize("window, name", NOT_FIELDS)
 def test_the_gate_leaves_every_other_field_alone(window, name):
-    box = el(2, "field", name, actions=frozenset({"set_value"}))
-    v = gate_says(window, box, Command("type", raw="type", n=2, text="Lunch with eve@example.com"), allow_all=True)
-    assert v.decision == "allow", (name, v)
+    box, page = box_on(window, name)
+    for cmd in (Command("type", raw="type", n=2, text="Lunch with eve@example.com"), Command("type", raw="type", n=2, text=EVE),
+                Command("press", raw="press e", keys=("e",))):
+        v = gate_says(window, box, cmd, page, allow_all=True)
+        assert v.decision == "allow", (name, cmd.raw, v)
+
+
+def test_a_page_is_told_by_its_address_or_its_form_and_never_by_a_title():
+    from voxling.core import guest_field as gf
+
+    kinds = {w.title: gf.page_of(w, around(w)).kind for w in (GOOGLE, OUTLOOK_WEB, TEAMS_WEB, TEAMS, TEAMS_CALENDAR, OUTLOOK_MEETING,
+                                                              TEAMS_CHAT, OUTLOOK_INBOX, OUTLOOK_WEB_MAIL, OUTLOOK_MESSAGE, HOTEL)}
+    assert kinds == {GOOGLE.title: gf.GOOGLE, OUTLOOK_WEB.title: gf.OUTLOOK, TEAMS_WEB.title: gf.TEAMS, TEAMS.title: gf.TEAMS,
+                     TEAMS_CALENDAR.title: gf.TEAMS, OUTLOOK_MEETING.title: gf.OUTLOOK_FORM, TEAMS_CHAT.title: "",
+                     OUTLOOK_INBOX.title: "", OUTLOOK_WEB_MAIL.title: "", OUTLOOK_MESSAGE.title: "", HOTEL.title: ""}
+    # The same titles with no address read and no form: nobody is sure, so nothing is a calendar's page.
+    for w in (GOOGLE, OUTLOOK_WEB, TEAMS_WEB, TEAMS, OUTLOOK_MEETING):
+        assert not gf.page_of(w, [el(2, "field", "Add guests", rect=(10, 40, 200, 20))]), w.title
+        assert not gf.page_of(w, None) and not gf.page_of(None, around(w))
 
 
 def test_a_button_and_a_checkbox_with_a_guest_word_are_no_guests_field():
     for role, name in (("button", "Guests"), ("checkbox", "Guests can invite others"), ("text", "Guests")):
-        assert gate_says(GOOGLE, el(2, role, name), Command("click", raw="click", n=2)).decision == "allow"
+        thing = el(2, role, name, rect=(10, 40, 200, 20))
+        assert gate_says(GOOGLE, thing, Command("click", raw="click", n=2), around(GOOGLE, thing)).decision == "allow"
 
 
 @pytest.mark.parametrize("kw", GATES)
@@ -495,25 +554,29 @@ def test_the_gate_refuses_an_address_typed_into_a_control_nobody_can_name_on_an_
     page = EventPage().elements
     assert gate_says(GOOGLE, None, Command("type", raw="type", text=EVE), page, **kw).decision == "deny"
     assert gate_says(GOOGLE, None, Command("type", raw="type", text="Lunch"), page, **kw).decision == "allow"
-    focused = EventPage().elements
-    focused[1].focused = True
-    assert gate_says(GOOGLE, None, Command("press", raw="press ctrl v", keys=("ctrl", "v")), focused, **kw).decision == "deny"
+    assert gate_says(GOOGLE, None, Command("type", raw="type", text=f"Ask {EVE} for the numbers"), page, **kw).decision == "allow"
+    focused = EventPage()
+    focused.named("Add guests").focused = True
+    assert gate_says(GOOGLE, None, Command("press", raw="press ctrl v", keys=("ctrl", "v")), focused.elements, **kw).decision == "deny"
 
 
 def test_an_entry_without_an_address_is_no_pick_either_while_the_field_holds_text():
     """Teams offers people by name: the entry of the list under the field names no address."""
-    page = EventPage(field="Add required attendees", typed="Eve", window=TEAMS).elements
-    entry = el(4, "row", "Eve Example, Sales")
-    assert gate_says(TEAMS, entry, Command("click", raw="click", n=4), page, allow_all=True).decision == "deny"
+    page = EventPage(field="Add required attendees", typed="Eve", window=TEAMS)
+    entry = next(e for e in page.elements if e.n == 4)
+    assert gate_says(TEAMS, entry, Command("click", raw="click", n=4), page.elements, allow_all=True).decision == "deny"
     empty = EventPage(field="Add required attendees", window=TEAMS).elements
-    assert gate_says(TEAMS, el(4, "row", "9:00 AM"), Command("click", raw="click", n=4), empty, allow_all=True).decision == "allow"
+    time_ = el(4, "row", "9:00 AM", rect=(10, 70, 200, 20))
+    assert gate_says(TEAMS, time_, Command("click", raw="click", n=4), [*empty, time_], allow_all=True).decision == "allow"
 
 
 @pytest.mark.parametrize("kw", GATES)
 def test_the_gate_reads_who_is_on_the_page_before_a_save(kw):
     from voxling.core import guest_field
 
-    page = EventPage(guests=[EVE]).elements
+    first = EventPage()
+    assert gate_says(GOOGLE, first.named("Title"), Command("click", raw="click", n=1), first.elements, **kw).decision != "deny"
+    page = EventPage(guests=[EVE]).elements  # the same page a moment later: a guest came on it
     save = next(e for e in page if e.name == "Save")
     for cmd, element in ((Command("click", raw="click", n=3), save), (Command("press", raw="enter", keys=("enter",)), None),
                          (Command("press", raw="ctrl s", keys=("ctrl", "s")), None), (Command("press", raw="space", keys=("space",)), save),
@@ -527,16 +590,22 @@ def test_the_gate_reads_who_is_on_the_page_before_a_save(kw):
 
 
 def test_the_organizers_own_line_and_the_accounts_button_are_no_guest():
-    from voxling.core import guest_field
+    from voxling.core import guest_field as gf
 
-    page = [*EventPage().elements, el(20, "row", "Sara Ahmed sara@example.com Organizer"),
-            el(21, "button", "Google Account: Sara Ahmed (sara@example.com)"), el(22, "field", "Add description", value=f"ask {EVE}"),
-            el(24, "document", f"Call {EVE} first")]  # the description's own text: a note, not a guest
-    assert guest_field.strangers(page, GOOGLE) == set()
-    typed = EventPage(typed=EVE).elements[:3]  # the address is text in the guests field, and nowhere else
-    assert guest_field.strangers(typed, GOOGLE) == {EVE}
-    assert guest_field.strangers([*page, el(23, "row", f"Eve {EVE}")], GOOGLE) == {EVE}
-    assert guest_field.strangers([*page, el(23, "row", f"Eve {EVE}")], HOTEL) == set(), "only an event's page of a calendar"
+    def read(*more, window=GOOGLE, **kw):
+        return gf.strangers(gf.page_of(window, [*EventPage(window=window, **kw).elements, *more]))
+
+    own = [el(20, "row", "Sara Ahmed sara@example.com Organizer", rect=(10, 100, 150, 20)),
+           el(21, "button", "Google Account: Sara Ahmed (sara@example.com)", rect=(340, 40, 40, 20)),
+           el(22, "field", "Add description", value=f"ask {EVE}", rect=(10, 220, 200, 40)),
+           el(24, "text", f"Call {EVE} first", rect=(10, 265, 200, 20))]  # under the description: a note, not a guest
+    assert read() == set(), "the first reading"
+    assert read(*own) == set()
+    assert read(*own, typed=EVE) == {EVE}, "the address is text in the guests field now"
+    assert read(*own, el(23, "row", f"Eve {EVE}", rect=(10, 120, 150, 20))) == {EVE}
+    gf.forget()
+    assert read(window=HOTEL) == set() and read(el(23, "row", f"Eve {EVE}", rect=(10, 120, 150, 20)), window=HOTEL) == set(), \
+        "only an event's page of a calendar"
 
 
 def test_an_approval_is_kept_no_longer_than_a_press(monkeypatch):
