@@ -14,7 +14,12 @@ updated.
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Open (branch `claude/teams-calendar-a6ad32`, not merged). The main session ran the check against the real Teams
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `2b792bb`; merged
+into main in `cfbdb26` and pushed; full suite on merged main: 14,276 passed, 1 failed under load that passes alone).
+Tried in the real Teams app on 25 Dec 2026 with no click sent: the event was made and found on its day in 7.9 s, and
+deleted and seen gone in 8.7 s. Still open: the check's own later look after Delete says "not known"; opening the
+Calendar view from another view of Teams has not been tried on the real Teams (it showed the calendar each time);
+Teams in a browser does not make an event yet. How it got there: the main session ran the check against the real Teams
 three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
