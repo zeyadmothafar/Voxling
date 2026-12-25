@@ -187,10 +187,17 @@ def test_rejects_invalid_image_and_prompt_containing_a_saved_key(tmp_path, http)
 
 def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png):
     started = []
+    all_asked = asyncio.Event()
 
     async def slow(request):
+        """No picture comes before all five are asked for: made one after another, the first would wait for good."""
         started.append(json.loads(request.content)["prompt"])
-        await asyncio.sleep(0.2)
+        if len(started) == 5:
+            all_asked.set()
+        try:
+            await asyncio.wait_for(all_asked.wait(), 30)
+        except asyncio.TimeoutError:
+            pytest.fail("the images were made one after another")
         return openai_response(png)
 
     import httpx as _httpx
@@ -213,10 +220,7 @@ def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png)
             return True
 
         prompts = [f"Slide picture {i}" for i in range(5)]
-        import time
-        start = time.perf_counter()
         result = generate(r, {"prompts": prompts, "aspect_ratio": "16:9"}, confirm=confirm)
-        took = time.perf_counter() - start
     finally:
         mod.new_client = original
     assert result["status"] == "done" and len(asked) == 1
@@ -224,7 +228,6 @@ def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png)
     assert len(paths) == 5 and len(set(paths)) == 5, result["summary"]
     assert all(Path(p).read_bytes() == png for p in paths)
     assert sorted(started) == sorted(prompts)
-    assert took < 0.2 * 5 * 0.6, "the images were made one after another"
     assert all(Path(p).parent == tmp_path / "Pictures" / "Voxling" for p in paths)
 
 
