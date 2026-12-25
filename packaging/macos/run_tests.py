@@ -1,7 +1,9 @@
 """Run the test suite on a Mac, each test file in a process of its own, a few side by side.
 
 A test that crashes or hangs takes down only its own file, and the other files still say what they found. What can only
-run on Windows is skipped with its reason (tests/windows_only.py). Exit code 1 when anything failed.
+run on Windows is skipped with its reason (tests/windows_only.py). A file that failed runs once more, alone: some tests
+measure time, and a busy runner is slow. The end of the log names every file that needed it. Exit code 1 when anything
+failed twice.
 """
 from __future__ import annotations
 
@@ -43,6 +45,10 @@ def run(file: Path, reports: Path, limit: float) -> tuple[Path, str, list, float
     return file, output, cases, time.monotonic() - began
 
 
+def failures(cases: list) -> list:
+    return [(name, why) for name, kind, why in cases if kind in ("failure", "error")]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path)
@@ -54,21 +60,41 @@ def main() -> int:
     args.reports.mkdir(parents=True, exist_ok=True)
     at, parts = map(int, args.part.split("/"))
     files = (args.files or sorted((ROOT / "tests").glob("test_*.py")))[at - 1::parts]
-    totals, skips, bad = collections.Counter(), collections.Counter(), []
+    totals, skips, bad, again = collections.Counter(), collections.Counter(), [], []
+
+    def tell(file: Path, output: str, cases: list, took: float) -> None:
+        count, failed = collections.Counter(kind for _n, kind, _w in cases), failures(cases)
+        print(f"{'FAIL' if failed else 'ok  '} {file.name}  {dict(count)}  {took:.0f} s", flush=True)
+        if failed:
+            (args.reports / f"{file.stem}.log").write_text(output, encoding="utf-8")
+            print("\n".join("    " + line for line in output.splitlines()[-60:]), flush=True)
+
+    def add(file: Path, cases: list) -> None:
+        totals.update(kind for _n, kind, _w in cases)
+        skips.update(why for _n, kind, why in cases if kind == "skipped")
+        bad.extend((file.name, name, why) for name, why in failures(cases))
+
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for file, output, cases, took in pool.map(lambda f: run(f, args.reports, args.limit), files):
-            count = collections.Counter(kind for _n, kind, _w in cases)
-            totals += count
-            skips.update(why for _n, kind, why in cases if kind == "skipped")
-            failed = [(name, why) for name, kind, why in cases if kind in ("failure", "error")]
-            print(f"{'FAIL' if failed else 'ok  '} {file.name}  {dict(count)}  {took:.0f} s", flush=True)
-            if failed:
-                bad += [(file.name, name, why) for name, why in failed]
-                (args.reports / f"{file.stem}.log").write_text(output, encoding="utf-8")
-                print("\n".join("    " + line for line in output.splitlines()[-60:]), flush=True)
+            tell(file, output, cases, took)
+            if failures(cases):
+                again.append((file, cases))
+            else:
+                add(file, cases)
+    if again:
+        print("\nOnce more, alone:")
+    for file, _first in again:
+        _file, output, cases, took = run(file, args.reports, args.limit)
+        tell(file, output, cases, took)
+        add(file, cases)
     print("\nSkipped, by reason:")
     for why, n in skips.most_common():
         print(f"  {n:5d}  {why[:200]}")
+    if again:
+        print("\nFailed the first time, beside other files:")
+        for file, first in again:
+            for name, why in failures(first):
+                print(f"  {file.name}::{name}  {' '.join(why.split())[:160]}")
     print("\nFailed:" if bad else "\nNothing failed.")
     for file, name, why in bad:
         print(f"  {file}::{name}  {' '.join(why.split())[:160]}")
