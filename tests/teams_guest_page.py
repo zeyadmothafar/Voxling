@@ -5,7 +5,8 @@ How the real Teams names and draws these is known only in part, so each way it c
 event's page as the real Teams showed it on 25 Dec 2026: one button for the day and the times, which reads "collapsed"; the
 attendees in a box the page made itself, a group with a name and no field, each guest a group in it with no Remove that has a
 name; and no Send before something was changed. Send comes a moment after the change, in two parts of one name: the button, and the
-one that opens its options. ``question``: what the page asks after Send instead of closing; ``veils``: the form can't be read
+one that opens its options; with nobody in the event it is called Save. The day and the times are changed in fields that show once
+that one button is opened (a guess, from the new event's form, until a real run has listed them). ``question``: what the page asks after Send instead of closing; ``veils``: the form can't be read
 behind it. ``sends``: how many plain Sends it has. Nothing of the
 user's Teams is touched; every name and address is made up, at example.com.
 """
@@ -13,9 +14,12 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from tests.teams_page import TeamsWindow
+from tests.google_page import day_text
+from tests.teams_page import FIELD_DAY, LABELS, TeamsWindow
+from tests.test_calendar_check import clock
 from voxling.core.types import Element
 
 NAMES = {  # the attendees field, the button of an event with guests, the button that shuts the form
@@ -41,11 +45,16 @@ class GuestWindow(TeamsWindow):
     ``asks``: the question before changes are thrown away; ``shuts``: the form can be shut. ``to_read``: "Open" shows a page
     with no fields, and its own Edit opens the form. ``echo``: what is typed also stands under the field as plain text, which
     is no entry of a list and can't be pressed. ``to_read="field"``: that page shows the title in a field, and the time as text.
+    ``unfolds``: what opening the button with the day and the times shows: "beside" (its fields, under it), "instead" (its fields
+    in its place), "nothing". ``lags``: that button goes on saying the old ones until it is shut. ``shown_only``: text that is put
+    in those fields is shown and not heard (keys are); "always": keys are not heard either. ``strays``: the start time that the
+    page takes for whatever is put in.
     ``when_after``: the day and the times come so many seconds after the title. ``field``: the form shows the attendees field."""
 
     MADE = False  # what ``made`` is when it is not said: the tests run with both
 
-    def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
+    def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, unfolds="beside", lags=False, shown_only="",
+                 strays=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
                  repeats="", echo=False, when_after=0.0, **kw):
         super().__init__(entries, **kw)
@@ -56,6 +65,9 @@ class GuestWindow(TeamsWindow):
         self.button, self.repeats, self.echo, self.when_after, self.opened_at = button, repeats, echo, when_after, 0.0
         self.made = self.MADE if made is None else made
         self.question, self.veils, self.sends, self.questioned, self.changed_at = tuple(question), veils, sends, False, 0.0
+        self.unfolds, self.lags, self.shown_only, self.strays = unfolds, lags, shown_only, strays
+        self.redraws = False  # leaving one of those fields writes all of them anew: text put in the next one before that is lost
+        self.unfolded, self.when_shown = False, {}  # the fields for the day and the times; what they show and the page has not heard
         self.text = ""  # what the attendees field shows
         self.heard = ""  # ... and what the page has heard of it
         self.chips: list[str] = []  # the guests on the open form
@@ -79,9 +91,12 @@ class GuestWindow(TeamsWindow):
 
     def put(self, *a, **kw):
         super().put(*a, **kw)
+        if self.made and self.new["b"] <= self.new["a"]:
+            self.new["b"] += 1440  # it ends after midnight
         self.chips = list(self.people.get(self.new["title"], ()))
         self.text = self.heard = self.focus = ""
-        self.questioned = False
+        self.questioned = self.unfolded = False
+        self.when_shown = {}
         if self.made and self.new["editing"]:
             self.new["kind"] = "quick"
         self.was = (list(self.chips), dict(self.new))
@@ -108,7 +123,8 @@ class GuestWindow(TeamsWindow):
             if self.questioned else []
         if asked and self.veils:
             return asked
-        rows = [(role, name, "collapsed" if page and ref == "when" else value, rect, ref) for role, name, value, rect, ref in rows]
+        if page:
+            rows = [r for r in rows if r[4] != "when"] + (self._when_rows() if drawn else [])
         save = self.button or (send if self.chips else super()._form()[-1][1])
         if not page:
             rows.append(("button", save, "", (700, 140, 80, 32), "Save"))
@@ -117,10 +133,11 @@ class GuestWindow(TeamsWindow):
         else:
             self.changed_at = self.changed_at or time.monotonic()
             if time.monotonic() - self.changed_at >= SEND_AFTER_S:
-                name = self.button or SEND[self.lang]
+                name = self.button or (SEND[self.lang] if self.chips else super()._form()[-1][1])
                 rows += [("button", name, "", (700 - 90 * i, 140, 80, 32), "Save") for i in range(self.sends)]
                 rows.append(("button", name, "", (780, 140, 24, 32), "send options"))
-                rows.append(("button", f"{len(self.chips)} people are available", "", (820, 300, 200, 32), "people"))
+                if self.chips:
+                    rows.append(("button", f"{len(self.chips)} people are available", "", (820, 300, 200, 32), "people"))
         rows += asked
         if self.shuts:
             rows.append(("button", close, "", (900, 140, 60, 32), "close"))
@@ -149,6 +166,57 @@ class GuestWindow(TeamsWindow):
                      ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
         return rows
 
+    def _when_rows(self):
+        """The one button for the day and the times, and what opening it shows."""
+        def says(f):
+            end = f["day"] + timedelta(days=f["b"] // 1440)
+            day = lambda d: day_text(d, LABELS[self.lang][7], self.lang)  # noqa: E731
+            return (f"{day(f['day'])} {clock(f['a'], self.lang)} - " + (f"{day(end)} " if end != f["day"] else "")
+                    + clock(f["b"] % 1440, self.lang))
+
+        f, (_t, sd, st, ed, et, *_rest) = self.new, LABELS[self.lang]
+        out = [] if self.unfolded and self.unfolds == "instead" else [
+            ("button", says(self.was[1] if self.lags and self.unfolded else f), "expanded" if self.unfolded else "collapsed",
+             (300, 260, 400, 32), "when")]
+        if self.unfolded and self.unfolds != "nothing":
+            day = lambda d: day_text(d, FIELD_DAY[self.lang], self.lang)  # noqa: E731
+            for i, (ref, name, value) in enumerate((("day", sd, day(f["day"])), ("a", st, clock(f["a"], self.lang)),
+                                                    ("end", ed, day(f["day"] + timedelta(days=f["b"] // 1440))),
+                                                    ("b", et, clock(f["b"] % 1440, self.lang)))):
+                out.append(("combobox", name, self.when_shown.get(ref, value), (300 + i % 2 * 180, 300 + i // 2 * 50, 160, 32), ref))
+        return out
+
+    def _store(self):
+        super()._store()
+        title, day, a, b = self.entries.pop()
+        self.entries.append((title, day, a, b % 1440))
+
+    def _hears(self, ref, text):
+        """A field for the day or a time as the page takes it: the end moves with the start."""
+        self.when_shown.pop(ref, None)
+        f = self.new
+        if ref in ("day", "end"):
+            day = datetime.strptime(text, {"en": "%m/%d/%Y", "nl": "%d-%m-%Y"}.get(self.lang, "%d/%m/%Y")).date()
+            if ref == "day":
+                f["day"] = day
+            else:
+                f["b"] = (day - f["day"]).days * 1440 + f["b"] % 1440
+            return
+        at = next((m for m in range(1440) if clock(m, self.lang).replace(" ", "") == text.replace(" ", "")), None)
+        assert at is not None, f"{text!r} is not how this page writes a time"
+        if ref == "a":
+            at = at if self.strays is None else self.strays
+            f["a"], f["b"] = at, f["b"] + at - f["a"]
+        else:
+            f["b"] = at + (1440 if at <= f["a"] else 0)
+
+    def expand(self, item):
+        """The one own action that this page hears from a button that opens something."""
+        assert item.ref[1] == "when", f"{item.ref[1]} is not to be opened"
+        self.done.append("open when")
+        self.unfolded = not self.unfolded
+        return True
+
     def fields(self, hwnd):
         out = super().fields(hwnd)
         if self.new is not None:
@@ -176,6 +244,8 @@ class GuestWindow(TeamsWindow):
         self.done.append(str(ref))
         assert ref != "echo", "a bare text can't be pressed"
         assert ref not in ("send options", "after send", "people"), "neither Send's options nor the app's question is ever pressed"
+        if ref == "when" and self.made and self.new["editing"]:
+            return True  # its default action says "done", and the page hears nothing (Chromium)
         if ref == "edit":
             self.reading = False
         elif ref == "close" and (self.reading or not self.asks or (self.chips, self.new) == self.was):
@@ -233,13 +303,26 @@ class GuestWindow(TeamsWindow):
 
     def patterns(self, item):
         ref = item.ref[1] if isinstance(item.ref, tuple) else item.ref
-        return {"Save": ["Invoke", "LegacyIAccessible"], "send options": ["ExpandCollapse", "LegacyIAccessible"]}.get(ref, [])
+        return {"Save": ["Invoke", "LegacyIAccessible"], "when": ["ExpandCollapse", "LegacyIAccessible"] if self.made else ["Invoke"],
+                "send options": ["ExpandCollapse", "LegacyIAccessible"]}.get(ref, [])
 
     def fill(self, item, text):
         if self.new is not None and item.ref[1] == "guests":
             assert not self.made, "text that is put in this box takes the place of the guests who are in it"
             self.text, self.focus = text, "guests"
             self.heard = "" if self.deaf else text
+            return None
+        if self.new is not None and item.ref[1] == "title":
+            self.new["title"] = text
+            return None
+        if self.new is not None and self.unfolded and item.ref[1] in ("day", "a", "end", "b"):
+            left, self.focus = self.focus, item.ref[1]
+            if self.redraws and left != self.focus and left in ("day", "a", "end", "b"):
+                return None
+            if self.shown_only:
+                self.when_shown[item.ref[1]] = text
+            else:
+                self._hears(item.ref[1], text)
             return None
         return super().fill(item, text)
 
@@ -258,6 +341,14 @@ class GuestWindow(TeamsWindow):
         return super().value(item)
 
     def write_in(self, item, text, over):
+        if self.new is not None and self.unfolded and item.ref[1] in ("day", "a", "end", "b"):
+            assert self.focused(item) and over, "keys go to the field that has the focus, over what it holds"
+            self.keys.append(item.ref[1])
+            if self.shown_only == "always":
+                self.when_shown[item.ref[1]] = text
+            else:
+                self._hears(item.ref[1], text)
+            return True
         assert self.focused(item) and item.ref[1] == "guests", "keys go to the attendees field only"
         if self.made and over:
             assert not text and len(self.chips) == 1, "what is selected in this box is the guests too"

@@ -20,7 +20,7 @@ from voxling.core.types import Element
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import event_form as ef
-from voxling.skills import events, office
+from voxling.skills import events, office, teams_guests
 from voxling.skills.base import SkillResult, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
 
@@ -50,6 +50,7 @@ class Desk:
     def __init__(self, app: TeamsApp, monkeypatch) -> None:
         self.app, self.asked = app, []
         monkeypatch.setattr(ch, "HANDS", lambda: app)
+        monkeypatch.setattr(teams_guests, "HANDS", lambda: app)
         monkeypatch.setattr(cc, "READER", lambda: app)
         monkeypatch.setattr(events.browsers, "WINDOWS", app.list)
         monkeypatch.setattr(events, "FRONT", lambda: app.list()[0])
@@ -320,3 +321,14 @@ def test_the_log_has_the_days_and_times_and_never_a_title(monkeypatch, caplog):
         assert part in text, part
     for private in ("dummy", "Budget", "Sam", "Secret"):
         assert private not in text
+
+
+def test_the_button_for_the_day_and_the_times_stands_under_the_forms_title():
+    def item(role, name, x):
+        rect = (x, 200, 300, 40)
+        return Element(1, role, name, rect=rect, screen_rect=rect)
+
+    title, when = item("field", "Add title", 300), "Fri 1/8/2027 7:00 PM - 7:30 PM"
+    mine = item("button", when, 300)
+    assert ef.when_button([title, item("button", when, 900)], date(2027, 1, 8)) is None  # the calendar beside the form
+    assert ef.when_button([title, item("button", when, 900), mine], date(2027, 1, 8)) is mine

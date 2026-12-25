@@ -129,6 +129,8 @@ class Form:
     people: list[str] = field(default_factory=list)  # who can be removed from it, as its Remove buttons name them
     items: Counter = field(default_factory=Counter)  # the window's controls, by kind and name
     opened_from: set | None = None  # ``_Window.form_before``
+    boxed: bool = False  # its attendees field was read: it must be there, and empty, when the form is sent
+    names: list[str] = field(default_factory=list)  # who is in it already, for the question before a move (``teams_move``)
 
 
 class Event(ch._Window):
@@ -269,12 +271,9 @@ class Event(ch._Window):
         found, _read = self.filled(start, title)
         if found is None:
             return "series"
-        items = self.read()
-        which = self.plan.get("which")
-        if not which and any(_REPEATS.search(normalize(i.name)) for i in self.new(items, self.form_before or set())
-                             if normalize(i.name) != normalize(self.title)):
+        if self.says_series():
             return "series"
-        if which == "all" and not self.chose:
+        if self.plan.get("which") == "all" and not self.chose:
             raise ch.Stuck("Teams did not offer to change every event of the series, only this one")
         if self.wake() is None:
             raise ch.Stuck("its form shows no attendees field that Voxling knows")
@@ -282,7 +281,7 @@ class Event(ch._Window):
         if self.holds(self.box()):
             raise ch.Stuck("its attendees field holds text already that nobody has added")
         form = self.form
-        form.opened_from = self.form_before
+        form.opened_from, form.boxed = self.form_before, True
         form.before = self.addresses(items)
         # (The organiser's own line, which says so, is the user's: nobody else.)
         theirs = {a for i in self.own(items) if not guests._marks_organiser(i.name) for a in gc.addresses_in(i.name)}
@@ -306,14 +305,20 @@ class Event(ch._Window):
             raise ch.Stuck("its form shows no one Send or Save that Voxling can press")
         return "ready"
 
+    def says_series(self) -> bool:
+        """The form of an event that repeats, when the user was not asked which of them is meant."""
+        items = self.read()
+        return not self.plan.get("which") and any(
+            _REPEATS.search(normalize(i.name)) for i in self.new(items, self.form_before or set())
+            if normalize(i.name) != normalize(self.title))
+
     def right(self, start: datetime, title: str) -> None:
-        """The form reads as it should: its name, its start, every guest, and nothing left in the field. Else ``Stuck``."""
-        read = event_form.read(self.hands.fields(self.hwnd), start.date())
-        if read is None or read.title_right(title) is not True or read.day_right(start.date()) is False \
-                or read.start_right(f"{start:%H:%M}") is False:
+        """The form reads as it should: its name, its start (and its end where that changes), every guest, and nothing left in
+        the field. Else ``Stuck``."""
+        if self.reads_right(start, title)[0] is not True:
             raise ch.Stuck("its form does not read as the event that was opened")
         items, box = self.read(), self.box()
-        if box is None or self.holds(box):
+        if self.form.boxed and (box is None or self.holds(box)):
             raise ch.Stuck("its attendees field is not empty, or can't be read any more")
         if not all(self.naming(items, a) for a in [*self.form.added, *self.form.there]):
             raise ch.Stuck("its form does not list every guest any more")
