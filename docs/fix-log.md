@@ -16,9 +16,12 @@ updated.
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `1b2ad75` at `d2adf33` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google
-Calendar on 25 Dec 2026 with a made-up guest added and removed and nothing saved). Open: the gate refuses only the
-direct route, so a guest who reaches an event's page some other way is not stopped or asked about at Save yet; a
-name's suggestion for a real contact, and Teams and Outlook, have not been tried in the real apps. Before the merge:
+Calendar on 25 Dec 2026 with a made-up guest added and removed and nothing saved). The question before a save or a
+send that reaches guests no card covered was merged in `a1646c6` at `543f4bb` and pushed (whole suite on that
+commit: 16,459 passed, 1 failed, a real-Office test that passes alone; not tried in a real calendar, since a real
+check never saves a guest). Open: what that entry's own list names (a guest shown by name alone, a click on what
+nobody can name, Enter in a field the calendar takes as Save, pages the gate is not sure of); a name's suggestion
+for a real contact, and Teams and Outlook, have not been tried in the real apps. Before the merge:
 (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
 fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route, and since the commit after it saving or sending to guests no card covered asks (the lock at Save is gone); since the fourth review a guest card is approved
