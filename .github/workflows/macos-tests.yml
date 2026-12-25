@@ -1,0 +1,58 @@
+# Runs the whole test suite on real Macs: Apple Silicon and Intel. What only Windows can run is skipped, each test with
+# its reason (tests/windows_only.py); the log ends with every reason and how many tests it holds back.
+# A runner has no microphone, no permission for the screen, Accessibility or Input Monitoring, and no signed-in apps:
+# docs/macos-preview.md lists what only somebody at a real Mac can check.
+name: Tests on macOS
+
+on:
+  pull_request:
+  push:
+    branches: [macos/preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: ${{ matrix.mac.name }} (${{ matrix.part }})
+    runs-on: ${{ matrix.mac.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mac:
+          - {name: Apple Silicon, runner: macos-15, architecture: arm64, machine: arm64}
+          - {name: Intel, runner: macos-15-intel, architecture: x64, machine: x86_64}
+        part: [1/2, 2/2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.mac.architecture }}
+
+      - name: Install dependencies
+        run: |
+          python -c 'import platform, sys; assert (sys.platform, platform.machine()) == ("darwin", "${{ matrix.mac.machine }}")'
+          python -m pip install --disable-pip-version-check -e ".[dev]"
+          python -m pip check
+
+      - name: Run the tests
+        run: python packaging/macos/run_tests.py --part ${{ matrix.part }}
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-tests-${{ matrix.mac.machine }}-${{ strategy.job-index }}
+          path: build/mac-tests
+          if-no-files-found: ignore
+          retention-days: 7
