@@ -1089,7 +1089,10 @@ class Controller(QObject):
         cid = f"c-{self._confirm_seq}"
         fut: asyncio.Future = self.loop.create_future()
         self._confirms[cid] = fut
-        timeout = max(5, int(self.settings.confirm_timeout_s))
+        from .core import guest_card
+
+        # A guest card has a box to type an address in: it waits longer than a yes-or-no question.
+        timeout = int(guest_card.seconds(request, max(5, int(self.settings.confirm_timeout_s))))
         self.bridge.confirmRequested.emit({**request, "id": cid, "timeout_s": timeout})
         self.bridge.companionState.emit("paused", N_("Waiting for you"))
         try:

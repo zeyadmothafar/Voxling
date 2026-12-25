@@ -13,6 +13,67 @@ draft releases.
 
 ### Added
 
+- **Invite people by name.** "Create an event called Budget review on Friday
+  at 7 pm and invite Sara and omar at example dot com": Voxling takes an
+  address you gave as it is, looks a name up in your own people list
+  (Settings > People: add, change, remove, or paste several lines at once),
+  then in Google Calendar's own suggestions, and otherwise asks you. It never
+  makes an address up, and a name that fits two people is never taken
+  silently. Before anything with a guest is saved you get one card with the
+  event and every guest: the name you said, the whole address, where it comes
+  from, and whether an invitation is emailed. You can type or paste an address
+  on the card for a guest who is unknown or wrong, without starting again. The
+  card comes even when everything is allowed, and it does not take the
+  keyboard from the app Voxling is working in. After saving, the event is read
+  again and its guests are compared with what you approved; a difference is
+  told plainly. The same list and the same card come before a meeting in
+  Outlook or Teams, where you still press Send yourself. The people list stays
+  on this PC. Guests are invited only when you press Yes on the card: nothing
+  you say or type approves it. Spoken approval of guests is off, by decision,
+  after four reviews each found a way for words that were no yes to everyone
+  to invite all of them. When you say yes, the card stays, nothing is saved,
+  and Voxling tells you once to press Yes on the card. A plain no takes the
+  card away, and so does anything that asks for a change ("just Sara", "that
+  one", another day or time, another person): Voxling goes on with what you
+  said and shows a new card. Whatever else you say while you look for the
+  card ("ok I will", "one second", "I pressed it") leaves it up, and "where
+  is it?" gets one sentence that says where the card is. Enter in an address
+  box on the card is no longer a yes: only the button is, and it invites
+  what the card held when you pressed it. While an address is missing,
+  Voxling tells you to type it first. A new event's form is read before it
+  is saved: when the calendar has put another address in a guest's place, it
+  is not saved and nobody is invited. Taking a guest out still needs no
+  card, since no invitation goes: Voxling now tells you exactly who was
+  taken out, by the whole address. The event that is saved is the one the
+  card showed: its day and time are worked out once, when you ask, and not
+  again when you press Yes (a card left up for a minute, or over midnight,
+  used to save a later minute or day). On the pages of Google Calendar,
+  Outlook and Teams, which Voxling tells by the page's address or by the
+  event's form in the app, a job on the screen does not type, paste, drag or
+  pick a guest in the guests field, and does not type through several fields
+  with one text that holds a Tab: it is sent to the calendar step and its
+  card instead. Voxling does not open a calendar link that carries guests.
+  This holds under any setting, and it is the direct route only: a guest who
+  gets onto a page some other way is not yet stopped when the page is saved.
+  Ordinary work on those pages (a description of several lines, a start
+  time, any key, saving an event that already has guests) is not held up,
+  and on a page Voxling cannot tell for sure the rule does nothing. A new
+  guest for an event that is already in Teams or Outlook is not added for now:
+  Voxling says so. Whatever starts the step (a request by voice, a job in
+  the background, a workflow, Allow everything), the same card comes, and
+  without the press of its button nothing with a guest is saved. What you
+  typed on the card is kept for the next card of the same event, unless you
+  said that it was wrong. The Yes button invites exactly what the card shows
+  and its question names. An address
+  counts as yours only when you said or typed it; one that came from
+  anywhere else is offered on the card for you to choose, never taken, and
+  never picks between two people of one name. The history of a job no longer
+  keeps a guest's address beyond what you said yourself. A single word that is
+  not someone's first name ("Omar" for Sara Omar) is offered, not taken. The
+  card's "Yes" can be pressed a moment after it comes up, so a click meant
+  for the app underneath approves nothing. Tried on stand-in pages; in the
+  real Google Calendar only the look-up of a made-up name was tried, and
+  nothing with a guest was saved there.
 - **Summaries in Word documents, and the email after them, take seconds.** "Open
   the top six news articles, summarise each into its own Word document, then
   email them" took 47 seconds for the documents and 19 more before the email

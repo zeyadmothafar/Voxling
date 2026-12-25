@@ -49,7 +49,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -57,7 +57,7 @@ from urllib.parse import quote
 
 from voxling.core.text import N_, fmt
 
-from . import browsers
+from . import browsers, guests
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import BROWSER_PARAMS
 from .when import When, WhenError, long_day, parse_when, shown, spoken
@@ -80,6 +80,7 @@ PLAN = "_plan"  # in prepared arguments: a new event whose guests the user was a
 
 NO_WHEN = N_("Voxling could not tell the day and time of the event from those words. Nothing was opened.")
 NOT_OPENED = N_("The calendar's new event form could not be opened.")
+OUTLOOK_FAILED = "Outlook on this PC could not make it, so Teams is used"  # why, in a result (the model's English)
 SIGN_IN = N_("Teams in the browser asks you to sign in first.")
 OTHER_DAY = N_("The calendar shows that event on another day or time than you asked for.")
 INVITES = N_("Google Calendar emails them the invitation when it is saved.")  # tr: under the question "Save "Lunch", ..., and invite sam@example.com?"
@@ -760,7 +761,7 @@ def _alternative(failed: str) -> tuple[str, str]:
     return "", NO_CALENDAR
 
 
-async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None = None) -> SkillResult:
     from . import calendar_check, web
 
     if args.get("action") not in (None, "", "make", "delete", "change"):
@@ -779,14 +780,35 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from .calendar_change import serve
 
     serve(ctx.opened_tabs, ctx.lines)
-    title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
+    plan = args.get(PLAN) or {}  # an event with guests: who they are, and the user's yes to the card that listed them
+    # What the question showed is what is made: the title and the calendar of the plan, where it has them.
+    title = str(plan.get("title") or "") or " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
     details = str(args.get("details") or "")[:MAX_DETAILS]
     location = " ".join(str(args.get("location") or "").split())[:300]
     try:
-        attendees = _attendees(args.get("attendees"))
-        when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
+        # Each guest by one address: as the card held them at the user's yes, else as said or from the people list.
+        if _settled is not None:  # on its way from Outlook to Teams: the card was settled, once, before the first try
+            people, without = _settled, []
+        else:
+            people, without = guests.settle(plan) if plan.get(guests.KEY) else (
+                guests.resolve(args.get("attendees"), lines=guests.said_lines(ctx)), None)
+        approved = without is not None
+        missing = [g for g in people if not g.address]
+        if missing:
+            return guests.unsettled(missing, NAME, "Nothing was opened")
+        attendees = [g.address for g in people]
+        if attendees and not approved:
+            # No guest card was pressed for them (a call that came with no plan): no form is opened with a guest in it.
+            return guests.unpressed(NAME, "Nothing was opened")
+        # The start and the end as they were worked out before the question (``_prepare``), which is what the card and
+        # the question showed. Until the fifth review of 25 Dec 2026 the user's words were read a second time here,
+        # against the clock of that later moment: "in 30 minutes" with the card up for a minute was saved a minute later
+        # than the card said, and "tomorrow at 4" pressed after midnight a day later, with the invitation emailed.
+        when = _planned_when(plan) or parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         zoned = _Zoned(when, ZONE())
-    except AddressUnclear as exc:  # the user is asked to spell or type it, once
+    except guests.NotPressed:  # the card's own Yes button was not pressed: nothing with a guest is made
+        return guests.unpressed(NAME, "Nothing was opened")
+    except AddressUnclear as exc:  # before ValueError, which it is one of: an address is never told as a wrong time
         from .calendar_change import unclear_address
 
         ask = unclear_address(ctx, exc.said, "Nothing was opened")
@@ -794,7 +816,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     except ValueError as exc:  # WhenError is one
         return SkillResult(False, f"{exc} Nothing was opened. Pass when with the user's own words for the day and "
                            "time.", {"reason": "when"}, error=NO_WHEN)
-    asked = str(args.get("app") or "auto")
+    asked = str(args.get("app") or "auto")  # with guests: the calendar the question named (``_prepare`` put it here)
     opened = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
     app, personal, why = pick(asked, _said(ctx, title), str(opened.get(OFFERED) or ""))
     opened.pop(OFFERED, None)
@@ -810,7 +832,6 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     guess = f" {when.guessed}" if when.guessed else ""
     say = f" Tell the user the exact day and times: {spoken(when)}.{guess}"
     minutes = int((when.end - when.start).total_seconds() // 60)
-    plan = args.get(PLAN) or {}  # a Google Calendar event with guests, and the user's yes to inviting them
     why = str(plan.get("why") or why)
     again = _made_already(ctx, app, title, when, echo, data)
     if again is not None:
@@ -818,6 +839,8 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     log.info("%s: %s (%s), %d min, %d attendee(s)", NAME, app or "none", why,
              minutes, len(attendees))
     kept = {"minutes": minutes, "location": location, "details": details}  # for "the same event"
+    # The guests by the whole address, for a result: what the card held at the yes, which may not be what the question named.
+    who = guests.named(attendees, approved)
     if not app:  # nothing named, nothing in front, no calendar app: never Google Calendar without asking
         instead, question = _alternative("")
         return _ask(data, why, question, instead, ctx)
@@ -830,8 +853,14 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         except office.OfficeError as exc:
             log.info("%s: classic Outlook failed (%s)", NAME, "OfficeError")
             if why == "classic Outlook is set up on this PC" and _teams_app()[0]:
-                # Nothing named and nothing in front: Outlook was only Voxling's first guess, so Teams is no switch.
-                return await _event({**args, "app": "teams"}, ctx)
+                # Nothing named and nothing in front: Outlook was only Voxling's first guess, so Teams is no switch. Why
+                # it is Teams is said as it is: the result used to go on saying "(classic Outlook is set up on this PC)".
+                again = {**args, "app": "teams", PLAN: {**plan, "why": OUTLOOK_FAILED}}
+                if approved:
+                    # The card's answers are taken once (``guests.settle``): the guests go on as they were settled, or an
+                    # address typed on the card would be lost on the way to Teams (as ``calendar_change.run`` keeps them).
+                    again[PLAN][guests.KEY] = [g.to_dict() for g in people]
+                return await _event(again, ctx, people if approved else None)
             instead, question = _alternative("outlook")
             return _ask({**data, "saved": False}, f"Outlook could not make it ({exc.message})", question, instead, ctx)
         data["saved"] = out.data.get("saved", False)
@@ -845,24 +874,28 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        "open for the user to see. It has no attendees, so nothing was sent.")
         else:
             summary = (f"Opened the meeting {echo} in Outlook on this PC ({why}) with {len(attendees)} attendee(s). "
-                       "It is NOT sent: the user checks it and presses Send.")
+                       f"It is NOT sent: the user checks it and presses Send. {who}").rstrip()
         return SkillResult(True, summary + say, data, verified=out.verified, seen=out.seen)
 
     data["saved"] = False
     try:
         if app == "teams" and not personal:
-            return await _teams(title, when, zoned, details, location, attendees, why, data, guess, ctx)
+            out = await _teams(title, when, zoned, details, location, attendees, why, data, guess, ctx)
+            # A meeting with guests is told with their addresses, as the card held them at the yes: "with 1 attendee(s)"
+            # named nobody, and an address typed on the card is not the one the question had.
+            return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
         if app == "teams_web":
             # Teams was named and a tab called Teams was in front: taken for Teams' page by its title alone.
             unsure = asked == "teams" and why.startswith(IN_FRONT)
             out = await _teams_web(title, when, zoned, details, location, attendees, why, data, guess, args, ctx, unsure)
             if out is not None:
-                return out
+                return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
             # Its address says it is another site (a page about Teams): the Teams the user named, as without that tab.
             log.info("%s: the tab in front is not Teams' own page: the Teams app instead", NAME)
             data["app"] = "teams"
-            return await _teams(title, when, zoned, details, location, attendees,
-                                "the calendar the user named; the tab in front is not Teams' own page", data, guess, ctx)
+            out = await _teams(title, when, zoned, details, location, attendees,
+                               "the calendar the user named; the tab in front is not Teams' own page", data, guess, ctx)
+            return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
         if app in ("outlook_web", "teams"):
             if app == "teams":  # Teams (free) keeps its calendar in Outlook.com, which has a compose link
                 why = "Teams (free) keeps its calendar in Outlook.com"
@@ -880,18 +913,36 @@ async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if app == "google":
             if isinstance(ctx.opened_tabs, dict):
                 ctx.opened_tabs[web.GOOGLE_KEY] = True  # a correction may open this event in Google Calendar
-            invite = bool(attendees) and plan.get("invite") == attendees
-            got = None if attendees and not invite else await google_calendar.make(title, when.start, was, invite)
-            return _google(got, title, when, echo, f"{where} ({why})", attendees, data, guess, ctx, kept)
+            # Guests are saved only as the user approved them on the card; an email goes only when the card said so.
+            invite = _may_invite(attendees, approved)
+            # With guests, the form's own guest list is read before Save and held against what was approved.
+            check = {"approved": tuple(attendees), "shown_as": guests.shown_names(people)} if invite else {}
+            got = None if attendees and not invite else await google_calendar.make(
+                title, when.start, was, invite and plan.get("email") is not False, **check)
+            out = _google(got, title, when, echo, f"{where} ({why})", attendees, data, guess, ctx, kept)
+            if invite and got is not None and got.state == "saved":
+                # The event is opened again, and its guest list is held against what was approved, by whole address.
+                lines = await guests.saved_card(title, when.start)
+                out = guests.after_new(out, guests.compare(attendees, lines, shown_as=guests.shown_names(people),
+                                                           beside=(title, details, location)), attendees)
+            return out
     except web.AskBrowser as exc:
         return exc.result()
     except web.Refused as exc:
         return SkillResult(False, f"{exc.message} Nothing was made.", {**data, "opened": False}, error=NOT_OPENED)
     summary = (f"Opened a filled new event form of {LABELS['outlook_web']}{where} ({why}) for {echo}. Voxling cannot read web forms "
-               "back, so it is unchecked and NOT saved: the user checks its title, day and start time and saves it. "
-               "Only if the user asked you to save it: look at the form and click its Save button once when it shows "
-               "the same title, day and time. Never type into its time fields, and never open the calendar or the "
-               "form again (it is open).")
+               "back, so it is unchecked and NOT saved: ")
+    if attendees:
+        # With guests the form's button sends invitations: that press is the user's own (``guests.USER_SENDS``), also
+        # when they asked for the event to be saved.
+        summary += (f"it has {len(attendees)} guest(s) in it, so saving it emails them. The user checks its title, day, start "
+                    "time and guests and presses Send themselves: never press Send or Save on it, never type into its "
+                    f"fields, and never open the calendar or the form again (it is open). {who}")
+    else:
+        summary += ("the user checks its title, day and start time and saves it. "
+                    "Only if the user asked you to save it: look at the form and click its Save button once when it shows "
+                    "the same title, day and time. Never type into its time fields, and never open the calendar or the "
+                    "form again (it is open).")
     return SkillResult(True, summary + say, data, verified=None)
 
 
@@ -1175,29 +1226,38 @@ def _google(got: Any, title: str, when: When, echo: str, where: str, attendees: 
                            "saves it." + never + asked, data, verified=None)
     log.info("%s: Google Calendar: %s", NAME, got.state)
     data["sent"] = got.sent
-    guests = (f" The invitation went to its {len(attendees)} guest(s), as the user agreed." if got.sent else
-              f" Google Calendar did not ask about inviting its {len(attendees)} guest(s), so it is not known whether they "
-              "got an email." if attendees else " It has no guests, so nothing was sent.")
+    mail = (f" The invitation went to its {len(attendees)} guest(s), as the user agreed." if got.sent else
+            f" Google Calendar asked about an email to its {len(attendees)} guest(s), and none was sent, as the user said; "
+            "the event may still show on their calendars." if attendees and getattr(got, "asked", False) else
+            f" Google Calendar did not ask about inviting its {len(attendees)} guest(s), so it is not known whether they "
+            "got an email." if attendees else " It has no guests, so nothing was sent.")
     if got.state in ("saved", "other_time", "unconfirmed"):
         calendar_check.remember(ctx, "google", title, when.start, saved=True, seen=got.seen if got.state == "saved" else "", **kept)
     if got.state == "saved":
         data["saved"] = True
         return SkillResult(True, f"Made the event {echo} in {label}{where}: Voxling read the form back, saved it and found it on "
-                           f"the calendar ({got.seen}).{guests}" + say, data, verified=True, seen=got.seen)
+                           f"the calendar ({got.seen}).{mail}" + say, data, verified=True, seen=got.seen)
     if got.state == "other_time":
         data["saved"] = True
         return SkillResult(False, f"Saved {echo} in {label}{where}, but {got.seen}. The account may be set to another time zone. "
-                           f"Tell the user the day and time the calendar shows; do not change it unless they ask.{guests}",
+                           f"Tell the user the day and time the calendar shows; do not change it unless they ask.{mail}",
                            data, verified=False, seen=got.seen, error=OTHER_DAY)
     if got.state == "unconfirmed":
         return SkillResult(True, f"Read the form for {echo} in {label}{where}, and pressed Save; the form closed, but the event "
                            f"was not seen on the calendar ({got.seen}). Tell the user it should be saved but was not confirmed. "
-                           f"Never call this again for it (it would make a second event).{guests}" + asked, data,
+                           f"Never call this again for it (it would make a second event).{mail}" + asked, data,
                            verified=None, seen=got.seen)
     if got.state == "wrong":
         return SkillResult(True, f"Opened a new event form of {label}{where} for {echo}, but it reads differently: {got.seen}. It "
                            "is NOT saved. Tell the user plainly what it reads and that it is not right yet." + never + asked,
                            data, verified=False, seen=got.seen)
+    if got.state == "guests":
+        # Its guests are read before Save (``guests.form_guests``): it is not saved with a guest the user did not approve.
+        return SkillResult(False, f"Opened a new event form of {label}{where} for {echo}, but its guests are NOT the ones the "
+                           f"user approved: {got.seen}. Save was NOT pressed: the event is not saved and nobody was invited. "
+                           "Tell the user exactly this, with each address in full. The form is open: they can put its guests "
+                           "right and press Save themselves. Never press Save or Send on it yourself, and never start a "
+                           "screen job for it." + never + asked, data, verified=False, seen=got.seen, error="guests")
     if got.state == "unsaved":
         return SkillResult(True, f"Opened a new event form of {label}{where} for {echo} and read it (title, day and start time are "
                            f"right), but could not save it: {got.seen}. It is open and NOT saved: ask the user to press Save."
@@ -1264,19 +1324,71 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     if args.get("action") in ("delete", "change"):
         return await calendar_change.prepare(args, ctx)
     args = {k: v for k, v in args.items() if k != PLAN}
-    if not args.get("attendees") or ctx.mode not in ("background", "drive"):
+    if ctx.mode not in ("background", "drive"):
         return args
+    if not args.get("attendees"):
+        # Without guests there is no question, but the words for the time are still read once, here: the step that
+        # makes the event takes the start from the plan and never asks the clock again.
+        try:
+            return {**args, PLAN: {"when": _when_plan(parse_when(str(args.get("when") or ""), NOW(), args.get("duration")))}}
+        except ValueError:
+            return args  # said when it runs, and nothing is made then
     try:
-        people = _attendees(args["attendees"])
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
-        app, _personal, why = pick(str(args.get("app") or "auto"), _said(ctx, title))
-        if app != "google" or not people:
+        opened = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
+        app, _personal, why = pick(str(args.get("app") or "auto"), _said(ctx, title), str(opened.get(OFFERED) or ""))
+        # Who they are: an address as it was said, else the user's own people list (``guests``). Nothing is guessed.
+        people = guests.resolve(args["attendees"], lines=guests.said_lines(ctx))
+        if not app or not people:
             return args
-        await asyncio.to_thread(web.pick_browser, args, ctx, google_link(title, _Zoned(when, ZONE())), NAME)
+        tab: tuple[str, ...] = ()
+        if app == "google":
+            choice = await asyncio.to_thread(web.pick_browser, args, ctx, google_link(title, _Zoned(when, ZONE())), NAME)
+            # A name nobody knows yet: Google Calendar's own suggestions, in the browser the event itself is made in.
+            people, looked = await guests.lookup(people, args, ctx, browser=choice.browser)
+            tab = guests.tab_note(looked)  # its blank page could not be closed again: said on the card
     except (ValueError, web.AskBrowser, web.Refused):
         return args  # said when it runs, and nothing is saved then
-    return {**args, "app": app, PLAN: {"title": title, "start": when.start.isoformat(), "invite": people, "why": why}}
+    guests.log_found(people, "a new event")
+    plan = {"title": title, "start": when.start.isoformat(), "why": why, "app": app, "when": _when_plan(when)}
+    if app == "google":
+        from .calendar_change import NO_INVITE
+        from .event_words import says_no_email
+
+        plan["email"] = not says_no_email(ctx.request)
+        plan.update(guests.found(people, emails=plan["email"], notice=(INVITES if plan["email"] else NO_INVITE, *tab),
+                                 scope=guests.scope(ctx, plan)))
+    else:
+        plan.update(guests.found(people, emails=None, notice=(guests.USER_SENDS,), scope=guests.scope(ctx, plan)))
+    return {**args, "app": app, PLAN: {**plan, "invite": guests.addresses(plan)}}
+
+
+def _when_plan(when: When) -> dict[str, Any]:
+    """A start and an end as the plan keeps them, from the one reading of the user's words (``_prepare``)."""
+    return {"start": when.start.isoformat(), "end": when.end.isoformat(), "guessed": when.guessed, "sure": when.sure,
+            "said_length": when.said_length, "interpreted": when.interpreted}
+
+
+def _may_invite(attendees: Any, approved: bool) -> bool:
+    """A new event's form with guests is saved only when the guest card's own Yes button approved them. Without it the
+    form is left open and unsaved. (The step returns before any form opens when guests came with no pressed card; this
+    is the second lock, at the one place that presses Save. A function of its own so that a test holds it: the fifth
+    review took ``and approved`` out, and no test noticed.)"""
+    return bool(attendees) and approved is True
+
+
+def _planned_when(plan: dict[str, Any]) -> When | None:
+    """The start and the end the plan holds, or None for a call that came without one."""
+    kept = plan.get("when")
+    try:
+        if not isinstance(kept, dict):
+            return None
+        return When(datetime.fromisoformat(str(kept["start"])), datetime.fromisoformat(str(kept["end"])),
+                    str(kept.get("guessed") or ""), bool(kept.get("sure", True)), bool(kept.get("said_length")),
+                    str(kept.get("interpreted") or ""))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -1284,9 +1396,11 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
 
     from . import calendar_change
 
-    if (args.get(PLAN) or {}).get("invite"):
-        # Invitations never go without a yes: with Allow everything on, a "send" would not be asked about.
-        return Risk("confirm", INVITES, "" if allow_all.active(ctx.settings) else "send")
+    plan = args.get(PLAN) or {}
+    if plan.get(guests.KEY) and args.get("action") not in ("delete", "change"):
+        # The guest card: every guest with the whole address, and whether an invitation is emailed. Invitations never go
+        # without a yes: with Allow everything on, a "send" would not be asked about.
+        return Risk("confirm", guests.reason(plan), "" if allow_all.active(ctx.settings) else "send")
     return calendar_change.risk(args, ctx)
 
 
@@ -1296,16 +1410,18 @@ def _describe(args: dict[str, Any]) -> str:
 
         return calendar_change.describe(args)
     plan = args.get(PLAN) or {}
-    if plan.get("invite"):
-        people = ", ".join(plan["invite"])  # every address: the user says yes to each of them
-        return fmt("Save \"{title}\", {when}, and invite {people}", title=plan["title"],
-                   when=shown(datetime.fromisoformat(plan["start"])), people=people)
+    if plan.get(guests.KEY):
+        people = guests.people_text(plan)  # every address: the user says yes to each of them
+        when = shown(datetime.fromisoformat(plan["start"]))
+        if plan.get("app") != "google":
+            return fmt("Open the meeting \"{title}\", {when}, with {people}", title=plan["title"], when=when, people=people)
+        return fmt("Save \"{title}\", {when}, and invite {people}", title=plan["title"], when=when, people=people)
     where = LABELS.get(str(args.get("app") or ""), "the calendar in front")
     return f"Make the calendar event \"{args.get('title') or ''}\" for {args.get('when') or '?'} in {where}, " \
            "without sending anything."
 
 
-register(FunctionSkill(
+_SKILL = register(FunctionSkill(
     NAME,
     "Make, change or delete a calendar event or meeting in Teams, Outlook or Google Calendar, the one in front or named, "
     "or open one. A new event is saved and looked up; with attendees Voxling asks the user or leaves Send to them. change: "
@@ -1321,8 +1437,9 @@ register(FunctionSkill(
                 "description": "Only a calendar the user named, or the one the user said yes to after this skill "
                                "asked (\"teams_web\": Teams in the browser)."},
         "attendees": {"type": "array", "items": {"type": "string"}, "maxItems": 50,
-                      "description": "Guests' email addresses, as the user said them (\"sam at example dot com\"). Invited "
-                                     "only after the user's yes or their Send. change: guests to add."},
+                      "description": "Guests as the user said them: a name (\"Sara\") or an email address (\"sam at example dot "
+                                     "com\"). Never an address you made up: Voxling finds it and asks the user. Invited only "
+                                     "after their yes or their Send. change: guests to add."},
         "remove_guests": {"type": "array", "items": {"type": "string"}, "maxItems": 50,
                           "description": "change: guests to take out."},
         "location": {"type": "string", "maxLength": 300, "description": "The place (change: the new one)."},
@@ -1339,4 +1456,6 @@ register(FunctionSkill(
         **BROWSER_PARAMS},
      "required": ["title", "when"], "additionalProperties": False},
     _one_event, _describe, _risk, prepare_fn=_one_prepare,
-)).normalize = tidy_app  # type: ignore[attr-defined]
+))
+_SKILL.normalize = tidy_app  # type: ignore[attr-defined]
+_SKILL.card = guests.card  # type: ignore[attr-defined]  # the guest card that goes with its question (``runner._ask``)

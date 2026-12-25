@@ -16,6 +16,7 @@ from tests.test_calendar_change import LATE, TEN, TODAY, Desk, EventWindow, Item
 from voxling.core import allow_all
 
 SAM = "sam@example.com"
+CARD_SAYS = "Voxling sends nothing: the meeting's form stays open for you to check and send."  # under the guest card's question
 
 
 FORBIDS = ("Do NOT press Save, Send or Send update",
@@ -50,10 +51,13 @@ def test_a_new_name_with_a_guest_is_done_and_the_guest_is_left_to_the_user(monke
     desk = Desk(cal, monkeypatch)
     out = desk.say("Call the dummy event lunch and add sam at example dot com", when="today at 10 pm", action="change",
                    new_title="lunch", attendees=["sam at example dot com"])
-    assert out["ok"] and cal.entries == [("lunch", *LATE[1:])] and not desk.asked, out  # the skill adds nobody: no question
+    assert out["ok"] and cal.entries == [("lunch", *LATE[1:])], out
+    # The skill adds nobody there, and since the fifth review of 25 Dec 2026 no screen job types a guest in either (the
+    # gate refuses it): so no guest card asks for a yes to nothing, and the guest is said as not added.
+    assert desk.asked == []
     text = out["summary"]
     assert "NOT done: its guests" in text and out["data"]["not_done"] == ["guests"]
-    assert "the event lunch on" in text and f"add the guest {SAM}" in text and "Do NOT press Save, Send or Send update" in text
+    assert f"NOT added: {SAM}" in text and "add the guest" not in text and "screen_job" not in text
     never_told_to_send(text)
 
 
@@ -66,10 +70,22 @@ def test_only_a_guest_changes_nothing_and_no_job_is_told_to_send(monkeypatch, ev
     desk = Desk(cal, monkeypatch)
     out = desk.say("Add sam at example dot com to the dummy event", when="today at 10 pm", action="change",
                    attendees=["sam at example dot com"])
-    assert not out["ok"] and out["data"]["reason"] == "not_built" and cal.entries == [LATE] and not desk.asked, out
-    assert "Save" not in cal.pressed and "Do NOT press Save, Send or Send update" in out["summary"]
-    assert "tell the user to check the attendees and to send it themselves" in out["summary"]
+    assert not out["ok"] and out["data"]["reason"] == "not_built" and cal.entries == [LATE], out
+    assert desk.asked == []  # no card for a guest nobody will add (the fifth review of 25 Dec 2026)
+    assert "Save" not in cal.pressed and f"NOT added: {SAM}" in out["summary"] and "screen_job" not in out["summary"]
+    assert "add the guest" not in out["summary"] and "never adds a guest" in out["summary"]
     never_told_to_send(out["summary"])
+
+
+def test_a_new_guest_in_teams_is_no_question_at_all(monkeypatch):
+    """There was a guest card here, and a no to it changed nothing. Now there is nothing to say no to: the name is
+    changed, which was asked for, and the guest is said as not added."""
+    cal = EventWindow([LATE])
+    desk = Desk(cal, monkeypatch)
+    out = desk.say("Call the dummy event lunch and add sam at example dot com", False, when="today at 10 pm", action="change",
+                   new_title="lunch", attendees=["sam at example dot com"])
+    assert out["ok"] and cal.entries == [("lunch", *LATE[1:])] and desk.asked == [] and "screen_job" not in out["summary"]
+    assert f"NOT added: {SAM}" in out["summary"]
 
 
 def test_a_meeting_with_guests_stays_open_and_nothing_more_goes_on(monkeypatch):

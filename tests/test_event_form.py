@@ -60,7 +60,12 @@ class Desk:
 
     def say(self, words=SAID, **args):
         async def confirm(request):
+            from voxling.core import guest_card
+
             self.asked.append(request)
+            card = guest_card.of(request)
+            if card is not None:
+                guest_card.press(card["token"])  # a yes to a guest card is the press of its own Yes button
             return True
 
         self.runner.drafts = DraftTracker(words)
@@ -184,7 +189,7 @@ def test_a_day_that_can_not_be_read_is_never_saved(monkeypatch):
 
 def test_a_meeting_with_attendees_is_put_right_and_never_sent(monkeypatch):
     window = TeamsWindow(opens_on=TODAY)
-    out = Desk(TeamsApp(window), monkeypatch).say(attendees=["sam@example.com"])
+    out = Desk(TeamsApp(window), monkeypatch).say(f"{SAID} and invite sam@example.com", attendees=["sam@example.com"])
     assert out["verified"] is True and "NOT sent" in out["summary"] and window.new["day"] == FRIDAY and "Save" not in window.pressed
 
 

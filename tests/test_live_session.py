@@ -85,13 +85,24 @@ class LiveEventsRecorder:
     def notice(self, level, message, hint=""):
         self.notices.append((level, message, hint))
 
+    @staticmethod
+    def _button(request, approved):
+        """The recorder stands for the pill and for the guest card: a yes to a card is the press of its Yes button,
+        which leaves the card's own mark (``ui.guest_card``), and without which the skill invites nobody."""
+        from voxling.core import guest_card
+
+        card = guest_card.of(request)
+        if approved and card is not None:
+            guest_card.press(str(card.get("token") or ""))
+        return approved
+
     async def confirm(self, request):
         self.confirms.append(request)
         if self.answer is not None:
-            return self.answer
+            return self._button(request, self.answer)
         self.pill = asyncio.get_running_loop().create_future()
         try:
-            return await self.pill
+            return self._button(request, await self.pill)
         except asyncio.CancelledError:
             self.pill_cancelled += 1
             raise
