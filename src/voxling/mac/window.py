@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..brain.live.answers import NO, YES, answer_kind
-from ..core import safe_file
+from ..core import safe_file, service
 from ..core.config import Settings, save_settings
 from ..core.redact import scrub
 from ..core.text import N_, fmt, join
@@ -28,6 +28,7 @@ from .features import MODES, Features
 from .guide import GUIDANCE_PROVIDERS
 from .jobs import match_local
 from .labels import EXAMPLES, LANGUAGES, Words
+from .plan import MISPLACED, VOXLING, VoxlingKey
 from .permissions import microphone_status, request_microphone
 from .theme import system_palette, window_style
 from .work import Request
@@ -108,6 +109,7 @@ class Window(QWidget, Features):
         super().__init__()
         self._saves = settings is not None
         self.saved = settings or Settings(ui_language="en")
+        service.configure(self.saved)
         code = i18n.resolve(self.saved.ui_language)
         i18n.set_language(code if code in LANGUAGES else "en")
         self.words = Words()
@@ -314,8 +316,27 @@ class Window(QWidget, Features):
         self.options.say(N_("Screen Recording is ready.") if allowed else
                          N_("Allow Screen Recording and reopen Voxling."))
 
+    def use_saved_plan(self):
+        """Voxling is the service from the start when its key is saved. The key itself is not read for this."""
+        try:
+            if self.store.has(VOXLING):
+                self.provider.setCurrentIndex(self.provider.findData(VOXLING))
+        except OSError:
+            pass  # asked again, with a message, when something is sent
+
+    def _voxling_key(self):
+        dialog = VoxlingKey(self, self.store)
+        dialog.exec()
+        saved = dialog.saved
+        dialog.deleteLater()
+        if saved is not None:
+            self._say(N_("Key saved in Keychain") if saved else N_("Key removed"))
+
     def _key_dialog(self, code=None):
         code = code or self.provider.currentData()
+        if code == VOXLING:
+            self._voxling_key()
+            return
         provider = GUIDANCE_PROVIDERS[code]
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("{service} key", service=provider))
@@ -354,7 +375,11 @@ class Window(QWidget, Features):
             dialog.accept()
 
         def typed(value):
-            save.setEnabled(bool(value.strip()))
+            ours = service.is_voxling_key(value)  # it would open nothing at this service, and must not go there
+            save.setEnabled(bool(value.strip()) and not ours)
+            if ours:
+                shape.setText(tr(MISPLACED))
+                return
             odd = bool(value.strip()) and not looks_like_key(value, code)
             shape.setText(tr("This does not look like a whole {service} key. You can still save it.", service=provider)
                           if odd else "")

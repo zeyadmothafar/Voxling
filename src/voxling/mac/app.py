@@ -51,12 +51,14 @@ def parts_work() -> bool:
     """What a window loads only when it is used is in the app too: the judge of coughs, guests, email drafts, the page
     reader, the summary writer and the Word files. Offline, with made-up people and nothing opened."""
     import tempfile
+    from datetime import date
     from pathlib import Path
 
     from ..core.config import Settings
     from ..skills import summarize
     from ..voice.judge import make_judge
-    from . import summaries
+    from ..core import subscription
+    from . import plan, summaries
     from .jobs import match_local
 
     if make_judge() is None:
@@ -66,6 +68,12 @@ def parts_work() -> bool:
     draft = match_local("email sam@example.com about lunch in Gmail")
     if not event.compose_url.endswith("add=sam@example.com") or "su=lunch" not in draft.url:
         return False
+    # A made-up plan: nothing is asked, and no key is read.
+    store = type("NoKeys", (), {"get": lambda self, name: "vox_none" if name == plan.VOXLING else None})()
+    subscription.subscription().remember("vox_none", subscription.SubscriptionStatus("Plan", 0.25, date(2027, 1, 25)))
+    if "25%" not in plan.plan_words(store):
+        return False
+    subscription.use_source(None)
     summaries.fetch_pages(())
     summarize.provider_for(summaries.context(Settings(), "gemini", "no-key"))
     with tempfile.TemporaryDirectory() as folder:
@@ -96,7 +104,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         from ..core.config import load_settings
 
+        from ..core import service, subscription
+
+        subscription.use_source(service.BackendSource())  # how a Voxling key's plan stands; asked only when one is saved
         window = Window(load_settings())
+        window.use_saved_plan()
     window.show()
     if args.smoke_test:
         app.processEvents()

@@ -27,6 +27,13 @@ merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a
   the user gave. The review shows every address. The user saves or sends.
 - *Email drafts* in the mail app, Gmail or Outlook on the web, with the user's own words. Nothing is sent.
 - *Summaries of news and web pages in Word*, written without Word, one file or one for each page, after one yes.
+- *A Voxling key* (`mac/plan.py`), as a third choice beside Gemini and OpenAI. It is checked, then kept in Keychain as
+  `voxling`, and Voxling is chosen at the next start. Typed questions, voice, images, plans and summaries go to Voxling's
+  service only. A Voxling key saved or typed as another service's, or another key in its place, is refused before anything
+  is sent. Instead of dollars and limits the window shows the plan. The hints name the Mac's button, not the Windows page.
+- *Limits on every look at the screen.* The Mac's shared display uses the same limited look (`brain/stall.py`): a capture that
+  hangs ends the sharing after 3 seconds and the voice goes on. The rest of that fix is for the screen worker and the
+  graphics card capture, which a Mac does not have.
 
 **What stays off.** Everything that needs Windows UI Automation or COM: editing and translating open emails, changing or
 deleting events, the screen worker and fast clicks, Office itself, the Teams app, Paint. None of it is in the Mac app, and a
@@ -39,6 +46,10 @@ planning model there knows only the Mac's own forms.
   Forbes" would have invited Tom Baker, because "For" was read as the beginning of the time.
 - On an Intel Mac the newest PyObjC package for CoreMedia (13.1) cannot be loaded, and with it the part that asks for the
   microphone. Intel Macs keep an older one (`pyproject.toml`).
+
+- The Mac tests crashed once in about twelve builds, while a new test window opened. The tests left more than seventy closed
+  windows behind, which Python freed all at once. Each is deleted as soon as its test ends. The app has one window, so it
+  was not affected. That this was the cause is likely, not proved: the crash could not be repeated on this PC.
 
 **Tests.** The whole suite runs on GitHub's Macs, Apple Silicon and Intel (`macos-tests.yml`). Tests that only Windows can
 pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.

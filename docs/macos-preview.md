@@ -30,8 +30,9 @@
 | Creating images | Works | Preview first, then save as PNG. |
 | App connections (Todoist, Notion, Jira and Confluence, Linear, GitHub) | Works differently | Reading only, one reviewed request at a time. No custom servers. |
 | Both kinds of Google key, free and paid keys explained | Works | Kept in macOS Keychain. |
+| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan and how much of the month is used. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
 | Damaged settings file restored from its copy | Works | Voxling says so when it starts. |
-| Daily and monthly spending limits | Works | Saved between starts. |
+| Daily and monthly spending limits | Works | Saved between starts. They count for keys of your own. A Voxling plan has its monthly allowance instead. |
 | Interface in English, Arabic, Spanish, French and Dutch | Works | The same catalogues as Windows. Commands are recognized in fewer forms than on Windows. |
 | Floating orb, captions, global shortcuts | Works differently | Off until you turn them on, and off again after you quit. |
 | Installing programs, terminal commands, file search and file changes | Not on Mac | |
@@ -40,7 +41,7 @@
 | Charts, tables and edits inside Office | Not on Mac | |
 | Workflows, personal memory, history, receipts and undo | Not on Mac | Short preferences can be kept in Keychain and added to one question. |
 | Private mode, blocked apps, Allow everything | Not on Mac | Every action needs its own yes. |
-| Claude, Grok and other providers | Not on Mac | Gemini and OpenAI only. |
+| Claude, Grok and other providers | Not on Mac | Gemini, OpenAI and a Voxling key only. |
 | Automatic updates | Not on Mac | |
 
 ## Run from source
@@ -65,7 +66,7 @@ The MCP SDK is included by default. The doctor checks imports offline. The smoke
 2. Choose **Assistant** and try `Open Notes`. Review the request, decline it once, then approve it. Try `افتح الحاسبة`, `Ouvre Notes`, `Abre Descargas` or `Open Rekenmachine`. For unrecognized text the button names the cloud provider. Check the button before submitting anything private.
 3. Open an ordinary Mac app with a visible button. Move Voxling away from that button. Choose **Find on screen** and type its label. A ring highlights a local Accessibility or Apple Vision match on the main display. The pointer never clicks in this mode.
 4. Try **Control** on a harmless button. Check the target app, process and label. A click requires approval and a second matching Accessibility search. Ambiguous, changed, occluded and OCR-only matches cannot authorize clicks. Navigation commands include `page down`, `page up`, `back`, `forward`, `next field`, `previous field`, `escape`, `home` and `end`. Each approval covers one gesture. Voxling checks app identity and focus. The destination app determines the actual effect.
-5. Return to **Assistant**. Select Gemini or OpenAI, then choose **API key** to save or remove that provider's key in macOS Keychain. The selection also determines which provider handles live voice and image creation. The interface, the example commands and the replies support English, Arabic, French, Spanish and Dutch, and your choice is kept. Arabic switches the layout to right-to-left. macOS writes its own permission prompts in the language of the Mac.
+5. Return to **Assistant**. Select Gemini, OpenAI or Voxling, then choose **API key** to save or remove that service's key in macOS Keychain. The selection also determines which provider handles live voice and image creation. The interface, the example commands and the replies support English, Arabic, French, Spanish and Dutch, and your choice is kept. Arabic switches the layout to right-to-left. macOS writes its own permission prompts in the language of the Mac.
 
 ### What runs locally
 
@@ -120,7 +121,8 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 | Plan a job | The selected provider receives the words of the job. |
 | Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
 | Guests and email drafts | The calendar or mail service you chose receives the names, addresses and words of the draft when it opens. |
-| Voice | The selected provider receives live audio including spoken commands. A final recognized command offers to end voice for separate review. Model replies cannot issue commands. The preview ends after 60 quiet seconds, 10 minutes total or an estimated USD 1 of reported usage. |
+| Voice | The selected provider receives live audio including spoken commands. A final recognized command offers to end voice for separate review. Model replies cannot issue commands. The preview ends after 60 quiet seconds, 10 minutes total or, with a key of your own, an estimated USD 1 of reported usage. |
+| Voxling key | With **Voxling** selected, everything in this table that goes to the selected provider goes to Voxling's service, `api.voxling.app`. The key check and the plan ask that service too. |
 | Create image | Select an aspect ratio and review the request. After approval the selected provider receives the prompt. Preview the image in memory. Choose **Save PNG** to write it to a path you select. Cancelling an already submitted request may still incur a charge. |
 | Apps | Manually connect to Todoist, Notion, Jira and Confluence, Linear or GitHub. The first four use browser sign-in. GitHub uses a personal access token. The app stores sign-in details in Keychain. Choose a tool marked read-only that also passes Voxling's policy and review its JSON arguments. They go to that service. Results are displayed as text and never forwarded automatically to a model. Use **Sign out** to forget the connection. |
 
@@ -142,6 +144,7 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 |---|---|
 | Packaging | On a clean profile, on an Apple Silicon and on an Intel Mac, mount the DMG, verify its checksum, launch the app and confirm no first-launch device prompts. |
 | Keychain and billing | Save, replace, relaunch and remove test keys. Deny Keychain access. Verify there is no plaintext fallback. Check the cost record and both limits. |
+| Voxling key | When the service is online: paste a wrong key, then the right one. Check the plan, quit and start again: Voxling should be selected, with no Keychain question before you send something. Ask, talk, plan a job, make an image and a summary. Remove the key. |
 | Capture | Deny access, then allow it. Check Retina scaling, a secondary display, an occluded window and a closed target. Verify Voxling and unrelated windows stay out of the chosen snapshot. |
 | Input | Reject and approve one benign click. Change focus, move the target or take over the mouse before dispatch. Check duplicate labels, secure fields and permission revocation. |
 | Productivity | Test macOS Automation denial, a missing app, installed iWork and Office versions, and localized Notes accounts. |

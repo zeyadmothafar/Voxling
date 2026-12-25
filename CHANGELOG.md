@@ -16,9 +16,10 @@ draft releases.
 - **A Mac preview, for developers.** Voxling opens on Macs with its own window:
   voice and typed questions, opening apps, jobs of several steps with a yes for
   each one, calendar drafts with guests by name, email drafts, summaries of web
-  pages in Word, Safari tabs and pages to Word, in five languages. A cough does
-  not end an answer there either. It does less than the Windows version, and nobody has tried
-  this version on a real Mac yet. `docs/macos-preview.md` lists what works.
+  pages in Word, Safari tabs and pages to Word, in five languages, with a Gemini,
+  OpenAI or Voxling key. A cough does not end an answer there either. It does
+  less than the Windows version, and nobody has tried this version on a real Mac
+  yet. `docs/macos-preview.md` lists what works.
 
 - **A Voxling key: one key for everything.** Subscribe, get a key by email,
   paste it, and Voxling works, with no Google or OpenAI account of your own.

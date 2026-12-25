@@ -9,11 +9,13 @@ from PIL import Image
 
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt
+from ..core.types import ProviderError
 from ..skills import images
+from .plan import here, vendor
 
 
 MAX_PROMPT_LENGTH = 6000
-IMAGE_PROVIDERS = {"gemini": "Gemini", "openai": "OpenAI"}
+IMAGE_PROVIDERS = {"gemini": "Gemini", "openai": "OpenAI", "voxling": "Voxling"}
 IMAGE_RATIOS = tuple(images._SIZES)
 
 
@@ -37,13 +39,17 @@ def generate_image(key: str, prompt: str, *, provider: str = "gemini", ratio: st
     if len(prompt) > MAX_PROMPT_LENGTH:
         raise ImageGenerationError(fmt("Use up to {n} characters for the image prompt.", n=f"{MAX_PROMPT_LENGTH:,}"))
     remember_secret(key)
+    try:
+        engine = vendor(provider, key)
+    except ProviderError as error:
+        raise ImageGenerationError(str(error)) from None
     if key in prompt or scrub(prompt) != prompt:
         raise ImageGenerationError(N_("Remove private keys or numbers from the image prompt before sending it."))
 
     try:
-        encoded = asyncio.run(images._request(prompt, ratio, provider, key))
+        encoded = asyncio.run(images._request(prompt, ratio, engine, key))
     except images.Refused as error:
-        raise ImageGenerationError(scrub(error.message)) from None
+        raise ImageGenerationError(here(scrub(error.message))) from None
     except Exception:
         raise ImageGenerationError(N_("Voxling could not finish the image request.")) from None
 

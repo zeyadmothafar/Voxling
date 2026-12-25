@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from ..brain.live.job_worker import JobWorker, GeminiWorkerModel, WorkerError
 from ..brain.providers import close_shared_clients, info
 from ..brain.providers.openai_provider import OpenAIProvider
-from ..core import spending
+from ..core import service, spending
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt, fmt_n, join
 from ..core.types import ChatMessage, ProviderError
@@ -25,6 +25,7 @@ from .actions import MacAction, MacActionError, is_open, match_action, perform_a
 from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
 from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
 from .mail import MailDraft, match_mail, perform_mail
+from .plan import VOXLING, told, vendor
 from .stories import Stories, match_links
 from .summaries import Summaries, match_summaries
 
@@ -219,11 +220,15 @@ def _checked(names: object, request: str) -> Plan:
 async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Callable[[], bool], *,
                        make_model=None) -> Plan:
     """Ask the provider's planning model for the steps of ``text``. It gets the words and nothing else."""
-    if provider not in ("gemini", "openai") or not key.strip():
+    if provider not in ("gemini", "openai", VOXLING) or not key.strip():
         raise MacActionError(N_("Add an API key to plan a job."))
     if not text.strip() or len(text) > MAX_REQUEST:
         raise MacActionError(N_("Describe the job in a few sentences."))
     remember_secret(key)
+    try:
+        engine = vendor(provider, key)
+    except ProviderError as exc:
+        raise MacActionError(str(exc)) from None
     if scrub(text) != text:
         raise MacActionError(N_("Remove private keys or numbers before sending."))
     plans: list[Plan] = []
@@ -249,9 +254,9 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
     schema = {"type": "object", "required": ["steps"],
               "properties": {"steps": {"type": "array", "items": {"type": "string"}}}}
     skill = SimpleNamespace(params=schema, summary="Give the whole ordered list of steps for the user's review.")
-    gemini = provider == "gemini"
+    gemini = engine == "gemini"
     model = make_model(key) if make_model else (
-        GeminiWorkerModel(key, model=info(provider).default_model) if gemini else _OpenAIPlan(key))
+        GeminiWorkerModel(key, model=info(engine).default_model) if gemini else _OpenAIPlan(key))
     try:
         # A provider of ours books its own calls; the worker's model leaves that to its caller.
         worker = JobWorker(model, system=_RULE, tools=[], skills={"propose": skill}, step=step, max_steps=4,
@@ -263,7 +268,7 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
     except TimeoutError:
         raise MacActionError(N_("Planning took too long. Nothing ran. Please try again.")) from None
     except (WorkerError, ProviderError) as exc:
-        raise MacActionError(join(_refusal(exc, key), N_("Nothing ran."))) from None
+        raise MacActionError(join(_refusal(exc, key, provider), N_("Nothing ran."))) from None
     except Exception:
         raise MacActionError(N_("Voxling could not prepare a plan. Nothing ran.")) from None
     finally:
@@ -281,8 +286,10 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
     return plans[0]
 
 
-def _refusal(exc: Exception, key: str) -> str:
+def _refusal(exc: Exception, key: str, provider: str = "gemini") -> str:
     """Why the provider gave no plan. Google's answer comes as a number only (``GeminiWorkerModel``)."""
+    if provider == VOXLING:  # the service said why, or it could not be reached
+        return told(exc.__cause__ if isinstance(exc.__cause__, ProviderError) else service.plain(key, exc))
     text = scrub(str(exc)).replace(key.strip(), "[redacted]")
     if not isinstance(exc, WorkerError):
         return text

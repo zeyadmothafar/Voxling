@@ -16,9 +16,10 @@ from ..brain.providers.openai_provider import OpenAIProvider
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt
 from ..core.types import ChatMessage, Frame, ProviderError
+from .plan import VOXLING, told, vendor
 
 
-GUIDANCE_PROVIDERS = {"gemini": "Gemini", "openai": "OpenAI"}
+GUIDANCE_PROVIDERS = {"gemini": "Gemini", "openai": "OpenAI", "voxling": "Voxling"}
 MAX_CONTEXT_LENGTH = 500
 _LANGUAGE_CODES = {name.casefold(): code for code, name in LANGUAGE_NAMES.items()}
 
@@ -66,6 +67,7 @@ async def ask(
     if not key:
         raise ProviderError(fmt("Add an API key for {service} to ask a question.", service=service))
     remember_secret(key)
+    engine = vendor(provider, key)
 
     choice = language.strip().casefold().replace("_", "-")
     base = _LANGUAGE_CODES.get(choice, choice.split("-", 1)[0])
@@ -105,12 +107,16 @@ async def ask(
         ChatMessage("user", user_text, [image.jpeg] if image is not None else []),
     ]
 
-    adapter = OpenAIProvider if provider == "openai" else GeminiProvider
-    client = adapter(info(provider).default_model, key=key)
+    adapter = OpenAIProvider if engine == "openai" else GeminiProvider
+    client = adapter(info(engine).default_model, key=key)
     try:
         async with asyncio.timeout(60):
             parts = [part async for part in client.stream(messages, max_tokens=900)]
             return read_answer("".join(parts), frame, service=service)
+    except ProviderError as error:
+        if provider != VOXLING:
+            raise
+        raise ProviderError(told(error)) from None
     finally:
         try:
             await client.aclose()
