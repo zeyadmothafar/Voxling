@@ -34,9 +34,13 @@ VSCODE = WindowInfo(hwnd=4242, pid=77, app="code", title="index.html - site - Vi
 
 
 class SlowScan:
-    """A quick read that takes ``delay`` seconds of real time (and ``ticks`` of the fake clock)."""
+    """A quick read that takes ``delay`` seconds of real time (and ``ticks`` of the fake clock). ``held``: and does
+    not finish before the test sets ``go``, so a picture that waits for less is skipped however late a busy PC wakes it."""
 
-    def __init__(self, delay=0.7, answer=None, clock=None, ticks=0.0):
+    def __init__(self, delay=0.7, answer=None, clock=None, ticks=0.0, held=False):
+        self.go = threading.Event()
+        if not held:
+            self.go.set()
         self.delay, self.clock, self.ticks = delay, clock, ticks
         self.answer = answer if answer is not None else scan_result([PASSWORD])
         self.calls = 0
@@ -46,6 +50,7 @@ class SlowScan:
         with self.lock:
             self.calls += 1
         time.sleep(self.delay)
+        self.go.wait(10.0)
         if self.clock is not None:
             self.clock.t += self.ticks
         answer = self.answer
@@ -67,10 +72,11 @@ def wait_for(cond, timeout=3.0):
 
 def test_a_slow_window_is_skipped_once_then_seen_without_another_read():
     """0.7 s read, 0.6 s wait: the first picture is skipped, but the read goes on and serves the next."""
-    scan = SlowScan(0.7)
+    scan = SlowScan(0.7, held=True)
     mask = SecretMask(Shell(VSCODE), scan)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
+    scan.go.set()
     wait_for(lambda: mask.stats["reads"] == 1)
     assert mask.areas(SCREEN) == [PASSWORD]  # the late read, not a new one
     assert scan.calls == 1
@@ -80,10 +86,11 @@ def test_a_window_known_to_be_slow_is_waited_for_instead_of_skipped():
     """The cause of the blind VS Code: every new read of it ran past 0.6 s, so every picture after the
     read went stale was skipped again. A window whose read finished before gets a longer wait."""
     clock = SimpleNamespace(t=100.0)
-    scan = SlowScan(0.7)
+    scan = SlowScan(0.7, held=True)
     mask = SecretMask(Shell(VSCODE), scan, clock=lambda: clock.t)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)  # never read before: 0.6 s, skipped
+    scan.go.set()
     wait_for(lambda: mask.stats["reads"] == 1)
     assert 1.2 <= mask.budget(VSCODE.hwnd) <= secret_mask.SLOW_WAIT_S
     clock.t += 5.0  # the read is stale: the window is read again...
@@ -124,13 +131,14 @@ def test_another_title_is_read_again_even_from_the_same_window():
 
 
 def test_a_second_picture_waits_for_the_read_already_running():
-    scan = SlowScan(0.5)
+    scan = SlowScan(0.5, held=True)
     mask = SecretMask(Shell(VSCODE), scan, fresh_s=0.1, wait_s=0.05)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
     time.sleep(0.2)  # older than fresh_s, still running
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
+    scan.go.set()
     wait_for(lambda: mask.stats["reads"] >= 1)
     time.sleep(0.1)
     assert scan.calls == 1  # not a second read queued behind the first
@@ -138,10 +146,11 @@ def test_a_second_picture_waits_for_the_read_already_running():
 
 def test_a_read_slower_than_the_late_limit_serves_no_later_picture(monkeypatch):
     monkeypatch.setattr(secret_mask, "LATE_MAX_S", 0.2)
-    scan = SlowScan(0.35)
+    scan = SlowScan(0.35, held=True)
     mask = SecretMask(Shell(VSCODE), scan, wait_s=0.05)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
+    scan.go.set()
     wait_for(lambda: mask.stats["reads"] == 1)
     assert mask.areas(SCREEN) == [PASSWORD]  # nothing kept: read again, and the picture waits for that read
     assert scan.calls == 2
