@@ -31,7 +31,7 @@ from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, T
 
 TEAMS_ID = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c"
 ASK = "is the dummy event on my Teams calendar?"
-QUESTION = [("button", "Delete", (400, 300, 80, 30)), ("button", "Cancel", (500, 300, 80, 30))]
+QUESTION = [("button", "Delete", (10, 125, 80, 30)), ("button", "Cancel", (100, 125, 80, 30))]  # over the app's bar
 
 
 def el(n, role, name, rect=(10, 100, 80, 50), aid=""):
