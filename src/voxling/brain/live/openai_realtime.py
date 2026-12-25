@@ -58,7 +58,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import numpy as np
 
-from ...core.redact import hide_voxling_keys
+from ...core.redact import json_for_model
 from ...core.text import N_, fmt
 from ...core.types import ProviderError
 from ..providers.base import (
@@ -247,7 +247,7 @@ def tool_schema(schema: Any) -> dict[str, Any]:
 
 
 def _dumps(obj: Any) -> str:
-    return hide_voxling_keys(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str))
+    return json_for_model(obj, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _clip(text: str, limit: int = 200) -> str:

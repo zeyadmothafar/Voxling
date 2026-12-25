@@ -13,6 +13,23 @@ updated.
 
 ---
 
+## 2026-12-25: One number that is none could end a conversation (fifth review)
+Status: Fixed in the code, on branch `claude/voxling-valid-json`; not merged. Whole suite, in eight parts at the same time:
+16,795 passed, 43 skipped, 7 failed. Two were the new test itself, whose imports were wrong then: it passes now. Four open the real Office
+(`tests/test_window_size.py`, `tests/test_skills_office_own_app.py`) and pass alone. The seventh is `test_skills_apps` (`apps.install`), which
+fails on `main` too.
+
+**What was wrong.** A tool's result can hold a number that is none, such as the mean of an empty column. Python writes it as `NaN` (or
+`Infinity`), which is no JSON. The app sent it like that, and whoever reads the message strictly refuses all of it: a conversation with a
+Voxling key would have ended over it. Found by reading the code, not seen in use.
+
+**What changed.** Such a number goes out as `null`, as a browser does it, in conversations, jobs and planning
+(`core/redact.py`, `json_for_model`, which also takes a Voxling key out of what is sent, as before).
+
+**Tests:** `tests/test_live_gemini.py`, `tests/test_voxling_key_safety.py`.
+
+---
+
 ## 2026-12-25: A tool's answer that holds the word "scheduling" lost it, and could be sent as an order to the model
 Status: Fixed, merged into main in `796e7b2` and pushed. Whole suite on main after the merge: 16,804 passed, none failed. On the branch before it: Whole suite, in eight parts at the
 same time: 16,798 passed, 42 skipped, 2 failed: `test_skills_apps` (`apps.install`), which fails on `main` too, and a test of a real list
