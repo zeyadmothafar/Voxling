@@ -482,8 +482,96 @@ the window where it would otherwise read it again; a card is not made for Teams 
 The older tests that pinned a guest handed to a screen job, in six files of other sessions and of this one, now pin
 the opposite. Every guest, calendar, gate and screen test file together: 2,914 passed, 5 skipped. Strings 3,169 in the
 five languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of
-25,200, both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run: with the next commit's
-entry, since it runs on a copy of this commit while the work goes on.
+25,200, both untouched. Stand-ins only; nothing with `--real`.
+
+The whole suite as one run on `32dfeb6`: 15,004 passed, 35 skipped, 25 failed. Four are the DXGI capture tests
+(`tests/test_gpu_capture.py`), which fail on this PC in the night as they did on a copy of `7748837`. The other 21 are
+tests of the Enter rule (`tests/test_enter_sends.py`, another session's) that the new gate rule failed, and none of
+the test files run before the commit had them. Fixed in `2384148`:
+
+- Seven were a fault of the new rule: every window of Teams and of Outlook was taken for the calendar, so a text box
+  named "Add participants" or "Invite someone or dial a number" in a chat, and "Required" in a mail window, were
+  refused as a calendar's guests field. A word in a field's name now counts only in a view whose title says calendar
+  (in Teams also a meeting's own: "New meeting | Microsoft Teams"). In any other view of such an app only the whole
+  name of a guests field counts ("Add required attendees", "Invite attendees", and their like in the five languages):
+  a form opened from a chat can keep the chat's title. A message whose subject has "meeting" in it is no meeting's
+  window. What this leaves out: a guests field under a name that is not in the list of whole names, in a view of
+  Teams or Outlook whose title does not say calendar.
+- Fourteen pinned what the review's rule (a) ends: Enter in the guests field of a calendar's event form ("Add required
+  attendees", "Add guests") was let through with no question. It is refused now, as typing there is, and those tests
+  say so. The box is still a harmless one for the Enter rule itself.
+
+`tests/test_guests_review5.py` has 350 tests since then. The whole suite on `2384148` ran while the second
+commit was made: its counts stand with the third commit's entry below.
+
+**The fifth review, second commit (findings 4 to 7).**
+
+- **What a line does to a card** (4). After "press Yes on the card" people answer "ok I will", "okay, I'll press it",
+  "I pressed it", "got it", "one second", "where is it?", "yes yes yes", "I already said yes", "أيوه تمام". Each of
+  these took the card away, the model was told of a change and showed a new card, and that could go round for ever.
+  Since nothing said approves a card, leaving one up is always safe. The rule now (`card_answer.reply`, the one thing
+  the conversation asks, through `answers.answer_to_card`): a card is taken away only by a plain no, or by a line that
+  asks for a change. Such a line names a guest of the card (the very word, or in the other script a word that sounds
+  like it: "سارة" for Sara), names someone else (a word with a capital inside the line that is no word of the table:
+  "I don't see Kim on it"), holds an address (written or said), a day or a time, a word of change or of limit (just,
+  only, without, except, instead, remove, add, change, move, rename, and their like in the five languages; every word
+  that no line of the yes table may hold counts too), a word of no, or begins with "and". Every other line leaves the
+  card up and is not handed to the model. A yes, or a line with a yes in it and no change, gets the one sentence about
+  the button, once. "Where is it?", "which card?", "I can't see it" get one sentence that says where the card is ("The
+  guest card is a small window at the side of your screen.") and what to do on it, once. "One second", "got it", "I
+  pressed it" get nothing: the card just stays. A wait is a wait whatever words it has ("just a second": "just" is a
+  word of limit and "second" an ordinal). A bare ordinal and a word that can mean the card itself ("elle est où", "ik
+  zie hem niet") are no change; "the second" and "second one" are. Within one script a name that is only alike is no
+  name here: the looser match guards a yes that approves, and it would take a card with Valentina on it away for
+  "vale, ya lo pulso".
+- **The card** (5). Enter in an address box counted as Yes once every guest had an address, so the key that ends a
+  typed address also sent the invitations: taken out, only the button approves (Esc is still a no). The press held only
+  the card's token, and the skill read the boxes when it ran, so text that changed after the press was invited: the
+  press now holds what the card held at that moment (`guest_card.press(token, answers)`), and `guests.settle` invites
+  that and nothing typed since (`guest_card.approval`). With an address missing the card's Yes button is disabled, and
+  a spoken yes was still answered "press Yes on the card": it is answered "First type the missing email address on the
+  card, then press Yes." (and the question the voice gets says the same). For Teams and Outlook, where the press only
+  opens a form that the user sends, the sentence is "To open the form, press Yes on the card.", not "to invite them".
+  Each sentence is said once for a card, whether the user's yes or the model's own `confirm` comes first.
+- **A new event's form is read before Save** (6). The form was saved as the link had filled it, and its guests were
+  compared with what was approved only afterwards. With a page that put another address in a guest's place, the
+  stranger was emailed and the user was told too late. Now `guests.form_guests` reads the form's guest list before
+  Save (waiting up to 2 s for it to show), and Save is pressed only when every line that holds an address holds an
+  approved one or the organiser's own, and every approved guest is on it, by the address or, where the form lists
+  people by a name alone, by a line that can be theirs. Otherwise a strange address is taken out where its line has a
+  Remove that Voxling knows, Save is not pressed, nobody is invited, and the result names each address in full and
+  says that the user puts the guests right and presses Save themselves (never a screen job: the gate's second lock
+  holds for such a page as well). A page that swaps an address only as it saves is found afterwards, as before.
+  What this does not see: a guest the form lists by a name alone, in a wrong person's place.
+- **Removals no test noticed** (7). The ten minutes a press counts (`KEEP_S`) are now held by a test on both sides of
+  the limit. The check that leaves a form with guests unsaved without the card's press is a function of its own
+  (`events._may_invite`) with a test: the step returns before any form opens when guests came with no pressed card, so
+  the check could be taken out unseen. And the whole-table test has a bound (it looks at the clock every 250 lines and
+  gives what a line started a turn): with the answer check taken out it seemed never to end.
+
+Tests: `tests/test_guests_review5b.py`, 276 tests: the review's 36 lines, twenty more that leave the card up for each
+language, the questions where the card is, the lines that ask for a change, through the conversation's own answer
+taking and through whole conversations with the real skill on the made-up page; the card's keys and its press; the
+form with a swapped address; the real check's new fact on the stand-in page. On a copy of `44cd95b`, 161 fail and 115
+pass; the 115 are controls (a line that asks for
+a change, a plain no, a form that holds the approved guests, and the lines of the yes table, which left the card up
+there as well). Older tests that pinned the old behaviour now pin the new one: Enter on the card (`test_guest_card_ui`),
+"yeah go on then" as a line that takes a card away (`test_guests_review4`), and three tests of a page that swaps an
+address, which now swap it only as it saves (`rewrite_when="save"` on the stand-in page). 51 parts of the new code were
+each taken out of a copy: 50 fail a test (five of them only after a test was added), and one changes nothing that can
+be seen (the card hands its answers to the press itself, where the press would otherwise take the same answers from
+what the card last wrote). Every test file that touches a guest card, its answers, the calendar skills, the live
+session or the real checks, 4,633 tests in one run: all passed, 11 skipped. Strings 3,169, `--check --strict` clean
+(no new string for the interface: the new sentences are said by the voice, in the user's language); the catalogue at
+7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200, both untouched.
+
+The real check (`scripts/real_checks/google_calendar.py`), only inside `--guest-field`: one more fact,
+`form_before_save`, in counts and yes or no. With the made-up address on the page of the run's own event, it says
+whether the reading that now comes before Save on a new event's form would pass (`guests.form_read`, which presses
+nothing), how many lines the page's guest list has, and how many of them hold no address. `_close` is untouched. Not
+run with `--real` here: until the main session runs it, how the real form lists its guests before Save is known only
+from the stand-in page. Should the real form read differently (two addresses nobody approved, or a guest under no
+name and no address), an event with guests would be left unsaved with the reason told, never saved wrongly.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above

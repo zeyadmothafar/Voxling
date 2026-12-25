@@ -720,14 +720,19 @@ def guests_ask(n: int, card: Any = None) -> str:
     from voxling.core import card_answer
 
     if not card_answer.SPOKEN_YES:
+        # What they do on the card depends on the card (``card_step``): a missing address first; and for Teams and
+        # Outlook the press only opens a form that they send themselves, so "to invite them" would be wrong there.
+        step = {TYPE_FIRST: "that they first type the missing email address on the card, then press Yes on it",
+                PRESS_YES_FORM: "that they press Yes on the card to open the form, which they check and send themselves",
+                }.get(card_step(card), "that they press Yes on the card to invite them")
         if n <= GUESTS_EACH:
             return ("Tell the user aloud now, before saying or doing anything else: name every guest of this question, "
                     "each with the whole address as it is written here (or say that it has none yet), and end by saying "
-                    "that they press Yes on the card to invite them. Leave nobody out: the card on their screen lists "
+                    f"{step}. Leave nobody out: the card on their screen lists "
                     "exactly these guests. " + GUESTS_BUTTON + " Say it once: never again while you wait.")
         return (f"Tell the user aloud now, before saying or doing anything else: say that this has {n} guests, that the "
-                "card on their screen lists every one with the address, and that they press Yes on the card to invite "
-                "them. Name all of them or none of them, never only some. " + GUESTS_BUTTON + " Say it once: never "
+                f"card on their screen lists every one with the address, and {step}. "
+                "Name all of them or none of them, never only some. " + GUESTS_BUTTON + " Say it once: never "
                 "again while you wait.")
     plain = GUESTS_PLAIN + yes_words(card)
     if n <= GUESTS_EACH:
@@ -760,14 +765,41 @@ def yes_words(card: Any) -> str:
 # A guest card is approved only by its own Yes button (``card_answer.SPOKEN_YES``): what the voice is told with its question.
 GUESTS_BUTTON = ("Only the Yes button on that card invites them: nothing the user says or types does, and you cannot "
                  "approve it for them. If they say yes, the card stays and nothing is saved until they press Yes on the "
-                 "card. Any other answer (a name, \"only\", a question) takes the card away, nothing is saved, and you "
-                 "are told their words. Never say that anyone was invited before the result says so.")
+                 "card. A no, or an answer that asks for a change (a name, \"only\", another day or time), takes the card "
+                 "away, nothing is saved, and you are told their words; anything else they say leaves the card up. Never "
+                 "say that anyone was invited before the result says so.")
 # The sentence the user hears when they say yes to a guest card (once for a card), and what the model is told with it.
 PRESS_YES = "To invite them, press Yes on the card."
+# ... where the press only opens a form that the user checks and sends themselves (Teams, Outlook): nobody is invited by it.
+PRESS_YES_FORM = "To open the form, press Yes on the card."
+# ... and while a guest on the card has no address yet: its Yes button can't be pressed then.
+TYPE_FIRST = "First type the missing email address on the card, then press Yes."
+WHERE_CARD = "The guest card is a small window at the side of your screen."
 PRESS_YES_NOTE = ("Guests are invited only with the Yes button on the guest card, which is still on their screen: nothing "
                   "said or typed approves it, and nothing is saved yet.")
-PRESS_YES_SAY = (f"Say only this now, once, in the language you speak with them: \"{PRESS_YES}\" Do not ask the question "
-                 "again, do not call the step again, and never say that anyone was invited.")
+
+
+def say_only(sentence: str) -> str:
+    return (f"Say only this now, once, in the language you speak with them: \"{sentence}\" Do not ask the question "
+            "again, do not call the step again, and never say that anyone was invited.")
+
+
+PRESS_YES_SAY = say_only(PRESS_YES)
+
+
+def card_step(card: Any) -> str:
+    """What the user does on this guest card now, as the sentence they hear: type the address that is missing (the Yes
+    button can't be pressed before), or press Yes: to invite, or to open a form they send themselves (a card whose
+    ``emails`` is None: Teams and Outlook)."""
+    from voxling.core import guest_card
+
+    if not isinstance(card, dict):
+        return PRESS_YES
+    typed = guest_card.peek(str(card.get("token") or ""))
+    people = [g for g in card.get("guests") or () if isinstance(g, dict)]
+    if any(not str(g.get("address") or "").strip() and not str(typed.get(i, "")).strip() for i, g in enumerate(people)):
+        return TYPE_FIRST
+    return PRESS_YES_FORM if card.get("emails") is None else PRESS_YES
 
 # How an answer to a guest card was taken while a spoken yes could approve one (``answers.answer_to_card``).
 GUESTS_PLAIN = ("Only a plain yes, said after you asked, invites them: any other answer (a name, \"that one\", \"only\", "
@@ -825,6 +857,7 @@ class Pending:
     held_at: float = 0.0  # ... when its newest line was finished
     again: bool = False  # ... the voice was told once that a yes did not count (said before the card came up)
     told_press: bool = False  # a guest card: the user was told once to press Yes on it (``PRESS_YES``)
+    told_lines: set = field(default_factory=set)  # ... each sentence they were told about this card, said once
     why_changed: str = ""  # ... why a line that reads as a yes took the card away: "name" | "typed" | ""
     line_before: str = ""  # the user's line still being written out when the question went up: no answer to it
     run: asyncio.Future | None = None  # the executor running the line
@@ -3791,6 +3824,25 @@ class LiveTools:
         very card was shown."""
         from voxling.core import card_answer, guest_card
 
+        if not card_answer.SPOKEN_YES:
+            # Nothing said or typed approves a guest card, so leaving it up is always safe. It is taken away only by a
+            # plain no or by a line that asks for a change (``card_answer.reply``, the fifth review of 25 Dec 2026:
+            # "ok I will", "I pressed it" and "where is it?" each took the card away, and the model showed a new one).
+            answer = answer_to_card(words, "", card)
+            if answer is None:
+                return  # "one second", "got it", polite words, a filler: the card stays and nothing is said
+            if answer == card_answer.WHERE:
+                self._where_card(pc, card)
+                return
+            if answer == YES:
+                self._press_yes(pc, card)  # the card stays, and the user is told once what to do on it
+                return
+            pc.said, pc.why_changed = words, ""
+            if answer == NO:
+                self._decide(pc, False, "voice")
+                return
+            self._take_card_away(pc, card)
+            return
         lines = [*pc.held, words]
         answer = answer_to_card(lines, "", card)
         if answer is None:
@@ -3816,15 +3868,28 @@ class LiveTools:
         pc.why_changed = "name" if len(lines) == 1 and card_answer.beaten(words, card) else ""
         self._take_card_away(pc, card)
 
-    def _press_yes(self, pc: Pending) -> None:
-        """The user said (or typed) a plain yes to a guest card. The card stays and nothing is saved; they hear once,
-        in their language, that guests are invited only with the card's Yes button. A second yes gets no second
-        sentence: the card just stays."""
+    def _press_yes(self, pc: Pending, card: dict | None = None) -> None:
+        """The user said (or typed) a yes to a guest card. The card stays and nothing is saved; they hear once, in
+        their language, what to do on it (``card_step``): press its Yes button, or first type the address that is
+        missing (its Yes can't be pressed before). A second yes gets no second sentence: the card just stays."""
         log.info("live: a yes was said to a guest card; only its Yes button invites, so the card stays")
-        if pc.told_press:
+        step = card_step(card)
+        if step in pc.told_lines:
             return
+        pc.told_lines.add(step)
         pc.told_press = True
-        self.h.note(f"[Voxling] The user said yes. {PRESS_YES_NOTE} {PRESS_YES_SAY}")
+        self.h.note(f"[Voxling] The user said yes. {PRESS_YES_NOTE} {say_only(step)}")
+
+    def _where_card(self, pc: Pending, card: dict) -> None:
+        """The user asks where the card or its button is: it stays, and they hear once where it is and what to do on it."""
+        log.info("live: the user asked where the guest card is; it stays")
+        if WHERE_CARD in pc.told_lines:
+            return
+        step = card_step(card)
+        pc.told_lines.update((WHERE_CARD, step))
+        pc.told_press = True
+        self.h.note("[Voxling] The user asked where the guest card is. It is still up, and nothing is saved yet. "
+                    + say_only(f"{WHERE_CARD} {step}"))
 
     def _take_card_away(self, pc: Pending, card: dict) -> None:
         """The card goes, nothing is saved, and the voice gets the user's words. What was typed on it is kept for the
@@ -4217,7 +4282,9 @@ class LiveTools:
         if not pc.decision.done() and guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
             # A guest card: no yes that the model heard approves it, so nothing waits for one here.
             _kind("waiting_for_yes")
-            say = "" if pc.told_press else " " + PRESS_YES_SAY
+            step = card_step(guest_card.of(pc.request))
+            say = "" if step in pc.told_lines else " " + say_only(step)
+            pc.told_lines.add(step)
             pc.told_press = True
             return {"ok": False, "waiting": True, "error": f"{PRESS_YES_NOTE}{say} How it ends comes in a [Voxling] "
                                                              "note once they press Yes or No on the card: do not call "

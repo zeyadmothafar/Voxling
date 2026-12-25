@@ -180,13 +180,20 @@ def test_a_press_on_a_button_never_asks_for_the_keyboard(card, monkeypatch):
     assert not taken and card.said == [("c-1", True)]
 
 
-def test_enter_and_esc_answer_while_the_user_types_in_a_box(card):
+def test_enter_in_a_box_is_no_yes_and_esc_is_a_no(card):
+    """Fifth review (25 Dec 2026): Enter in a box counted as Yes once every guest had an address, so the key that ends
+    a typed address also sent the invitations. Only the Yes button approves."""
     card.ask(question(guest("Zed")))
-    enter = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
-    card.keyPressEvent(enter)
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        card.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier))
     assert card.said == []  # no address yet: Enter says nothing
     card.rows[0].box.setText("zed@example.com")
-    card.keyPressEvent(enter)
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        enter = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+        card.keyPressEvent(enter)
+        assert enter.isAccepted()  # ... and it goes nowhere else
+    assert card.said == [] and card.isVisible() and not guest_card.pressed("t-1")  # every address is there: still no yes
+    card.yes.click()
     assert card.said == [("c-1", True)]
     card.ask(question(guest("Zed"), cid="c-2"))
     card.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))

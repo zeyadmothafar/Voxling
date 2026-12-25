@@ -77,7 +77,7 @@ class GooglePage:
                  guest_line: tuple[str, ...] = ("row",), meeting: bool | None = None, remove_needs: str = "",
                  after_remove: str = "", close_named: bool | None = None, asks_discard: bool = False,
                  focus_lag: int = 0, list_slow: int = 0, list_restless: bool = False,
-                 row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "",
+                 row_form: str = "both", rewrites: dict[str, str] | None = None, card_own: str = "", rewrite_when: str = "always",
                  account: str = "", own_mark: Any = False, own_name: str = "", blank_asks: bool = False,
                  row_h: int = 40, remove_says: str | None = None, remove_at: str | None = None,
                  notification: bool | None = None, list_over: bool | None = None, row_w: int = 440, organizer: str = "",
@@ -109,6 +109,9 @@ class GooglePage:
         # place when it is saved; ``card_own``: the organiser's own address, listed on an event's card with its guests.
         self.list_slow, self.list_restless, self.row_form = list_slow, list_restless, row_form
         self.rewrites, self.card_own = rewrites or {}, card_own
+        # ``rewrite_when``: "always" = the form of a new event shows the other address already, before Save; "save" =
+        # the form shows the address it was opened with, and only the saved event holds the other one.
+        self.rewrite_when = rewrite_when
         # ``account``: the address of the account the page is signed in to, named by its account button as Google's
         # pages do; "" (the default): the page does not name it. ``own_mark``: the organiser's line on an event's card
         # has "Organizer" under it (True), or beside the address in the same text ("line"); ``own_name``: the organiser
@@ -279,7 +282,7 @@ class GooglePage:
                 for moment in (QDateTime.fromString(t, "yyyyMMddTHHmmssZ") for t in q["dates"][0].split("/")))
         start = a.hour * 60 + a.minute
         self.new = query
-        people = tuple(self.rewrites.get(x, x) for x in q.get("add", [""])[0].split(",") if x)
+        people = tuple(x if self.rewrite_when == "save" else self.rewrites.get(x, x) for x in q.get("add", [""])[0].split(",") if x)
         self.editing = Event(q["text"][0], self.new_day or a.date(), start, start + int((b - a).total_seconds() // 60),
                              guests="mine" if people else "", people=people, place=q.get("location", [""])[0],
                              notes=q.get("details", [""])[0])

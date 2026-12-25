@@ -33,9 +33,16 @@ draft releases.
   after four reviews each found a way for words that were no yes to everyone
   to invite all of them. When you say yes, the card stays, nothing is saved,
   and Voxling tells you once to press Yes on the card. A plain no takes the
-  card away. Anything else you say ("just Sara", "that one", a question) takes
-  it away too and invites nobody: Voxling goes on with what you said and
-  shows a new card. The event that is saved is the one the
+  card away, and so does anything that asks for a change ("just Sara", "that
+  one", another day or time, another person): Voxling goes on with what you
+  said and shows a new card. Whatever else you say while you look for the
+  card ("ok I will", "one second", "I pressed it") leaves it up, and "where
+  is it?" gets one sentence that says where the card is. Enter in an address
+  box on the card is no longer a yes: only the button is, and it invites
+  what the card held when you pressed it. While an address is missing,
+  Voxling tells you to type it first. A new event's form is read before it
+  is saved: when the calendar has put another address in a guest's place, it
+  is not saved and nobody is invited. The event that is saved is the one the
   card showed: its day and time are worked out once, when you ask, and not
   again when you press Yes (a card left up for a minute, or over midnight,
   used to save a later minute or day). No guest gets on an event any other

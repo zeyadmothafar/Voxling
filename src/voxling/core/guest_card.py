@@ -48,7 +48,8 @@ MAX_KNOWN = 2000
 _lock = threading.Lock()
 _answers: dict[str, tuple[float, dict[int, str]]] = {}
 _sealed: dict[str, float] = {}  # cards that a spoken yes approved as their question named them: nothing typed later counts
-_pressed: dict[str, float] = {}  # cards whose own Yes button was pressed, until the skill takes the press (once)
+# Cards whose own Yes button was pressed, until the skill takes the press (once): when, and what the card held then.
+_pressed: dict[str, tuple[float, dict[int, str]]] = {}
 _approved: dict[str, float] = {}  # the addresses a pressed card named (``approve``), for the gate's look at an event's page
 _cards: dict[str, tuple[float, str, str]] = {}  # a card's token -> (when, the event it is for, the request it is for)
 # What a card that was taken away leaves for the next card of the same event: (when, the request, who was on it, what
@@ -81,27 +82,44 @@ def put(token: str, answers: dict[int, str]) -> None:
             _answers[str(token)] = (now, clean)
 
 
-def press(token: str) -> None:
+def press(token: str, answers: dict[int, str] | None = None) -> None:
     """The card's own Yes button was pressed: the one thing that approves a guest card. Called by the card
-    (``ui.guest_card``), and by nothing else in the app."""
+    (``ui.guest_card``), and by nothing else in the app.
+
+    The press holds what the card held at that moment (``answers``; without it, what the card last ``put``): the skill
+    invites exactly that (``approval``). Until the fifth review (25 Dec 2026) the mark was the token alone, and the
+    answers were read when the skill ran: text that changed in a box after the press was taken with it."""
     if not token:
         return
     now = time.monotonic()
     with _lock:
         _old(_pressed, now)
-        _pressed[str(token)] = now
+        held = answers if answers is not None else _answers.get(str(token), (now, {}))[1]
+        _pressed[str(token)] = (now, {int(k): str(v)[:400] for k, v in held.items()})
 
 
-def pressed(token: str) -> bool:
-    """The skill, once: was this card's Yes button pressed? A press approves one run of one card: it is used up here.
-    A card that a spoken yes sealed counts only where a spoken yes may approve at all (``card_answer.SPOKEN_YES``)."""
+def approval(token: str) -> dict[int, str] | None:
+    """The skill, once: what this card held when its Yes button was pressed; None when it was not pressed, or longer ago
+    than ``KEEP_S``. A press approves one run of one card: it is used up here. A card that a spoken yes sealed counts
+    only where a spoken yes may approve at all (``card_answer.SPOKEN_YES``), with what it held then."""
     from voxling.core import card_answer
 
+    now = time.monotonic()
     with _lock:
         got = _pressed.pop(str(token or ""), None)
         spoken = _sealed.get(str(token or "")) if card_answer.SPOKEN_YES else None
-    now = time.monotonic()
-    return any(when is not None and now - when <= KEEP_S for when in (got, spoken))
+        if got is not None and now - got[0] <= KEEP_S:
+            _answers.pop(str(token or ""), None)
+            return dict(got[1])
+        if spoken is not None and now - spoken <= KEEP_S:
+            held = _answers.pop(str(token or ""), None)
+            return dict(held[1]) if held is not None else {}
+    return None
+
+
+def pressed(token: str) -> bool:
+    """Was this card's Yes button pressed? As ``approval``, which it uses up."""
+    return approval(token) is not None
 
 
 def approve(addresses: Any) -> None:
@@ -365,6 +383,6 @@ def seconds(request: Any, usual: float) -> float:
     return max(float(usual), TIMEOUT_S) if of(request) is not None else float(usual)
 
 
-__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "approve", "approved", "belongs", "carried", "drop", "for_history", "forget",
+__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "approval", "approve", "approved", "belongs", "carried", "drop", "for_history", "forget",
            "kept_out", "mask", "new_token", "of", "peek", "press", "pressed", "put", "remember", "seal", "seconds", "take",
            "withdraw"]

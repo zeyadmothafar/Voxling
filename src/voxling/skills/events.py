@@ -817,9 +817,11 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
             if isinstance(ctx.opened_tabs, dict):
                 ctx.opened_tabs[web.GOOGLE_KEY] = True  # a correction may open this event in Google Calendar
             # Guests are saved only as the user approved them on the card; an email goes only when the card said so.
-            invite = bool(attendees) and approved
+            invite = _may_invite(attendees, approved)
+            # With guests, the form's own guest list is read before Save and held against what was approved.
+            check = {"approved": tuple(attendees), "shown_as": guests.shown_names(people)} if invite else {}
             got = None if attendees and not invite else await google_calendar.make(
-                title, when.start, was, invite and plan.get("email") is not False)
+                title, when.start, was, invite and plan.get("email") is not False, **check)
             out = _google(got, title, when, echo, f"{where} ({why})", attendees, data, guess, ctx, kept)
             if invite and got is not None and got.state == "saved":
                 # The event is opened again, and its guest list is held against what was approved, by whole address.
@@ -1029,6 +1031,13 @@ def _google(got: Any, title: str, when: When, echo: str, where: str, attendees: 
         return SkillResult(True, f"Opened a new event form of {label}{where} for {echo}, but it reads differently: {got.seen}. It "
                            "is NOT saved. Tell the user plainly what it reads and that it is not right yet." + never + asked,
                            data, verified=False, seen=got.seen)
+    if got.state == "guests":
+        # Its guests are read before Save (``guests.form_guests``): it is not saved with a guest the user did not approve.
+        return SkillResult(False, f"Opened a new event form of {label}{where} for {echo}, but its guests are NOT the ones the "
+                           f"user approved: {got.seen}. Save was NOT pressed: the event is not saved and nobody was invited. "
+                           "Tell the user exactly this, with each address in full. The form is open: they can put its guests "
+                           "right and press Save themselves. Never press Save or Send on it yourself, and never start a "
+                           "screen job for it." + never + asked, data, verified=False, seen=got.seen, error="guests")
     if got.state == "unsaved":
         return SkillResult(True, f"Opened a new event form of {label}{where} for {echo} and read it (title, day and start time are "
                            f"right), but could not save it: {got.seen}. It is open and NOT saved: ask the user to press Save."
@@ -1106,6 +1115,14 @@ def _when_plan(when: When) -> dict[str, Any]:
     """A start and an end as the plan keeps them, from the one reading of the user's words (``_prepare``)."""
     return {"start": when.start.isoformat(), "end": when.end.isoformat(), "guessed": when.guessed, "sure": when.sure,
             "said_length": when.said_length, "interpreted": when.interpreted}
+
+
+def _may_invite(attendees: Any, approved: bool) -> bool:
+    """A new event's form with guests is saved only when the guest card's own Yes button approved them. Without it the
+    form is left open and unsaved. (The step returns before any form opens when guests came with no pressed card; this
+    is the second lock, at the one place that presses Save. A function of its own so that a test holds it: the fifth
+    review took ``and approved`` out, and no test noticed.)"""
+    return bool(attendees) and approved is True
 
 
 def _planned_when(plan: dict[str, Any]) -> When | None:

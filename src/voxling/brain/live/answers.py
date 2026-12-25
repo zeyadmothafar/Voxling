@@ -396,12 +396,18 @@ def answer_to_card(text: Any, question: str, card: Any, *, fresh: bool = True) -
     """What a line means to a question that carries a guest card (``core.guest_card``). ``card`` None: an ordinary
     question, judged by ``answer_kind``.
 
-    A yes to a card invites every guest on it, so nothing is worked out from the words of the line: it is a yes only
-    when the whole line is a line of one table (``card_answer``), and never when a word of it may be a guest's name.
-    A plain no is ``NO``; polite words alone are None and leave the card up; any other line is ``CHANGED``, and the
-    card is taken away. ``text`` may be several lines said one after another (``tools`` holds a yes for a moment).
-    Since the fourth review (25 Dec 2026) a ``YES`` approves nothing (``card_answer.SPOKEN_YES``): the card stays up
-    and only its Yes button invites; the rule that a guest's name beats the table is then left out.
+    Since the fourth review (25 Dec 2026) nothing said approves a guest card (``card_answer.SPOKEN_YES``): only its Yes
+    button invites. So leaving a card up is always safe, and since the fifth review the newest line is judged by
+    ``card_answer.reply``: a plain no is ``NO``; a line that asks for a change (a guest, an address, a day or a time, a
+    word of change or of limit) is ``CHANGED``, and the card is taken away; a yes, or a line with a yes in it and no
+    change, is ``YES`` (the card stays, and the user hears once to press Yes on it); a question where the card is is
+    ``card_answer.WHERE`` (it stays, and they hear where it is); anything else is None, and the card stays.
+
+    Where a spoken yes may approve (the switch on), the older rule holds. A yes to a card invites every guest on it, so
+    nothing is worked out from the words of the line: it is a yes only when the whole line is a line of one table
+    (``card_answer``), and never when a word of it may be a guest's name. A plain no is ``NO``; polite words alone are
+    None and leave the card up; any other line is ``CHANGED``, and the card is taken away. ``text`` may be several
+    lines said one after another (``tools`` holds a yes for a moment).
 
     Three reviews on 24 Dec 2026. First a yes that named one guest invited all of them. Then names were weighed in
     the line, and "Just Sara." left the question open for the next "yes". Then names decided nothing, but the yes was
@@ -411,4 +417,7 @@ def answer_to_card(text: Any, question: str, card: Any, *, fresh: bool = True) -
         return answer_kind(str(text or ""), question, fresh=fresh)
     from voxling.core import card_answer
 
-    return card_answer.judge(text, card, names=card_answer.SPOKEN_YES)
+    if not card_answer.SPOKEN_YES:
+        lines = [text] if isinstance(text, str) else [str(p) for p in text or ()]
+        return card_answer.reply(lines[-1] if lines else "", card)
+    return card_answer.judge(text, card, names=True)

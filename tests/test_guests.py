@@ -526,8 +526,10 @@ def test_every_name_is_looked_up_on_one_page_and_the_field_is_emptied_between_th
 
 
 def test_an_address_the_page_rewrote_is_told_and_never_called_done(monkeypatch):
+    # The page swaps the address only as it saves: its form still showed the approved one. (A form that shows another
+    # address before Save is not saved at all: ``tests/test_guests_review5b.py``.)
     people("Sara Ahmed <sara@example.com>")
-    page = page_of(rewrites={SARA: "sara.a@example.com"}, account="me@example.com")  # the page says whose calendar it is
+    page = page_of(rewrites={SARA: "sara.a@example.com"}, rewrite_when="save", account="me@example.com")
     _desk, out = make(page, monkeypatch, attendees=["Sara"])
     assert not out["ok"] and out["verified"] is False and out["error"] == G.NOT_AS_APPROVED, out
     text = out["summary"]
@@ -653,7 +655,8 @@ def test_the_log_has_counts_and_kinds_and_never_a_name_or_an_address(monkeypatch
         make(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=["Lee", "omar@example.com", "Kim"])
         make(page_of(), monkeypatch, on_card={0: "s.khan@example.com", 1: "zed@example.com"}, attendees=["Sara", "Zed"])
         make(page_of(), monkeypatch, attendees=["Zed", "sam two lee at example dot com"])
-        make(page_of(rewrites={OMAR: "omar.k@example.com"}, account="me@example.com"), monkeypatch, attendees=[OMAR])
+        make(page_of(rewrites={OMAR: "omar.k@example.com"}, rewrite_when="save", account="me@example.com"), monkeypatch,
+             attendees=[OMAR])
     text = caplog.text
     for part in ("guests: a new event: 3 guest(s): 1 given, 1 list, 1 suggestion", "guests: looked up 1 name(s) in the calendar: 1 taken",
                  "guests: suggestions for a name: 1 line(s) with an address, 0 without, settled", "1 which, 1 unknown",
