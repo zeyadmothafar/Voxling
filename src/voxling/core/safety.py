@@ -1038,6 +1038,7 @@ class _Seen:
     resolved: tuple[str, ...] | None = None  # what an open target resolved to: (kind, value, display)
     link: str = ""  # the program a resolved Start Menu shortcut starts
     terminal: bool = False  # the focused control is a terminal's input (``terminal_reason``)
+    page: tuple[Element, ...] | None = None  # the controls of the window as last read (``guest_field``)
 
 
 class SafetyGate:
@@ -1066,6 +1067,7 @@ class SafetyGate:
         point: tuple[int, int] | None = None,
         target: WindowInfo | None = None,
         terminal: bool = False,
+        page: Iterable[Element] | None = None,
     ) -> Verdict:
         """The verdict for ``cmd``.
 
@@ -1082,10 +1084,13 @@ class SafetyGate:
         on and ``target`` the window under it, for the user's limits (``access``). ``terminal``: the focused
         control is a terminal's input, such as an editor's or the Claude app's built-in terminal (the UIA
         side reads it, ``terminal_reason``): typing, pasting and Enter there ask, Allow everything or not.
+        ``page``: the controls of the window as last read, for the rules about a calendar's guests (``guest_field``):
+        no guest is typed or picked on an event's page, and a page that holds one no card named is not saved.
         """
         seen = _Seen(element, window, recent_text or "",
                      frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
-                     tuple(resolved) if resolved else None, link or "", bool(terminal))
+                     tuple(resolved) if resolved else None, link or "", bool(terminal),
+                     tuple(page) if page is not None else None)
         verdict = self._assess(cmd, mode, seen)
         if verdict.decision == "deny":
             return verdict
@@ -1258,6 +1263,10 @@ class SafetyGate:
         if window is not None and window.elevated:
             return Verdict("deny", N_("This window runs as administrator, so Voxling cannot and will not control it."),
                            "system")
+        # Guests are invited only by the event skill and the Yes button of its card: refused here, under every setting.
+        guest = _guest_field.refusal(cmd, seen.element, window, seen.page, seen.held)
+        if guest:
+            return Verdict("deny", guest, "send")
         # move and scroll change nothing by themselves; what follows them (a click, a held button let
         # go, Enter on the focused control) is judged by the element it lands on. focus #N is judged
         # as a click: with the mouse (Drive, or the fallback from the background) it is one.
@@ -1445,3 +1454,4 @@ _RISK_OF = {"money": "pay", "credentials": "credentials", "sensitive": "send", "
             "unclear": "system"}
 
 from . import allow_all as _allow_all  # noqa: E402  (at the end: allow_all reads this module lazily)
+from . import guest_field as _guest_field  # noqa: E402

@@ -294,6 +294,12 @@ def _wanted(args: dict[str, Any]) -> tuple[list[str], int]:
     """(the pages to open, how many new empty tabs besides), or raise ``Refused``. ``count`` alone is that many
     new tabs; with pages, it adds empty tabs only beyond them."""
     links = _links(args)
+    from voxling.core import guest_field
+
+    if any(guest_field.link_guests(link) for link in links):
+        # A calendar link that carries guests (Google Calendar's add=, Outlook's to=, Teams' attendees=) is a form with
+        # those guests in it, one press from an invitation, and no guest card was ever shown for them.
+        raise Refused(guest_field.LINK)
     count = args.get("count")
     n = count if isinstance(count, int) and not isinstance(count, bool) else 0
     if isinstance(count, str) and count.strip().isdigit():

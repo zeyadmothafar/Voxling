@@ -27,6 +27,7 @@ import time
 import unicodedata
 from typing import Any, Callable, Sequence
 
+import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
@@ -248,6 +249,11 @@ class Fx(QObject):
         t = etype(event)
         w = getattr(self, "_w", None)
         if t is None or w is None:
+            return False
+        if not shiboken6.isValid(w):
+            # The widget is being deleted. Qt takes the focus off it from inside its destructor, so FocusOut still comes
+            # here; touching ``w`` then raises inside that destructor: an error in the log at best, and an access violation
+            # when it was Python code that made Qt delete the widget.
             return False
         if t in (QEvent.Type.HoverEnter, QEvent.Type.Enter):
             if w.isEnabled():

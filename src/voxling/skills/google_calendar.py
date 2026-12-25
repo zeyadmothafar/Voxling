@@ -1624,11 +1624,13 @@ def clock_ways(shown: str, now: datetime) -> list[str]:
 @dataclass
 class Made:
     """What came of a new event. ``state``: saved (seen on the calendar) | other_time (it shows it at another time) |
-    unconfirmed (saved, not seen there) | unsaved (right, but Save did not work) | wrong (it reads differently) | unread."""
+    unconfirmed (saved, not seen there) | unsaved (right, but Save did not work) | wrong (it reads differently) | unread
+    | guests (its guest list is not the one the user approved: Save was not pressed)."""
 
     state: str
     seen: str = ""
     sent: bool = False  # the invitation went to the guests
+    asked: bool = False  # Google asked about an email to the guests, and was answered as the user said
 
 
 async def open_pages() -> frozenset[tuple[int, str]]:
@@ -1648,9 +1650,12 @@ async def open_pages() -> frozenset[tuple[int, str]]:
         return frozenset()
 
 
-async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = frozenset(), invite: bool = False) -> Made:
+async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = frozenset(), invite: bool = False,
+               approved: Any = (), shown_as: dict[str, str] | None = None) -> Made:
     """Read the page of the new event that was just opened, press its Save once, and look for the event on the calendar.
-    ``invite``: it has guests, and the user said yes to the email they get; without it no email is ever sent."""
+    ``invite``: it has guests, and the user said yes to the email they get; without it no email is ever sent.
+    ``approved``: the addresses the user approved on the guest card. The form's guest list is read before Save, and Save
+    is pressed only when it holds these and no other (``guests.form_guests``; state "guests" when it does not)."""
 
     def work(hands: Any, stop: threading.Event) -> Made:
         day, at = start.date(), f"{start:%H:%M}"
@@ -1663,9 +1668,15 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
         hands.front(page.hwnd)
         page.end = time.monotonic() + ACT_S
         t1 = time.monotonic()
+        if approved:
+            from . import guests
+
+            strange = guests.form_guests(page, approved, shown_as)
+            if strange:
+                return Made("guests", strange)
         why = page.save_new()
         if why:
-            return Made("unsaved", why, page.emailed)
+            return Made("unsaved", why, page.emailed, page.asked)
         page.end = time.monotonic() + LOOK_S
         t2 = time.monotonic()
         got = page.find(title, day, at, seconds=SAVED_S)
@@ -1676,10 +1687,10 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
                  time.monotonic() - t2, ", its day was opened" if page.opened else "", page.hands.told())
         if got.state == "found":
             twice = f", {len(got.entries)} times" if len(got.entries) > 1 else ""
-            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed)
+            return Made("saved", f"{LABEL} shows {title[:60]!r} on {long_day(day)} at {at}{twice}", page.emailed, page.asked)
         if got.state == "other_time" and first is not None:
-            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.emailed)
-        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.emailed)
+            return Made("other_time", f"{LABEL} shows it on {long_day(day)} at {first.at}, not {at}", page.emailed, page.asked)
+        return Made("unconfirmed", got.why or f"all of {long_day(day)} was read and it is not there", page.emailed, page.asked)
 
     if not await asyncio.to_thread(_browser_windows) and any(
             str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS for w in browsers.WINDOWS()):
@@ -1834,6 +1845,7 @@ class Edited:
     asked: bool = False  # Google asked it
     stands: str = ""
     card: list[str] | None = None  # what the event's card says afterwards; None: it was not read
+    own: str = ""  # the address of the account the page is signed in to, where the page names it (``guests.account_of``)
     shown: dict[str, str] = field(default_factory=dict)  # address -> the name of the entry that was picked for that guest
     final: bool = False  # stuck, and no job goes on from the page (``Page.final``)
     names: list[str] = field(default_factory=list)  # the card's buttons and links: a place can be one of them
@@ -1886,6 +1898,9 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
                     if card is not None:
                         out.card = page.texts(card)
                         out.names = [" ".join(i.name.split()) for i in card if 0 < len(i.name.strip()) <= 300][:80]
+                        from . import guests
+
+                        out.own = guests.account_of(page.read())  # whose calendar this is: their address there is no guest
             log.info("google calendar: change: %s in %.1f s (page open %.1f, filled %.1f, saved %.1f, looked %.1f); guests +%d -%d, "
                      "email %s; %s", out.state, time.monotonic() - t0, page.times.get("page", t0) - t0,
                      page.times.get("filled", t1) - page.times.get("page", t0), t1 - page.times.get("filled", t1),
@@ -1893,9 +1908,13 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
                      "sent" if page.emailed else "not sent" if page.asked else "not asked", page.hands.told())
             return out
         except ch.Stuck as exc:
+            from . import guests
+
+            # What was typed in the guests field and never became a guest is taken out: no half-added guest stays.
+            taken = guests.leave_nothing_typed(page)
             log.info("google calendar: change: stuck after %.1f s, the page %s; %s", time.monotonic() - t0,
                      "was left open" if "page is open" in page.stands else "was not changed", page.hands.told())
-            return Edited("stuck", str(exc), page.done, page.emailed, page.asked, page.stands, final=page.final)
+            return Edited("stuck", str(exc) + taken, page.done, page.emailed, page.asked, page.stands, final=page.final)
 
     return await _with_hands(work)
 
