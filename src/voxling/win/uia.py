@@ -249,6 +249,16 @@ def _page_first(cands: Any) -> Any:
     page = max(docs, key=lambda c: (c.vis[2] * c.vis[3], -c.order)) if docs else None
     return lambda cand: (cand is not page, cand.tier, cand.order)
 
+
+def _cut(kept: list, limit: int) -> list:
+    """The ``limit`` controls that are listed of more: the page's document, then by tier (``_page_first``)."""
+    return sorted(kept, key=_page_first(kept))[:limit]
+
+
+def _value_order(ordered: list) -> list:
+    """The order in which values are read while there is time for them: the page's document first."""
+    return sorted(ordered, key=_page_first(ordered))
+
 # --------------------------------------------------------------------------- pure helpers
 
 _WS = re.compile(r"\s+")
@@ -2796,8 +2806,7 @@ class UIAElements:
         limit = max(1, int(limit))
         truncated = bool(state.partial)
         if len(kept) > limit:
-            kept.sort(key=_page_first(kept))
-            kept = kept[:limit]
+            kept = _cut(kept, limit)
             truncated = True
 
         # 5. Reading order: popups (they are on top), then the window.
@@ -2811,7 +2820,7 @@ class UIAElements:
 
         # 6. Values, only for what is listed and never for password fields.
         reads = 0
-        for cand in sorted(ordered, key=_page_first(ordered)):
+        for cand in _value_order(ordered):
             if cand.secure or not cand.flags & (F_VALUE | F_RANGE | F_TEXT):
                 continue
             if reads >= VALUE_CAP or time.perf_counter() > value_deadline:
