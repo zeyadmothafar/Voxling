@@ -8,6 +8,8 @@
     python scripts/real_checks/teams_calendar.py --real --only app --clean-title "Voxling test 1A2B3C" --day 2027-01-07
     python scripts/real_checks/teams_calendar.py --real --only app --probe    # reads the Calendar view; makes nothing
     python scripts/real_checks/teams_calendar.py --real --only app --watch    # the app part, its first look only reading
+    python scripts/real_checks/teams_calendar.py --real --only app --guest    # a made-up guest in its own event's form, never saved
+    python scripts/real_checks/teams_calendar.py --real --only app --probe --probe-event   # lists the open event page's controls
 
 It calls the calendar skills themselves (``office.calendar_event``, ``office.calendar_check``) through the skill runner:
 no voice, no Gemini Live, no screen job. What it does, in this order:
@@ -54,6 +56,17 @@ heading above it, "view", "none") and how many days the headings above it name.
 the event's week and presses nothing more. The log line "calendar watch:" of that step then says, second by second,
 whether the event was on the page: an event that shows there came by itself, with time; one that shows only in the
 looks after it needed the calendar drawn anew.
+
+``--guest`` (25 Dec 2026, for ``skills.teams_guests``) puts one step, ``app_guest``, between seeing the check's own event
+and deleting it: the event is opened, the controls of its page are listed (``page``), one made-up address at example.com
+that carries the run's own code is put in the attendees field by the skill's own code, what Teams shows for it is written
+in kinds (``shows``), the guest is taken out again, and the form is shut without saving. While that step runs the check
+refuses every Save and Send, whatever they are called, every key but the ones for that very address in that very field,
+and every press but the few the step is made of. A form that does not shut is named in ``left_open``.
+
+``--probe-event`` (with ``--probe``) reads only: the controls of the event page the user has open in Teams, as they are:
+kind, name (known words only, any other as "?"; an address as "<address>"), what its actions are, and whether a field
+holds something. Nothing is pressed, typed, opened or shut, and no other step runs.
 
 The user's limits, and how they are kept:
 
@@ -126,6 +139,7 @@ import time
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,7 +155,7 @@ START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
           "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0, "away": 14.0,
-          "ways": 125.0, "holds": 12.0}
+          "ways": 125.0, "holds": 12.0, "guest": 52.0, "event_page": 25.0}
 HOLDS_GAP_S = 0.7  # --probe: so long between the two readings of what holds a look
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
@@ -234,6 +248,12 @@ SIGN_IN = frozenset(("sign in", "sign-in", "sign in to microsoft teams", "sign i
                      "elegir una cuenta", "se connecter", "connexion", "choisir un compte", "aanmelden",
                      "een account kiezen", "تسجيل الدخول", "اختيار حساب"))
 
+GUEST = "voxling-test-<code>@example.com"  # --guest: the made-up address, with the code of the run's own event
+GUEST_PRESS = "a press that is no part of trying a guest (--guest)"
+GUEST_SAVE = "a Save or a Send while a guest may be in the form (--guest)"
+GUEST_KEYS = "keys for anything but the made-up address in the attendees field (--guest)"
+GUEST_LEFT = ("the form of the check's own event, open and NOT saved, with a made-up guest that may still be in it: shut it "
+              "without saving (nobody was told anything)")
 PLAN = f"""Without --real nothing is touched. With --real, against the Teams that is open, within three minutes:
 
   pick   bring a browser window that shows Teams to the front and ask events.pick which Teams it takes; the same with
@@ -286,6 +306,13 @@ it did not make. After a make that did not end saved it writes what the window s
          What can not be ruled out: Teams moving its focus between that reading and the key.
   --calendar-back   with --calendar-ways: when the Calendar view does not show at the end, it is opened once more
          by the first way that worked.
+  --guest   with --only app: the event it made itself is opened once more before it is deleted. One made-up address
+         ({GUEST}) is typed in its attendees field, what Teams shows for it is written in kinds, it is taken out
+         again, and the form is shut WITHOUT saving. No Save and no Send can be pressed in that step (the check refuses
+         them), so nobody is told anything. Then the event is deleted as always. A form that does not shut stays open,
+         unsaved, and is named: shut it without saving.
+  --probe-event   with --probe: lists the controls of the event page that is open in Teams now (kinds, known words of
+         their names, their actions). Open an event's page first. It presses, types, opens and shuts nothing.
   --watch   a part as above, but the first look after Save only reads for {WATCH_S:.0f} s (nothing pressed once the
          event's week shows), and the step's log says each second whether the event was on the page.
 """
@@ -308,7 +335,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_lists", "calendar_kin", "calendar_late_wait", "calendar_late_s", "key_held", "keys")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
-        "office.calendar_event", "office.calendar_check", "skill office.calendar")
+        "teams guests:", "office.calendar_event", "office.calendar_check", "skill office.calendar")
 # Names a button for a new event may have: which of them the page has is reported, never a name that is not in this list.
 PROBES = ("new", "new event", "new meeting", "new item", "add event", "create", "create event", "meet now",
           "schedule a meeting", "schedule meeting", "+ new", "nuevo", "nuevo evento", "nueva reunión", "nouveau",
@@ -878,6 +905,83 @@ def allowed_press(item: Any, titles: list[str], is_entry: Callable[[Any], bool])
     return ""
 
 
+def guest_press(item: Any, check: "Check") -> str:
+    """"" when the step that tries a guest (``--guest``) may press this, else why not. Only what the step is made of: the
+    check's own event, its Open or Edit, the list's entry for the made-up address, that guest's own Remove, and what shuts
+    the form without saving. Never a Save or a Send, whatever the page calls it."""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import events
+    from voxling.skills import google_calendar as gc
+    from voxling.skills import teams_guests as tg
+
+    name = " ".join(str(getattr(item, "name", "") or "").split())
+    flat = ch._flat(name)
+    if gc.addresses_in(name) == {str(check.guest_open).casefold()}:
+        return ""  # its entry in the list, or its own Remove
+    if flat in tg._SEND or events.save_like(name) or _SENDS.search(name):
+        return GUEST_SAVE
+    if flat in ch._OPEN | ch._EDIT | ch._MORE | tg._SHUT | tg._DISCARD:
+        return ""
+    if cc.is_entry(item) and any(t.casefold() in name.casefold() for t in check.titles()):
+        return ""
+    return GUEST_PRESS
+
+
+def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[str], before: Any = (), address: str = "",
+                     most: int = 90) -> dict[str, Any]:
+    """The controls of an event's page: kind, name in known words (``known``; any other word is "?", an address
+    "<address>", the made-up one "<guest>"), in view or not, whether a field holds something, and the actions each lists.
+    ``before``: the ones that were there already are left out. Reads only."""
+    from voxling.core import guest_field
+
+    at = time.monotonic()
+    page = hands.page(hwnd, page_only)
+    if page.error:
+        return {"error": True}
+    was, rows = Counter(before), []
+    for item in page.items:
+        key = (item.role, item.name)
+        if was[key] > 0:
+            was[key] -= 1
+            continue
+        rows.append(item)
+    tell, value, out = getattr(hands, "patterns", None), getattr(hands, "value", None), []
+    for item in rows[:most]:
+        text = guest_field.ADDRESS.sub(lambda m: " <guest> " if address and m[0].casefold() == address.casefold() else " <address> ",
+                                       str(item.name or ""))
+        words = [one for w in text.split() for one in ([w] if w in ("<guest>", "<address>") else [
+            "<n>" if t.isdigit() else t if t in known else "?" for t in _tokens(w)])][:12]
+        row: dict[str, Any] = {"role": str(item.role), "name": " ".join(words), "in_view": item.n not in page.offscreen,
+                               "enabled": bool(item.enabled)}
+        if item.role in ("field", "combobox") and not getattr(item, "secure", False) and value is not None:
+            row["holds"] = bool(guest_field.typed_in(SimpleNamespace(name=item.name, value=value(item))))
+        if tell is not None and item.role != "text":
+            row["acts"] = list(tell(item))[:8]
+        out.append(row)
+    return {"items": len(page.items), "new": len(rows), "cut": bool(getattr(page, "cut", False)),
+            "seconds": round(time.monotonic() - at, 2), "controls": out}
+
+
+def page_words() -> frozenset[str]:
+    """The words of names an event's page may have that are written as they are: captions Voxling itself knows, in its five
+    languages, and what a calendar's controls are called (``WORDS``). None of them is a person's name or an event's."""
+    from voxling.core import guest_field
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import teams_guests as tg
+
+    sets = [getattr(ch, n) for n in dir(ch) if isinstance(getattr(ch, n), frozenset)]
+    names = [*guest_field.NAMES, *guest_field.HEADINGS, *tg._SEND, *tg._SHUT, *tg._DISCARD, *(w for one in sets for w in one if isinstance(w, str))]
+    extra = """title details description notes location room channel reminder remind category busy free tentative private
+    repeat repeats recurring recurrence occurs every daily weekly monthly yearly online required optional attendee attendees
+    participant participants people person organizer organiser response responses request allow forward forwarding hide
+    register registration lobby bypass record options suggested times timezone scheduling assistant tracking chat join copy
+    link invitation invite invited accept decline accepted declined follow propose attach attachment file files format bold
+    italic underline paragraph text editor search suggestions suggestion result results available unknown outside external
+    organization guest guests email address name enter type duration minutes start end starts ends"""
+    return frozenset(t for n in [*names, *extra.split()] for t in _tokens(n)) | WORDS
+
+
 class Tap(logging.Handler):
     """The calendar skills' own log lines (they carry counts, kinds, states and times only)."""
 
@@ -1128,6 +1232,44 @@ class Guard:
         self._check.acts["key" if out else "key_not_sent"] = self._check.acts.get("key" if out else "key_not_sent", 0) + 1
         return out
 
+    def _attendees(self, item: Any) -> bool:
+        """The attendees field of the check's own event, in the step that tries a guest, and in no tab of the user's."""
+        from voxling.core import guest_field
+
+        check = self._check
+        if self._late() or self._old_tab(item):
+            return False
+        name = guest_field.flat(getattr(item, "name", ""))
+        known = name in guest_field.NAMES or any(name.startswith(n + " ") for n in guest_field.NAMES if " " in n)
+        return bool(check.guest_open) and known and getattr(item, "role", "") in ("field", "combobox")
+
+    def write_in(self, item: Any, text: str, over: bool) -> bool:
+        """The made-up address typed key by key in the attendees field (``--guest``); no other text, in no other field."""
+        if not self._attendees(item) or text != self._check.guest_open:
+            self._check.refused[GUEST_KEYS] += 1
+            return False
+        self._check.acts["keys"] = self._check.acts.get("keys", 0) + 1
+        return bool(self._timed("write_in", lambda: self._inner.write_in(item, text, over)))
+
+    def enter_in(self, item: Any) -> bool:
+        """Enter in the attendees field that holds the made-up address and nothing else (``--guest``)."""
+        from voxling.core import guest_field
+
+        text = getattr(item, "value", None) or (self.value(item) if hasattr(self._inner, "value") else "")
+        held = guest_field.typed_in(SimpleNamespace(name=getattr(item, "name", ""), value=text))
+        if not self._attendees(item) or held.casefold() != str(self._check.guest_open).casefold():
+            self._check.refused[GUEST_KEYS] += 1
+            return False
+        self._check.acts["enter"] = self._check.acts.get("enter", 0) + 1
+        return bool(self._timed("enter_in", lambda: self._inner.enter_in(item)))
+
+    def enter(self, *_a: Any, **_k: Any) -> bool:
+        """A key to a whole window: never."""
+        self._check.refused[GUEST_KEYS] += 1
+        return False
+
+    write = enter
+
     def _press(self, item: Any, how: str) -> Any:
         from voxling.skills import calendar_check as cc
         from voxling.skills import events
@@ -1135,7 +1277,7 @@ class Guard:
         check = self._check
         if self._late() or self._old_tab(item):
             return False
-        why = allowed_press(item, check.titles(), cc.is_entry)
+        why = guest_press(item, check) if check.guest_open else allowed_press(item, check.titles(), cc.is_entry)
         if not why and check.probe and not is_calendar_button(item) and id(item) not in self._kin:
             why = PROBE_ONLY
             if any(item is one for one in check.probe_pass) and not events.save_like(getattr(item, "name", "")):
@@ -1214,6 +1356,12 @@ class Guard:
         check = self._check
         if self._late() or self._old_tab(item):
             return None
+        if check.guest_open:
+            if not self._attendees(item) or text not in (check.guest_open, ""):
+                check.refused[NOT_FORM] += 1  # the step that tries a guest types that one address, in that one field
+                return None
+            check.acts["fill"] = check.acts.get("fill", 0) + 1
+            return self._timed("fill", lambda: self._inner.fill(item, text))
         if not check.may_fill or check.probe:
             check.refused[PROBE_ONLY if check.probe else "a fill outside making the event"] += 1
             return None
@@ -1255,7 +1403,11 @@ class Check:
                  clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
                  calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False,
                  calendar_address: bool = False, calendar_ways: bool = False, keys: bool = False,
-                 calendar_back: bool = False) -> None:
+                 calendar_back: bool = False, guest: bool = False, probe_event: bool = False) -> None:
+        if guest and (tuple(parts) != ("app",) or probe or watch or clean is not None):
+            raise ValueError("guest: in the Teams app only, in a run that makes its own event")
+        if probe_event and not (probe and len(parts) == 1 and not (probe_new or from_another_view or calendar_address)):
+            raise ValueError("probe_event: with probe, one of app and web, and nothing else")
         if probe_new and not (probe and tuple(parts) == ("web",)):
             raise ValueError("probe_new: with probe, and in the browser only")
         if from_another_view and not (probe and tuple(parts) == ("app",)):
@@ -1291,6 +1443,9 @@ class Check:
         self.form_links: Counter = Counter()  # the other forms of the Calendar's link that were handed, by form
         self.away_open = False  # only while the step that hands those links is at it
         self.view_links: set[str] = set()  # those handed in this run: each once at most
+        self.guest = guest  # a made-up guest is tried in the form of the check's own event, which is never saved with it
+        self.guest_open = ""  # that address, only while its step is at it: the check then lets only that step's acts through
+        self.probe_event = probe_event  # read the event page that is open, and do nothing else
         self.probe_new = probe_new  # ... and press New event once in a tab it opened itself, and shut what opens
         self.probe_pass: list[Any] = []  # the controls ``--probe-new`` may press, once each: New event, and what shuts its form
         self.tab_now: Callable[[], Any] | None = None  # in a browser: which tab is in front, written after every step
@@ -1315,13 +1470,15 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 15, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 16, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
             self.result["probe"] = True
         if probe_new:
             self.result["probe_new"] = True
+        if guest:
+            self.result["guest"] = True
         if watch:
             self.result["watch"] = {"seconds": WATCH_S}
 
@@ -1517,11 +1674,13 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     from voxling.skills import calendar_change as ch
     from voxling.skills import calendar_check as cc
 
-    from voxling.skills import events, web
+    from voxling.skills import events, teams_guests, web
 
     reader, hands, launch, opener = cc.READER, ch.HANDS, events.browsers.LAUNCH, web.OPENER
     cc.READER = lambda: Guard(check, reader())
     ch.HANDS = lambda: Guard(check, hands())
+    guest_hands = teams_guests.HANDS
+    teams_guests.HANDS = lambda: Guard(check, guest_hands())
 
     def no_form(uri: Any) -> bool:
         """A run that only reads opens no form, by a link either."""
@@ -1626,7 +1785,7 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
 
     def back() -> None:
         cc.READER, ch.HANDS, events.browsers.LAUNCH, web.OPENER = reader, hands, launch, opener
-        events.OPEN_IN_TEAMS = in_teams
+        events.OPEN_IN_TEAMS, teams_guests.HANDS = in_teams, guest_hands
 
     return back
 
@@ -2582,6 +2741,82 @@ async def run(check: Check) -> dict[str, Any]:
 
             return work
 
+        async def event_page() -> tuple[str, dict[str, Any]]:
+            """``--probe-event``: what the event page that is open now is made of. Reads only."""
+            def read() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "skipped", {"why": "no window of it is open"}
+                hands = ch.HANDS()
+                try:
+                    return "ok", event_page_facts(hands, window.hwnd, page_only, page_words())
+                finally:
+                    hands.close()
+
+            return await asyncio.to_thread(read)
+
+        async def guest() -> tuple[str, dict[str, Any]]:
+            """``--guest``: one made-up address in the attendees field of the check's own event, what Teams shows for it,
+            and out again. The form is never saved: while ``guest_open`` is set the check refuses every Save and Send."""
+            from voxling.skills import teams_guests as tg
+
+            address = GUEST.replace("<code>", title.rsplit(" ", 1)[1].lower())
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                begins = datetime.fromisoformat(f"{ev['day']} {ev['at']}")
+                plan = {"action": "change", "app": app, "title": title, "day": ev["day"], "at": ev["at"], "which": "",
+                        "minutes": 30, "new_minutes": 0, "new_title": title, "new_start": begins.isoformat(),
+                        "hwnd": window.hwnd, "page_only": page_only}
+                facts: dict[str, Any] = {"fronted": to_front(window), "added": False, "taken_out": None, "form": "not opened"}
+                hands, words = tg.HANDS(), page_words()
+                event = tg.Event(hands, window.hwnd, plan, page_only, stop, seconds=26.0)
+                check.guest_open = address
+                try:
+                    before = Counter((i.role, i.name) for i in event.read())
+                    found, _fields = event.filled(begins, title)
+                    if found is None:
+                        facts["why"] = "its card says that it repeats"
+                        return "failed", facts
+                    facts["form"] = "opened"
+                    facts["page"] = event_page_facts(hands, window.hwnd, page_only, words, before)
+                    box = event.box()
+                    facts["attendees_field"] = box is not None
+                    if box is None:
+                        facts["why"] = "no attendees field that the skill knows"
+                        return "failed", facts
+                    facts["button"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.button(event.read()))
+                    empty = Counter((i.role, i.name) for i in event.read())
+                    event.form.opened_from = event.form_before
+                    facts["added"] = event.add_guest(address)
+                    event.form.added = [address]
+                    facts["shows"] = event_page_facts(hands, window.hwnd, page_only, words, empty, address, 30)
+                    facts["button_with_a_guest"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.button(event.read()))
+                    facts["taken_out"] = event.take_out(address)
+                    return ("ok" if facts["taken_out"] else "failed"), facts
+                except ch.Stuck as exc:
+                    facts["why"] = check.scrub(exc, 200)
+                    return "failed", facts
+                finally:
+                    try:
+                        event.end = time.monotonic() + tg.SHUT_S
+                        if event.form_before is not None:
+                            facts["form"] = "left open, not saved" if event.leave() else "shut, not saved"
+                    except Exception as exc:  # noqa: BLE001 - told; the form may be open
+                        facts["form"] = f"left open, not saved ({type(exc).__name__})"
+                    finally:
+                        check.guest_open = ""
+                        hands.close()
+
+            try:
+                return await asyncio.to_thread(go)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
         async def delete() -> tuple[str, dict[str, Any]]:
             check.may_delete = title
             try:
@@ -2638,6 +2873,9 @@ async def run(check: Check) -> dict[str, Any]:
             if began["state"] in ("blocked", "sign_in"):
                 check.result.setdefault("blocked", {})[place] = began["facts"].get("signs") or [began["state"]]
             return  # no Teams to work in: not there and not started, a tab of the user's, or a sign-in
+        if check.probe_event:
+            await check.step(f"{place}_event_page", LIMITS["event_page"], event_page)
+            return  # nothing else is read, and nothing is pressed
         shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
         if shown["state"] in ("blocked", "sign_in"):
             check.result.setdefault("blocked", {})[place] = shown["facts"].get("signs", [])
@@ -2696,7 +2934,7 @@ async def run(check: Check) -> dict[str, Any]:
                 "close it without saving")
         if ev["status"] == "not made":
             return
-        if ev.get("saved"):
+        if ev.get("saved") and not check.guest:  # (their time goes to the guest's step)
             await check.step(f"{place}_check_again", LIMITS["check_again"], check_again, keep=CLEANUP_S)
             cc.KEEP_S = 0.0  # from here on every look is a new one
             await check.step(f"{place}_show_today", LIMITS["show"], show(check.today), keep=CLEANUP_S)
@@ -2729,6 +2967,11 @@ async def run(check: Check) -> dict[str, Any]:
             ev["status"] = "an event on the calendar (not deleted: its title did not match exactly one event)"
             return
         before = facts.get("on_page")
+        if check.guest:
+            ev["at"] = ev["at"] or facts.get("at") or ""
+            tried = await check.step(f"{place}_guest", LIMITS["guest"], guest, keep=LIMITS["delete"] + LIMITS["gone"], whole=True)
+            if tried["state"] != "skipped" and not str(tried["facts"].get("form", "")).startswith(("shut", "not opened")):
+                check.result.setdefault("left_open", []).append(GUEST_LEFT)  # also when the step was ended by the clock
         await check.step(f"{place}_delete", LIMITS["delete"], delete, keep=LIMITS["gone"])
         gone = await check.step(f"{place}_gone", LIMITS["gone"], look(False, "absent"))
         if gone["facts"].get("state") == "absent":
@@ -2823,6 +3066,12 @@ def main(argv: list[str] | None = None) -> int:
                         "New event button once, in a tab the check opened itself, write what showed (kinds and counts), "
                         "and shut it again with its one Close, Cancel or Discard button; nothing is typed or saved, and "
                         "a form that does not shut is left open and named")
+    parser.add_argument("--guest", action="store_true", help="with --only app: before the check's own event is deleted, "
+                        "type one made-up address at example.com in its attendees field, write what Teams shows for it (in "
+                        "kinds), take it out again and shut the form without saving; no Save and no Send can be pressed then")
+    parser.add_argument("--probe-event", action="store_true", help="with --probe --only app or web: list the controls of the "
+                        "event page that is open now (kinds, known words of their names, actions); presses, types, opens and "
+                        "shuts nothing")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
@@ -2861,8 +3110,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--calendar-ways goes with --probe --only app --from-another-view")
     if (opts.keys or opts.calendar_back) and not opts.calendar_ways:
         parser.error("--keys and --calendar-back go with --calendar-ways")
+    if opts.guest and (parts != ("app",) or opts.probe or clean or opts.watch):
+        parser.error("--guest goes with --only app, in a run that makes its own event")
+    if opts.probe_event and not (opts.probe and len(parts) == 1 and not (opts.probe_new or opts.from_another_view or opts.calendar_address)):
+        parser.error("--probe-event goes with --probe and --only app or web, and with nothing else")
     if not opts.real:
         print(PLAN)
+        if opts.guest:
+            print("This run also tries one made-up guest in the form of the event it made itself, takes it out again, and "
+                  "shuts the form without saving: nothing is sent to anyone.")
+        if opts.probe_event:
+            print("This run only lists the controls of the event page that is open in Teams. Add --real to run it.")
+            return 0
         if opts.probe:
             print("This run: read the Calendar view (" + ", ".join(parts) + "), make nothing, press nothing but the "
                   "Calendar button" + (", and then New event once in the tab it opened itself and the one button that "
@@ -2893,7 +3152,7 @@ def main(argv: list[str] | None = None) -> int:
                   via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
                   calendar_link=opts.calendar_link, probe_new=opts.probe_new, from_another_view=opts.from_another_view,
                   calendar_address=opts.calendar_address, calendar_ways=opts.calendar_ways, keys=opts.keys,
-                  calendar_back=opts.calendar_back)
+                  calendar_back=opts.calendar_back, guest=opts.guest, probe_event=opts.probe_event)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

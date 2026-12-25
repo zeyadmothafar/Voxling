@@ -13,6 +13,54 @@ updated.
 
 ---
 
+## 2026-12-25: A guest could not be added to an event that is already in Teams
+Status: Fixed on stand-ins, never tried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed).
+
+**Seen.** 25 Dec 2026, about 15:19: a guest was asked for on an event in the Teams calendar. `office.calendar_event` ran 4.5 s and
+failed. A new Teams event with a guest had worked.
+
+**Why.** It was never built. The skill found the event, and then set new guests aside for everything but Google Calendar
+(`reason: not_built`); since the gate refuses to type a guest on a calendar's page, no screen job could do it either.
+
+**What changed** (`skills/teams_guests.py`, new; the app, and Teams in a browser by the same code):
+1. The event is found and its card is opened as for every other change. Two of that name: asked which. It repeats: asked first.
+   Two of one name at one time, or a meeting someone else made: said, and nothing is opened.
+2. The same guest card as everywhere, approved by its own Yes button only. A name comes from Settings > People, or its address is
+   typed on the card.
+3. The event's own form is opened. Each address is put in the attendees field and becomes a guest by the list's entry for exactly
+   that address, else by Enter. Enter is not pressed while the list offers anybody else, and keys are posted only to the control
+   that two readings say has the focus. A guest counts once the form names that address and the field is empty. An address in the
+   description is no guest. Anybody else who appears ends it.
+4. **Before it is sent, Voxling asks once more**, also under Allow everything: which event, which guests, and that the people
+   already in it may be told too ("if other people are in it", where none could be seen). In Teams a Save of an event with guests
+   sends too, so the button counts as a Send whatever it is called. One yes covers that event and those guests for ten minutes.
+5. The form is read again from the start. Another title, start, address or person, or a question of Teams over it: not sent.
+6. Afterwards the event is found on the calendar, and its guests are read from its card, else from its page. "Added" is said only
+   then; else the user hears that it was sent and could not be confirmed.
+
+A no, or anything unexpected before the press, shuts the form by its own Close or Discard. Where that fails, the new guest is taken
+out again and the user is told that the form is open. No screen job goes on from there. A new name or time asked for in the same
+breath goes with it, all or nothing: until now the name was changed and the guest left out.
+
+Shared code touched: `runner.ASK` (a skill's own question in the middle of its run), `guest_field.covered`, `cover` and `named` (the
+ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
+
+**Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers each
+case above in five languages where words matter, and one conversation through the voice's own tools. Twenty-six of the rules
+(two of them the real check's) were each switched off in a copy of the code; a test failed for every one. (One more change, letting a bare text count as an entry of the
+list, failed none: no page here shows one.)
+
+**What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
+whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
+question are called; whether Teams asks something after Send (Voxling answers nothing there, and says that the form is open).
+`scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
+takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page. Neither has been
+run. The Send itself can't be checked that way: it would email somebody.
+
+**Known limits.** The question before sending shows on the screen; the voice does not read it out, but a spoken yes or no counts. "All
+of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are still only in Google
+Calendar. Guests for an event in classic Outlook are still not added.
+
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `cfb5e43` at `3fae0a8` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google

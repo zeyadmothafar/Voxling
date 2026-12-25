@@ -420,7 +420,7 @@ SKILL_MODULES: tuple[str, ...] = (
 NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
                                      "counted", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate",
-                                     "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "undo",
+                                     "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "teams_guests", "undo",
                                      "web_results", "when", "xlsx_text")  # the machinery, not skills
 
 _loaded = False

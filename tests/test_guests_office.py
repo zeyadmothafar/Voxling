@@ -126,21 +126,19 @@ def test_a_no_opens_no_teams_form(monkeypatch, clock, launched, tmp_path):
 # =========================================================================== Teams: guests for a meeting that is there
 
 
-def test_a_guest_by_a_name_goes_on_in_the_teams_form_with_the_address_from_the_list(monkeypatch):
+def test_a_guest_for_an_event_in_teams_is_asked_about_on_the_same_card(monkeypatch):
+    """What comes after the card is in ``test_teams_add_guest``: here is that it is the same one, and that a no is a no."""
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
-    out = desk.say("Add Sara to the dummy event", when="today at 10 pm", action="change", attendees=["Sara"])
-    # The skill itself adds nobody there, and since the fifth review of 25 Dec 2026 no screen job types a guest into a
-    # calendar's form (the gate refuses it). So no card asks for a yes to nothing: the guest is said as not added.
-    assert desk.asked == [] and desk.cards == [] if hasattr(desk, "cards") else desk.asked == []
-    assert not out["ok"] and out["data"]["reason"] == "not_built" and cal.entries == [LATE]
-    assert f"NOT added: {SARA}" in out["summary"] and "add the guest" not in out["summary"] and "screen_job" not in out["summary"]
+    out = desk.say("Add Sara to the dummy event", False, when="today at 10 pm", action="change", attendees=["Sara"])
+    assert [a[0] for a in desk.asked] == [f'Add Sara Ahmed ({SARA}) to "dummy event", Tuesday 22 December 2026, 22:00']
+    assert out["status"] == "declined" and cal.entries == [LATE]
 
 
 def test_a_name_nobody_knows_starts_no_job_in_teams(monkeypatch):
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
     out = desk.say("Add Zed to the dummy event", when="today at 10 pm", action="change", attendees=["Zed"])
-    assert desk.asked == []  # nobody is asked for the address of a guest who would not be added anyway
-    assert not out["ok"] and out["data"]["reason"] == "not_built" and "screen_job" not in out["summary"] and cal.entries == [LATE]
-    assert "NOT added: Zed" in out["summary"]
+    assert "Voxling has no email address for Zed" in desk.asked[0][1]  # the card has a box for it
+    assert not out["ok"] and out["data"]["reason"] == "guest_address" and "screen_job" not in out["summary"]
+    assert cal.entries == [LATE] and "Save" not in cal.pressed
