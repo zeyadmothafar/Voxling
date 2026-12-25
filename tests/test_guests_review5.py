@@ -208,6 +208,8 @@ CARD_WORDS = "card with a Yes button"
 # The address of the page each browser window shows (an app's window has none).
 ADDRESSES = {
     GOOGLE.title: "https://calendar.google.com/calendar/u/0/r/eventedit/abc123",
+    # A Workspace account's title has no "Google" in it: its address is Google Calendar's all the same.
+    "Example Corp - Calendar - Event details - Google Chrome": "https://calendar.google.com/calendar/u/0/r/eventedit/abc456",
     OUTLOOK_WEB.title: "https://outlook.office.com/calendar/item/abc123",
     TEAMS_WEB.title: "https://teams.microsoft.com/v2/",
     HOTEL.title: "https://hotel.example.com/book",

@@ -622,6 +622,9 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
             return ONE_FIELD
         if element is None and focused is None and boxes and _only_addresses(text):
             return FIELD  # an address, on an event's page, into a control nobody could name
+        if (not boxes and target is not None and _role(target) in TEXT_ROLES - {"document"}
+                and not flat(getattr(target, "name", "")) and _only_addresses(text) and _event_form(here.inside)):
+            return FIELD  # an event's page that names no guests field: a box without a name may be it
         if boxes and text[-1:] in ("\r", "\n"):
             keys = keys | {"enter"}  # the keyboard presses Enter for it
     typed_enter = verb == "type" and "enter" in keys
@@ -669,7 +672,8 @@ def _link_kind(url: str) -> tuple[str, dict[str, list[str]]]:
     if host == GOOGLE_CALENDAR_HOST or (_GOOGLE_HOST.fullmatch(host) and "/calendar" in path):
         return GOOGLE, query
     if host.startswith("outlook.") or _is(host, OUTLOOK_HOSTS):
-        return (OUTLOOK if "calendar" in where else ""), query
+        new_event = any(unquote(v).casefold() == "addevent" for v in query.get("rru", ()))  # its older link to one
+        return (OUTLOOK if "calendar" in where or new_event else ""), query
     return "", query
 
 
