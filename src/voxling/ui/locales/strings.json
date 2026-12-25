@@ -4579,28 +4579,28 @@
   },
   {
     "text": "Which event should Voxling look for, and on which day?",
-    "where": "src/voxling/skills/calendar_check.py:75"
+    "where": "src/voxling/skills/calendar_check.py:106"
   },
   {
     "text": "Voxling could not show that day on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:76"
+    "where": "src/voxling/skills/calendar_check.py:107"
   },
   {
     "text": "Voxling could not read that calendar.",
-    "where": "src/voxling/skills/calendar_check.py:77"
+    "where": "src/voxling/skills/calendar_check.py:108"
   },
   {
     "text": "Settings > Apps does not let Voxling look at that calendar.",
-    "where": "src/voxling/skills/calendar_check.py:78"
+    "where": "src/voxling/skills/calendar_check.py:109"
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:2257",
+    "where": "src/voxling/skills/calendar_check.py:3305",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:2257"
+    "where": "src/voxling/skills/calendar_check.py:3305"
   },
   {
     "text": "Voxling could not find a file like that.",
@@ -5012,7 +5012,7 @@
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1285",
+    "where": "src/voxling/skills/events.py:1301",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
