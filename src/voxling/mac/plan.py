@@ -14,9 +14,9 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
-from ..core import branding, service, subscription
+from ..core import branding, service, subscription, text as sentences
 from ..core.subscription import KEY_NAME as VOXLING
-from ..core.text import N_, join, recall
+from ..core.text import N_, join
 from ..core.types import ProviderError
 from ..ui import i18n
 from ..ui.i18n import tr
@@ -43,7 +43,7 @@ _HERE = {
 
 def here(text: str) -> str:
     """``text`` with the shared hints in it as they are on a Mac."""
-    whole = recall(text)
+    whole = sentences.recall(text)
     if whole is not None and whole.sep is not None:
         return join(*(here(part) for part in whole.values.values()), sep=whole.sep)
     return _HERE.get(str(text), text)

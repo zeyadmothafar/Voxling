@@ -44,7 +44,17 @@ jobs:
         run: |
           python -m voxling --doctor
           python -m voxling --smoke-test
-          python -m pytest -p no:cacheprovider tests/test_mac_*.py
+          python -m pytest -p no:cacheprovider -v tests/test_mac_*.py > mac-tests.log 2>&1 || crashed=$?
+          tail -n 25 mac-tests.log
+          if [ -n "${crashed:-}" ]; then
+            grep -nE "^(FAILED|ERROR)|Fatal|::" mac-tests.log | tail -n 4
+            python packaging/macos/crash_report.py
+            echo "== once more without the clean-up of cycles (diagnosis)"
+            python -c 'import gc, sys, pytest; gc.disable(); sys.exit(pytest.main(sys.argv[1:]))' -p no:cacheprovider -q tests/test_mac_*.py 2>&1 | tail -n 3 || true
+            echo "== and with the clean-up at every step (diagnosis)"
+            python -c 'import gc, sys, pytest; gc.set_threshold(200, 2, 2); sys.exit(pytest.main(sys.argv[1:]))' -p no:cacheprovider -v tests/test_mac_*.py > often.log 2>&1 || { grep "::" often.log | tail -n 2; python packaging/macos/crash_report.py; }
+            exit "$crashed"
+          fi
 
       - name: Build the disk image, then start the app that is in it
         run: |
