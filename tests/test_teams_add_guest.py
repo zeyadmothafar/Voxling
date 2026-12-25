@@ -133,6 +133,7 @@ def test_the_people_already_in_it_are_kept_and_the_question_says_they_may_be_tol
 
 
 def test_it_can_move_the_event_with_the_same_question(monkeypatch):
+    monkeypatch.setattr(ch, "WAYS", ("enter+escape",))
     cal = GuestWindow([LATE])
     desk = Teams(cal, monkeypatch)
     out = desk.say("Move the dummy event to 11 pm and add sam@example.com", attendees=[SAM], new_when="11 pm", **WHEN)
