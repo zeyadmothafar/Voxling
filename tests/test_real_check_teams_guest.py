@@ -30,13 +30,13 @@ def shape(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def quick_guests(monkeypatch):
     monkeypatch.setattr(tg, "PICK_S", 0.05)
-    monkeypatch.setattr(tg, "GUEST_S", 0.05)
+    monkeypatch.setattr(tg, "GUEST_S", 0.4)
 
 
 def tried(monkeypatch, tmp_path, window, **kw):
     mod = load()
     app = Both(window)
-    for name in ("focused", "write_in", "enter_in", "inside"):
+    for name in ("focused", "write_in", "enter_in", "inside", "patterns"):
         setattr(app, name, getattr(window, name))
     wire(app, monkeypatch)
     monkeypatch.setattr(tg, "HANDS", lambda: app)
@@ -54,14 +54,15 @@ def test_a_made_up_guest_is_tried_and_taken_out_and_nothing_is_saved_with_it(mon
     assert order.index("app_look") < order.index("app_guest") < order.index("app_delete") < order.index("app_gone")
     facts = steps["app_guest"]["facts"]
     assert facts["added"] is True and facts["taken_out"] is True and facts["form"] == "shut, not saved"
-    assert any("<guest>" in c["name"] for c in facts["shows"]["controls"]) and facts["button_with_a_guest"] == "send update"
+    assert any("<guest>" in c["name"] for c in facts["shows"]["controls"]) 
+    assert facts["button_with_a_guest"] == ("send" if shape == "as the real page" else "send update")
     if shape == "as the real page":
         assert facts["attendees_field"] == "a group" and facts["button"] == "none"  # no Send before the change
-        assert facts["sends_with_a_guest"]["save_like"] or facts["sends_with_a_guest"]["send_like"]
+        assert len(facts["sends_with_a_guest"]["send_like"]) == 2 and not facts["sends_with_a_guest"]["save_like"]
         box = facts["box"]
         assert [r["name"] for r in box["found"]] == ["invite required attendees"] * 2 and box["found"][0]["takes"] is True
         assert ("text", "<guest>") in [(r["role"], r["name"]) for r in box["typed"]]
-        assert ("button", "<guest>") in [(r["role"], r["name"]) for r in box["after"]]
+        assert ("group", "<guest>") in [(r["role"], r["name"]) for r in box["after"]]
         assert "<guest>" not in [r["name"] for r in box["taken out"]]
     else:
         assert facts["attendees_field"] == "a field"
@@ -74,14 +75,14 @@ def test_a_made_up_guest_is_tried_and_taken_out_and_nothing_is_saved_with_it(mon
     assert "Budget" not in text and "real@" not in text and "voxling-test-" not in json.dumps(result["steps"])
 
 
-def test_no_save_and_no_send_gets_through_while_a_guest_is_tried(monkeypatch, tmp_path):
+def test_no_save_and_no_send_gets_through_while_a_guest_is_tried(monkeypatch, tmp_path, shape):
     """Whatever the skill would press: here it is made to press the form's Send in the middle of that step."""
     window = Page([THEIRS], hwnd=5)
     real = tg.Event.take_out
 
     def presses_send(self, address):
         for item in self.hands.page(self.hwnd).items:
-            if item.role == "button" and item.name in ("Send update", "Save"):
+            if item.role == "button" and item.name in ("Send", "Send update", "Save"):
                 assert self.hands.press(item) is False
         entry = self.box()
         assert self.hands.write_in(entry, "someone@example.com", True) is False and self.hands.enter(5) is False
@@ -93,7 +94,7 @@ def test_no_save_and_no_send_gets_through_while_a_guest_is_tried(monkeypatch, tm
     monkeypatch.setattr(tg.Event, "take_out", presses_send)
     mod, result, steps = tried(monkeypatch, tmp_path, window)
     assert steps["app_guest"]["state"] == "ok" and all(not guests for _t, guests in window.sent)
-    assert result["refused"][mod.GUEST_SAVE] == 1 and result["refused"][mod.GUEST_KEYS] == 4 and result["refused"][mod.NOT_FORM] == 1
+    assert result["refused"][mod.GUEST_SAVE] == (2 if shape == "as the real page" else 1) and result["refused"][mod.GUEST_KEYS] == 4 and result["refused"][mod.NOT_FORM] == 1
 
 
 def test_a_form_that_does_not_shut_is_named_and_the_guest_is_out(monkeypatch, tmp_path):

@@ -14,8 +14,8 @@ updated.
 ---
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
-Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and the fix for that has not been run in
-the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
+Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and what stood in the way
+is fixed; the third passed, and only the Send is untried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
 with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
 without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
 `test_skills_apps` (`apps.install`), which also fails on `main`).
@@ -53,9 +53,9 @@ question out; other questions are as they were), `guest_field.covered`, `cover` 
 ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
 
 **Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers
-each case above in five languages where words matter, and one conversation through the voice's own tools. Thirty-two of the rules
-(two of them the real check's) were each switched off in a copy of the code; a test failed for every one, plain text taken for an
-entry of the list among them.
+each case above in five languages where words matter, and one conversation through the voice's own tools. Forty-three of the rules
+(three of them the real check's) were each switched off in a copy of the code; a test failed for all but one, "the box is emptied only when
+the guest is alone in it", which the code asks twice.
 
 **The first real check** (25 Dec 2026, 17:23, at `66fa595`, `--guest`). The check's own event was made, found and deleted. Its page
 opened, its name was read about a second after Open, and neither its day nor its start time could be read, so the skill stopped:
@@ -88,9 +88,19 @@ with the real hands in Chrome, Edge and Brave, on a page of its own on a hidden 
 shows and is not pressed, and the guest comes out again. The next real check (version 18) writes what is in the box at each step, and what
 the button that would send is called.
 
-**What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
-whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
-question are called; whether Teams asks something after Send (Voxling answers nothing there, and says that the form is open).
+**The third real check** (18:10, at `0ea6272`) passed all eight steps: the day and time were read from the button, the address was typed in the
+group, became a guest and came out again, and the form was shut unsaved. It also showed that the skill would have stopped before Send: with
+the guest in, the page has two buttons called "Send", and it wanted one. They are a button in two parts. The one that can be pressed and
+does not open anything is taken now; the one that opens Send's options never is; two that can be pressed stop it as before. The practice
+page has both, and shows them a moment after the change.
+
+**After Send**, which no check can try (it would email somebody): the skill waits for the form to close and the calendar to come back. If
+something new stands there instead, such as a question about who gets the update, nothing in it is pressed, its words are told to the
+user, and the result is "could not be confirmed". The form stays open for them. When it did close, "added" is said only after the event was
+opened again and lists the guest; a guest who is not seen there is told as sent and not confirmed.
+
+**What only the real Teams can show.** How the event's card and page list a guest once it was sent; whether Teams asks
+something after Send (Voxling answers nothing there, and tells what it asks).
 `scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
 takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
 

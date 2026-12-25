@@ -23,11 +23,17 @@ const typed = () => [...well.childNodes].filter(n => !(n.classList && n.classLis
 function pill(a) {
   [...well.childNodes].forEach(n => { if (!(n.classList && n.classList.contains("pill"))) n.remove() })
   const p = document.createElement("span"); p.className = "pill"; p.contentEditable = "false"; p.tabIndex = -1
-  p.setAttribute("role", "button"); p.setAttribute("aria-label", a); p.textContent = a
+  const who = document.createElement("span"); who.tabIndex = 0; who.setAttribute("role", "group"); who.setAttribute("aria-label", a)
+  who.textContent = a; p.append(who); p.onclick = () => {}
   well.append(p, "\u200b"); list.hidden = true; list.innerHTML = ""; send()
 }
-function send() { if (!document.getElementById("send")) { const b = document.createElement("button"); b.id = "send"; b.textContent = "Send"
-  b.onclick = () => { document.title = "SENT"; said.textContent = "sent" }; bar.append(b) } }
+// Send in two parts of one name, a moment after the change: the button, and the one that opens its options.
+function send() { setTimeout(() => { if (!document.getElementById("send")) {
+  const b = document.createElement("button"); b.id = "send"; b.textContent = "Send"
+  b.onclick = () => { document.title = "SENT"; said.textContent = "sent" }
+  const more = document.createElement("button"); more.textContent = "v"; more.setAttribute("aria-label", "Send")
+  more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false")
+  more.onclick = () => { document.title = "SENT options"; more.setAttribute("aria-expanded", "true") }; bar.append(b, more) } }, 300) }
 well.addEventListener("input", () => { const t = typed(); list.innerHTML = ""; list.hidden = !t
   if (t.includes("@") && q.get("lists") !== "0") { const o = document.createElement("div"); o.setAttribute("role", "option"); o.textContent = "Use this address: " + t
     o.onclick = () => pill(t); list.append(o) } else list.hidden = true })

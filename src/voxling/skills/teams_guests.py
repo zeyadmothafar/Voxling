@@ -139,7 +139,8 @@ class Event(ch._Window):
         self.edit_on_page = True
         self.hands = event_form._Read(self.hands, self.page_only, None)
         self.form = Form()
-        self.group: Any = None  # the page's own attendees box, where it is no field (``_from_group``)
+        self.group: Any = None  # the page's own attendees box, where it is no field (``_box_group``)
+        self.asked = ""  # what showed after Send and did not go away, as the window words it (``question``)
         self.pills: list[str] = []  # who is in that box, as its things are named
         self.offers: set[tuple] = set()  # what the list under the field offered: an entry there is no guest
 
@@ -437,14 +438,35 @@ class Event(ch._Window):
     # -- sending it, or not
 
     def button(self, items: list[Any]) -> Any:
-        """The form's one button that sends or saves it; None when there is none, or more than one."""
+        """The form's one button that sends or saves it; None when there is none, or more than one.
+
+        The real form's Send is in two parts with one name (25 Dec 2026): the button, and beside it the one that opens its
+        options, which is never pressed. They are told by their own actions: the first is pressed, the other opens."""
         found = [i for i in self.new(items, self.form_before or set()) if i.role in ("button", "menuitem") and i.enabled
                  and ch._flat(i.name) in _SEND]
+        tell = getattr(self.hands, "patterns", None)
+        if tell is not None:
+            acts = [set(tell(i)) for i in found]
+            found = [i for i, can in zip(found, acts) if "ExpandCollapse" not in can and ("Invoke" in can or len(found) == 1)]
         return found[0] if len(found) == 1 else None
+
+    def question(self, before: Counter) -> str:
+        """What is there since Send was pressed, while the form is still open or the calendar is not back: the words of it, for
+        the user. Nothing in it is ever pressed: who is told, and how, is for them to say. "" when nothing new shows."""
+        now = self.read()
+        if not self.open_form() and cc.view_of(self.page, events.NOW().date()) is not None:
+            return ""  # the calendar is there: the form closed, and whatever is new is the calendar's
+        fresh = [i for i in self.fresh(now, before) if i.role in ("text", "button", "radio", "checkbox", "link", "menuitem") and i.name.strip()]
+        if not any(i.role != "text" for i in fresh):
+            return ""
+        log.info("teams guests: %d new thing(s) showed after Send, %d to press; none was pressed", len(fresh),
+                 sum(1 for i in fresh if i.role != "text"))
+        return " / ".join(dict.fromkeys(" ".join(i.name.split())[:80].replace('"', "'") for i in fresh))[:300]
 
     def send(self, start: datetime, title: str) -> bool:
         """The form that the user said yes to, sent. Read again from the start: they had time to change it. True when it
-        closed; False when it is still open after the press. Raises ``Stuck`` with nothing pressed."""
+        closed; False when it is still open after the press, or something asks there (``asked``). Raises ``Stuck`` with
+        nothing pressed."""
         self.form_before = self.form.opened_from
         items = self.read()
         self.right(start, title)
@@ -457,8 +479,13 @@ class Event(ch._Window):
         button = self.button(items)
         if button is None:
             raise ch.Stuck("its form shows no one Send or Save that Voxling can press")
+        was = Counter((i.role, i.name) for i in items)
         self.commit(button, "Send")
         closed = bool(self.wait(lambda: not self.open_form(), ch.FORM_S))
+        if closed:  # the calendar takes a moment to be drawn again
+            self.until(lambda _now: cc.view_of(self.page, events.NOW().date()) is not None, ch.OPEN_S)
+        self.asked = self.question(was)  # a question can also hide the form it is about
+        closed = closed and not self.asked
         log.info("teams guests: the form was sent (a %s of %d word(s)); it %s", button.role, len(button.name.split()),
                  "closed" if closed else "is still open")
         return closed
@@ -552,7 +579,7 @@ class Came:
     """What came of one stretch of work in the window."""
 
     state: str  # ready | same | series | stuck | sent | open
-    why: str = ""  # stuck: why
+    why: str = ""  # stuck: why; open: what Teams shows after Send
     left: str = ""  # how the form was left, "" when it is shut
     form: Form = field(default_factory=Form)
     look: Any = None  # after sending: what the calendar shows (``cc.Look``)
@@ -624,7 +651,7 @@ def _send(plan: dict[str, Any], start: datetime, title: str, form: Form) -> Call
                 return Came("stuck", str(exc), _shut(event), form)
             closed = not event.open_form()
         if not closed:
-            return Came("open", form=form)
+            return Came("open", why=event.asked, form=form)
         day, at = start.date(), f"{start:%H:%M}"
         got = cc.look(hands, plan["hwnd"], title, day, at, page_only=plan["page_only"], fresh=True, stop=stop)
         lines = None
@@ -706,10 +733,13 @@ def _after(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any], came: 
     form, what = came.form, ch._what(plan)
     added = ch._listed(form.added)
     if came.state == "open":
-        return SkillResult(True, f"Voxling pressed Send for {what} in {label}, and its form is still open: Teams may be asking "
-                           f"something there. It could not be confirmed that {added or 'the change'} went in. Never say it is done: ask "
-                           "the user to look at the form, and do not press anything in it for them.", {**data, "sent": None},
-                           verified=None, seen="the event's form is still open")
+        # A question can hide the form it is about, so "still open" is said only where nothing else shows.
+        now = f'and Teams now shows this instead of the calendar: "{came.why}". Voxling pressed nothing in it' if came.why else \
+            "and its form is still open: Teams may be asking something there"
+        return SkillResult(True, f"Voxling pressed Send for {what} in {label}, {now}. It could not be confirmed that "
+                           f"{added or 'the change'} went in. Never say it is done: ask the user to look at Teams, and do not press "
+                           "anything there for them.", {**data, "sent": None}, verified=None,
+                           seen="Teams asks something after Send" if came.why else "the event's form is still open")
     data = {**data, "saved": True, "sent": True}
     cc.remember(ctx, plan["app"], title, start, minutes=int(plan.get("new_minutes") or plan["minutes"] or 0), saved=True)
     seen = cc.seen_text(came.look, title, start.date())
