@@ -53,6 +53,35 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+# Voxling's own keys, also one with its last few characters cut off; a file called vox_transcription.wav is far shorter. No word
+# edge before it: in JSON a new line is the letter n, right before the key.
+_VOXLING_KEY = re.compile(r"vox_[0-9A-Za-z]{34,}")
+_KEY_LENGTH = 40
+# A key that a narrow window or an email broke over two or three lines (in JSON, at any depth, too).
+_BREAK = r"[ \t]*=?(?:\r?\n|\r|(?:\\+r)?\\+n|\\+r)[ \t>]*"
+_WRAPPED_KEY = re.compile(r"vox_([0-9A-Za-z]*)" + _BREAK + r"([0-9A-Za-z]+)(?:(" + _BREAK + r")([0-9A-Za-z]+))?")
+
+
+def _wrapped(m: re.Match[str]) -> str:
+    """Only what is a whole key once put together: its length, with small and capital letters and digits in it."""
+    two, rest = m[1] + m[2], (m[3] or "") + (m[4] or "")
+    for key, left in ((two, rest), (two + (m[4] or ""), "")):
+        if (len(key) == _KEY_LENGTH and any(c.isdigit() for c in key) and any(c.isupper() for c in key)
+                and any(c.islower() for c in key)):
+            return MARK + left
+    return m[0]
+
+
+def has_voxling_key(text: str) -> bool:
+    return hide_voxling_keys(text) != text
+
+
+def hide_voxling_keys(text: str) -> str:
+    """Text on its way to a model (JSON too), without any Voxling key in it: one that was in a window, a file or the clipboard
+    must not be said aloud or typed somewhere. A key in a picture of the screen can't be found this way."""
+    return _WRAPPED_KEY.sub(_wrapped, _VOXLING_KEY.sub(MARK, text)) if "vox_" in text else text
+
+
 # Payment card numbers: 13 to 19 digits, optionally grouped by single spaces or
 # dashes, that pass the Luhn check (so ordinary long numbers are left alone).
 _CARD = re.compile(r"(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])")
@@ -122,6 +151,7 @@ def scrub(text: str) -> str:
     for secret in secrets:
         if secret in text:
             text = text.replace(secret, MARK)
+    text = hide_voxling_keys(text)
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _BASIC.sub(_basic, text)

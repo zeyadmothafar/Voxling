@@ -109,7 +109,7 @@ _KINDS: tuple[tuple[re.Pattern[str], tuple[str, str]], ...] = (
     (re.compile(r"\bkeys?\b|sign-?in|account", re.I), KEY),
     (re.compile(r"voice|language setting", re.I), VOICE),
     (re.compile(r"declined|safety", re.I), DECLINED),
-    (re.compile(r"in time|timed? ?out|time limit", re.I), TIMEOUT),
+    (re.compile(r"in time|timed? ?out|time limit|too long to answer", re.I), TIMEOUT),
     (re.compile(r"connection|reach|dropped|was lost|internet|network", re.I), NETWORK),
     (re.compile(r"\bended\b|\bclosed\b|continue|nothing was sent", re.I), ENDED),
 )
@@ -125,7 +125,7 @@ def neutral_notice(message: str, hint: str = "") -> tuple[str, str]:
         if hint and (names_vendor(hint) or _OWN_KEY_HINT.search(hint)):
             return message, _kind(message)[1]  # the message says what went wrong: its kind's hint
         return message, hint
-    return _kind(message + " " + hint)
+    return _kind(message, hint)
 
 
 def neutral_sentence(text: str) -> str:
@@ -133,8 +133,11 @@ def neutral_sentence(text: str) -> str:
     return _kind(text)[0] if names_vendor(text) else text
 
 
-def _kind(text: str) -> tuple[str, str]:
-    for pattern, words in _KINDS:
-        if pattern.search(text):
-            return words
+def _kind(text: str, hint: str = "") -> tuple[str, str]:
+    """What happened is in the message; the hint is read only when that says nothing. The name of the page in it ("Settings > Your
+    key") says nothing about the key: a slow answer was told as a key that could not be used."""
+    for said in (text, hint.replace("Settings > Your key", "")):
+        for pattern, words in _KINDS:
+            if pattern.search(said):
+                return words
     return TROUBLE

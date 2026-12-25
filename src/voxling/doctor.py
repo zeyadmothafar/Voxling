@@ -266,13 +266,21 @@ def run_doctor() -> int:
     if secrets is not None:
         from .core.branding import is_subscriber
 
+        from .core import service
+
         r.subscriber = is_subscriber(secrets)
+        service.configure(settings)
+        settings, secrets = service.engine_settings(settings, secrets), service.engine_secrets(secrets)
         if r.subscriber:
             r.ok("Voxling subscription", "a Voxling key is saved")
 
     def provider() -> str:
         from .brain.providers import info, make_provider
 
+        if r.subscriber:  # the plan and the key, as Voxling's service sees them: free, and no model is asked
+            from .core.subscription import voxling_key
+
+            return str(service.check_key(voxling_key(secrets)))
         row = info(settings.vendor())
         if row is None:
             raise RuntimeError(f"unknown service '{settings.vendor()}'")

@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core import private
+from ...core.branding import is_subscriber
 from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
@@ -4622,6 +4623,8 @@ class LiveTools:
         async def ask_vision(messages: list) -> str:
             asked = time.perf_counter()
             try:
+                if is_subscriber(self.h.deps.secrets):  # both would count in their month (``GeminiWorkerModel.hedge_s``)
+                    return await asyncio.wait_for(self._ask_once(spec, messages, effort), CHECK_MODEL_S)
                 return await _hedged(lambda: self._ask_once(spec, messages, effort), CHECK_MODEL_S, CHECK_HEDGE_S)
             finally:
                 stats = CALL_STATS.get()

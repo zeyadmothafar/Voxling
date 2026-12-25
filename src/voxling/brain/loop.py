@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ..core import spending
+from ..core import service, spending
 from ..core.branding import is_subscriber
 from ..core.config import Settings
 from ..core.types import (
@@ -643,6 +643,8 @@ class Brain:
         status = exc.status or 0
         if planner.rescued or not (status == 429 or status >= 500):
             return False
+        if not service.may_send_again(getattr(planner.provider, "_key", ""), exc):
+            return False  # it may have counted in the subscriber's month: not a second time
         if planner.spec == planner.main_spec:
             spec, effort = planner_profile(planner.main_spec, self.d.settings, "fast", fast_spec=self.d.fast_spec)
         else:

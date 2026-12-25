@@ -24,7 +24,8 @@ A thin client over the ``websockets`` package: no SDK.
   resume goes to a fresh session at once, and a resume that has not answered
   after ``RESUME_HEDGE_S`` gets a fresh session started beside it. The resumed
   session is used when it comes within ``RESUME_GRACE_S`` of the fresh one
-  being ready, else the fresh one (``_resume_or_fresh``). A fresh session starts with a
+  being ready, else the fresh one (``_resume_or_fresh``). With a Voxling key
+  never two at once: the resume is let go first. A fresh session starts with a
   note of what was said (``summary_note``) and ``ready`` carries ``fresh=True``
   so the session can restore the request and its steps. Results of tool calls
   made in the old session go out as notes, since the new session has no such call.
@@ -49,6 +50,8 @@ import time
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from ...core.redact import hide_voxling_keys
+from ...core import service
 from ...core.text import N_, fmt
 from ...core.types import ProviderError
 from ..providers.base import (
@@ -82,6 +85,7 @@ log = logging.getLogger("voxling.live.gemini")
 # The websockets library logs every handshake header at DEBUG, the key included.
 _WIRE_LOG = logging.getLogger("voxling.live.gemini.wire")
 _WIRE_LOG.disabled = True
+_WIRE_LOG.setLevel(logging.CRITICAL + 1)  # a library that sets up logging (uvicorn) turns every logger on again
 
 LABEL = "Gemini"
 DEFAULT_MODEL = "gemini-4-live"
@@ -248,7 +252,7 @@ def _duration(value: Any) -> float | None:
 
 
 def _dumps(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hide_voxling_keys(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str))
 
 
 def _clip(text: str, limit: int = 200) -> str:
@@ -313,6 +317,9 @@ def _err(message: str, hint: str, kind: str, *, retryable: bool = False, status:
 
 def error_for_status(status: int, body: bytes | str = b"", model: str = "") -> ProviderError:
     """A refused WebSocket handshake (HTTP status) -> a plain ProviderError."""
+    ours = service.problem(body, status)
+    if ours is not None:
+        return ours
     text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
     if status in (401, 403) or (status == 400 and ("API_KEY" in text or "API key" in text)):
         return _err(N_("Google did not accept the Gemini key."), HINT_KEY, "auth", status=status)
@@ -334,6 +341,9 @@ def error_for_close(code: int | None, reason: str = "", model: str = "") -> Prov
     detail = _clip(scrub(reason))
     if code == 1000:
         return None
+    ours = service.closed(code, reason)
+    if ours is not None:
+        return ours
     if any(w in low for w in ("api key", "api_key", "unauthenticated", "permission denied", "permission_denied")):
         return _err(N_("Google did not accept the Gemini key."), HINT_KEY, "auth", detail=detail)
     if any(w in low for w in ("quota", "resource_exhausted", "resource exhausted", "429", "rate limit")):
@@ -404,6 +414,7 @@ class GeminiLiveBackend:
     # was refused after 2.2-2.3 s, a fresh session was set up in 0.6 s, and this code was back, with the fresh
     # session, 2.2-2.4 s after the drop; with a resume that stayed silent, after 2.8 s.
     RESUME_GRACE_S = 1.0
+    RESUME_ALONE_S = 4.0  # with a Voxling key: how long a resume may take before it is let go for a fresh session
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
     # Microphone audio waiting for the socket, 2 s at most. It was 50 ms: whenever this program was held up for longer
@@ -433,17 +444,18 @@ class GeminiLiveBackend:
         self.name = f"gemini-live:{self.model}"
         self._key = (api_key or "").strip()
         remember_secret(self._key)
-        self._url = live_url(base_url)
+        self._url = live_url(service.base(self._key, base_url))  # a Voxling key goes to Voxling's service only
         self.voice = (voice or "").strip()
         self.language = language_code(language)
-        self.web_search = bool(web_search)
+        subscriber = service.is_voxling_key(self._key)
+        self.web_search = bool(web_search) and not subscriber  # Voxling's service has none inside a conversation
         self.silence_ms = max(0, int(silence_ms))
         # How readily the service decides the user started speaking. HIGH treats background
         # sound (a fan, a TV, typing) as speech and lets it interrupt Voxling; LOW needs real speech.
         sens = (start_sensitivity or "").strip().upper()
         self.start_sensitivity = sens if sens in ("LOW", "HIGH") else "LOW"
         level = (thinking_level or "").strip().upper()
-        self.thinking_level = level if level in _THINKING_LEVELS else ""
+        self.thinking_level = level if level in _THINKING_LEVELS and not subscriber else ""  # ... nor longer thinking
         self.media_resolution = media_resolution or ""
         self._connect_fn: ConnectFn | None = connect
         self._clock: Callable[[], float] = time.monotonic
@@ -522,7 +534,8 @@ class GeminiLiveBackend:
         self._wake = asyncio.Event()
         self._state = "connecting"
         try:
-            ws = await self._open(resume=False)
+            with service.own_words(self._key):
+                ws = await self._open(resume=False)
         except BaseException:
             self._state = "closed"
             raise
@@ -1258,7 +1271,8 @@ class GeminiLiveBackend:
         once, and one that has not answered after ``RESUME_HEDGE_S`` gets a fresh session started beside it. The resumed
         session knows everything and a fresh one only a summary, so a fresh session that is ready first still waits
         ``RESUME_GRACE_S`` for a resume that has not been refused. When the fresh session beside it fails and the resume
-        is then refused, one more fresh session is tried. The session restores what a fresh one needs (``_start_over``).
+        is then refused, one more fresh session is tried. With a Voxling key both would count in the person's month, so
+        there a resume gets ``RESUME_ALONE_S``, is closed, and only then a fresh session starts. The session restores what a fresh one needs (``_start_over``).
         Raises ``ProviderError`` when neither could be opened."""
         began = self._clock()
         opened: list[asyncio.Future[Any]] = []
@@ -1281,7 +1295,17 @@ class GeminiLiveBackend:
         ready_at: float | None = None  # when a fresh session was set up while the resume had not answered
         winner: asyncio.Future[Any] | None = None
         try:
-            await asyncio.wait({resume}, timeout=self.RESUME_HEDGE_S)
+            alone = service.is_voxling_key(self._key)
+            await asyncio.wait({resume}, timeout=self.RESUME_ALONE_S if alone else self.RESUME_HEDGE_S)
+            if alone and not resume.done():
+                log.info("gemini live: the resume has not answered after %.1f s; it is closed, and a fresh session starts",
+                         self.RESUME_ALONE_S)
+                resume.cancel()
+                await asyncio.wait({resume})
+                fresh = start(resuming=False)
+                ws = await fresh
+                winner = fresh
+                return ws, True
             if not resume.done():
                 log.info("gemini live: the resume has not answered after %.1f s; a fresh session starts beside it",
                          self.RESUME_HEDGE_S)
@@ -1374,6 +1398,7 @@ class GeminiLiveBackend:
     async def _finish(self, err: ProviderError | None) -> None:
         """End for good from inside: ``error`` (if any), then ``closed``."""
         if err is not None:
+            service.plain(self._key, err)
             self._emit(LiveEvent("error", text=str(err), hint=getattr(err, "hint", "") or "",
                                  retryable=bool(getattr(err, "retryable", False))))
         self._closing = True

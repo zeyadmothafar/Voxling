@@ -61,7 +61,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from ..core import consent, spending
+from ..core import consent, service, spending
 from ..core.commands import describe, parse_line
 from ..core.safety import label_risk
 from ..core.text import N_
@@ -1634,9 +1634,10 @@ class ScreenWorker:
 
     async def _reply(self, text: str, pictures: list[Picture]) -> Turn:
         """The screen model's next reply. One that does not come within the limit is asked for once more, on a new
-        connection: the old one may have died with the network (25 Dec 2026)."""
+        connection: the old one may have died with the network (25 Dec 2026). Not with a Voxling key: both would count in
+        the person's month."""
         limit = MODEL_LOCAL_S if getattr(self.client, "local", False) is True else MODEL_S
-        for left in (1, 0):
+        for left in (0,) if service.is_voxling_key(getattr(self.client, "key", "")) else (1, 0):
             try:
                 return await within(self.client.next(text, pictures), limit, what="a reply of the screen model",
                                     logger=log)
@@ -1964,7 +1965,8 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
     Every way out is bounded (25 Dec 2026: the slower model's connection died, and a job whose result had been seen
     waited 41 s for it, until the user gave up): the decision model has ``DECIDED_S``. Was it sure enough
     (``QUICK_STANDS_AT``), the slower one has ``SECOND_LOOK_S`` to say otherwise, and the quick yes stands when it does
-    not answer. Else the slower one has ``SLOW_CHECK_S``, twice; ``TimeoutError`` after that, or its own error."""
+    not answer. Else the slower one has ``SLOW_CHECK_S``, twice (with a Voxling key, where both would count, the time of
+    both at once); ``TimeoutError`` after that, or its own error."""
     from .live.base import close_stream
     from .live.prompt import check_messages, parse_check
 
@@ -1997,6 +1999,8 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
             provider = make_provider(spec)
             local = getattr(provider, "local", False) is True
             limit = LOCAL_CHECK_S if local else (limit_s or SLOW_CHECK_S)
+            if tries > 1 and service.is_voxling_key(getattr(provider, "_key", "")):
+                limit, tries = limit * tries, 1
             tries = 1 if local else tries
             try:
                 return await within(ask(provider, job, before, now, state), limit, what="the check of a screen job",

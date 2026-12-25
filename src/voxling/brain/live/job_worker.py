@@ -28,6 +28,8 @@ from typing import Any, Awaitable, Callable, Sequence
 
 import httpx
 
+from ...core import service
+from ...core.redact import hide_voxling_keys
 from ...core.types import Usage
 from ...skills import counted, end_state, one_each
 from .base import ToolSpec
@@ -35,6 +37,7 @@ from .task_record import TaskRecord, is_follow_up, keep
 
 log = logging.getLogger("voxling.live.worker")
 
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
 MODEL = "gemini-3.5-flash-lite"  # $0.30 a million in, $0.03 cached, $2.50 out (Dec 2026); see the fix log
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 # The same call as a stream: its first bytes come when the model starts to answer, which is what tells a reply that is
@@ -67,7 +70,10 @@ HEDGE_ONE_IN = 10
 # A request that fails before Google has started to answer is asked once more: a kept connection that a change of
 # network cut (it fails within milliseconds), a connection that could not be made, or an answer of "busy". Only while
 # the job has waited no longer than ``RETRY_WITHIN_S`` for this reply; after ``RETRY_PAUSE_S`` for a busy answer.
+# With a Voxling key a connection that was cut is not asked again: the request may have arrived, and both would count
+# in the person's month. One that could not be made at all is (``NEVER_SENT``), and so is one turned away for coming too fast. "Busy" is not: it may have counted.
 RETRY_WITHIN_S = 15.0
+NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 RETRY_PAUSE_S = 0.5
 RETRY_STATUS = (429, 500, 503)
 # httpx lets an idle connection go after 5 s, and a new one cost 0.17-0.22 s more than an open one (same day): it
@@ -274,17 +280,24 @@ class GeminiWorkerModel:
         self._client = client
         self._clock = clock
         self._cache: tuple[str, str, float] | None = None  # (name, what it holds, usable until)
-        self._cache_failed = False
+        # Voxling's service keeps no cache for one subscriber: a Voxling key goes on without one.
+        self._cache_failed = service.is_voxling_key(key)
         self.extra_usd = 0.0  # cache storage not yet booked (``take_extra``)
         # After how long without an answer a request goes out a second time; None: never (``HEDGE_AFTER_S``).
-        self.hedge_s: float | None = HEDGE_AFTER_S.get(model)
+        # With a Voxling key never: both requests could count in the person's month.
+        self.hedge_s: float | None = None if service.is_voxling_key(key) else HEDGE_AFTER_S.get(model)
         self.may_hedge = True  # the job's worker says no once the job has had its second sends (``HEDGES_PER_JOB``)
         self.hedges = 0  # requests sent a second time (``_answer``)
         self.requests = 0  # requests made in this conversation (``HEDGE_ONE_IN``)
+        self.resend_after = NEVER_SENT if service.is_voxling_key(key) else (httpx.TransportError,)
         self.resends = 0  # requests asked once more after a failure before any answer (``_answer``, ``next``)
         self.first_byte_s: float | None = None  # of the last reply: when the service started to answer
         self._starts: collections.deque[float] = collections.deque(maxlen=5)  # of the last replies
         self._used_at: float | None = None  # when the connection was last used (``warm``)
+
+    def _at(self, url: str) -> str:
+        """The usual address, or that of Voxling's service for a Voxling key."""
+        return service.base(self.key, GOOGLE) + url.format(model=self.model)[len(GOOGLE):]
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -305,7 +318,7 @@ class GeminiWorkerModel:
             return None
         self._used_at = now
         try:
-            await asyncio.wait_for(self._http().get(MODEL_URL.format(model=self.model),
+            await asyncio.wait_for(self._http().get(self._at(MODEL_URL),
                                                     headers={"x-goog-api-key": self.key}), WARM_S)
         except (httpx.HTTPError, asyncio.TimeoutError, OSError, RuntimeError):
             self._used_at = None
@@ -370,8 +383,9 @@ class GeminiWorkerModel:
     async def _open(self, body: dict) -> httpx.Response:
         """Send one request; the response is open as soon as the service starts to answer."""
         client = self._http()
-        request = client.build_request("POST", STREAM_URL.format(model=self.model),
-                                       headers={"x-goog-api-key": self.key}, json=body)
+        request = client.build_request("POST", self._at(STREAM_URL),
+                                       headers={"x-goog-api-key": self.key, "content-type": "application/json"},
+                                       content=hide_voxling_keys(json.dumps(body)))
         return await client.send(request, stream=True)
 
     def hedge_after(self) -> float | None:
@@ -406,7 +420,7 @@ class GeminiWorkerModel:
                 for t in done:
                     if t.exception() is not None:
                         failed = t.exception()
-                        if (len(tries) == 1 and isinstance(failed, httpx.TransportError)
+                        if (len(tries) == 1 and isinstance(failed, self.resend_after)
                                 and time.monotonic() - began < RETRY_WITHIN_S):
                             # 24 Dec 2026 review: a connection kept open for the next job and cut by a change of
                             # network failed within milliseconds, long before the second send, and the job failed.
@@ -492,6 +506,10 @@ class GeminiWorkerModel:
 
     async def next(self, system: str, tools: Sequence[ToolSpec], contents: list[dict]) -> tuple[dict, Usage]:
         """One reply: (the model's content, its usage)."""
+        with service.own_words(self.key):
+            return await self._reply(system, tools, contents)
+
+    async def _reply(self, system: str, tools: Sequence[ToolSpec], contents: list[dict]) -> tuple[dict, Usage]:
         cache, made = await self._cached(system, tools)
         began = time.monotonic()
         try:
@@ -499,7 +517,8 @@ class GeminiWorkerModel:
             if status in (400, 403, 404) and cache:  # the cache is gone (expired early, deleted)
                 self._cache = None
                 status, data = await asyncio.wait_for(self._asked(self.body(system, tools, contents)), REQUEST_S)
-            if status in RETRY_STATUS and time.monotonic() - began < RETRY_WITHIN_S:
+            if (status in RETRY_STATUS and time.monotonic() - began < RETRY_WITHIN_S
+                    and service.may_send_again(self.key, code=service.code_in(data))):
                 # Busy, or a fault on Google's side: nothing was made of the request, so it is asked once more.
                 self.resends += 1
                 log.info("job worker: Google answered %s; the request is asked once more", status)
@@ -509,6 +528,10 @@ class GeminiWorkerModel:
         except (httpx.HTTPError, asyncio.TimeoutError) as exc:
             raise WorkerError(f"Google did not answer ({type(exc).__name__}).") from exc
         if status != 200:
+            ours = service.problem(data, status)
+            if ours is not None:
+                log.warning("job worker: Voxling's service refused the request (%s)", status)
+                raise WorkerError(service.sentence(ours)) from ours
             why = str((data.get("error") or {}).get("message") or "")[:200] if isinstance(data.get("error"), dict) else ""
             log.warning("job worker: Google refused the request (%s): %s", status, why)
             raise WorkerError(f"Google refused the request ({status}).")

@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal
 
+from ..core.service import KEY_SHAPE
 from .i18n import N_, tr
 
 log = logging.getLogger("voxling.ui.first_run")
@@ -30,6 +31,7 @@ log = logging.getLogger("voxling.ui.first_run")
 # since 28 May 2026, authorization keys. Its pages give no shape for those; they
 # are reported to start with "AQ.".
 KEY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "voxling": KEY_SHAPE,  # Voxling's own key, from the subscription email
     "gemini": re.compile(r"AIza[0-9A-Za-z_\-]{35}|AQ\.[0-9A-Za-z_\-.]{20,230}"),
     "anthropic": re.compile(r"sk-ant-[0-9A-Za-z_\-]{20,200}"),
     "openrouter": re.compile(r"sk-or-[0-9A-Za-z_\-]{20,200}"),
@@ -63,7 +65,7 @@ _REGION = ("location is not supported", "not available in your country", "unsupp
            "not available where you are", "in your country yet")
 _BILLING = ("out of credit", "rate limiting", "rate limit", "billing", "quota", "resource_exhausted",
             "insufficient_quota", "credit")
-_KEY = ("rejected the key", "api key not valid", "api_key_invalid", "did not accept this key", "invalid api key",
+_KEY = ("rejected the key", "does not know this key", "api key not valid", "api_key_invalid", "did not accept this key", "invalid api key",
         "invalid x-api-key", "incorrect api key", "unauthorized", "unauthenticated", "permission_denied")
 _NETWORK = ("could not reach", "no connection", "internet", "did not answer in time", "timed out",
             "took too long", "dropped", "no answer yet")

@@ -191,8 +191,9 @@ def _launch_windows(browser: Browser | None, url: str) -> tuple[bool, str]:
 
 def _save_settings(settings: Any) -> None:
     from voxling.core.config import Settings, save_settings
+    from voxling.core.service import own_settings
 
-    if isinstance(settings, Settings):
+    if isinstance(own_settings(settings), Settings):
         save_settings(settings)
 
 

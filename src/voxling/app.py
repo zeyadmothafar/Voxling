@@ -442,6 +442,9 @@ def main(argv: list[str] | None = None) -> int:
         secrets = MemorySecretStore()
 
     bridge = Bridge()
+    from .core import service, subscription
+
+    subscription.use_source(service.BackendSource())  # how a Voxling key's plan stands; asked only when one is saved
     controller = Controller(settings, secrets, bridge)
     # Apps connected through their own MCP servers (Settings > Connections): their tools become
     # skills. The manager runs on a thread of its own and starts only when something is switched on.

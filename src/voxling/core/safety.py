@@ -41,6 +41,7 @@ from typing import Iterable
 from .commands import MOUSE, is_paste
 from .installs import BASH, CMD, POWERSHELL, InstallScript, downloaded_script, install_script, official_host
 from .keys import base_modifier
+from .redact import has_voxling_key
 from .text import N_, fmt, join, marked
 from .types import MODES, Command, Element, Verdict, WindowInfo
 
@@ -169,6 +170,7 @@ _DENY_REASONS: dict[str, str] = {
     "account": N_("it looks like a command that adds a user account"),  # tr: the end of "Voxling will not type this because {reason}."
     "download": N_("it looks like a command that downloads and runs a program"),  # tr: the end of "Voxling will not type this because {reason}."
     "security": N_("it looks like a command that turns off Windows security"),  # tr: the end of "Voxling will not type this because {reason}."
+    "credentials": N_("it looks like a command that reads saved passwords or other credentials"),  # tr: the end of "Voxling will not run this because {reason}."
     "link": N_("it is a kind of link that has been used to run harmful programs"),  # tr: the end of "Voxling will not open this because {reason}."
 }
 # The whole refusal, by what Voxling was about to do with the text.
@@ -220,6 +222,14 @@ _DENY_RULES: tuple[_DenyRule, ...] = (
     _rule("download", "line", r"\bbitsadmin\b", r"/transfer"),
     _rule("download", "line", r"\bregsvr32\b", r"/i:https?:"),
     _rule("download", "line", r"\bmsiexec\b", r"https?://"),
+    # Windows' own store of passwords and keys (Credential Manager), Voxling's key among them: its functions, the module
+    # and the programs that read it. (cmdkey /list shows names only, so it is not in here.)
+    _rule("credentials", "text",
+          r"\bcred(?:read|enumerate|unprotect|backupcredentials|findbestcredential|readdomaincredentials)[aw]?\b"
+          r"|\bcryptunprotectdata\b|\bpasswordvault\b|\bwindows\.security\.credentials\b|\bvaultcmd\b"
+          r"|\bvault(?:enumerateitems|enumeratevaults|openvault|getitem)\b|\bcredentialmanager\b"
+          r"|\bget-(?:storedcredential|vaultcredential|secret)\b|\bkeymgr\b|\bwin32cred\b"
+          r"|\bkeyring(?:\.exe)?\s+get\b|\bkeyring\.get_(?:password|credential)\b"),
     _rule("security", "line", r"\b(?:set|add)-mppreference\b", r"\s-(?:disable|exclusion)\w*"),
     _rule("security", "text", r"\bdisable(?:realtimemonitoring|antispyware|antivirus)\b"),
     _rule("security", "text", r"\b(?:sc|net1?)(?:\.exe)?\s+(?:stop|delete|config)\s+"
@@ -1311,6 +1321,8 @@ class SafetyGate:
 
     def _type(self, cmd: Command, seen: _Seen) -> Verdict:
         element, recent_text = seen.element, seen.recent_text
+        if has_voxling_key(_current_line(recent_text) + cmd.text):
+            return Verdict("deny", N_("This is a Voxling key. Voxling never types it anywhere."), "credentials")
         # A command's text runs only where it is typed into a shell; in Notepad, a document or a chat box
         # it is only text, so the command rules judge it only there.
         shell = types_into_shell(seen.window, element, seen.terminal)
