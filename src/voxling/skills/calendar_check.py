@@ -2825,10 +2825,11 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
 
 
 def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: float = 0.0, today: date | None = None,
-                  stop: threading.Event | None = None) -> tuple[Any, str]:
+                  stop: threading.Event | None = None, facts: dict[str, Any] | None = None) -> tuple[Any, str]:
     """The Calendar view of window ``hwnd``, opened with its own Calendar button when another view is showing, every way
     ``look`` has (``_Looker.open_calendar``). It goes to no day. (the page that shows the calendar, "") or (None, why
-    not). Never raises."""
+    not). Never raises. ``facts``: filled with the look's own facts (counts, kinds and states; how the view came to
+    show), for the real-app check."""
     looker = _Looker(reader, hwnd, "", today or events.NOW().date(), "", page_only=page_only,
                      seconds=seconds or 2 * WAY_S + OPEN_S + 2.0, fresh=False, today=today or events.NOW().date(),
                      stop=stop, show_only=True)
@@ -2854,6 +2855,8 @@ def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: f
         why = "the calendar could not be read"
     log.info("calendar view: %s in %.1f s (%s)", "not showing" if why else "showing", time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in looker.facts.items()))
+    if facts is not None:
+        facts.update(looker.facts)
     return (None if why else looker.page), why
 
 
