@@ -1249,8 +1249,9 @@ def test_classic_outlook_names_the_guests_by_the_whole_address(outlook, launched
     assert out["ok"] and "NOT sent" in out["summary"] and G.with_whom([SARA, OMAR]) in out["summary"], out["summary"]
 
 
-@pytest.mark.parametrize("app, words", [("teams_web", "Teams' filled new meeting form on the web"),
-                                        ("outlook_web", "never open the calendar or the form again")])
+# Teams on the web with guests: ``tests/test_guests_teams_web.py`` (since the Teams events work on main it is read
+# back by the skill, on main's own stand-in page).
+@pytest.mark.parametrize("app, words", [("outlook_web", "never open the calendar or the form again")])
 def test_a_web_form_with_guests_names_them_by_the_whole_address(app, words, clock, launched, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(P, "store_path", lambda: tmp_path / "people.json")
     P.PeopleStore().add(P.Person("Sara Ahmed", SARA))

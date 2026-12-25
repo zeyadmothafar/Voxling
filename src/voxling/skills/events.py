@@ -16,7 +16,10 @@ Monday, the time was never set. Now one call makes it, and never through the cal
   unsent meeting for the user to send; Subject, Start and End are read back;
 * Google Calendar: its template link in the browser, read back, saved and looked up on the calendar in the same way
   (``google_calendar.make``). Saving one with guests can email them: the user is asked once, before it is opened;
-* Outlook and Teams on the web: their compose links, in the browser (not read back: the result says so).
+* Teams in a browser: the same page as the app's, so the same way (``event_form.web_make``): in the Teams tab the user
+  has open, with the calendar's own New event button and the form's own fields, read back, saved and looked up; no tab
+  is opened for it. Without such a tab, Teams' "new meeting" link in the web app's own address;
+* Outlook on the web: its compose link, in the browser (not read back: the result says so).
 
 Which Teams (21 Dec): this PC runs the new Teams (the MSIX package ``MSTeams``, ``ms-teams.exe``), but the user's
 choice for ``msteams:`` links still named the classic Teams (ProgId ``TeamsURL``, ``...\\Teams\\current\\Teams.exe``),
@@ -26,7 +29,9 @@ opened with that ProgId (``ShellExecuteEx`` with ``lpClass``), never through a h
 when the new Teams is installed. A handler whose program is missing, or is not the Teams that is running, is stale.
 
 Which calendar: the one the user named (``app``), else the one in front (Teams, Outlook, a calendar page in a
-browser), else classic Outlook when it is set up, else Teams when it is installed. When that calendar cannot be
+browser), else classic Outlook when it is set up, else Teams when it is installed. "Teams" and "Outlook" name a calendar
+that is in two places, the app and a browser: the one in front is used (``in_front``), unless the user's words say which
+(24 Dec 2026: "on my Teams calendar", said with Teams open in the browser, opened the form in the app). When that calendar cannot be
 used, the result is a question for the user ("Open your Teams calendar on the web instead?"), never another
 calendar opened without asking; Google Calendar only when the user named Google or Gmail, or has it in front.
 
@@ -42,6 +47,7 @@ import asyncio
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -65,12 +71,17 @@ LABELS = {"teams": "Microsoft Teams", "teams_web": "Microsoft Teams on the web",
 MAX_TITLE = 255
 MAX_DETAILS = 4000
 TEAMS_FORM_WAIT_S = 12.0
-TEAMS_SAVE_WAIT_S = 10.0
+TEAMS_SAVE_WAIT_S = 6.0  # the form closing after Save
+# A new Teams event: by then the user is to hear how it ended (24 Dec 2026: 58.6 s). What is left of it goes to the
+# look at the calendar. Three things are never cut to fit it: the form's time to close after Save (``TEAMS_SAVE_WAIT_S``),
+# a form in a browser tab once its New event button was pressed, and moving an event that Teams put on another day.
+TOTAL_S = 25.0
 PLAN = "_plan"  # in prepared arguments: a new event whose guests the user was asked about
 
 NO_WHEN = N_("Voxling could not tell the day and time of the event from those words. Nothing was opened.")
 NOT_OPENED = N_("The calendar's new event form could not be opened.")
 OUTLOOK_FAILED = "Outlook on this PC could not make it, so Teams is used"  # why, in a result (the model's English)
+SIGN_IN = N_("Teams in the browser asks you to sign in first.")
 OTHER_DAY = N_("The calendar shows that event on another day or time than you asked for.")
 INVITES = N_("Google Calendar emails them the invitation when it is saved.")  # tr: under the question "Save "Lunch", ..., and invite sam@example.com?"
 # Questions before any other calendar is used (21 Dec: Google Calendar opened while Teams was in front).
@@ -384,14 +395,21 @@ def _query(params: list[tuple[str, str]], keep: str = "") -> str:
     return "&".join(f"{k}={quote(v, safe=keep)}" for k, v in params if v)
 
 
+TEAMS_WEB = "https://teams.microsoft.com/v2/#/l/meeting/new?"  # tests have a page of their own
+
+
 def teams_link(title: str, zoned: _Zoned, details: str = "", attendees: list[str] | None = None,
                app: bool = True) -> str:
-    """Teams' documented "new meeting" deep link; ``app``: its msteams: form, which opens the Teams app itself."""
+    """Teams' documented "new meeting" deep link; ``app``: its msteams: form, which opens the Teams app itself. Else the
+    address the web app itself takes it at. ``https://teams.microsoft.com/l/meeting/new`` is not that: in a browser it
+    is Teams' launcher page, which tries to start the app and offers "Use the web app instead" (24 Dec 2026: the user was
+    left on it). That button goes to ``/v2/#/l/meeting/new`` with the same query (the launcher's own script, read on
+    24 Dec 2026), so that is what is opened."""
     query = _query([("subject", title), ("startTime", zoned.iso(0)), ("endTime", zoned.iso(1)),
                     ("content", details)])
     if attendees:
         query += "&attendees=" + ",".join(quote(a, safe="@") for a in attendees)
-    return ("msteams:/l/meeting/new?" if app else "https://teams.microsoft.com/l/meeting/new?") + query
+    return ("msteams:/l/meeting/new?" if app else TEAMS_WEB) + query
 
 
 def outlook_web_link(title: str, zoned: _Zoned, details: str = "", location: str = "",
@@ -452,6 +470,19 @@ def names_google(words: str) -> bool:
     return bool(re.search(_GOOGLE_WORDS, " ".join(str(words or "").casefold().split())))
 
 
+# Which Teams in the user's words: "on the web", "in the browser"; "in the Teams app", "the desktop one".
+_WEB_WORDS = r"on the web|\bweb\b|browser|navigateur|navegador|الويب|المتصفح"
+# A word for a program counts only beside the calendar's name ("the Teams app", "la aplicación de Teams", "تطبيق تيمز"):
+# alone it is also a verb or a place ("Programa una reunión", "au bureau", "برنامج اجتماع"). A word for the desktop
+# is never one of those.
+_DESKTOP_WORDS = r"\bdesktop\b|\bescritorio\b|\bbureaublad\b|سطح المكتب"
+_PROGRAM = r"(?:app|apps|application|program|aplicaci[oó]n|programa|appli|logiciel|bureau|programma|التطبيق|تطبيق|البرنامج|برنامج)"
+_OF = r"(?:de|del|de la|d|of|for|van|voor|para|pour|the|la|el|l|le)"
+_FAMILY = {"teams": "teams", "teams_web": "teams"}
+OFFERED = (NAME, "offered")  # in SkillContext.opened_tabs: the calendar Voxling offered instead, until it is used
+IN_FRONT = "the user named it, and it is open in front"  # ``pick``'s reason for the other place of the calendar that was named
+
+
 def named_in(words: str) -> str:
     """The calendar the user's words name ("in Teams", "my Gmail calendar"), or ""."""
     t = " ".join(str(words or "").casefold().replace("’", "'").split())
@@ -461,12 +492,55 @@ def named_in(words: str) -> str:
         ("outlook", r"\boutlook\b|اوتلوك|أوتلوك|آوتلوك")) if re.search(pattern, t)]
     if len(found) != 1:
         return ""
-    web = re.search(r"on the web|\bweb\b|browser|navigateur|navegador|الويب|المتصفح", t)
+    web = re.search(_WEB_WORDS, t)
     if found[0] == "outlook" and (web or re.search(r"outlook\.com|hotmail", t)):
         return "outlook_web"
     if found[0] == "teams" and web:
         return "teams_web"
     return found[0]
+
+
+def says_program(words: str) -> bool:
+    """The words say the desktop program: "the Teams app", "in the app of Teams", "the desktop one"."""
+    t = " ".join(str(words or "").casefold().replace("’", "'").split())
+    if re.search(_DESKTOP_WORDS, t):
+        return True
+    name = rf"(?:{_TEAMS_WORDS})"
+    return bool(re.search(rf"{name}[\s\-]+(?:(?:{_OF}|calendar|calendario|calendrier|agenda)\s+)?{_PROGRAM}(?!\w)", t)
+                or re.search(rf"(?<!\w){_PROGRAM}(?:[\s'\-]+(?:{_OF}|{_PROGRAM}))*[\s'\-]+{name}", t))
+
+
+def teams_page(window: Any) -> bool:
+    """The browser tab in front carries Teams' own title ("Calendar | Microsoft Teams"), as its web app names every one
+    of its views. A page that only has Teams in its title (a help page, a search) is not Teams' calendar."""
+    title = " ".join(str(getattr(window, "title", "") or "").casefold().split())
+    return bool(re.search(r"\|\s*microsoft teams\b", title))
+
+
+def shown_in_front() -> str:
+    """The calendar in front, for ``in_front``: Teams in a browser only when the tab is Teams' own page."""
+    try:
+        window = FRONT()
+        front = _front_calendar(window)[0]
+    except Exception:  # noqa: BLE001 - no window information
+        return ""
+    return "" if front == "teams_web" and not teams_page(window) else front
+
+
+def in_front(asked: str, front: str, words: str = "") -> str:
+    """The calendar to use when the user named ``asked`` and ``front`` is the one showing. Teams is one calendar in
+    two places, its app and its page in a browser: the one in front is the one meant (24 Dec 2026: "on my Teams
+    calendar" with the Teams calendar open in the browser went to the Teams app). Their own words still win: "in the
+    Teams app" is the app, "on the web" the browser. Teams only: Outlook named is classic Outlook when it is set up,
+    which saves the event and reads it back, and its page in a browser can do neither."""
+    if not front or front == asked or _FAMILY.get(front) is None or _FAMILY.get(front) != _FAMILY.get(asked):
+        return asked
+    t = " ".join(str(words or "").casefold().split())
+    if asked.endswith("_web"):
+        # The model wrote "on the web": kept unless the user's own words name that calendar and no browser.
+        said = named_in(t)
+        return front if said and said == front else asked
+    return asked if says_program(t) else front
 
 
 def named_last(lines: Any, request: str, title: str = "") -> str:
@@ -515,18 +589,34 @@ def tidy_app(args: dict[str, Any]) -> dict[str, Any]:
     return tidy(args)  # action "open": show an event that is there
 
 
-def pick(asked: str) -> tuple[str, bool, str]:
-    """(app, personal account, why) for this call."""
+def _said(ctx: SkillContext, title: str = "") -> str:
+    """The user's newest words that name a calendar, without the event's own name (an event called "app review" names
+    no app): which Teams or Outlook they mean is said there."""
+    lines = [str(line) for line in (getattr(ctx, "lines", ()) or ())]
+    words = next((line for line in reversed(lines) if named_in(line)), str(getattr(ctx, "request", "") or ""))
+    return re.sub(re.escape(title), " ", words, flags=re.I) if title.strip() else words
+
+
+def pick(asked: str, words: str = "", offered: str = "") -> tuple[str, bool, str]:
+    """(app, personal account, why) for this call. ``words``: what the user said, for which Teams or Outlook is meant
+    (``in_front``); ``offered``: the calendar Voxling offered instead and the user said yes to."""
     try:
-        front, personal = _front_calendar(FRONT())
+        window = FRONT()
+        front, personal = _front_calendar(window)
     except Exception:  # noqa: BLE001 - no window information: decide without it
-        front, personal = "", False
+        window, front, personal = None, "", False
     asked = asked if asked in APPS else "auto"
     if asked != "auto":
         if asked == "outlook" and not _outlook_desktop():
             return ("outlook_web", personal and front == "outlook_web",
                     "Outlook on this PC is the new Outlook or not set up, which Voxling cannot fill, so its calendar "
                     "opened on the web")
+        # A tab that only has Teams in its title (a help page) is no reason to leave the Teams the user named.
+        shown = "" if front == "teams_web" and not teams_page(window) else front
+        meant = asked if asked == offered else in_front(asked, shown, words)
+        if meant != asked and not (meant == "teams" and not _teams_app()[0]):
+            where = "in a browser" if meant.endswith("_web") else "in its app"
+            return meant, personal, f"{IN_FRONT} {where}"
         return asked, personal and front == asked, "the calendar the user named"
     if front == "outlook" and not _outlook_desktop():
         front = "outlook_web"
@@ -637,11 +727,13 @@ def _echo(title: str, when: When, zoned: _Zoned) -> str:
     return f'"{title}" on {spoken(when)} ({zoned.zone_name}, UTC{zoned.offset})'
 
 
-def _ask(data: dict[str, Any], why: str, question: str, instead: str) -> SkillResult:
+def _ask(data: dict[str, Any], why: str, question: str, instead: str, ctx: SkillContext | None = None) -> SkillResult:
     """Nothing opened: a question for the user before any other calendar is used."""
     out = {**data, "opened": False, "saved": False, "ask_user": True, "question": question}
     if instead:
         out["instead"] = instead
+        if ctx is not None and isinstance(ctx.opened_tabs, dict):
+            ctx.opened_tabs[OFFERED] = instead  # their yes means this one, whatever is in front then
     again = (f' Only after their yes, call {NAME} again with app="{instead}".' if instead else "")
     return SkillResult(False, f"Not done and nothing was opened: {why}. Ask the user exactly this question: "
                        f"\"{question}\"{again} Never put the event in another calendar without their yes.", out,
@@ -725,7 +817,9 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
         return SkillResult(False, f"{exc} Nothing was opened. Pass when with the user's own words for the day and "
                            "time.", {"reason": "when"}, error=NO_WHEN)
     asked = str(args.get("app") or "auto")  # with guests: the calendar the question named (``_prepare`` put it here)
-    app, personal, why = pick(asked)
+    opened = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
+    app, personal, why = pick(asked, _said(ctx, title), str(opened.get(OFFERED) or ""))
+    opened.pop(OFFERED, None)
     data: dict[str, Any] = {
         "app": app, "title": title, "date": when.start.strftime("%Y-%m-%d"),
         "weekday": long_day(when.start.date()).split()[0], "start": when.start.strftime("%H:%M"),
@@ -749,7 +843,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
     who = guests.named(attendees, approved)
     if not app:  # nothing named, nothing in front, no calendar app: never Google Calendar without asking
         instead, question = _alternative("")
-        return _ask(data, why, question, instead)
+        return _ask(data, why, question, instead, ctx)
 
     if app == "outlook":
         from . import office
@@ -768,7 +862,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
                     again[PLAN][guests.KEY] = [g.to_dict() for g in people]
                 return await _event(again, ctx, people if approved else None)
             instead, question = _alternative("outlook")
-            return _ask({**data, "saved": False}, f"Outlook could not make it ({exc.message})", question, instead)
+            return _ask({**data, "saved": False}, f"Outlook could not make it ({exc.message})", question, instead, ctx)
         data["saved"] = out.data.get("saved", False)
         calendar_check.remember(ctx, "outlook", title, when.start, saved=bool(data["saved"]),
                                 seen=out.seen if out.verified else "", **kept)
@@ -791,14 +885,17 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
             # named nobody, and an address typed on the card is not the one the question had.
             return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
         if app == "teams_web":
-            where, extra = await asyncio.to_thread(_browser, teams_link(title, zoned, details, attendees, app=False),
-                                                   args, ctx)
-            data.update(extra)
-            calendar_check.remember(ctx, "teams_web", title, when.start, **kept)
-            return SkillResult(True, f"Opened Teams' filled new meeting form on the web{where} ({why}) for {echo}. "
-                               "Voxling cannot read web forms back, so it is unchecked and NOT saved: the user checks "
-                               "its title, day and start time and presses Save (Send when it has attendees). Never "
-                               "type into its fields or open it again." + (f" {who}" if who else "") + say, data, verified=None)
+            # Teams was named and a tab called Teams was in front: taken for Teams' page by its title alone.
+            unsure = asked == "teams" and why.startswith(IN_FRONT)
+            out = await _teams_web(title, when, zoned, details, location, attendees, why, data, guess, args, ctx, unsure)
+            if out is not None:
+                return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
+            # Its address says it is another site (a page about Teams): the Teams the user named, as without that tab.
+            log.info("%s: the tab in front is not Teams' own page: the Teams app instead", NAME)
+            data["app"] = "teams"
+            out = await _teams(title, when, zoned, details, location, attendees,
+                               "the calendar the user named; the tab in front is not Teams' own page", data, guess, ctx)
+            return replace(out, summary=f"{out.summary} {who}") if who and out.ok else out
         if app in ("outlook_web", "teams"):
             if app == "teams":  # Teams (free) keeps its calendar in Outlook.com, which has a compose link
                 why = "Teams (free) keeps its calendar in Outlook.com"
@@ -877,15 +974,27 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
     """The Teams app: the filled form in the right Teams, read back, its day put right when it is another one; saved and
     looked up on the calendar when it has no attendees (nothing is sent to anyone), and moved when it landed on another
     day; with attendees left open for the user to send."""
-    from . import calendar_change, calendar_check
+    from . import calendar_check, event_form
 
+    started = time.monotonic()
     route, which, apps = await asyncio.to_thread(_teams_app)
     echo = _echo(title, when, zoned)
     if not route:
         instead, question = _alternative("teams")
-        return _ask(data, f"Voxling cannot open the Teams app ({which})", question, instead)
+        return _ask(data, f"Voxling cannot open the Teams app ({which})", question, instead, ctx)
     link = teams_link(title, zoned, details, attendees, app=True)
+    stop = threading.Event()  # the user's stop: nothing more is pressed or filled in
+
+    async def off_thread(work: Callable[..., Any], *given: Any) -> Any:
+        try:
+            return await asyncio.to_thread(work, *given)
+        except asyncio.CancelledError:
+            stop.set()
+            raise
+
     was = await asyncio.to_thread(TEAMS_BEFORE, title, when.start)
+    if isinstance(was, event_form.Before):
+        was.stop = stop
     if route == "new":
         ok, detail = await asyncio.to_thread(OPEN_IN_TEAMS, link, apps.new_progid)
     else:
@@ -898,16 +1007,16 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
     if not ok:
         log.info("%s: Teams did not open the link (%s)", NAME, detail[:80])
         instead, question = _alternative("teams")
-        return _ask(data, f"Windows did not open the Teams form ({detail or 'no reason given'})", question, instead)
+        return _ask(data, f"Windows did not open the Teams form ({detail or 'no reason given'})", question, instead, ctx)
     minutes = int((when.end - when.start).total_seconds() // 60)
 
-    def remember(saved: bool, seen: str = "") -> None:
+    def remember(saved: bool, seen: str = "", **more: Any) -> None:
         calendar_check.remember(ctx, "teams", title, when.start, minutes=minutes, saved=saved, seen=seen,
-                                location=location, details=details)
+                                location=location, details=details, **more)
 
     remember(False)
     log.info("%s: the form was opened in %s", NAME, which)
-    verified, seen, *left = await asyncio.to_thread(TEAMS_FORM, title, when.start, TEAMS_FORM_WAIT_S, was)
+    verified, seen, *left = await off_thread(TEAMS_FORM, title, when.start, TEAMS_FORM_WAIT_S, was)
     say = f" Tell the user the exact day and times: {spoken(when)}.{guess}"
     asked = _asked_for(when, guess)
     lost = " Teams has no place field in this form, so the location was left out." if location else ""
@@ -933,11 +1042,25 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
                            "attendee(s). Voxling read it back: title, day and start time are right. It is NOT sent: "
                            f"the user checks it and presses Send. Never press Send for them.{lost}" + say, data,
                            verified=True, seen=seen)
-    state, saw, *spot = await asyncio.to_thread(TEAMS_SAVE, title, when.start, TEAMS_SAVE_WAIT_S, was)
-    log.info("%s: Teams save: %s", NAME, state)
+    if isinstance(was, event_form.Before):
+        was.until = started + TOTAL_S - 1.0  # what is left of the time goes to seeing the form close and the calendar
+    state, saw, *spot = await off_thread(TEAMS_SAVE, title, when.start, TEAMS_SAVE_WAIT_S, was)
+    log.info("%s: Teams save: %s, %.1f s in all", NAME, state, time.monotonic() - started)
+    return await _after_save("teams", state, saw, spot, title, when, minutes, echo, where, lost, guess, data, ctx, remember,
+                             seen)
+
+
+async def _after_save(app: str, state: str, saw: str, spot: list, title: str, when: When, minutes: int, echo: str, where: str,
+                      lost: str, guess: str, data: dict[str, Any], ctx: SkillContext, remember: Callable[..., None],
+                      seen: str) -> SkillResult:
+    """What to tell of a Teams form whose Save was pressed (``event_form.save``), in the app or in a browser."""
+    from . import calendar_change, calendar_check
+
+    say = f" Tell the user the exact day and times: {spoken(when)}.{guess}"
+    asked = _asked_for(when, guess)
     if state == "saved":
         data["saved"] = True
-        remember(True, saw)
+        remember(True, saw, looked={"when": time.monotonic(), "state": "saved", "seen": saw})
         return SkillResult(True, f"Made the event {echo} in Teams{where}: Voxling read the form back, pressed its "
                            f"Save button, went to the calendar and found the event there ({saw}). It has no attendees, "
                            f"so nothing was sent.{lost}" + say, data, verified=True, seen=saw)
@@ -946,7 +1069,7 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
         (day, at), = spot
         landed = f"{long_day(day)} at {at}"
         try:
-            moved = await calendar_change.move_new("teams", title, day, at, when.start, minutes, ctx)
+            moved = await calendar_change.move_new(app, title, day, at, when.start, minutes, ctx)
         except Exception as exc:  # noqa: BLE001 - the event is saved: the user hears where, whatever went wrong here
             log.warning("%s: moving the new event failed (%s)", NAME, type(exc).__name__)
             moved = None
@@ -968,7 +1091,7 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
                                f"exactly this, and never that it is on the right day. To look again: {calendar_check.NAME}. Never "
                                "make it again.", data, verified=moved.verified, seen=moved.seen, error=OTHER_DAY if wrong else "")
         # What the calendar shows is what is remembered: "it" is the event as it is now.
-        calendar_check.remember(ctx, "teams", title, datetime.combine(day, datetime.strptime(at, "%H:%M").time()),
+        calendar_check.remember(ctx, app, title, datetime.combine(day, datetime.strptime(at, "%H:%M").time()),
                                 minutes=minutes, saved=True)
         data.update(saved=True, date=day.isoformat(), weekday=long_day(day).split()[0], start=at)
         data.pop("end", None)
@@ -977,6 +1100,28 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
                            f"and Voxling could not move it.{tried} Tell the user the day the calendar shows. To move it: "
                            f'{NAME} with action="change", when="{day} {at}" and new_when="{when.start:%Y-%m-%d %H:%M}". Never '
                            "make it again.", data, verified=False, seen=saw, error=OTHER_DAY)
+    if state == "unseen":
+        # The form closed, and there was no calendar to look in: one answer, and no second look for it.
+        remember(True, looked={"when": time.monotonic(), "state": "unseen", "why": saw})
+        return SkillResult(True, f"Opened the form for {echo} in Teams{where}, checked it and pressed Save, and the form "
+                           f"closed, as it does when Teams has saved. Voxling could not look at the calendar to see the event "
+                           f"there: {saw}. Tell the user in one or two short sentences that it should be saved, and why the "
+                           f"calendar could not be looked at. Do not call {calendar_check.NAME} for it now (it would end the "
+                           f"same way), and never call this again for it (it would make a second event).{lost}" + asked,
+                           data, verified=None, seen=saw)
+    if state == "pressed":
+        # Save was pressed, and a form is still open: saved late, or not at all. Remembered as pressed, so that nothing
+        # makes it a second time; told as not known, never as "not saved" (it may be) and never as saved.
+        remember(True)
+        return SkillResult(True, f"Opened the form for {echo} in Teams{where}, checked it (title, day and start time are "
+                           f"right) and pressed Save, but {saw}. It is NOT known whether it is saved. Tell the user "
+                           "exactly that, and to look at the form: when it is still open it is not saved, and they press "
+                           f"Save there; when it has closed it is saved. To look at the calendar: {calendar_check.NAME} (it "
+                           f"only reads). Never call this again for it (it could make a second event).{lost}" + asked,
+                           data, verified=None, seen=f"{seen}; {saw}")
+    if state == "stopped":
+        return SkillResult(False, f"Stopped before the event {echo} was saved in Teams{where}: its form is open and NOT "
+                           "saved. Tell the user so.", data, verified=False, error=NOT_OPENED)
     if state == "unconfirmed":
         remember(True)
         return SkillResult(True, f"Opened the form for {echo} in Teams{where}, checked it and pressed Save; the form "
@@ -989,6 +1134,81 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
                        f"are right), but could not save it: {saw}. The form is open and NOT saved: ask the user to "
                        f"press Save. Never call this again (the form is open).{lost}" + asked, data, verified=None,
                        seen=f"{seen}; {saw}")
+
+
+async def _teams_web(title: str, when: When, zoned: _Zoned, details: str, location: str, attendees: list[str], why: str,
+                     data: dict[str, Any], guess: str, args: dict[str, Any], ctx: SkillContext,
+                     unsure: bool = False) -> SkillResult | None:
+    """Teams in a browser: in the Teams tab the user has open, else through Teams' own link; read back, saved and looked
+    up like the app's (``event_form.web_make``). With attendees it is left open for the user to send. ``unsure``: the
+    browser was only taken because a tab called Teams is in front; None when that tab's address is another site (nothing
+    was opened or pressed)."""
+    from . import calendar_check, event_form
+
+    started = time.monotonic()
+    echo = _echo(title, when, zoned)
+    minutes = int((when.end - when.start).total_seconds() // 60)
+    link = teams_link(title, zoned, details, attendees, app=False)
+    opened: dict[str, Any] = {}
+
+    def open_link() -> None:
+        where, extra = _browser(link, args, ctx)
+        opened.update(extra, where=where)
+
+    def remember(saved: bool, seen: str = "", **more: Any) -> None:
+        calendar_check.remember(ctx, "teams_web", title, when.start, minutes=minutes, saved=saved, seen=seen,
+                                location=location, details=details, **more)
+
+    remember(False)
+    got = await event_form.web_make(title, when.start, minutes, plain=not (attendees or details), sends=bool(attendees),
+                                    open_link=open_link, until=started + TOTAL_S - 1.0, unsure=unsure)
+    if got.state == "not_teams":
+        return None
+    data.update({k: v for k, v in opened.items() if k != "where"})
+    data["teams"] = "web"
+    log.info("%s: Teams in a browser (%s): %s, %.1f s in all", NAME, got.how or "nothing opened", got.state,
+             time.monotonic() - started)
+    how = "in the Teams tab that is open" if got.how == "tab" else f"in a new tab{opened.get('where', '')}"
+    where = f" on the web, {how} ({why})"
+    asked = _asked_for(when, guess)
+    lost = got.lost + (" Teams has no place field in this form, so the location was left out." if location else "")
+    if got.state == "sign_in":
+        return SkillResult(False, f"NOT made: Teams on the web opened{opened.get('where', '')} and asks the user to sign in "
+                           "first, so there is no form yet. Tell the user to sign in to Teams in that tab; then call this "
+                           "again.", {**data, "opened": True}, verified=False, error=SIGN_IN)
+    if got.state == "stopped":
+        return SkillResult(False, f"Stopped before the event {echo} was saved in Teams{where}. Tell the user it is not "
+                           "saved.", data, verified=False, error=NOT_OPENED)
+    if got.state == "slow":
+        # In the tab nothing was pressed yet; by the link a New event press in the tab may have come before (``lost``).
+        done = "Nothing was pressed and no form was opened." if got.how == "tab" else "Teams' link was not opened."
+        return SkillResult(False, f"NOT made: Teams on the web answered too slowly ({got.seen}), so there was not enough "
+                           f"time left to make {echo} there and see it saved. {done}{lost} Tell the user so in one short "
+                           "sentence; they can ask again, or ask for it in the Teams app.", {**data, "opened": False},
+                           verified=False, error=NOT_OPENED)
+    if got.state == "left":
+        return SkillResult(True, f"NOT made: a new event's form that was open before, not saved, is still there in Teams on "
+                           f"the web: {got.seen}. Voxling left it as it is. Tell the user, and ask them to save or close "
+                           "that form; then call this again." + asked, data, verified=False, seen=got.seen)
+    if got.state == "wrong":
+        return SkillResult(True, f"Opened a new Teams meeting form{where} for {echo}, but it reads differently: "
+                           f"{got.seen}. It is NOT saved. Tell the user plainly what it reads and that it is not right yet; "
+                           "never type into its fields and never call this again (the form is open)." + asked, data,
+                           verified=False, seen=got.seen)
+    if got.state == "unread":
+        read = f" ({got.seen})" if got.seen else ""
+        return SkillResult(True, f"Opened Teams{where} for {echo}, but Voxling could not read a new event's form "
+                           f"there{read}: it is NOT saved. Tell the user so, and ask them to check that tab. Never "
+                           f"click through the calendar, and never call this again.{lost}" + asked, data, verified=None,
+                           seen=got.seen)
+    if got.state == "open":
+        say = f" Tell the user the exact day and times: {spoken(when)}.{guess}"
+        return SkillResult(True, f"Opened a new Teams meeting form{where} for {echo} with {len(attendees)} "
+                           "attendee(s). Voxling read it back: title, day and start time are right. It is NOT sent: "
+                           f"the user checks it and presses Send. Never press Send for them.{lost}" + say, data,
+                           verified=True, seen=got.seen)
+    return await _after_save("teams_web", got.state, got.seen, [got.spot] if got.spot else [], title, when, minutes, echo,
+                             where, lost, guess, data, ctx, remember, got.seen)
 
 
 def _google(got: Any, title: str, when: When, echo: str, where: str, attendees: list[str], data: dict[str, Any],
@@ -1057,11 +1277,43 @@ def read_form(elements: list[Any], subject: str, start: datetime) -> tuple[bool 
     return form.judge(subject, start) if form is not None else (None, "")
 
 
-def save_button(elements: list[Any]) -> Any:
-    """The form's Save button (enabled, named exactly Save in a language Voxling speaks), or None. Never Send."""
-    found = [e for e in elements if getattr(e, "role", "") == "button" and getattr(e, "enabled", True)
-             and " ".join(str(getattr(e, "name", "") or "").casefold().split()) in SAVE_NAMES]
-    return found[0] if len(found) == 1 else None
+_SHORTCUT = re.compile(r"\s*[(\[,]?\s*(?:ctrl|strg|alt|cmd)\s*\+\s*[^)\]]{1,12}[)\]]?\s*$", re.I)
+
+
+def plain_name(name: Any) -> str:
+    """A control's name in lower case, without the keyboard shortcut some pages write after it ("Save (Ctrl+S)")."""
+    return " ".join(_SHORTCUT.sub("", str(name or "")).casefold().split())
+
+
+def save_like(name: Any) -> bool:
+    return plain_name(name) in SAVE_NAMES
+
+
+def save_button(elements: list[Any], offscreen: Any = ()) -> Any:
+    """The form's Save control, or None: enabled, named exactly Save in a language Voxling speaks (a keyboard shortcut
+    after it or not), a button, or a menu item as a command bar has them. Never Send. ``offscreen``: the ``n`` of the
+    ones out of view (a page lists those too); one in view is taken before them. Two that can be it: none, so that
+    another form's Save is never pressed."""
+    found = [e for e in elements if getattr(e, "role", "") in ("button", "menuitem") and getattr(e, "enabled", True)
+             and save_like(getattr(e, "name", ""))]
+    seen = [e for e in found if getattr(e, "n", None) not in offscreen] or found
+    return seen[0] if len(seen) == 1 else None
+
+
+async def _one_event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    """One request of the user's, for what ``calendar_check`` sends in one at most (``CLICKS_REQUEST``): it goes on
+    from the finding of the event (``_one_prepare``) where there was one."""
+    from . import calendar_check
+
+    with calendar_check.request(str(getattr(ctx, "request", "") or ""), goes_on=True):
+        return await _event(args, ctx)
+
+
+async def _one_prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    from . import calendar_check
+
+    with calendar_check.request(str(getattr(ctx, "request", "") or "")):
+        return await _prepare(args, ctx)
 
 
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
@@ -1083,12 +1335,12 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
             return args  # said when it runs, and nothing is made then
     try:
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
-        app, _personal, why = pick(str(args.get("app") or "auto"))
+        title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
+        app, _personal, why = pick(str(args.get("app") or "auto"), _said(ctx, title))
         # Who they are: an address as it was said, else the user's own people list (``guests``). Nothing is guessed.
         people = guests.resolve(args["attendees"], lines=guests.said_lines(ctx))
         if not app or not people:
             return args
-        title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
         tab: tuple[str, ...] = ()
         if app == "google":
             choice = await asyncio.to_thread(web.pick_browser, args, ctx, google_link(title, _Zoned(when, ZONE())), NAME)
@@ -1202,7 +1454,7 @@ _SKILL = register(FunctionSkill(
                    "description": "A repeating event: this one or all, only as the user said."},
         **BROWSER_PARAMS},
      "required": ["title", "when"], "additionalProperties": False},
-    _event, _describe, _risk, prepare_fn=_prepare,
+    _one_event, _describe, _risk, prepare_fn=_one_prepare,
 ))
 _SKILL.normalize = tidy_app  # type: ignore[attr-defined]
 _SKILL.card = guests.card  # type: ignore[attr-defined]  # the guest card that goes with its question (``runner._ask``)

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<!-- A stand-in for Teams with its calendar and the form of a new event (tests/test_teams_calendar_real.py), in a real
+     browser, so UI Automation reads and presses it as it does Teams (the Teams app is the same engine in a window).
+     Control names as Teams gave them on 21 to 24 Dec 2026: "Calendar", "Go to next week January 4, 2027", "Event icon, X,
+     7:00 PM to 8:00 PM, Friday, January 1, 2027", a form with "Add title", "Start date", "Start time", "End time", "Save".
+     ?today=2026-12-24&event=title|day|hh:mm|hh:mm (repeat)
+     &open=chat      Teams shows its chat, not its calendar
+     &after=chat     ... and goes back to it when the form closes (Teams started by its link, 24 Dec 2026)
+     &deadcal=1      the Calendar button takes the press and nothing happens
+     &deadcal=press  ... and opens only for a click that came after the pointer moved onto it (the real Teams, 24 Dec
+                     2026: UI Automation's press did nothing);  &deadnav=press  the same of previous and next
+     &new=0          the calendar has no New event button
+     &formdelay=900  a link's form shows after so long;  &savedelay=2500  the saved event shows after so long
+     &launcher=1     Teams' launcher page first, with "Use the web app instead"
+     &lands=2026-12-24  Teams puts the saved event on this day
+     &shows=2        the saved event shows only when its days have been drawn so many times since Save (the real Teams,
+                     24 Dec 2026: not on its day for the 7 s after Save, there once the week was left and come back to)
+     &more=above&moreday=2027-01-07  a "+1 more" over the hours of that day (the real Teams has such a name in every
+                     week);  &more=side  one in the bar at the left
+     &fold=1         in a week, of the events of one day at one time only the first shows, with "+1 more" under it;
+                     the Day view shows them side by side
+     &views=buttons  the calendar has a Day and a Week button;  &views=list  it has one button named for the view
+                     that shows, which opens the list of views
+     &cover=1        a dialog lies over the bar at the left (a card with a button): what is clicked there, it gets;
+                     &cover=layer  a plain layer that says nothing of what it is, and that UI Automation does not list
+     &calid=1        the Calendar button has the id the real Teams gives its own
+     A link: #/l/meeting/new?subject=..&startTime=..&endTime=.. in the address, or written into the "Link" box (the
+     test's way of sending the app a link). The note at the end says what was saved and what was pressed.
+     An event that is pressed shows its card (its name, its times, Edit, Delete, More options); Delete asks "Delete
+     event?" with Delete and Cancel. What the real Teams shows there is not known to this page: it is the card that
+     tests/test_calendar_change.py has. -->
+<html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden }
+  nav { width: 68px; background: #eee } nav button { display: block; width: 68px; height: 56px }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+  #scroll { flex: 1; overflow-y: auto; position: relative }
+  #grid { position: relative; height: 1920px }
+  .hour { position: absolute; left: 0; width: 60px }
+  .event { position: absolute; text-align: left; background: #dde; overflow: hidden }
+  #card { position: fixed; left: 320px; top: 220px; background: #fff; border: 1px solid #888; padding: 10px; z-index: 5 }
+  form input { display: block; margin: 6px 0; width: 260px }
+  #link { position: fixed; right: 0; bottom: 0; width: 60px; opacity: .3 }
+  #log { position: fixed; left: 0; bottom: 0; width: 40px; opacity: .3 }
+</style></head><body>
+<nav aria-label="Apps"><button>Activity</button><button id="chatb">Chat</button><button id="cal">Calendar</button></nav>
+<main id="main"></main>
+<input id="link" aria-label="Link">
+<!-- The test's own note: a field, so that nothing reads it as a line of the calendar. -->
+<input id="log" readonly aria-label="saved | pressed">
+<script>
+const q = new URLSearchParams(location.search), H = 80;
+const D = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const us = d => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+const long = d => d.toLocaleDateString("en-US", {month: "long", day: "numeric", year: "numeric"});
+const full = d => d.toLocaleDateString("en-US", {weekday: "long", month: "long", day: "numeric", year: "numeric"});
+const clock = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, "0")} ${m % 1440 < 720 ? "AM" : "PM"}`;
+const mins = s => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+const readClock = t => { const m = /^(\d+):(\d\d) ?(AM|PM)$/i.exec(t.trim()); return m ? (m[1] % 12 + (m[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + Number(m[2]) : NaN; };
+const events = q.getAll("event").map(e => e.split("|")).map(([title, day, a, b]) => ({title, day, a: mins(a), b: mins(b)}));
+const today = D(q.get("today")), main = document.getElementById("main"), pressed = [];
+// What a page can tell a press by UI Automation from, measured in Chrome on 24 Dec 2026: nothing in the click itself
+// (trusted, at the control's place, from a mouse, with pointerdown to mouseup before it), only that the pointer never
+// came onto the control first: no pointerover, pointerenter, mouseover or mousemove. A click sent to the window brings
+// all of them. So a control that goes by where the pointer is takes the press and does nothing.
+// The control knows the pointer is on it from when it came until it leaves, and goes by that when the button goes down.
+const over = new WeakSet(), armed = new WeakSet();
+document.addEventListener("pointerover", e => over.add(e.target), true);
+document.addEventListener("pointerout", e => over.delete(e.target), true);
+document.addEventListener("pointerdown", e => { if (over.has(e.target)) armed.add(e.target); else armed.delete(e.target); }, true);
+const byMouse = e => { const yes = armed.has(e.currentTarget); armed.delete(e.currentTarget); return yes; };
+const dead = (name, mouse) => q.get(name) === "1" || (q.get(name) === "press" && !mouse);
+let day = today, view = q.get("open") === "chat" ? "chat" : "calendar", form = null;
+let unit = "week", listOpen = false, lastShown = "";
+const note = () => document.getElementById("log").setAttribute("aria-label",
+  `saved ${events.map(e => `${e.title} ${e.day} ${clock(e.a)}-${clock(e.b)}`).join("; ")} | pressed ${pressed.join(",")}`);
+const start = () => unit === "day" ? day : add(day, -((day.getDay() + 6) % 7));
+const inDays = (e, s, n) => { const i = Math.round((D(e.day) - s) / 864e5); return i >= 0 && i < n; };
+
+// ---- an event's card, and the question before it is deleted
+function closeCard() { const c = document.getElementById("card"); if (c) c.remove(); }
+function card(e) {
+  closeCard();
+  const c = document.createElement("div");
+  c.id = "card";
+  c.innerHTML = `<div></div><div>${clock(e.a)} - ${clock(e.b)}</div><button>Edit</button><button id="del">Delete</button>
+    <button aria-label="More options">...</button>`;
+  c.firstChild.textContent = e.title;
+  document.body.append(c);
+  document.getElementById("del").onclick = () => {
+    pressed.push("delete"); note(); closeCard();
+    const a = document.createElement("div");
+    a.id = "card"; a.setAttribute("role", "alertdialog"); a.setAttribute("aria-label", "Delete event?");
+    a.innerHTML = `<div>Delete event?</div><button id="yes">Delete</button><button id="no">Cancel</button>`;
+    document.body.append(a);
+    document.getElementById("no").onclick = closeCard;
+    document.getElementById("yes").onclick = () => { pressed.push("deleted"); events.splice(events.indexOf(e), 1);
+      closeCard(); if (view === "calendar") calendar(); note(); };
+  };
+}
+
+function calendar() {
+  view = "calendar";
+  closeCard();
+  const s = start(), n = unit === "day" ? 1 : 7, views = q.get("views");
+  if (`${unit} ${iso(s)}` !== lastShown)  // these days are drawn anew: what was saved before may show now
+    for (const e of events) if (e.need && inDays(e, s, n)) e.loads = (e.loads || 0) + 1;
+  lastShown = `${unit} ${iso(s)}`;
+  main.innerHTML = `<div role="toolbar"><button id="todayb">Today</button>
+    <button id="prev" aria-label="Go to previous ${unit} ${long(add(s, -n))}">&lt;</button>
+    <button id="next" aria-label="Go to next ${unit} ${long(add(s, n))}">&gt;</button>
+    ${q.get("new") === "0" ? "" : '<button id="new">New event</button>'}
+    ${views === "buttons" ? '<button data-v="Day">Day</button><button data-v="Week">Week</button>' : ""}
+    ${views === "list" ? `<button id="vlist" aria-haspopup="menu">${unit === "day" ? "Day" : "Week"}</button>` : ""}
+    ${views === "list" && listOpen ? '<span role="menu">' + ["Day", "Work week", "Week", "Month"].map(
+        v => `<button role="menuitem" data-v="${v}">${v}</button>`).join("") + "</span>" : ""}</div>
+    <div id="heads" style="display:flex;margin-left:60px"></div>
+    <div id="allday" style="position:relative;height:22px"></div>
+    <div id="scroll" tabindex="0" role="region" aria-label="Calendar grid"><div id="grid"></div></div>`;
+  for (let i = 0; i < n; i++)
+    heads.insertAdjacentHTML("beforeend", `<div role="heading" aria-level="2" style="flex:1">${full(add(s, i))}</div>`);
+  prev.onclick = e => { const m = byMouse(e); pressed.push(m ? "prev by click" : "prev"); note(); if (dead("deadnav", m)) return;
+    day = add(day, -n); calendar(); note(); };
+  next.onclick = e => { const m = byMouse(e); pressed.push(m ? "next by click" : "next"); note(); if (dead("deadnav", m)) return;
+    day = add(day, n); calendar(); note(); };
+  const fresh = document.getElementById("new");
+  if (fresh) fresh.onclick = () => { pressed.push("new"); note(); const now = new Date();
+    const a = Math.min(22 * 60, (now.getHours() + 1) * 60); open({title: "", day: iso(today), a, b: a + 30}, 150); };
+  if (views === "list") vlist.onclick = () => { pressed.push("views"); listOpen = !listOpen; calendar(); note(); };
+  for (const b of main.querySelectorAll("[data-v]")) b.onclick = () => { pressed.push(b.dataset.v.toLowerCase() + " view");
+    listOpen = false; if (b.dataset.v === "Day" || b.dataset.v === "Week") unit = b.dataset.v.toLowerCase(); calendar(); note(); };
+  for (let h = 0; h < 24; h++) grid.insertAdjacentHTML("beforeend", `<div class="hour" style="top:${h * H}px">${clock(h * 60)}</div>`);
+  const w = (grid.clientWidth - 60) / n;
+  if (q.get("more") === "above" && inDays({day: q.get("moreday")}, s, n))
+    allday.insertAdjacentHTML("beforeend", `<button style="position:absolute;top:2px;height:18px;left:${
+      64 + Math.round((D(q.get("moreday")) - s) / 864e5) * w}px">+1 more</button>`);
+  const drawn = [];
+  for (const e of events) {
+    if (!inDays(e, s, n) || (e.need && (e.loads || 0) < e.need)) continue;
+    const over = drawn.filter(k => k.e.day === e.day && k.e.a < e.b && e.a < k.e.b);
+    if (q.get("fold") && unit !== "day" && over.length) { over[0].behind++; continue; }
+    drawn.push({e, behind: 0, col: unit === "day" ? over.length : 0});
+  }
+  for (const k of drawn) {
+    const e = k.e, i = Math.round((D(e.day) - s) / 864e5), wide = unit === "day" ? (w - 6) / 4 : w - 6;
+    const top = e.a / 60 * H, tall = Math.max(24, (e.b - e.a) / 60 * H);
+    const b = document.createElement("button");
+    b.className = "event";
+    b.style = `top:${top}px;height:${tall}px;left:${60 + i * w + k.col * (wide + 2)}px;width:${wide}px`;
+    b.setAttribute("aria-label", `Event icon, ${e.title}, ${clock(e.a)} to ${clock(e.b)}, ${full(D(e.day))}`);
+    b.innerHTML = `<span>${e.title}</span>`;
+    b.onclick = () => { pressed.push("event"); note(); card(e); };
+    grid.append(b);
+    if (k.behind) grid.insertAdjacentHTML("beforeend",
+      `<button style="position:absolute;height:16px;top:${top + tall + 2}px;left:${64 + i * w}px">+${k.behind} more</button>`);
+  }
+  document.getElementById("scroll").scrollTop = 8 * H;
+}
+function chat() {
+  view = "chat";
+  closeCard();
+  main.innerHTML = "<h1>Chat</h1>" + Array.from({length: 40}, (_, i) => `<p>Message ${i + 1}</p>`).join("");
+}
+function show() { view === "chat" ? chat() : calendar(); }
+
+// ---- the form of a new event
+function open(e, delay) {
+  const back = q.get("after") || view;
+  setTimeout(() => {
+    form = e;
+    main.innerHTML = `<form onsubmit="return false"><button id="save" type="button">Save</button>
+      <button id="close" type="button">Close</button></form>`;
+    const f = {}, box = main.firstChild;
+    for (const [label, value] of [["Add title", e.title], ["Start date", us(D(e.day))], ["Start time", clock(e.a)],
+                                  ["End date", us(D(e.day))], ["End time", clock(e.b)]]) {
+      const i = document.createElement("input"); i.setAttribute("aria-label", label); i.value = value; f[label] = i; box.append(i); }
+    f["Start time"].oninput = () => { const a = readClock(f["Start time"].value);  // the end moves with the start
+      if (!isNaN(a)) { f["End time"].value = clock(a + e.b - e.a); e.b = a + e.b - e.a; e.a = a; } };
+    f["Start date"].oninput = () => { f["End date"].value = f["Start date"].value; };
+    document.getElementById("close").onclick = () => { form = null; view = back; show(); };
+    document.getElementById("save").onclick = () => {
+      pressed.push("save");
+      const [m, d, y] = f["Start date"].value.split("/").map(Number);
+      const made = {title: f["Add title"].value, day: q.get("lands") || iso(new Date(y, m - 1, d)),
+                    a: readClock(f["Start time"].value), b: readClock(f["End time"].value)};
+      form = null; view = back; show(); note();
+      setTimeout(() => {
+        made.need = Number(q.get("shows") || 0);  // drawn so many times from now on before it shows
+        made.loads = view === "calendar" && inDays(made, start(), unit === "day" ? 1 : 7) ? 1 : 0;
+        events.push(made); if (view === "calendar") calendar(); note(); }, Number(q.get("savedelay") || 0));
+    };
+  }, delay);
+}
+function link(text) {
+  const at = text.indexOf("/l/meeting/new?");
+  if (at < 0) return false;
+  const p = new URLSearchParams(text.slice(at + 15));
+  const a = new Date(p.get("startTime")), b = new Date(p.get("endTime"));
+  // the wall clock the link says, whatever this PC's zone is
+  const wall = s => { const m = /T(\d\d):(\d\d)/.exec(s); return Number(m[1]) * 60 + Number(m[2]); };
+  open({title: p.get("subject") || "", day: p.get("startTime").slice(0, 10), a: wall(p.get("startTime")),
+        b: wall(p.get("startTime")) + Math.round((b - a) / 6e4)}, Number(q.get("formdelay") || 0));
+  return true;
+}
+document.getElementById("link").oninput = ev => { if (link(ev.target.value)) { pressed.push("link"); ev.target.value = ""; note(); } };
+const calButton = document.getElementById("cal");
+calButton.onclick = e => { const m = byMouse(e); pressed.push(m ? "calendar by click" : "calendar"); note();
+  if (!dead("deadcal", m) && !form) calendar(); };
+document.getElementById("chatb").onclick = () => { if (!form) chat(); };
+
+if (q.get("more") === "side") document.querySelector("nav").insertAdjacentHTML("beforeend", "<button>+3 more</button>");
+if (q.get("calid")) document.getElementById("cal").id = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c";
+if (q.get("cover")) {
+  const what = q.get("cover") === "layer" ? "" : ' role="dialog" aria-label="Card"';  // a layer says nothing of what it is
+  document.body.insertAdjacentHTML("beforeend", `<div id="cover"${what} style="position:fixed;
+    left:0;top:0;width:260px;height:420px;z-index:9;background:rgba(255,255,255,.7)">${what ? '<button id="coverb">Close card</button>' : ""}</div>`);
+  document.getElementById("cover").onclick = () => { pressed.push("the card over the bar"); note(); };
+}
+if (q.get("launcher")) {
+  document.title = "Join conversation";
+  main.innerHTML = `<h1>Stay better connected with the Teams desktop app</h1><button id="web">Use the web app instead</button>`;
+  document.getElementById("web").onclick = () => { pressed.push("web app"); document.title = "Calendar | Microsoft Teams";
+    view = "calendar"; show(); link(location.hash); note(); };
+} else {
+  show();
+  link(location.hash);
+}
+note();
+</script></body></html>

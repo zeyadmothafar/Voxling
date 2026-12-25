@@ -131,7 +131,8 @@ def test_the_teams_link_is_its_documented_form_with_the_offset_and_spaces_as_per
     assert q["startTime"] == ["2026-12-22T16:00:00+03:00"] and q["endTime"] == ["2026-12-22T17:00:00+03:00"]
     assert q["content"] == ["Agenda: one, two"] and q["attendees"] == ["sam@example.com,kim@example.com"]
     web_form = events.teams_link("X", z, app=False)
-    assert web_form.startswith("https://teams.microsoft.com/l/meeting/new?subject=X&startTime=")
+    # In a browser the documented link is Teams' launcher page; the web app itself takes it at /v2/#/ (24 Dec 2026).
+    assert web_form.startswith("https://teams.microsoft.com/v2/#/l/meeting/new?subject=X&startTime=")
 
 
 def test_offsets_follow_the_zone_and_its_clock_changes():
@@ -543,10 +544,19 @@ def test_no_usable_teams_asks_before_another_calendar(monkeypatch, clock, launch
     assert not r.ok and not launched and not clock
     assert r.data["ask_user"] is True and r.data["instead"] == "teams_web" and r.error == events.ASK_TEAMS_WEB
     assert "Ask the user exactly this question" in r.summary and 'app="teams_web"' in r.summary
-    # after the user's yes: Teams' own form, on the web
+    # after the user's yes: Teams' own form, on the web, though the Teams app is the window in front. No browser window
+    # can be read here, so the form is not read back and nothing is saved (tests/test_teams_calendar.py reads it).
+    from types import SimpleNamespace
+
+    from voxling.skills import calendar_change, event_form
+    from voxling.win.uia import PageItems
+
+    monkeypatch.setattr(calendar_change, "HANDS", lambda: SimpleNamespace(
+        page=lambda *a, **k: PageItems(error="closed"), fields=lambda hwnd: [], front=lambda hwnd: True, close=lambda: None))
+    monkeypatch.setattr(event_form, "LOAD_S", 0.05)
     r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "teams_web"})
-    assert r.ok and launched[-1][1].startswith("https://teams.microsoft.com/l/meeting/new?subject=dummy%20event")
-    assert r.data["saved"] is False and "NOT saved" in r.summary
+    assert r.ok and launched[-1][1].startswith("https://teams.microsoft.com/v2/#/l/meeting/new?subject=dummy%20event")
+    assert r.data["saved"] is False and r.data["app"] == "teams_web" and "NOT saved" in r.summary
     # no browser, classic Outlook set up: Outlook is offered, never opened unasked
     pc(monkeypatch, installed=())
     monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: True)

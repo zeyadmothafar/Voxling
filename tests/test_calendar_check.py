@@ -26,6 +26,15 @@ from voxling.skills.base import REGISTRY, SkillContext, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
 from voxling.win.uia import PageItems
 
+
+@pytest.fixture
+def clicks_on(monkeypatch):
+    """Voxling sends no clicks into a window (``calendar_check.SENT_CLICKS`` is False, by decision). The code that
+    would send one stays, unreached; a test that takes this fixture runs it as if it were let on again, so that what
+    it would do stays known: where a click may go, how many, and what holds one."""
+    monkeypatch.setattr(cc, "SENT_CLICKS", True)
+
+
 NOW = datetime(2026, 12, 22, 8, 27)  # a Tuesday
 TODAY = NOW.date()
 TITLE = "dummy event"
@@ -113,8 +122,9 @@ class Calendar:
 
         add("button", "Chat", (0, 60, 60, 50))
         add("button", cal, (0, 120, 60, 50))
-        for role, name in self.extra:
-            add(role, name, (900, 5, 200, 20))
+        for role, name, *where in self.extra:
+            # "+2 more" with no place given: at the edge of the hours, in no event's box, where it can hide an event
+            add(role, name, where[0] if where else (1090, 104, 10, 16) if cc._MORE.match(cc._flat(name)) else (900, 5, 200, 20))
         if self.form:
             add("field", "Add title", (100, 60, 400, 30))
             add("combobox", "Start time", (100, 100, 100, 30))
@@ -125,8 +135,10 @@ class Calendar:
             return out
         first, unit = self.first(), units[self.view]
         add("button", "Today", (100, 5, 60, 30))
-        if self.day_button:
+        if self.day_button:  # the calendar's views, as a ribbon has them: one button each
             add("button", "Day", (700, 5, 60, 30))
+            for k, other in enumerate(u for u in ("work week", "week", "month")):
+                add("button", units[other].capitalize(), (770 + k * 70, 5, 60, 30))
 
         def start_of(d: date) -> date:
             return d - timedelta(days=d.weekday()) if "week" in self.view else d
@@ -165,6 +177,8 @@ class Calendar:
             self.showing = True
         elif item.name == "Day":
             self.view = "day"
+        elif item.role in ("button", "menuitem") and item.name.casefold() in {u.casefold(): k for k, u in _units.items()}:
+            self.view = {u.casefold(): k for k, u in _units.items()}[item.name.casefold()]  # one of its views, by its name
         elif item.name.startswith(nxt.split("{")[0]) and _next_word(self.lang) in item.name:
             self.at = self._shift(1)
         elif item.name.startswith(prv.split("{")[0]):
@@ -200,6 +214,10 @@ def quick(monkeypatch):
     monkeypatch.setattr(cc, "MOVE_S", 0.1)
     monkeypatch.setattr(cc, "OPEN_S", 0.1)
     monkeypatch.setattr(cc, "READ_GAP_S", 0.001)
+    monkeypatch.setattr(cc, "WAY_S", 0.1)
+    monkeypatch.setattr(cc, "TIDY_S", 2.0)
+    monkeypatch.setattr(cc, "_WORKED", {})
+    monkeypatch.setattr(cc, "APP_OF", lambda hwnd: "")  # a stand-in's window has no program
     monkeypatch.setattr(events, "NOW", lambda: NOW)
 
 
@@ -408,7 +426,7 @@ def test_stopping_stops_it():
     assert look(cal, date(2026, 12, 24), stop=stop).why == "the look was stopped"
 
 
-def test_only_the_calendars_own_buttons_are_pressed():
+def test_only_the_calendars_own_buttons_are_pressed(clicks_on):
     others = [("button", "Next week planning, 10:00 AM to 11:00 AM, Wednesday, December 23, 2026"),
               ("button", "Next steps"), ("button", "Next"), ("button", "Previous day review"),
               ("button", "Go to next month January 1, 2027"), ("button", "Calendar sync with Sam"),
@@ -534,10 +552,11 @@ def test_after_save_not_found_says_what_was_read(teams):
     assert state == "unconfirmed" and "all of Tuesday 22 December 2026 was read" in seen and "Sam" not in seen
 
 
-def test_a_form_that_stays_open_is_unsaved_and_left_alone(teams):
+def test_a_form_that_stays_open_is_not_known_to_be_saved_and_left_alone(teams):
+    """Save was pressed and the form stayed: "pressed", which is neither saved nor "not saved" (Teams may be saving it)."""
     cal = teams(Teams([], saves=False))
     state, seen = events._teams_save_windows(TITLE, datetime(2026, 12, 22, 22, 0), 0.6)
-    assert (state, seen) == ("unsaved", "the form is still open after pressing Save") and cal.pressed == ["Save"]
+    assert state == "pressed" and seen.startswith("the form was still open") and cal.pressed == ["Save"]
 
 
 def test_the_old_classic_teams_is_never_looked_at(teams):
