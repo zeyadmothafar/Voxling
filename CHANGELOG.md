@@ -308,6 +308,15 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **A deletion reads the app's question before it answers.** After you said yes to deleting one plain event,
+  Voxling answered yes to whatever the calendar app asked next. Now it reads the question first. If it says that
+  other people will be told (a cancellation, a notification, an email; in the five languages), or the event's
+  own page shows other people in it, nothing is pressed that tells them: Voxling keeps the event and asks you its
+  own question, which says so. If it asks only whether to tell them, the answer is no, and Voxling looks at the
+  calendar before it says what happened. A question about the whole series is kept and you are asked "this one
+  or all". A question that is not about deleting this event ("Discard changes?", one that names another event),
+  and a second question after the first, are left for you. On stand-ins only: the real-app check may not make an
+  event with guests.
 - **Teams' Calendar from another view, without a click.** With Teams on its
   Chat or Calls view a new event was saved and then "could not be seen on the
   calendar": Teams' Calendar button answered a press and did nothing. In real
