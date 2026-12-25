@@ -156,8 +156,11 @@ class FakeService:
         self.urls: list[str] = []
         self.headers: list[dict[str, str]] = []
         self.sockets: list[FakeSocket] = []
+        self.gate: asyncio.Event | None = None  # a new connection waits for it
 
     async def connect(self, url: str, **kw: Any) -> FakeSocket:
+        if self.gate is not None:
+            await self.gate.wait()
         i = self.attempts
         self.attempts += 1
         self.urls.append(url)
@@ -1026,11 +1029,13 @@ def test_a_drop_reconnects_with_the_same_setup_and_a_note_of_the_conversation():
         await until(lambda: "response.create" in first.types())
         first.push(*response("r1", said("Opening the budget."), call("c1", "act", {"command": "open budget"})))
         await rec.wait(lambda r: "tool_call" in r.kinds())
+        svc.gate = asyncio.Event()
         first.drop(1011, "Internal server error")
         await rec.wait(lambda r: "reconnecting" in r.kinds())
         await be.send_audio(pcm16(640))  # dropped while away
         await be.send_frame(b"jpeg")  # dropped while away
         await be.send_text("still there?")  # waits
+        svc.gate.set()
         await rec.wait(lambda r: r.kinds().count("ready") == 2)
         await be.send_tool_result("c1", "act", {"ok": True})  # a call of the old session: a note
         second = svc.ws

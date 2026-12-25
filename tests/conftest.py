@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from tests.windows_only import windows_only
+
 
 # --------------------------------------------------------------------------- what this PC has
 # Tests that need a real part of the PC carry a marker (registered in pyproject.toml). Where the
@@ -57,6 +59,8 @@ _NEEDS = {"desktop": _no_desktop, "audio_output": _no_audio_output}
 
 def pytest_collection_modifyitems(config, items):
     for item in items:
+        if sys.platform != "win32" and (reason := windows_only(item.path.name, item.originalname)):
+            item.add_marker(pytest.mark.skip(reason=f"Windows only: {reason}"))
         for name, missing in _NEEDS.items():
             if item.get_closest_marker(name) is not None and (reason := missing()):
                 item.add_marker(pytest.mark.skip(reason=f"{name}: {reason}"))

@@ -38,13 +38,39 @@ def doctor() -> int:
                 failed = True
                 print(f"Missing in {module}    {', '.join(unavailable)}")
                 continue
-        except (ImportError, OSError):
+        except (ImportError, OSError) as exc:
             failed = True
-            print(f"Unavailable    {module}")
+            print(f"Unavailable    {module}    {type(exc).__name__}: {' '.join(str(exc).split())[:400]}")
         else:
             print(f"Available      {module}")
     print("No permissions requested. Hardware and sign-in have not been tested.")
     return int(failed)
+
+
+def parts_work() -> bool:
+    """What a window loads only when it is used is in the app too: the judge of coughs, guests, email drafts, the page
+    reader, the summary writer and the Word files. Offline, with made-up people and nothing opened."""
+    import tempfile
+    from pathlib import Path
+
+    from ..core.config import Settings
+    from ..skills import summarize
+    from ..voice.judge import make_judge
+    from . import summaries
+    from .jobs import match_local
+
+    if make_judge() is None:
+        print("The judge of coughs did not load.")
+        return False
+    event = match_local("schedule a meeting with sam@example.com tomorrow at 4pm in Google Calendar called Review")
+    draft = match_local("email sam@example.com about lunch in Gmail")
+    if not event.compose_url.endswith("add=sam@example.com") or "su=lunch" not in draft.url:
+        return False
+    summaries.fetch_pages(())
+    summarize.provider_for(summaries.context(Settings(), "gemini", "no-key"))
+    with tempfile.TemporaryDirectory() as folder:
+        summary = summarize.Summary("Title", [{"style": "Normal", "text": "One line"}])
+        return summaries._save(Path(folder), "Summary", [(summary, "https://example.com/")]).is_file()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         dialog.shutdown()
         window.close()
         app.processEvents()
-        return 0 if ok else 1
+        return 0 if ok and parts_work() else 1
     window.tell_saved_files()
     app.aboutToQuit.connect(window.shutdown)
     return app.exec()
