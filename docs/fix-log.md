@@ -30,7 +30,7 @@ as such, and only a tool that the model does not wait for answers silently.
 ---
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; not merged. Whole suite, in
+Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
 eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card
 (`tests/test_gpu_capture.py`), which this branch does not touch; that file passes alone. The fifth is `test_skills_apps`
 (`apps.install`), which also fails on `main`.
@@ -61,7 +61,7 @@ Nothing was tried against a real service: none is online.
 ---
 
 ## 2026-12-25: The Voxling key filter also hid ordinary file names (third review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. Whole suite, in eight parts at the
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts at the
 same time: 16,690 passed, 41 skipped, 3 failed. Two of the three open real Word and Excel windows and pass alone. The third is
 `test_skills_apps` (`apps.install`), which also fails on `main`.
 Nothing was tried against a real service: none is online.
@@ -91,7 +91,7 @@ fails without it.
 ---
 
 ## 2026-12-25: A Voxling key on a line of its own was not hidden from the assistant (second review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. Whole suite, in eight parts: 16,664 passed, 63 skipped,
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts: 16,664 passed, 63 skipped,
 2 failed (a real-Word test, because Word was open just then; it passes alone; and `test_skills_apps`, `apps.install`, which
 depends on the order of the files, as before). Nothing was tried against a real service: none is online.
 
@@ -114,7 +114,7 @@ test fails without it.
 ---
 
 ## 2026-12-25: The Voxling key after an independent review: where the key goes, and what a subscriber reads
-Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. The review also covered the service itself; those fixes
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. The review also covered the service itself; those fixes
 are in its private repository. Whole suite, in eight parts: 16,645 passed, 62 skipped, 1 failed
 (`test_skills_apps`, `apps.install`, which depends on the order of the files, as before). Nothing was tried against a real
 service: none is online.
@@ -151,7 +151,7 @@ taken out again in a copy to see that a test fails without it.
 ---
 
 ## 2026-12-25: A Voxling key: one key by subscription, for everything
-Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `e605e8a` merged in); not merged. **Voxling's service is not online yet**, so no key works
+Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `f8e1627` merged in); merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. **Voxling's service is not online yet**, so no key works
 today, and this has never been tried against the real one. Whole suite, in eight parts at the same
 time: 16,529 passed, 54 skipped, 2 failed. The two: a real-Word test, which passes alone, and `test_skills_apps`
 (`apps.install`), which fails when its file runs before the one that loads every skill, as before.
