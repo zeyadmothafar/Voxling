@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 14
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 15
 
 
 # =========================================================================== after the second run against the real Teams
@@ -940,6 +940,8 @@ class Told(Both):
     """Hands that also say what a control is inside of, as the real reader does."""
 
     def parents(self, item, limit=6):
+        if any(cc._asks(item)):  # an answer of a question is in the page, not in the calendar's grid
+            return [("group", ""), ("pane", "Private words here")][:limit]
         return [("group", ""), ("button", "Standup with Sam, 9:00 AM to 10:00 AM"), ("group", "Thursday, January 7, 2027"),
                 ("list", "Calendar grid"), ("pane", "Private words here")][:limit]
 
@@ -953,7 +955,8 @@ def test_the_probe_reads_the_calendar_makes_nothing_and_presses_nothing(monkeypa
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)
     result = asyncio.run(mod.run(check))
     got = states(result)
-    assert got == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_probe": "ok"}, result["steps"]
+    assert got == {"app_start": "ok", "app_controls": "ok", "app_holds": "ok",
+                              "app_calendar": "ok", "app_probe": "ok"}, result["steps"]
     assert window.pressed == [] and window.clicked == [] and window.new is None and len(window.entries) == 3
     assert result["probe"] is True and result["left_behind"] == [] and not result["refused"] and result["asked"] == []
     facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
@@ -1067,7 +1070,8 @@ def test_the_probe_opens_the_calendar_view_with_its_button_and_goes_to_no_other_
     wire(Both(window), monkeypatch)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, probe=True)
     result = asyncio.run(mod.run(check))
-    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_calendar": "ok", "app_probe": "ok"}
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_holds": "ok",
+                              "app_calendar": "ok", "app_probe": "ok"}
     assert window.pressed == ["Calendar"] and window.clicked == [] and window.at == TODAY + timedelta(days=21)
     facts = {s["step"]: s for s in result["steps"]}["app_probe"]["facts"]
     assert facts["view"]["shows_today"] is False and facts["view"]["unit"] == "week"
@@ -1329,13 +1333,13 @@ def test_the_probe_opens_its_own_tab_at_the_calendars_address_and_says_whether_t
     tab = Shuts([THEIRS], hwnd=9, kind="fields")
     app = home_pc(monkeypatch, tab)
     result, steps = probe_new(mod, tmp_path, calendar_address=True)
-    assert states(result) == {"web_start": "ok", "web_controls": "ok", "web_calendar": "ok", "web_probe": "ok",
+    assert states(result) == {"web_start": "ok", "web_controls": "ok", "web_holds": "ok", "web_calendar": "ok", "web_probe": "ok",
                               "web_probe_new": "ok"}, states(result)
     assert app.homes == [address] and steps["web_start"]["facts"]["address"] == "calendar"
     shown = steps["web_calendar"]
     assert shown["facts"]["by_address"] is True and shown["facts"]["state"] == "shown" and not shown.get("acts"), shown
     assert tab.pressed == ["new event", "Close"] and tab.clicked == [] and not result["refused"], tab.pressed
-    assert result["version"] == 14 and result["left_behind"] == []
+    assert result["version"] == 15 and result["left_behind"] == []
     # a Teams that shows its home for that address too: said, and nothing more than the Calendar button is pressed
     tab = Shuts([THEIRS], hwnd=9, kind="fields")
     app = home_pc(monkeypatch, tab, takes=False)
@@ -1540,7 +1544,7 @@ def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_c
     mod = load()
     window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_view_links=("calls",), takes_calendar_link=True)
     result, steps = away_run(mod, window, monkeypatch, tmp_path)
-    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_away": "ok", "app_calendar": "ok",
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_holds": "ok", "app_away": "ok", "app_calendar": "ok",
                               "app_probe": "ok"}, states(result)
     left, shown = steps["app_away"], steps["app_calendar"]
     assert left["acts"] == {"view_link": 1} and left["facts"]["was"] == "calendar" and left["facts"]["by"] == "calls"
@@ -1550,7 +1554,7 @@ def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_c
     assert shown["acts"] == {"calendar_link": 1} and shown["facts"]["calendar_link"] == "view"
     assert shown["facts"]["calendar_way"] == "link" and shown["facts"]["state"] == "shown" and shown["facts"]["show_s"] >= 0
     assert window.view_links == [dict(mod.OTHER_VIEWS)["calls"]] and window.calendar_links == [cc.CALENDAR_LINK]
-    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 14
+    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 15
 
 
 def test_from_another_view_takes_the_second_link_when_teams_does_nothing_for_the_first(monkeypatch, tmp_path):
@@ -1566,7 +1570,7 @@ def test_from_another_view_ends_when_teams_stays_on_its_calendar_and_hands_no_ca
     mod = load()
     window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_calendar_link=True)
     result, steps = away_run(mod, window, monkeypatch, tmp_path)
-    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_away": "failed"}, states(result)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_holds": "ok", "app_away": "failed"}, states(result)
     left = steps["app_away"]["facts"]
     assert left["left_the_calendar"] is False and "stayed on its Calendar view" in left["why"], left
     assert len(window.view_links) == 2 and window.calendar_links == [] and window.pressed == []
