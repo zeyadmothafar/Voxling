@@ -40,6 +40,7 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -165,6 +166,23 @@ def _pick(items: list[Any], names: frozenset[str]) -> Any:
     return found[0] if found else None
 
 
+def _beside(keep: Any, item: Any) -> float | None:
+    """How far ``item`` stands from a question's own "keep" button when it is beside it: in its row, or right above or
+    below it where a narrow question stacks its buttons. None when it is somewhere else on the page (a toolbar's
+    Delete behind the question)."""
+    kx, ky, kw, kh = keep.screen_rect
+    x, y, w, h = item.screen_rect
+    if min(kw, kh, w, h) <= 0:
+        return None
+    if ky <= y + h / 2 <= ky + kh:  # one row
+        gap = max(x - (kx + kw), kx - (x + w), 0)
+        return float(gap) if gap <= 3 * (kw + w) else None
+    if kx <= x + w / 2 <= kx + kw:  # one above the other
+        gap = max(y - (ky + kh), ky - (y + h), 0)
+        return float(gap) if gap <= 2 * kh else None
+    return None
+
+
 # --------------------------------------------------------------------------- acting on the window
 
 
@@ -216,6 +234,10 @@ class _Window:
     sent: bool = False  # a press that can delete or save went to the app: from here on only the calendar says what is so
     doubt: bool = False  # one of those raised an error: it may have worked or not
     unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
+    answer_at: float = 0.0  # when the app's own question was last answered (``DOUBT_S``: it may still be closing)
+    answers: int = 0  # how many answers were pressed
+    began: float = 0.0  # when ``delete`` began, and when Delete was pressed: for the log's timings
+    deleted_at: float = 0.0
     was: cc.Spot | None = None  # the event at its place and the calendar around it, before Delete was pressed
     card_seen: tuple[int, int] = (0, 0)  # of the card as it was read before: how much of it the last reading had
 
@@ -399,8 +421,11 @@ class _Window:
     def delete(self) -> str:
         """"" once Delete was pressed and the event left the page, "told" / "series" when the app said something the
         user was not asked about (nothing is deleted then); raises ``Stuck``."""
+        self.began = time.monotonic()
         self.was = self.spot()
         card = self.open()
+        log.info("%s: delete: the event's card was read %.1f s after the start (%d thing(s))", NAME,
+                 time.monotonic() - self.began, len(card))
         found = self.facts(card)
         if found.guests and not self.plan.get("guests"):
             return "told"
@@ -414,6 +439,9 @@ class _Window:
         items = self.read()
         before = self.keys(items)
         self.commit(button, "Delete")
+        self.deleted_at = time.monotonic()
+        log.info("%s: delete: Delete (a %s) was pressed %.1f s after the start", NAME, button.role,
+                 self.deleted_at - self.began)
         return self._answer(before)
 
     def spot(self) -> cc.Spot | None:
@@ -430,21 +458,33 @@ class _Window:
         before = self.keys(self.read())
         if self.hands.press(more) is False:
             return None
-        shown: list[Any] = [None]  # the menu's items as the reading before had them
+        began = time.monotonic()
+        shown: list[Any] = [None, 0]  # the menu's items as the reading before had them, and how often in a row
+        last: list[Any] = [[]]
 
         def ready(now: list[Any]) -> Any:
-            fresh = self.new(now, before)
+            fresh = last[0] = self.new(now, before)
             found = self._menu_delete(fresh)
             if found is not None:
                 return found
-            items = self.keys([i for i in fresh if i.role == "menuitem"])
-            steady, shown[0] = bool(items) and items == shown[0], items
-            return len(items) if steady else None  # it is open, the same twice, and has no Delete: no more waiting
+            listed = [i for i in fresh if i.role == "menuitem"]
+            # A menu whose items are no menu items (the real Teams' More, 25 Dec 2026: the wait went on to its end
+            # though nothing of it said Delete) is judged by everything that is new, and has to be the same once more.
+            items = self.keys(listed or fresh)
+            shown[1] = shown[1] + 1 if items and items == shown[0] else 0
+            shown[0] = items
+            # It is open, the same twice (three times for what is not a menu item), and has no Delete: no more waiting.
+            return len(items) if shown[1] >= (1 if listed else 2) else None
 
         found = self.until(ready, OPEN_S / 2)
-        if isinstance(found, int):
+        if found is None or isinstance(found, int):
             # On 24 Dec 2026 the real Teams' menu had none: the wait went on to its end (1.25 s) all the same.
-            log.info("%s: the event's More menu has %d item(s) and no Delete", NAME, found)
+            roles = Counter(str(i.role) for i in last[0])
+            log.info("%s: the event's More menu has %d item(s) and no Delete", NAME, found or 0)
+            log.info("%s: delete: after More, %d new thing(s) (%s), %s, %.1f s", NAME, len(last[0]),
+                     ", ".join(f"{role} {n}" for role, n in roles.most_common(5)) or "nothing",
+                     "the same in the readings" if found is not None else "still changing or nothing at the end of the wait",
+                     time.monotonic() - began)
             return None
         return found
 
@@ -463,10 +503,17 @@ class _Window:
         before = self.keys(self.read())
         if self.hands.press(way) is False:
             return None
+        began = time.monotonic()
         found = self.until(lambda now: _pick(self.new(now, before), _DELETE | _CANCEL), OPEN_S)
+        # How long the app took to show the event's own page with its Delete (the real Teams: about two seconds between
+        # the press that opens it and the press on its Delete, 25 Dec 2026), and how long its fields took to read.
+        shown = time.monotonic()
         if found is None:
+            log.info("%s: delete: the event's own page showed no Delete in %.1f s", NAME, shown - began)
             return None
         values = [str(e.value or "") for e in self.hands.fields(self.hwnd) if e.role in ("field", "combobox")]
+        log.info("%s: delete: the event's own page showed its Delete (a %s) after %.1f s; its fields were read in %.1f s",
+                 NAME, found.role, shown - began, time.monotonic() - shown)
         named = any(normalize(v) == normalize(self.title) for v in values) or any(
             cc.title_in(i.name, self.title) for i in self.new(self.page.items, before))
         return found if named else None
@@ -504,11 +551,19 @@ class _Window:
                 if not taken or choice.role != "radio":
                     time.sleep(GAP_S)
                     continue
-            agree = _pick([i for i in fresh if i is not keep], _AGREE | _CANCEL)
-            if agree is not None and (keep is not None or _tells(agree)):
+            agree, near, could = self._the_answer(self.new(items, before), fresh, keep)
+            held = agree is not None and time.monotonic() - self.answer_at < DOUBT_S
+            if agree is not None and not held and (keep is not None or _tells(agree)):
+                self.answers += 1
+                log.info("%s: delete: answer %d to the app's own question, %.1f s after Delete: a %s of %d word(s), %s; "
+                         "%d thing(s) there could be the answer, %d new on the page", NAME, self.answers,
+                         time.monotonic() - self.deleted_at, agree.role, len(agree.name.split()),
+                         "no keep button" if keep is None else "beside its keep button" if near else
+                         "not beside its keep button", could, len(fresh))
                 sure = self.commit(agree, "Delete in the app's own question")
                 if self.taken(agree, sure, before, once=_tells(agree)) or self.away():
                     self.answered(agree)
+                    self.answer_at = time.monotonic()
                 last, off = time.monotonic(), 0
                 time.sleep(GAP_S)
                 continue
@@ -518,6 +573,23 @@ class _Window:
                 return ""
             time.sleep(GAP_S)
         return ""
+
+    def _the_answer(self, new: list[Any], fresh: list[Any], keep: Any) -> tuple[Any, bool, int]:
+        """(the control that answers the app's own question with yes, whether it stands beside the question's "keep"
+        button, how many things could be it). Where the question has a keep button and something that says yes
+        stands beside it, only that is its answer: once it was pressed, nothing else of that name on the page is (the
+        Delete of the event's own page behind the question, which reads as new when the page moves under the
+        question). On 25 Dec 2026 the real Teams was pressed three times for one deletion: the page's Delete, and two
+        "answers" a quarter of a second apart, the last of which the app gave an error for. ``new``: everything new
+        since Delete was pressed, the answers that were given among it; ``fresh``: without them."""
+        could = _named([i for i in fresh if i is not keep], _AGREE | _CANCEL)
+        if keep is not None:
+            asked = sorted(((gap, n, i) for n, i in enumerate(_named([i for i in new if i is not keep], _AGREE | _CANCEL))
+                            if (gap := _beside(keep, i)) is not None), key=lambda g: (g[2].role == "text", g[0], g[1]))
+            if asked:  # the question's own answers, given or not
+                open_ = [i for _gap, _n, i in asked if any(i is c for c in could)]
+                return (open_[0] if open_ else None), True, len(could)
+        return _pick(could, _AGREE | _CANCEL), False, len(could)
 
     def answered(self, *answers: Any) -> None:
         """These answers were given and are not given again: the controls themselves, and the bare text inside each,
@@ -550,6 +622,7 @@ class _Window:
         self.end = time.monotonic() + (self.seconds or ACT_S)
         self.doubt = self.left = False
         self.pressed, self.unsure = set(), set()
+        self.answer_at = 0.0
         return True
 
     # -- change

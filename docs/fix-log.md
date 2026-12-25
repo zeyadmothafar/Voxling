@@ -16,7 +16,7 @@ updated.
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
-fifth review's fixes; reviewed six times; since the fourth review a guest card is approved
+fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed six times; since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -794,6 +794,15 @@ The whole suite as one run, one process, on the tip with the gate, the crash fix
 of `main`'s that starts a hidden Word of its own and stopped with "Word is already open, so a private test copy
 cannot be started": a Word was open on the PC at that moment. Nothing of this branch is in it.
 
+**`main` at `03e3738` merged in after that** (Teams: the Calendar view from any view with no click, a deletion that
+answers once). Git merged every file by itself but the string list, which was rebuilt (`--extract`; 3,173 strings,
+`--check --strict` clean, no new key). `win/uia.py` holds both sides: `main`'s new part and this branch's
+`_page_first`. On the merge: every test file of Teams, the
+calendars, guests, people, the window reader, the real checks, the strings, the budgets, Enter, typing and safety
+(some ninety files), 4,798 passed, 19 skipped; the catalogue at 7,797 of 7,797 bytes and the live instruction at
+25,176 of 25,200. The whole suite as one run on this merge runs as it is committed: its counts come in a commit of
+this entry alone.
+
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
 failed; with their requests saying the address they pass, run again with their file); the voice, job, runner and question
@@ -843,12 +852,15 @@ suggestions of Teams' people picker; both wait for the session that owns the Tea
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `2b792bb`; merged
-into main in `cfbdb26` and pushed; full suite on merged main: 14,276 passed, 1 failed under load that passes alone).
-Tried in the real Teams app on 25 Dec 2026 with no click sent: the event was made and found on its day in 7.9 s, and
-deleted and seen gone in 8.7 s. Still open: the check's own later look after Delete says "not known"; opening the
-Calendar view from another view of Teams has not been tried on the real Teams (it showed the calendar each time);
-Teams in a browser does not make an event yet. How it got there: the main session ran the check against the real Teams
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `50246c1`; merged
+into main in `cfbdb26` and `90a3b81` and pushed; full suite on merged main: 14,337 passed, none failed). Tried in the
+real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps: from the Calls view the Calendar view
+opened in 3.5 s by the Calendar button's own Toggle (Teams' own links for the Calendar opened nothing there); the event
+was made and found on its day in 8.9 s, deleted with one answer to the app's question and seen gone in 7.4 s, and the
+check's later look said "not there". Still open, from a review of `2b792bb..50246c1` (stand-ins only, and not new in
+that range): a deletion does not read the app's question before it answers, so a meeting with attendees can have its
+cancellation sent, or a whole series deleted, on a yes that was for one plain event; and Teams in a browser does not
+make an event yet. How it got there: the main session ran the check against the real Teams
 three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
@@ -1590,6 +1602,140 @@ branch as it was)
     not list last hold nothing unless they say that they are a dialog or have a question's answers by name.
     *Not known:* what on the real page has the shape (the next probe says), and whether anything that is always on
     the real page covers an event or the toolbar; if it did, `box.held` would be true again in the probe.
+  - *The real run of `2b792bb` (25 Dec 05:25): the false hold is gone; the Calendar's link could not be tried.* The
+    probe said `box` held false, a list of one item, 28 x 28 (a menu and its one menu item above the hours), and the
+    whole app part made, showed and deleted its event with no click. The Teams app came up on its Calendar view again
+    after its window was shut, so the Calendar's own link had nothing to show. **`--probe --only app
+    --from-another-view`** (result version 11): a step `app_away` first hands the new Teams its own link for a view
+    that is not the Calendar (its Calls, then its Files), believes it only when two readings in a row show no
+    calendar, and only then does what `--calendar-link` does. Not the Chat or the Activity view: a chat that is
+    opened can tell the person who wrote in it that it was read. The calendar step of a probe now writes how the view
+    came to show (`calendar_link`, `calendar_way`, `calendar_ways`) and after how long (`show_s`). A message that
+    Teams shows for a link is told (`held`, `left_open`), nothing is pressed in it and nothing more is handed; when the
+    calendar does not come back the result says so (`left_as`). The guard lets a view link through only in that step
+    of that run, to the new Teams itself, each once; and of Teams' own links it now lets through only the bare one
+    that starts it, a new event's form and the Calendar (a chat's, a call's or another app's link is refused in every
+    run). *Not known:* whether Teams takes either view link (the ids are those of its Calls and Files apps; the last
+    part of each link is a guess), and what it shows for one it does not take.
+  - *The check's own look after Delete said "unknown" in every real run (24 and 25 Dec), and the delete's own look
+    "absent".* The real week folds events away ("+N more", four in view; no day headings and no hour marks are read,
+    so none can be placed on a day or over the hours) and its view switch is one button the skill does not take, so
+    a look that only has the page after Delete can not say "not there": the event may be behind a fold. The delete
+    skill's own look can, because it has the page from before Delete (`calendar_check.Spot`): the very view (unit,
+    days, scroll), every other event still listed, the event not at its place and not on its day, and the number of
+    other events plus the numbers of the "+N more" unchanged, twice in a row. An event that was only folded away
+    raises a "+N" by one, and one that took a freed place lowers one by one: the sum holds only when exactly this
+    event left. The check's `*_gone` look had no such page. Now its own look before Delete keeps one
+    (`calendar_check.spot_on`: only for one event of that title, day and start, in view, with another event on the
+    page) and the look after Delete is handed it, once. The stand-in failed as the real app did first: a week with
+    "+2 more" and no Day view gave "absent (step place)" from the skill and "unknown" from the check; now "ok", and
+    the result says how (`by: place`, `place_from_before`, `place_kept`; result version 12; the page itself is never
+    written). *What stays "Not known", and should:* a question asked later with no page from before; an event that
+    was itself out of view or folded before Delete; a page where one more event is folded away afterwards (it may
+    be this one), where another event left or came, or that is scrolled or showing other days; a month. No fold is
+    ever taken as not holding the event without that proof. Six removals of the rule's parts are each noticed.
+  - *Three presses on Delete, the last one answered with an error (every real run of 24 and 25 Dec).* The trail:
+    own event 0.44 s, More 1.69, Open 3.25, Delete 5.38 ok, Delete 5.48 ok, Delete 5.73 "raised". The first is the
+    Delete of the event's own page. The second and third were both made by `calendar_change._answer` as answers to
+    Teams' own question, on two controls that differ in kind or in name (an answer that was given is not given
+    again by kind and name). Which was the question's own the result can not say (kinds only). Two readings fit, and
+    each is stood in for (`tests/test_teams_calendar_delete.py`, `Toolbar`: the page's Delete is a menu item of its
+    toolbar, the question's a button): the page moves under the question, its own Delete reads as new and is listed
+    first, so it was pressed again behind the question and the question's real answer came third and "raised" as the
+    question died; or the question's answer came second and the page's Delete, new while the question closed, third.
+    Both stand-ins gave three presses before. **Now:** where the question has a "keep" button and something that
+    says yes stands beside it (in its row, or stacked right above or below it), only that is its answer
+    (`_the_answer`, `_beside`), and once it was pressed nothing else of that name is; and after any answer that was
+    taken, nothing more of that kind is pressed for `DOUBT_S` (the question may still be closing). Both stand-ins:
+    two presses, no error. A question whose own answer takes the press and stays open is left at that: the calendar
+    then says that the event is still there. In real Chrome, Edge and Brave the delete and move cases pass as before
+    (`tests/test_calendar_change_real.py`).
+    *Its wait.* 2.1 s lay between the press that opens the event's own page and the press on its Delete. Voxling's
+    own part of that is one reading of the fields (0.18 s in the run) and two readings of the page (0.11 s each);
+    the rest is Teams drawing the page, which the press waits for and can not shorten. And 1.5 s lay between More
+    and Open: the menu showed no Delete, and the wait for one went on to its end (1.25 s) although a fix of 24 Dec
+    ends it once the menu reads the same twice: that fix counted menu items only, and the log line it writes was
+    not in the real run's log, so the real menu's items are something else, or nothing new showed at all. Now
+    everything that is new after More is judged (the same three times in a row where it is no menu item).
+    The log now says where a deletion's time goes, in counts and seconds only: when the card was read, what showed
+    after More (how many, of which kinds, whether it was the same in the readings, after how long), after how long
+    the event's own page showed its Delete and how long its fields took, when Delete was pressed, and for every
+    answer its kind, its number of words, whether it stood beside the keep button, how many things could have been
+    the answer and how many were new. *Not known:* which of the two readings was the real one (the next run's log
+    says: "beside its keep button", and whether a second answer is asked for at all), what the real More menu
+    shows, and whether the real question's Cancel stands beside its Delete (if not, the old choice is made, with
+    the hold).
+  - *The web run's findings, now that no click is sent.* The one real run in a browser (`real-teams-8-web.json`, on
+    `a2f92d6`) opened the Calendar view of its own tab by the one sent click, made the event through Teams' link in a
+    second tab, and then saw it on no look. Since `5533ea3` no click is sent, and the real Teams' Calendar button
+    takes a press and does nothing, in a browser too. So today: the web part of the check stops at `web_calendar`
+    ("could not be opened without clicking") before anything is made, which is safe; `--probe-new` never gets to
+    press New event, because the probe's calendar step fails first (a stand-in that opens on Teams' home with a
+    dead Calendar button shows it); and a make in a browser ends "saved, not seen there" unless the tab already
+    shows the calendar (the hidden-browser cases `tab_click_calendar` and `show_by_clicks` say so). **`--probe --only
+    web --calendar-address`** (result version 13): the check opens its own tab at the Calendar's address (Teams'
+    own Calendar link behind the page's "#", as the link of a new event's form is, which the real Teams in Chrome
+    took) instead of Teams' home, and its calendar step writes `by_address` (shown with nothing pressed), `show_s`
+    and the ways it tried. With `--probe-new` in the same run, New event is then pressed once and shut again as
+    before. Only a probe may open that address, only in a tab of its own (never with `--use-open-tab`), never a run
+    that makes: a full web run with it would show the calendar in the first tab, save through the link in a second
+    one, and then have no way to look in the tab in front, so its event would be left behind. *Not known:* whether
+    the real Teams shows its calendar for that address (it may show its home, or a page that asks to open the app).
+    *What follows from the answer, and is not built:* if it does, a look in a browser can open the Calendar in a tab
+    of Voxling's own (a new tab, since an address can not be typed into a tab without keys) where today it can only
+    say "saved, not seen there"; if it does not, Teams in a browser stays at that answer whenever its tab is on
+    another view. The three questions of the web run stand as answered on `1314bdf` (which tab a look read is
+    written after every step; where an event of the check's own title was seen, by day and time; the browser's week
+    had no "more" names).
+  - *From another view the Calendar view did not open (the real run of `f57109e`, 25 Dec 05:49; on the branch, not
+    merged, not tried on the real Teams).* From Teams' Calls view the Calendar's own link changed the window and no
+    calendar was read in the look's 2.5 s; the Calendar button answered "ok" to the press and the window stayed as
+    it was; the look ended after 4.7 s with "could not be opened without clicking". With Teams on its Calendar view
+    everything works; from any other view (the common case) the event is saved and not seen. *What a real browser
+    showed* (`tests/test_teams_calendar_ways_real.py`, a page of the test's own in Chrome, Edge and Brave on a hidden
+    desktop): a button that stays pressed (`aria-pressed`) lists Toggle and **no Invoke**; the press of UI Automation
+    is answered "ok" by its default action and the page gets nothing; its Toggle reaches the page. The same for a
+    button that opens something (Expand). That is exactly what the real button did, and the hands never asked for
+    Toggle after that "ok" (`UIAElements._act_invoke` stops at the first way that answers). *What the look does now,
+    with no click and no key:* (1) the link as before; (2) the Calendar button's own actions each asked for by itself:
+    press, Toggle, Select, Expand, the ones the button lists first where it lists no Invoke
+    (`WindowReader.patterns`), on a second button too; (3) the same on what wraps the button at its own place and
+    on what it wraps there (`UIAElements.kin`: a box in a box, of which one takes the action), at most `OWN_TRIES`
+    (12) actions that went through, each given 0.9 s to change the window (one the control does not list costs
+    nothing); (4) where Teams was handed its link and still shows no calendar, up to `LATE_S` (8 s, and never more
+    than the look has) more with nothing pressed, since the app's first drawing of its calendar took about ten
+    seconds on 24 Dec. The way that opened it is remembered for the app and comes first the next time; a link that
+    was seen to need longer gets that time at once. Every one of these goes through the look's one gate
+    (`_Looker.hit`): nothing while a dialog, a form, a question or a box is open, only the calendar's own button
+    by name and place, and the pressing ends where something opens or the window changes. *The keyboard* is built
+    and **off** (`SENT_KEYS = False`, pinned by a test): the focus put on the Calendar button by UI Automation, the
+    page read again, and Space posted to the button's own window only when two readings in a row say the focus is
+    on that very button (`WindowReader.key`, `_post_key`). Never Enter (in a chat's box it sends what is written
+    there). Never Teams' Ctrl+number shortcut: a key that is posted to a window can carry no Ctrl (the window reads
+    Ctrl from the keyboard itself), so it would arrive as a bare digit, and sending real key strokes to whatever is
+    in front is not something a look may do. In the three browsers a posted Space reached the focused button of a
+    window that was not in front, moved the focus there from a text box first, and was not posted at all where the
+    text box took the focus back; nothing was ever typed into the box. *What can not be ruled out for the key:* the
+    app moving its focus between the last reading and the key. *The probe* (result version 14):
+    `--probe --only app --from-another-view --calendar-ways [--keys] [--calendar-back]` tries each way once, each
+    from the other view (Teams is handed its Calls link before each, and the view is let settle): the link with the
+    page read 1, 2, 4, 8 and 12 s after it (`readings`: items, view, changed); each own action the button lists and
+    each that what wraps it lists; with `--keys` the keyboard once; then the other forms of the link, which are only
+    what Microsoft's documentation of Teams deep links gives (the entity link without its last part, and both with
+    `msteams://teams.microsoft.com/...`; the documentation has no `l/calendar` link and none that is said to open
+    the Calendar view; its `l/app/<id>` form opens an install dialog and is never handed). It writes what the
+    button is made of (`button.patterns`, `kin`, its place in the bar, whether it says a shortcut), which ways
+    opened the calendar and after how many seconds (`worked`, `calendar_s`), and it ends at the first thing Teams
+    opens (`left_open`). `--calendar-back` opens the Calendar once more at the end by the first way that worked;
+    otherwise `left_as` says where Teams is left. The check's guard has every new action in front of it (a test
+    pins that no method of the reader goes past by its name): wrappers and the keyboard for the app's own Calendar
+    button alone, the keyboard only in the probe's one trial and only with `--keys`, Space alone, each other form
+    of the link twice at most and only in that step. *Measured on stand-ins:* a calendar that comes 0.5 s after the
+    link is found (before: "not known" after the press); a button that takes Toggle alone is opened by it with no
+    press first. 25 tests of the look and 9 of the probe failed first on the code of that day (22 of the first 24
+    did; two say that nothing is done). *Not known:* what the real button lists, whether the link only needs longer
+    (and how long), and whether the real Teams' window takes a posted key at all (it is a WebView2 window, not a
+    browser's). If the keyboard turns out to be the only way, turning it on is one constant and its test.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
