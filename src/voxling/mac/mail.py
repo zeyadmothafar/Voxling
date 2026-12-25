@@ -14,7 +14,7 @@ from ..core.text import N_, fmt, marked
 from .actions import MacActionError
 from .people import find_people, shown
 
-MAX_TEXT = 1200
+MAX_LINK = 2048  # characters; an Arabic letter takes six of them
 _REQUEST = re.compile(
     r"^(?:(?:okay|ok|sure),?\s+)?(?:(?:please|can you|could you|i want you to)\s+)?"
     r"(?:(?:write|draft|compose|prepare|open|create|start|make|send)\s+(?:(?:a|an|the|new)\s+)*e-?mail(?:\s+draft)?\s+to"
@@ -83,7 +83,7 @@ def match_mail(text: str, said: str = "") -> MailDraft | None:
         if any(guest.options or guest.address for guest in guests.resolve(names.strip(" ,.!?"), lines=(text,))):
             raise
         return None
-    if len(subject) > 255 or len(words) > MAX_TEXT:
+    if len(subject) > 255:
         raise MacActionError(N_("This is too long for a draft link. Open the draft first and write the text there."))
     if any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in subject + words):
         raise MacActionError(N_("Enter the email request on a single line."))
@@ -95,19 +95,19 @@ def match_mail(text: str, said: str = "") -> MailDraft | None:
 
 
 def _link(service: str, to: list[str], subject: str, body: str) -> str:
-    if service != "app":
-        from ..skills.web import Refused
-        from ..skills.webmail import compose_plan
-
-        try:
-            url, later = compose_plan(service, {"to": to, "subject": subject, "body": body})
-        except Refused as exc:
-            raise MacActionError(str(exc)) from None
-        if later:
-            raise MacActionError(N_("This is too long for a draft link. Open the draft first and write the text there."))
-        return url
-    fields = "&".join(f"{name}={quote(value, safe='')}" for name, value in (("subject", subject), ("body", body)) if value)
-    return "mailto:" + ",".join(quote(a, safe="@") for a in to) + ("?" + fields if fields else "")
+    """The address that opens the draft (the ones of ``skills.webmail.SERVICES``, which fills in a page the Mac can't)."""
+    names = {"to": ",".join(to), "su" if service == "gmail" else "subject": subject, "body": body}
+    if service == "app":
+        names.pop("to")
+        start = "mailto:" + ",".join(quote(a, safe="@") for a in to)
+    else:
+        start = "{}://{}{}".format(*_TARGETS[service])
+    fixed = "view=cm&fs=1&" if service == "gmail" else ""
+    fields = fixed + "&".join(f"{name}={quote(value, safe='@,')}" for name, value in names.items() if value)
+    url = start + ("?" + fields if fields else "")
+    if len(url) > MAX_LINK:
+        raise MacActionError(N_("This is too long for a draft link. Open the draft first and write the text there."))
+    return url
 
 
 def _open(url: str) -> bool:

@@ -94,6 +94,15 @@ def test_gmail_and_outlook_open_their_own_page():
     assert outlook.url == "https://outlook.office.com/mail/deeplink/compose?to=sara@example.com&subject=lunch"
 
 
+def test_arabic_text_goes_in_and_a_long_one_is_refused():
+    from urllib.parse import parse_qs, urlsplit
+
+    draft = jobs.match_local("email Sara about الغداء saying نلتقي الساعة الثانية in Gmail")
+    assert parse_qs(urlsplit(draft.url).query)["body"] == ["نلتقي الساعة الثانية"]
+    with pytest.raises(MacActionError, match="too long"):
+        jobs.match_local("email Sara saying " + "نص " * 400)
+
+
 @pytest.mark.parametrize("text", ["write an email to my boss about a raise", "email etiquette tips",
                                   "how do I write an email to Sara"])
 def test_a_question_about_email_stays_a_question(text):
