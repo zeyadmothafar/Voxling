@@ -830,7 +830,7 @@ def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
 
     what = " ".join(str(pc.what or "").split()).replace('"', "'")
     card = guest_card.of(pc.request)
-    if card is None and pc.aloud:  # whom it reaches stands in its detail: never only its title
+    if card is None and getattr(pc, "aloud", False):  # whom it reaches stands in its detail: never only its title
         why = " ".join(str(pc.why or "").split()).replace('"', "'")
         return f"{what}: {why}"[:4000], ASK_WHOLE
     if card is None:

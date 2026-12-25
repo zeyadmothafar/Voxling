@@ -15,7 +15,9 @@ updated.
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
 Status: Fixed on stand-ins, never tried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
-whole suite at `1656273`, in four parts at once: 16,527 passed, 38 skipped, none failed).
+with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
+without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
+`test_skills_apps` (`apps.install`), which also fails on `main`).
 
 **Seen.** 25 Dec 2026, about 15:19: a guest was asked for on an event in the Teams calendar. `office.calendar_event` ran 4.5 s and
 failed. A new Teams event with a guest had worked.
