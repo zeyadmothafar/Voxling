@@ -43,6 +43,7 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
         got, others = result[name], [OLD] if name == "with a guest" else []
         assert got["form"] == ["right", "2027-01-08", "19:00"], (name, got)
         assert got["added"] is True and got["people"] == sorted([*others, SAM]) and got["left in the box"] == "", (name, got)
+        assert got["sends"] == 2 and "Invoke" in got["its actions"] and "ExpandCollapse" not in got["its actions"], (name, got)
         assert got["button"] == "Send" and got["before"] == others and "SENT" not in got["title"], (name, got)
         # With somebody else in the box and no Remove it is never emptied: the form is left without saving instead.
         assert got["taken out"] is (not others) and got["people after"] == ([OLD, SAM] if others else []), (name, got)
@@ -84,7 +85,9 @@ def _inner(out: Path, exe: str) -> int:
             try:
                 got["added"] = event.add_guest(SAM)
                 event.form.added = [SAM]
-                got["button"] = getattr(event.until(event.button, tg.GUEST_S), "name", "")
+                send = event.until(event.button, tg.GUEST_S)
+                got["button"], got["its actions"] = getattr(send, "name", ""), hands.patterns(send) if send is not None else []
+                got["sends"] = sum(1 for i in event.read() if i.name == "Send")
                 got["left in the box"], got["people"] = event.holds(event.box()), sorted(event.pills)
                 got["taken out"] = event.take_out(SAM)
                 event.box()

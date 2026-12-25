@@ -36,7 +36,7 @@ def shape(request, monkeypatch):
 def alone(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "store_path", lambda: tmp_path / "people.json")
     P.PeopleStore().add(P.Person("Sara Ahmed", SARA))
-    for name, value in (("PICK_S", 0.05), ("GUEST_S", 0.05), ("FILL_S", 3.0), ("SEND_S", 2.0), ("BACK_S", 2.0), ("SHUT_S", 1.0)):
+    for name, value in (("PICK_S", 0.05), ("GUEST_S", 0.4), ("FILL_S", 3.0), ("SEND_S", 2.0), ("BACK_S", 2.0), ("SHUT_S", 1.0)):
         monkeypatch.setattr(tg, name, value)
     monkeypatch.setattr(ch, "EDIT_S", 0.01)
     guest_field.forget()
@@ -479,6 +479,36 @@ def test_a_card_that_only_counts_is_followed_by_the_events_page(monkeypatch):
     cal = GuestWindow([LATE], card="count")
     out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
     assert out["verified"] is True and cal.new is None and len(cal.sent) == 1, out
+
+
+def test_send_is_the_button_and_never_the_one_that_opens_its_options(monkeypatch):
+    """25 Dec 2026, the third real check: the guest was in, and two buttons called "Send" were there, so none was found."""
+    cal = GuestWindow([LATE], made=True)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))] and cal.done.count("Save") == 1, out
+
+
+def test_two_plain_sends_stop_it(monkeypatch):
+    cal = GuestWindow([LATE], made=True, sends=2)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert not out["ok"] and "no one Send or Save" in out["summary"] and untouched(cal), out
+
+
+def test_a_send_that_only_opens_its_options_is_none(monkeypatch):
+    cal = GuestWindow([LATE], made=True, sends=0)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert not out["ok"] and "no one Send or Save" in out["summary"] and untouched(cal), out
+
+
+@pytest.mark.parametrize("veils", [False, True])
+def test_what_teams_asks_after_send_is_told_and_never_answered(monkeypatch, veils):
+    """Who gets the update is the user's to say. The stand-in fails the test when anything in the question is pressed."""
+    asks = ("Who should get the update?", "Everyone", "Only the ones who were added")
+    cal = GuestWindow([LATE], question=asks, veils=veils)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out.get("verified") is not True and out["data"]["added"] == [] and not cal.sent and cal.new is not None, out
+    assert all(a in out["summary"] for a in asks) and "Voxling pressed nothing in it" in out["summary"] and "Never say it is done" in out["summary"]
+    assert "Added" not in out["summary"] and cal.done[-1] == "Save"  # nothing after Send: the form is not shut either
 
 
 def test_a_form_that_stays_open_after_send_is_not_confirmed(monkeypatch):
