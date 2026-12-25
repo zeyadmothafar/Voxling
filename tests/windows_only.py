@@ -18,6 +18,7 @@ _CLI = "command-line apps run in Windows Job Objects"
 _TIMING = "the Windows conversation reading the Windows screen while it works; its timing is made for Windows' clock"
 _CALENDARS = "reads a calendar through UI Automation; its waits are made for Windows' clock"
 _FONTS = "the layout of the Windows windows, measured in Windows' fonts"
+_OPEN_FILES = "asks through COM which files Word, Excel and PowerPoint have open"
 _OUTLOOK = "Outlook's object model, through COM"
 
 WINDOWS_ONLY: dict[str, dict[str, str]] = {
@@ -44,6 +45,8 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
         "test_unzip_from_a_protected_folder_asks_and_is_never_skipped": _FOLDERS},
     "test_calendar_change.py": {"test_outlook_deletes_through_its_object_model_after_one_question": _OUTLOOK},
     "test_calendar_check.py": {"test_after_save_the_event_is_looked_up_on_its_day_and_hour": _CALENDARS},
+    "test_chart_count_layout_save.py": {
+        "test_save_it_and_attach_it_to_an_outlook_email_is_one_job": _OPEN_FILES},
     "test_command_results.py": dict.fromkeys((
         "test_a_check_must_only_read", "test_anything_else_is_not_counted_as_only_reading"), _SHELLS),
     "test_connections_ui.py": dict.fromkeys((
@@ -68,6 +71,12 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
         "test_after_an_install_voxling_takes_the_new_path_and_tells_every_window",
         "test_the_path_is_read_from_the_registry_user_and_machine"), "the PATH in Windows' registry"),
     "test_installs.py": {"test_find_program_finds_a_real_one": _SHELLS},
+    "test_job_chains.py": dict.fromkeys((
+        "test_mail_with_files_finds_the_files_and_drafts_one_gmail_email",
+        "test_mail_with_files_goes_to_outlook_on_this_pc_unless_on_the_web", "test_mail_with_files_never_sends",
+        "test_mail_with_files_passes_an_unsaved_document_to_the_mail_skill_which_saves_it_first",
+        "test_mail_with_files_passes_on_a_failed_attachment_with_the_draft_still_open",
+        "test_mail_with_files_stops_when_the_user_declines_the_draft"), _OPEN_FILES),
     "test_live_job_reliability.py": {
         "test_a_file_in_a_profile_that_does_not_exist_says_how_to_name_the_users_own_folder": _FOLDERS},
     "test_live_screen.py": dict.fromkeys((
@@ -89,7 +98,9 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
     "test_save_place.py": {"test_the_runner_refuses_a_system_folder": _FOLDERS},
     "test_save_place_ui.py": {"test_the_receipt_offers_to_open_the_folder_of_a_saved_file": _PATHS},
     "test_screen_worker.py": {"test_screen_job_is_refused_in_show_me_how_and_can_be_stopped": _TIMING},
-    "test_skill_summaries.py": {"test_continue_after_the_documents_makes_nothing_twice": _DOCUMENTS},
+    "test_skill_summaries.py": {
+        "test_a_name_open_in_excel_is_read_from_excel_never_from_word": _OPEN_FILES,
+        "test_continue_after_the_documents_makes_nothing_twice": _DOCUMENTS},
     "test_skills_apps.py": {"test_skills_are_registered_in_the_apps_group": "installing programs with winget"},
     "test_skills_clipboard.py": dict.fromkeys((
         "test_screenshot_refuses_protected_paths_when_run", "test_screenshot_risk"), _FOLDERS),

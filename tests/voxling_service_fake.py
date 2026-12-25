@@ -253,7 +253,7 @@ def run(coro: Any, seconds: float = 20) -> Any:
         try:
             return await asyncio.wait_for(coro, seconds)
         finally:
-            for left in [o for o in gc.get_objects() if isinstance(o, asyncio.Transport)]:
+            for left in [o for o in gc.get_objects() if issubclass(type(o), asyncio.Transport)]:
                 if getattr(left, "_loop", None) is loop:
                     left.abort()
             await asyncio.sleep(0.01)
