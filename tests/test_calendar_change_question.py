@@ -32,9 +32,10 @@ class Ask(EventWindow):
     and nothing is deleted), None (nothing). ``header``: what the event's own page shows (its Delete has the effect
     "ask", its Close "shut"). ``later``: what shows once something of the question was pressed (a second question)."""
 
-    def __init__(self, *a, dlg=(), header=(), later=(), **k):
+    def __init__(self, *a, dlg=(), header=(), later=(), shift=0, **k):
         k.setdefault("modal", False)
         super().__init__(*a, **k)
+        self.shift = shift  # the event's own page moves down so far while the question is open: it reads as new
         self.dlg, self.header, self.later = list(dlg), list(header), list(later)
         self.log: list[str] = []  # what was pressed of the question, with its effect
         self.hidden, self.stash = 0, None  # "hide": the question closes and the page shows no events for some readings
@@ -55,8 +56,8 @@ class Ask(EventWindow):
             out.items.append(Element(3000 + len(out.items), role, name, rect=rect, screen_rect=rect, ref=ref))
 
         if self.editing is not None:
-            for role, name, rect, effect in self.header:
-                add(role, name, rect, ("hdr", name, effect))
+            for role, name, (x, y, w, h), effect in self.header:
+                add(role, name, (x, y + (self.shift if self.asking else 0), w, h), ("hdr", name, effect))
         if self.asking:
             own = (self.w(5), self.w(0), self.w(6), self.w(10), f"{self.w(7)}: 3")  # the stand-in's own question
             out.items = [i for i in out.items if not (1000 <= i.n < 3000 and i.name in own and i.screen_rect[1] in (400, 430, 480))]
@@ -338,3 +339,62 @@ def test_the_words_a_question_is_read_by():
         assert deleting(text), text
     for text in ("Discard changes?", "Leave the meeting?", "You have unsaved changes.", "Are you sure?"):
         assert not deleting(text), text
+
+
+# =========================================================================== D. which pair of buttons is the question
+
+
+NOTICE = [("text", "A new version of Teams is ready", (900, 100, 300, 22), None), ("button", "OK", (900, 130, 80, 30), "notice"),
+          ("button", "Close", (1000, 130, 80, 30), "notice")]
+PREVIEW = [("text", "Sam Example", (900, 100, 90, 22), None), ("text", "ok", (900, 130, 60, 22), "chat"),
+           ("button", "Dismiss", (1000, 130, 80, 30), "notice")]
+YES_NO = row("Delete event?", ("Yes", "gone"), ("No", "close"))
+PAIRS = {
+    "a notice with OK and Close, listed first": (NOTICE + PLAIN, "Delete->gone"),
+    "a notice with OK and Close, listed last": (PLAIN + NOTICE, "Delete->gone"),
+    "a notice listed first, a question with Yes and No": (NOTICE + YES_NO, "Yes->gone"),
+    "a notice listed last, a question with Yes and No": (YES_NO + NOTICE, "Yes->gone"),
+    "two questions' worth of Delete and Close: the one listed last": (
+        [("button", "Delete", (900, 130, 80, 30), "notice"), ("button", "Close", (1000, 130, 80, 30), "notice")] + PLAIN, "Delete->gone"),
+    "words that do not speak of deleting, and a notice listed last": (
+        row("Are you sure?", ("Delete", "gone"), ("Cancel", "close")) + NOTICE, "Delete->gone"),
+    "a Delete and a Close listed first, and words that do not speak of deleting": (
+        [("button", "Delete", (900, 130, 80, 30), "notice"), ("button", "Close", (1000, 130, 80, 30), "notice")]
+        + row("Are you sure?", ("Delete", "gone"), ("Cancel", "close")), "Delete->gone"),
+    "a text that says Delete beside Dismiss, listed last": (
+        row("Are you sure?", ("Delete", "gone"), ("Cancel", "close"))
+        + [("text", "Delete", (900, 130, 60, 22), "chat"), ("button", "Dismiss", (1000, 130, 80, 30), "notice")], "Delete->gone"),
+    "a notice with Dismiss alone, listed first": (NOTICE[:1] + PREVIEW[2:] + PLAIN, "Delete->gone"),
+    "a message's preview that says ok, beside Dismiss": (PREVIEW + PLAIN, "Delete->gone"),
+    "a text that says Delete nearer to Cancel than the button": (
+        [("text", "Delete event?", (300, 380, 400, 22), None), ("text", "Delete", (300, 480, 160, 30), "chat"),
+         ("button", "Cancel", (470, 480, 160, 30), "close"), ("button", "Delete", (640, 480, 160, 30), "gone")], "Delete->gone"),
+}
+
+
+@pytest.mark.parametrize("case", PAIRS, ids=list(PAIRS))
+def test_the_question_is_the_pair_that_says_what_it_does_and_its_answer_is_a_button(monkeypatch, case):
+    """The keep button was the first one listed, and only what stood beside it counted: a notice's OK was pressed and
+    the question never answered; a message's preview got its text pressed (the review's probes)."""
+    dlg, want = PAIRS[case]
+    cal, desk, out = delete(monkeypatch, dlg=dlg)
+    assert cal.log == [want] and out["verified"] is True and len(cal.deleted) == 1, (cal.log, out["summary"])
+
+
+def test_the_pages_own_delete_that_moved_under_the_question_is_not_pressed_again(monkeypatch):
+    page = [("button", "Delete", (700, 60, 60, 30), "ask"), ("button", "Close", (770, 60, 60, 30), "shut")]
+    cal, desk, out = delete(monkeypatch, where="page of its own", header=page, shift=16, dlg=PLAIN)
+    assert cal.pressed.count("hdr:Delete") == 1 and "hdr:Close" not in cal.pressed and cal.log == ["Delete->gone"], cal.pressed
+    assert out["verified"] is True
+
+
+def test_a_preview_or_a_notice_alone_is_no_question(monkeypatch):
+    for dlg in (PREVIEW, NOTICE):
+        cal, desk, out = delete(monkeypatch, dlg=dlg)
+        assert cal.log == [] and not cal.deleted and out.get("verified") is not True, (cal.log, out["summary"])
+
+
+def test_a_question_that_tells_people_is_kept_with_its_own_button_not_a_notices(monkeypatch):
+    dlg = NOTICE + row("A cancellation will be sent to 3 people.", ("Delete", "mail"), ("Cancel", "close"))
+    cal, desk, out = delete(monkeypatch, dlg=dlg)
+    assert cal.log == ["Cancel->close"] and cal.told == [] and out["status"] == "asking", (cal.log, out["summary"])
