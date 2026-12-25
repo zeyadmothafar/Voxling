@@ -84,7 +84,6 @@ _SW_HIDE = 0
 _EXTRA_REASONS: dict[str, str] = {
     "registry": N_("it looks like a command that changes system-wide settings in the registry"),  # tr: the end of "Voxling will not run this because {reason}."
     "persist": N_("it looks like a command that makes a program start on its own or creates a service"),  # tr: the end of "Voxling will not run this because {reason}."
-    "credentials": N_("it looks like a command that reads saved passwords or other credentials"),  # tr: the end of "Voxling will not run this because {reason}."
     "logs": N_("it looks like a command that clears or turns off the Windows event logs"),  # tr: the end of "Voxling will not run this because {reason}."
     "encoded": N_("it runs hidden, encoded code"),  # tr: the end of "Voxling will not run this because {reason}."
 }

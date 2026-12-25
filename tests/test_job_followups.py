@@ -291,6 +291,7 @@ def test_a_done_said_while_the_job_runs_is_never_played_and_is_corrected(monkeyp
         _turn_over(h)
         gate.set()
         await live.until(lambda: h.session.task_outcomes == ["verified"])
+        await live.until(lambda: any("Made the event" in t for t in h.backend.texts))  # sent a moment after
         note = next(t for t in h.backend.texts if "Made the event" in t)
         assert note.startswith("[Voxling] Outcome verified.")
         assert h.session._claim_state == ""  # verified: the report plays at once

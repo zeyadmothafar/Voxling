@@ -23,6 +23,7 @@ Checked against each provider's documentation in December 2026.
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import re
@@ -31,13 +32,16 @@ from typing import Any
 
 import httpx
 
+from ..core import service
+from ..core.redact import hide_voxling_keys
 from ..core.text import N_, join
 from ..core.types import ChatMessage, ProviderError, Usage
 from .providers.catalog import split_spec
 
 log = logging.getLogger("voxling.worker")
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1"
+GEMINI_URL = f"{GEMINI_BASE}/interactions"
 OPENAI_URL = "https://api.openai.com/v1/responses"
 # The Gemini model that works on the screen, whatever model the user chose for planning: picked on its own numbers
 # (22 Dec 2026, docs/fix-log.md: both did every job of the bench, and gemini-4-neon took about 1.6 times as long for
@@ -297,23 +301,31 @@ class GeminiComputerUse:
         return turn
 
     async def next(self, text: str, pictures: list[Picture]) -> Turn:
+        with service.own_words(self.key):
+            return await self._next(text, pictures)
+
+    async def _next(self, text: str, pictures: list[Picture]) -> Turn:
         if self.free_key:
             return await self._plain_next(text, pictures)
-        body = self.body(text, pictures)
+        body = self.body(hide_voxling_keys(text), pictures)
+        url = service.base(self.key, GEMINI_BASE, "v1") + "/interactions"  # a Voxling key: Voxling's service
         try:
-            r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
+            r = await self._http().post(url, headers={"x-goog-api-key": self.key}, json=body)
         except httpx.HTTPError as exc:
             raise ComputerUseError(f"Google did not answer ({type(exc).__name__}).") from exc
         if r.status_code == 400 and "thinking" in r.text.lower() and "generation_config" in body:
             self.thinking = ""  # this model has no such setting: its own way from now on
             body.pop("generation_config")
-            r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
+            r = await self._http().post(url, headers={"x-goog-api-key": self.key}, json=body)
         if r.status_code == 400 and ("store" in r.text or "system_instruction" in r.text):
             # An older service version: drop the optional fields and ask again.
             body.pop("store", None)
             sys_text = body.pop("system_instruction", "")
             body["input"] = [{"type": "text", "text": sys_text}] + body["input"]
-            r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
+            r = await self._http().post(url, headers={"x-goog-api-key": self.key}, json=body)
+        ours = service.problem(r.content, r.status_code) if r.status_code != 200 else None
+        if ours is not None:
+            raise ComputerUseError(service.sentence(ours)) from ours
         if r.status_code != 200 and free_key_refusal(r.status_code, r.text):
             log.info("screen control is not available to this Google key (%d): working without it", r.status_code)
             self.free_key = True
@@ -530,6 +542,14 @@ class PlannerComputerUse:
         self.spec = spec
         self.model = split_spec(spec)[1]
         self.effort = effort
+
+    @functools.cached_property
+    def local(self) -> bool:
+        """A model on this PC: it gets more time for a reply than a service."""
+        try:
+            return getattr(self.make_provider(self.spec), "local", False) is True
+        except Exception:  # noqa: BLE001 - ``next`` says what is wrong with it
+            return False
 
     async def next(self, text: str, pictures: list[Picture]) -> Turn:
         from io import BytesIO

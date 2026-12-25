@@ -49,6 +49,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..core.redact import hide_voxling_keys
 from ..core.text import N_, fmt
 from ..core.types import ProviderError
 
@@ -239,6 +240,12 @@ class _HttpDecider:
 
     # the call
     async def ask(self, jpeg: bytes | None, context: str, questions: Sequence[Question]) -> dict[str, Answer]:
+        from ..core import service
+
+        with service.own_words(self._key):
+            return await self._asked(jpeg, hide_voxling_keys(context) if context else context, questions)
+
+    async def _asked(self, jpeg: bytes | None, context: str, questions: Sequence[Question]) -> dict[str, Answer]:
         from .providers.base import shared_client
 
         _check(questions)
@@ -270,7 +277,7 @@ class _HttpDecider:
         finally:
             self.last_ms = (time.perf_counter() - t) * 1000
         if r.status_code != 200:
-            self._raise_for(r.status_code)
+            self._raise_for(r.status_code, r.content)
         try:
             payload = r.json()
             out = self.answers(payload, questions)
@@ -300,8 +307,13 @@ class _HttpDecider:
         spending.record(kind, self.name, text_cost(self.model, Usage(tokens_in, tokens_out)),
                         tokens_in=tokens_in, tokens_out=tokens_out)
 
-    def _raise_for(self, status: int) -> None:
+    def _raise_for(self, status: int, body: bytes = b"") -> None:
+        from ..core import service
+
         log.warning("decision model %s refused the request (HTTP %s)", self.name, status)
+        ours = service.problem(body, status)
+        if ours is not None:
+            raise ours
         if status in (401, 403):
             raise ProviderError(fmt("{service} did not accept the key.", service=self.service), status=status,  # tr: {service} is a company name, such as Google
                                 hint=self.key_hint)
@@ -335,8 +347,10 @@ class GoogleDecisions(_HttpDecider):
 
     def __init__(self, api_key: str, *, model: str = GOOGLE_MODEL, base_url: str = GOOGLE_BASE_URL,
                  resolution: str = "low", client: httpx.AsyncClient | None = None) -> None:
+        from ..core import service
+
         super().__init__(api_key, model=model or GOOGLE_MODEL, client=client)
-        self.base_url = (base_url or GOOGLE_BASE_URL).rstrip("/")
+        self.base_url = service.base(api_key, base_url or GOOGLE_BASE_URL).rstrip("/")
         self.resolution = resolution
         self.name = f"google:{self.model}"
 

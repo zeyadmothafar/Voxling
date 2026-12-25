@@ -58,6 +58,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import numpy as np
 
+from ...core.redact import hide_voxling_keys
 from ...core.text import N_, fmt
 from ...core.types import ProviderError
 from ..providers.base import (
@@ -246,7 +247,7 @@ def tool_schema(schema: Any) -> dict[str, Any]:
 
 
 def _dumps(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hide_voxling_keys(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str))
 
 
 def _clip(text: str, limit: int = 200) -> str:
@@ -703,6 +704,11 @@ class OpenAIRealtimeBackend:
             self._out.remove(oldest)
             self._audio_pending -= oldest.size
         self._kick()
+
+    @property
+    def stalled(self) -> bool:
+        """The connection is open and takes nothing: as much of the microphone waits as is ever kept (2 s)."""
+        return self._state == "open" and self._audio_pending >= self.AUDIO_BACKLOG_BYTES * 0.9
 
     async def send_audio_end(self) -> None:
         """Nothing to send: the microphone goes on sending silence when muted or while the echo guard

@@ -479,6 +479,7 @@ _save_lock = threading.Lock()
 def save_settings(s: Settings, path: Path | None = None) -> None:
     """Write the settings and their copy. Raises ``OSError`` when they could not be saved."""
     p = path or settings_path()
+    s = getattr(s, "own_settings", s)  # behind the engine's view (core.service): the user's own settings are saved
     s.settings_version = SETTINGS_VERSION
     with _save_lock:  # held while the settings are read too: the newest state is the one written last
         data = asdict(s)

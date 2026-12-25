@@ -34,6 +34,8 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from ...core import service
+from ...core.redact import hide_voxling_keys
 from ...core.text import N_, fmt, join, marked
 from ...core.types import ChatMessage, ProviderError, Usage
 
@@ -99,6 +101,8 @@ def read_key(secrets: Any, name: str | None, override: str = "") -> str:
             log.warning("could not read the saved key for %s", name)
             key = ""
     remember_secret(key)
+    if name not in ("gemini", service.KEY_NAME) and service.is_voxling_key(key):
+        return ""  # a Voxling key saved or typed as another service's: it is not sent there ("gemini": base() decides)
     return key
 
 
@@ -198,6 +202,11 @@ def error_from_status(
     headers: Mapping[str, str] | None = None,
 ) -> ProviderError:
     """Map an HTTP error to a ProviderError with a plain hint."""
+    from ...core import service
+
+    ours = service.problem(body, status)
+    if ours is not None:
+        return ours
     detail, code = error_detail(body)
     common = {"status": status, "detail": detail, "code": code, "retry_after": _retry_after(headers)}
     if status in (401, 403):
@@ -710,7 +719,7 @@ class HttpProvider:
     @asynccontextmanager
     async def _open(self, url: str, body: Mapping[str, Any]) -> AsyncIterator[httpx.Response]:
         """POST a JSON body and hand back the streaming response (2xx only)."""
-        payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        payload = hide_voxling_keys(json.dumps(body, ensure_ascii=False, separators=(",", ":"))).encode("utf-8")
         try:
             async with self._client().stream("POST", url, content=payload, headers=self._headers()) as resp:
                 if resp.status_code >= 400:
@@ -759,14 +768,16 @@ class HttpProvider:
                     return
                 except ProviderError as err:
                     if yielded:
+                        service.plain(self._key, err)
                         raise  # the caller already acted on the text: never replay
                     if adapt_left > 0 and self._adapt(err):
                         adapt_left -= 1
                         continue
-                    if transient_left > 0 and is_transient(err):
+                    if transient_left > 0 and is_transient(err) and service.may_send_again(self._key, err):
                         transient_left -= 1
                         await asyncio.sleep(retry_delay(err))
                         continue
+                    service.plain(self._key, err)
                     raise
                 finally:
                     await inner.aclose()  # closes the HTTP response now, not at GC time
@@ -789,6 +800,7 @@ class HttpProvider:
         try:
             await self._probe()
         except ProviderError as err:
+            service.plain(self._key, err)
             return False, describe(err)
         except Exception as exc:  # never let a probe crash the settings page
             return False, scrub(fmt("{service} could not be checked ({error}).", service=self.label,  # tr: the result of checking a key; {error} is a technical name

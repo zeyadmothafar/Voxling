@@ -22,6 +22,21 @@ draft releases.
   the event was opened again and lists them. A no shuts the form with nothing
   saved, a repeating event or two of one name are asked about first, and no
   mouse click is ever sent. Not yet tried in the real Teams.
+- **A Voxling key: one key for everything.** Subscribe, get a key by email,
+  paste it, and Voxling works, with no Google or OpenAI account of your own.
+  "Voxling key" is the first choice in Settings > Your key and in the first
+  setup. Voxling checks the key before it saves it, and shows your plan, how
+  much of this month's allowance is used, the day it starts again, and a button
+  to manage the subscription (the link comes by email). When the allowance is used up, the plan is off or
+  the key is wrong, it says so in plain words. It never uses another key
+  instead. Your own key keeps working exactly as before. Voxling keeps the key
+  to itself: it sends it to no other service or address, hides it from what the
+  assistant reads, types it nowhere, and runs no command that reads your saved
+  passwords, also when everything is allowed. In a conversation with a Voxling
+  key it answers from what it knows and offers to open a web search for what
+  changes, such as news and prices; Settings says so. No request that may
+  have counted in your month is sent a second time by itself. Voxling's service is
+  not online yet, so there are no Voxling keys to buy so far.
 - **Invite people by name.** "Create an event called Budget review on Friday
   at 7 pm and invite Sara and omar at example dot com": Voxling takes an
   address you gave as it is, looks a name up in your own people list
@@ -317,6 +332,24 @@ draft releases.
 
 ### Fixed
 
+- **A job ends when its result is seen, also when the internet drops.** "Open
+  a video and make it full screen" was done, and then Voxling looked frozen:
+  the connection was gone for 20 seconds, and the last check of the job waited
+  for an answer without a limit. Now the last check takes seconds at most, a
+  check nobody answers is told as "could not be checked" (never as done, and
+  nothing is pressed a second time), and the orb says "Reconnecting" as soon as
+  nothing goes out. A picture of the screen or a window's controls that Windows
+  never gives cannot hold up a job, the conversation or the rest of Voxling.
+- **Emailing a new file that was never saved works in one go.** "Take this
+  file, attach it to a new Gmail email and put a summary in it", with a new
+  workbook, document or presentation that is only open: Voxling saves it first.
+  When you did not say where, it asks at once, before it writes anything, and
+  your answer finishes the email. A place you chose earlier in the conversation
+  is used again. The summary is written once, also when the email has to be
+  tried again. An older file of the same name is no longer attached in place of
+  the open one. The email's text no longer stays out when Gmail shows its body
+  late, and attaching starts with the press Gmail has answered before: at
+  most about 4 seconds of waiting before the mouse is used, not 12.
 - **Teams events are made in the Teams you are looking at.** With the Teams
   calendar open in a browser tab, "on my Teams calendar" opened the form in the
   Teams app behind it, or a new tab that ended on a Teams landing page. Voxling

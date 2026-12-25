@@ -19,11 +19,12 @@ import json
 import logging
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -60,9 +61,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import branding, frozen
+from ..core import branding, frozen, service
 from ..core.config import Settings, config_dir
-from ..core.types import ProviderInfo
+from ..core.types import ProviderError, ProviderInfo
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from .i18n import N_, tr, tr_n
@@ -533,7 +534,38 @@ def provider_note(info: ProviderInfo | None) -> str:
 
 
 # A subscriber's key: saved like the others (Credential Manager "Voxling:voxling", core.subscription).
-VOXLING_KEY = ProviderInfo(id="voxling", label="Voxling", key_name="voxling")
+class Said(QObject):
+    """Brings what a thread found out to the interface: level ("info" or "warn"), message, hint (English)."""
+
+    said = Signal(str, str, str)
+
+
+def manage_subscription(ctx: Any, said: Any) -> None:
+    """"Manage subscription": the service emails the link. ``said`` (a signal: level, message, hint) tells that it did, or
+    what went wrong."""
+    from ..core.subscription import voxling_key
+
+    key = voxling_key(getattr(ctx, "secrets", None))
+    if not key:
+        return
+
+    def ask() -> None:
+        try:
+            answer = ("info", service.email_manage_link(key), "")
+        except ProviderError as exc:
+            answer = ("warn", str(exc), getattr(exc, "hint", "") or "")
+        except Exception:
+            log.warning("the link to the subscription could not be asked for", exc_info=True)
+            answer = ("warn", *service.PROBLEMS["voxling_busy"][:2])
+        try:
+            said.emit(*answer)
+        except RuntimeError:  # its window is gone
+            pass
+
+    threading.Thread(target=ask, name="voxling-manage", daemon=True).start()
+
+
+VOXLING_KEY = ProviderInfo(id="voxling", label="Voxling", key_name="voxling", key_url=service.SITE_URL)
 
 
 def is_demo(vendor: str) -> bool:
@@ -627,7 +659,7 @@ def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
 
 def _subscriber_privacy_sentence(settings: Settings, secrets: Any) -> str:
     """Where a subscriber's screen and voice go: Voxling's service, by no other name."""
-    voice = voice_vendor(settings, secrets)
+    voice = voice_vendor(service.engine_settings(settings, secrets), service.engine_secrets(secrets))
     if voice == "local":
         return tr("Your screen goes to Voxling's service while Voxling works. Voice stays on this PC.")
     if voice == "":
@@ -657,7 +689,7 @@ def stt_status_safe(settings: Settings, secrets: Any) -> tuple[bool | None, str]
     try:
         from ..voice import stt_status  # type: ignore[attr-defined]
 
-        ok, sentence = stt_status(settings, secrets)
+        ok, sentence = stt_status(service.engine_settings(settings, secrets), service.engine_secrets(secrets))
     except Exception:
         return None, tr("Voice is not set up in this build yet. You can still type.")
     if branding.is_subscriber(secrets) and branding.names_vendor(str(sentence)):
@@ -3374,6 +3406,7 @@ class KeyField(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
 
+        self._saves_here = save_button
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         root.addWidget(self.stack)
@@ -3456,7 +3489,7 @@ class KeyField(QWidget):
         self.edit.textChanged.connect(self._on_text)
         self.edit.returnPressed.connect(self._on_return)
         self.eye.toggled.connect(self._on_eye)
-        self.save.clicked.connect(self.save_typed)
+        self.save.clicked.connect(self._on_save)
         self.cancel.clicked.connect(self._cancel_replace)
         self.replace.clicked.connect(self._start_replace)
         self.remove.confirmed.connect(self.remove_saved)
@@ -3500,15 +3533,17 @@ class KeyField(QWidget):
         self.test.setText(tr("Test"))
         url = info.key_url if info else ""
         self.get_key.set_url(url)
-        self.get_key.setVisible(bool(url) and self.needs_key() and self.show_get_key)
-        # Nothing to test in the demo; a Voxling key is checked by Voxling's service, not by a test call here.
-        self.test.setVisible(not (info is not None and (is_demo(info.id) or info.id == VOXLING_KEY.id)))
+        # Nothing to test in the demo. Saving a Voxling key checks it first, so beside Save there is no Test.
+        self.test.setVisible(not (info is not None and is_demo(info.id)) and not (self._is_voxling() and self._saves_here))
         if info is not None and not info.key_name:
             if is_demo(info.id):
                 self.none_label.setText(tr("No key needed. The demo is scripted and nothing leaves this PC."))
             else:
                 self.none_label.setText(tr("No key needed. This runs on your PC and nothing leaves it."))
         self._refresh()
+
+    def _is_voxling(self) -> bool:
+        return self.info is not None and self.info.id == VOXLING_KEY.id
 
     def needs_key(self) -> bool:
         return bool(self.info and self.info.key_name)
@@ -3549,7 +3584,8 @@ class KeyField(QWidget):
                 self.edit.setPlaceholderText(tr("Paste your key here"))
             else:
                 self.edit.setPlaceholderText(tr("Paste a key if your server needs one"))
-        self.get_key.setVisible(bool(self.info and self.info.key_url) and self.needs_key() and self.show_get_key)
+        self.get_key.setVisible(bool(self.info and self.info.key_url) and self.needs_key() and self.show_get_key
+                                and not (self._is_voxling() and self.has_saved()))
 
     # actions ----------------------------------------------------------
     def _on_text(self, _text: str) -> None:
@@ -3576,9 +3612,16 @@ class KeyField(QWidget):
 
     def _on_return(self) -> None:
         if not self.save.isHidden():
-            self.save_typed()
+            self._on_save()
         else:
             self._on_test()
+
+    def _on_save(self) -> None:
+        """Save the typed key. A Voxling key is checked first: the window saves it when Voxling's service knows it."""
+        if self._is_voxling() and self.typed_key():
+            self._on_test()
+        else:
+            self.save_typed()
 
     def _start_replace(self) -> None:
         self._replacing = True
@@ -3591,11 +3634,21 @@ class KeyField(QWidget):
         self._clear_typed()
         self._refresh()
 
+    def _misplaced(self) -> bool:
+        """A Voxling key was typed where another service's key goes: it is neither saved there nor sent there."""
+        if self._is_voxling() or not service.is_voxling_key(self.typed_key()):
+            return False
+        self.result.set("warn", tr(service.MISPLACED))
+        self.edit.setFocus()
+        return True
+
     def save_typed(self) -> bool:
         """Store the typed key in the secret store. Returns True when a key is saved."""
         value = self.typed_key()
         if not value or not self.needs_key():
             return self.has_saved()
+        if self._misplaced():
+            return False
         try:
             self.ctx.secrets.set(self.info.key_name, value)  # type: ignore[union-attr]
         except Exception as exc:  # never show the exception text: it could echo the key
@@ -3624,15 +3677,13 @@ class KeyField(QWidget):
         self.changed.emit()
 
     def _on_test(self) -> None:
-        if self.info is not None and self.info.id == VOXLING_KEY.id:
-            if self.typed_key():  # Voxling's service checks a Voxling key: Enter saves it, nothing is tested here
-                self.save_typed()
-            return
         if self.needs_key() and not self.ready():
             self.result.set("warn", tr("Paste a key first."))
             self.edit.setFocus()
             return
         typed = self.typed_key() if self.stack.currentIndex() == 0 else ""
+        if typed and self._misplaced():
+            return
         self.set_testing(True)
         self.testRequested.emit(typed)
 
@@ -3642,8 +3693,11 @@ class KeyField(QWidget):
             self._stop_waiting()
         self.test.set_busy(on)
         self.test.setText(tr("Checking") if on else tr("Test"))  # tr: shown on the Test button while a key is being checked
+        if self._is_voxling():
+            self.save.setEnabled(not on and bool(self.typed_key()))
         if on:
-            self.result.set("", "")
+            busy = self._is_voxling() and self._saves_here
+            self.result.set("busy" if busy else "", tr("Checking your key") if busy else "")  # tr: shown while Voxling checks a pasted key
             self._timeout.start()
         else:
             self._timeout.stop()
@@ -3706,6 +3760,7 @@ class KeyField(QWidget):
         self._testing = False
         self.test.set_busy(False)
         self.test.setText(tr("Test"))
+        self.save.setEnabled(bool(self.typed_key()))
         fallback = tr("It works.") if ok else tr("That did not work. Check the key and try again.")
         self.result.set("ok" if ok else "error", message.strip() or fallback)
         self.edit.set_error(not ok and self.stack.currentIndex() == 0 and bool(self.typed_key()))

@@ -51,7 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import allow_all, branding, private
+from ..core import allow_all, branding, private, service, subscription
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -1279,6 +1279,10 @@ class Panel(SG.GlassWindow):
         b.taskChanged.connect(self._on_task)
         b.modeChanged.connect(self._on_mode_changed)
         b.notice.connect(self.add_notice)
+        from .spending_page import _StatusRelay
+
+        self._plan_relay = _StatusRelay(self)  # the plan's state, fetched on another thread, back on this one
+        self._plan_relay.got.connect(lambda _status: self._refresh_setup_notice())
         b.micLevel.connect(self._on_level)
         b.transcript.connect(self._on_transcript)
         b.companionState.connect(self._on_companion)
@@ -1367,6 +1371,7 @@ class Panel(SG.GlassWindow):
         self.voice_link.setToolTip(self._voice_note)
         self._update_hint()
         self._refresh_setup_notice()
+        self._ask_plan()
         self._update_examples()
         self.schedule_fit()
 
@@ -1394,6 +1399,31 @@ class Panel(SG.GlassWindow):
         W.set_tone(self.hint, "muted")
         self.schedule_fit()
 
+    def _ask_plan(self) -> None:
+        """A subscriber's plan, asked again when it may have changed; the strip at the top follows."""
+        if branding.is_subscriber(self.ctx):
+            subscription.subscription().refresh(self.ctx.secrets, self._plan_relay.got.emit)
+
+    def _plan_notice(self) -> tuple[str, str, str, bool]:
+        """(kind, message, hint, whether there is a plan to manage) while a subscriber's plan does not work; ("", ...) when it does."""
+        from .spending_window import long_date_text
+
+        plan = subscription.subscription()
+        st, problem = plan.cached(self.ctx.secrets), plan.problem(self.ctx.secrets)
+        if st is None:
+            if getattr(problem, "code", "") != "voxling_key_unknown":
+                return "", "", "", False
+            message, hint = service.PROBLEMS["voxling_key_unknown"][:2]
+            return "plan:key", tr(message), tr(hint), False
+        if not st.active:
+            return (f"plan:off:{st.can_manage}", tr(service.PROBLEMS["voxling_key_inactive"][0]),
+                    tr("Manage subscription shows why, and starts it again."), st.can_manage)  # tr: "Manage subscription" is a button; use its translation
+        if st.used_share < 1:
+            return "", "", "", False
+        again = tr("It starts again on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: the monthly allowance; {date} is a date such as "1 January 2027"
+        return (f"plan:used:{st.resets_on}:{st.can_manage}", tr(service.PROBLEMS["voxling_allowance_used"][0]),
+                " ".join(x for x in (again, tr("A bigger plan works right away.")) if x), st.can_manage)  # tr: after "It starts again on ...": the user can move to a bigger plan
+
     def _refresh_setup_notice(self) -> None:
         s = self.ctx.settings
         info = W.provider_info(s.vendor())
@@ -1402,6 +1432,8 @@ class Panel(SG.GlassWindow):
             kind = "welcome"
         elif not W.has_key(self.ctx, info) and not branding.is_subscriber(self.ctx):
             kind = "key:" + s.vendor()  # a subscriber's Voxling key covers every service
+        elif branding.is_subscriber(self.ctx):
+            kind, plan_message, plan_hint, can_manage = self._plan_notice()
         if kind == self._setup_kind:
             return
         if self._setup_notice is not None:
@@ -1414,6 +1446,11 @@ class Panel(SG.GlassWindow):
                                     tr("Setup takes about a minute."),
                                     tr("Open setup"), closable=False)  # tr: a link that opens the setup guide
             notice.actionClicked.connect(self.bridge.showOnboardingRequested)
+        elif kind.startswith("plan:"):
+            notice = W.InlineNotice("warn", plan_message, plan_hint, tr("Manage subscription") if can_manage
+                                    else action_label("Open Settings > Your key", "models"), closable=False)
+            notice.actionClicked.connect((lambda: W.manage_subscription(self.ctx, self.bridge.notice)) if can_manage
+                                         else (lambda: self.bridge.showSettingsRequested.emit("models")))
         else:
             name = W.short_label(info, s.vendor())
             notice = W.InlineNotice("warn", tr("Voxling needs a key for {service} before it can work.",  # tr: {service} is a provider such as Google or OpenAI
@@ -1790,6 +1827,7 @@ class Panel(SG.GlassWindow):
             message, hint = hint, ""
         if branding.is_subscriber(self.ctx):
             message, hint = branding.neutral_notice(message, hint)  # a subscriber never reads a service's name
+            self._ask_plan()
         for old in list(self._notices):
             if getattr(old, "source", ("",))[0] == message:
                 self._drop_notice(old)
