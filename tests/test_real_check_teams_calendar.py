@@ -616,7 +616,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 7
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 8
 
 
 # =========================================================================== after the second run against the real Teams
@@ -1121,3 +1121,185 @@ def test_probe_goes_with_neither_clean_nor_watch_and_without_real_it_only_prints
                   {"watch": True, "clean": {"title": f"{mod.PREFIX} AB12CD", "day": "2027-01-07"}}):
         with pytest.raises(ValueError):
             mod.Check(tmp_path / "r.json", ("app",), today=TODAY, **clash)
+
+
+# --------------------------------------------------------------------------- the first real run in a browser (24 Dec 2026)
+#
+# It pressed New event in the tab, read no form there, and left what had opened; it said "not there" with one event of
+# its own title on the page; and nothing said which tab a look had read. The check now writes where its own title was
+# seen and which tab was in front after every step, and ``--probe-new`` presses New event once in a tab the check
+# opened itself, writes what showed, and shuts it with its one button for that.
+
+
+class Shuts(Window):
+    """Its new-event form has a Close button. ``asks``: Close asks whether to discard, and the form stays."""
+
+    asks = False
+    asked = False
+
+    def _form(self):
+        rows = super()._form()
+        rows.append(("button", "Close", "", (900, 60, 60, 30), "close form"))
+        if self.asked:
+            rows += [("text", "Discard changes?", "", (500, 300, 200, 30), "question"),
+                     ("button", "Discard", "", (500, 350, 80, 30), "discard"),
+                     ("button", "Keep editing", "", (600, 350, 100, 30), "keep")]
+        return rows
+
+    def press(self, item):
+        ref = item.ref[1] if isinstance(item.ref, tuple) else ""
+        if ref == "close form":
+            self.pressed.append("Close")
+            if self.asks:
+                self.asked = True
+            else:
+                self.new = None
+            return True
+        assert ref not in ("discard", "keep"), "a question the form asks is not answered"
+        return super().press(item)
+
+
+def probe_pc(monkeypatch, tab):
+    desktop = Window([THEIRS], hwnd=5, kind="fields")
+    app = Pc(desktop, tab)
+    wire(app, monkeypatch)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", app.start_teams)
+    return app
+
+
+def probe_new(mod, tmp_path, **more):
+    check = mod.Check(tmp_path / "result.json", ("web",), "chrome", today=TODAY, probe=True, probe_new=True, **more)
+    result = asyncio.run(mod.run(check))
+    return result, {s["step"]: s for s in result["steps"]}
+
+
+def test_probe_new_presses_new_event_once_in_its_own_tab_says_what_showed_and_shuts_it(monkeypatch, tmp_path):
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = probe_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    assert states(result)["web_probe_new"] == "ok", steps["web_probe_new"]
+    facts = steps["web_probe_new"]["facts"]
+    assert tab.pressed == ["new event", "Close"] and tab.new is None and tab.entries == [THEIRS], tab.pressed
+    assert facts["pressed"] is True and facts["shut"] == "shut" and "left" not in facts, facts
+    after = facts["after"]
+    assert after["fields"] >= 2 and after["shut_like"] == 1 and after["save_like"] == 1 and after["new"] >= 4, after
+    assert after["read_as_form"] and after["where"] in ("pane", "new page", "dialog") and after["form_open"] is True, after
+    assert not any("new-event form" in what for what in result.get("left_open", [])) and not result["refused"]
+    assert result["left_behind"] == [] and result["probe_new"] is True and not app.launched
+    text = (tmp_path / "result.json").read_text(encoding="utf-8")
+    assert "Budget" not in text and "Compose" not in text and "Close" not in text  # kinds and counts, no names
+
+
+def test_probe_new_answers_no_question_of_the_form_and_names_what_it_left(monkeypatch, tmp_path):
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    tab.asks = True
+    probe_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    facts = steps["web_probe_new"]["facts"]
+    assert steps["web_probe_new"]["state"] == "left_open" and facts["shut"] == "asked something", facts
+    assert tab.pressed == ["new event", "Close"] and tab.new is not None  # one press each, and nothing after
+    assert any("it asked something, which was not answered" in what for what in result["left_open"]), result["left_open"]
+
+
+def test_probe_new_leaves_a_form_with_no_one_button_that_shuts_it_and_names_it(monkeypatch, tmp_path):
+    mod = load()
+    tab = Window([THEIRS], hwnd=9, kind="fields")  # its form has Save, and nothing that shuts it
+    probe_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    facts = steps["web_probe_new"]["facts"]
+    assert steps["web_probe_new"]["state"] == "left_open" and facts["shut"].startswith("not tried: 0 buttons"), facts
+    assert tab.pressed == ["new event"] and tab.new is not None  # no Save, and nothing typed: it is as Teams opened it
+    assert any("no one button that shuts it" in what for what in result["left_open"]), result["left_open"]
+
+
+def test_probe_new_presses_nothing_in_a_tab_that_was_open_before(monkeypatch, tmp_path):
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = probe_pc(monkeypatch, tab)
+    app.teams_tab = True  # Teams is in front in the browser before the run: the user's own tab
+    result, steps = probe_new(mod, tmp_path, use_open_tab=True)
+    assert steps["web_probe_new"]["state"] == "skipped" and steps["web_probe_new"]["facts"]["pressed"] is False, steps["web_probe_new"]
+    assert "new event" not in tab.pressed and tab.new is None
+
+
+def test_without_probe_new_the_probe_presses_no_new_event_and_the_guard_lets_no_other_press_through(monkeypatch, tmp_path):
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    probe_pc(monkeypatch, tab)
+    check = mod.Check(tmp_path / "result.json", ("web",), "chrome", today=TODAY, probe=True)
+    result = asyncio.run(mod.run(check))
+    assert "web_probe_new" not in states(result) and "new event" not in tab.pressed
+    # the two controls of --probe-new go through once each, and Save never
+    check = mod.Check(tmp_path / "r2.json", ("web",), "chrome", today=TODAY, probe=True, probe_new=True)
+    guard = mod.Guard(check, SimpleNamespace(press=lambda item: True))
+    new, save = Element(1, "button", "New event"), Element(2, "button", "Save")
+    check.probe_pass[:] = [new, save]
+    with check.open_step():
+        assert guard.press(new) is True and guard.press(new) is False  # once
+        assert guard.press(save) is False and guard.press(Element(3, "button", "New event")) is False
+
+
+def test_probe_new_goes_only_with_probe_and_in_the_browser(monkeypatch, tmp_path, capsys):
+    mod = load()
+    for bad in ({"probe": False}, {"probe": True, "parts": ("app",)}, {"probe": True, "parts": ("app", "web")}):
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "r.json", bad.get("parts", ("web",)), today=TODAY, probe=bad["probe"], probe_new=True)
+    for argv in (["--probe-new"], ["--probe", "--probe-new", "--only", "app"], ["--probe-new", "--only", "web"]):
+        with pytest.raises(SystemExit):
+            mod.main(argv)
+    capsys.readouterr()
+    assert mod.main(["--probe", "--probe-new", "--only", "web"]) == 0  # without --real it only prints
+    assert "New event once in the tab it opened itself" in capsys.readouterr().out
+
+
+def test_every_step_in_a_browser_says_which_tab_was_in_front_and_the_look_where_its_own_title_is(monkeypatch, tmp_path):
+    mod = load()
+    app, desktop, tab = pc(monkeypatch)
+    app.uia = SimpleNamespace(browser_tab_front=lambda hwnd: (1, 2))
+    check = mod.Check(tmp_path / "result.json", ("web",), "chrome", today=TODAY)
+    result = asyncio.run(mod.run(check))
+    steps = {s["step"]: s for s in result["steps"]}
+    assert all(s["tab"] == {"front": 1, "count": 2} for s in result["steps"] if s["step"] != "web_start"), result["steps"]
+    seen = steps["web_look"]["facts"]
+    assert seen["own_title"] == 1 and len(seen["own_at"]) == 1, seen
+    assert seen["own_at"][0][:2] == [DAY.isoformat(), mod.AT["web"]] and seen["own_at"][0][2] in ("name", "column"), seen
+    # ... and the app has no tabs: nothing is asked there
+    app, desktop, tab = pc(monkeypatch)
+    result = asyncio.run(mod.run(mod.Check(tmp_path / "r2.json", ("app",), today=TODAY)))
+    assert all("tab" not in s for s in result["steps"])
+
+
+class TwoShut(Shuts):
+    """Its form has a Close and a Cancel: which one shuts it without a question is not known, so neither is pressed."""
+
+    def _form(self):
+        return super()._form() + [("button", "Cancel", "", (820, 60, 60, 30), "close form")]
+
+
+def test_probe_new_presses_neither_of_two_buttons_that_would_shut_the_form(monkeypatch, tmp_path):
+    mod = load()
+    tab = TwoShut([THEIRS], hwnd=9, kind="fields")
+    probe_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    facts = steps["web_probe_new"]["facts"]
+    assert steps["web_probe_new"]["state"] == "left_open" and facts["after"]["shut_like"] == 2, facts
+    assert tab.pressed == ["new event"] and facts["shut"].startswith("not tried: 2 buttons"), (tab.pressed, facts)
+
+
+class SendsToShut(Shuts):
+    """What opened has a "Cancel meeting" (it would send a cancellation) and no button that only shuts it."""
+
+    def _form(self):
+        rows = [r for r in Window._form(self)]
+        return rows + [("button", "Cancel meeting", "", (900, 60, 120, 30), "close form")]
+
+
+def test_probe_new_takes_no_button_that_sends_for_one_that_shuts(monkeypatch, tmp_path):
+    mod = load()
+    tab = SendsToShut([THEIRS], hwnd=9, kind="fields")
+    probe_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    facts = steps["web_probe_new"]["facts"]
+    assert tab.pressed == ["new event"] and facts["after"]["shut_like"] == 0 and steps["web_probe_new"]["state"] == "left_open", facts

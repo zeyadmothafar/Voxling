@@ -727,6 +727,14 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
                           seconds=min(STRAY_S, until - time.monotonic()))
             if not cc.reached(got):
                 break
+        if day == start.date() and got.state == "absent":
+            # Not on its day, and the pages of its day had events of exactly that name on other days: one of them can
+            # be the new one (a date that the form took another way round). On 24 Dec 2026 the real Teams in a browser
+            # had one, and the answer was "could not be confirmed" with not a word of it.
+            for spot in got.elsewhere:
+                if spot[0] is not None and spot not in was.entries:
+                    (new if was.whole and was.knows(spot[0]) else unsure).append(spot)
+            continue
         if got.state not in ("found", "other_time") or got.match is None:
             continue
         page = hands.page(hwnd, place.web)
@@ -740,6 +748,9 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
         for spot in dict.fromkeys(there):
             if there.count(spot) > was.entries.count(spot) and spot != (start.date(), f"{start:%H:%M}"):
                 (new if whole and was.knows(day) else unsure).append(spot)
+    # One that the pages of its own day had, and that the look at its day found as well, is told once.
+    new = list(dict.fromkeys(new))
+    unsure = [spot for spot in dict.fromkeys(unsure) if spot not in new]
     log.info("not on its day: %d new one(s)%s, %d that may be older, %d more look(s)", len(new),
              "".join(f" {d} {t}" for d, t in new), len(unsure), looks)
     return new, unsure

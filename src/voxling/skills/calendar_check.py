@@ -48,7 +48,6 @@ import re
 import sys
 import threading
 import time
-import weakref
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -87,7 +86,8 @@ LINK_S = 2.5  # a link handed to the app showing its calendar
 # the Calendar itself, so whether the app takes this one is only known from a reading that shows a calendar; where it
 # does not, the link is not tried again while Voxling runs. "" turns it off.
 CALENDAR_LINK = "msteams:/l/entity/ef56c0de-36fc-4ef8-b417-3d82ba9d073c/calendar"
-TIDY_S = 4.0  # shutting a list of views the look opened and putting its view back: its own time, after the look's
+LAG_S = 0.5  # an entry that was at that place before the calendar was moved has to be there this long after it
+TIDY_S = 4.0  # shutting a list of views the look opened and putting its view back: so much of the look's time, at most
 KEPT_S = 90.0  # how long a view that was kept for the event it shows is remembered as changed, for the looks after it
 MAX_STEPS = 62  # presses of next / previous (two months a day at a time)
 READ_GAP_S = 0.25  # between two reads while something loads, and after a scroll
@@ -620,6 +620,34 @@ def entries_of(page: Any, view: View, title: str) -> list[tuple[date | None, str
     return [(d, at) for d, at, _r in found]
 
 
+def titled(page: Any, view: View, title: str) -> list[dict[str, Any]]:
+    """Every event on the page with exactly that title, as where the page has it and how that was told: ``day`` (an ISO
+    date, "" when it can't be told), ``at`` (HH:MM), ``by`` (how its day is known: "name" a date in its own name,
+    "view" the view shows one day, "column" the date heading above it, "none"), ``heads`` (how many different days the
+    headings above it name) and ``role``. Days, times and kinds only: for the log and for the checks against the real
+    apps, which have to say why an event that is on the page was not taken for the one on the asked day."""
+    out: list[dict[str, Any]] = []
+    spots: list[tuple] = []
+    for item in page.items:
+        if item.role in ("field", "combobox", "document", "window") or title_in(item.name, title) != "exact":
+            continue
+        rest = _flat(item.name).replace(_flat(title), " ", 1)
+        clocks = clocks_of(rest)
+        if not clocks or view.first is None or any(_overlap(item.screen_rect, spot) for spot in spots):
+            continue
+        spots.append(item.screen_rect)
+        days = dates_of(rest, view.first)[0]
+        x, _y, w, _h = item.screen_rect
+        above = {d[0] for i in page.items if i is not item and i.n not in page.offscreen
+                 for d in [only_dates(i, view.first)] if len(d) == 1
+                 and i.screen_rect[0] <= x + w / 2 < i.screen_rect[0] + i.screen_rect[2]}
+        day, by = (days[0], "name") if days else (view.first, "view") if view.first == view.last else \
+            (next(iter(above)), "column") if len(above) == 1 else (None, "none")
+        out.append({"day": day.isoformat() if day else "", "at": clocks[0], "by": by, "heads": len(above),
+                    "role": str(item.role)})
+    return out
+
+
 def _overlap(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
@@ -668,8 +696,9 @@ def hour_scale(page: Any) -> list[tuple[int, Any]]:
 def above_hours(page: Any, rect: tuple) -> bool:
     """Is ``rect`` proven to be above the hours of the day, where an event that has a time can not be? It ends above
     the line of the day's first hour when that line is in view; or above the area that scrolls the hours, which is
-    known as that area only when the hour scale that was read fits it: its lines in view lie in it from top to bottom,
-    and it has lines out of view that do not. Without an hour scale nothing is proven."""
+    known as that area only when the hour scale that was read fits it: each of its lines in view has some of itself
+    in the area (the area's top edge may cut the first one: in a real Brave it began 17 pixels above, and the proof
+    was lost for nothing), and it has lines out of view that do not. Without an hour scale nothing is proven."""
     scale = hour_scale(page)
     if not scale:
         return False
@@ -683,7 +712,8 @@ def above_hours(page: Any, rect: tuple) -> bool:
     top, low = area.screen_rect[1], area.screen_rect[1] + area.screen_rect[3]
     inside = [m for _t, m in scale if m.n not in page.offscreen]
     outside = [m for _t, m in scale if m.n in page.offscreen]
-    if len(inside) < 3 or not outside or not all(top - 2 <= m.screen_rect[1] < low for m in inside) \
+    if len(inside) < 3 or not outside \
+            or not all(top - 2 < m.screen_rect[1] + m.screen_rect[3] and m.screen_rect[1] < low for m in inside) \
             or any(top <= m.screen_rect[1] + m.screen_rect[3] / 2 < low for m in outside):
         return False
     return bottom <= top + 2
@@ -783,6 +813,9 @@ class Look:
     # Every name the day's pages had, an event's or not (one that lasts all day has no time): in memory, for one job.
     names: frozenset[str] = field(default_factory=frozenset, repr=False)
     aside: str = ""  # how the calendar was left when not as it was found, in a few words for the answer
+    # For "absent": (day, HH:MM) of the events of exactly that title that the pages of the asked days had on other
+    # days (the day None where it could not be told). An event that was saved on another day of the week is one.
+    elsewhere: tuple = ()
 
 
 def _click_target(hwnd: int, x: int, y: int) -> tuple[int, int, str] | None:
@@ -1164,27 +1197,29 @@ READER: Callable[[], Any] = WindowReader
 # their own). It comes first the next time, while Voxling runs: a press that does nothing costs ``WAY_S`` each time.
 _WORKED: dict[tuple[str, str], str] = {}
 # A view a look changed and kept, because it shows the event that was asked for (the Day view, where a week folds
-# events of one time): by the reader that looked (one job's own) and its window, (the view it had, the view it was
-# left in, when). The next look of that job there that has no event to show (the one after Delete) puts the calendar
-# back, unless the user chose another view meanwhile. Gone with the reader.
-_KEPT: "weakref.WeakKeyDictionary[Any, dict[int, tuple[str, str, float]]]" = weakref.WeakKeyDictionary()
+# events of one time): by the window and the program it belongs to, (the view it had, the view it was left in, when,
+# the day that was asked). The next look there at that day that has no event to show (the one after Delete) puts the
+# calendar back, unless the user chose another view meanwhile. By the window, not by who looked: every job step and every check has hands of its own
+# (the second review: the view stayed changed after Delete, because the look after it was another object's).
+# With no day: a view a look set and could not put back in its time. The next look there puts it back before it
+# searches, whatever day it asks about.
+_KEPT: dict[tuple[int, str], tuple[str, str, float, str]] = {}
 
 
-def _kept(reader: Any, hwnd: int, new: tuple[str, str, float] | None = None, *, drop: bool = False) -> tuple | None:
-    """The view that was kept in a window by this reader's looks; ``new`` sets it, ``drop`` forgets it."""
+def _kept(hwnd: int, new: tuple[str, str, float, str] | None = None, *, drop: bool = False) -> tuple | None:
+    """The view that was kept in a window by a look; ``new`` sets it, ``drop`` forgets it."""
     try:
-        mine = _KEPT.setdefault(reader, {})
-    except TypeError:  # a reader that can't be remembered: nothing is kept for it
+        key = (int(hwnd), str(APP_OF(hwnd) or ""))
+    except Exception:  # noqa: BLE001 - a window that went away
         return None
+    now = time.monotonic()
+    for old in [k for k, v in _KEPT.items() if now - v[2] > KEPT_S]:
+        del _KEPT[old]
     if new is not None:
-        mine[hwnd] = new
+        _KEPT[key] = new
     elif drop:
-        mine.pop(hwnd, None)
-    got = mine.get(hwnd)
-    if got is not None and time.monotonic() - got[2] > KEPT_S:
-        mine.pop(hwnd, None)
-        return None
-    return got
+        _KEPT.pop(key, None)
+    return _KEPT.get(key)
 
 
 def _exe_of(hwnd: int) -> str:
@@ -1252,6 +1287,10 @@ class _Held(Exception):
         return f"{what}, and Voxling presses nothing behind it"
 
 
+class _Late(Exception):
+    """The look's time is over: what is left of it is not enough for one more reading of the window."""
+
+
 class _Looker:
     def __init__(self, reader: Any, hwnd: int, title: str, day: date, at: str, *, page_only: bool, seconds: float,
                  fresh: bool, today: date, stop: threading.Event | None, was: Spot | None = None,
@@ -1259,7 +1298,32 @@ class _Looker:
         self.r, self.hwnd, self.title, self.day, self.at = reader, hwnd, title, day, at
         self.page_only, self.fresh, self.today, self.show_only = page_only, fresh, today, show_only
         self.stop, self.was = stop, was
-        self.end = time.monotonic() + seconds
+        self.end = time.monotonic() + seconds  # until when the look searches
+        # ... and when it has to be back. A limit is a limit (the second review: a look of 9 s took 14.5 s where a
+        # reading takes 1.6 s, and a make of 25 s took 26): nothing is read that would not be read by then
+        # (``read``), and what the look changes it changes only while there is time to put it back (``owe``).
+        self.hard = self.end
+        self.owed = 0.0  # seconds of the search kept back for putting back what the look changed
+        self.read_long = 0.0  # how long one reading takes here: the longest of the last few
+        self.step_long = 0.0  # how long a press takes to show here: the longest seen in this look
+        self.first_was: date | None = None  # the first day the calendar showed when the look first read it
+        self.unit_first = ""  # ... and its view then
+        self.unit_tried = ""  # the view it had when another one was asked for that took the press and had not shown
+        self.late_switch = False  # the last view that was asked for: the page changed, and the view did not show in time
+        self.stuck = False  # two ways of moving it showed nothing: no more moves are sent in this look
+        self.slow_s = 0.0  # a move that showed only after another one was sent: how long after its own press
+        self.unseen = False  # a move was sent that had not shown, and the look could not wait for it to the end
+        self.read_at = 0.0  # when the window was read last
+        # Clicks are counted like time: none is sent into something that takes clicks to get out of again unless those
+        # are left of the request's ``CLICKS_REQUEST`` (the second review's probes: a check went into the Day view on
+        # its last click and stayed there; a make turned the calendar away on its last one).
+        self.way_in = 0  # while the look is on a way that has to be gone back: the clicks it takes there and back
+        self.way_in_ok = False  # ... and they were there when its first click was sent
+        self.back_clicks = 0  # clicks kept for putting back the view the look set
+        self.before: set[tuple] = set()  # the entries on the page when the calendar was last moved: place and times
+        self.others: set[tuple] = set()  # (day, HH:MM) of events of that title on other days of the pages of the asked day
+        self.others_by: set[str] = set()  # how their days were told (``titled``)
+        self.before_at = 0.0  # since when one of them is read as the event that was asked for
         self.facts: dict[str, Any] = {"step": "read", "reads": 0, "moves": 0}
         self.entries: set[tuple[str, str]] = set()
         self.names: set[str] = set()  # every name the day's pages had
@@ -1293,13 +1357,35 @@ class _Looker:
         if self.stop is None:
             time.sleep(seconds)
 
+    def owe(self, seconds: float) -> None:
+        """Keep ``seconds`` of the search back for putting something back (a view, the day); negative gives them back."""
+        self.owed += seconds
+        self.end -= seconds
+
+    def step_s(self) -> float:
+        """What one press costs here until a reading shows what it did: the longest seen in this look, or a guess from
+        how long a reading takes."""
+        return min(MOVE_S + WAY_S, max(self.step_long, 2 * self.read_long + READ_GAP_S, min(0.3, MOVE_S)))
+
+    def undo_s(self) -> float:
+        """What putting a view back costs here, at most ``TIDY_S``: two presses (a list is opened, an item is chosen)
+        and the readings around them; a second at least, since nothing is pressed in a look's last half second."""
+        return min(TIDY_S, max(1.0, 2 * self.step_s() + 3 * self.read_long + READ_GAP_S))
+
     def read(self) -> bool:
         began = time.monotonic()
+        if self.read_long and began + self.read_long > self.hard:
+            raise _Late  # it would not be read by the time the look has to be back
         self.page = self.r.page(self.hwnd, self.page_only)
         self.view = view_of(self.page, self.today)
         f = self.facts
         f["reads"] += 1
-        f["read_s"] = round(f.get("read_s", 0.0) + time.monotonic() - began, 1)  # a slow window shows here
+        self.read_at = time.monotonic()
+        took = self.read_at - began
+        self.read_long = max(took, 0.7 * self.read_long)
+        if self.first_was is None and self.view is not None and self.view.first is not None:
+            self.first_was, self.unit_first = self.view.first, self.view.unit
+        f["read_s"] = round(f.get("read_s", 0.0) + took, 1)  # a slow window shows here
         f["items"], f["out_of_view"] = len(self.page.items), len(self.page.offscreen)
         f["view"] = (self.view.unit or "?") if self.view else "none"
         f["dated"] = bool(self.view and self.view.first)
@@ -1314,8 +1400,11 @@ class _Looker:
     def until(self, ready: Callable[[], bool], seconds: float) -> bool:
         end = min(self.end, time.monotonic() + seconds)
         while True:
-            if self.read() and ready():
-                return True
+            try:
+                if self.read() and ready():
+                    return True
+            except _Late:
+                return False  # no time for one more reading: what was waited for did not come in time
             if time.monotonic() >= end:
                 return False
             self.wait(READ_GAP_S)
@@ -1329,6 +1418,11 @@ class _Looker:
         for kind, count in folds(self.page, self.day, bool(self.at)).items():
             self.fold[kind] = max(self.fold.get(kind, 0), count)
         best = find_entry(self.page, self.view, self.title, self.day, self.at)
+        if self.view.covers(self.day):
+            for one in titled(self.page, self.view, self.title):
+                if one["day"] != self.day.isoformat():
+                    self.others.add((date.fromisoformat(one["day"]) if one["day"] else None, one["at"]))
+                    self.others_by.add(one["by"])
         self.note(best is not None and best.kind == "found", len(on_page))
         return best
 
@@ -1365,7 +1459,13 @@ class _Looker:
 
     def out(self, state: str, why: str = "", match: Match | None = None, in_view: bool = False) -> Look:
         self.facts["entries"] = len(self.entries)
-        return Look(state, why, match, in_view, len(self.entries), self.facts, frozenset(self.names))
+        others = tuple(sorted(self.others, key=lambda spot: (spot[0] or date.min, spot[1]))) if state == "absent" else ()
+        if others:
+            # Counts and kinds only. What the real Teams in a browser gave on 24 Dec 2026: "not there", and one event
+            # of exactly that title on the page, which nothing said.
+            self.facts["titled_elsewhere"] = len(others)
+            self.facts["titled_by"] = ",".join(sorted(self.others_by))
+        return Look(state, why, match, in_view, len(self.entries), self.facts, frozenset(self.names), elsewhere=others)
 
     def ways(self, what: str) -> list[str]:
         """How a control of the calendar can be pressed here: "press" (its own action), then "click" (a click sent to
@@ -1445,12 +1545,15 @@ class _Looker:
             return got
         x, y, w, h = item.screen_rect
         at = (int(x + w // 2) // 8, int(y + h // 2) // 8)
+        need = self.way_in if self.way_in and not self.way_in_ok else 1 + self.back_clicks
         held = ("other" if not may_click(item, self.today) else
                 "place" if not click_place(self.page, item, self.today, listed=self.list is not None) else
-                "often" if self.clicks[at] >= CLICKS_AT else "many" if self.clicks_sent() >= CLICKS_REQUEST else "")
+                "often" if self.clicks[at] >= CLICKS_AT else "many" if self.clicks_sent() >= CLICKS_REQUEST else
+                "back" if self.clicks_sent() + need > CLICKS_REQUEST else "")
         if not held:
             had = self.view is not None
             if self.r.click(self.hwnd, item):
+                self.way_in_ok = bool(self.way_in)
                 self.clicks[at] += 1
                 self.sent += 1
                 if _REQUEST["open"]:
@@ -1480,6 +1583,7 @@ class _Looker:
                 "let go": "; a click on it was broken off, because something came over it",
                 "place": "; no click was sent to it, because it is not where the calendar's own button is",
                 "often": "; no more clicks were sent to it",
+                "back": "; no click was sent to it, because none would be left to put the calendar back as it was",
                 "many": "; no more clicks were sent in this request"}.get(str(self.facts.get("click_held") or ""), "")
 
     def switch(self, item: Any, done: Callable[[], bool]) -> str:
@@ -1487,6 +1591,7 @@ class _Looker:
         button that opens a list takes the press of UI Automation in a real browser and opens nothing). Each way has
         ``WAY_S`` to change the page; a page that changed has ``MOVE_S`` in all to get where it was sent, and nothing
         more is pressed in it. The way that did it, "" when none did."""
+        self.late_switch = False
         for way in self.ways("view"):
             if self.left() < 0.5:
                 break
@@ -1497,8 +1602,10 @@ class _Looker:
             if not self.until(lambda: done() or _shape(self.page) != was, WAY_S):
                 continue  # this way did nothing at all
             if done() or self.until(done, max(0.2, MOVE_S - (time.monotonic() - began))):
+                self.step_long = max(self.step_long, time.monotonic() - began)
                 self.worked("view", way)
                 return way
+            self.late_switch = True  # it took the press, and may show what was asked for yet
             return ""
         return ""
 
@@ -1530,6 +1637,7 @@ class _Looker:
             why = self.open_calendar()
             if why:
                 return self.out("unknown", why)
+        self.put_back_first()
         moved = self.go_to_day()
         if moved:
             return self.out("unknown", moved)
@@ -1591,6 +1699,21 @@ class _Looker:
                 break
         return self.not_found(best, unread)
 
+    def put_back_first(self) -> None:
+        """A view that an earlier look set and could not put back in its time (``tidy``) is put back before this one
+        searches, while the calendar is still in it: in a Day view a day in another week is seven presses away, and
+        the user's week would stay gone. Not for a day that is only to be shown."""
+        kept = _kept(self.hwnd)
+        if kept is None or kept[3] != "" or self.show_only:
+            return
+        _kept(self.hwnd, drop=True)
+        if self.view is None or self.view.unit != kept[1]:
+            return  # in another view than it was left in: the user chose that one
+        if self.left() < self.undo_s() + self.step_s() or not self.back_to(kept[0]):
+            _kept(self.hwnd, kept)  # still to do
+            return
+        self.facts["view_first"] = "put back"
+
     def first_wait(self) -> float:
         """How long the day's entries are waited for before anything else is tried. After Save half of ``FRESH_S``,
         and no longer than leaves the turn away and back its time (``2 * MOVE_S``): from the chat, where opening the
@@ -1623,9 +1746,9 @@ class _Looker:
         not draw the event until it draws them again: on 24 Dec 2026 the real Teams did not show a new event on its
         day for the seven seconds of the look after Save, and showed it once the week had been left and come back to.
         Both ways are moves like any other (``go_to_day``): the other days are seen to show before it turns back, and
-        the asked day is seen to show before anything is answered. Coming back has its own time when the look's is
-        over, so the calendar is never left on other days for lack of it. (why the calendar is not back on the day,
-        "" when it is; whether it was turned and came back)."""
+        the asked day is seen to show before anything is answered. It is only turned while the look has time for both
+        ways, and the way back is kept back while it is away; not at all once a move showed nothing in this look.
+        (why the calendar is not back on the day, "" when it is; whether it was turned and came back)."""
         view, f = self.view, self.facts
         if self.reloaded or view is None or view.first is None or view.unit not in ("day", "week", "work week", "month"):
             return "", False
@@ -1634,7 +1757,14 @@ class _Looker:
             return "", False
         if (view.next if view.next is not None else view.prev) is None:
             return "", False
-        if self.left() < MOVE_S:  # the way there; the way back has time of its own
+        if self.stuck or self.lost_at:
+            f["reloads"] = "not moved again"  # a move showed nothing: the calendar is not turned on top of that
+            return "", False
+        if self.ways("move")[0] == "click" and self.clicks_sent() + 2 > CLICKS_REQUEST:
+            f["reloads"] = "no clicks left"  # one to turn away and one to come back: not away without the way back
+            return "", False
+        home_s = self.step_s() + READ_GAP_S  # the way back, kept back while it is away
+        if self.left() < max(MOVE_S, 2 * self.step_long) + home_s:  # both ways, inside the look's own time
             f["reloads"] = "no time"
             return "", False
         self.reloaded = True
@@ -1642,15 +1772,16 @@ class _Looker:
         back = view.next is None
         other = _month_start(view.first, -1 if back else 1) if view.unit == "month" else \
             view.first + timedelta(days=(-1 if back else 1) * (1 if view.unit == "day" else 7))
-        away = self.go_to_day(other)
+        self.owe(home_s)
+        self.way_in, self.way_in_ok = 2, False  # by clicks, should it take clicks: one away and one back
+        try:
+            away = self.go_to_day(other)
+        finally:
+            self.owe(-home_s)
+            self.way_in = 0
         if away:
             f["reloads"] = "lost"
-        end = self.end
-        self.end = max(end, time.monotonic() + 2 * MOVE_S)
-        try:
-            home = self.go_to_day()
-        finally:
-            self.end = end
+        home = self.go_to_day()
         return home, not away and not home
 
     def form_in_controls(self) -> bool:
@@ -1799,10 +1930,15 @@ class _Looker:
         f = self.facts
         f["step"] = "day"
         day = target or self.day
+        if self.stuck:
+            return f"the calendar did not answer its buttons, so it was not moved to {long_day(day)}"
+        self.await_lost()  # nothing more is sent on top of a move that may land yet
         order = self.ways("move")
         at = 0  # which of them is next
         held = False  # a click could not be sent, since the page was last read anew
         lost = refused = 0  # in this move
+        lost_first = 0.0  # when the first press of it was sent that showed nothing
+        sent_here = 0  # presses of this move that the calendar has not been seen to make
         while True:
             view = self.view
             if view is None:
@@ -1829,6 +1965,7 @@ class _Looker:
                 return f"{long_day(day)} is too far from the day the calendar shows"
             pressed, no = 0, False
             way = order[at % len(order)]
+            self.before, self.before_at = {self._entry_key(i) for i in self.page.items if is_entry(i)}, 0.0
             sent_at = time.monotonic()
             for _ in range(1 if way == "click" else min(abs(steps), 10)):
                 if self.left() < 0.5:
@@ -1858,19 +1995,35 @@ class _Looker:
                 held = False
                 continue
             was, before = view.first, f["moves"] - pressed
-            if not self.until(lambda: self.view is not None and self.view.first not in (None, was), MOVE_S):
+            sent_here += pressed
+            # A calendar that showed a move late once gets that long (``slow_s``), up to twice the usual: a second
+            # press on top of one that is only slow lands as well, a week too far.
+            if not self.until(lambda: self.view is not None and self.view.first not in (None, was),
+                              min(2 * MOVE_S, max(MOVE_S, 1.3 * self.slow_s))):
                 # A press on a button that was drawn anew can also raise an error and do nothing: the press counted, and
                 # the calendar stayed. Once more, with the button the page has now, and the other way of pressing it
                 # where there is one (a button that takes the press and does nothing); the day it shows then decides.
                 lost += 1
                 self.lost_at = sent_at
+                lost_first = lost_first or sent_at
                 f["moves_lost"] = f.get("moves_lost", 0) + 1
                 if lost > 1 or self.left() < 0.5:
+                    self.stuck = lost > 1  # neither way showed anything: no more is sent on top of them in this look
                     return f"the calendar did not go to {long_day(day)}" + self.held_why()
                 at += 1
                 continue
             held = False
-            self.lost_at = 0.0  # the calendar answers: what was lost before was a way that does nothing here, not a slow one
+            made = abs(steps) - abs(self.steps(self.view, day)) if self.view is not None and self.view.unit == view.unit else sent_here
+            if lost and made < sent_here:
+                # One of the two ways showed, and it is not known which: the press that showed nothing does nothing
+                # here, or the calendar is slow and it lands yet (the second review: a week past the asked one, after
+                # the look was back). It is watched for before anything else is sent, and when the look ends.
+                self.lost_at = sent_at
+                self.slow_s = max(self.slow_s, time.monotonic() - lost_first)
+            else:
+                self.lost_at = 0.0
+                self.step_long = max(self.step_long, time.monotonic() - sent_at)
+            lost, lost_first, sent_here = 0, 0.0, 0
             if way != "press" or (self.app or "", "move") in _WORKED:
                 f["moves_way"] = way
             self.worked("move", way)
@@ -1879,6 +2032,36 @@ class _Looker:
                            and abs(self.steps(self.view, day)) <= abs(steps) - (f["moves"] - before), 0.6)
             if self.left() < 0.5:
                 return f"the calendar did not get to {long_day(day)} in time"
+
+    def await_lost(self) -> bool:
+        """A move that was sent and not seen to land may land yet (a calendar that is slow): it has ``2 * MOVE_S``
+        from when it was sent (or as long as the one move that did show late took, when one did), and what is left of
+        that is waited here for the calendar to go to other days. After that it counts as a press that does nothing
+        there. True when the calendar moved in that time."""
+        if not self.lost_at:
+            return False
+        sent = self.lost_at
+        wait = sent + (min(2 * MOVE_S, 1.15 * self.slow_s + READ_GAP_S) if self.slow_s else 2 * MOVE_S) - time.monotonic()
+        self.lost_at = 0.0
+        if wait <= 0 or self.view is None:
+            self.unseen = False
+            return False
+        at = self.view.first
+        seen = self.until(lambda: self.view is not None and self.view.first not in (None, at), wait)
+        if seen:
+            self.slow_s = max(self.slow_s, time.monotonic() - sent)
+            self.facts["late_moves"] = self.facts.get("late_moves", 0) + 1
+        self.unseen = not seen and time.monotonic() < sent + wait  # cut short by the look's own end: it may land yet
+        return seen
+
+    def where(self) -> str:
+        """Where the calendar is, for an answer that has to say so: the first day it shows, as it was read last."""
+        v = self.view
+        if v is None or v.first is None:
+            return "the calendar may show other days now"
+        of = {"week": "the week of ", "work week": "the week of ", "month": "the month of "}.get(v.unit, "")
+        return f"the calendar shows {of}{long_day(v.first)} now" + \
+            (", and presses that had not shown yet may still move it" if self.stuck or self.unseen or self.lost_at else "")
 
     def steps(self, view: View, day: date | None = None) -> int:
         assert view.first is not None
@@ -1890,8 +2073,8 @@ class _Looker:
     def holds(self) -> str:
         """Before anything is answered from the calendar after the look itself moved it: a new reading has to show the
         asked day. A move can land late (a turn that showed after its time was up): then the calendar is brought back,
-        with time of its own, and the answer is "not known", with why. "" when the day shows, or when the look moved
-        nothing: no answer is ever taken from a view that does not hold the day."""
+        in the time that was kept back for putting things back, and the answer is "not known", with why. "" when the
+        day shows, or when the look moved nothing: no answer is ever taken from a view that does not hold the day."""
         f = self.facts
         if not (f["moves"] or self.pressed_day_view):
             return ""
@@ -1899,7 +2082,7 @@ class _Looker:
             return ""
         f["drifted"] = True
         end = self.end
-        self.end = max(end, time.monotonic() + 2 * MOVE_S)
+        self.end = self.hard  # the day comes before the view: what was kept back is used for it
         try:
             back = self.go_to_day() if self.view is not None else "the calendar went away while Voxling was looking"
         finally:
@@ -1917,9 +2100,35 @@ class _Looker:
             return False
         self.pressed_day_view = True
         was = self.view.unit if self.view is not None else ""
-        if self.to_view("day", "day_view"):
+        undo = self.undo_s()
+        if self.left() < undo + self.step_s():
+            self.facts["day_view"] = "no time for it"  # for getting there, and for putting the view back after it
+            return False
+        if self.view is not None and self.ways("view")[0] == "click":
+            # Where the views take only a click: one there and one back, two each through a list. Not into a view
+            # without the clicks to get out of it (at most ``CLICKS_REQUEST`` are sent in one request).
+            each = 1 if len(unit_controls(self.page, "day")) == 1 else 2
+            if self.clicks_sent() + 2 * each > CLICKS_REQUEST:
+                self.facts["day_view"] = "no clicks left for it"
+                return False
+        self.owe(undo)  # the search ends that much earlier: the view is put back inside the look's own time
+        each = 1 if self.view is None or len(unit_controls(self.page, "day")) == 1 else 2
+        clicks = self.sent
+        self.way_in, self.way_in_ok = 2 * each, False  # by clicks, should it take clicks: there and back
+        try:
+            shown = self.to_view("day", "day_view")
+        finally:
+            self.way_in = 0
+        if shown:
             self.unit_was = self.unit_was or was
+            self.back_clicks = self.sent - clicks  # the way back takes what the way there took
+            self.owe(self.undo_s() - undo)  # by what a press was seen to cost here
             return True
+        if self.late_switch:
+            self.unit_tried = was  # it took the press and has not shown: it may show yet (``tidy`` looks, and tells)
+            self.back_clicks = self.sent - clicks
+        elif self.list is None:
+            self.owe(-undo)  # nothing changed: there is nothing to put back
         button = calendar_button(self.page) if was == "month" and self.facts.get("day_view") == "none" else None
         return button is not None and self.r.press(button) is not False and self.until(
             lambda: self.view is not None and self.view.unit != "month", 1.5)
@@ -1936,7 +2145,7 @@ class _Looker:
         f[fact] = "button" if target is not None else "several" if found else "none"
         if not found:
             openers = unit_controls(self.page, self.view.unit)
-            if len(openers) == 1 and self.left() < 1.0 + MOVE_S:
+            if len(openers) == 1 and self.left() < 2 * self.step_s():
                 f[fact] = "list, no time for it"  # opening it and choosing from it would not both fit
             elif len(openers) == 1:
                 target = self.open_list(openers[0], unit)
@@ -2002,71 +2211,108 @@ class _Looker:
         return False
 
     def landed(self, out: Look) -> None:
-        """A move that was sent and not seen to land may land yet (a calendar that is slow): it has ``2 * MOVE_S``
-        from when it was sent. The asked day's view is watched for what is left of that, and when the calendar goes to
-        other days after all it is brought back. What was answered was read before that, from the asked day. Not after
-        a move that did land since: the calendar is not slow then, and the lost one was a press that does nothing
-        there (2 s of watching for nothing, in a real browser whose next takes only the click)."""
-        if not self.lost_at or self.view is None or self.view.first is None or not self.view.covers(self.day):
+        """Where the calendar is when the look ends, after a look that moved it: on the asked day, or where it was
+        when the look began; anywhere else it is brought to the asked day, and when that can't be done the answer says
+        where it is (``where``). A move that was sent and not seen to land is waited for first (``await_lost``): on a
+        slow calendar it lands after the look is back, a week past the asked one. What was answered was read before
+        that, from the asked day."""
+        f = self.facts
+        if not (f["moves"] or self.pressed_day_view):
             return
-        wait = max(0.0, self.lost_at + 2 * MOVE_S - time.monotonic())
-        self.end = time.monotonic() + wait + 0.5
-
-        def elsewhere() -> bool:
-            return self.view is not None and self.view.first is not None and not self.view.covers(self.day)
-
-        if not self.until(elsewhere, wait):
-            return
-        self.facts["drifted"] = True
-        self.end = time.monotonic() + 2 * MOVE_S
         try:
-            lost = self.go_to_day()
+            if self.await_lost():
+                self.stuck = False  # it does answer, late: it is given the time it took (``slow_s``)
+            if not self.read():
+                return
+            v = self.view
+            if v is None or v.first is None or v.covers(self.day) or v.first == self.first_was:
+                if self.unseen or self.stuck:
+                    out.aside = "; ".join([*([out.aside] if out.aside else []), self.where()])
+                return
+            f["drifted"] = True
+            lost = "no time" if self.stuck or self.left() < self.step_s() else self.go_to_day()
         except _Held:  # something is open over the calendar: nothing is pressed behind it
             lost = "held"
+        except _Late:
+            lost = "late"
         if lost:
-            out.aside = "the calendar may show other days now"
+            f["left_on"] = "other days"
+            out.aside = "; ".join([*([out.aside] if out.aside else []), self.where()])
 
     def tidy(self, out: Look, show: bool) -> None:
-        """Leave the calendar as the look found it, in ``TIDY_S`` of its own: a list of views it opened is shut, and
-        the view it changed (the Day view, for a day that was folded) is put back; unless the event was found there
-        and is to be shown (``show``), or the day was asked to be shown: the view that shows it stays then, and is
-        remembered (``_KEPT``) for the look after it that has nothing to show. What could not be put back, and a view
-        that was kept, is said in ``out.aside``, a few words for the answer."""
-        self.landed(out)
-        kept = _kept(self.r, self.hwnd)
-        if self.list is None and not self.unit_was and kept is None:
-            return
+        """Leave the calendar as the look found it, in what is left of the look's own time (it kept some back when it
+        changed something, ``owe``): the calendar is on the asked day or where it was (``landed``), a list of views
+        the look opened is shut, and the view it changed (the Day view, for a day that was folded) is put back;
+        unless the event was found there and is to be shown (``show``), or the day was asked to be shown: the view that
+        shows it stays then, and is remembered (``_KEPT``) for the look after it that has nothing to show. Only a
+        view the look itself set is put back, and only while it still shows: another one is the user's own choice
+        since. What could not be put back, a view that was kept, and a view that was asked for and may show yet, is
+        said in ``out.aside``, a few words for the answer."""
         f = self.facts
-        self.end = time.monotonic() + TIDY_S
+        self.end = self.hard  # what was kept back is for this
+        self.back_clicks = 0  # ... and so are the clicks
         left: list[str] = []
-        self.read()
+        shut = viewed = False
         try:
-            shut = self.shut_list()
-        except _Held:  # something is open over the calendar: nothing is pressed behind it, and the answer says so
-            shut = False
-        if not shut:
-            left.append("its list of views was left open")
-        now = self.view.unit if self.view is not None else ""
-        was = self.unit_was
-        if not was and kept is not None:
-            was = kept[0] if now == kept[1] else ""  # in another view than it was left in: the user chose that one
-        _kept(self.r, self.hwnd, drop=True)
-        if was and now and now != was:
-            if show and out.state in ("found", "other_time", "shown"):
-                f["view_kept"] = now
-                if out.state != "shown":  # a day that was asked to be shown is the user's own view from now on
-                    _kept(self.r, self.hwnd, (was, now, time.monotonic()))
-                    left.append(f"the calendar is in its {now} view now, which shows it")
-            elif self.back_to(was):
-                if out.state in ("found", "other_time"):
-                    out.in_view = False
-                    f["put_back"] = True
-            else:
-                left.append(f"the calendar was left in its {now} view")
-        if left:
-            out.aside = "; ".join([*([out.aside] if out.aside else []), *left])
-            if out.state == "unknown" and out.why:
-                out.why = f"{out.why} ({out.aside})"
+            self.landed(out)
+            kept = _kept(self.hwnd)
+            if kept is not None and kept[3] not in ("", self.day.isoformat()):
+                kept = None  # kept for another day's event: not this look's to put back
+            if self.list is None and not self.unit_was and not self.unit_tried and kept is None:
+                return
+            if time.monotonic() - self.read_at > READ_GAP_S:
+                self.read()
+            try:
+                shut = self.shut_list()
+            except _Held:  # something is open over the calendar: nothing is pressed behind it, and the answer says so
+                shut = False
+            if not shut:
+                left.append("its list of views was left open")
+            shut = True  # told, or done
+            was, mine = self.unit_was or self.unit_tried, "day"  # the view it had, and the one the look set
+            if not was and kept is not None:
+                was, mine = kept[0], kept[1]
+            if kept is not None:
+                _kept(self.hwnd, drop=True)
+            now = self.view.unit if self.view is not None else ""
+            if self.unit_tried and not self.unit_was and now == was:
+                # The Day view took the press and had not shown in its time. A moment more for it, while there is
+                # time to put it back after; a view that shows after the look is back is told, not left untold.
+                wait = min(MOVE_S, self.left() - self.undo_s())
+                if wait > 0 and self.until(lambda: self.view is not None and self.view.unit == mine, wait):
+                    now = mine
+                else:
+                    f["view_late"] = True
+                    left.append("its Day view was asked for and had not shown when Voxling stopped looking, so the "
+                                "calendar may still change to it")
+            if was and now and now != was:
+                if now != mine:
+                    f["view_users"] = now  # neither the view it had nor the one the look set: the user chose it since
+                elif show and out.state in ("found", "other_time", "shown"):
+                    f["view_kept"] = now
+                    if out.state != "shown":  # a day that was asked to be shown is the user's own view from now on
+                        _kept(self.hwnd, (was, now, time.monotonic(), self.day.isoformat()))
+                        left.append(f"the calendar is in its {now} view now, which shows it")
+                elif self.back_to(was):
+                    if out.state in ("found", "other_time"):
+                        out.in_view = False
+                        f["put_back"] = True
+                else:
+                    left.append(f"the calendar was left in its {now} view")
+                    _kept(self.hwnd, (was, now, time.monotonic(), ""))  # for the next look there to put back
+            viewed = True
+        except _Late:  # no time for one more reading: what may be left as it is, is said
+            f["tidy"] = "no time"
+            if not shut and self.list is not None:
+                left.append("its list of views may be left open")
+            if not viewed and (self.unit_was or self.unit_tried):
+                left.append("the calendar may be left in its Day view")
+                _kept(self.hwnd, (self.unit_was or self.unit_tried, "day", time.monotonic(), ""))
+        finally:
+            if left:
+                out.aside = "; ".join([*([out.aside] if out.aside else []), *left])
+                if out.state == "unknown" and out.why:
+                    out.why = f"{out.why} ({out.aside})"
 
     def back_to(self, unit: str) -> bool:
         """The view the calendar had, put back; False when it could not be (also: something is open over it)."""
@@ -2083,10 +2329,32 @@ class _Looker:
 
         def ready() -> bool:
             found[0] = self.match()
+            if found[0] is not None and found[0].kind == "found" and self.lags(found[0]):
+                found[0] = None  # it was at that very place before the move: the page may not have drawn the day yet
+                return False
             return (found[0] is not None and found[0].kind == "found") or (not unfolded and self.folded())
 
         self.until(ready, seconds or (FRESH_S if self.fresh else SETTLE_S))
         return found[0]
+
+    @staticmethod
+    def _entry_key(item: Any) -> tuple:
+        return tuple(item.screen_rect), tuple(clocks_of(item.name))
+
+    def lags(self, match: Match) -> bool:
+        """Was the entry that matches on the page, at this place and with these times, before the look moved the
+        calendar, and for less than ``LAG_S`` since? A page can name its new days at once and draw their entries a
+        moment later: the event of the day before, under the heading of the asked day, is not the asked event. One
+        that is there on both days is still there after that moment."""
+        if self._entry_key(match.item) not in self.before:
+            return False
+        now = time.monotonic()
+        self.before_at = self.before_at or now
+        if now - self.before_at < LAG_S:
+            self.facts["lag_wait"] = True
+            return True
+        self.before = set()
+        return False
 
     def scan(self) -> tuple[str, Match | None]:
         """Scroll the day from top to bottom, reading at each stop. ("" when all of it was read, else why not; the
@@ -2161,7 +2429,14 @@ class _Looker:
             return self.out("unknown", unread)
         if self.hides():
             f["collapsed"] = True
-            return self.out("unknown", "the calendar hides some of that day's events in this view")
+            why = "the calendar hides some of that day's events in this view"
+            # Why the view that shows them all was not opened, when it was this look's own limits that kept it shut.
+            if "no time for it" in str(f.get("day_view") or ""):
+                why += ", and there was no time left to open its Day view and put the calendar back after"
+            elif f.get("day_view") == "no clicks left for it" or f.get("click_held") == "back":
+                why += ", and opening its Day view and putting the calendar back takes more clicks than Voxling sends " \
+                       "for one request"
+            return self.out("unknown", why)
         return self.out("absent")
 
     def show(self, best: Match) -> Look:
@@ -2203,16 +2478,21 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
                      today=today or events.NOW().date(), stop=stop, was=was, show_only=show_only)
     looker.facts["asked"] = f"{day} {at or 'any time'}"  # the user's own event: its day and time, never its title
     started = time.monotonic()
-    stopped = False
+    stopped = late = False
     try:
         out = looker.run()
     except _Stopped:
         out, stopped = looker.out("unknown", "the look was stopped"), True
+    except _Late:  # its time was over before the calendar could be read once more
+        out, late = looker.out("unknown", "there was no time left to read the calendar"), True
     except _Held as held:  # something is open over the calendar: nothing was pressed behind it
         out = looker.out("unknown", held.why())
     except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
         log.info("calendar look failed (%s)", type(exc).__name__)
         out = looker.out("unknown", "the calendar could not be read")
+    # Asked before the view is put back, which has time of its own (the second review: asked after it, a look that had
+    # run out was no longer "out of time", and the save it was to confirm was told as one that can't be looked at).
+    late = out.state == "unknown" and (late or looker.left() < 0.5)
     if not stopped:  # after a stop nothing more is pressed
         try:
             looker.tidy(out, show)
@@ -2223,7 +2503,7 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
             out.aside = out.aside or "the calendar's view may not be as it was"
     if out.match is not None and out.match.time and out.match.kind in ("found", "other_time"):
         out.facts["shown"] = f"{day} {out.match.time}"
-    if out.state == "unknown" and looker.left() < 0.5:
+    if late and out.state == "unknown":
         out.facts["out_of_time"] = True  # it had ``seconds``, and they were over: a look with more time can still tell
     if (fresh or was is not None) and looker.marks:
         # When the event was on the page and when the look pressed something: times, counts and signs only.
@@ -2254,6 +2534,8 @@ def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: f
             why = looker.open_calendar()
     except _Stopped:
         why = "it was stopped"
+    except _Late:
+        why = "there was no time left to read the calendar"
     except _Held as held:
         why = held.why()
     except Exception as exc:  # noqa: BLE001 - a window that went away in the middle

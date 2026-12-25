@@ -32,6 +32,9 @@ is made from what the real Teams has and not from a guess. Teams in a browser me
 A second independent review, of `a2f92d6`, found the sent click still open: in a real Chrome it could land on a layer
 or a dialog over the button. What changed for it (below, "The second review of the click") was tried in real Chrome,
 Edge and Brave out of sight, with layers and dialogs that lie or come over the button, and not on the real Teams.
+The rest of that review (a look that overran its time, left the calendar on other weeks or in another view, and said
+"found" for the previous day's event) and the first real run of Teams in a browser (Save pressed, the event on no
+look, one event of that title on the page) are answered below as well, on stand-ins and in real browsers out of sight.
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -570,6 +573,106 @@ branch as it was)
     question at their middle (a button with a picture and a text may answer like the "Week" button did here);
     whether something in its window says "dialog" all the time, which would hold every look (the probe now counts
     the dialogs it reads); how busy its page is while a look runs (above 0.4 s at a time most clicks are held).
+- **The rest of the second review (its points 2 to 10): a look ends inside its time and leaves the calendar as it
+  found it.** Stand-ins only; the real Teams was not opened.
+  - *What it showed, with real waits on the stand-in.* The first look after Save, which has 9 s, took 10.3, 10.8 and
+    14.5 s where one reading took 0.3, 0.5 and 1.6 s, and a make took 26.0 s where 25 is the limit: every wait was
+    bounded, and a reading that began inside the time ran on past it, and so did putting the view back. On a calendar
+    that takes 3 s for a move (2.5 s are allowed) one look after Save sent 10 moves, answered "not known" and left the
+    calendar two weeks away without a word; a plain look's second press landed after the look was back, one week past
+    the asked one. A view the user chose during the look was "put back" to the week. A Day view kept for a found event
+    was not put back after Delete in the app, because the app makes new hands for every step and the look remembered
+    it by its hands. "Out of time" was lost once the view had been put back, so the make said "not seen" and looked no
+    more. One check look sent 6 clicks and one make 9.
+  - *One clock for a look* (`_Looker.hard`, `end`, `owe`, `step_s`, `undo_s`, `_Late`). A look has one moment by
+    which it is back. Nothing is read that would not be read by then, going by how long readings took in this look.
+    Before it changes the view it keeps back what putting it back costs (two steps and three readings as they were
+    seen here, 4 s at most), and the search ends that much earlier; without that much time the view is not changed
+    and the answer says why the folded day could not be read. The turn away and back after Save keeps the way back
+    in the same manner. "Out of time" is decided before anything is put back.
+  - *Clicks are counted the same way* (`way_in`, `back_clicks`, the "back" kind of `click_held`). At most four sent
+    clicks in one request stay the rule. No click is sent into a view, or away from the asked week, unless the clicks
+    to come back are left: one there and one back, two each through a list of views. The click that puts the view
+    back is kept while the look is in that view. Where a check would take five (the week, the list, Day, the list,
+    Week), the Day view is not opened and the answer is "not known, opening the Day view and putting the calendar
+    back takes more clicks than Voxling sends for one request".
+  - *A calendar that is slow to move* (`go_to_day`, `await_lost`, `landed`, `where`). Nothing is pressed on top of a
+    press that has not shown: the look waits for it (up to twice a move's time from when it was sent, longer where
+    this calendar was seen to be slow). A calendar that answers neither of two presses gets no third, and is not
+    turned away after Save. At the end the look waits for what it sent, reads where the calendar is, and brings it
+    back to the asked day when it went past; when it can not, or a press may still land, the answer says so ("the
+    calendar shows the week of ... now, and presses that had not shown yet may still move it").
+  - *Only the look's own view is put back* (`tidy`, `_KEPT`, `put_back_first`). The view is put back only when it is
+    the one the look set and it still shows: a view the user chose meanwhile is left alone. A Day view that took
+    the press and had not shown gets a moment more at the end; shown then, it is put back, and else the answer says
+    that the calendar may still change to it. What a look kept for a found event is remembered by window and
+    program for 90 s, for the day it was kept for, so the look after Delete puts it back with hands of its own. A
+    view a look could not put back in its time is remembered too, and the next look there puts it back before it
+    searches.
+  - *An event that was there before the move* (`lags`, `LAG_S`; older than the reviewed commit, found by the review).
+    A view whose entries lag 0.3 s behind its buttons gave "found" for the previous day's event. An entry that
+    stood at that very place, with those times, before the look moved the calendar counts only when it is still
+    there 0.5 s later. An event that is not at such a place is found as fast as before.
+  - *Above the hours, in Brave* (`above_hours`). An hour line cut by the top edge of what scrolls (17 pixels above
+    it in Brave) voided the proof, and a day with one "+1 more" above the hours read "may be hidden". A line now
+    counts as inside when some of it is. "Absent" in Chrome, Edge and Brave, 3.8 to 3.9 s.
+  - *Numbers, on the stand-in with real waits* (the reviewer's own probes, before and after). The longest look after
+    Save: 14.5 s before, 8.8 s now (limit 9), at 0.3 to 1.6 s per reading. Makes: 10.5 to 25.6 s before, 10.5 to
+    24.1 s now (limit 25). At 3 s per move: one week past the asked one in 5.4 s, or two weeks away after 10 moves
+    in 15.8 s, before; on the asked week once everything has landed, in 8.7 s and 14.8 s with 3 and 4 moves, now.
+    Every one of the 22 makes and checks of the probes leaves the week it should and the view it found.
+  - *In real browsers, out of sight* (22 cases, Chrome, Edge and Brave): all pass in all three, with Brave's "+1 more
+    above the hours" right for the first time. Within 0.2 s of before, but for two: a calendar whose next and
+    previous take only the click, 6.7 to 8.8 s (after a press that shows nothing the look now waits before it
+    clicks: once per run of Voxling and app, since the click is tried first from then on), and a layer over the bar,
+    3.5 to 4.1 s.
+  - *Tests.* `tests/test_teams_calendar_second.py`, 47 tests, the one for each fault failing before its fix; 37
+    parts of the above taken out one at a time in a copy of the tree, each noticed by a test, the seven the review
+    named among them (and 15 parts of what the run in a browser changed, below).
+  - *What it costs.* A folded day is left unread where reading it would overrun the time or the clicks, so "not
+    known" is said more often on a slow calendar than before, with the reason. The first move in an app whose
+    buttons take only a click costs about 2 s more, once.
+  - *Not known about the real Teams*: how long its moves take when it is busy (2.5 s are given, 5 s when one was
+    seen late); whether its Day view shows within 2.5 s; whether a look in a browser, at 0.05 s a reading, ever comes
+    near these limits (the app took 0.1 s a reading in the last two runs, 2.5 s on the morning of 24 Dec).
+- **The first real run in a browser (24 Dec, `a2f92d6`, Chrome signed in): Save was pressed and the event was on no
+  look.** Stand-ins only for what changed; the questions it raised are answered as far as its result allows.
+  - *Which tab the looks read.* The link opens a new tab in front of the same window, the form is read and saved
+    there, and every look after it reads that window's tab in front: the tab that saved, not the one beside it
+    whose week was drawn before the save. The run did not write which tab was in front, so this comes from the
+    code and from one sign in the result (after Save the tab in front showed no calendar, and its Calendar button
+    was clicked). The check now writes it after every step in a browser (`tab`: the place of the tab in front in
+    the window's own strip, and how many tabs; `UIAElements.browser_tab_front`, read-only, right in real Chrome,
+    Edge and Brave out of sight with one, two and three tabs). The first tab is not touched: its week stays as it
+    was drawn until Teams draws it anew.
+  - *"One entry of its own title", and "not there".* The check counted one event of exactly its own title on the
+    page it had just called "not there", with 11 entries before and after. So the event was most likely saved and
+    on the page of that week all along, and the look did not take it for the one on 7 January at 21:00: either its
+    day read as another day (a date in its own name, or the date heading above it), or it is on another day. A
+    different time on the same day would have been "at another time", not "not there". Which of the two it was can
+    not be told from the result. The check now writes it (`own_at`: day, start, how the day was told, how many days
+    the headings above it name; `calendar_check.titled`), and every look's log line counts such entries
+    (`titled_elsewhere`, `titled_by`).
+  - *What the user is told now* (`Look.elsewhere`, `event_form._strays`). A look that answers "not there" also gives
+    the days and times at which the pages of that week had an event of exactly that title. After Save the make
+    counts them: one that was surely not there before is the new event on another day, and is moved to its day as
+    one that lands on today already was; one that may have been there before is told ("it shows one on Saturday 2
+    January 2027 at 19:00, which may be the new one or one that was there before"). Before, the answer was "could not
+    be confirmed" and no more.
+  - *New event in the tab, and no form that could be read* (`--probe-new`, `new_form_facts`). The form of the real
+    Teams on the web is not read by the skill, and what it is instead is not known. With `--probe --only web
+    --probe-new` the check presses New event once, only in a tab it opened itself in that run, and writes what
+    showed: how many controls are new and of what roles, how many fields and what they are inside of (a dialog, a
+    pane, the page), whether the address, the tab or the window changed, and whether the skill reads it as a form.
+    Then it presses the one new button whose whole name is Close, Cancel or Discard, once, and reads whether the
+    form went. It types nothing, presses no Save, and answers no question: a form that stays, asks something, or
+    has no such button or two of them is left open and named. Off unless given.
+  - *The fold rule.* In the browser the week had 11 to 13 entries and nothing that says events are hidden, so "not
+    there" was said without a fold on the day; in the app the same week had four "more" names and every such look
+    says "not known". The two Teams do not show a week the same way, and the rule for a fold was only ever met in
+    the app.
+  - *Not known*: where the real Teams showed that event, and whether the skill misread its day; what the form in
+    the tab is; whether the tab in front after a save by link is always the link's.
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).
