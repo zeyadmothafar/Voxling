@@ -317,6 +317,12 @@ def test_every_way_is_tried_whenever_the_box_hides_the_form(monkeypatch, tmp_pat
     assert not result["refused"] and window.entries == [THEIRS] and result["left_behind"] == [] and "left_open" not in result
 
 
+def test_a_time_that_only_the_open_box_shows_is_not_kept(monkeypatch, tmp_path):
+    _mod, _result, steps = tried(monkeypatch, tmp_path, Page([THEIRS], hwnd=5, sticks=True, hides="never"))
+    facts = steps["app_time_ways"]["facts"]
+    assert facts["ways"][0]["shut"] is False and facts["keeps"] == [] and "app_move" not in steps, facts
+
+
 def test_no_way_is_said_to_keep_a_time_when_none_was_tried(monkeypatch, tmp_path):
     _mod, _result, steps = tried(monkeypatch, tmp_path, Page([THEIRS], hwnd=5, unfolds="instead"), ways=None)
     facts = steps["app_time_ways"]["facts"]
