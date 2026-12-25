@@ -328,21 +328,22 @@ def presses(fake) -> list[str]:
 
 def test_a_press_that_worked_after_invoke_did_not_comes_first_next_time(monkeypatch, fast, deck, tmp_path, caplog):
     caplog.set_level("INFO", logger="voxling.skills.webmail")
-    first = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"))
+    outlook = {"service": "outlook", "title": "Mail - Outlook - Google Chrome"}
+    first = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"), **outlook)
     assert attach(monkeypatch, tmp_path, deck, first).ok
     assert presses(first) == ["invoke", "invoke", "post_click"]
-    again = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"))
+    again = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"), **outlook)
     assert attach(monkeypatch, tmp_path, deck, again).ok
     assert presses(again) == ["post_click"]
     assert "attach: post_click first on the attach button" in caplog.text
 
 
 def test_the_remembered_press_is_per_browser_and_site(monkeypatch, fast, deck, tmp_path):
-    assert attach(monkeypatch, tmp_path, deck, FakeMail(on_screen=True, opens_with=("post_click",))).ok
-    brave = FakeMail(on_screen=True, opens_with=("post_click",), app="brave",
+    assert attach(monkeypatch, tmp_path, deck, FakeMail(on_screen=True, opens_with=("invoke",))).ok
+    brave = FakeMail(on_screen=True, opens_with=("invoke",), app="brave",
                      title="Compose Mail - Gmail - Brave")
     assert attach(monkeypatch, tmp_path, deck, brave).ok
-    assert presses(brave) == ["invoke", "invoke", "post_click"]
+    assert presses(brave) == ["post_click", "invoke"]  # Gmail's usual order: nothing learned in Brave yet
     outlook = FakeMail(on_screen=True, opens_with=("post_click",), service="outlook",
                        title="Mail - Outlook - Google Chrome")
     assert attach(monkeypatch, tmp_path, deck, outlook).ok

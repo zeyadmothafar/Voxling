@@ -346,19 +346,21 @@ def test_files_the_email_shows_after_one_file_window_are_not_attached_again(monk
 
 
 def test_an_attach_button_that_ignores_two_presses_costs_them_once(monkeypatch, fast, six, tmp_path):
-    """24 Dec 2026: Invoke twice (10 s) before the posted click opened the file window, and again in every run."""
+    """24 Dec 2026: Invoke twice (10 s) before the posted click opened the file window, and again in every run. (In
+    Gmail the posted click comes first since 25 Dec; Outlook on the web keeps the usual order.)"""
     def attach():
-        fake = FakeMail(opens_with=("post_click", "mouse_click"), on_screen=True)
+        fake = FakeMail(opens_with=("post_click", "mouse_click"), on_screen=True, service="outlook",
+                        title="Mail - Outlook - Google Chrome")
         monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
         at = fast[0]
         result = run("web.mail_attach", {"attachments": [str(p) for p in six]}, mail_ctx(tmp_path))
         assert result.ok and fake.dialogs_used == 1, result.summary
-        return [how for name, how in fake.acted if name == "Attach files"], fast[0] - at
+        return [how for name, how in fake.acted if name == "Attach file"], fast[0] - at
 
     presses, first = attach()
     assert presses == ["invoke", "invoke", "post_click"]
     kept = json.loads(webmail._presses_path().read_text(encoding="utf-8"))
-    assert kept == {"chrome|gmail|attach button": "post_click"}, "which press, where: nothing of the user's"
+    assert kept == {"chrome|outlook|attach button": "post_click"}, "which press, where: nothing of the user's"
     webmail._PRESS_WORKED.clear()  # Voxling starts again: only the file is left
     monkeypatch.setattr(webmail, "_presses_loaded", False)
     presses, second = attach()
@@ -399,7 +401,7 @@ def test_a_file_window_that_is_just_opening_is_waited_for(monkeypatch, fast, dec
     with caplog.at_level("INFO", logger="voxling.skills.webmail"):
         result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
     assert result.ok and result.verified is True and fake.attached == [deck.name], result.summary
-    assert [how for name, how in fake.acted if name == "Attach files"] == ["invoke", "invoke"], "no press on top of it"
+    assert [how for name, how in fake.acted if name == "Attach files"] == ["post_click", "invoke"], "no press on top of it"
     assert "came late" in caplog.text and "is gone" not in caplog.text
 
 

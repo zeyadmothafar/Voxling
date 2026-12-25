@@ -1136,6 +1136,7 @@ class SkillRunner:
                 if undo is not None:
                     self._undo_for[id(out)] = undo
             self._saved(name, args if info["args"] is None else info["args"], out)
+            save_place.note_earlier(self.opened_tabs)
             self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
             used = args if info["args"] is None else info["args"]
             self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
@@ -1800,7 +1801,9 @@ class SkillRunner:
                 return self._refuse(name, "-", TIMEOUT, "Voxling could not finish preparing that step in time.",
                                     TIMEOUT_ERROR)
             if isinstance(prepared, SkillResult):
-                return self._result(name, "-", FAILED, prepared)
+                # An attachment that was never saved needs a place first: a question for the user, not a failure.
+                asking = not prepared.ok and (prepared.data or {}).get("needs_place") is True
+                return self._result(name, "-", ASKING if asking else FAILED, prepared)
             args = prepared
             self._note_saved_first(args.get(SAVED_FIRST_KEY))
 
@@ -2495,7 +2498,7 @@ class SkillRunner:
         res = _held_to_contract(skill, name, res)
         # A skill that settles its own save place (office.word_many) asks "where should I save it?" like the runner.
         asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
-            and name in ("office.word_many", "web.articles_to_docs")
+            and name in ("office.word_many", "web.articles_to_docs", "web.mail_with_files")
         # A calendar that can't be used asks before another one is (office.calendar_event's question).
         # So does a web page that shows a check instead of its stories: only the user can do that (web_links.WALLS).
         asking = asking or (not res.ok and isinstance(res.data, dict) and res.data.get("ask_user") is True
