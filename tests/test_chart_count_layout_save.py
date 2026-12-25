@@ -92,8 +92,9 @@ def test_parallel_calls_in_one_turn_never_add_more_than_asked():
     r.drafts = DraftTracker("make a chart of the sales")
     outs = asyncio.run(turn({"type": "column", "range": "A1:B5"}, {"type": "column", "range": "A1:B5"}))
     assert len(made) == 1, "the same call sent twice: one chart"
-    copy = next(o for o in outs if not o["ok"])
-    assert "Chart 1 was just made in this request by exactly this call" in copy["summary"] and not changed
+    copy = next(o for o in outs if o.get("already_there"))  # it is there, as asked: done, not a failure (22 Dec)
+    assert copy["ok"] and copy["status"] == "done" and copy["verified"] is True and not changed
+    assert "Already there: Chart 1 was made in this request" in copy["summary"]
     r.drafts = DraftTracker("Make two charts, one for assets and one for debt")  # the live probe's two calls
     outs = asyncio.run(turn({"type": "column"}, {"type": "column"}))
     assert len(made) == 2, "one chart, and the copy is sent back with what to do"

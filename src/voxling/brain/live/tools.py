@@ -40,10 +40,12 @@ from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ...win.capture import SecretsUnknown
 from ..executor import Executor, TurnContext
+from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
-from . import job_worker, topics
-from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
+from . import hand_over, job_worker, silent, topics
+from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
+from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
@@ -99,6 +101,7 @@ CONFIRM_RESULT_OTHER_S = 20.0  # ... and for any other step (a click, a save), w
 LONG_STEP_FIRST_S = 3.0  # a command not known to be long: the first word only if it is still running by then
 PROGRESS_EVERY_S = 25.0
 PROGRESS_TICK_S = 0.5
+WORDS_S = 2.0  # how long an act that is handed over waits for the user's words to be written out
 NOTE_RETRY_S = 10.0  # a note that found the conversation busy is tried again for this long
 LONG_SKILLS = frozenset({"command.run", "apps.install"})
 RUNNING_NOTE = ("It is running now and can take a while. If you have not told the user yet, say so in one short "
@@ -270,11 +273,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+# What may become a job (asked.py checks both in code; told here, the model does it right by itself).
+ONLY_ASKED = (" Only work the user asked for in this conversation: a question, or what you think of something, is "
+              "answered, never handed over. When they want a suggestion or a choice first (\"suggest a website and "
+              "then...\"), or the news with no site named, none in front and none they prefer, offer two or three "
+              "options with a few words why, ask which one, and stop; delegate once they answered.")
 LEAN_TASK = ToolSpec(
     "task",
     "Do anything on the PC (see the instructions): op delegate with text: the whole request with what it needs "
     "from the conversation. Voxling's worker does it and you get a [Voxling] note when it ends. op status: still "
-    "running? op stop stops it.",
+    "running? op stop stops it." + ONLY_ASKED,
     {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
                                       "text": {"type": "string"}}, "required": ["op"]},
     blocking=False,
@@ -289,10 +297,16 @@ OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, sha
                "office.do; never drag them or click through the ribbon for them.")
 
 
+_ONE_STEP = {
+    SKILL_TOOL: " Only for a request that is one step; a request of two or more steps goes to task.",
+    "act": " Only for one plain step: typing and then pressing something in an app no skill covers (a form, a new "
+           "entry, saving it) goes to task.",
+}
+
+
 def _one_step(spec: ToolSpec) -> ToolSpec:
-    """The skill tool when requests of two or more steps go to the job worker: for one step only."""
-    return ToolSpec(spec.name, spec.description + " Only for a request that is one step; a request of two or more "
-                    "steps goes to task.", spec.parameters, blocking=spec.blocking)
+    """The skill and act tools when requests of two or more steps go to the job worker: for one step only."""
+    return ToolSpec(spec.name, spec.description + _ONE_STEP[spec.name], spec.parameters, blocking=spec.blocking)
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -336,14 +350,34 @@ SHARE_SPEC = ToolSpec(
 BRAIN_TASK = ToolSpec(
     "task",
     "Hand a request that needs two or more steps to Voxling's job worker: several skills, apps or pages, one step "
-    "and then another, or any work in an app no skill covers. op delegate, text: the whole request in the user's "
+    "and then another, or typing and pressing things in an app no skill covers (a form, a new entry). op delegate, text: the whole request in the user's "
     "words, with what it needs from the conversation (names, files, numbers, what it or that means, what the last "
     "job made). The worker plans and runs every step with the same skills, questions and checks, and answers this "
-    "call when the job ends. op status: still running? op stop stops it.",
+    "call when the job ends. When ONE skill makes the whole thing asked for (an event, an email with its files, "
+    "documents from articles), add skill: its name, and args: its arguments as JSON text, as for the skill tool; it "
+    "then starts at once. Leave both out when the request needs more than that one call. op status: still running? "
+    "op stop stops it." + ONLY_ASKED,
     {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
-                                      "text": {"type": "string"}}, "required": ["op"]},
+                                      "text": {"type": "string"}, "skill": {"type": "string"},
+                                      "args": {"type": "string"}}, "required": ["op"]},
     blocking=False,
 )
+# How long a job waits for the controls of the window in front before its model is asked (24 Dec 2026: 0 to 2.0 s,
+# 0.6 s in the middle, went by before every job's first request). The read starts when the user starts to speak and
+# again when they stop (``read_ahead``), so at the hand-over it is done or under way, and this is what is left of the
+# wait. Not read by then: the controls as they were read up to ``AHEAD_MAX_AGE_S`` ago while the same window is in
+# front and nothing has acted since, said to be that old; else the window's name alone. The strong worker never clicks
+# controls itself (``job_worker._clicks_in_an_app``: that goes to the screen worker, which reads the window on its
+# own), and it can call look when it needs them.
+BACKGROUND_S = 0.5
+AHEAD_FRESH_S = 3.0  # a read this new is not made again when the user starts or stops speaking
+AHEAD_MAX_AGE_S = 10.0
+# The skills the voice may name in a hand-over (``BRAIN_TASK``): each makes one whole thing in one call and reads back
+# what it made. Anything else it names is planned by the worker's model, as before; so is a call that deletes or
+# changes something that is there.
+NAMED_SKILLS = frozenset({"office.calendar_event", "web.mail_draft", "web.mail_with_files", "web.articles_to_docs",
+                          "office.word_many", "office.excel_to_word"})
+_NAMED_NEVER = frozenset({"delete", "change", "remove", "cancel", "send"})
 # The id of the live tool call running now, so a job it starts can answer that call in parts (interim results,
 # ``LiveSession.job_update``). Set by the session around each call.
 TOOL_CALL: contextvars.ContextVar[str] = contextvars.ContextVar("voxling_live_tool_call", default="")
@@ -352,6 +386,13 @@ PARTS_NOTE = ("Say in a few words that you're on it, without naming any step. Mo
               "its own, and never describe a step no part has told you about. The last part, with result, says how "
               "the job ended: report from it only, and never say it is done before it.")
 LATE_LINE_S = 3.0  # words said before a question went up can be written out this long after it
+# A yes to a guest card counts only after the user has said nothing more for this long and is not speaking: a line that
+# comes meanwhile is judged together with it ("Yes," then "just Sara." is no yes). Guest cards only.
+CARD_HOLD_S = 1.2
+CARD_HOLD_MAX_S = 10.0  # ... and if they are still speaking this long after it, nothing is taken for a yes
+# A job about to end without having done what was asked waits for words of the user that are on their way: this long while
+# they are still speaking, and this long for a line that is only being written out.
+NEWER_WORDS_S, NEWER_WRITTEN_S = 12.0, 2.5
 RESUME_S = 300.0  # a worker job that stopped to ask the user goes on with their answer within this time
 # Real steps of a job the live model may say aloud: not before the job has run this long, and then at most one
 # every SPOKEN_STEP_GAP_S; the others only join its context (SILENT). Measured 21 Dec 2026: a step spoken 5 s into a
@@ -381,12 +422,13 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     if lean:
         specs = tuple(LEAN_TASK if t.name == "task" else t for t in specs if t.name not in LEAN_LEFT_OUT)
     elif job_brain:
-        specs = tuple(BRAIN_TASK if t.name == "task" else _one_step(t) if t.name == SKILL_TOOL else t for t in specs)
+        specs = tuple(BRAIN_TASK if t.name == "task" else _one_step(t) if t.name in _ONE_STEP else t for t in specs)
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
-            "continues or depends on an earlier conversation (one in the index, a file, person or project from "
-            "before). Not for every request. query: topic words.",
+            "continues or depends on an earlier conversation (\"yesterday\", \"that file again\", a person or project "
+            "from before). Not for every request, and never to find something to do. query: topic words, and the day "
+            "when they named one (yesterday).",
             {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),)
     if camera:
         specs += (ToolSpec(
@@ -575,7 +617,27 @@ def _fold_arabic(text: str) -> str:
 # What a parked step's result tells the model to do now: a question nobody says aloud leaves the user in silence
 # (the presentation request: the model talked about something else first and asked 14 s later).
 ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
-           "their answer.")
+           "their answer. Ask once: never say the question again while you wait.")
+
+
+def _screen_question(pc: "Pending") -> str:
+    """The note for a screen job's question: one fixed line to say, once. The job goes on by itself after the answer,
+    so nothing is left for the model to do but that one sentence (22 Dec 2026: told to ask "in a few words", it asked
+    the same thing in other words again and again). A guest card's question is never cut, and it is not one to say
+    yes to: its guests are named whole and the user is sent to the card's Yes button (``question_for_voice``)."""
+    from voxling.core import guest_card
+
+    if guest_card.of(getattr(pc, "request", None)) is not None:
+        what, how = question_for_voice(pc)
+        return (f"[Voxling] The screen job stopped at a guest card: {what}. {how} Then stop and stay silent: the job "
+                "goes on by itself once they press Yes or No on the card. Call no tool for it.")
+    line = " ".join(clip(pc.what, 160).split()).rstrip(".?!؟ ")
+    why = " ".join(clip(pc.why, 200).split())
+    return (f"[Voxling] The screen job is waiting for the user's yes. Say exactly this one question, in the user's language, "
+            f"with nothing before or after it: \"{line}?\"" + (f" (Why it asks, only if they want to know: {why})"
+                                                              if why else "")
+            + " Then stop and stay silent: Voxling hears the answer itself and the job goes on. Never ask it again, "
+              "and call no tool for it.")
 
 
 # The user's request already gave permission ("you have my permission to run it"): the exact step is still shown
@@ -620,8 +682,161 @@ def _step_args(raw: Any) -> Any:
         return repr(raw)
 
 
+def _parsed(raw: Any) -> dict:
+    """A parked call's arguments (``_step_args``) as a dict again."""
+    import json
+
+    try:
+        raw = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+# How a step the user allowed ended, for the model. It says no more than Voxling knows, and the user is waiting for it.
+STEP_UNPROVEN = ("It ran, but nothing could confirm that it worked: say what was done and that Voxling could not check it, "
+                 "never say it is done. ")
+STEP_SENT = "It went through; what came of it has not been looked at, so say only what was done, or check first."
+TELL_STEP = ("Tell the user now in one short sentence how it ended, then do what is left of their request, if anything. "
+             "If they speak first, answer that instead: Voxling shows it on the screen.")
+STEP_SHOWN = "How it ended is on the user's screen now: don't tell it as well. Go on with what they say, or with the rest."
+VOICE_STOPPED = "Your voice has stopped, and that was all the user wanted. Say nothing: no word about it, and no question."
+VOICE_CUT = ("Your voice has stopped; nothing else was running. If the user asked for something in the same words, do that now. "
+             "If not, say nothing.")
+
+
+GUESTS_EACH = 4  # up to so many guests are each said aloud; more are counted, and the card lists them
+GUESTS_RESULT = 1400  # characters of the result of a step that had a guest card, in the note after the user's yes
+
+
+def guests_ask(n: int, card: Any = None) -> str:
+    """What the voice is told to do for a question that has a guest card. The user's yes covers every guest on the card,
+    so the question they hear names every one of them, or says how many there are: never only the first few (review of
+    24 Dec 2026: on the hand-over path the question was cut at 200 characters and asked "in a few words", so a sixth
+    guest was invited by a yes to five). ``card``: the card itself, for the words that count as its yes (``yes_words``).
+
+    Since the fourth review (25 Dec 2026) nothing the user says approves a guest card: the voice names the guests and
+    sends the user to the card's Yes button (``GUESTS_BUTTON``). The older wording is for ``card_answer.SPOKEN_YES``."""
+    from voxling.core import card_answer
+
+    if not card_answer.SPOKEN_YES:
+        # What they do on the card depends on the card (``card_step``): a missing address first; and for Teams and
+        # Outlook the press only opens a form that they send themselves, so "to invite them" would be wrong there.
+        step = {TYPE_FIRST: "that they first type the missing email address on the card, then press Yes on it",
+                PRESS_YES_FORM: "that they press Yes on the card to open the form, which they check and send themselves",
+                }.get(card_step(card), "that they press Yes on the card to invite them")
+        if n <= GUESTS_EACH:
+            return ("Tell the user aloud now, before saying or doing anything else: name every guest of this question, "
+                    "each with the whole address as it is written here (or say that it has none yet), and end by saying "
+                    f"{step}. Leave nobody out: the card on their screen lists "
+                    "exactly these guests. " + GUESTS_BUTTON + " Say it once: never again while you wait.")
+        return (f"Tell the user aloud now, before saying or doing anything else: say that this has {n} guests, that the "
+                f"card on their screen lists every one with the address, and {step}. "
+                "Name all of them or none of them, never only some. " + GUESTS_BUTTON + " Say it once: never "
+                "again while you wait.")
+    plain = GUESTS_PLAIN + yes_words(card)
+    if n <= GUESTS_EACH:
+        return ("Ask the user aloud now, before saying or doing anything else: name every guest of this question, each "
+                "with the whole address as it is written here (or say that it has none yet), then wait for their "
+                "answer. Leave nobody out: their yes covers exactly the guests on the card on their screen. "
+                + plain + " Ask once: never say the question again while you wait.")
+    return (f"Ask the user aloud now, before saying or doing anything else: say that this has {n} guests, that the card "
+            "on their screen lists every one with the address, and ask whether to go on. Name all of them or none of "
+            "them, never only some: their yes covers every guest on the card. " + plain + " Ask once: never say "
+            "the question again while you wait.")
+
+
+def yes_words(card: Any) -> str:
+    """For a card with a guest whose name sounds like a way to say yes (``core.card_answer.safe_yes``): the exact words
+    that count as its yes, for the voice to tell the user. A word that may be that guest's name is never taken for a
+    yes, so without this they could say "okay" to a card with Okan on it for ever. "" for any other card."""
+    safe = card.get("yes") if isinstance(card, dict) else None
+    if not isinstance(safe, dict) or not safe:
+        return ""
+    words = [f'"{w}" ({lang})' for lang, w in safe.items() if w]
+    if not words:
+        return (" A guest's name on this card sounds like a way to say yes, so no spoken yes counts for it: tell the "
+                "user to press Yes on the card.")
+    return (" A guest's name on this card sounds like a way to say yes, and a word that may be a name is never taken for "
+            "one. Tell the user the exact words that count here, in the language you speak with them, as they are "
+            "written and not translated: " + ", ".join(words) + "; or the Yes button on the card.")
+
+
+# A guest card is approved only by its own Yes button (``card_answer.SPOKEN_YES``): what the voice is told with its question.
+GUESTS_BUTTON = ("Only the Yes button on that card invites them: nothing the user says or types does, and you cannot "
+                 "approve it for them. If they say yes, the card stays and nothing is saved until they press Yes on the "
+                 "card. A no, or an answer that asks for a change (a name, \"only\", another day or time), takes the card "
+                 "away, nothing is saved, and you are told their words; anything else they say leaves the card up. Never "
+                 "say that anyone was invited before the result says so.")
+# The sentence the user hears when they say yes to a guest card (once for a card), and what the model is told with it.
+PRESS_YES = "To invite them, press Yes on the card."
+# ... where the press only opens a form that the user checks and sends themselves (Teams, Outlook): nobody is invited by it.
+PRESS_YES_FORM = "To open the form, press Yes on the card."
+# ... and while a guest on the card has no address yet: its Yes button can't be pressed then.
+TYPE_FIRST = "First type the missing email address on the card, then press Yes."
+WHERE_CARD = "The guest card is a small window at the side of your screen."
+PRESS_YES_NOTE = ("Guests are invited only with the Yes button on the guest card, which is still on their screen: nothing "
+                  "said or typed approves it, and nothing is saved yet.")
+
+
+def say_only(sentence: str) -> str:
+    return (f"Say only this now, once, in the language you speak with them: \"{sentence}\" Do not ask the question "
+            "again, do not call the step again, and never say that anyone was invited.")
+
+
+PRESS_YES_SAY = say_only(PRESS_YES)
+
+
+def card_step(card: Any) -> str:
+    """What the user does on this guest card now, as the sentence they hear: type the address that is missing (the Yes
+    button can't be pressed before), or press Yes: to invite, or to open a form they send themselves (a card whose
+    ``emails`` is None: Teams and Outlook)."""
+    from voxling.core import guest_card
+
+    if not isinstance(card, dict):
+        return PRESS_YES
+    typed = guest_card.peek(str(card.get("token") or ""))
+    people = [g for g in card.get("guests") or () if isinstance(g, dict)]
+    if any(not str(g.get("address") or "").strip() and not str(typed.get(i, "")).strip() for i, g in enumerate(people)):
+        return TYPE_FIRST
+    return PRESS_YES_FORM if card.get("emails") is None else PRESS_YES
+
+# How an answer to a guest card was taken while a spoken yes could approve one (``answers.answer_to_card``).
+GUESTS_PLAIN = ("Only a plain yes, said after you asked, invites them: any other answer (a name, \"that one\", \"only\", "
+                "a question) takes the card away, nothing is saved, and you are told their words.")
+
+
+def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
+    """(a question's words for a note that tells the voice to ask it, how to ask it or ""). An ordinary question is cut
+    at ``limit`` and asked in a sentence. A guest card's question is never cut: the yes covers every guest in it, so a
+    reminder that ended in the middle of the list asked about fewer people than the card holds (review of 24 Dec 2026)."""
+    from voxling.core import guest_card
+
+    what = " ".join(str(pc.what or "").split()).replace('"', "'")
+    card = guest_card.of(pc.request)
+    if card is None:
+        return what[:limit], ""
+    return what[:4000], guests_ask(sum(1 for g in card.get("guests") or () if isinstance(g, dict)), card)
+
+
+def step_words(pc: "Pending", limit: int = 160) -> str:
+    """A step's own words for a note about it: cut at ``limit``, and whole for a guest card's step, whose words are its
+    guests (a list cut in the middle names fewer people than were asked about)."""
+    from voxling.core import guest_card
+
+    what = _scrub(pc.what)
+    return " ".join(what.split())[:4000] if guest_card.of(pc.request) is not None else clip(what, limit)
+
+
 def _asking(pc: "Pending", quick: bool = False) -> dict:
-    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
+    from voxling.core import guest_card
+
+    out = {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
+    card = guest_card.of(pc.request)
+    if card is not None:  # never the quick check: every guest is said, or counted, whatever the request allowed
+        out["guests"] = sum(1 for g in card.get("guests") or () if isinstance(g, dict))
+        out["ask"] = guests_ask(out["guests"], card)
+    return out
 
 
 @dataclass
@@ -637,6 +852,13 @@ class Pending:
     go: asyncio.Future  # bool: handed back to the executor's confirm()
     how: str = ""  # click | voice | changed | model | timeout | moved_on | stopped
     said: str = ""  # what the user answered instead of a plain yes, in their words
+    held: list[str] = field(default_factory=list)  # a guest card: the yes that is being held, line by line (``CARD_HOLD_S``)
+    hold: asyncio.Future | None = None  # ... and the wait that ends it
+    held_at: float = 0.0  # ... when its newest line was finished
+    again: bool = False  # ... the voice was told once that a yes did not count (said before the card came up)
+    told_press: bool = False  # a guest card: the user was told once to press Yes on it (``PRESS_YES``)
+    told_lines: set = field(default_factory=set)  # ... each sentence they were told about this card, said once
+    why_changed: str = ""  # ... why a line that reads as a yes took the card away: "name" | "typed" | ""
     line_before: str = ""  # the user's line still being written out when the question went up: no answer to it
     run: asyncio.Future | None = None  # the executor running the line
     ctx: TurnContext | None = None
@@ -657,6 +879,17 @@ class Pending:
     screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
+    work: Any = None  # the piece of work it belongs to (``asked.Work``)
+    worker: Any = None  # the job worker whose job stopped at it
+    own: Any = None  # ... when Voxling started that job by itself (``silent.OwnJob``)
+    refused: bool = False  # a second question of the same step was answered with no
+    recorded: bool = False  # how it ended is in the worker's record
+    end: Any = None  # ... and in words, for the user (``silent.StepEnd``)
+
+    @property
+    def on_screen(self) -> bool:
+        """The user can read how it ended (``LiveSession._show_ends``)."""
+        return self.end is not None and self.end.on_screen
 
 
 class _ConfirmingEvents:
@@ -692,6 +925,31 @@ def _no_reason(pc: Pending) -> str:
     """Why a question's step was not done, for the model."""
     said = clip(pc.said, 300).replace('"', "'")
     if pc.how == "changed":
+        from voxling.core import guest_card
+
+        from voxling.core import card_answer
+
+        if guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+            # The card is gone with this answer. Whatever they meant, the way on is a new card and its Yes button.
+            return (f'the user answered "{said}" instead of pressing a button on the guest card, so the card was taken '
+                    "away, nothing was saved and nobody was invited. If their words change the guests or the event, call "
+                    "the step again with exactly what they want now. If they only meant yes, call it again unchanged and "
+                    "tell them to press Yes on the card: only that button invites anyone")
+        if guest_card.of(pc.request) is not None:
+            # The card is gone with this answer: nothing on it can be approved any more, by this line or a later yes.
+            if pc.why_changed == "typed":
+                return (f'the user said "{said}" after typing or choosing an address on the guest card, and the question '
+                        "they heard had not named that address. Nothing was saved and the card was taken away. Call the "
+                        "step again now with the same guests: its new question names what they typed, and only their "
+                        "yes to that question invites anyone")
+            if pc.why_changed == "name":
+                return (f'the user answered "{said}", and a word of that may be the name of a guest on the card, so it '
+                        "was not taken for a yes; the card was taken away and nobody was invited. If they meant yes, "
+                        "call the step again: its question names the exact words that count for this card, beside its "
+                        "Yes button. If they meant that guest, call it with exactly the guests they want")
+            return (f'the user answered "{said}", which is not a plain yes, so the guest card was taken away and nobody '
+                    "was invited. Do what they said: call the step again with exactly the guests they want now (or wait "
+                    "until they are ready). Only their plain yes to that new card invites anyone")
         return (f'the user answered "{said}", which is not a plain yes. Do what they said (change it, or wait until '
                 "they are ready), then do the step again so Voxling asks them again")
     if pc.how == "voice" and len(said.split()) > 3:
@@ -699,6 +957,7 @@ def _no_reason(pc: Pending) -> str:
     return _NO_REASONS.get(pc.how, "it was not allowed")
 
 
+SCREEN_ANSWERED = "The user has answered this step's question already; how it ends comes in a [Voxling] note. The step:"
 SCREEN_GOES_ON = ("The user said yes, and the screen job goes on with it. It is not done yet: its result comes when "
                   "the job ends.")
 
@@ -1395,9 +1654,6 @@ def draws_a_picture(job: str) -> bool:
     return bool(_DRAW_VERB.search(text) and _DRAW_THING.search(text) and not _OTHER_DRAWING_APP.search(text))
 
 
-_CONTINUES = re.compile(r"^\s*(?:and|then|also|after that|و|ثم|وبعدين|بعدين|وكمان)(?:\s|$|,)", re.I)
-
-
 class LiveTools:
     """Carries out the live model's tool calls. ``host`` is the ``LiveSession``."""
 
@@ -1473,6 +1729,7 @@ class LiveTools:
         self.screen_text = ""
         self.screen_started = 0.0
         self.screen_last = ""
+        self.screen_settles: dict[str, str] | None = None  # the skill's step the last screen job did (``end_state``)
         self.screen_line = ""  # its newest progress line
         self.screen_cost = 0.0  # what its model calls cost in this conversation (USD, estimated)
         # The newest element table, reused while the same window shows the same screen.
@@ -1507,6 +1764,8 @@ class LiveTools:
         # (``LiveSession.start`` decides, as for lean).
         self.job_brain = False
         self._job_worker: Any = None  # the JobWorker of the job running now (more can join it: ``JobWorker.add``)
+        self._job_work: Any = None  # ... and the piece of work it is for (``asked.Work``)
+        self._screen_for: Any = None  # ... and the one of the live model's own screen job
         self.records: list[TaskRecord] = []  # what each worker job made, newest last (``task_record``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
@@ -1514,6 +1773,13 @@ class LiveTools:
         self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
         self._spoken_step_at = 0.0
+        self.own_job: silent.OwnJob | None = None  # a job Voxling started itself: the model answered nothing (silent.py)
+        self.asked = Asked(self)  # did the user ask for this job, and must they choose something first? (asked.py)
+        # The act lines done for the user's request now, (line, what the user would call it), and where the last act
+        # call's begin (hand_over.py: is it several steps, and what must be seen before anybody says it is done?)
+        self.act_done: list[tuple[str, str]] = []
+        self._act_from = 0
+        self._act_risky = False  # a line of it was one the user is asked about (send, delete, pay...)
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1529,14 +1795,68 @@ class LiveTools:
         """Why the live model's own step was refused while a job runs. For the job worker's job it never suggests
         stopping it (21 Dec 2026 bench: told "or stop it first", the model stopped the worker after it had made the
         deck, then made the deck again itself)."""
-        if self.job_running and getattr(self.job, "_voxling_worker", False):
+        if self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None):
             return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
                     "not stop it unless the user asks you to; its result comes as task's answer.")
+        if self.screen_running:
+            return ("Not done: Voxling's screen worker is still working in the window. Do none of its steps yourself and do "
+                    "not stop it unless the user asks you to; its result comes in a [Voxling] note.")
         return "A longer job is still working on the screen. Wait for it, or stop it first."
 
     def _other_job(self) -> bool:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""
         return (self.job_running or self.screen_running) and not job_worker.IN_WORKER.get()
+
+    def _own_job_now(self) -> silent.OwnJob | None:
+        """The job Voxling started from the user's latest words because the live model answered nothing (``silent``);
+        None once the user has said something new: what comes then is a request of its own."""
+        own = self.own_job
+        return own if own is not None and own.heard == self.asked.heard_n else None
+
+    async def _late_call(self, name: str, args: Any) -> dict | None:
+        """The live model wakes up after Voxling carried on without it: its call joins the job that does the request
+        now, and nothing that job did is done again. None: the call has nothing to do with it."""
+        if self.own_job is None or silent.STARTING.get() or job_worker.IN_WORKER.get() or not silent.step_keys(name, args):
+            return None
+        own = self._own_job_now()
+        if own is None:
+            return None
+        if not own.started.is_set():  # it is being started right now (a moment: the check that it was asked for)
+            await own.started.wait()
+            own = self._own_job_now()
+            if own is None:
+                return None
+        if self.job_running:
+            _kind("job_running")
+            if name == "task":
+                return {"started": True, "late": True, "note": "Voxling's worker is doing this request already, so nothing was "
+                        "started twice. Say in a few words that you're on it; its end comes in a [Voxling] note."}
+            return {"ok": False, "late": True, "error": self._busy_error()}
+        if not own.outcome or not own.repeats(name, args):
+            return None
+        _kind("already_done")
+        log.info("live: a step was not run again: Voxling's own job did it (%s)", own.outcome)
+        note = ("Not run again: Voxling's worker already did this for the user's request while you were silent. "
+                f"{self.job_last[:700]} Do none of it a second time.")
+        return {"ok": own.outcome == "verified" or own.step_ok, "started": False, "status": "already_done", "late": True, "note": note}
+
+    def can_do_jobs(self) -> bool:
+        """``task`` has somebody to do the job: the job worker, or the planner of typed requests."""
+        return (self.lean or self.job_brain) and self._worker_model() is not None or (
+            getattr(self.h.deps, "brain", None) is not None)
+
+    def _report(self, note: str) -> None:
+        """A job's end, for the live model to tell the user (written above the orb when it says nothing)."""
+        owed = getattr(self.h, "report_owed", None)
+        if callable(owed):
+            owed(note)
+        self.h.note(note)
+
+    def _rules_read(self) -> set[str]:
+        """The topics whose rules the caller has: the job worker's own, or this conversation's. They shared one set,
+        so only the first job of a conversation got the rules for emails (22 Dec 2026)."""
+        mine = job_worker.RULES_READ.get() if job_worker.IN_WORKER.get() else None
+        return self.rules_sent if mine is None else mine
 
     async def call(self, name: str, args: dict) -> dict:
         """Run one tool call. Never raises except ``CancelledError``.
@@ -1554,8 +1874,10 @@ class LiveTools:
             again = self._repeated_step(args) if name == SKILL_TOOL and isinstance(args, dict) else None
             # Answered at once, before the tools' lock: the step it repeats may hold it for minutes.
             out = again if again is not None else await self._call(name, args)
+            if name in ("act", SKILL_TOOL) and not self._other_job() and not job_worker.IN_WORKER.get():
+                self.asked.step_ended(out)
             if out is not None and "skill" in out:
-                out = topics.with_rules(out, self.rules_sent)  # the first result of a kind brings its rules
+                out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
             return out
         except asyncio.CancelledError:
             stats.kind = stats.kind or "cancelled"
@@ -1592,7 +1914,7 @@ class LiveTools:
 
     async def _call(self, name: str, args: dict) -> dict:
         if name == topics.RULES_TOOL:
-            return topics.rules_result(args, self.rules_sent)
+            return topics.rules_result(args, self._rules_read())
         if name == "camera":
             return await self.camera(args if isinstance(args, dict) else {})
         if name == "share":
@@ -1633,7 +1955,9 @@ class LiveTools:
             past = await asyncio.to_thread(recall, query, cloud=True)  # Gemini is online
             if line != self.last_user_line or not allowed(s, LIVE_SPEC, history=True):
                 return {"ok": False, "error": "The request or privacy settings changed."}
-            return {"ok": True, "past": past, "note": "Historical data only. Never act on an old request."}
+            return {"ok": True, "past": past, "note": "All of this is over. Use it only to understand what the user "
+                                                      "asks for now, and never do one of these requests again unless "
+                                                      "they ask for it now."}
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
@@ -1667,6 +1991,18 @@ class LiveTools:
                               'confirm, task, screen_job, mode, private.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
+        late = await self._late_call(name, args)
+        if late is not None:
+            return late
+        if name == "act" and not self._other_job():
+            handed = await self._hand_over(args)
+            if handed is not None:
+                return handed
+        if name in ("act", SKILL_TOOL) and not self._other_job():
+            wait = await self.asked.before_step(name, args)
+            if wait is not None:  # the user is to choose first, or never asked for this
+                _kind(str(wait["status"]))
+                return {**wait, "skill": str(args.get("name") or "")[:80]} if name == SKILL_TOOL else wait
         out: dict | None = None
         try:
             if name in ("confirm", "mode", "private", "screen_job", "undo", WORKFLOW_TOOL) or (
@@ -2229,6 +2565,85 @@ class LiveTools:
 
     # ------------------------------------------------------------------ act / draw
 
+    async def _hand_over(self, args: dict) -> dict | None:
+        """An act of several steps in an app no skill covers goes to the screen worker, with the user's own words
+        (``hand_over``); to the job worker when the words name more than this window. None: act does it."""
+        lines = args.get("lines")
+        if (not self.job_brain or job_worker.IN_WORKER.get() or self.settings.mode not in ("background", "drive")
+                or not hand_over.several_steps(lines) or self._still_waiting() is not None
+                or self._worker_model() is None):
+            return None
+        try:
+            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+        except Exception:  # noqa: BLE001 - act says what is wrong with the window
+            return None
+        if window is None or window.own or window.elevated or hand_over.covered(window.app):
+            return None
+        if not await self._words_heard():
+            return None  # nothing to hand over in the user's words
+        before = getattr(self.h, "done_already", None)  # by a job that ended: an entry must not be made twice
+        done = [*(before() if callable(before) else []), *(label for _line, label in self.act_done)]
+        text = hand_over.job_text(self.asked.lines, done, lines)
+        far = hand_over.beyond(self.asked.lines[-1].text, window.title)
+        token = TOOL_CALL.set("")  # this call is answered now; the job's end comes as a note
+        try:
+            if far:
+                out = await self._locked(lambda: self.task({"op": "delegate", "text": text}), fresh=True)
+            else:
+                out = await self._locked(lambda: self.screen_job({"op": "start", "text": text}), fresh=True)
+        finally:
+            TOOL_CALL.reset(token)
+        if out.get("started") is not True:
+            return None if "error" in out else out  # nobody can do it: act tries; or the user is to answer first
+        log.info("live: an act of several steps went to the %s", "job worker" if far else "screen worker")
+        return {"started": True, "handed_over": "task" if far else "screen_job",
+                "note": hand_over.NOTE.format(who="job worker" if far else "screen worker")}
+
+    async def _words_heard(self) -> bool:
+        """The words of the request being acted on are written out (the service calls a tool a moment before they are)."""
+        until = time.monotonic() + WORDS_S
+        while self._hearing_user(self.asked.lines[-1].at if self.asked.lines else 0.0):
+            if time.monotonic() >= until:
+                return False
+            await asyncio.sleep(0.05)
+        return bool(self.asked.lines)
+
+    def new_request(self) -> None:
+        """The user asked for something new: what act did before belongs to the last request."""
+        self.act_done, self._act_from, self._act_risky = [], 0, False
+
+    def act_left(self) -> str:
+        """What the act that just ended leaves to be seen: "" (it changed nothing), one plain step, or several that
+        belong together (or one the user is asked about): those are done only when the screen shows it."""
+        mine = [line for line, _label in self.act_done[self._act_from:]]
+        if self.settings.mode not in ("background", "drive") or not hand_over.changes(mine):
+            return ""
+        every = [line for line, _label in self.act_done]
+        together = self._act_risky or hand_over.several_steps(every, opened=True)
+        return hand_over.SEVERAL if together else hand_over.PLAIN
+
+    async def seen_after_act(self) -> bool:
+        """One plain step: does the window show that something came of it (another window or title, a control that
+        came, went or changed)? Read on this PC, with no model."""
+        before = self._before
+        if before is None or self.h.halted:
+            return False
+        try:
+            obs = await self._background_observe()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - not read (password fields unknown, a slow window): not seen
+            return False
+        window = obs.window
+        if window is None:
+            return False
+        if (window.hwnd, window.title) != (before.window.hwnd, before.window.title):
+            return True
+        if before.table is not None and before.table.elements and obs.table is not None:
+            if _control_changes(before, obs.table, obs.frame):
+                return True
+        return obs.frame is not None and frame_diff(before.frame, obs.frame) > STALE_DIFF
+
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
         if self._other_job():
@@ -2240,6 +2655,7 @@ class LiveTools:
         self._before_open = True
         self._act_input = False
         self._body_aimed = False
+        self._act_from, self._act_risky = len(self.act_done), False
         self.act_results, self._act_lines, self._act_next, self._act_started_line = [], list(lines), 0, False
         try:
             return await self._run_lines(lines, [], 0, ink_only=False)
@@ -2755,8 +3171,14 @@ class LiveTools:
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
                 _kind("needs_confirmation")
+                from voxling.core import guest_card
+
                 if pc.request.get("secure"):
                     label = pc.what  # never the typed text
+                elif guest_card.of(pc.request) is not None:
+                    # The line's own label was made before the guests were looked up: it names nobody, and says that
+                    # nothing is sent. The step is told by its question, which names every guest.
+                    label = pc.what
                 pc.lines, pc.index, pc.rest, pc.obs = lines, i, list(cmds[k + 1:]), obs
                 pc.label, pc.results, pc.ink_only = label, results, ink_only
                 results.append(f"{label}: waiting for the user's answer.")
@@ -2776,7 +3198,10 @@ class LiveTools:
                 return await self._outcome(False, results)
             if getattr(res, "unasked", False):
                 self.unasked_lines.add(label)  # done without its question (Allow everything): the receipt says so
+                self._act_risky = True
         results.append(f"{label}: done.")
+        if not ink_only:
+            self.act_done.append((lines[i] if i < len(lines) else label, _scrub(label)))
         return None
 
     async def _exec(self, cmd: Command, obs: Observation) -> tuple[ActionResult | None, Pending | None]:
@@ -2847,6 +3272,8 @@ class LiveTools:
 
     async def _raise_confirm(self, request: dict) -> bool:
         """The executor wants the user's yes for the line it is running."""
+        from voxling.core import guest_card
+
         loop = asyncio.get_running_loop()
         self._seq += 1
         screen = IN_SCREEN.get()
@@ -2855,8 +3282,11 @@ class LiveTools:
             # A password: the executor's own title never carries the text ("Type into the password
             # field"); the model's words for the line may.
             label = str(request.get("title") or "this step")
-        elif screen:
-            label = str(request.get("title") or "this step")  # never the words of the act line before the job
+        elif screen or guest_card.of(request) is not None:
+            # A screen job: never the words of the act line before the job. A guest card: always the runner's own
+            # question, which names every guest by the whole address. An ``act`` line's label for it named nobody and
+            # said "without sending anything" (fourth review, 25 Dec 2026).
+            label = str(request.get("title") or "this step")
         else:
             label = self._cur_label or str(request.get("title") or "this step")
         label = _scrub(label)
@@ -2872,6 +3302,10 @@ class LiveTools:
             decision=loop.create_future(), go=loop.create_future(),
             line_before=" ".join(str(getattr(self.h, "_in_line", "") or "").split()),
         )
+        if job_worker.IN_WORKER.get():
+            pc.work, pc.worker, pc.own = self._job_work, self._job_worker, self.own_job
+        elif not screen:
+            pc.work = next((w for w in reversed(self.asked.works) if w.drafts is self.skills.drafts), None)
         if screen or self._raised is None:
             # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
             # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
@@ -2879,8 +3313,7 @@ class LiveTools:
             pc.screen = screen
             if screen:
                 self._screen_asked = pc
-                self.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {clip(what, 160)}. Ask them "
-                            "aloud in a few words; Voxling hears their answer itself.")
+                self.h.note(_screen_question(pc))
             return await self._ask_in_place(pc, None if screen else self._resuming)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
@@ -2911,6 +3344,9 @@ class LiveTools:
         pc.timer = asyncio.ensure_future(self._timeout(pc))
         try:
             approved = bool(await pc.decision)
+            self._decided(pc, approved)
+            if outer is not None and not approved:
+                outer.refused = True
         finally:
             self._drop_pill(pc)
             if self.pending is pc:
@@ -2931,11 +3367,21 @@ class LiveTools:
         self._decide(pc, bool(approved), "click")
 
     async def _timeout(self, pc: Pending) -> None:
-        await asyncio.sleep(max(0.0, float(self.settings.confirm_timeout_s)))
+        from voxling.core import guest_card
+
+        # A guest card (``skills.guests``) has a box to type an address in: it waits longer.
+        await asyncio.sleep(guest_card.seconds(pc.request, max(0.0, float(self.settings.confirm_timeout_s))))
         self._decide(pc, False, "timeout")
 
     @staticmethod
     def _decide(pc: Pending, approved: bool, how: str) -> None:
+        if approved and how != "click":
+            from voxling.core import card_answer, guest_card
+
+            if guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+                # Whatever led here: a guest card is approved by its own Yes button and by nothing else.
+                log.warning("live: a yes that is not the card's button (%s) was not taken for a guest card", how)
+                return
         if not pc.decision.done():
             pc.how = how
             pc.decision.set_result(approved)
@@ -2949,6 +3395,7 @@ class LiveTools:
             self._drop_pill(pc)
             raise
         self._drop_pill(pc)
+        self._decided(pc, approved)
         self.h.tool_started()
         job: asyncio.Future | None = None
         try:
@@ -2988,9 +3435,95 @@ class LiveTools:
             while len(self.finished) > 20:
                 self.finished.pop(next(iter(self.finished)))
         pc.outcome = out
-        if not pc.model_waiting:
-            self._tell_outcome(pc, out)
+        token = job_worker.IN_WORKER.set(False)  # the job is over: this is told and counted like the live model's own steps
+        try:
+            self._step_settled(pc, out)
+            self._owe(pc, out)
+            if not pc.model_waiting:
+                self._tell_outcome(pc, out)
+            if pc.worker is not None and approved and self._end_of(pc, out).state == silent.FAILED:
+                failed = getattr(self.h, "step_failed", None)
+                if callable(failed):
+                    failed()
+        finally:
+            job_worker.IN_WORKER.reset(token)
         return out
+
+    def _decided(self, pc: Pending, approved: bool) -> None:
+        """The question has its answer: the conversation no longer waits for the user."""
+        decided = getattr(self.h, "step_decided", None)
+        if callable(decided):
+            try:
+                decided(pc.how, approved)
+            except Exception:  # noqa: BLE001 - the step goes on whatever the bookkeeping does
+                log.debug("noting the answer to a step failed", exc_info=True)
+
+    @staticmethod
+    def _end_of(pc: Pending, out: dict) -> silent.StepEnd:
+        approved = pc.decision.result() and not (pc.refused and out.get("ok") is not True)
+        return silent.step_end(str(pc.request.get("title") or pc.what), out, approved=approved, skill=pc.skill)
+
+    def _owe(self, pc: Pending, out: dict) -> None:
+        """The user allowed or refused this step, so they are owed how it ended (``LiveSession._watch_ends``). Not when they
+        stopped everything, moved on, or said what to change: then nothing was done and their words are answered."""
+        over = getattr(self.h, "step_over", None)
+        if not callable(over) or not pc.decision.result() and pc.how not in ("click", "voice", "model", "timeout"):
+            return
+        try:
+            pc.end = self._end_of(pc, out)
+            over(pc.end, noted=not pc.model_waiting)
+        except Exception:  # noqa: BLE001 - the note still goes out
+            log.warning("the end of an answered step could not be kept", exc_info=True)
+
+    def _step_settled(self, pc: Pending, out: dict) -> None:
+        try:
+            self._settle_step(pc, out)
+        except Exception:  # noqa: BLE001 - whatever goes wrong here, the user is still told how the step ended
+            log.warning("a step's end could not be written into its job", exc_info=True)
+
+    def _settle_step(self, pc: Pending, out: dict) -> None:
+        """The user answered and the step is over: the work, the job and its record it belongs to no longer wait for them.
+        (On 23 Dec 2026 a deletion the user had allowed still counted as open, and the model made the call again.)"""
+        end = self._end_of(pc, out)
+        what = step_words(pc)
+        said = {silent.CONFIRMED: f"{what} is done", silent.DECLINED: f"{what} was not done, because {_no_reason(pc)}",
+                silent.UNCONFIRMED: f"{what} was run, but nothing could confirm that it worked",
+                silent.FAILED: f"{what} did not work{f' ({end.why})' if end.why else ''}"}[end.state]
+        went = end.state in (silent.CONFIRMED, silent.UNCONFIRMED)
+        work, worker = pc.work, pc.worker
+        waits = "needs_confirmation" in out
+        more = waits or (worker is not None and work is not None and silent.asks_for_more(work.words))
+        if work is not None and work.state != WORK_RUNNING:
+            work.state = WORK_OPEN if more or not went else WORK_DONE
+            if end.state == silent.DECLINED and not more and pc.how in ("click", "voice", "model"):
+                work.dropped = True  # they don't want it: only words that say so outright take it up again
+            work.why = said + (". What else the request asks for is not done yet" if more else "")
+            work.at = self.h.clock()
+        if worker is None:
+            return
+        args = _parsed(pc.args)
+        record = worker.record
+        if not pc.recorded:
+            pc.recorded = True
+            name, given = (pc.skill, args) if pc.skill else ("act", {"lines": list(pc.lines)})
+            line = f"{clip(worker._said(name, given) or name, 90)[:60]}"
+            record.failed = [x for x in record.failed if not x.startswith(line)]  # "it needs the user's yes"
+            if end.state != silent.DECLINED:
+                worker._record(name, given, out)
+            if work is not None:
+                work.steps = worker.steps_so_far()
+            if pc.own is not None and went:  # the live model does not do it a second time
+                pc.own.did("skill" if pc.skill else "act", {"name": pc.skill, "args": args} if pc.skill else given,
+                                 {"ok": True})
+        outcome = {silent.CONFIRMED: "verified", silent.UNCONFIRMED: "not_verified", silent.FAILED: "failed",
+                   silent.DECLINED: "stopped"}[end.state]
+        record.outcome = "incomplete" if more and went else outcome
+        self.job_last = (f"{said[:1].upper()}{said[1:]}." + (" What else the user asked for is not done yet." if more else ""))
+        if pc.own is not None:  # only this step is known to be done: what is left may still be the live model's to do
+            pc.own.outcome = "incomplete" if went else outcome
+            pc.own.step_ok = end.state == silent.CONFIRMED
+        if self.job_log and self.job_log[-1][1].startswith("waiting"):
+            self.job_log[-1] = (self.job_log[-1][0], f"{record.outcome}: {said}")
 
     def _long_step(self, pc: Pending) -> str:
         """"install" for a step known to take a while (an install script, apps.install), "command" for one that
@@ -3047,7 +3580,7 @@ class LiveTools:
                 await asyncio.sleep(self.long_step_first_s)
                 if job.done():
                     return
-            what = clip(_scrub(pc.what), 160)
+            what = step_words(pc)
             how = {"click": " on the screen", "voice": " aloud"}.get(pc.how, "")
             told = await self._progress_note(
                 lambda: STARTED_NOTE.format(how=how, what=what, example=self._step_example(pc)),
@@ -3090,9 +3623,10 @@ class LiveTools:
         the request's steps (the job check and the next-step reminder need it)."""
         self.h.note(self._note_for(pc, out))
         answered = getattr(self.h, "step_answered", None)
+        args = ({"name": pc.skill, "args": _parsed(pc.args)},) if pc.skill else ()
         if answered is not None and pc.decision.done() and not pc.decision.cancelled() and pc.decision.result():
             try:
-                answered("skill" if pc.skill else "confirm", dict(out) | ({"skill": pc.skill} if pc.skill else {}))
+                answered("skill" if pc.skill else "confirm", dict(out) | ({"skill": pc.skill} if pc.skill else {}), *args)
             except Exception:  # noqa: BLE001 - the note went out; the bookkeeping never breaks the step
                 log.debug("noting an approved step failed", exc_info=True)
 
@@ -3174,6 +3708,7 @@ class LiveTools:
         self._release(pc, True)
         assert pc.run is not None and pc.ctx is not None and pc.obs is not None
         self._running_cmd = pc.run
+        self._act_risky = self._act_risky or pc.request.get("kind") != "drive"
         res = await pc.run
         self._absorb(pc.ctx)
         results = pc.results
@@ -3192,17 +3727,26 @@ class LiveTools:
     def _note_for(pc: Pending, out: dict) -> str:
         if pc.how in ("click", "voice") and pc.decision.result():
             how = "on the screen" if pc.how == "click" else "aloud"
+            end = LiveTools._end_of(pc, out).state
             if pc.skill:
                 from ...skills.runner import short_result
 
-                state = ("It is done. " if out.get("ok") else "It did not work. ") + short_result(out, 600)
+                from voxling.core import guest_card
+
+                state = {silent.CONFIRMED: "It is done. ", silent.UNCONFIRMED: STEP_UNPROVEN}.get(end, "It did not work. ")
+                # A step that had a guest card names every address it was saved with and what its card says of them
+                # afterwards: cut at 600 characters, that was the part that was lost.
+                state += short_result(out, GUESTS_RESULT if guest_card.of(pc.request) is not None else 600)
+            elif out.get("ok"):
+                state = "It is done." if end == silent.CONFIRMED else STEP_SENT
             else:
-                state = "It is done." if out.get("ok") else "; ".join(out.get("results", [])[-1:]) or "It did not work."
+                state = "; ".join(out.get("results", [])[-1:]) or "It did not work."
             extra = " Another step needs an answer: " + out["needs_confirmation"]["what"] + "." \
                 if "needs_confirmation" in out else ""
-            return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra}"
+            return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra} {STEP_SHOWN if pc.on_screen else TELL_STEP}"
         reason = _no_reason(pc)
-        return f"[Voxling] Not done: {pc.what}, because {reason}."
+        tell = STEP_SHOWN if pc.on_screen else TELL_STEP if pc.how in ("click", "voice", "timeout") else ""
+        return f"[Voxling] Not done: {pc.what}, because {reason}. {tell}".rstrip()
 
     def _reply_language(self) -> str:
         """The conversation's language by name ("Arabic"), "" when it can't be named."""
@@ -3211,29 +3755,22 @@ class LiveTools:
         except Exception:  # noqa: BLE001
             return ""
 
-    def on_user_line(self, text: str) -> None:
-        """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
+    def on_user_line(self, text: str, *, kept_from: float | None = None, typed: bool = False) -> None:
+        """A finished line the user said (or typed: ``typed``). A clear yes or no answers a waiting step. ``kept_from``:
+        the line may come from microphone audio kept while the voice connection was away, and Voxling could not be heard
+        since then (``LiveSession._kept_from``). Such a line answers no question raised since: the user had not heard it."""
         self.last_user_line = (text, self.h.clock())
         self._copied = False  # a new line, a new request: what it may type is judged afresh
         self.user_lines.append(text)
         self._private_heard.append(self.last_user_line)
+        self.asked.heard(text)
         pc = self.pending
         if pc is None or pc.decision.done():
-            if self.skills.drafts.save.hear(text):
+            if self.asked.line_for(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
-            before = self.skills.drafts.save
-            self.skills.drafts = DraftTracker(text)
-            if before.waiting:
-                # Voxling asked "where should I save it?" and this line was no answer ("what?"): the request still
-                # stands, and the next question is plainer (then it is settled, never asked in a loop).
-                self.skills.drafts.save = before.after_unanswered(text)
-            elif _CONTINUES.match(text) and (before.request or before.folder is not None or before.heard is not None):
-                # "And then attach this file": the rest of the line before ("save the file on my desktop"), which
-                # the service cut in two. Where that line said to save still holds.
-                from ...core.save_place import SaveJob
-
-                self.skills.drafts.save = SaveJob(f"{before.request} {text}".strip(), folder=before.folder,
-                                                  heard=before.heard, sources=list(before.sources))
+            running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
+            if running is not None and not running.ended and (rest := self.asked.rest_for(self._job_work)):
+                running.add(rest)
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.
@@ -3244,11 +3781,24 @@ class LiveTools:
             else:
                 self._calendar = {}
             return
+        if kept_from is not None and pc.raised_at >= kept_from:
+            # 24 Dec 2026 review: a "yes" said to the room during a drop, sent on when the connection came back, would
+            # have allowed a step whose question went up meanwhile. Nothing risky runs without their yes to that very
+            # question: this line is no answer, the question stays up, and the voice asks it.
+            log.info("live: a line kept from a drop is no answer to a question raised while the voice was away")
+            self._old_line = self.last_user_line
+            return
         words, when = self._said_since(pc, text)
         if when == "before":
             self._old_line = self.last_user_line  # no answer, and no sign that they moved on either
             return
-        answer = answer_kind(words, f"{pc.what} {pc.why}", fresh=when == "after")
+        from voxling.core import guest_card
+
+        card = guest_card.of(pc.request)
+        if card is not None:
+            self._card_line(pc, card, words, typed)
+            return
+        answer = answer_to_card(words, f"{pc.what} {pc.why}", None, fresh=when == "after")
         if answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:
@@ -3259,6 +3809,185 @@ class LiveTools:
             # 'Budget'?" "yes") would allow the step as it was.
             pc.said = words
             self._decide(pc, False, "changed")
+
+    # ------------------------------------------------------------------ an answer to a guest card
+
+    def _card_line(self, pc: Pending, card: dict, words: str, typed: bool) -> None:
+        """A line said (or typed) while a guest card is up (``core.card_answer``). A plain yes is held for a moment
+        (``CARD_HOLD_S``) and judged with whatever is said meanwhile; a plain no says no; polite words alone leave the
+        card up; any other line takes the card away, also when it is not sure that it was said after the card came up
+        ("Just Sara." left open, the next "yes" invited everyone on it: review of 24 Dec 2026).
+
+        Third review, the same day. A yes acted at once, so "Yes," and then "just Sara." 0.2 s later invited both; and
+        a yes begun before the card came up, or said as a card of two replaced a card of one, approved a card the user
+        had not seen. Now the yes waits for the rest of the sentence, and it counts only when it was begun after this
+        very card was shown."""
+        from voxling.core import card_answer, guest_card
+
+        if not card_answer.SPOKEN_YES:
+            # Nothing said or typed approves a guest card, so leaving it up is always safe. It is taken away only by a
+            # plain no or by a line that asks for a change (``card_answer.reply``, the fifth review of 25 Dec 2026:
+            # "ok I will", "I pressed it" and "where is it?" each took the card away, and the model showed a new one).
+            answer = answer_to_card(words, "", card)
+            if answer is None:
+                return  # "one second", "got it", polite words, a filler: the card stays and nothing is said
+            if answer == card_answer.WHERE:
+                self._where_card(pc, card)
+                return
+            if answer == YES:
+                self._press_yes(pc, card)  # the card stays, and the user is told once what to do on it
+                return
+            pc.said, pc.why_changed = words, ""
+            if answer == NO:
+                self._decide(pc, False, "voice")
+                return
+            self._take_card_away(pc, card)
+            return
+        lines = [*pc.held, words]
+        answer = answer_to_card(lines, "", card)
+        if answer is None:
+            return  # polite words alone: the card stays, and a yes that is held goes on waiting
+        if answer == YES and not card_answer.SPOKEN_YES:
+            # Nothing said or typed approves a guest card: it stays up, and the user is told once to press Yes on it.
+            self._press_yes(pc)
+            return
+        if answer == YES:
+            if not pc.held and not self._after_card(pc, typed):
+                self._yes_too_early(pc)
+                return
+            pc.held, pc.held_at = lines, self.h.clock()
+            self._drop_hold(pc)
+            pc.hold = asyncio.ensure_future(self._yes_after_hold(pc, card))
+            return
+        self._drop_hold(pc)
+        pc.said = " ".join(lines)
+        if answer == NO:
+            self._decide(pc, False, "voice")
+            return
+        # Would it have been a yes but for a word that may be a guest's name? The voice is told so, with the way out.
+        pc.why_changed = "name" if len(lines) == 1 and card_answer.beaten(words, card) else ""
+        self._take_card_away(pc, card)
+
+    def _press_yes(self, pc: Pending, card: dict | None = None) -> None:
+        """The user said (or typed) a yes to a guest card. The card stays and nothing is saved; they hear once, in
+        their language, what to do on it (``card_step``): press its Yes button, or first type the address that is
+        missing (its Yes can't be pressed before). A second yes gets no second sentence: the card just stays."""
+        log.info("live: a yes was said to a guest card; only its Yes button invites, so the card stays")
+        step = card_step(card)
+        if step in pc.told_lines:
+            return
+        pc.told_lines.add(step)
+        pc.told_press = True
+        self.h.note(f"[Voxling] The user said yes. {PRESS_YES_NOTE} {say_only(step)}")
+
+    def _where_card(self, pc: Pending, card: dict) -> None:
+        """The user asks where the card or its button is: it stays, and they hear once where it is and what to do on it."""
+        log.info("live: the user asked where the guest card is; it stays")
+        if WHERE_CARD in pc.told_lines:
+            return
+        step = card_step(card)
+        pc.told_lines.update((WHERE_CARD, step))
+        pc.told_press = True
+        self.h.note("[Voxling] The user asked where the guest card is. It is still up, and nothing is saved yet. "
+                    + say_only(f"{WHERE_CARD} {step}"))
+
+    def _take_card_away(self, pc: Pending, card: dict) -> None:
+        """The card goes, nothing is saved, and the voice gets the user's words. What was typed on it is kept for the
+        next card of the same event and request (``guest_card.withdraw``), and the line itself is from now on part of
+        what the user said for the request: an address said in it is one they gave (``skills.guests.resolve``)."""
+        from voxling.core import guest_card
+
+        if pc.decision.done():
+            return
+        guest_card.withdraw(card, pc.said)
+        if pc.why_changed != "typed":
+            drafts = getattr(pc.work, "drafts", None) or self.skills.drafts
+            said = getattr(drafts, "said", None)
+            if callable(said):
+                said(pc.said)
+        self._decide(pc, False, "changed")
+
+    def _after_card(self, pc: Pending, typed: bool) -> bool:
+        """Was this line begun after the card was shown (``SHOWN_S``)? Typed: it was sent after that. Said aloud: the
+        speech detector or the service heard the user begin to speak after that. When they were heard to begin before
+        it and not to stop before the card came up, they were speaking as it came up: not after it, however late the
+        line is written out. And when no start of speech was heard for this line at all (a detector can miss a short
+        word) while the user was quiet as the card came up: only a line that is written out later than words said
+        before the card can be (``LATE_LINE_S``)."""
+        from voxling.core import guest_card
+
+        h, now = self.h, self.h.clock()
+        shown = pc.raised_at + guest_card.SHOWN_S
+        if typed:
+            return now >= shown
+        spoke, quiet = float(getattr(h, "_speech_at", 0.0) or 0.0), float(getattr(h, "_quiet_at", 0.0) or 0.0)
+        if spoke >= shown:
+            return True
+        if spoke >= pc.raised_at or quiet < spoke:
+            return False  # begun as the card came up, or before it with no stop heard: they were speaking across it
+        return now - pc.raised_at > LATE_LINE_S  # quiet as the card came up, and no start of speech heard since
+
+    def _yes_too_early(self, pc: Pending) -> None:
+        """A yes that may have been said before the card came up does not count: the card stays, and the voice asks
+        once more (once: it must not say the question over and over)."""
+        log.info("live: a yes that may have begun before the guest card came up was not counted")
+        if pc.again:
+            return
+        pc.again = True
+        what, how = question_for_voice(pc)
+        self.h.note("[Voxling] A yes was heard that may have been said before the guest card came up, so it does not "
+                    f"count, and the card is still on their screen: {what}. {how} They can also press Yes on the card.")
+
+    @staticmethod
+    def _drop_hold(pc: Pending) -> None:
+        hold, pc.hold = pc.hold, None
+        if hold is not None and not hold.done() and hold is not asyncio.current_task():
+            hold.cancel()
+
+
+    async def _yes_after_hold(self, pc: Pending, card: dict) -> None:
+        """The held yes becomes the answer once the user has said nothing more and has not been speaking for
+        ``CARD_HOLD_S``. It approves the card as its question named it: when something was typed or chosen on the card
+        since, the card is taken away instead, and the next question names what they typed."""
+        from voxling.core import guest_card
+
+        me = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+        quiet = loop.time()  # since when nothing was heard of them
+        end = quiet + CARD_HOLD_S + CARD_HOLD_MAX_S
+        speaking = False
+        try:
+            while loop.time() < end:
+                await asyncio.sleep(min(0.05, CARD_HOLD_S))
+                if pc.decision.done() or pc.hold is not me:
+                    return  # answered some other way meanwhile, or another line took the wait over
+                # They speak, a line of theirs is being written out, or they began to speak after the yes and that line
+                # is not finished yet: the quiet moment begins anew, and the line is judged with the yes when it comes
+                # (``_card_line``).
+                speaking = self._hearing_user(pc.held_at)
+                if speaking:
+                    quiet = loop.time()
+                elif loop.time() - quiet >= CARD_HOLD_S:
+                    break
+            pc.hold = None
+            if speaking:
+                pc.held = []
+                self._yes_too_early(pc)  # they are still speaking: nothing is taken for a yes
+                return
+            token = str(card.get("token") or "")
+            if guest_card.peek(token):
+                pc.said, pc.why_changed = " ".join(pc.held), "typed"
+                self._take_card_away(pc, card)
+                return
+            guest_card.seal(token)
+            pc.said = ""
+            self._decide(pc, True, "voice")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - nothing is approved by a wait that broke: the card stays up
+            log.warning("live: holding a yes to a guest card failed (%s); the card stays up", type(exc).__name__)
+            if pc.hold is me or pc.hold is None:
+                pc.hold, pc.held = None, []
 
     def _said_since(self, pc: Pending, text: str) -> tuple[str, str]:
         """(the part of a finished line that can answer ``pc``, "after" | "before" | "unknown"): whether the user
@@ -3478,6 +4207,7 @@ class LiveTools:
         paused, self._paused = self._paused, None
         if self.skills.drafts.save.waiting:
             self.skills.drafts = DraftTracker("")
+        self.asked.stopped()
         return paused is not None
 
     def halt(self) -> None:
@@ -3547,6 +4277,18 @@ class LiveTools:
             pc.model_waiting = True
             self._decide(pc, False, "model")
             return await self._await_continuation(pc)
+        from voxling.core import card_answer, guest_card
+
+        if not pc.decision.done() and guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
+            # A guest card: no yes that the model heard approves it, so nothing waits for one here.
+            _kind("waiting_for_yes")
+            step = card_step(guest_card.of(pc.request))
+            say = "" if step in pc.told_lines else " " + say_only(step)
+            pc.told_lines.add(step)
+            pc.told_press = True
+            return {"ok": False, "waiting": True, "error": f"{PRESS_YES_NOTE}{say} How it ends comes in a [Voxling] "
+                                                             "note once they press Yes or No on the card: do not call "
+                                                             "confirm for this step again."}
         pc.model_waiting = True
         if not pc.decision.done():
             # The model heard the audio; Voxling's own transcript of the "yes" may be a moment behind.
@@ -3559,7 +4301,7 @@ class LiveTools:
         # been heard, went quiet).
         loop = asyncio.get_running_loop()
         end = loop.time() + CONFIRM_HEARING_S
-        while not pc.decision.done() and self._hearing_user(pc.raised_at) and loop.time() < end:
+        while not pc.decision.done() and (self._hearing_user(pc.raised_at) or pc.hold is not None) and loop.time() < end:
             try:
                 await asyncio.wait_for(asyncio.shield(pc.decision), 0.25)
             except asyncio.TimeoutError:
@@ -3604,12 +4346,12 @@ class LiveTools:
             if not done:
                 pc.model_waiting = False  # ``_continue`` sends the outcome as a note
                 out = {"ok": True, "id": pc.id, "running": True, "status": "running",
-                       "note": f"The user said yes to: {clip(_scrub(pc.what), 160)}. "
+                       "note": f"The user said yes to: {step_words(pc)}. "
                                + RUNNING_NOTE.format(example=self._step_example(pc))}
                 if pc.skill:
                     out["skill"] = pc.skill
                 return out
-            return dict(await asyncio.shield(pc.continuation))
+            return self._told(pc, dict(await asyncio.shield(pc.continuation)))
         except asyncio.CancelledError:
             # The service withdrew this confirm call (something interrupted the model's turn) or the
             # conversation is ending. The step itself goes on: its outcome must still reach the model, as
@@ -3622,8 +4364,12 @@ class LiveTools:
             return {"ok": False, "error": "That step could not be finished."}
 
     @staticmethod
+    def _told(pc: Pending, out: dict) -> dict:
+        return out | {"told": STEP_SHOWN} if pc.on_screen else out
+
+    @staticmethod
     def _stored_answer(pc: Pending, approved: bool) -> dict:
-        out = dict(pc.outcome or {})
+        out = LiveTools._told(pc, dict(pc.outcome or {}))
         if approved and not pc.decision.result():
             out["ok"] = False
             out.setdefault("error", f"Not done, because {_no_reason(pc)}.")
@@ -4042,7 +4788,10 @@ class LiveTools:
         if self._ocr is not _UNSET:
             return self._ocr
         engine = None
-        if type(self.h.deps.capture).__module__ == "voxling.win.capture":
+        # The app's capture is wrapped (``win.scoped``: what the user shares). Asked of the wrapper, this was never
+        # true, and look, find and check read no text in the real app from 18 to 22 Dec 2026.
+        capture = self.h.deps.capture
+        if type(getattr(capture, "unscoped", capture)).__module__ == "voxling.win.capture":
             try:
                 engine = await run_blocking(_load_ocr, limit_s=3.0, name="ocr-start")
             except Exception:
@@ -4152,12 +4901,34 @@ class LiveTools:
     async def task(self, args: dict) -> dict:
         op = args.get("op")
         if op == "delegate":
-            text = _text_arg(args, "text", 2000)
-            running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
-            if running is not None and not job_worker.IN_WORKER.get() and running.add(text):
+            text = handed = _text_arg(args, "text", 2000)
+            if self._paused is not None and self.asked.something_else():
+                self._paused = None  # no answer to that job's question but another request: this one starts afresh
+            if self.settings.mode != "guide":
+                text, instead = await self.asked.before_job(text, answers=self._paused_job() is not None)
+                if instead is not None:
+                    _kind(str(instead["status"]))
+                    return instead
+            if self.asked.taken == self.asked.heard_n and not job_worker.IN_WORKER.get():
+                # The job that was ending took the user's newest words up by itself (``_newer_words``).
+                if self.job_running:
+                    return {"started": True, "added": True, "note": "The job that is running does this already: it heard "
+                            "the user too. Say in a few words that you're on it; its end comes in a [Voxling] note."}
+                if self.asked.did_it():
+                    _kind("already_done")
+                    return {"started": False, "status": "already_done", "note": "Nothing was started: the job that just "
+                            f"ended did this already. {self.job_last[:700]} Do none of it a second time."}
+            own = self.own_job if silent.STARTING.get() else None  # Voxling's own start: the model answered nothing
+            same = self.asked.same_again(self._job_work)
+            running = None if own is not None else self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
+            if running is not None and not job_worker.IN_WORKER.get() and self._joins(running, text):
                 # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
                 # was refused while the first ran, and the zip was never made. Now it joins the running job.
                 log.info("live: a request joined the running job")
+                if same:  # told "it does this too", the live model spoke of two events where one was made
+                    return {"started": True, "added": True, "note": "The job that is running has these words now. It is "
+                            "one and the same request, not a second one. Say in a few words that you have that; at the "
+                            "end tell the user only what its [Voxling] note says was made."}
                 return {"started": True, "added": True, "note": "Added to the job that is running: Voxling's worker "
                         "does this too, and its one answer covers both. Say in a few words that you'll do it too."}
             if self.job_running or self.screen_running:
@@ -4175,15 +4946,21 @@ class LiveTools:
             if model is not None:
                 self.job_call = TOOL_CALL.get() if self._parts_ok() else ""
                 self.job_line, self._spoken_step_at = "", 0.0
-                paused, self._paused = self._paused, None
-                resume = paused[0] if paused is not None and self.h.clock() - paused[1] <= RESUME_S else None
-                self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume))
+                resume = self._paused_job()
+                self._paused = None
+                # The one skill the voice named for the whole request starts at once. Not when the job goes on with an
+                # answer of the user's, and not when its words are no longer the ones the voice handed over.
+                named = self._named_step(args) if resume is None and text == handed and own is None else None
+                self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume, work=self.asked.started(),
+                                                                  first=named))
                 self.job._voxling_worker = True  # type: ignore[attr-defined]  # halt cancels it
                 if self.job_call:
                     return {"started": True, "continues": True, "note": PARTS_NOTE}
                 return {"started": True, "note": "Say in a few words that you're on it. Report the result only from "
                                                  "the [Voxling] note that comes when it ends."}
-            self.job = asyncio.ensure_future(self._job(text))
+            if own is not None and own.note:
+                text = f"{text}\n\n{own.note}"  # the planner has no background of its own to read it from
+            self.job = asyncio.ensure_future(self._job(text, work=self.asked.started()))
             return {"started": True}
         if op == "status":
             if self.job_running:
@@ -4193,6 +4970,12 @@ class LiveTools:
             if not self.job_running:
                 if self._drop_asked():
                     return {"stopped": True}  # it had stopped to ask the user something
+                voice = getattr(self.h, "voice_stopped", None)
+                voice = voice() if callable(voice) else ""
+                if voice == "only":  # "Stop." over an answer: there was nothing else to stop, and that is no error
+                    return {"stopped": True, "say_nothing": True, "note": VOICE_STOPPED}
+                if voice == "cut":
+                    return {"stopped": True, "note": VOICE_CUT}
                 return {"stopped": False, "error": "No job is running."}
             if getattr(self.job, "_voxling_worker", False):
                 self.job.cancel()
@@ -4200,6 +4983,114 @@ class LiveTools:
                 self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    def _named_step(self, args: dict) -> tuple[str, dict] | None:
+        """The skill and arguments the voice named in its hand-over (``BRAIN_TASK``), when they may start at once: a
+        skill that exists and may be named (``NAMED_SKILLS``), arguments that are an object and make something new, and
+        a step whose own sentence is what the user asked for (judged against their words as a skill call of the voice's
+        own is, ``Asked.before_step``: the hand-over's free text was judged before, but the skill and its arguments
+        are what runs). None for anything else: the worker's model plans, as before."""
+        from ...skills.runner import parse_args_text
+        from .asked import RUN as ASKED_FOR, judge as asked_for
+
+        if not self.job_brain or self.lean or not args.get("skill"):
+            return None
+        name = self._skill_named(args.get("skill"))
+        inner, error = parse_args_text(args.get("args"))
+        if not name or inner is None or error:
+            log.info("live: the hand-over named a step that cannot be read (%s); the worker plans",
+                     "no such skill" if not name else "its arguments")
+            return None
+        inner = dict(inner)
+        if name not in NAMED_SKILLS or str(inner.get("action") or "").strip().lower() in _NAMED_NEVER:
+            log.info("live: the hand-over named a step that is not one to start by name (%s); the worker plans", name)
+            return None
+        lines = list(getattr(self.asked, "lines", None) or [])
+        if lines:
+            try:
+                sentence = self._step_sentence(name, inner)
+                verdict = asked_for(f"{name.replace('.', ' ').replace('_', ' ')}. {sentence}", lines)
+            except Exception:  # noqa: BLE001 - not judged is not allowed
+                log.warning("live: judging the named step failed; the worker plans", exc_info=True)
+                return None
+            if verdict.what != ASKED_FOR:
+                log.info("live: the step the hand-over named is not clearly what the user asked for (%s); the worker "
+                         "plans", verdict.what)
+                return None
+        log.info("live: the hand-over names its one step (%s): it starts at once", name)
+        return name, inner
+
+    def read_ahead(self) -> None:
+        """The user started or stopped speaking: read the controls of the window in front now, in the background, so a
+        job handed over in a moment finds them read (``_job_background`` then waits ``BACKGROUND_S`` at most for what is
+        left). Nothing is read while a job or a step runs, while a read is under way, or when one is ``AHEAD_FRESH_S``
+        new. It never waits and never fails."""
+        if not self.job_brain or self.lean or not self._idle():
+            return
+        inflight = self._inflight
+        if inflight is not None and not inflight.done():
+            return
+        cached = self._cache
+        if cached is not None and self.h.clock() - cached.t < AHEAD_FRESH_S:
+            return
+        try:
+            read = asyncio.ensure_future(self._background_observe())
+        except RuntimeError:  # no loop: nothing to read on
+            return
+        read.add_done_callback(_quiet_outcome)
+
+    def warm_worker(self) -> None:
+        """Open the worker's connection to Google now, so a job's first request finds it open (``GeminiWorkerModel.warm``).
+        Called when a conversation starts and when the user starts to speak; it never waits and never fails."""
+        if not (self.lean or self.job_brain) or not callable(getattr(job_worker.GeminiWorkerModel, "warm", None)):
+            return  # no worker in this conversation, or one that has no connection to open
+        try:
+            model = self._worker_model()
+        except Exception:  # noqa: BLE001
+            return
+        warm = getattr(model, "warm", None)
+        if not callable(warm):
+            return
+
+        async def run() -> None:
+            took = await warm()
+            if took is not None:
+                log.info("job worker: its connection was opened ahead in %.0f ms", took * 1000)
+
+        asyncio.ensure_future(run()).add_done_callback(_quiet_outcome)
+
+    def busy_or_asking(self) -> bool:
+        """A step or a job is under way, or one of them waits for the user's answer."""
+        return (self.pending is not None or self.job_running or self.screen_running or self._paused_job() is not None
+                or bool(self.skills.drafts.save.waiting))
+
+    def _joins(self, running: Any, text: str) -> bool:
+        """More for the job that runs: it does this too, and it is part of the same work from now on."""
+        work = self._job_work
+        if work is not None and not running.ended:
+            self.asked.also(work)
+        return running.add(text)
+
+    async def _newer_words(self, work: Any) -> str:
+        """A job is about to end without having done what was asked. What the user said meanwhile for the same work
+        ("I want an event." ... "The same event for Friday at 7, name it dummy event"), so that the job does that instead of
+        telling them what was missing (23 Dec 2026). Waits while they are still speaking; "" when there is nothing."""
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        since = self.asked.lines[-1].at if self.asked.lines else 0.0
+        while self.asked.nothing_since(since) and self._hearing_user(since) and not getattr(self.h, "halted", False):
+            line = str(getattr(self.h, "_in_line", "") or "").strip()
+            talking = getattr(self.h, "_talking", None)
+            going = bool(line) or bool(callable(talking) and talking(quiet=True))
+            if loop.time() - began > (NEWER_WORDS_S if going else NEWER_WRITTEN_S):
+                break
+            await asyncio.sleep(0.05)
+        return self.asked.newer_words(work)
+
+    def _paused_job(self) -> Any:
+        """The worker of a job that stopped to ask the user something, while their answer can still go to it."""
+        paused = self._paused
+        return paused[0] if paused is not None and self.h.clock() - paused[1] <= RESUME_S else None
 
     def _parts_ok(self) -> bool:
         """The job's real steps and its end go back as parts of the task call's answer (Settings > Conversation >
@@ -4260,10 +5151,38 @@ class LiveTools:
         return model
 
     async def _job_background(self) -> str:
-        """What the worker knows before its first step: the window in front and its controls (their refs are
-        bound here, as a screen summary binds them for the live model)."""
+        """What the worker knows before its model's first reply: the window in front and its controls (their refs are
+        bound here, as a screen summary binds them for the live model). The controls get ``BACKGROUND_S``; a window
+        that takes longer to read is named without them, and its read goes on for whoever needs it next. The lean
+        worker clicks controls by their refs itself, so it waits for them as before."""
+        began = time.perf_counter()
+        read = asyncio.ensure_future(self.observe())
         try:
-            obs = await self.observe()
+            done, _ = await asyncio.wait({read}, timeout=None if self.lean else BACKGROUND_S)
+        except asyncio.CancelledError:
+            read.cancel()
+            raise
+        if not done:
+            read.add_done_callback(_quiet_outcome)
+            try:
+                window = await asyncio.wait_for(asyncio.to_thread(self.h.deps.shell.foreground), BACKGROUND_S)
+            except Exception:  # noqa: BLE001 - the job starts without it
+                window = None
+            earlier = self._cache
+            age = self.h.clock() - earlier.t if earlier is not None else 0.0
+            if (window is not None and not window.own and earlier is not None and earlier.table is not None
+                    and earlier.window is not None and age <= AHEAD_MAX_AGE_S and self._cache_usable(earlier, window)):
+                # Read while the user was speaking; the screen has changed a little since (or this read is slow).
+                log.info("job worker: the window's controls were not read in %.2f s; the job starts with those read "
+                         "%.1f s ago", time.perf_counter() - began, age)
+                self._tell(earlier)
+                return (f"[Voxling] {screen_sentence(window)} Its controls as they were {max(1, round(age))} s ago "
+                        f"(call look for how they are now). {controls_text(earlier)}")
+            log.info("job worker: the window's controls were not read in %.2f s; the job starts with its name%s",
+                     time.perf_counter() - began, "" if window is not None else " unknown")
+            return "" if window is None or window.own else f"[Voxling] {screen_sentence(window)}"
+        try:
+            obs = read.result()
         except Exception:
             return ""
         if obs.window is None or obs.window.own:
@@ -4319,28 +5238,46 @@ class LiveTools:
 
         spending.record("task", f"gemini:{model}", usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
 
-    async def _worker_job(self, text: str, model: Any, *, resume: Any = None) -> None:
+    async def _worker_job(self, text: str, model: Any, *, resume: Any = None, work: Any = None,
+                          first: tuple[str, dict] | None = None) -> None:
         """A request of several steps on the job worker; one [Voxling] note to the live model when it ends.
-        ``resume``: the worker of a job that stopped to ask the user; it goes on with ``text`` as their answer."""
+        ``resume``: the worker of a job that stopped to ask the user; it goes on with ``text`` as their answer.
+        ``work``: the piece of work it is for (``asked.Work``), whatever the user says while it runs.
+        ``first``: the one skill call the voice named for the whole request (``_named_step``): it runs at once."""
         token = job_worker.IN_WORKER.set(True)
+        work = work or self.asked.started()
+        self._job_work = work
+        self.skills.working_for(work.drafts)
         step = getattr(self.h, "run_step", None) or self.call
         specs = list(getattr(self.h, "tool_list", None) or tool_specs(sorted(getattr(self.skills, "registry", {}) or {})))
-        worker = resume or job_worker.JobWorker(model, system=str(getattr(self.h, "instruction", "") or ""), tools=specs,
+        # What the live model is told about earlier conversations is not the worker's: its job is the request it gets.
+        system = str(getattr(self.h, "instruction", "") or "").replace(PAST_NOTE, "")
+        worker = resume or job_worker.JobWorker(model, system=system, tools=specs,
                                       step=step, progress=self._job_progress,
                                       should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
                                       skills=getattr(self.skills, "registry", None),
                                       describe=self._step_sentence, brain=not self.lean, records=self.records)
+        worker.newer = lambda: self._newer_words(work)
+        worker.earlier = list(work.steps)
         self._job_worker = worker
+        rules = job_worker.RULES_READ.set(worker.rules_read)
         out: job_worker.JobOutcome | None = None
         try:
             if resume is not None:
                 out = await worker.resume(text)
             else:
-                background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background()) if x)
-                out = await worker.run(text, background)
+                own = self.own_job
+
+                async def background() -> str:  # read when the worker's model is about to be asked, not before
+                    return "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background(),
+                                                    own.note if own is not None and not own.outcome else "") if x)
+
+                out = await worker.run(text, background, first=first)
         except asyncio.CancelledError:
             self.job_last = "The job was stopped."
             self._ended("interrupted")
+            work.steps = worker.steps_so_far()
+            self.asked.job_ended(text, finished=False, work=work, why="The user stopped it.")
             outcome = getattr(self.h, "task_outcome", None)
             if callable(outcome):
                 outcome("stopped", "[Voxling] Outcome stopped. The job was stopped.")
@@ -4348,29 +5285,65 @@ class LiveTools:
         except Exception as exc:
             log.warning("job worker failed: %s", type(exc).__name__)
             out = job_worker.JobOutcome("failed", "Voxling's worker could not reach its model.")
+            # What its steps made before that stays in the outcome: the note names it, and a follow-up knows it.
+            out.record = getattr(worker, "record", None)
+            out.steps = len(getattr(worker, "_log", None) or [])
         finally:
+            job_worker.RULES_READ.reset(rules)
             job_worker.IN_WORKER.reset(token)
             self._release_pointer()
         log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
                  out.outcome, out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens,
                  out.usage.input_tokens)
+        # Where the job's waiting went, for scripts/request_times.py: only seconds, counts and fixed words.
+        log.info("job timing: first_step_s=%s model_s=%.2f tail_s=%s look_s=%.2f calls=%d steps=%d hedges=%d quick=%s "
+                 "end=%s", "-" if out.first_s is None else f"{out.first_s:.2f}", out.model_s,
+                 "-" if out.tail_s is None else f"{out.tail_s:.2f}", out.look_s, out.calls, out.steps, out.hedges,
+                 out.quick or "-", out.outcome)
+        timed = getattr(self.h, "job_timed", None)
+        if callable(timed):
+            timed(out)
+        pc = self._answered_already(out)  # they were quicker than the end of the job: nothing waits for them
         outcome = getattr(self.h, "task_outcome", None)
-        if callable(outcome):  # before the model hears the end: the done gate follows the outcome
-            outcome(out.outcome, job_worker.job_note(out))
-        self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
-                     "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
+        if callable(outcome) and (pc is None or pc.outcome is None):
+            outcome(out.outcome, job_worker.job_note(out))  # before the model hears the end: the done gate follows it
+        if pc is None:
+            self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
+                         "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
         if out.state == "asking":
             self._paused = (worker, self.h.clock())
+        work.steps = worker.steps_so_far()
+        self.asked.job_ended(text, finished=out.state == "done", work=work, why=out.summary)
         note = job_worker.job_note(out)
+        if self.own_job is not None:
+            self.own_job.outcome = out.outcome
         self.job_log.append((" ".join(text.split()), f"{out.state}: {' '.join(out.summary.split())}"))
         self.job_last = note.removeprefix("[Voxling] ")
         call, self.job_call, self.job_line = self.job_call, "", ""
         update = getattr(self.h, "job_update", None)
-        if call and callable(update):
+        if pc is not None:  # nobody asks them any more, and the step's end is told by itself
+            if pc.outcome is not None:
+                self._step_settled(pc, pc.outcome)
+            if call and callable(update):
+                await update(call, {"result": f"{SCREEN_ANSWERED} {clip(pc.what, 160)}", "outcome": "waiting"}, final=True,
+                             speak=False)
+        elif out.state == "stopped":
+            self.h.note(note)
+        elif call and callable(update):
+            owed = getattr(self.h, "report_owed", None)
+            if callable(owed):
+                owed(note)
             # The task call's last part: its answer is the job's end (spoken when the conversation is idle).
             await update(call, {"result": self.job_last, "outcome": out.outcome}, final=True, speak=True)
         else:
-            self.h.note(note)
+            self._report(note)
+
+    def _answered_already(self, out: "job_worker.JobOutcome") -> Pending | None:
+        """The question this job stopped at, when the user has answered it by now."""
+        ask = (out.asking or {}).get("needs_confirmation") if out.state == "waiting" else None
+        cid = str((ask or {}).get("id") or "")
+        pc = self.pending if self.pending is not None and self.pending.id == cid else self.finished.get(cid)
+        return pc if pc is not None and pc.decision.done() and not pc.decision.cancelled() else None
 
     async def undo(self, args: dict) -> dict:
         """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
@@ -4385,13 +5358,14 @@ class LiveTools:
         self.job = asyncio.ensure_future(self._job("Undo that", undo=True))
         return {"started": True}
 
-    async def _job(self, text: str, *, undo: bool = False) -> None:
+    async def _job(self, text: str, *, undo: bool = False, work: Any = None) -> None:
         brain = self.h.deps.brain
         try:
             if undo:
                 outcome = await brain.run(text, self.settings.mode, undo=True)
             else:
-                outcome = await brain.run(text, self.settings.mode, drafts=self.skills.drafts)
+                outcome = await brain.run(text, self.settings.mode,
+                                          drafts=work.drafts if work is not None else self.skills.drafts)
         except asyncio.CancelledError:
             try:
                 brain.stop()
@@ -4407,6 +5381,8 @@ class LiveTools:
             self.h.note("[Voxling] The job failed because of a problem inside Voxling.")
             return
         state = getattr(outcome, "state", "failed")
+        self.asked.job_ended(text, finished=state == "done", work=work,
+                             why=str(getattr(outcome, "summary", "") or getattr(outcome, "question", "") or ""))
         ended = getattr(outcome, "history_state", None)
         self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state),
                     checked=bool(getattr(outcome, "checked", False)))
@@ -4425,9 +5401,15 @@ class LiveTools:
         elif state == "stopped":
             note = "[Voxling] The job was stopped."
         else:
-            note = f"[Voxling] The job failed: {summary or 'it did not work.'}"
+            note = f"[Voxling] The job failed: {summary or 'it did not work.'}{self.asked.said_since(work)}"
         self.job_last = note.removeprefix("[Voxling] ")
-        self.h.note(note)
+        if self.own_job is not None and not undo:
+            self.own_job.outcome = ("not_verified" if getattr(outcome, "unconfirmed", False) else "verified") if (
+                state == "done") else state
+        if state == "stopped":
+            self.h.note(note)
+        else:
+            self._report(note)
 
     def _ended(self, state: str, *, checked: bool = False) -> None:
         """How a job of the latest request ended, for the run history (``history.END_STATES``); ``checked``:
@@ -4454,6 +5436,11 @@ class LiveTools:
             inline = job_worker.IN_WORKER.get()  # the job worker's step: it waits for the outcome
             if self.screen_running or (self.job_running and not inline):
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
+            if not inline:
+                text, instead = await self.asked.before_job(text)
+                if instead is not None:
+                    _kind(str(instead["status"]))
+                    return instead
             if draws_a_picture(text) and "draw.picture" in getattr(self.skills, "registry", {}):
                 # A screen job drags straight lines and cannot draw a circle (21 Dec 2026: 70 s, nothing drawn).
                 return {"started": False, "error": "Not started: pictures and shapes are drawn with the skill "
@@ -4467,6 +5454,9 @@ class LiveTools:
             self.h.halted = False  # a new request after Esc twice
             self.screen_text, self.screen_started = text, self.h.clock()
             self.screen_last = self.screen_line = ""
+            self.screen_settles = None
+            if not inline:
+                self._screen_for = self.asked.started()
             self.screen = asyncio.ensure_future(self._screen_work(text, client, inline=inline))
             if inline:
                 return await self.screen
@@ -4509,6 +5499,7 @@ class LiveTools:
     async def _screen_work(self, text: str, client: Any, *, inline: bool = False) -> dict | None:
         from ..screen_worker import ScreenWorker, model_checker
 
+        work = self._screen_for
         IN_SCREEN.set(True)  # this task's own context: it ends with the job
         self._screen_asked = None
         d = self.h.deps
@@ -4516,14 +5507,21 @@ class LiveTools:
         worker = ScreenWorker(
             executor=self.executor, capture=d.capture, elements=d.elements, shell=d.shell, settings=self.settings,
             events=self.executor.events, client=client,
-            checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"),
+            checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low",
+                                  decider=self.decision_backend if getattr(d, "decider", None) else None),
             progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
+            decider=self.decision_backend if getattr(d, "decider", None) else None,
         )
         try:
             out = await worker.run(text)
         except asyncio.CancelledError:
             self.screen_last = "The screen job was stopped."
             self._ended("interrupted")
+            if not inline:
+                self.asked.job_ended(text, finished=False, work=work, why="The user stopped it.")
+            ended = getattr(self.h, "screen_ended", None)
+            if not inline and callable(ended):
+                ended("stopped", self.screen_last)
             self.screen_steps = list(getattr(worker, "history", []))
             from ..computer_use import cost_usd
 
@@ -4543,6 +5541,14 @@ class LiveTools:
         self.screen_cost += cost_usd(out.model, out.usage)
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
+        settled = getattr(out, "settled", None)
+        self.screen_settles = getattr(out, "settles", None)
+        if settled:  # a skill's step that did not get done there: the receipt has it as done, not as "not done"
+            from ..receipt import CHANGED, CURRENT
+
+            ledger = CURRENT.get()
+            if ledger is not None:
+                ledger.skill(*settled, {"status": CHANGED, "ok": True, "verified": getattr(out, "checked", "") == "yes"}, None)
         # The worker ends "done" only after its own check of the screen said yes (checked="yes").
         self._ended(getattr(out, "ended", "") or {"done": "done", "stopped": "interrupted", "declined": "interrupted"}.get(
             out.state, "failed"), checked=out.state == "done" and getattr(out, "checked", "") == "yes")
@@ -4557,10 +5563,17 @@ class LiveTools:
             note = f"[Voxling] The screen job did not run to the end: {summary}"
         else:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "
-                    "never say it is done.")
+                    f"never say it is done.{'' if inline else self.asked.said_since(work)}")
         self.screen_last = note.removeprefix("[Voxling] ")
+        if inline and self.own_job is not None and out.state == "done":
+            self.own_job.worked.add("screen_job")
+        if not inline:
+            self.asked.job_ended(text, finished=out.state == "done", work=work, why=summary)
+            ended = getattr(self.h, "screen_ended", None)
+            if callable(ended):  # before the model hears the end: the done gate follows it
+                ended(out.state, self.screen_last, text)
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
-                    "result": self.screen_last}
-        self.h.note(note)
+                    "result": self.screen_last, **({"settles": self.screen_settles} if self.screen_settles else {})}
+        (self.h.note if out.state == "stopped" else self._report)(note)
         return None

@@ -59,7 +59,7 @@ _SKIP = frozenset({"iexplore"})  # Internet Explorer is listed by Windows but op
 # Sites where the job needs the user's signed-in session, with the window titles that show them open.
 SIGNED_IN_SITES: dict[str, tuple[str, str]] = {
     "mail.google.com": ("Gmail", r"\bgmail\b|\binbox\b"),
-    "calendar.google.com": ("Google Calendar", r"google calendar|\bcalendar\b"),
+    "calendar.google.com": ("Google Calendar", r"google (?:calendar|agenda)|\bcalendar\b|تقويم google"),
     "docs.google.com": ("Google Docs", r"google (?:docs|sheets|slides|forms)"),
     "drive.google.com": ("Google Drive", r"google drive|my drive"),
     "outlook.office.com": ("Outlook on the web", r"\boutlook\b"),

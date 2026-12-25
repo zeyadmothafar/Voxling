@@ -119,9 +119,10 @@ def test_an_event_voxling_made_is_corrected_in_its_own_calendar_never_as_a_secon
     from voxling.brain.prompt import DOCUMENT_WORKFLOW
 
     rules = topics.RULES["calendar"]
-    assert "Never call office.calendar_event again for it" in rules
-    assert "never use web.calendar unless the event is in Google Calendar" in rules
-    assert "Teams or Outlook: screen_job on that calendar" in rules
+    assert "Never call office.calendar_event without its action for a correction (it makes a second event)" in rules
+    assert "in Teams, Outlook or Google Calendar: one office.calendar_event call" in rules and "and never web.calendar." in rules
+    assert "one office.calendar_event call with action delete or change" in rules
+    assert "Only when its result says so, go on with screen_job" in rules
     assert "For corrections use web.calendar" not in DOCUMENT_WORKFLOW
 
 
@@ -132,7 +133,9 @@ PATHS = [f"C:\\Users\\T\\Documents\\News\\story {i}.docx" for i in range(1, 6)]
 
 def test_a_follow_up_works_from_the_record_not_from_a_search(monkeypatch):
     from voxling.brain.live.task_record import TaskRecord  # noqa: F401 - the record lives there
+    from voxling.skills import end_state
 
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: p in PATHS)  # the five are on the disk at the end
     made = SkillResult(True, "Made 5 Word documents.", data={"paths": PATHS}, verified=True)
     calls: list = []
     model = ScriptModel([[call("web.articles_to_docs")],
@@ -508,3 +511,39 @@ def test_an_act_the_user_approved_for_a_waiting_job_is_not_proof(monkeypatch):
     assert s._claim_state == ""
     s._note_step_state("confirm", {"ok": True, "skill": "office.word_new", "verified": True})
     assert s._claim_state == ""
+
+
+def test_the_record_tells_a_deleted_event_from_one_that_was_made():
+    from voxling.brain.live.task_record import TaskRecord
+
+    name, ok = "office.calendar_event", {"ok": True, "data": {"title": "Dummy"}}
+    seen = lambda found: {"ok": True, "data": {"title": "Dummy", "found": found}}  # noqa: E731
+    r = TaskRecord("events")
+    r.add_step(name, {"title": "Dummy", "when": "today 10 pm"}, ok, "Make it", True)
+    r.add_step(name, {"title": "Dummy", "action": "change", "when": "today 10 pm", "new_when": "today 11 pm"}, ok, "Move it", True)
+    assert r.events == ["'Dummy' at today 11 pm"]
+    r.add_step(name, {"title": "Dummy", "action": "delete"}, ok, "Delete it", False)
+    r.add_step("office.calendar_check", {"title": "Dummy"}, seen(True), "Look", None)
+    assert r.unverified == ["Delete it"] and not r.events, "found: it was not deleted"
+    r.add_step("office.calendar_check", {"title": "Dummy"}, seen(False), "Look", None)
+    assert not r.unverified and "Delete it" in r.verified
+    r.add_step(name, {"title": "Dummy", "action": "delete"}, ok, "Delete it again", True)
+    assert r.events == ["'Dummy' was deleted"]
+
+
+def test_each_job_reads_the_rules_itself():
+    from types import SimpleNamespace
+
+    from voxling.brain.live.tools import LiveTools
+
+    tools = SimpleNamespace(rules_sent={"email"})
+    read = lambda: LiveTools._rules_read(tools)  # noqa: E731
+    assert read() is tools.rules_sent
+    token, rules = job_worker.IN_WORKER.set(True), job_worker.RULES_READ.set(set())
+    try:
+        assert read() == set(), "the voice has read them, this job has not"
+        read().add("decks")
+        assert read() == {"decks"} and tools.rules_sent == {"email"}
+    finally:
+        job_worker.RULES_READ.reset(rules)
+        job_worker.IN_WORKER.reset(token)

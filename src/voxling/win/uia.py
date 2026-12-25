@@ -26,6 +26,9 @@ How it works
   bounded time. A handler that does not return (it opened a modal dialog, say)
   is reported as "done, the app is still busy with it", not as a hang or a
   failure.
+* A pattern call that raises after the app had it is neither done nor refused:
+  the press may have worked (``ActionResult.sent``). It is never tried a second
+  way in the same call; the caller looks at the result first.
 
 Observed provider behaviour (Windows 10 22H2)
 ---------------------------------------------
@@ -56,6 +59,9 @@ Observed provider behaviour (Windows 10 22H2)
   That brings its window to the front only if that app is allowed to take the
   foreground at that moment (for example, it was just started by the app the
   person is using).
+* A press can work and still raise (new Teams, 23 Dec 2026: 0x80131509 while an
+  event was being deleted, and the event was gone): the control may go away
+  while its own handler runs.
 * Qt offers the Value pattern on every control, so ``set_value`` is only
   listed for roles that hold a value, and is checked by reading back. In an
   open Qt combo box, selecting a row highlights it but does not choose it;
@@ -94,6 +100,7 @@ TRANSACTION_TIMEOUT_MS = 1200  # UIA: one call into a provider
 QUEUE_WAIT_S = 8.0  # waiting for other callers' work to finish
 MAX_ZOMBIE_WORKERS = 4
 MAX_BLOCKED_ACTIONS = 6
+RAISED_S = 60.0  # how long a press that raised is remembered (``_act_invoke``)
 WARM_RETRY_S = 30.0  # how often a thin Chromium window is given time to build its tree
 NAME_MAX = 80
 VALUE_MAX = 200
@@ -126,6 +133,10 @@ _ROLE_BY_TYPE: dict[int, str] = {
     CT_TOOLBAR: "toolbar", CT_APPBAR: "toolbar", CT_DOCUMENT: "document", CT_WINDOW: "window",
     CT_HEADERITEM: "cell",
 }
+
+# What ``face`` counts: the controls a person acts on, and what a web page makes of a dialog (a window inside it).
+_FACE_TYPES = frozenset({CT_BUTTON, CT_SPLITBUTTON, CT_HYPERLINK, CT_MENUITEM, CT_EDIT, CT_COMBOBOX, CT_CHECKBOX, CT_RADIO,
+                         CT_TABITEM, CT_MENU, CT_WINDOW})
 
 # Never listed and never entered.
 _SKIP_TYPES = frozenset({CT_SCROLLBAR, CT_THUMB, CT_SEPARATOR, CT_TOOLTIP, CT_PROGRESSBAR})
@@ -227,6 +238,17 @@ F_TRANSFORM = 4096  # the Transform pattern: the element can be moved or resized
 # Priorities when the table is over its limit (lower is kept first).
 TIER_FOCUS, TIER_ACTIVE, TIER_UNNAMED, TIER_DISABLED, TIER_TEXT, TIER_CONTEXT = 0, 1, 2, 3, 4, 5
 
+
+def _page_first(cands: Any) -> Any:
+    """The order of what is kept when a window has more than the limit, and of whose value is read first: the page's
+    document, then by tier. A browser's document reads as its page's address, and that address is how the gate tells
+    a calendar's page (``core.guest_field``): on a page with hundreds of controls it must not be the one left out.
+    Only the page's own document, the largest one: the frames inside a page are documents too, and twenty of them
+    put first would take the places and the value readings of twenty buttons and fields."""
+    docs = [c for c in cands if c.role == "document"]
+    page = max(docs, key=lambda c: (c.vis[2] * c.vis[3], -c.order)) if docs else None
+    return lambda cand: (cand is not page, cand.tier, cand.order)
+
 # --------------------------------------------------------------------------- pure helpers
 
 _WS = re.compile(r"\s+")
@@ -318,6 +340,16 @@ def reading_order(items: list[Any], rect_of: Callable[[Any], Rect]) -> list[Any]
 _E_ACCESSDENIED = 0x80070005
 _UIA_E_ELEMENTNOTENABLED = 0x80040200
 _UIA_E_TIMEOUT = 0x80131505
+# Raised by the call itself, these say that the app did not carry it out. Anything else raised there (0x80131509,
+# UIA_E_INVALIDOPERATION, or a control that has gone) leaves open whether it did.
+_REFUSED_HRESULTS = frozenset({
+    _UIA_E_ELEMENTNOTENABLED, _E_ACCESSDENIED,
+    0x80040204,  # UIA_E_NOTSUPPORTED
+    0x80004001,  # E_NOTIMPL
+    0x80020003,  # DISP_E_MEMBERNOTFOUND
+    0x80010001,  # RPC_E_CALL_REJECTED
+    0x8001010A,  # RPC_E_SERVERCALL_RETRYLATER
+})
 _STALE_HRESULTS = frozenset(
     {
         0x80040201,  # UIA_E_ELEMENTNOTAVAILABLE
@@ -804,7 +836,7 @@ def line_side(left: float, right: float, lines: list[tuple]) -> str:
 class _Ref:
     """What ``Element.ref`` holds: the live COM element and what the snapshot knew."""
 
-    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure")
+    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure", "sent")
 
     def __init__(self, el: Any, hwnd: int, raw: Rect, flags: int, role: str, name: str, secure: bool) -> None:
         self.el = el  # IUIAutomationElement
@@ -814,6 +846,7 @@ class _Ref:
         self.role = role
         self.name = name
         self.secure = secure
+        self.sent = False  # the app was given the last action: whatever is raised after that, it may have worked
 
     def __repr__(self) -> str:  # never show anything about the element
         return "<uia element>"
@@ -894,6 +927,37 @@ class _Job:
         self.cancelled = False
 
 
+# Making the automation object failed with a COMError at start-up now and then (24 Dec 2026: the first reading of a
+# conversation), and the next call, on a new thread, worked. It is tried again on the same thread first. On a PC where
+# it fails every time, each call would pay those tries again: after a start that failed for good, the next starts
+# within ``START_QUIET_S`` get one try.
+START_TRIES = 3
+START_PAUSES_S = (0.15, 0.4)
+START_QUIET_S = 30.0
+_start_failed_at = 0.0  # monotonic; 0.0: the last start worked, or none was tried
+
+
+def _start_ctx() -> "_Ctx":
+    """The automation object for this thread: up to ``START_TRIES`` tries, 0.55 s of pauses at the most."""
+    global _start_failed_at
+    tries = 1 if _start_failed_at and time.monotonic() - _start_failed_at < START_QUIET_S else START_TRIES
+    for attempt in range(tries):
+        try:
+            ctx = _Ctx()
+            _start_failed_at = 0.0
+            return ctx
+        except UIAError:
+            raise  # not on this PC: trying again changes nothing
+        except Exception as exc:  # noqa: BLE001 - a COMError or OSError from Windows
+            if attempt + 1 >= tries:
+                _start_failed_at = time.monotonic()
+                raise
+            log.info("UI Automation did not start (%s); trying again (%d of %d)", type(exc).__name__, attempt + 2,
+                     tries)
+            time.sleep(START_PAUSES_S[min(attempt, len(START_PAUSES_S) - 1)])
+    raise UIAError("UI Automation is not available on this PC.")  # not reached
+
+
 class _Worker:
     def __init__(self, serial: int) -> None:
         self.q: "queue.Queue[_Job | None]" = queue.Queue()
@@ -910,7 +974,7 @@ class _Worker:
             try:
                 _init_com_thread()
                 com_ready = True
-                ctx = _Ctx()
+                ctx = _start_ctx()
             except BaseException as exc:  # noqa: BLE001 - reported to the caller
                 self.init_error = exc
                 return
@@ -1168,6 +1232,7 @@ class PageItems:
     scrollers: list[Element] = field(default_factory=list)  # containers that scroll up and down
     cut: bool = False  # there was more than the limit: some of it was not read
     error: str = ""  # why nothing could be read ("" when it could)
+    url: str = ""  # the page's own address, in a browser window (never logged)
 
     def __repr__(self) -> str:  # counts only: never anything the window says
         return f"PageItems({len(self.items)} items, {len(self.offscreen)} out of view, {len(self.scrollers)} scroll)"
@@ -1183,6 +1248,9 @@ class UIAElements:
         self._serial = 0
         self._closed = False
         self._blocked_actions = 0
+        # (window, role, name, place) -> (pattern, when) of a press that raised: a caller that presses the same control
+        # again has looked and seen nothing happen, so the other ways come first then.
+        self._raised: dict[tuple, tuple[str, float]] = {}
         self._warm: dict[int, float] = {}
         self._suspect: dict[int, float] = {}  # pid -> when one of our actions was left blocked inside it
         self._timed_out = False
@@ -1239,7 +1307,9 @@ class UIAElements:
 
         ``needs_drive`` means the control has no way to do this without the
         real pointer or keyboard. A call that the app does not return from in
-        about 1.5 s comes back ``ok`` with "still busy" in ``detail``.
+        about 1.5 s comes back ``ok`` with "still busy" in ``detail``. ``sent``
+        on a failure means that the app had the action when it raised, so it may
+        have worked: look at the result before saying so or doing it again.
         """
         if action not in ELEMENT_ACTIONS:
             return ActionResult(False, error="bad_command", detail="Unknown element action.")
@@ -1247,12 +1317,13 @@ class UIAElements:
         if not isinstance(ref, _Ref):
             return ActionResult(False, error="stale_element", detail="That element is no longer on screen.")
         try:
+            ref.sent = False
             return self._submit(lambda ctx: self._act(ctx, element, ref, action, text), ACT_WAIT_S * 2 + 3.0)
         except UIAError as exc:
-            return ActionResult(False, error="failed", detail=str(exc))
+            return ActionResult(False, error="failed", detail=str(exc), sent=ref.sent)
         except Exception as exc:  # noqa: BLE001 - a bug here must not take the agent loop down
             log.error("element action failed unexpectedly: %s", type(exc).__name__, exc_info=True)
-            return ActionResult(False, error="failed", detail="The action failed unexpectedly.")
+            return ActionResult(False, error="failed", detail="The action failed unexpectedly.", sent=ref.sent)
 
     def is_current(self, element: Element) -> bool:
         """Is the element still on screen, enabled or disabled as it was, and where its snapshot saw it?
@@ -1267,6 +1338,265 @@ class UIAElements:
             return bool(self._submit(lambda ctx: self._is_current(ctx, element, ref), 3.0))
         except Exception:  # noqa: BLE001 - "cannot tell" is "not current"
             return False
+
+    def on_top(self, element: Element, x: int, y: int, then: Callable[[], Any] | None = None) -> bool:
+        """Is ``element`` what UI Automation finds at screen point ``(x, y)``: the element itself, or something
+        inside it?
+
+        For a click that is sent to a place: it must land on the control and on nothing else. Something else there
+        (a menu, a card or a dialog over the control, another window) is ``False``, and so is whatever cannot be
+        established. One ``True`` proves nothing for a web page: a Chromium page answers from the tree it has, which
+        knows of no cover that is not in it, asks its page in the background, and gives the page's own answer only
+        from the next question on (for any point inside what the page found). A busy page answers late. So a caller
+        that needs the page's own answer asks at a point beside the control first, sees that answer given for the
+        control's point too, and only then believes a ``True`` (``calendar_check.WindowReader.proved``).
+
+        ``then``: called at once when the answer is ``True``, on the thread that asked and before anything else is
+        done with the answer, for a caller that acts on it and must not let it grow older.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return False
+
+        def ask(ctx: _Ctx) -> bool:
+            ok = self._on_top(ctx, ref, int(x), int(y))
+            if ok and then is not None:
+                then()
+            return ok
+
+        try:
+            return bool(self._submit(ask, 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell" is "not on top"
+            return False
+
+    def face(self, hwnd: int, *, page_only: bool = False) -> tuple[list[tuple[str, str]], list[tuple[int, int, int, int]]] | None:
+        """What a click sent to window ``hwnd`` must not find changed, in one question to the app: (its controls in view
+        as (kind, name): buttons, links, fields, the items of an open menu; where a dialog is open in it (in the page,
+        for a browser: its own bars are none), as screen
+        rectangles). None when that cannot be established. ``page_only``: in the web page alone.
+
+        A dialog is told by what it says it is (a web page's ``dialog`` or ``alertdialog``, an element UI Automation
+        calls a dialog), never by what its buttons are called. Reads only.
+        """
+        try:
+            return self._submit(lambda ctx: self._face(ctx, int(hwnd), page_only), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return None
+
+    def beside(self, element: Element, limit: int = 8) -> list[tuple[int, int]]:
+        """Screen points near a control that lie in what the control is in (its parent, or the parent of that) and in
+        no other part of it: bare ground beside the control, the nearest first. ``[]`` when none can be established.
+
+        For asking a web page what is "at a point" (``on_top``): what the page finds at such a point is something
+        the control's own place is inside of, and never the control. Reads only.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return self._submit(lambda ctx: self._beside(ctx, ref, int(limit)), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return []
+
+    def kin(self, element: Element, limit: int = 3) -> list[Element]:
+        """What wraps ``element`` at its own place, and what it wraps there: its parents and its children in the raw
+        tree whose rectangle is the control's own within a few pixels, the nearest first, up to ``limit``. A web
+        page often draws one button as a box in a box, and only one of them takes an action. ``[]`` when none.
+
+        Reads only. Each comes back as an ``Element`` that ``act`` takes; never a field, never a password's.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return self._submit(lambda ctx: self._kin(ctx, ref, int(limit)), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return []
+
+    @staticmethod
+    def _kin(ctx: _Ctx, ref: _Ref, limit: int) -> list[Element]:
+        out: list[Element] = []
+        try:
+            r = ref.el.CurrentBoundingRectangle
+            box = (int(r.left), int(r.top), int(r.right), int(r.bottom))
+            if box[2] <= box[0] or box[3] <= box[1]:
+                return []
+            slack = max(6, min(box[2] - box[0], box[3] - box[1]) // 5)
+
+            def same(el: Any) -> tuple[int, int, int, int] | None:
+                k = el.CurrentBoundingRectangle
+                got = (int(k.left), int(k.top), int(k.right), int(k.bottom))
+                return got if all(abs(a - b) <= slack for a, b in zip(got, box)) else None
+
+            def add(el: Any, got: tuple[int, int, int, int]) -> None:
+                ct = el.CurrentControlType
+                if el.CurrentIsPassword or ct in (CT_EDIT, CT_DOCUMENT) or ct in _SKIP_TYPES:
+                    return
+                role = _ROLE_BY_TYPE.get(ct, "group")
+                rect = (got[0], got[1], got[2] - got[0], got[3] - got[1])
+                name = _WS.sub(" ", str(el.CurrentName or "")).strip()[:NAME_MAX]
+                out.append(Element(len(out) + 1, role, name, enabled=bool(el.CurrentIsEnabled), rect=rect, screen_rect=rect,
+                                   ref=_Ref(el, ref.hwnd, rect, 0, role, name, False)))
+
+            walker = ctx.auto.RawViewWalker
+            cursor = walker.GetParentElement(ref.el)
+            for _ in range(2):
+                got = same(cursor) if cursor else None
+                if got is None:
+                    break
+                add(cursor, got)
+                cursor = walker.GetParentElement(cursor)
+            cursor = ref.el
+            for _ in range(2):
+                found = cursor.FindAll(ctx.U.TreeScope_Children, ctx.auto.RawViewCondition)
+                nxt = None
+                for i in range(min(int(found.Length if found else 0), 8)):
+                    child = found.GetElement(i)
+                    got = same(child)
+                    if got is not None:
+                        add(child, got)
+                        nxt = child
+                        break
+                if nxt is None:
+                    break
+                cursor = nxt
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        return out[:limit]
+
+    def patterns(self, element: Element) -> list[str]:
+        """Which of its own actions ``element`` lists now: of "Invoke", "Toggle", "SelectionItem", "ExpandCollapse"
+        and "LegacyIAccessible". Reads only; ``[]`` when that cannot be established."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+
+        def read(ctx: _Ctx) -> list[str]:
+            out = []
+            for name in ("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "LegacyIAccessible"):
+                try:
+                    if ctx.pattern(ref.el, name) is not None:
+                        out.append(name)
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+            return out
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def key_names(self, element: Element) -> dict[str, str]:
+        """The keys the element itself says it takes: {"accelerator": "Ctrl+4", "access": "Alt+C"}, each only where
+        the app gives one. Reads only; ``{}`` when it gives none or that cannot be established."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return {}
+
+        def read(ctx: _Ctx) -> dict[str, str]:
+            out: dict[str, str] = {}
+            for key, name in (("accelerator", "CurrentAcceleratorKey"), ("access", "CurrentAccessKey")):
+                try:
+                    text = _WS.sub(" ", str(getattr(ref.el, name) or "")).strip()[:24]
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+                if text:
+                    out[key] = text
+            return out
+
+        try:
+            return dict(self._submit(read, 3.0) or {})
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def has_focus(self, element: Element) -> bool | None:
+        """Is the keyboard focus on this very element now (the same element, not one like it)? None when that cannot
+        be established. Reads only.
+
+        Two readings, and either says yes: the element that has the focus on this desktop is this one; or the element
+        says of itself that it has the keyboard focus, which a web page's control says when it is the focused one of
+        its page while another window is in front (a key that is posted to the page's window goes to that one)."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+
+        def read(ctx: _Ctx) -> bool | None:
+            known = False
+            try:
+                el = ctx.auto.GetFocusedElement()
+                known = True
+                if el and ctx.auto.CompareElements(el, ref.el):
+                    return True
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            try:
+                return bool(ref.el.CurrentHasKeyboardFocus)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                return False if known else None
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def key_window(self, element: Element) -> int:
+        """The window of the element's own program that takes its keys: the nearest thing around it that has a window
+        handle of its own, inside the element's top-level window. 0 when there is none. Reads only."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return 0
+
+        def read(ctx: _Ctx) -> int:
+            w32 = _w32()
+            try:
+                walker = ctx.auto.RawViewWalker
+                cursor = ref.el
+                for _ in range(40):
+                    handle = int(cursor.CurrentNativeWindowHandle or 0)
+                    if handle:
+                        return handle if w32.root(handle) == ref.hwnd else 0
+                    cursor = walker.GetParentElement(cursor)
+                    if not cursor:
+                        break
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            return 0
+
+        try:
+            return int(self._submit(read, 3.0) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def parents(self, element: Element, limit: int = 6) -> list[tuple[str, str]]:
+        """What ``element`` is inside of, the nearest first: (role, name) of up to ``limit`` of its parents in the raw
+        tree, as far as the app tells them. ``[]`` when that cannot be established.
+
+        Reads only. For telling what a control belongs to (an event's own box, a day's column) where its place on
+        the screen does not say. The names are for the caller's own judging, in memory: never log them. Nothing of
+        a password field is given.
+        """
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return list(self._submit(lambda ctx: self._parents(ctx, ref, max(0, min(int(limit), 12))), 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell" is "none known"
+            return []
+
+    def is_selected(self, element: Element) -> bool | None:
+        """Is this radio button (or tab, or row) the chosen one now? None when it does not say."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+
+        def read(ctx: _Ctx) -> bool | None:
+            pattern = ctx.pattern(ref.el, "SelectionItem")
+            return None if pattern is None else bool(pattern.CurrentIsSelected)
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return None
 
     def text_direction(self, element: Element) -> str:
         """Which side an element's text lines sit on: "rtl" (against the right edge, as right-to-left or right
@@ -1388,6 +1718,44 @@ class UIAElements:
                     queue.append(child)
                 child = walker.GetNextSiblingElementBuildCache(child, req)
         return names
+
+    def browser_tab_front(self, hwnd: int, *, budget_s: float = 4.0) -> tuple[int, int]:
+        """(which tab of browser window ``hwnd`` is in front, how many tabs it has): the place in the window's own tab
+        strip, from 0, of the one tab that says it is selected; -1 when none says so, or more than one. No name is
+        read, and the page is never entered. Read-only. Raises ``UIAError`` when the window cannot be read."""
+        return self._submit(lambda ctx: self._browser_tab_front(ctx, int(hwnd)), budget_s)
+
+    @staticmethod
+    def _browser_tab_front(ctx: _Ctx, hwnd: int, limit: int = 3000) -> tuple[int, int]:
+        from collections import deque
+
+        req = getattr(ctx, "_req_tab_front", None)
+        if req is None:
+            req = ctx._request(("ControlType",), ctx.U.TreeScope_Element)
+            ctx._req_tab_front = req  # type: ignore[attr-defined]
+        root = ctx.auto.ElementFromHandle(hwnd)
+        if not root:
+            raise UIAError("The browser window is gone.")
+        walker = ctx.walker
+        chosen: list[int] = []
+        queue, seen, tabs = deque([root]), 0, 0
+        while queue and seen < limit:
+            child = walker.GetFirstChildElementBuildCache(queue.popleft(), req)
+            while child and seen < limit:
+                seen += 1
+                ct = int(child.CachedControlType)
+                if ct == CT_TABITEM:
+                    try:
+                        pattern = ctx.pattern(child, "SelectionItem")
+                        if pattern is not None and bool(pattern.CurrentIsSelected):
+                            chosen.append(tabs)
+                    except (ctx.COMError, OSError, ValueError):
+                        pass
+                    tabs += 1
+                elif ct != CT_DOCUMENT:  # a page: its own tabs are not the browser's
+                    queue.append(child)
+                child = walker.GetNextSiblingElementBuildCache(child, req)
+        return (chosen[0] if len(chosen) == 1 else -1), tabs
 
     def focus_terminal(self, hwnd: int | None = None) -> str:
         """Why the control with keyboard focus in ``hwnd`` (``None`` = foreground) is a terminal's input, or "".
@@ -1587,6 +1955,11 @@ class UIAElements:
         found = root.FindAllBuildCache(U.TreeScope_Descendants, auto.CreateOrCondition(named, scrolls), req)
         total = int(found.Length if found else 0)
         out = PageItems(cut=total > limit)
+        if doc:
+            try:
+                out.url = str(doc.GetCurrentPropertyValue(ctx.pid["ValueValue"]) or "")[:2048]
+            except (ctx.COMError, OSError, ValueError):
+                pass
         for i in range(min(total, limit)):
             try:
                 el = found.GetElement(i)
@@ -2399,7 +2772,7 @@ class UIAElements:
         limit = max(1, int(limit))
         truncated = bool(state.partial)
         if len(kept) > limit:
-            kept.sort(key=lambda c: (c.tier, c.order))
+            kept.sort(key=_page_first(kept))
             kept = kept[:limit]
             truncated = True
 
@@ -2414,7 +2787,7 @@ class UIAElements:
 
         # 6. Values, only for what is listed and never for password fields.
         reads = 0
-        for cand in sorted(ordered, key=lambda c: (c.tier, c.order)):
+        for cand in sorted(ordered, key=_page_first(ordered)):
             if cand.secure or not cand.flags & (F_VALUE | F_RANGE | F_TEXT):
                 continue
             if reads >= VALUE_CAP or time.perf_counter() > value_deadline:
@@ -2545,6 +2918,166 @@ class UIAElements:
             return False
         return all(abs(a - b) <= RECT_TOLERANCE for a, b in zip(rect, ref.raw))
 
+    @staticmethod
+    def _on_top(ctx: _Ctx, ref: _Ref, x: int, y: int) -> bool:
+        try:
+            cursor = ctx.auto.ElementFromPoint(ctx.U.tagPOINT(x, y))
+            walker = ctx.auto.RawViewWalker
+            for _ in range(24):  # the control itself, or one of the few things inside it
+                if not cursor:
+                    return False
+                if ctx.auto.CompareElements(cursor, ref.el):
+                    return True
+                cursor = walker.GetParentElement(cursor)
+        except (ctx.COMError, OSError, ValueError):
+            return False
+        return False
+
+    @staticmethod
+    def _in_a_page(ctx: _Ctx, el: Any) -> bool:
+        """Is this element of a Chromium window part of a page, and not of the browser's own frame? A browser calls
+        its own bars "dialogs" too (25 Dec 2026: an info bar under Brave's address bar is an alert dialog to Windows,
+        and nothing that is open over the page). In an app that is no Chromium there is no such frame: True."""
+        try:
+            if str(el.CurrentFrameworkId or "") != "Chrome":
+                return True
+            walker = ctx.auto.RawViewWalker
+            node = el
+            for _ in range(80):
+                node = walker.GetParentElement(node)
+                if not node:
+                    return False
+                if int(node.CurrentControlType) == CT_DOCUMENT:
+                    return True
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        return True  # what cannot be established is a dialog
+
+    @staticmethod
+    def _face(ctx: _Ctx, hwnd: int, page_only: bool) -> tuple[list[tuple[str, str]], list[tuple[int, int, int, int]]] | None:
+        U, auto = ctx.U, ctx.auto
+        w32 = _w32()
+        if not w32.is_window(hwnd) or w32.is_iconic(hwnd) or not w32.is_visible(hwnd):
+            return None
+        try:
+            doc = UIAElements._find_document(ctx, hwnd) if page_only else None
+            if page_only and not doc:
+                return None
+            root = doc if page_only else auto.ElementFromHandle(hwnd)
+            kind, aria = ctx.pid["ControlType"], int(getattr(U, "UIA_AriaRolePropertyId", 30101))
+            is_dialog = int(getattr(U, "UIA_IsDialogPropertyId", 30174))
+            # What UI Automation itself calls modal: the window pattern's IsModal, and ``aria-modal`` where a page's
+            # says it and the browser hands it on (in the element's ARIA properties, as "modal=true").
+            is_modal = int(getattr(U, "UIA_WindowIsModalPropertyId", 30077))
+            aria_more = int(getattr(U, "UIA_AriaPropertiesPropertyId", 30102))
+            cond = None
+            for prop, value in [(kind, ct) for ct in _FACE_TYPES] + [(aria, "dialog"), (aria, "alertdialog"), (is_dialog, True),
+                                                                      (is_modal, True), (aria_more, "modal=true")]:
+                try:
+                    if prop == aria_more:  # anywhere in that text (PropertyConditionFlags_MatchSubstring, 2)
+                        one = auto.CreatePropertyConditionEx(prop, value, 2)
+                    else:
+                        one = auto.CreatePropertyCondition(prop, value)
+                except (ctx.COMError, OSError, ValueError, AttributeError):  # a property this Windows does not know
+                    continue
+                cond = one if cond is None else auto.CreateOrCondition(cond, one)
+            req = auto.CreateCacheRequest()
+            for prop in (kind, ctx.pid["Name"], ctx.pid["IsOffscreen"], ctx.pid["BoundingRectangle"], aria):
+                req.AddProperty(prop)
+            known = []
+            for prop in (is_dialog, is_modal):
+                try:
+                    req.AddProperty(prop)
+                    known.append(prop)
+                except (ctx.COMError, OSError, ValueError):
+                    pass
+            req.TreeScope = U.TreeScope_Element
+            found = root.FindAllBuildCache(U.TreeScope_Descendants, cond, req)
+            controls: list[tuple[str, str]] = []
+            dialogs: list[tuple[int, int, int, int]] = []
+            for i in range(min(int(found.Length if found else 0), 4000)):
+                try:
+                    el = found.GetElement(i)
+                    if el.CachedIsOffscreen:
+                        continue
+                    ct = int(el.CachedControlType)
+                    r = el.CachedBoundingRectangle
+                    rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
+                    role = str(el.GetCachedPropertyValue(aria) or "")
+                    name = _WS.sub(" ", str(el.CachedName or "")).strip()[:PAGE_NAME_MAX]
+                    says = any(el.GetCachedPropertyValue(prop) is True for prop in known)
+                except (ctx.COMError, OSError, ValueError):
+                    continue
+                if rect[2] <= 0 or rect[3] <= 0:
+                    continue
+                if says or ct not in _FACE_TYPES or role in ("dialog", "alertdialog") or (ct == CT_WINDOW and role):
+                    if rect[2] >= 40 and rect[3] >= 30 and (page_only or UIAElements._in_a_page(ctx, el)):
+                        dialogs.append(rect)
+                    continue
+                if ct != CT_WINDOW:
+                    controls.append((_ROLE_BY_TYPE.get(ct, "group"), name))
+            return controls, dialogs
+        except (ctx.COMError, OSError, ValueError, KeyError):
+            return None
+
+    @staticmethod
+    def _beside(ctx: _Ctx, ref: _Ref, limit: int) -> list[tuple[int, int]]:
+        try:
+            r = ref.el.CurrentBoundingRectangle
+            x, y, w, h = int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)
+            if w <= 0 or h <= 0:
+                return []
+            cx, cy = x + w // 2, y + h // 2
+            around = [(px, py) for d in (3, 8, 16, 32, 64, 128) for px, py in (
+                (x - d, cy), (x + w - 1 + d, cy), (cx, y - d), (cx, y + h - 1 + d),
+                (x - d, y - d), (x + w - 1 + d, y - d), (x - d, y + h - 1 + d), (x + w - 1 + d, y + h - 1 + d))]
+            walker = ctx.auto.RawViewWalker
+            out: list[tuple[int, int]] = []
+            node = ref.el
+            for _ in range(4):
+                parent = walker.GetParentElement(node)
+                if not parent:
+                    break
+                pr = parent.CurrentBoundingRectangle
+                if not (pr.left <= cx < pr.right and pr.top <= cy < pr.bottom):
+                    node = parent  # the control hangs out of it: what a page finds there need not hold the control
+                    continue
+                found = parent.FindAll(ctx.U.TreeScope_Children, ctx.auto.RawViewCondition)
+                kids = []
+                for i in range(min(int(found.Length if found else 0), 300)):
+                    k = found.GetElement(i).CurrentBoundingRectangle
+                    kids.append((k.left, k.top, k.right, k.bottom))
+                for px, py in around:
+                    if pr.left < px < pr.right - 1 and pr.top < py < pr.bottom - 1 and (px, py) not in out \
+                            and not any(a <= px < c and b <= py < d for a, b, c, d in kids):
+                        out.append((px, py))
+                        if len(out) >= limit:
+                            return out
+                node = parent
+            return out
+        except (ctx.COMError, OSError, ValueError):
+            return []
+
+    @staticmethod
+    def _parents(ctx: _Ctx, ref: _Ref, limit: int) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        try:
+            walker = ctx.auto.RawViewWalker
+            cursor = walker.GetParentElement(ref.el)
+            for _ in range(limit):
+                if not cursor:
+                    break
+                try:
+                    role = _ROLE_BY_TYPE.get(cursor.CurrentControlType, "group")
+                    name = "" if cursor.CurrentIsPassword else _WS.sub(" ", str(cursor.CurrentName or "")).strip()[:PAGE_NAME_MAX]
+                except (ctx.COMError, OSError, ValueError):
+                    role, name = "group", ""
+                out.append((role, name))
+                cursor = walker.GetParentElement(cursor)
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        return out
+
     def _focused(self, ctx: _Ctx, frame: Frame | None, hwnd: int | None) -> Element | None:
         w32 = _w32()
         hwnd = int(hwnd or 0) or w32.foreground()
@@ -2666,10 +3199,12 @@ class UIAElements:
                     return "fixed"
                 r = ref.el.CurrentBoundingRectangle
                 w, h = r.right - r.left, r.bottom - r.top
+                ref.sent = True
                 p.Move(a - w / 2, b - h / 2)
             else:
                 if not p.CurrentCanResize:
                     return "fixed"
+                ref.sent = True
                 p.Resize(max(1.0, a), max(1.0, b))
             return True
 
@@ -2678,12 +3213,17 @@ class UIAElements:
             verb = "moved" if action == "move_to" else "resized"
             return ActionResult(False, error="needs_drive", detail="%s cannot be %s without the pointer." % (_cap(label), verb))
         done = ("Moved %s." if action == "move_to" else "Resized %s.") % label
-        return self._finish(outcome, "uia-transform", done, label)
+        return self._finish(outcome, "uia-transform", done, label, ref.sent)
 
-    def _failure(self, exc: BaseException, label: str) -> ActionResult:
+    def _failure(self, exc: BaseException, label: str, sent: bool = False) -> ActionResult:
+        """``sent``: the app had the action already. Then only a clear refusal says that nothing happened."""
         if isinstance(exc, UIAError):
             return ActionResult(False, error="failed", detail=str(exc))
         hr = _hresult(exc)
+        if sent and hr not in _REFUSED_HRESULTS:
+            log.info("element action raised after it was sent: hresult %08x", hr)
+            return ActionResult(False, error="failed", sent=True, detail=(
+                "The app gave an error on %s, but it may have worked. Look at the result before doing it again." % label))
         if hr in _STALE_HRESULTS:
             return ActionResult(False, error="stale_element", detail="%s is no longer on screen." % _cap(label))
         if hr == _UIA_E_ELEMENTNOTENABLED:
@@ -2697,7 +3237,7 @@ class UIAElements:
         log.info("element action failed: hresult %08x", hr)
         return ActionResult(False, error="failed", detail="The app refused the action on %s." % label)
 
-    def _finish(self, outcome: tuple[str, Any], via: str, done: str, label: str) -> ActionResult:
+    def _finish(self, outcome: tuple[str, Any], via: str, done: str, label: str, sent: bool = False) -> ActionResult:
         """Turn a bounded call's outcome into a result (``None`` result = pattern missing)."""
         kind, payload = outcome
         if kind == "timeout" or (kind == "error" and _hresult(payload) == _UIA_E_TIMEOUT
@@ -2706,31 +3246,34 @@ class UIAElements:
             self._timed_out = True
             return ActionResult(True, via=via, detail=done.rstrip(".") + "; the app is still busy with it.")
         if kind == "error":
-            return self._failure(payload, label)
+            return self._failure(payload, label, sent)
         return ActionResult(True, via=via, detail=done)
 
     def _run(self, ctx: _Ctx, ref: _Ref, pattern: str, call: Callable[[Any], Any], via: str, done: str,
              missing: str) -> ActionResult:
         """Call one pattern method; ``needs_drive`` when the element has no such pattern."""
+        ref.sent = False
 
         def work() -> bool:
             p = ctx.pattern(ref.el, pattern)
             if p is None:
                 return False
+            ref.sent = True
             call(p)
             return True
 
         outcome = self._bounded(work)
         if outcome == ("ok", False):
             return ActionResult(False, error="needs_drive", detail=missing)
-        return self._finish(outcome, via, done, ('"%s"' % ref.name) if ref.name else "the %s" % ref.role)
+        return self._finish(outcome, via, done, ('"%s"' % ref.name) if ref.name else "the %s" % ref.role, ref.sent)
 
     def _act_invoke(self, ctx: _Ctx, ref: _Ref, label: str, text: str = "") -> ActionResult:
         """Do what a click on the control does.
 
         The Invoke pattern first, then the way that fits the role (toggle a
         check box, select a tab, open a combo box, focus a field), then the
-        legacy default action.
+        legacy default action. A way that raised after the app had it ends the
+        call: the next way would press the control a second time.
 
         One exception: rows of classic lists (Win32, Explorer, WinForms). There
         Invoke is the double-click ("open this file"), while a click only
@@ -2777,12 +3320,20 @@ class UIAElements:
         for extra in (toggle, select, expand):
             if extra not in steps and not closed:
                 steps.append(extra)
+        key = (ref.hwnd, role, ref.name, ref.raw)
+        raised, when = self._raised.pop(key, ("", 0.0))
+        if time.monotonic() - when < RAISED_S and not (role == "row" and ref.flags & F_CLASSIC):  # there Invoke opens it
+            steps.sort(key=lambda step: step[0] == raised)  # that way comes last now; the others keep their order
         last: ActionResult | None = None
         for pattern, call, via, done in steps:
             result = self._run(ctx, ref, pattern, call, via, done, "")
             if result.ok and via == "uia-select":
                 self._announce_selection(ctx, ref)
-            if result.ok or result.error in ("stale_element", "element_disabled"):
+            if result.sent:
+                if len(self._raised) > 32:
+                    self._raised.clear()
+                self._raised[key] = pattern, time.monotonic()
+            if result.ok or result.sent or result.error in ("stale_element", "element_disabled"):
                 return result
             if result.error != "needs_drive":
                 last = result  # the pattern exists but refused: try the next way
@@ -2805,8 +3356,10 @@ class UIAElements:
                 for _ in range(3):  # a three-state box may need two steps
                     if p.CurrentToggleState == target:
                         return True
+                    ref.sent = True
                     p.Toggle()
                 return p.CurrentToggleState == target or "wrong"
+            ref.sent = True
             p.Toggle()
             return True
 
@@ -2817,7 +3370,7 @@ class UIAElements:
             )
         if outcome == ("ok", "wrong"):
             return ActionResult(False, error="failed", detail="%s did not change to the state asked for." % _cap(label))
-        return self._finish(outcome, "uia-toggle", "Toggled %s." % label, label)
+        return self._finish(outcome, "uia-toggle", "Toggled %s." % label, label, ref.sent)
 
     def _act_expand(self, ctx: _Ctx, ref: _Ref, label: str, text: str) -> ActionResult:
         want = text.strip().lower()
@@ -2829,6 +3382,7 @@ class UIAElements:
             state = p.CurrentExpandCollapseState
             if state == 3:
                 return "leaf"
+            ref.sent = True
             if want in ("expand", "open", "expanded"):
                 if state == 0:
                     p.Expand()
@@ -2848,7 +3402,7 @@ class UIAElements:
             )
         if outcome == ("ok", "leaf"):
             return ActionResult(False, error="failed", detail="%s has nothing to expand." % _cap(label))
-        return self._finish(outcome, "uia-expand", "Expanded or collapsed %s." % label, label)
+        return self._finish(outcome, "uia-expand", "Expanded or collapsed %s." % label, label, ref.sent)
 
     def _act_set_value(self, ctx: _Ctx, ref: _Ref, label: str, text: str) -> ActionResult:
         needs_drive = ActionResult(
@@ -2871,7 +3425,9 @@ class UIAElements:
                     number = float(text.strip().replace(",", "."))
                 except ValueError:
                     return "nan"
-                rng.SetValue(max(rng.CurrentMinimum, min(rng.CurrentMaximum, number)))
+                number = max(rng.CurrentMinimum, min(rng.CurrentMaximum, number))
+                ref.sent = True
+                rng.SetValue(number)
                 return "ok"
             p = ctx.pattern(ref.el, "Value")
             if p is None:
@@ -2889,6 +3445,7 @@ class UIAElements:
                     before = p.CurrentValue
                 except (ctx.COMError, OSError):
                     before = None
+            ref.sent = True
             p.SetValue(text)
             if secure or before is None:
                 return "ok"
@@ -2914,7 +3471,7 @@ class UIAElements:
                     False, error="needs_drive",
                     detail="%s did not accept the text; it has to be typed with the keyboard." % _cap(label),
                 )
-        result = self._finish(outcome, "uia-value", "Set %s." % label, label)
+        result = self._finish(outcome, "uia-value", "Set %s." % label, label, ref.sent)
         if result.ok and ref.role == "combobox":
             self._announce_selection(ctx, ref)
         return result

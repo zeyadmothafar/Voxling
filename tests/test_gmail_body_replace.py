@@ -131,15 +131,19 @@ def test_without_a_clipboard_to_put_back_nothing_is_pasted(monkeypatch, fast, la
     fake = EditMail(body=ENGLISH, takes_text=True)
     fake.clipboard_save = lambda: None  # busy, or too big to keep
     result = _edit(fake, monkeypatch, tmp_path, body=ARABIC_BODY)
-    assert fake.pasted == 0 and result.data["body_how"] == "set_value"
-    assert result.ok and fake.body == ARABIC_BODY, "UI Automation set the text instead"
+    assert fake.pasted == 0 and not result.ok and fake.body == ENGLISH
+    assert "the clipboard was busy" in result.summary, "and its layout is never lost by setting it as one string"
+    empty = EditMail(body="", takes_text=True)
+    empty.clipboard_save = lambda: None
+    result = _edit(empty, monkeypatch, tmp_path, body="Dear Ziad, attached.")
+    assert result.ok and result.data["body_how"] == "set_value" and empty.body == "Dear Ziad, attached.", "one line can"
 
 
-def test_right_to_left_alone_pastes_the_same_body_again_as_right_to_left(monkeypatch, fast, launched, tmp_path):
-    fake = EditMail(body=ARABIC_BODY, rtl_button=False, takes_text=False, paste="replace")
+def test_right_to_left_alone_turns_the_body_where_it_is(monkeypatch, fast, launched, tmp_path):
+    fake = EditMail(body=ARABIC_BODY, rtl_button=False, takes_text=False, paste="replace", direction_keys=True)
     result = _edit(fake, monkeypatch, tmp_path, rtl=True)
     assert result.ok and result.verified is True and fake.direction == "rtl" and fake.body == ARABIC_BODY
-    assert fake.pasted == 1 and "checked on the screen" in result.summary
+    assert fake.pasted == 0 and "checked on the screen" in result.summary, "the browser's own keys: nothing is pasted"
 
 
 # --------------------------------------------------------------------------- reading the open email
@@ -350,11 +354,12 @@ def test_saving_a_document_that_was_never_saved_asks_where_or_goes_where_the_use
 
 
 def test_where_to_save_carries_over_a_request_the_service_cut_in_two():
-    from voxling.brain.live.tools import _CONTINUES
+    from voxling.brain.live.asked import NEW, goes_on
 
-    assert _CONTINUES.match("And then attach this file to the email.")
-    assert _CONTINUES.match("then open Gmail") and _CONTINUES.match("ثم افتح الايميل")
-    assert not _CONTINUES.match("Android phones") and not _CONTINUES.match("Open Gmail")
+    first = "Yes, save the file on my desktop and then go to Gmail."
+    for rest in ("And then attach this file to the email.", "then open Gmail", "ثم افتح الايميل"):
+        assert goes_on(rest, first, NEW, cut=True), rest
+    assert not goes_on("Write a letter to the bank", first, NEW, cut=True)
 
 
 # --------------------------------------------------------------------------- the screen check

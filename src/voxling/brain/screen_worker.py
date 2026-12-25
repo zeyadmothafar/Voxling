@@ -23,28 +23,55 @@ careful person:
 5. **Checks before saying done.** When the model says it is finished, an
    independent check compares the window before the job with the window now;
    only a "yes" is reported as done. Otherwise the model is told why and may
-   carry on; if it still cannot, the worker says so plainly.
+   carry on; if it still cannot, the worker says so plainly. The decision model
+   is asked first and only its very sure "yes" counts; the slower model has the
+   last word on everything else (``model_checker``).
 6. **Keeps the conversation informed** with short progress lines (``progress``).
+7. **Asks once for one action** (``core.consent``): the model's question, the safety gate's and the app's own
+   "are you sure?" about the same deletion are one question, which names what will go.
+8. **Gets out of a wrong state by itself.** After every step it compares the window with what was there: a click
+   that turned a title into a text box is taken back with Escape before anything is typed, the model hears what came
+   up (a menu, a dialog, another window), and the rest of a reply is dropped when the screen is no longer the one it
+   was planned on.
+9. **Takes the plain steps quickly** (``brain.fast_press``). The screen model needs 3 to 6 s to choose a step. So the
+   decision model is asked first which listed control comes next. Only when it is sure, and the control has one exact
+   press, is that press made, through the same gate as any other. Every other step is the screen model's, and so is
+   the one after a quick press that did not do what that control does. A job the decision model calls finished is
+   checked by the slower model, never by itself.
+10. **Types so that it sticks** (``brain.typed``). After text goes into a text box the page gets a moment, and then
+    Voxling looks at what it did with the text: a suggestion that is the text itself is picked at once, the Enter the
+    model asked for is pressed only then (not together with the text, before the page has offered anything), and the
+    steps so far say what the box holds and whether the page took it. A box that takes no value directly is typed
+    into with the keyboard without another reply of the model. The same text never goes into the same box again
+    while it is still there or once it is in, and a run of steps done twice on the same screen is not done a third
+    time: the model is told to go another way, and the job ends plainly when it does not.
 
 Nothing here logs what is on the screen, what is typed, or the job's words.
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import math
+import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from ..core import spending
-from ..core.commands import parse_line
+from ..core import consent, spending
+from ..core.commands import describe, parse_line
+from ..core.safety import label_risk
 from ..core.text import N_
 from ..core.types import ActionResult, Command, Element, ElementTable, Frame, Usage, WindowInfo
-from .computer_use import CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, ComputerUseError, Picture, request_text
-from ..win.handback import give_back
+from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, ComputerUseError, Picture, Turn,
+                           request_text)
+from ..win.handback import give_back, keeper_of
 from .executor import UNCHECKED, TurnContext
+from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
+from .typed import AGAIN, Repeats, Typing, came_up, fold, offered
 
 log = logging.getLogger("voxling.worker")
 
@@ -61,9 +88,18 @@ DRAG_STEP_PX = 14
 DRAG_PAUSE_S = 0.016
 DRAG_SLOW_SHARE = 0.2  # the last part of a drag goes slower, like a hand landing
 CONTROLS_LISTED = 40
+SNAPSHOT_LIMIT = 160
+GRID = 12  # more controls than this of one kind and size are a grid (a small month's days, a palette): listed last
+NEW_LISTED = 8  # controls that came up with a step, told to the model
 CHANGE_THRESHOLD = 28  # per-channel difference that counts as changed
 STALE_NOTE = 3  # turns in a row that changed nothing: the model is told to try another way
 STALE_END = 5  # ... and then the job ends as not done, rather than burning time and money
+STEPS_A_REPLY = 8  # steps of one reply that are carried out, each after a look at the screen
+OFFER_S = 1.2  # after text went into a box: at most this long for the page to react (its suggestions come late)...
+OFFER_QUIET_S = 0.45  # ...and done once the window has held still this long
+CIRCLES_END = 2  # steps kept from going round once more before the job ends as not done
+FOCUS_S = 0.5  # after a click into a text box: at most this long for the keyboard to be seen in it
+FULL_TEXT_S = 1.5  # at most this long to read all of a long box (a look keeps its first 200 characters)
 
 STOPPED = N_("Stopped.")
 POINTER_QUESTION = N_("Use the mouse and keyboard for this job")  # tr: a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen
@@ -78,6 +114,8 @@ class Shot:
     window: WindowInfo | None
     table: ElementTable | None = None
     image: Any = None  # PIL image (RGB) of the picture
+    focus: Element | None = None  # what the keyboard would type into, also when the table does not list it
+    zoom: float = 1.0  # picture px for one px at 100% display scaling (a box 32 px high is 64 at 200%)
 
     def picture(self, caption: str = "") -> Picture:
         return Picture(self.png, self.frame.width, self.frame.height, caption)
@@ -95,6 +133,8 @@ class WorkerOutcome:
     model: str = ""
     steps: list[str] = field(default_factory=list)  # what was done and what came of it (may quote typed text)
     ended: str = ""  # "gave_up" when Voxling stopped trying (out of steps or time, nothing changing)
+    settled: tuple[str, str] | None = None  # (skill, its step in words): a skill's step that this job got done
+    settles: dict[str, str] | None = None  # the same for the check at the end: that skill, and its event's name and start
 
     @property
     def ok(self) -> bool:
@@ -279,10 +319,28 @@ def _short_args(a: Action) -> str:
 _ROLE_ORDER = {"slider": 0, "spinner": 0, "field": 1, "combobox": 1, "checkbox": 2, "radio": 2, "tab": 3,
                "menuitem": 3, "listitem": 4, "treeitem": 4, "button": 5}
 _USEFUL = frozenset({"set_value", "select", "expand", "toggle", "invoke", "move_to", "resize"})
+_CLICKS = frozenset({"click", "double_click", "triple_click", "right_click", "middle_click"})
+_PICKS = frozenset({"invoke", "select", "toggle", "expand", "collapse"})  # control actions that stand for a click
+_FIELDS = frozenset({"field", "combobox"})
+_OFFERED = frozenset({"row", "menuitem"})  # what a box's list of suggestions is made of
+_DIALOG_ROLES = frozenset({"button", "link", "menuitem"})
+# The job, or the step's own words, ask for a text to be changed: a title that turns into a text box is meant then.
+_RENAMES = re.compile(
+    r"\brenam|\bretitl|\b(?:edit|chang|set|fix|correct|translat|typ|writ|replac)\w*\b.{0,60}\b(?:titles?|names?|text|labels?|"
+    r"captions?|headings?|words?)\b|\bcall it\b|"
+    r"غي[ّ]?ر.{0,40}(?:اسم|عنوان|نص)|(?:اعد|أعد|إعادة|اعادة) تسمية|سم[ّ]?ه[اه]?\b|"
+    r"\bcambi\w*.{0,40}(?:nombre|t[ií]tulo|texto)|\brenombr|"
+    r"\b(?:chang|modifi)\w*.{0,40}(?:nom|titre|texte)|\brenomm|"
+    r"\b(?:wijzig|verander|pas)\w*.{0,40}(?:naam|titel|tekst)|\bhernoem", re.I)
 
 
 # --------------------------------------------------------------------------- the worker
 
+
+# Words of a job that name no thing on the screen: a control is not listed first for holding one.
+_PLAIN_WORDS = frozenset(
+    "the and for with from this that then there into onto your you its app window click press open button please make "
+    "sure delete remove calendar outlook teams microsoft event today tomorrow".split())
 
 Progress = Callable[[str], Any]
 Checker = Callable[[str, Shot, Shot, str], Awaitable[tuple[str, str]]]
@@ -292,7 +350,8 @@ class ScreenWorker:
     def __init__(self, *, executor: Any, capture: Any, elements: Any, shell: Any, settings: Any, events: Any,
                  client: Any, checker: Checker | None = None, progress: Progress | None = None,
                  should_stop: Callable[[], bool] | None = None, max_turns: int = MAX_TURNS,
-                 max_seconds: float = MAX_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+                 max_seconds: float = MAX_SECONDS, clock: Callable[[], float] = time.monotonic,
+                 decider: Callable[[], Any] | None = None) -> None:
         self.executor = executor
         self.capture = capture
         self.elements = elements
@@ -301,6 +360,7 @@ class ScreenWorker:
         self.events = events
         self.client = client
         self.checker = checker
+        self.presser = Presser(decider) if decider is not None else None  # the quick step (``fast_press``)
         self.progress_cb = progress
         self._should_stop = should_stop or (lambda: False)
         self.max_turns = max_turns
@@ -313,6 +373,26 @@ class ScreenWorker:
         self._said_at = -1e9
         self.actions = 0
         self.recent_text = ""
+        self.consent = consent.Consent(clock=clock)  # the user's one yes for one action, in this job
+        self.renaming = False  # the job itself asks for a text to be changed
+        self.stray: tuple | None = None  # a text box that opened by accident and is still there (``_field_key``)
+        self._fresh: frozenset[tuple[str, str]] = frozenset()  # controls that came up with the last step
+        self._new_here: frozenset[tuple] = frozenset()  # the same, a second "Delete" at another place too
+        self._job_words: frozenset[str] = frozenset()
+        self._pressed: set[tuple] = set()  # (what the window showed, the control) of every quick press in this job
+        self._last_press: tuple | None = None  # the control the last step pressed, whoever chose it
+        self._no_use: set[tuple] = set()  # controls whose press changed nothing in this job, whoever chose it
+        self._model_next = False  # a quick press did not do what was expected: the screen model takes the next step
+        self._cold = 0  # times in a row the decision model named no control
+        self._quick_row = 0  # quick presses in a row
+        self._done_asked = False  # its "finished" was looked at once and was not so
+        self.typing = Typing()  # what went into which text box in this job, and what the page did with it
+        self.repeats = Repeats()  # the steps so far, to tell a job that goes round in a circle
+        self._circles = 0  # steps that were not done because they would have been the same again
+        self._rest: tuple | None = None  # steps of a reply that wait for a line of a list to be picked
+        self.turns = 0  # replies asked for so far (also when the job is stopped from outside)
+        self.spent: Counter = Counter()  # seconds by what they went into: model, quick, look, settle, check, act
+        self.counts: Counter = Counter()  # steps by who chose them: model, quick; and the replies asked for
 
     # ------------------------------------------------------------ small parts
 
@@ -343,6 +423,10 @@ class ScreenWorker:
 
     async def shoot(self, window: WindowInfo | None = None, *, table: bool = True) -> Shot:
         """The window in front as a full-resolution picture (and its accessible controls)."""
+        with self._timed("look"):
+            return await self._shoot(window, table)
+
+    async def _shoot(self, window: WindowInfo | None, table: bool) -> Shot:
         from PIL import Image
 
         win = window or await asyncio.to_thread(self._window)
@@ -381,9 +465,10 @@ class ScreenWorker:
             crop = crop.resize((max(1, round(crop.width * scale)), max(1, round(crop.height * scale))), Image.LANCZOS)
         frame = Frame(jpeg=b"", width=crop.width, height=crop.height, region=(x0, y0, x1 - x0, y1 - y0),
                       display_id=full.display_id, seq=full.seq, t=full.t)
-        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop)
+        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, frame))
         if table and self.elements is not None:
             shot.table = await self._snapshot(frame, win)
+            shot.focus = await self._focus(frame, win, shot.table)
         return shot
 
     async def _shoot_pixels(self, grab_image: Callable, display: Any, win: WindowInfo | None,
@@ -422,19 +507,34 @@ class ScreenWorker:
         if crop.size != size:
             crop = crop.resize(size, Image.LANCZOS)
         frame = replace(frame, seq=full.seq, t=full.t)
-        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop)
+        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, frame))
         if reading is not None:
             got = await reading
             shot.table = replace(got, frame_seq=frame.seq) if got is not None else None
+            shot.focus = await self._focus(frame, win, shot.table)
         return shot
 
     async def _snapshot(self, frame: Frame, win: WindowInfo | None) -> ElementTable | None:
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(self.elements.snapshot, frame, win.hwnd if win is not None else None, limit=120),
+                asyncio.to_thread(self.elements.snapshot, frame, win.hwnd if win is not None else None,
+                                  limit=SNAPSHOT_LIMIT),
                 SNAPSHOT_S)
         except (asyncio.TimeoutError, Exception):
             return None
+
+    async def _focus(self, frame: Frame, win: WindowInfo | None, table: ElementTable | None) -> Element | None:
+        """The control with the keyboard focus. A text box inside a button (a title being renamed in place) is not
+        in the table, so it is asked for by itself."""
+        found = next((e for e in (table.elements if table is not None else ()) if e.focused), None)
+        look = getattr(self.elements, "focused_element", None)
+        if (found is not None and found.role in _FIELDS) or look is None or win is None:
+            return found
+        try:
+            own = await asyncio.wait_for(asyncio.to_thread(look, frame, win.hwnd), 1.0)
+        except Exception:  # noqa: BLE001 - not known
+            return found
+        return own if own is not None else found
 
     async def peek(self, shot: Shot) -> Any:
         """A quick picture of the same window area (no controls), for looking during a drag."""
@@ -469,7 +569,15 @@ class ScreenWorker:
             if not acts and e.role not in _ROLE_ORDER:
                 continue
             rows.append(e)
-        rows.sort(key=lambda e: (_ROLE_ORDER.get(e.role, 6), e.rect[1], e.rect[0]))
+        alike = Counter((e.role, e.rect[2], e.rect[3]) for e in rows if e.role in ("button", "cell"))
+
+        def order(e: Element) -> tuple:
+            rank = self._rank(e)
+            if rank and alike[(e.role, e.rect[2], e.rect[3])] > GRID:
+                rank = 9
+            return rank, _ROLE_ORDER.get(e.role, 6), e.rect[1], e.rect[0]
+
+        rows.sort(key=order)
         lines, ids = [], {}
         for e in rows[:CONTROLS_LISTED]:
             cid = f"c{e.n}"
@@ -480,13 +588,103 @@ class ScreenWorker:
             if "expand" in acts:
                 acts.append("collapse")
             cx, cy = e.center
+            value += " (has the focus)" if e.focused else ""
             lines.append(f'{cid} {e.role} "{name}"{value} at {self._coords(shot, cx, cy)} [{", ".join(acts) or "-"}]')
         return "\n".join(lines), ids
+
+    def _rank(self, e: Element) -> int:
+        """Which controls come first when a window has more than are listed: what the job names, what the last step
+        brought up, the commands a job ends with (Delete, Send, Save), then the rest by kind."""
+        if e.focused or (e.role, consent.fold(e.name)) in self._fresh:
+            return 0
+        words = set(re.findall(r"\w{3,}", consent.fold(e.name)))
+        if words & self._job_words:
+            return 0
+        return 1 if e.role in ("button", "link", "menuitem") and consent.is_command(e.name) else 2
+
+    # ------------------------------------------------------------ the quick step
+
+    def begin_job(self, job: str) -> None:
+        """What the job's own words say about the window's controls, before the first step."""
+        self.renaming = bool(_RENAMES.search(job))
+        self._job_words = frozenset(w for w in re.findall(r"\w{3,}", consent.fold(job)) if w not in _PLAIN_WORDS)
+
+    def options(self, shot: Shot, ids: dict[str, Element]) -> dict[str, str]:
+        """The listed controls that one exact press works, as the decision model's options."""
+        out = {}
+        for cid, e in ids.items():
+            if press_for(e):
+                out[cid] = describe_option(e, self._coords(shot, *e.center), new=_press_key(e) in self._new_here)
+        return out
+
+    def _quick_now(self, stale: int, zoomed: bool) -> bool:
+        """May the decision model name this step? Not while the button is held or something went another way than
+        meant, and not again and again in a job it has no press for (unless something new came up)."""
+        if self.presser is None or self._model_next or stale or zoomed or self.hand.down or self.stray is not None:
+            return False
+        if self.presser.failed >= QUICK_FAILS or self._quick_row >= QUICK_ROW or (self._cold >= QUICK_COLD and not self._fresh):
+            return False
+        return self.presser.backend() is not None
+
+    async def _quick(self, job: str, history: list[str], shot: Shot, ids: dict[str, Element], note: str) -> Turn | None:
+        """The next step from the decision model, or None: the screen model takes it."""
+        options = self.options(shot, ids)
+        if not options:
+            return None
+        pick: Pick = await self.presser.pick(job, history, ids, options, shot.image, note)  # type: ignore[union-attr]
+        if pick.element is not None and not pick.done:
+            key, now = _press_key(pick.element), (_shows(shot), _press_key(pick.element))
+            if key == self._last_press or key in self._no_use or now in self._pressed or self._one_of_many(pick.element, shot):
+                self._cold += 1  # that led nowhere, or round in a circle, or its name does not say which one it is
+                return None
+            self._cold = 0
+            self._quick_row += 1
+            self._pressed.add(now)
+            return Turn(actions=[Action(CONTROL, {"id": pick.cid, "action": pick.action}, by=QUICK)])
+        self._cold += 1
+        if pick.done and pick.why == "other" and history and not self._done_asked:
+            self._done_asked = True
+            return Turn(actions=[Action(FINISH, {"success": True}, by=QUICK)])
+        return None
+
+    def _one_of_many(self, e: Element, shot: Shot) -> bool:
+        """Do other controls of the window have this one's name (the "Remove" of every row)? Not when this one alone
+        came up with the last step: the "Delete" of the question about it, over the page's own."""
+        name = consent.fold(e.name)
+        same = [_press_key(o) for o in (shot.table.elements if shot.table is not None else ())
+                if o.role == e.role and consent.fold(o.name) == name]
+        return len(same) > 1 and [k for k in same if k in self._new_here] != [_press_key(e)]
+
+    def _step_text(self, a: Action, seen: Element | None) -> str:
+        """A step in the list of steps so far. A control's id is good for one look only, so its name goes with it."""
+        name = " ".join((seen.name or "").replace('"', "'").split())[:60] if a.name == CONTROL and seen is not None else ""
+        return f"{a.name}({_short_args(a)})" + (f' on {seen.role} "{name}"' if name else "")  # type: ignore[union-attr]
+
+    def step_line(self, a: Action, seen: Element, shot: Shot, new: Shot) -> str:
+        """A step that worked, as the list of steps so far tells it (the benchmark's labelled set uses it too)."""
+        return f"{self._step_text(a, seen)} -> done; {self._change(shot, new, changed_box(shot.image, new.image))}"
+
+    def _change(self, shot: Shot, new: Shot, box: Any, *, stray: bool = False) -> str:
+        """What a step changed, for the list of steps so far."""
+        if box is None:
+            change = "nothing on the screen changed."
+        elif new.window is not None and shot.window is not None and new.window.hwnd != shot.window.hwnd:
+            change = f'another window is now in front: "{(new.window.title or "")[:60]}".'
+        else:
+            change = (f"the window changed between {self._coords(new, box[0], box[1])} and "
+                      f"{self._coords(new, box[2], box[3])}.")
+        came = self._came_up(shot, new)
+        if came and not stray:
+            change += " New on it: " + ", ".join(
+                f'{e.role} "{" ".join(e.name.split())[:50]}"' + (" (has the focus)" if e.focused else "")
+                for e in came[:NEW_LISTED]).replace("\n", " ") + "."
+        return change
 
     def _ctx(self, shot: Shot) -> TurnContext:
         ctx = TurnContext(mode=self.settings.mode, frame=shot.frame, table=shot.table, window=shot.window,
                           recent_text=self.recent_text, should_stop=self.stopping)
         ctx.drive_ok = self.pointer_ok
+        ctx.consent = self.consent
         return ctx
 
     async def run_command(self, line: str, shot: Shot) -> ActionResult:
@@ -505,19 +703,56 @@ class ScreenWorker:
         self.recent_text = ctx.recent_text
         return result
 
-    async def _ask_risk(self, a: Action, shot: Shot) -> tuple[bool, ActionResult | None]:
-        """The question the computer-use model wants asked before ``a``: (the answer, why the step can't go on as
-        it was: the window moved while the question was open)."""
+    def _target(self, a: Action, shot: Shot, ids: dict[str, Element]) -> tuple[Element | None, tuple[int, int] | None]:
+        """What an action lands on: (the control there, its place in the picture); (None, None) for keys and text."""
+        if a.name == CONTROL:
+            element = ids.get(_control_id(a))
+            return element, None
         x, y = a.args.get("x", a.args.get("start_x")), a.args.get("y", a.args.get("start_y"))
         if x is None and a.args.get("path"):
             x, y = a.args["path"][0]
-        cmd = point = seen = None
-        if x is not None and y is not None:
+        if x is None or y is None:
+            return None, None
+        try:
             px, py = self.hand._pt(shot, x, y)
-            cmd, point = Command("click", raw=f"click {px} {py}", x=px, y=py), shot.frame.to_screen(px, py)
-            seen = shot.table.at(px, py) if shot.table is not None else None
-        return await self.executor.ask({"kind": "risk", "title": a.intent or a.name, "detail": a.confirm, "x": None,
-                                        "y": None}, cmd, self._ctx(shot), seen, point)
+        except (TypeError, ValueError):
+            return None, None
+        return (shot.table.at(px, py) if shot.table is not None else None), (px, py)
+
+    @staticmethod
+    def _kind(a: Action, seen: Element | None) -> str:
+        """The kind of risk a step the model wants allowed is about, as the safety gate names it."""
+        kinds = [label_risk(seen.name, seen.role) if seen is not None else "", label_risk(a.intent),
+                 label_risk(a.confirm)]
+        found = [k for k in kinds if k]
+        others = [k for k in found if k != "delete"]
+        if others:  # a deletion that tells other people, or a payment: a yes to a deletion alone does not cover it
+            return others[0]
+        if found or _DELETING.search(f"{a.intent} {a.confirm}") or (
+                a.name in _KEY_ACTIONS and "delete" in {_key_name(k) for k in _keys_arg(a.args)}):
+            return "delete"
+        return consent.OTHER
+
+    async def _ask_risk(self, a: Action, shot: Shot, ids: dict[str, Element] | None = None
+                        ) -> tuple[bool, ActionResult | None]:
+        """The question the computer-use model wants asked before ``a``: (the answer, why the step can't go on as
+        it was: the window moved while the question was open). Not asked when the user's yes to this same action
+        answered it already (``core.consent``); a yes answers the safety gate's question for the step too."""
+        seen, at = self._target(a, shot, ids or {})
+        ctx, kind = self._ctx(shot), self._kind(a, seen)
+        name, role = (seen.name, seen.role) if seen is not None else ("", "button")
+        if self.consent.covers(kind, name, role, around=_names(shot), strict=self.executor.asks_each_time(ctx)):
+            return True, None
+        cmd = point = None
+        if at is not None:
+            cmd, point = Command("click", raw=f"click {at[0]} {at[1]}", x=at[0], y=at[1]), shot.frame.to_screen(*at)
+        label = a.intent or (describe(Command("click", raw="click", n=seen.n), seen) if seen is not None else a.name)
+        title = self.executor._risk_title(ctx, kind, label, seen)
+        yes, moved = await self.executor.ask({"kind": "risk", "title": title, "detail": a.confirm, "x": None,
+                                              "y": None}, cmd, ctx, seen, point)
+        if yes:
+            self.consent.give(kind, f"{title} {a.confirm}")
+        return yes, moved
 
     async def _ask_pointer(self, cmd: Any, ctx: TurnContext) -> ActionResult | bool:
         """In "In the background" mode the worker needs the real mouse: ask once for the whole job,
@@ -534,9 +769,7 @@ class ScreenWorker:
     # ------------------------------------------------------------ accessible controls
 
     async def control(self, shot: Shot, ids: dict[str, Element], a: Action) -> ActionResult:
-        cid = str(a.args.get("id") or "").strip().lower()
-        if cid and not cid.startswith("c"):
-            cid = "c" + cid.lstrip("#e")
+        cid = _control_id(a)
         element = ids.get(cid)
         action = str(a.args.get("action") or "")
         value = str(a.args.get("value") or "")
@@ -565,6 +798,9 @@ class ScreenWorker:
             return ActionResult(False, error="denied", detail=UNCHECKED)
         if stop is not None:
             return stop
+        held = await self._held_by_user(ctx)  # their touch pauses these steps too, though no pointer moves
+        if held is not None:
+            return held
         if action == "move_to" or action == "resize":
             nums = [float(n) for n in value.replace(",", " ").split() if _is_number(n)]
             if len(nums) < 2:
@@ -579,11 +815,63 @@ class ScreenWorker:
             return await asyncio.to_thread(self.elements.act, element, action, arg)
         uia = {"collapse": "expand"}.get(action, action)
         text = action if action in ("expand", "collapse") else value
+        typed_before = self.recent_text
         if action == "set_value" and value.strip():
             # Filling a field is typing: Enter in a chat asks before it sends this (core/safety.py). Noted before the
             # try, because a field can hold the text even when it reports a failure.
             self.recent_text = f"{self.recent_text}\n{value}" if self.recent_text else value
-        return await asyncio.to_thread(self.elements.act, element, uia, text)
+        result = await asyncio.to_thread(self.elements.act, element, uia, text)
+        if action == "set_value" and not result.ok and result.error == "needs_drive" and element.role in _FIELDS:
+            # A page's box that keeps its own idea of what it holds: it is typed into, as a person would, without
+            # another reply of the model only to say so (24 Dec 2026: each such refusal cost a turn of 4 to 7 s).
+            self.recent_text = typed_before  # the executor notes what the keyboard types
+            return await self._type_into(shot, element, value)
+        return result
+
+    async def _type_into(self, shot: Shot, box: Element, text: str) -> ActionResult:
+        """Put ``text`` into a text box with the mouse and keyboard: click it, and type over what it held. Nothing is
+        typed before the keyboard is seen to be in that very box: keys that go anywhere else are shortcuts of the
+        app (a letter can archive a mail), and Ctrl+A there would select a whole page."""
+        r = await self.hand.click(shot, *box.center)
+        if not r.ok:
+            return r
+        if not await self._keyboard_in(shot, box):
+            # A click made through the app's accessibility may put no keyboard there: the real mouse does.
+            r = await self.hand.press(shot, *box.center)
+            if r.ok:
+                r = await self.hand.release(shot, *box.center)
+            if not r.ok:
+                return r
+            if not await self._keyboard_in(shot, box):
+                return ActionResult(False, error="failed", detail=(
+                    f'Voxling clicked into "{_short(box.name)}" and could not see the keyboard go into it, so it '
+                    "typed nothing. Click into the box yourself, see that it has the keyboard, then type."))
+        held = bool(str(box.value or "").strip())
+        if text or held:
+            # Also when the box read empty: a value set through the app a moment ago may land late (it reported a
+            # failure and the box was read at once), and the keys would be put after it ("a@b.coa@b.co").
+            r = await self.run_command("press ctrl+a", shot)
+            if not r.ok:
+                return r
+        if not text:
+            return await self.run_command("press delete", shot) if held else r
+        return await self.run_command(f"type {_quote(text)}", shot)
+
+    async def _keyboard_in(self, shot: Shot, box: Element, most: float = FOCUS_S) -> bool:
+        """Is the keyboard in this text box? Looked at for up to ``most`` seconds: an app moves it a moment after the
+        click."""
+        end = time.monotonic() + most
+        asks = callable(getattr(self.elements, "focused_element", None))
+        while True:
+            if asks:
+                focus = await self._focus(shot.frame, shot.window, None)
+            else:  # the app's list of controls says which one has it
+                focus = await self._focus(shot.frame, shot.window, await self._snapshot(shot.frame, shot.window))
+            if focus is not None and _same_box(focus, box):
+                return True
+            if time.monotonic() >= end:
+                return False
+            await asyncio.sleep(0.05)
 
     # ------------------------------------------------------------ one action
 
@@ -615,9 +903,10 @@ class ScreenWorker:
             if n == "drag_path":
                 return await hand.drag(shot, list(args.get("path") or []))
             if n == "type":
+                # An Enter that was asked for with the text is pressed after the page had its moment (``_typed``).
                 text = str(args.get("text") or "")
                 r = await self.run_command(f"type {_quote(text)}", shot) if text else ActionResult(True, via="noop")
-                if r.ok and args.get("press_enter"):
+                if r.ok and args.get("press_enter") and not text:
                     r = await self.run_command("press enter", shot)
                 return r, ""
             if n in ("press_key", "key_down", "key_up", "hotkey"):
@@ -672,6 +961,329 @@ class ScreenWorker:
                        f"ZOOM: the area from {a0} to {b0} of the window, enlarged twice. Point using the "
                        "coordinates of the full window picture, not of this zoom.")
 
+    # ------------------------------------------------------------ what a step really did
+
+    async def _held_by_user(self, ctx: TurnContext) -> ActionResult | None:
+        """The user's touch has Voxling paused: wait for their "continue". They may have changed anything meanwhile,
+        so the step planned before is not done then: "paused" makes the job look again first. None = not paused."""
+        keeper = keeper_of(getattr(self.executor, "input", None))
+        if keeper is None or not keeper.paused:
+            return None
+        return await self.executor._pause_gate(ctx) or ActionResult(False, error="paused", detail=LOOK_AGAIN)
+
+    def _picked(self, a: Action, seen: Element | None, shot: Shot) -> None:
+        """Remember which thing is picked now: the question about deleting it names it, and a yes covers it only."""
+        if a.name in _CLICKS or a.name in ("mouse_down", "drag_and_drop", "drag_path") or (
+                a.name == CONTROL and str(a.args.get("action") or "") in _PICKS):
+            known = seen is not None and seen.role not in ("document", "window", "toolbar", "list", "menu")
+            self.consent.picked(seen.name if known else "", seen.role if known else "text")
+        elif a.name in _KEY_ACTIONS and {_key_name(k) for k in _keys_arg(a.args)} - _KEEPS_PICK:
+            self.consent.lost()
+        elif a.name == "type" and _focused_field(shot) is None:
+            self.consent.lost()  # letters outside a text box can move a list's selection
+
+    def _came_up(self, before: Shot, after: Shot) -> list[Element]:
+        """The controls that came up with a step, the telling ones first; remembered for the next list."""
+        was = {(e.role, consent.fold(e.name)) for e in (before.table.elements if before.table is not None else ())}
+        new = [e for e in (after.table.elements if after.table is not None else ())
+               if e.name and e.enabled and not e.secure and (e.role, consent.fold(e.name)) not in was]
+        self._fresh = frozenset((e.role, consent.fold(e.name)) for e in new)
+        here = {_press_key(e) for e in (after.table.elements if after.table is not None else ()) if e.name}
+        there = {_press_key(e) for e in (before.table.elements if before.table is not None else ())}
+        moved = len(here - there) > max(MOVED_AT_ONCE, len(here) // 2)  # it scrolled, or is another size: names only
+        self._new_here = frozenset(_press_key(e) for e in new) if moved else frozenset(here - there)
+        useful = [e for e in new if e.role in _ROLE_ORDER or e.role == "link"]
+        return sorted(useful, key=lambda e: (not e.focused, not consent.is_dialog_button(e.name, "delete"),
+                                             e.role != "menuitem", e.role not in _FIELDS))
+
+    def _stray_field(self, a: Action, seen: Element | None, before: Shot, after: Shot) -> Element | None:
+        """The text box a click opened by accident: the title of the thing that was clicked, now being edited in its
+        place (a second click on something selected renames it). None when the text was meant to be changed, or
+        when the click opened something else (a form has more than one new field)."""
+        clicked = a.name in _CLICKS or (a.name == CONTROL and str(a.args.get("action") or "") in _PICKS)
+        if not clicked or seen is None or seen.role in _FIELDS or self.renaming or _RENAMES.search(a.intent or ""):
+            return None
+        box = _focused_field(after)
+        if box is None or before.table is None or after.table is None:
+            return None
+        olds = {_field_key(e) for e in _fields(before)}
+        if _field_key(box) in olds or sum(_field_key(e) not in olds for e in _fields(after)) != 1:
+            return None
+        text = consent.fold(box.value)
+        return box if len(text) > 1 and text in consent.fold(seen.name) and _inside(box.rect, seen.rect) else None
+
+    async def _take_back(self, box: Element, seen: Element, shot: Shot) -> tuple[Shot, str, ActionResult]:
+        """Leave a text box that opened by accident: Escape, then a look at whether the text is still what it was."""
+        result = await self.run_command("press escape", shot)
+        if not result.ok:
+            self.stray = _field_key(box)
+            return shot, _STRAY_OPEN, result
+        await self._settle(shot, time.monotonic())
+        now = await self.shoot()
+        log.info("screen job: left a text box that a click had opened by accident")
+        names = {consent.fold(e.name) for e in (now.table.elements if now.table is not None else ())}
+        still = _focused_field(now)
+        if still is not None and _field_key(still) == _field_key(box):
+            self.stray = _field_key(box)
+            return now, _STRAY_OPEN, result
+        kept = "nothing was changed" if consent.fold(seen.name) in names else "check that its name is still the same"
+        return now, _STRAY_LEFT.format(kept=kept), result
+
+    def _in_stray(self, a: Action, shot: Shot, ids: dict[str, Element]) -> bool:
+        """Would this step type into a text box that opened by accident (or press a key in it, but Escape)?"""
+        if self.stray is None:
+            return False
+        box = next((e for e in _fields(shot) if _field_key(e) == self.stray), None)
+        if box is None:
+            self.stray = None  # it is gone
+            return False
+        if a.name == CONTROL:
+            return str(a.args.get("action") or "") == "set_value" and ids.get(_control_id(a)) is not None \
+                and _field_key(ids[_control_id(a)]) == self.stray
+        focus = _focused_field(shot)
+        if focus is None or _field_key(focus) != self.stray:
+            return False
+        return a.name == "type" or (a.name in _KEY_ACTIONS and
+                                    {_key_name(k) for k in _keys_arg(a.args)} != {"escape"})
+
+    def _as_planned(self, a: Action, planned: Shot, now: Shot, ids: dict[str, Element]) -> bool:
+        """Is the screen still the one a later step of the same reply was planned on? The same window, no dialog that
+        came up in between, and the same thing at the step's own place."""
+        if now is planned or self.hand.down:  # with the button held, what is under it moves along
+            return True
+        if planned.window is not None and now.window is not None and planned.window.hwnd != now.window.hwnd:
+            return False
+        if self.stray is None and a.name in ("wait", ZOOM):
+            return True
+        if self._dialog_up():
+            return False  # the text and the Enter planned for the page would go to the question
+        then, at = self._target(a, planned, ids)
+        if at is None or planned.frame.width != now.frame.width or planned.frame.height != now.frame.height:
+            return at is None  # keys, text and controls: ``control`` checks that its control is still there itself
+        there = now.table.at(*at) if now.table is not None else None
+        if then is not None or there is not None:
+            return then is not None and there is not None and (then.role, consent.fold(then.name)) == (
+                there.role, consent.fold(there.name))
+        return changed_box(_around(planned.image, at), _around(now.image, at)) is None
+
+    def _dialog_up(self) -> bool:
+        """Did a question come up with the last step? Its buttons are new then: "OK", "Cancel", "Yes" (one is enough),
+        or two that name something risky ("Send" and "Don't send", "Delete" and "Keep it")."""
+        plain = sum(consent.is_dialog_button(name) for role, name in self._fresh if role in _DIALOG_ROLES)
+        named = sum(consent.is_dialog_button(name) or bool(label_risk(name, role)) for role, name in self._fresh)
+        return plain > 0 or named > 1
+
+    # ------------------------------------------------------------ typing that sticks, and no going round in circles
+
+    @staticmethod
+    def _text_put(a: Action, seen: Element | None, shot: Shot) -> tuple[Element | None, str, bool] | None:
+        """(the text box, the text, whether Enter was asked for with it) of a step that puts text into a text box;
+        None for every other step. The box is None when Voxling does not know which one has the keyboard."""
+        if a.name == "type":
+            text = str(a.args.get("text") or "")
+            box = _focused_field(shot)
+            if box is not None:  # as the list of controls has it, so that it is the same box whichever way it is named
+                box = next((e for e in _elements(shot) if e.role in _FIELDS and not e.secure and _same_box(e, box)), box)
+            return (box, text, bool(a.args.get("press_enter"))) if text.strip() else None
+        if a.name == CONTROL and str(a.args.get("action") or "") == "set_value" and seen is not None \
+                and seen.role in _FIELDS and not seen.secure:
+            text = str(a.args.get("value") or "")
+            return (seen, text, False) if text.strip() else None
+        return None
+
+    def _signature(self, a: Action, seen: Element | None, shot: Shot) -> tuple:
+        """A step as what it does, to what, with which text, on a window that shows what: the same four again is the
+        same step again, however the model words it."""
+        if a.name == CONTROL:
+            what: tuple = ("control", str(a.args.get("action") or ""), str(a.args.get("value") or ""))
+        elif a.name in _KEY_ACTIONS:
+            what = (a.name, tuple(sorted(_key_name(k) for k in _keys_arg(a.args))))
+        elif a.name == "type":
+            what = ("type", str(a.args.get("text") or ""), bool(a.args.get("press_enter")))
+        elif a.name == "scroll":
+            what = ("scroll", str(a.args.get("direction") or ""))
+        else:
+            what = (a.name,)
+        where: tuple = ()
+        if seen is not None:
+            where = _press_key(seen)
+        else:
+            x, y = a.args.get("x", a.args.get("start_x")), a.args.get("y", a.args.get("start_y"))
+            try:
+                where = (int(float(x)) // 12, int(float(y)) // 12) if x is not None and y is not None else ()
+            except (TypeError, ValueError):
+                where = ()
+        focus = _focused_field(shot)
+        state = hash((_shows(shot), _field_key(focus) if focus is not None else None,
+                      str(focus.value or "") if focus is not None else "", _fingerprint(shot, focus)))
+        return what, where, state
+
+    def _not_again(self, a: Action, shot: Shot, put: tuple | None, sig: tuple) -> str:
+        """Why this step is not done ("" = do it): the same text into the same box once more, or the same steps a
+        third time on a screen that looks the same."""
+        if put is not None and put[0] is not None and _one_line(put[0], shot.zoom):
+            box, text, _enter = put
+            key = self._box_key(box, shot)
+            if self.typing.state(key, text) == "chip" and not _shown(shot, box, text):
+                # What the page made of it is not on this page: another chat, another event. A new start.
+                self.typing.forget(key, text)
+            why = self.typing.why_not(key, text, _has(str(box.value or ""), text))
+            if why:
+                return why
+        return AGAIN if self.repeats.third(sig) else ""
+
+    @staticmethod
+    def _box_key(box: Element, shot: Shot) -> tuple:
+        """A text box as the typing guard knows it: where the job is (the window's title) and the box itself. The
+        same message to the next person, in the next chat, is not "the same text into the same box"."""
+        return (_title_key(shot), *_field_key(box))
+
+    def _stuck(self, a: Action, seen: Element | None, put: tuple | None, shot: Shot) -> str:
+        """What blocks a job that kept going round, for the user."""
+        if put is not None and put[0] is not None and self.typing.times(self._box_key(put[0], shot), put[1]):
+            return (f'Voxling stopped instead of typing the same text into "{_short(put[0].name)}" again and again: '
+                    "the page did not use it the times before. The job is not finished.")
+        return ("Voxling kept coming back to the same screen with the same steps, so it stopped instead of doing them "
+                f"again. The job is not finished. The step it could not get past: {self._step_text(a, seen)[:160]}.")
+
+    async def _read(self, box: Element, text: str, before: Shot, now: Shot, offers: list[Element], *,
+                    entered: bool = False) -> tuple[str, str]:
+        """``_holds``, with all of a long box read first: a look keeps the first 200 characters of what a box holds,
+        and a longer text would be told "not in it" and typed again."""
+        same = _box_now(box, now)
+        full = None
+        read = getattr(self.elements, "full_text", None)
+        if same is not None and callable(read) and _cut(str(same.value or "")):
+            try:
+                full = await asyncio.wait_for(asyncio.to_thread(read, same), FULL_TEXT_S)
+            except Exception:  # noqa: BLE001 - not read: what the look kept is what is known
+                full = None
+        return self._holds(box, text, before, now, offers, entered=entered, full=full)
+
+    def _holds(self, box: Element, text: str, before: Shot, now: Shot, offers: list[Element], *,
+               entered: bool = False, full: str | None = None) -> tuple[str, str]:
+        """What the page did with text that went into ``box``: the state and the same in words for the model.
+        "open": the suggestions that came up are still showing, so nothing is taken yet. "chip": the box let go of
+        the text and something new on the page shows it. "holds": the box holds it. "empty": neither.
+        "unread": Voxling cannot tell."""
+        want = fold(text)
+        name = _short(box.name)
+        here = _elements(now)
+        was = {_press_key(e) for e in _elements(before)}
+        listed = {_press_key(e) for e in offers}
+        still = [e for e in here if e.role in _OFFERED and _press_key(e) in listed]
+        same = _box_now(box, now)
+        value = str(same.value or "") if same is not None else None
+        if value is not None and full is not None:
+            value = full
+        has = _has(value, text)
+        if still:
+            names = ", ".join(f'"{_short(e.name, 50)}"' for e in still[:5])
+            return "open", (f'the box "{name}" holds {(value or "")[:60]!r} and a list of suggestions is open under it '
+                            f"({names}). The page has not taken the text yet: pick the right line with a click, or "
+                            "press Enter for the first one")
+        shown = [e for e in here if e.name and not e.secure and _press_key(e) not in was and _press_key(e) not in listed
+                 and (same is None or _field_key(e) != _field_key(same))
+                 and (want in fold(e.name) if len(want) >= 3 else fold(e.name) == want)]
+        new = f'{shown[0].role} "{_short(shown[0].name)}"' if shown else ""
+        if has:
+            hint = (" (a box with a list of its own: the page may use the text only after Enter or a pick)"
+                    if box.role == "combobox" else "")
+            if len(want) >= 3 and fold(value).count(want) > 1:
+                hint += " (the text is in it more than once: select all of it and type it once)"
+            return "holds", f'the box "{name}" holds {value[:60]!r} now' + (f", and new on the page is {new}" if new else "") + hint
+        if shown:
+            return "chip", f"the page took the text: new on it is {new}" + ("" if value is None else ", and the box is empty again")
+        if value is None:
+            return "unread", "Voxling cannot find the box where it was: look at the picture for what became of the text"
+        if has is None:
+            return "unread", (f'the box "{name}" holds more than Voxling reads at once (it begins {value[:60]!r}): '
+                              "look at the picture for whether the text is in it, and do not type it again unseen")
+        if entered and not value:
+            return "empty", (f'the box "{name}" is empty again after Enter, and nothing new in the list of controls '
+                             "shows the text: look at the picture for whether the page took it")
+        return "empty", f'the box "{name}" holds {value[:60]!r} now: the text is not in it'
+
+    async def _own(self, now: Shot, since: float) -> Shot:
+        """The window after a step Voxling took by itself (a pick, an Enter)."""
+        self.actions += 1
+        self.counts["own"] += 1
+        await self._settle(now, since)
+        return await self._look()
+
+    async def _typed(self, box: Element | None, text: str, enter: bool, before: Shot, now: Shot
+                     ) -> tuple[Shot, str, ActionResult | None, str]:
+        """After text went into a text box and the page had its moment: pick the suggestion that is the text itself,
+        press the Enter the model asked for with the text, and say what the box holds now. Returns the window now,
+        what to tell the model, the result of a step of its own that did not work (None when all did), and whether
+        why the rest of the reply has to wait ("": it goes on; "pick": a list of suggestions is open and one has to
+        be chosen; "look": the text is not in, and the steps after it were planned on it being in)."""
+        if box is None:  # no text box Voxling knows: the Enter that was asked for, and nothing to read back
+            if not enter:
+                return now, "", None, ""
+            began = time.monotonic()
+            r = await self.run_command("press enter", now)
+            if not r.ok:
+                return now, f" The text was typed, but Enter after it did not work ({r.detail or r.error}).", r, "look"
+            return await self._own(now, began), " Enter was pressed after it.", None, ""
+        offers = came_up(_elements(before), _elements(now), _press_key, _OFFERED)
+        did: list[str] = []
+        failed: ActionResult | None = None
+        state, how = await self._read(box, text, before, now, offers)
+        pick = offered(text, [e.name for e in offers]) if state == "open" else None
+        if pick is not None:
+            began = time.monotonic()
+            r = await self.hand.click(now, *offers[pick].center)
+            if r.error in _ENDS:
+                return now, "", r, "look"
+            if r.ok or r.sent:
+                now = await self._own(now, began)
+                did.append(f'its list offered "{_short(offers[pick].name)}", which Voxling picked')
+                state, how = await self._read(box, text, before, now, offers)
+        took = pick is not None and state in ("chip", "holds")
+        # Enter: only the one the model asked for with the text, and not when the pick has done its work. Never one
+        # of Voxling's own: in a form with no list, Enter sends the form.
+        entered = False
+        if enter and not took and state != "chip":
+            began = time.monotonic()
+            r = await self.run_command("press enter", now)
+            if r.error in _ENDS:
+                return now, "", r, "look"
+            if r.ok:
+                now = await self._own(now, began)
+                entered = True
+                did.append("Voxling pressed Enter once the page had reacted")
+                state, how = await self._read(box, text, before, now, offers, entered=True)
+            else:
+                failed = r
+                did.append(f"Enter did not work ({r.detail or r.error})")
+        self.typing.note(self._box_key(box, now), text, state, how)
+        log.info("screen job: text into a box: %s, %d own steps", state, len(did))
+        wait = "pick" if state == "open" and failed is None else \
+            "look" if failed is not None or state == "open" or (state == "empty" and not entered) else ""
+        return now, " After the text went in: " + "; ".join([*did, how]) + ".", failed, wait
+
+    def _over(self, result: ActionResult, turn_no: int) -> WorkerOutcome:
+        """The job's end after a step that may not go on: the user said no or stopped it, or Voxling may not act."""
+        if result.error == "cancelled":
+            state = "stopped" if self.stopping() else "declined"
+        else:
+            state = "failed"
+        return WorkerOutcome(state=state, turns=turn_no, summary=result.detail or result.error)
+
+    @contextlib.contextmanager
+    def _timed(self, part: str) -> Any:
+        began = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._spend(part, time.perf_counter() - began)
+
+    def _spend(self, part: str, seconds: float) -> None:
+        spent = getattr(self, "spent", None)  # a worker a test made by hand has no counters
+        if spent is not None:
+            spent[part] += seconds
+
     # ------------------------------------------------------------ the loop
 
     async def run(self, job: str) -> WorkerOutcome:
@@ -679,10 +1291,11 @@ class ScreenWorker:
         out = WorkerOutcome(state="failed", summary="", model=getattr(self.client, "model", ""))
         shot: Shot | None = None
         kind = spending.set_kind_token("screen")  # its steps and checks are booked as screen work
+        self.handed: consent.Yes | None = None  # the yes a skill gave this job, and what it had pressed already
         try:
             out = await self._run(job, started)
         except asyncio.CancelledError:
-            out = WorkerOutcome(state="stopped", summary="The screen job was stopped.")
+            out = WorkerOutcome(state="stopped", summary="The screen job was stopped.", turns=self.turns)
             raise
         except ComputerUseError as exc:
             out.state, out.summary = "failed", str(exc)
@@ -699,31 +1312,64 @@ class ScreenWorker:
             out.actions = self.actions
             out.model = getattr(self.client, "model", "")
             out.steps = list(getattr(self, "history", []))
+            out.turns = max(out.turns, self.turns)  # also of a job that was stopped from outside or by a fault
             log.info("screen job: %s after %d turns, %d actions, %.1f s", out.state, out.turns, out.actions,
                      out.seconds)
+            spent, n = self.spent, self.counts
+            log.info("screen job: %d steps by the model in %d replies, %d quick of %d asked, %d own, %d not done "
+                     "again; model %.1f s, quick %.1f s, look %.1f s, settle %.1f s, check %.1f s, act %.1f s",
+                     n["model"], n["replies"], n["quick"], n["asked"], n["own"], self._circles, spent["model"],
+                     spent["quick"], spent["look"], spent["settle"], spent["check"], spent["act"])
+        await self._settle_handed(out)
         return out
+
+    async def _settle_handed(self, out: WorkerOutcome) -> None:
+        """A skill's deletion that went on here. "There is no such event" is no failure when Delete had been pressed for that
+        very event: the skill's own look at the calendar decides (23 Dec 2026)."""
+        yes = self.handed
+        if yes is None:
+            return
+        if out.state == "failed":
+            try:
+                seen = await yes.settle()
+            except Exception as exc:  # noqa: BLE001 - it stays what the job found
+                log.info("the last look after the screen job failed (%s)", type(exc).__name__)
+                return
+            if not seen:
+                return
+            log.info("screen job: nothing was left to do; Delete had been pressed for it, and it is gone")
+            out.state, out.checked, out.ended = "done", "yes", ""
+            out.summary = f"Deleted: Voxling had pressed Delete for it, and looked at the calendar again: {seen}."
+        if out.state == "done" and yes.skill:
+            out.settled = (yes.skill, yes.step_text)
+            out.settles = {"skill": yes.skill, "title": yes.thing, "start": yes.clock}
 
     async def _run(self, job: str, started: float) -> WorkerOutcome:
         mode = getattr(self.settings, "mode", "")
         if mode in ("dry-run", "guide"):
             return WorkerOutcome(state="refused", summary=("Screen jobs act on the screen, and the current mode "
                                                              "does not act."))
-        first = await self.shoot()
+        first = await self._look()  # an app builds its list of controls when it is first asked for it
         shot = first
         title = (first.window.title if first.window is not None else "") or ""
         self.progress(f'Working on it in "{title[:60]}".' if title else "Working on it.",
                       force=True)
         history: list[str] = []
         self.history = history
+        self.begin_job(job)
+        self.handed = consent.take(job, clock=self.clock)
+        self.consent = consent.Consent(clock=self.clock, job=consent.fold(job), yes=self.handed)
+        waited = float(getattr(self.executor, "waited", 0.0) or 0.0)
         rejected = 0
         stale = 0  # turns in a row whose actions changed nothing
         zoom: Picture | None = None
         out = WorkerOutcome(state="failed", summary="")
         for turn_no in range(1, self.max_turns + 1):
-            out.turns = turn_no
+            out.turns = self.turns = turn_no
             if self.stopping():
                 return WorkerOutcome(state="stopped", summary="The screen job was stopped.", turns=turn_no)
-            if self.clock() - started > self.max_seconds:
+            theirs = float(getattr(self.executor, "waited", 0.0) or 0.0) - waited  # the user's own time is not the job's
+            if self.clock() - started - theirs > self.max_seconds:
                 return WorkerOutcome(state="failed", turns=turn_no, ended="gave_up",
                                      summary="The screen job took too long, so Voxling stopped it before it was done.")
             controls, ids = self.controls(shot)
@@ -733,10 +1379,25 @@ class ScreenWorker:
             if self.hand.down and self.hand.at is not None:
                 notes.append(f"The left mouse button is HELD DOWN now, at {self._coords(shot, *self.hand.at)}. Move "
                              "to where the thing should go, then mouse_up.")
+            focus = _focused_field(shot)
+            if focus is not None:
+                notes.append(f'The keyboard types into the text box "{(focus.name or "")[:60]}" now, which holds '
+                             f"{str(focus.value or '')[:40]!r}.")
             if stale >= STALE_NOTE:
                 notes.append(f"Your last {stale} steps changed nothing on the screen. Do not repeat them: try a "
                              "different way, or finish with success false.")
-            turn = await self.client.next(request_text(job, history, controls, " ".join(notes)), pictures)
+            turn = None
+            if self._quick_now(stale, len(pictures) > 1):
+                self.counts["asked"] += 1
+                with self._timed("quick"):
+                    turn = await self._quick(job, history, shot, ids, " ".join(notes))
+                if self.stopping():
+                    return WorkerOutcome(state="stopped", summary="The screen job was stopped.", turns=turn_no)
+            if turn is None:
+                self.counts["replies"] += 1
+                with self._timed("model"):
+                    turn = await self.client.next(request_text(job, history, controls, " ".join(notes)), pictures)
+                self._model_next, self._quick_row = False, 0
             self.usage.add(turn.usage)
             if not turn.actions:
                 # Words and no action: the model thinks it is finished (or is stuck).
@@ -746,7 +1407,11 @@ class ScreenWorker:
             changed_now = False
             look_again = False  # what the picture shows has moved: the next turn needs a new one
             before = shot
-            for a in turn.actions[:6]:
+            steps = turn.actions = list(turn.actions[:STEPS_A_REPLY])
+            planned: dict[int, Shot] = {}  # the look a step was planned on, where that is not this reply's own
+            rest, self._rest = self._rest, None  # what the reply before left when a box's list had to be picked from
+            for a in steps:  # (it grows when those steps go on after the pick)
+                self.consent.begin()
                 if a.name == FINISH:
                     success = bool(a.args.get("success"))
                     summary = str(a.args.get("summary") or turn.text or "").strip()
@@ -756,11 +1421,20 @@ class ScreenWorker:
                     if acted:
                         await self._settle(shot, acted_at)
                         shot = await self.shoot()
-                    answer, why = await self._check(job, first, shot)
+                    answer, why = await self._check(job, first, shot, alone=a.by == QUICK)
+                    if a.by == QUICK and answer != "yes":
+                        # The screen model has claimed nothing: it takes the next step, and hears what the check saw.
+                        history.append(f"{len(history) + 1}. (Voxling looked whether the job is done already: {answer}: "
+                                       f"{why})")
+                        self._model_next = True
+                        break
                     if answer == "yes":
                         self.progress("Done, and checked on the screen.", force=True)
+                        # Said in the same reply as the last step, its summary was written before that step ran:
+                        # what the check saw is what is true.
                         return WorkerOutcome(state="done", turns=turn_no, checked="yes",
-                                             summary=summary or "Done.")
+                                             summary=(why if why and (acted or a.by == QUICK) else summary)
+                                             or _AS_ASKED.format(job=job[:200]))
                     rejected += 1
                     history.append(f"{len(history) + 1}. finish(success) -> Voxling looked at the screen and it does "
                                    f"NOT show the job done ({answer}: {why}). Keep going, or finish with success "
@@ -774,8 +1448,38 @@ class ScreenWorker:
                     zoom = self._zoom(shot, a)
                     history.append(f"{len(history) + 1}. zoom at {_short_args(a)} -> shown below the window picture.")
                     continue
+                if not self._as_planned(a, planned.get(id(a), before), shot, ids):
+                    history.append(f"{len(history) + 1}. (the rest of that reply was not done: the screen is not the "
+                                   "one it was planned on any more. Look at it as it is now.)")
+                    break
+                held = await self._held_by_user(self._ctx(shot))
+                if held is not None and held.error != "paused":
+                    return WorkerOutcome(state="stopped" if self.stopping() else "declined", turns=turn_no,
+                                         summary=held.detail or held.error)
+                if held is not None:
+                    history.append(f"{len(history) + 1}. {LOOK_AGAIN}")
+                    look_again = True
+                    break
+                if self._in_stray(a, shot, ids):
+                    history.append(f"{len(history) + 1}. {a.name}({_short_args(a)}) -> not done: {_STRAY_BLOCK}")
+                    break
+                seen = self._target(a, shot, ids)[0]
+                put = self._text_put(a, seen, shot)
+                sig = self._signature(a, seen, shot)
+                unseen = _unseen(a)
+                again = "" if unseen else self._not_again(a, shot, put, sig)
+                if again:
+                    # The same once more: not done, and not asked about. The model hears why; a second time ends it.
+                    self._circles += 1
+                    log.info("screen job turn %d: %s not done again (%d)", turn_no, a.name, self._circles)
+                    history.append(f"{len(history) + 1}. {self._step_text(a, seen)} -> NOT done: {again}")
+                    if self._circles >= CIRCLES_END:
+                        return WorkerOutcome(state="failed", turns=turn_no, ended="gave_up",
+                                             summary=self._stuck(a, seen, put, shot))
+                    self._model_next = True
+                    break
                 if a.confirm:
-                    yes, moved = await self._ask_risk(a, shot)
+                    yes, moved = await self._ask_risk(a, shot, ids)
                     if not yes:
                         return WorkerOutcome(state="declined", turns=turn_no,
                                              summary="You did not allow that step, so the job stopped.")
@@ -786,38 +1490,94 @@ class ScreenWorker:
                 if a.intent:
                     self.progress(a.intent[:120])
                 acted_at = time.monotonic()
-                result, extra = await self.do(a, shot, ids)
+                with self._timed("act"):
+                    result, extra = await self.do(a, shot, ids)
+                self.counts["quick" if a.by == QUICK else "model"] += 1
                 if result.ok or result.error != "bad_command":
-                    log.info("screen job turn %d: %s %s", turn_no, a.name, "ok" if result.ok else result.error)
+                    log.info("screen job turn %d: %s%s %s", turn_no, a.name, " (quick)" if a.by == QUICK else "",
+                             "ok" if result.ok else "raised" if result.sent else result.error)
                 else:  # which argument names came, never their values (nothing typed or seen is logged)
                     log.info("screen job turn %d: %s bad_command (arguments: %s)", turn_no, a.name,
                              ", ".join(sorted(str(k) for k in (a.args or {}))[:8]) or "none")
-                acted = acted or result.ok
-                line = f"{len(history) + 1}. {a.name}({_short_args(a)})"
-                if not result.ok:
+                # The app raised for a press it had: it is looked at like one that went through, and never pressed again unseen.
+                maybe = not result.ok and result.sent
+                acted = acted or result.ok or maybe
+                line = f"{len(history) + 1}. {self._step_text(a, seen)}"
+                self._last_press = _press_key(seen) if seen is not None and a.name in _CLICKS | {CONTROL} else None
+                if not result.ok and not maybe:
+                    if not unseen:
+                        self.repeats.did(sig, False)
+                    self._model_next = a.by == QUICK
                     history.append(f"{line} -> did not work: {result.detail or result.error}")
-                    look_again = result.error == "stale_element"
-                    if result.error in ("cancelled", "no_kill_switch", "refused", "elevated_window", "denied",
-                                        "not_in_front"):
-                        if result.error == "cancelled":
-                            state = "stopped" if self.stopping() else "declined"
-                        else:
-                            state = "failed"
-                        return WorkerOutcome(state=state, turns=turn_no, summary=result.detail or result.error)
+                    look_again = result.error in ("stale_element", "paused")
+                    if result.error in _ENDS:
+                        return self._over(result, turn_no)
                     break
-                await self._settle(shot, acted_at)
-                new = await self.shoot()
-                box = changed_box(shot.image, new.image) if new.image.size == shot.image.size else (0, 0, 1, 1)
-                if box is None:
-                    change = "nothing on the screen changed."
-                elif new.window is not None and shot.window is not None and new.window.hwnd != shot.window.hwnd:
-                    change = f'another window is now in front: "{(new.window.title or "")[:60]}".'
+                if put is not None and (put[2] or (put[0] is not None and _one_line(put[0], shot.zoom))):
+                    # A page offers its suggestions a moment after the last key, and Enter is for what it offers.
+                    # (Text into a document or a box of many lines keeps the pace it had.)
+                    await self._settle(shot, acted_at, quiet=OFFER_QUIET_S, most=OFFER_S)
                 else:
-                    change = (f"the window changed between {self._coords(new, box[0], box[1])} and "
-                              f"{self._coords(new, box[2], box[3])}.")
-                history.append(f"{line} -> done; {change}{extra}")
+                    await self._settle(shot, acted_at)
+                new = await self._look() if _names(shot) else await self.shoot()
+                self._picked(a, seen, shot)
+                stray = self._stray_field(a, seen, shot, new)
+                cut = False  # a step of Voxling's own after this one did not work: the rest of the reply waits
+                if stray is not None:
+                    new, extra, left = await self._take_back(stray, seen, new)  # type: ignore[arg-type]
+                    if left.error == "cancelled":
+                        return WorkerOutcome(state="stopped" if self.stopping() else "declined", turns=turn_no,
+                                             summary=left.detail or left.error)
+                elif put is not None:
+                    new, said, failed, wait = await self._typed(put[0], put[1], put[2], shot, new)
+                    extra += said
+                    if failed is not None and failed.error in _ENDS:
+                        return self._over(failed, turn_no)
+                    cut = bool(wait)
+                    if wait == "pick":  # once the line is picked, the steps after this one are as good as they were
+                        at = next(i for i, b in enumerate(steps) if b is a)
+                        self._rest = (steps[at + 1:], ids, planned.get(id(a), before))
+                box = changed_box(shot.image, new.image) if new.image.size == shot.image.size else (0, 0, 1, 1)
+                if not unseen:
+                    self.repeats.did(sig, box is not None)
+                if box is not None:
+                    self._circles = 0  # the job got somewhere since: the next refusal is a first one again
+                change = self._change(shot, new, box, stray=stray is not None)
+                if a.by == QUICK and (box is None or stray is not None or not _took(seen, shot, new)):
+                    self._model_next = True
+                if box is None and self._last_press is not None:
+                    self._no_use.add(self._last_press)
+                self.consent.looked(shot.table.elements if shot.table is not None else (),
+                                    new.table.elements if new.table is not None else (), changed=box is not None)
+                self._model_next = self._model_next or (maybe and a.by == QUICK)
+                history.append(f"{line} -> {_MAYBE if maybe else 'done'}; {change}{extra}")
                 changed_now = changed_now or box is not None
                 shot = new
+                if rest is not None and a.by == QUICK and seen is not None and seen.role in _OFFERED and not cut \
+                        and _press_key(seen) not in {_press_key(e) for e in _elements(new)}:
+                    # The decision model picked the line and the list is gone: the reply that was waiting goes on,
+                    # without another reply of the screen model only to say the same steps again.
+                    left, old_ids, old_shot = rest
+                    for k, b in enumerate(left):
+                        if b.name == CONTROL and old_ids.get(_control_id(b)) is not None:
+                            ids[f"cx{k}"] = old_ids[_control_id(b)]  # a control's number is good for one look only
+                            b = Action(b.name, {**b.args, "id": f"cx{k}"}, b.call_id, b.intent, b.confirm, b.by)
+                        planned[id(b)] = old_shot
+                        steps.append(b)
+                    log.info("screen job: a line was picked; %d steps of the reply before go on", len(left))
+                rest = None
+                if stray is not None or cut or (maybe and a is not turn.actions[-1]):
+                    break  # whatever came after it was planned on something else
+                if a is turn.actions[-1] and self.consent.finished() and not _SEVERAL.search(job):
+                    # What the user said yes to is gone from the screen, and the job names one thing: look at once
+                    # whether that was it, without a reply of the model only to say so.
+                    answer, why = await self._check(job, first, shot)
+                    if answer == "yes":
+                        self.progress("Done, and checked on the screen.", force=True)
+                        return WorkerOutcome(state="done", turns=turn_no, checked="yes",
+                                             summary=why or _AS_ASKED.format(job=job[:200]))
+                    history.append(f"{len(history) + 1}. (Voxling looked: that went through, and the job is not all "
+                                   f"done yet: {why})")
             if look_again or (shot is before and acted):
                 shot = await self.shoot()
             if any(a.name not in (FINISH, ZOOM) for a in turn.actions):
@@ -829,39 +1589,248 @@ class ScreenWorker:
         return WorkerOutcome(state="failed", turns=self.max_turns, ended="gave_up",
                              summary="Voxling ran out of steps before the screen job was done.")
 
-    async def _settle(self, shot: Shot | None = None, since: float | None = None) -> None:
-        """Let the window react to an action: until it changed and then held still for
-        ``SETTLE_QUIET_S``, at most ``SETTLE_S``. Where the capture cannot tell when the screen
-        changes (GDI, WGC), the whole ``SETTLE_S``."""
+    async def _look(self) -> Shot:
+        """The window now; once more when its controls could not be read (an app that is busy redrawing)."""
+        shot = await self.shoot()
+        if not _names(shot):
+            await asyncio.sleep(READ_AGAIN_S)
+            shot = await self.shoot()
+        return shot
+
+    async def _settle(self, shot: Shot | None = None, since: float | None = None, *, quiet: float = SETTLE_QUIET_S,
+                      most: float = SETTLE_S) -> None:
+        """Let the window react to an action: until it changed and then held still for ``quiet``, at most
+        ``most``. Where the capture cannot tell when the screen changes (GDI, WGC), the whole ``SETTLE_S`` (after
+        text went into a box, ``quiet`` more: a page's suggestions come a moment after the last key)."""
+        with self._timed("settle"):
+            await self._settled(shot, since, quiet, most)
+
+    async def _settled(self, shot: Shot | None, since: float | None, quiet: float, most: float) -> None:
         wait = getattr(self.capture, "wait_change", None)
         area = tuple(shot.frame.region) if shot is not None else None
+        blind = SETTLE_S + (quiet if quiet > SETTLE_QUIET_S else 0.0)
         if not callable(wait) or area is None or since is None or area[2] <= 0 or area[3] <= 0:
-            await asyncio.sleep(SETTLE_S)
+            await asyncio.sleep(blind)
             return
-        end = time.monotonic() + SETTLE_S
+        end = time.monotonic() + most
         try:
-            changed = await asyncio.to_thread(wait, area, since, SETTLE_S)
+            changed = await asyncio.to_thread(wait, area, since, min(most, SETTLE_S))
         except Exception:  # noqa: BLE001
             changed = None
         if changed is None:
-            await asyncio.sleep(max(0.0, end - time.monotonic()))
+            await asyncio.sleep(max(0.0, min(blind, end - time.monotonic())))
             return
+        if not changed and quiet > SETTLE_QUIET_S:
+            changed = True  # nothing yet: the page still gets its moment of quiet
         while changed and time.monotonic() < end:
             left = end - time.monotonic()
             try:
-                changed = await asyncio.to_thread(wait, area, time.monotonic(), min(SETTLE_QUIET_S, left))
+                changed = await asyncio.to_thread(wait, area, time.monotonic(), min(quiet, left))
             except Exception:  # noqa: BLE001
                 return
 
-    async def _check(self, job: str, before: Shot, now: Shot) -> tuple[str, str]:
+    async def _check(self, job: str, before: Shot, now: Shot, *, alone: bool = False) -> tuple[str, str]:
+        """Is the job done? ``alone``: the decision model is what called it finished, so another model must say it."""
         if self.checker is None:
             return "unsure", "nothing to check with"
         try:
+            checker = getattr(self.checker, "slow", self.checker) if alone else self.checker
             state = "\n".join(_state_line(e) for e in (now.table.elements if now.table else [])[:60])
-            return await self.checker(job, before, now, state)
+            with self._timed("check"):
+                return await checker(job, before, now, state)
         except Exception as exc:
             log.info("screen job check failed: %s", type(exc).__name__)
             return "unsure", "the check did not answer"
+
+
+# A job with more than one part, in the languages Voxling speaks: only the model knows when all of it is done.
+_SEVERAL = re.compile(r"[;\n]|\b(?:and|then|both|all|each|every|also|two|three|y|luego|ambos|todos|cada|et|puis|tous|toutes|"
+                      r"chaque|en|dan|beide|alle|elke)\b|(?<!\w)(?:ثم|كل|جميع|وبعد\w*)(?!\w)|\sو\w", re.I)
+_DELETING = re.compile(r"\bdelet(?:e|es|ed|ing|ion)\b|\bremov(?:e|es|ed|ing|al)\b", re.I)  # in the model's own words
+_KEY_ACTIONS = frozenset({"press_key", "key_down", "key_up", "hotkey"})
+# Keys that leave what is picked as it is: what they do is done to that very thing.
+_KEEPS_PICK = frozenset({"escape", "delete", "enter", "f2", "apps", "menu", "contextmenu", "shift", "ctrl", "alt"})
+READ_AGAIN_S = 0.4
+DECIDED_S = 3.0  # the decision model's part of the last check: no answer by then, and the slower model looks
+QUICK = "quick"  # ``Action.by``: the decision model chose this step
+MOVED_AT_ONCE = 12
+QUICK_FAILS = 2  # times in a row without an answer: it is not asked again in this job
+QUICK_ROW = 8  # quick presses in a row before the screen model has a look at where the job is
+QUICK_COLD = 2  # times in a row it named no control: asked again only when something new came up
+_AS_ASKED = 'It is done as asked: "{job}".'
+_MAYBE = "the app gave an error, but it may have worked (look before you do it again)"
+LOOK_AGAIN = "The user used the mouse or keyboard and then said continue: look at the screen as it is now, then go on."
+_STRAY_LEFT = (" It opened a text box on the name (a second click on something selected renames it), which was not "
+               "meant: Voxling pressed Escape and {kept}. Do not click it again: use its card, a toolbar button or "
+               "its right-click menu.")
+_STRAY_OPEN = (" It opened a text box on the name by accident (a second click on something selected renames it), and "
+               "it is still open: press Escape first. Nothing else is typed or pressed until it is gone.")
+_STRAY_BLOCK = ("That text box opened by accident, and typing there would rename the thing. Press Escape first, then "
+                "use another way.")
+
+
+def _control_id(a: Action) -> str:
+    cid = str(a.args.get("id") or "").strip().lower()
+    return "c" + cid.lstrip("#e") if cid and not cid.startswith("c") else cid
+
+
+def _press_key(e: Element) -> tuple:
+    """A control as itself, whatever number it has in the next list: its kind, name and place."""
+    return e.role, consent.fold(e.name), e.rect[0] // 8, e.rect[1] // 8
+
+
+def _took(pressed: Element | None, shot: Shot, new: Shot) -> bool:
+    """Did a press do what pressing that control does? A switch that is still as it was, a row that is not picked, or
+    another app's window in front: something else happened."""
+    if shot.window is not None and new.window is not None and shot.window.pid != new.window.pid:
+        return False
+    if pressed is None or pressed.role not in ("checkbox", "radio", "row", "tab"):
+        return True
+    key = _press_key(pressed)
+    after = next((e for e in (new.table.elements if new.table is not None else ()) if _press_key(e) == key), None)
+    if after is None or pressed.value in (None, "") and after.value in (None, ""):
+        return True  # gone with the page it was on, or it does not say
+    return after.value != pressed.value
+
+
+def _shows(shot: Shot) -> frozenset:
+    """What the window shows, as its controls tell it: the same twice means a press led round in a circle."""
+    return frozenset((e.role, consent.fold(e.name), str(e.value or "")[:60]) for e in
+                     (shot.table.elements if shot.table is not None else ()))
+
+
+def _names(shot: Shot) -> str:
+    return " ".join(e.name for e in shot.table.elements if e.name) if shot.table is not None else ""
+
+
+_ENDS = frozenset({"cancelled", "no_kill_switch", "refused", "elevated_window", "denied", "not_in_front"})
+ONE_LINE_PX = 64  # a text box up to this high (at 100% scaling) holds one line: what is typed into it is typed once
+
+
+def _short(name: Any, most: int = 60) -> str:
+    return " ".join(str(name or "").replace('"', "'").split())[:most]
+
+
+def _elements(shot: Shot) -> list[Element]:
+    return list(shot.table.elements) if shot.table is not None else []
+
+
+def _one_line(box: Element, zoom: float = 1.0) -> bool:
+    return 0 < box.rect[3] <= ONE_LINE_PX * zoom
+
+
+def _zoom_of(display: Any, frame: Frame) -> float:
+    """Picture px for one px at 100% scaling: the display's own scaling, times how much the picture was made smaller."""
+    try:
+        scale = float(getattr(display, "scale", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        scale = 1.0
+    return max(0.5, min(4.0, scale * frame.width / max(1, frame.region[2])))
+
+
+def _cut(value: str) -> bool:
+    """Is this what a look kept of a longer text (``win.uia`` keeps 199 characters and puts "…" after them)?"""
+    return len(value) >= 199 and value.endswith("\u2026")
+
+
+def _has(value: str | None, text: str) -> bool | None:
+    """Does a box that reads ``value`` hold ``text``? None when that cannot be told: the box was not read, or only
+    its beginning was and the text is not in that."""
+    if value is None:
+        return None
+    want = fold(text)
+    if not want:
+        return False
+    if not _cut(value):
+        return want in fold(value)
+    head = fold(value[:-1])
+    return True if want in head or (head and want.startswith(head)) else None
+
+
+def _title_key(shot: Shot) -> str:
+    """The window's title as a name for where a job is: another chat or another page has another one. A count of
+    new messages in it is left out."""
+    title = (shot.window.title if shot.window is not None else "") or ""
+    return consent.fold(re.sub(r"^\(\d+\+?\)\s*|\s*\(\d+\+?\)$", "", title.strip()))
+
+
+def _shown(shot: Shot, box: Element, text: str) -> bool:
+    """Does anything in the window but the box itself show this text (a guest's chip, a message that was sent)?"""
+    want = fold(text)
+    return any(e.name and not e.secure and _field_key(e) != _field_key(box)
+               and (want in fold(e.name) if len(want) >= 3 else fold(e.name) == want) for e in _elements(shot))
+
+
+def _unseen(a: Action) -> bool:
+    """A step that shows nothing in the window when it works: a wait, the volume and media keys. Doing one a third
+    time is not going round in a circle."""
+    if a.name == "wait":
+        return True
+    keys = {re.sub(r"[\s_\-]", "", _key_name(k)) for k in _keys_arg(a.args) if k} if a.name in _KEY_ACTIONS else set()
+    return bool(keys) and all(k.startswith(("vol", "mute", "media", "nexttrack", "prevtrack", "playpause")) for k in keys)
+
+
+def _same_box(a: Element, b: Element) -> bool:
+    """Is this the same text box, read twice (once from the list of controls, once as the one with the keyboard)?"""
+    return _field_key(a) == _field_key(b) or (a.role in _FIELDS and b.role in _FIELDS and _inside(a.rect, b.rect)
+                                              and _inside(b.rect, a.rect))
+
+
+def _box_now(box: Element, shot: Shot) -> Element | None:
+    """The same text box in a later look: at its place, or the only one of its name when it has moved (a box that
+    makes chips of what is typed moves along with them)."""
+    boxes = _fields(shot)
+    at = next((e for e in boxes if _field_key(e) == _field_key(box)), None)
+    if at is not None:
+        return at
+    named = [e for e in boxes if (e.role, e.automation_id, consent.fold(e.name)) ==
+             (box.role, box.automation_id, consent.fold(box.name))]
+    return named[0] if len(named) == 1 and (box.name or box.automation_id) else None
+
+
+def _fingerprint(shot: Shot, skip: Element | None = None) -> bytes:
+    """The window's picture, coarse: the same again means it looks the same. The text box with the keyboard is left
+    out (its caret blinks; what it holds is told apart by its value)."""
+    try:
+        from PIL import Image, ImageDraw
+
+        small = shot.image.convert("L")
+        if skip is not None and skip.rect[2] > 0 and skip.rect[3] > 0:
+            x, y, w, h = skip.rect
+            ImageDraw.Draw(small).rectangle((x, y, x + w, y + h), fill=0)
+        return bytes(v >> 4 for v in small.resize((48, 30), Image.BOX).tobytes())
+    except Exception:  # noqa: BLE001 - no picture to compare: the controls alone tell
+        return b""
+
+
+def _focused_field(shot: Shot) -> Element | None:
+    e = shot.focus
+    return e if e is not None and e.role in _FIELDS and not e.secure else None
+
+
+def _fields(shot: Shot) -> list[Element]:
+    """The window's text boxes, with the one that has the focus wherever it sits."""
+    out = [e for e in (shot.table.elements if shot.table is not None else ()) if e.role in _FIELDS]
+    own = _focused_field(shot)
+    return out if own is None or _field_key(own) in {_field_key(e) for e in out} else [*out, own]
+
+
+def _field_key(e: Element) -> tuple:
+    return e.role, e.automation_id, consent.fold(e.name), e.rect[0] // 8, e.rect[1] // 8
+
+
+def _inside(inner: tuple, outer: tuple, margin: int = 12, share: float = 0.6) -> bool:
+    """Does ``inner`` lie mostly in ``outer`` (x, y, w, h; a little larger is fine)?"""
+    x0, y0 = max(inner[0], outer[0] - margin), max(inner[1], outer[1] - margin)
+    x1 = min(inner[0] + inner[2], outer[0] + outer[2] + margin)
+    y1 = min(inner[1] + inner[3], outer[1] + outer[3] + margin)
+    area = inner[2] * inner[3]
+    return area > 0 and x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) >= share * area
+
+
+def _around(image: Any, at: tuple[int, int], reach: int = 14) -> Any:
+    x, y = at
+    return image.crop((max(0, x - reach), max(0, y - reach), min(image.width, x + reach), min(image.height, y + reach)))
 
 
 def _state_line(e: Element) -> str:
@@ -905,16 +1874,23 @@ def _key_name(key: Any) -> str:
     return _KEY_ALIASES.get(low, low)
 
 
+def _done_question(job: str) -> str:
+    return (f"The user asked: {job!r}. Comparing BEFORE (when the job started) with NOW, is this job "
+            "completely done as asked? Judge only what you see.")
+
+
 def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = "low", *,
-                  usage: Usage | None = None) -> Checker:
-    """The done-check: the same yes / no / unsure question ``check`` asks, before and after the job."""
+                  usage: Usage | None = None, decider: Callable[[], Any] | None = None) -> Checker:
+    """The done-check: the same yes / no / unsure question ``check`` asks, before and after the job.
+
+    With ``decider`` the decision model is asked first (``decided_done``). Only its sure yes counts, with nothing to say
+    why; anything else goes to the slower model, whose word it then is, as without one. ``slow`` on the result is that
+    slower check alone, for a job that the decision model itself called finished."""
     from .live.base import close_stream
     from .live.prompt import check_messages, parse_check
 
-    async def check(job: str, before: Shot, now: Shot, state: str) -> tuple[str, str]:
-        question = (f"The user asked: {job!r}. Comparing BEFORE (when the job started) with NOW, is this job "
-                    "completely done as asked? Judge only what you see.")
-        messages = check_messages(question, _jpeg(now), state=state, before=_jpeg(before))
+    async def slow(job: str, before: Shot, now: Shot, state: str) -> tuple[str, str]:
+        messages = check_messages(_done_question(job), _jpeg(now), state=state, before=_jpeg(before))
         provider = make_provider(spec)
         reply = ""
         try:
@@ -936,7 +1912,37 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
                 pass
         return parse_check(reply)
 
+    if decider is None:
+        return slow
+
+    async def check(job: str, before: Shot, now: Shot, state: str) -> tuple[str, str]:
+        from .live.judge import DONE_YES_AT
+
+        sure = await decided_done(decider, job, before, now, state)
+        return ("yes", "") if sure is not None and sure >= DONE_YES_AT else await slow(job, before, now, state)
+
+    check.slow = slow  # type: ignore[attr-defined]
     return check
+
+
+async def decided_done(decider: Callable[[], Any], job: str, before: Shot, now: Shot, state: str) -> float | None:
+    """P(the job is done) by the decision model, from both pictures and the text read from the window now; None when
+    there is no such model or it did not answer in time."""
+    from .live.judge import Evidence, ask_decision
+
+    try:
+        backend = decider()
+        if not measured(backend):
+            return None
+        ev = Evidence(question=_done_question(job), now=_jpeg(now), before=_jpeg(before), state=state)
+        got = await asyncio.wait_for(ask_decision(backend, ev), DECIDED_S)
+    except Exception as exc:  # noqa: BLE001 - the slower check does it then
+        log.info("screen job: the quick check did not answer (%s)", type(exc).__name__)
+        return None
+    if got is None:
+        return None
+    log.info("screen job: quick check %.3f (%.0f ms)", got[0], got[2])
+    return got[0]
 
 
 def _jpeg(shot: Shot) -> bytes:

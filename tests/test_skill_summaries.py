@@ -136,11 +136,13 @@ def test_the_language_asked_for_then_the_conversations_then_voxlings(asked, sett
         == name
 
 
-def test_at_most_four_at_a_time(model):
+def test_all_of_one_job_at_once_and_never_more(model):
+    """Ten documents is the most one job makes (``chains.MANY_MAX``): their summaries are asked for together (four at a
+    time made six take 22 s on 24 Dec 2026). More than that waits."""
     model.delay = 0.05
-    out = run(summarize.summarize([(f"S{i}", f"story {i}") for i in range(10)], CTX))
-    assert all(out) and len(model.requests) == 10
-    assert model.peak == summarize.CONCURRENCY == 4
+    out = run(summarize.summarize([(f"S{i}", f"story {i}") for i in range(14)], CTX))
+    assert all(out) and len(model.requests) == 14
+    assert model.peak == summarize.CONCURRENCY == 10
 
 
 def test_one_that_times_out_or_fails_is_none_and_the_others_are_kept(model, monkeypatch):
@@ -272,9 +274,15 @@ def test_six_stories_found_opened_read_summarised_and_made_into_six_documents_in
     # each story's own text went to the model, with its headline, and nothing else
     assert sorted(re.search(r"story (\d)", t).group(1) for t in model.texts()) == [str(i) for i in range(6)]
     assert {t.split("\n", 1)[0] for t in model.texts()} == set(TOP6)
-    # each document holds the summary and the story's address
-    docs = com.running[office.WORD].docs
-    assert len(docs) == 6
+    # each document holds the summary and the story's address, and is a file: Word was not started
+    from voxling.skills import docx_write
+
+    assert com.running.get(office.WORD) is None
+    for p in data["paths"]:
+        n = Path(p).stem[-1]
+        assert [t for _s, t, _r in docx_write.read_paragraphs(Path(p))] == [
+            f"Summary of story {n}", f"What story {n} says, in short.", f"One point of story {n}.",
+            story_url(site, int(n))]
 
 
 def test_arabic_summaries_when_the_user_speaks_arabic(com, runner, word_docs, site, browser_and_strip, model):
@@ -285,13 +293,16 @@ def test_arabic_summaries_when_the_user_speaks_arabic(com, runner, word_docs, si
     assert all(re.fullmatch(r"ملخص الخبر \d", Path(p).stem) for p in out["data"]["paths"])
 
 
-def test_the_save_place_is_asked_before_anything_is_opened(com, runner, word_docs, site, browser_and_strip, model):
+def test_the_save_place_is_asked_before_anything_is_opened_or_made(com, runner, word_docs, site, browser_and_strip,
+                                                                  model, tmp_path):
+    """The question comes at once, and nothing the user can see changes before the answer: no tab, no file. (What
+    is found, read and summarised meanwhile is in ``tests/test_docs_speed.py``.)"""
     browser, strip = browser_and_strip
     runner.drafts = DraftTracker(REQUEST)
     asking = call(runner, ARTICLES, count=6)
     assert asking["status"] == ASKING and asking["data"]["needs_place"] is True
     assert "call web.articles_to_docs again with the same arguments" in asking["summary"]
-    assert strip.launches == [] and browser.reads == 0 and model.requests == []
+    assert strip.launches == [] and not list(tmp_path.rglob("*.docx")) and com.running.get(office.WORD) is None
     assert runner.drafts.save.hear("your Voxling folder")
     done = call(runner, ARTICLES, count=6)
     assert done["status"] == DONE and done["data"]["made"] == 6 and len(strip.launches) == 1
@@ -323,7 +334,7 @@ def test_continue_after_the_documents_makes_nothing_twice(com, runner, word_docs
     again = call(runner, ARTICLES, count=6)
     assert again["ok"] and again["data"]["made"] == 6, again["summary"]
     assert len(model.requests) == 6  # the summaries made before are used again, not asked for again
-    assert len(com.running[office.WORD].docs) == 6  # and no document is made twice
+    assert len(list(Path(first["data"]["paths"][0]).parent.glob("*.docx"))) == 6  # and no document is made twice
 
 
 def test_without_a_text_model_it_is_the_two_call_way_as_before(com, runner, word_docs, site, browser_and_strip):
@@ -441,7 +452,7 @@ def test_mail_with_a_summary_of_the_excel_file_in_the_body(home, model):
     assert fakes.names() == ["files.find", "web.mail_draft"]
     draft = fakes.args("web.mail_draft")
     assert draft == {"service": "gmail", "to": ["sam@example.com"], "subject": "Sales",
-                     "body": "Sales file\nSales rose from 1200 in January to 1350.5 in February.",
+                     "body": "## Sales file\n\nSales rose from 1200 in January to 1350.5 in February.",
                      "attachments": [str(book)]}
     sent = model.texts()[0]
     assert "Sales.xlsx" in sent and "Jan\t1200\t2026-01-15" in sent and "Chart: Monthly sales (line chart)" in sent
@@ -462,7 +473,8 @@ def test_the_users_own_words_come_first_then_each_files_summary(home, model):
                                "summary": True, "language": "fr"})
     assert out["ok"], out["summary"]
     body = fakes.args("web.mail_draft")["body"]
-    assert body.startswith("Hi Sam,\n\nSummary of story x\n")
+    assert body.startswith("Hi Sam,\n\n## Summary of story x\n\nWhat story x says, in short.\n\n- One point"), \
+        "a heading for each document, then its own paragraphs and points"
     assert body.count("Summary of story x") == 2
     assert fakes.args("files.read") == {"path": str(notes)}
     assert all("Write in French" in s for s in model.systems())
@@ -576,7 +588,7 @@ def test_the_mail_arguments_live_sends_are_put_right_before_they_are_checked(hom
     assert fakes.args("files.find")["name"] == "*Sales*xlsx*"
     draft = fakes.args("web.mail_draft")
     assert draft["service"] == "gmail" and draft["to"] == ["sam@example.com", "kim@example.com"]
-    assert draft["body"].startswith("Summary of story x") and draft["attachments"] == [str(book)]
+    assert draft["body"].startswith("## Summary of story x\n\n") and draft["attachments"] == [str(book)]
 
 
 def test_summarize_true_on_the_articles_is_what_they_do_anyway_and_false_only_reads():

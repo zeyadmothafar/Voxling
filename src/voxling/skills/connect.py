@@ -40,8 +40,9 @@ POLL_S = 0.5
 
 # Voxling's Settings pages, by key (``ui.settings.PAGES``), and the names people say for some.
 SETTINGS_PAGES = ("conversation", "models", "spending", "voice", "shortcuts", "safety", "connections", "apps",
-                  "workflows", "privacy", "general", "advanced", "about")
+                  "workflows", "people", "privacy", "general", "advanced", "about")
 _PAGE_WORDS = {"your key": "models", "key": "models", "api key": "models", "model": "models",
+               "contacts": "people", "people list": "people", "guests": "people",
                "connection": "connections", "cost": "spending", "costs": "spending", "limits": "spending",
                "permissions": "apps", "shortcut": "shortcuts", "hotkeys": "shortcuts"}
 

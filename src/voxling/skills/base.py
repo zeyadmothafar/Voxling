@@ -220,6 +220,7 @@ class SkillContext:
     # The user's request as heard (casefolded; the runner's record), "" when not known: a calendar the words name,
     # and the files a document skill may touch without asking (the ones the request names).
     request: str = ""
+    lines: tuple[str, ...] = ()  # the same request line by line, the newest last: what the user asks for now
 
     def known_folder(self, name: str) -> Path:
         """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""
@@ -416,7 +417,10 @@ SKILL_MODULES: tuple[str, ...] = (
     "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "chart_layout", "progress", "runner", "summarize", "undo",
+NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
+                                     "counted", "end_state", "event_form", "event_words", "google_calendar", "guests",
+                                     "mail_translate",
+                                     "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "undo",
                                      "web_results", "when", "xlsx_text")  # the machinery, not skills
 
 _loaded = False

@@ -509,6 +509,29 @@ def test_esc_twice_stops_the_answer_being_written():
     run(main())
 
 
+def test_a_reply_to_a_cough_is_cut_and_says_whether_there_was_one():
+    """The session waits for the end of a reply it cut, and for nothing when there was none."""
+
+    async def main():
+        gate = asyncio.Event()
+        chat = ScriptChat(["Bless you! Shall I go on?"], gate=gate)
+        hearing, voice, detector = FakeHearing(["Achoo"]), FakeVoice(), ScriptDetector()
+        backend = claude_backend(chat, hearing, voice, detector)
+        h = talk_harness(backend)
+        await h.session.start()
+        assert backend.cut_reply() is False
+        await speak_line(h, detector)
+        await until(lambda: len(chat.calls) == 1)
+        assert backend.cut_reply() is True
+        await until(lambda: chat.closed == 1)
+        gate.set()
+        await asyncio.sleep(0.05)
+        assert voice.said == [] and backend.cut_reply() is False
+        await h.session.stop("user")
+
+    run(main())
+
+
 def test_a_reminder_that_arrives_while_the_answer_is_coming_is_not_passed_on():
     async def main():
         gate = asyncio.Event()

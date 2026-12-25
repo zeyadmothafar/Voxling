@@ -520,8 +520,10 @@ class Brain:
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
         from ..core.commands import parse_line
-        from ..core.instant import describe_instant
+        from ..core.instant import WITHOUT_SKILLS, describe_instant
 
+        if not getattr(self.d.settings, "skills_enabled", True):
+            lines = [WITHOUT_SKILLS.get(line, line) for line in lines]
         ctx.user_directed = True
         self.d.events.state("working", "")
         ctx.window = await asyncio.to_thread(self.d.shell.foreground)
@@ -1317,8 +1319,8 @@ def _record_proof(ctx: TurnContext, cmd: Command, res: Any, *, skill_out: dict |
         verdict = skill_verdict(skill_out)  # a read-back that saw no change counts, even on a failed step
         if verdict is not None:
             proof.change(verdict)
-    elif cmd.acts and not literal and getattr(res, "ok", False):
-        proof.change(False)
+    elif cmd.acts and not literal and (getattr(res, "ok", False) or getattr(res, "sent", False)):
+        proof.change(False)  # one that raised after it was sent may have changed something too
 
 
 _CHANGING_VERBS = frozenset({"click", "double", "drag", "type", "press", "open"})

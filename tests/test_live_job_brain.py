@@ -195,12 +195,20 @@ def test_a_job_that_asks_the_user_goes_on_from_there_with_the_answer():
 def test_the_hand_off_rules_replace_the_lines_that_keep_steps_on_the_live_model():
     normal = system_instruction("background", "en", "files.find: find files")
     brain = system_instruction("background", "en", "files.find: find files", job_brain=True)
-    assert "faster than handing them over" in normal and "faster than handing them over" not in brain
+    one = "One plain step on a control you can name (press OK, scroll, type a line) you do with act"
+    assert one in normal and one not in brain
+    # Nothing in either tells the live model to click its way through an app no skill covers.
+    for text in (normal, brain):
+        assert "even several steps" not in text and "Use act for everything" not in text and "For a form" not in text
+    assert "typing and then pressing something in an app no skill covers" in brain
+    assert "jobs of several steps inside one window" in normal and "jobs of several steps inside" not in brain
     assert "Only a job that really spans several apps" in normal
     assert "Only a job that really spans several apps" not in brain
     assert BRAIN_ACT in brain and BRAIN_TALK in brain and BRAIN_ACT not in normal
     specs = {t.name: t for t in tool_specs(["files.find"], job_brain=True)}
     assert specs["task"] is BRAIN_TASK and "one step" in specs["skill"].description
+    assert "Only for one plain step" in specs["act"].description
+    assert "Only for one plain step" not in {t.name: t for t in tool_specs(["files.find"])}["act"].description
     assert tool_specs(["files.find"])[0].name == tool_specs(["files.find"], job_brain=True)[0].name
 
 

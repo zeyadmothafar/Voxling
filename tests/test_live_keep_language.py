@@ -118,8 +118,8 @@ def test_a_drift_into_arabic_is_caught_and_corrected_once(caplog):
 
     with caplog.at_level(logging.INFO, logger="voxling.live"):
         run(main())
-    fixes = [r.getMessage() for r in caplog.records if "corrected it" in r.getMessage()]
-    assert fixes == ["live: Voxling spoke Arabic, not English; corrected it (1 of 2)"]
+    fixes = [r.getMessage() for r in caplog.records if "not played" in r.getMessage()]
+    assert fixes == ["live: Voxling spoke Arabic, not English; not played (1 since the last right answer)"]
     timing = [r.getMessage() for r in caplog.records if r.getMessage().startswith("request timing:")]
     assert any("lang_fixes=1" in line for line in timing)
     assert all("lang_fixes=" in line for line in timing)
@@ -132,7 +132,7 @@ def test_a_correction_while_a_step_runs_goes_with_its_result():
         await _english_conversation(h)
         step = h.session._tool_tasks["s1"] = asyncio.get_running_loop().create_future()  # a step is running
         h.backend.push(LiveEvent("transcript_out", text=SPOKE_ARABIC))
-        await until(lambda: h.session._lang_pending)
+        await until(lambda: h.session._drift_note)
         assert not _texts(h, "[Voxling] You are speaking")
         step.set_result(None)
         out = await call_tool(h, "say", call_id="s2", text="done")
@@ -227,9 +227,8 @@ def test_with_no_language_known_yet_nothing_is_corrected():
 def test_the_rule_says_writing_another_language_is_not_a_switch_everywhere():
     content = "is never a request to change the language you speak"
     for language in ("", "en", "ar"):
-        for fallback in ("", "en", "ar"):
-            assert content in language_rule(language, "match", fallback)
-    assert content in system_instruction("background", "", fallback="ar")
+        assert content in language_rule(language, "match")
+    assert content in system_instruction("background", "")
 
 
 def test_the_cascade_gets_the_rule_and_the_note_joins_the_users_line():

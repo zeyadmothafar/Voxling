@@ -19,6 +19,147 @@ draft releases.
   five languages. It does less than the Windows version, and nobody has tried
   this version on a real Mac yet. `docs/macos-preview.md` lists what works.
 
+- **Invite people by name.** "Create an event called Budget review on Friday
+  at 7 pm and invite Sara and omar at example dot com": Voxling takes an
+  address you gave as it is, looks a name up in your own people list
+  (Settings > People: add, change, remove, or paste several lines at once),
+  then in Google Calendar's own suggestions, and otherwise asks you. It never
+  makes an address up, and a name that fits two people is never taken
+  silently. Before anything with a guest is saved you get one card with the
+  event and every guest: the name you said, the whole address, where it comes
+  from, and whether an invitation is emailed. You can type or paste an address
+  on the card for a guest who is unknown or wrong, without starting again. The
+  card comes even when everything is allowed, and it does not take the
+  keyboard from the app Voxling is working in. After saving, the event is read
+  again and its guests are compared with what you approved; a difference is
+  told plainly. The same list and the same card come before a meeting in
+  Outlook or Teams, where you still press Send yourself. The people list stays
+  on this PC. Guests are invited only when you press Yes on the card: nothing
+  you say or type approves it. Spoken approval of guests is off, by decision,
+  after four reviews each found a way for words that were no yes to everyone
+  to invite all of them. When you say yes, the card stays, nothing is saved,
+  and Voxling tells you once to press Yes on the card. A plain no takes the
+  card away, and so does anything that asks for a change ("just Sara", "that
+  one", another day or time, another person): Voxling goes on with what you
+  said and shows a new card. Whatever else you say while you look for the
+  card ("ok I will", "one second", "I pressed it") leaves it up, and "where
+  is it?" gets one sentence that says where the card is. Enter in an address
+  box on the card is no longer a yes: only the button is, and it invites
+  what the card held when you pressed it. While an address is missing,
+  Voxling tells you to type it first. A new event's form is read before it
+  is saved: when the calendar has put another address in a guest's place, it
+  is not saved and nobody is invited. Taking a guest out still needs no
+  card, since no invitation goes: Voxling now tells you exactly who was
+  taken out, by the whole address. The event that is saved is the one the
+  card showed: its day and time are worked out once, when you ask, and not
+  again when you press Yes (a card left up for a minute, or over midnight,
+  used to save a later minute or day). On the pages of Google Calendar,
+  Outlook and Teams, which Voxling tells by the page's address or by the
+  event's form in the app, a job on the screen does not type, paste, drag or
+  pick a guest in the guests field, and does not type through several fields
+  with one text that holds a Tab: it is sent to the calendar step and its
+  card instead. Voxling does not open a calendar link that carries guests.
+  This holds under any setting, and it is the direct route only: a guest who
+  gets onto a page some other way is not yet stopped when the page is saved.
+  Ordinary work on those pages (a description of several lines, a start
+  time, any key, saving an event that already has guests) is not held up,
+  and on a page Voxling cannot tell for sure the rule does nothing. A new
+  guest for an event that is already in Teams or Outlook is not added for now:
+  Voxling says so. Whatever starts the step (a request by voice, a job in
+  the background, a workflow, Allow everything), the same card comes, and
+  without the press of its button nothing with a guest is saved. What you
+  typed on the card is kept for the next card of the same event, unless you
+  said that it was wrong. The Yes button invites exactly what the card shows
+  and its question names. An address
+  counts as yours only when you said or typed it; one that came from
+  anywhere else is offered on the card for you to choose, never taken, and
+  never picks between two people of one name. The history of a job no longer
+  keeps a guest's address beyond what you said yourself. A single word that is
+  not someone's first name ("Omar" for Sara Omar) is offered, not taken. The
+  card's "Yes" can be pressed a moment after it comes up, so a click meant
+  for the app underneath approves nothing. Tried on stand-in pages; in the
+  real Google Calendar only the look-up of a made-up name was tried, and
+  nothing with a guest was saved there.
+- **Summaries in Word documents, and the email after them, take seconds.** "Open
+  the top six news articles, summarise each into its own Word document, then
+  email them" took 47 seconds for the documents and 19 more before the email
+  opened. Now the six documents take about 6 seconds, and the email opens at
+  once. The summaries of news stories and web pages are written by the fast
+  model of your own AI service, all at the same time, and your main model is
+  asked only for one that did not come. Spreadsheets and attached files are
+  still summarised by your main model, which does that better. Several Word
+  files are written directly, without starting Word; they look the same, and
+  open in Word only when you ask to see them. One document alone opens in Word,
+  as before. The email uses the summaries already written instead of reading
+  the documents back. And Voxling asks for the news site and the place to save
+  in one question; when only the place is missing, it already reads and
+  summarises while you answer, and stops that at once if you say stop or ask
+  for something else.
+- **Guests, place and description of a Google Calendar event by asking.** "Add
+  name at example dot com to the dummy event" now adds the guest on the event's
+  own page in a few seconds, instead of clicking through the screen for a
+  minute. An address you say aloud is written out ("at", "dot", "underscore",
+  "dash", in all five languages) and read back to you. When Voxling is not sure
+  of it, it asks you once to spell or type it, and it never guesses. Before a
+  guest is added, Voxling asks you once, with every address in the question,
+  also when everything is allowed: the event goes on that person's calendar.
+  The question says whether an invitation is emailed; say "without sending an
+  invitation" and none goes. Taking a guest out, setting the place or the
+  description, and "open the event" work the same way. To take a guest out,
+  only that guest's own Remove is pressed: the button on their line that
+  names them, never one beside it that takes something else off the event.
+  When a press leaves the guest listed, Voxling tries that same button once
+  more and then the Enter key on it; if the guest is still there, nothing is
+  saved and Voxling tells you that the event's page is open. Words said before a spoken
+  address ("please add bob at example dot com") are never written into it:
+  Voxling asks you to spell it. A guest is told by the
+  whole address, and only that address on the event's page counts as added. A
+  description of several lines is typed line by line, and the typing ends when
+  the focus has left its box. In Teams and Outlook the event is still moved or
+  renamed by Voxling, which says that guests, place and description are not
+  done there yet; no screen job is ever told to press Send.
+
+- **The caption follows the voice.** Voxling's words now appear above the orb one
+  by one as you hear them, instead of a sentence at a time. They stop when the
+  voice pauses or you talk over it, words already there stay where they are,
+  and Arabic grows from the right. The panel and screen readers still get whole
+  sentences.
+
+- **See which Voxling is running.** Started from the code, Voxling says "Test
+  version" and its commit in the tray icon's tooltip and in Settings, so it is
+  not mistaken for the installed one.
+- **Clicking through an app is about twice as fast.** On the screen, a small
+  fast model now takes the plain steps ("Notifications", that switch, "Apply")
+  when it is sure of them, and the bigger model takes the rest. Deleting an
+  event in the calendar takes about 10 seconds instead of 25. Deleting,
+  sending, paying and signing in ask you exactly as before, and nothing is
+  called done before it is checked. It needs a Gemini key; without one, screen
+  jobs work as they did.
+
+- **The same for Google Calendar.** Deleting, moving and renaming an event now
+  works directly in Google Calendar in Chrome, Edge or Brave, in seconds
+  instead of a click at a time. When it is not open, Voxling opens it on the
+  right day and says so. Other people in the event get no email unless you ask
+  for it.
+- **Delete, move or rename a calendar event by asking.** "Delete the dummy
+  event today at 10 pm" finds it in Teams or Outlook, asks you once, removes it
+  and looks at the calendar again before saying it is gone. For a repeating
+  event it asks whether you mean this one or all of them, and it tells you
+  first when other people would get a cancellation.
+- **One question for one action on the screen.** Your yes to a deletion now also
+  answers the app's own "are you sure?" and a second try. Anything else still
+  asks. Screen jobs also back out of a text box they opened by accident, go on
+  properly after you say "continue", and are faster.
+
+- **Voxling only does what you asked for, and asks when you want a say.** A
+  question gets an answer, never a job left over from an earlier conversation.
+  Say "suggest a website and then open the top six stories" and Voxling offers
+  two or three, waits for your choice, then does the whole request without
+  asking again for anything you already said. This works for any job, not only
+  the news. "Open the news" with no site named asks once which one you want,
+  unless a news page is already in front or your preferences name one. Say "you
+  pick" and it picks.
+
 - **A damaged file no longer resets Voxling.** Your settings, workflows,
   personal memory and connections each have a copy beside them. When a file is
   damaged (a power cut, a full disk) Voxling restores it from the copy, keeps
@@ -56,7 +197,7 @@ draft releases.
   name: a Teams meeting form, an Outlook event, or Outlook on the web and
   Google Calendar in your browser. Voxling works out the day and time from your
   own words (in any of its languages) and says them back exactly. It never
-  clicks through the calendar and never sends an invitation.
+  clicks through the calendar and never sends an invitation without your yes.
 - **Requests of several steps go to a stronger model.** The voice now hands any
   request of two or more steps to your typed-request model, which plans and
   runs every step with the same questions and checks and then gives one
@@ -164,6 +305,370 @@ draft releases.
 
 ### Fixed
 
+- **Teams events are made in the Teams you are looking at.** With the Teams
+  calendar open in a browser tab, "on my Teams calendar" opened the form in the
+  Teams app behind it, or a new tab that ended on a Teams landing page. Voxling
+  now uses the Teams in front. In a browser tab it presses the calendar's own
+  "New event", fills the form in, saves it and finds the event on its day, with
+  no new tab. "In the Teams app" and "on the web" still decide when you say so.
+  A page that is only about Teams does not count, and Outlook is as it was.
+- **You hear how a Teams event ended in about 25 seconds.** It could take a
+  minute: Voxling looked at the calendar five times in the same way, and a check
+  right after looked again. Now a look that fails is not repeated and says why,
+  a check right after uses what was just seen, and a Teams window that is still
+  loading is no longer taken for "no Save button" or "the form closed". After
+  pressing Save, Voxling always waits to see the form close. When it stays open
+  you hear that it is not known whether it saved, and the event is never made a
+  second time.
+- **A Teams form that is slow to read is still read, and its Save is found.**
+  A first check against the real Teams showed two things the test pages did not
+  have. In the Teams app the form could not be read at all, because the window
+  was too big to read in the time allowed. And in a browser the form read right,
+  but no button called Save was found, and Voxling gave up at once. Now a window
+  like that is read from its page instead, Save is also found when it is a menu
+  item, has a shortcut after its name or shows a moment after the fields, and
+  Voxling looks for it for a few seconds. The Calendar button is no longer
+  pressed while a new event's form is open. Not yet confirmed on the real Teams.
+- **Voxling opens the Teams calendar when its button ignores a press.** A second
+  check against the real Teams made the event, and then the Calendar button
+  took Voxling's press four times and nothing happened, so the event could not
+  be confirmed. Voxling now says the calendar opened only after reading one,
+  and when it does not open you hear once that the Calendar view did not open.
+  (For a while on this branch Voxling clicked the button inside the Teams
+  window; it no longer clicks anything there, see "Voxling sends no clicks into
+  Teams" below.)
+- **A saved Teams event is confirmed, and "+2 more" no longer stops Voxling
+  from saying whether an event is there.** In a third check against the real
+  Teams the event was made, found and deleted, and Voxling still said that it
+  could not confirm the save and could not tell whether the event was gone.
+  The new event did not show on its week for seven seconds, and the calendar
+  has a "+N more" somewhere in every week. Now Voxling turns to the next week
+  and back once while it waits, and looks at the day once more before it gives
+  up. A "+N more" that is proven not to hide the event (above the hours, under
+  another day) is left out of it. When events of that day may be folded away,
+  Voxling opens the Day view, which shows them all, before it says "not there".
+  Not yet confirmed on the real Teams.
+- **Voxling answers about an event only from the day you asked about.** An
+  independent review of the Teams calendar work found four ways it could go
+  wrong, before any of them was seen in the real Teams. One was the click that
+  Voxling then sent into the Teams window for a button that ignores a press
+  (it sends none now, see below). Voxling presses nothing and changes no view
+  while a question or a form is open. An event behind "+1 more" could be
+  called "not on the calendar" when another meeting followed straight after
+  it: now Voxling opens the Day view,
+  or says that it does not know. "It is gone" after Delete waits its moment
+  also on a day that has a "+N more". And after turning to the next week and
+  back, Voxling makes sure the calendar shows your day before it answers, and
+  brings it back when it does not. It also puts the calendar back into the
+  view it had (the week, say), unless the Day view is what shows your event,
+  and tells you in a few words when the view stays changed. Not yet tried on
+  the real Teams.
+- **Voxling sends no clicks into Teams.** For a button that ignored a press,
+  Voxling used to send a mouse click into the Teams window. Three independent
+  reviews each found a way for such a click to land on something else, and the
+  third found one that can not be closed: a layer the page hides from screen
+  readers got every such click in real browsers. So this is a decision, not a
+  repair: Voxling no longer sends any mouse click into Teams or into a browser
+  for the calendar, anywhere. It opens the Teams app's Calendar with Teams' own
+  link, and presses the Calendar button, next and previous and the calendar's
+  views only by the action the button itself offers. Where that does not open
+  the calendar, Voxling says that it could not open the Calendar view without
+  clicking; a new event is then reported as saved but not seen there, never as
+  failed. Not yet tried on the real Teams.
+- **Teams' Calendar from another view, without a click.** With Teams on its
+  Chat or Calls view a new event was saved and then "could not be seen on the
+  calendar": Teams' Calendar button answered a press and did nothing. In real
+  browsers a button that stays pressed takes its Toggle and ignores a press, so
+  Voxling now asks the Calendar button for each of its own actions (press,
+  Toggle, Select, Expand), does the same for the box around the button, and
+  gives a Teams that was handed its Calendar link more time to draw its
+  calendar. Still no mouse click and no key is sent. Not yet tried on the real
+  Teams.
+- **Deleting a Teams event answers Teams' question once.** Teams asks "Delete
+  event?" and Voxling pressed its Delete, then one more thing called Delete on
+  the page behind it, which Teams answered with an error, so a deletion that
+  had worked counted as doubtful. The answer is now the button beside the
+  question's own Cancel, and nothing else of that name is pressed after it.
+- **Voxling presses nothing in the calendar while something is open over it.**
+  One press of the look went past that rule and reached the Calendar button
+  behind an open dialog. Every press now goes through the same gate, which also
+  holds for anything Windows itself calls a dialog and for a message with its
+  buttons, in any language, or an open list that lies over the calendar's
+  events or its toolbar. (A first version of this held for the real Teams
+  calendar with nothing open, so nothing could be made there; a menu, a list
+  or a notice that is part of the page itself no longer counts.)
+  The Calendar button must be a button in Teams' own bar: a channel tab called
+  Calendar or a "Next week" button on a card is never pressed. When Teams shows
+  a message after Voxling asked for its calendar, Voxling says so and stops.
+- **A look at the Teams calendar ends within its time and leaves the calendar
+  as it found it.** The same review timed the looks with real waits: the first
+  look after Save, which has 9 seconds, took up to 14.5, and making an event
+  took 26 seconds where 25 is the limit. On a calendar that was slow to move,
+  one look pressed "next week" ten times and left the calendar two weeks away
+  without a word. A look now reads nothing that would not be read in time,
+  keeps back the seconds it needs to put the view back, presses
+  nothing on top of a press that has not shown yet, and gives a calendar that
+  does not answer two presses and no more. Afterwards the calendar is on the
+  day you asked about or where it was, in the view it had; when it is not,
+  Voxling tells you where it is. A view you chose yourself while Voxling was
+  looking is left alone, and a Day view that Voxling opened for an event it
+  found is put back after you delete that event. Not yet tried on the real
+  Teams.
+- **"Is it there?" is no longer answered with yesterday's event.** When a
+  calendar names the new days at once and draws their events a moment later,
+  Voxling could read the event of the day before under the new day's heading
+  and say that it is there. An event that stood at that very place before the
+  calendar moved now has to still be there half a second later.
+- **A new Teams event that shows on another day is told.** The first check of
+  Teams in a real browser pressed Save, saw the form close, did not see the
+  event on its day and said only that it could not be confirmed, while the
+  week had an event of exactly that name. Voxling now says on which day and at
+  what time the calendar shows one, and moves it to its day when it is sure
+  that it is the new one. Why the real Teams showed it elsewhere, or whether
+  Voxling misread its day, is not known yet; the next check writes it down.
+- **Events hidden above the hours are told apart in Brave too.** In Brave the
+  proof that a "+1 more" stands above the hours of the day failed by a few
+  pixels, so a day with an all-day event more read as "may be hidden" where
+  Chrome and Edge said "not there".
+- **Deleting a Teams event takes fewer steps.** A fourth check against the real
+  Teams made an event, confirmed it and deleted it. The deletion took almost
+  11 seconds: Voxling pressed the event three times where once is enough,
+  waited more than a second for a Delete in a menu that has none, and pressed
+  the word "Delete" once more after Teams had already taken the answer. All
+  three are gone, which should take about four seconds off; that has not been
+  timed on the real Teams yet. A new event was not on the Teams calendar for
+  about ten seconds, and it is not known yet whether it comes by itself or
+  only when the week is shown again. Voxling now notes, second by second, when
+  it first sees the event, so the next check can tell, and when it looks at
+  the day once more it waits for the event instead of reading once. The check
+  can also read the Teams calendar without making or pressing anything, to
+  find out why its weeks read as if they hid events.
+- **"Open the calendar on Friday", "show me that day."** Voxling brings Teams,
+  Outlook on the web or Google Calendar to that day in a few seconds.
+- **Less waiting before and after a job.** When you ask for something that one
+  skill makes (an event, an email with its files, documents from articles), the
+  work now starts as soon as Voxling has understood you: in trials about 0.3
+  seconds after your last word, where it used to wait 2 to 3 seconds for its
+  planning model to name a step your words had already named. You hear the result
+  within about a second of the work being done, instead of 2 to 3 seconds later.
+  It ends that quickly only when the result was read back and Voxling's decision
+  model agrees that it is everything you asked for; otherwise the planning model
+  reads the result first, as before. Jobs of several steps lose the wait at
+  their end in the same way. The window in front is now read while you speak,
+  so a job waits half a second at most for it.
+- **Fewer jobs fail on a bad moment of the network.** A planning request that
+  fails before Google answers (the network changed, or Google was busy) is asked
+  once more. One that Google does not start to answer within 4 seconds is sent
+  a second time, at most once in a job and about once in ten requests, and only
+  on the standard planning model. When the planning model cannot be reached
+  after a step has run, you are still told what that step made.
+- **A dropped connection comes back in 2 to 3 seconds.** On 24 December it took
+  18: Voxling kept asking Google for the old session, which Google refused four
+  times. Now a new session that carries the conversation is ready beside the old
+  one and is used as soon as Google refuses, or after a second of waiting. What
+  you say while the connection is away is kept (up to 10 seconds) and heard when
+  it is back. A "yes" said in that time never answers a question Voxling asked
+  meanwhile, since you could not hear it: Voxling asks you again. A job that
+  keeps running meanwhile is not started a second time, and one that ended
+  meanwhile is told once and no longer also called unfinished.
+- **Reading text from the screen recovers by itself.** Two slow answers from
+  Windows, or one at start-up, used to switch it off until Voxling was started
+  again. Now it works again as soon as Windows answers. Reading a window's
+  controls is tried again when Windows refuses it at start-up.
+- **Forms on the screen: typed once, taken, and many times faster.** In an app
+  without a skill, Voxling typed a guest's address into the box again and again
+  and it never became a guest, until you stopped it after a minute or more. Now
+  it types, waits a moment for the page, picks the suggestion that is the typed
+  text (or presses Enter then, not before), and looks at what the box holds.
+  The same text is not typed into the same box again, and the same steps are
+  not done a third time: Voxling goes another way or stops and says what is in
+  the way. A whole form is filled from one look. On test pages, adding a guest
+  took 14 seconds instead of 94 and failing, and a new event 16 seconds instead
+  of 158 and failing.
+- **"Press Enter?" says what for, and is left out in a form's own boxes.** In
+  Teams every Enter after typing was asked about with the bare words "Press
+  Enter", also in the calendar's event form. The question now says what would
+  happen: "Send the message to …", or "Press Enter on …" where Voxling cannot
+  tell what Enter does. It is left out only where the keyboard is in a box
+  that is surely harmless: a search box, a recipients line, a subject, and a
+  calendar form's title, place, time and attendees. Everywhere else in a chat
+  or mail app it is asked as before, and an Enter that only picked a name no
+  longer makes Voxling forget the message it typed, so sending it is still
+  asked about.
+
+- **Changing an open email works the first time, and in seconds.** "Translate this
+  email to Arabic" could end with "could not be copied", the text of a new email
+  could need two pastes before it was right and still be called "not confirmed",
+  and attaching six files took 39 seconds. Voxling now waits until no other program
+  is at the clipboard before it copies or pastes, has a second way of copying, and
+  can still work from what the page shows when an email cannot be copied at all
+  (it then tells you that pictures, tables and colours are not kept). All the
+  files go in through one file window. The text a draft held before is kept for
+  the conversation, so "bring back the English one" or "undo that" puts it back
+  in a few seconds, without reading a file or asking a model. Reading an
+  email back from the page is much faster, and an Arabic numbered list is read
+  right. Voxling also reads the whole mail page far less often while it changes
+  an email (three or four times, not nine to thirteen), which was most of the
+  wait in Gmail.
+- **Reading a Gmail draft names the right recipients.** An email with nobody in
+  its To box was read as one to "collapsed" (the state of that box, not a
+  name), and your own address above the To line could be taken for a
+  recipient. Both are read as what they are now.
+- **Changing an email never costs you its text.** If you add to a draft after
+  Voxling changed it and then ask for another change, Voxling works from the
+  email as it is now: your words are translated with the rest, and "undo that"
+  brings your own text back. A text kept from one email never goes into another
+  one, also in the same browser window. When a change goes wrong and cannot be
+  undone, the text from before is kept and can be put back. An email with
+  pictures, tables or a quoted message that cannot be copied is left as it is,
+  not written again without them. A new email no longer lands in a draft you
+  already had open in another window. Two files with names alike are never
+  both called attached when one arrived. Your clipboard is put back after a
+  copy that brought no formatted text too, and nothing is typed into the
+  browser after a job ran out of time.
+- **A new Google Calendar event in another week is confirmed at once.** After
+  Save, Voxling waited six seconds on this week's page for an event that was in
+  next week. It now goes straight to the event's day.
+
+- **"The same on my Gmail calendar" makes the event there.** An event was made in
+  Teams and deleted again; asked for the same one in Google Calendar, Voxling said
+  "done" and had made nothing. What it did in one calendar no longer counts for
+  another, and it never deletes or changes an event when your last words ask for a
+  new one. "Gmail", "gcal" and "Google Calendar" all mean the same calendar now. A
+  yes to deleting an event in Teams does not count for one of the same name in
+  Google.
+- **A deleted event is seen to be gone in a full week.** When the calendar said
+  "+1 more", Voxling could not tell whether the event had gone. It now compares the
+  place where the event was with what is there afterwards. When the calendar has
+  changed in any other way, it still says that it could not check.
+- **After your yes, you always hear how it went.** You could press Allow, the
+  step ran, and Voxling said nothing. Now the voice tells you. If it stays
+  silent it is asked once more, and then the result appears above the orb: done,
+  not done, did not work, or done but Voxling could not check it. The same goes
+  for a no, for a step that takes long, and for two in a row. If you are already
+  talking, it is shown and not said over you, and it is never told twice.
+- **"Stop" just stops the voice.** Said while Voxling was only talking, it could
+  bring "No task is currently running to stop", or the answer simply went on. Now
+  there is silence, also for "stop talking", "خلاص", "para", "arrête" and "stop
+  maar". A question in the same breath is still answered, and "stop" during a job
+  stops the job as before.
+- **A deleted event is called deleted, even when the app reports an error.** Teams
+  can report an error for a button press that worked. Voxling then said that an
+  event could not be deleted when it was already gone. It now looks at the
+  calendar first and tells you what is there. The same holds for moving, renaming
+  and making an event, in Teams, Outlook and Google Calendar: an error never
+  makes Voxling delete twice or save the same event twice. When it can't read the
+  calendar, it says that it does not know.
+- **"One for each" gives you one for each.** Asked for a summary of six
+  articles, each in a Word document, Voxling could make one document with all
+  six and tell you that five were missing. It now knows the number from the
+  start, does not put several in one document unless you ask for that ("all in
+  one document"), and makes the missing ones itself before it tells you it is
+  done. Missing browser tabs and charts are made the same way. If one can't be
+  made, it says which one and why. You can also pause before the last words:
+  "... in a Word document on my desktop" still counts.
+- **Documents you already have are not made again.** Asked for an email with six
+  documents attached that were there already, Voxling could draft it well and
+  still tell you that the documents were missing. It now knows the difference
+  between things to make and things you only want to use: read, attach, send,
+  open, move or translate. That holds for documents, tabs, sheets, slides and
+  emails, in English, Arabic, Spanish, French and Dutch, and for a second request
+  you add while it works. "Make six documents and attach them" still makes six.
+- **A translated email is called done when it is done.** Voxling read every word of
+  the new text back from the page and could still say that it was not sure, only
+  because empty lines looked different. The words, headings, list points and the
+  direction now decide.
+- **A new event lands on the day you said, and Voxling saves it for you.** An
+  event for Friday could be saved on today's date in Teams while Voxling said
+  Friday. It now reads the day in the form before it saves, puts a wrong day
+  right, and looks at the calendar afterwards: the day it tells you is the day
+  the calendar shows. In Google Calendar it now saves the event too, instead of
+  leaving that to you; with guests it asks once first, because Google emails
+  them. "Create the same event on my Gmail calendar" needs no more than that.
+- **Voxling does not ask again for what you already told it.** When a job
+  stops half way and you say "continue", "try again" or "I signed in", it keeps
+  the folder, how many, the site and everything else you said, in all five
+  languages. A new request starts fresh. If you give the details while an
+  earlier try is still ending, Voxling does that instead of telling you what
+  was missing. When a site first wants to know that you are human, or shows a
+  cookie or sign-in page, Voxling says so, asks you to do it in the open tab,
+  and goes on when you say "continue".
+- **A cough no longer stops Voxling.** When you cough, sneeze, laugh, type or
+  close a door while it talks, its voice waits for a moment at most and goes on
+  where it was. Before, the rest of the answer was gone. "Stop", "wait" and
+  their like still stop it as fast as before, in every language; said much more
+  softly than Voxling itself talks, they may need saying twice. A cough no
+  longer disturbs a job either, and in the quiet it seldom starts an answer.
+- **Only words end an answer.** Some sneezes and coughs, most of all several in
+  a row, still sounded like a word: Voxling stopped, or said "Bless you" and
+  asked whether to go on. Now its voice pauses, and when no words come it goes
+  on with the same sentence and says nothing about the sound. This also holds
+  while it works on something for you. "Stop" and "shh" still make it stop.
+- **Finished work is not done twice.** After clicking through an app, Voxling
+  could take the finished job for unfinished and do it again, such as adding an
+  expense a second time, or tell you twice about a workbook it had saved. It now
+  compares your request with what was really done.
+- **Forms and new entries in any app are filled in reliably, and "done" is only
+  said once it shows.** "Add an expense of 42 dollars for Taxi and save it", in
+  an app Voxling has no special skill for, now goes to the part of Voxling that
+  sees the window and checks its own work. In about half of the tries it used to
+  click by itself and say "I've added it" too early. After its own clicks and
+  typing, Voxling now looks before you hear "done". Single steps ("press OK",
+  "scroll down") start as fast as before.
+- **A request is no longer lost when the voice says nothing.** Now and then
+  Google's voice model answers a request with nothing at all. Voxling used to
+  wait about 20 to 40 seconds and then say that nothing had changed. Now it asks once
+  more and then does the request itself, usually starting within 7 seconds,
+  with the same questions before anything risky. It answers a question in
+  writing above the orb. Voxling also hears you better on a busy PC: words you
+  said while it was held up for a moment were dropped before.
+- **Voxling reads the text on your screen again.** Since "share only one window"
+  was added, it had been working from the picture and the list of buttons alone.
+- **Apps open at a size you can work in, and window commands work.** Excel,
+  Word, PowerPoint and other apps you work in now open maximised when Voxling
+  starts them, on the screen you are using. Small tools such as Calculator keep
+  their size, and so does anything you already had open. "Maximise it", "make
+  Excel full screen", "minimise that" and "put it back" act on the window you
+  mean, by voice or typed, also in Arabic, and Voxling tells you what really
+  happened.
+- **Emails keep their layout.** An email Voxling writes in Gmail or Outlook on
+  the web keeps its headings, paragraphs and lists, whatever its length and
+  language. "Translate this email to Arabic" and "make it right to left" work on
+  any email you have open, and leave its layout, links and signature as they
+  were. Right to left needs no Gmail setting any more, and Voxling checks it on
+  the screen.
+- **Finished work is told as finished.** Before Voxling reports a job it looks at
+  what is there: the charts on the sheet, the documents on your disk, the
+  windows, tabs and settings it changed. A doubt that a later step settled is
+  gone, and a step repeated because its result is there already counts as done
+  instead of "Excel says the chart exists". It no longer reminds itself of work
+  that is done or does it a second time. When something is missing it says what
+  was made and exactly what is not: "five summaries are saved; the sixth page
+  took too long". "A pie comparing both and a bar chart for each" is understood
+  as three charts, in English, Arabic, Spanish, French and Dutch.
+- **Asked to suggest, Voxling asks.** If it says "I'll open..." while you were to
+  choose, it is cut off, and offers two or three options with a question.
+- **Long lists are readable.** In a list taller than the screen, such as the
+  Gemini voices, the last names were drawn on top of the first ones. Every
+  dropdown, and the tray menu on a small screen, is now one column that scrolls
+  with the wheel, the touchpad, the keyboard or its scroll bar, opens with your
+  current choice in view, and jumps to a name as you type it. The list of
+  models marks the model you use, and picking the first one works.
+- **A new Excel sheet opens alone.** When another program was using Excel in the
+  background, Voxling could join that hidden Excel and bring its workbooks onto
+  your screen. It now only uses an Excel, Word or PowerPoint that you have open
+  yourself, or starts a fresh one. PowerPoint can only run once, so if another
+  program is using it, Voxling leaves it alone and tells you.
+- **Charts on right-to-left sheets land in the column you asked for.** A chart
+  could end a hair inside the next column, so Voxling named the wrong cells and
+  the next move started one column off.
+- **You only hear the language you speak.** An English speaker could still get
+  an Arabic answer, mostly after a web search. The cause was Voxling's own
+  instruction, which named Arabic to everybody; it no longer does. And an
+  answer in the wrong language is never played now, however often it happens:
+  Voxling asks again, then starts the voice again with your language set, and
+  you get the answer to your question. If even that fails it says so on the
+  screen. Changing language yourself, or asking for another, still works.
 - **A slip into another language no longer costs you the answer.** If Voxling
   starts in the wrong language it stops at once, usually before you hear it,
   and answers your question in yours, with no apology and without you asking

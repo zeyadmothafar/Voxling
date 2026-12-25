@@ -82,7 +82,7 @@ each sentence as it is written. `brain/live/voice_parts.py` picks the hearing an
 the voice per provider (Settings `live_engine`, `live_hear`, `live_speak`).
 
 ```
-MicStream (16 kHz) -> EchoCanceller -> EchoGuard -> GeminiLiveBackend.send_audio
+MicStream (16 kHz) -> EchoCanceller -> EchoGuard -> SpeechJudge -> GeminiLiveBackend.send_audio
 screen (change-gated, <= 1 fps) ->            .send_frame
                                               .events() -> audio  -> SpeakerStream (24 kHz)
                                                                           -> EchoCanceller (reference)
@@ -97,9 +97,12 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
 | Any provider | `brain/live/cascade.py`, `voice_parts.py` | hear (Whisper on this PC, Groq, OpenAI, Gemini, OpenRouter, a speech server), think (the chosen chat model, text tool calls), speak (Windows voices, Groq, OpenAI, Gemini, a speech server); interruptible; `stays_on_pc` when every part runs here |
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
+| Spoken words | `brain/live/spoken.py`, `ui/overlay_spoken.py` | the orb's caption: each word shows when the speaker has played it (`SpeakerStream.voice_position`) |
 | Tools | `brain/live/tools.py`, `resolve.py`, `answers.py` (is a line a plain yes, a no, or a change?) | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 | Echo, voice detection | `voice/echo.py` | WebRTC echo cancellation between speaker and microphone; Silero VAD in numpy ("Smart" voice detection); `make_echo_parts`, `make_detector` |
+| Words or a cough | `voice/judge.py` | `SpeechJudge`: what a sound at the microphone is, before the service, the detector or the voice acts on it; `scripts/speech_judge_bench.py` measures it and fits its weights |
+| Words in it or none | `brain/live/overheard.py` | `Overheard`: a sound over the voice or the work that passed for speech; only words end the answer, after anything else it goes on; `scripts/sneeze_probe.py` tries it with real Gemini Live |
 
 Rules that keep it safe and cheap:
 
@@ -127,11 +130,30 @@ Rules that keep it safe and cheap:
   as before.
 - Barge-in is also local: the service sends audio faster than it is spoken, so
   a finished answer can sit whole in the speaker's queue with nothing left for
-  the service to interrupt. When `EchoGuard` opens for the user's voice
+  the service to interrupt. When `SpeechJudge` hears the user speak while the
+  speaker still has audio, the session pauses it at once, and once there are
+  words it flushes it and drops the rest of an answer still arriving until the
+  service ends or interrupts that turn. (With
+  no judge, or once it failed: when `EchoGuard` opens for the user's voice
   (`heard_user`), the `SpeechDetector` hears speech start, or the service
-  reports activity, while the speaker still has audio, the session flushes it
-  and drops the rest of an answer still arriving until the service ends or
-  interrupts that turn.
+  reports activity.)
+- A cough is not the user speaking. No service can be told to ignore one, so
+  `SpeechJudge` holds each sound back until it knows, and silence goes out in
+  its place: a cough neither cuts an answer, nor withdraws a step, nor opens a
+  turn. Words go out whole, from just before they began. Over Voxling's voice a
+  sound that may be the user pauses the voice (`SpeakerStream.hold`); it goes on
+  from the same sample (`resume`) when it was not. While Voxling waits for the
+  user, what can't be told goes on after 0.4 s, so a soft word is not lost.
+- Only words end an answer. A voiced "Achoo!" sounds like a word, so `Overheard`
+  keeps the paused voice until the service has written down what it heard.
+  Words: flushed, as above. "Achoo!", "haha", "[coughs]", nothing at all, or
+  nothing noticed for 1.2 s: the voice goes on from the same sample, the
+  service's reply to the sound is neither heard nor shown, and an answer it had
+  cut is finished on a note that names the last words heard and the ones that
+  were not. A step or job goes on too: a call the service took back for the
+  sound still runs, and answers the same call when the model makes it again
+  (nothing runs twice); else its result goes as a note. "Shh" is a word, and "mhm"
+  is one after a question.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
   be told). Tool results then carry `answer_in`, Voxling's notes (the screen
@@ -177,6 +199,15 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
                parts of task's answer (willContinue): {step}…, then {result}
 ```
 
+- **An `act` of several steps is handed over in code too**
+  (`brain/live/hand_over.py`, `LiveTools._hand_over`). When its lines type
+  something and then press something, in a window no skill covers, nothing of it
+  runs: the user's own words go to `screen_job` (to `task` when they name more
+  than this window, such as a file or an email), with the steps already done
+  for the same request. The call answers `handed_over`, and it counts as that
+  job. One plain step, a search box and Enter, Office, mail, calendars, files,
+  code editors and browsers stay with `act`; so does everything when the job
+  worker is off or has no key.
 - The worker plans first and uses a whole-job skill when one covers the
   request (`job_worker.BRAIN_RULES`). Work inside an app no skill covers goes to
   `screen_job`, which inside the worker runs to its end and answers the step.
@@ -209,10 +240,35 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   longer") the worker works from the record (`office.word_read` with the paths,
   then `office.word_rewrite`); its first search of the user's folders is held
   with the record's paths, and runs only if called again.
-- **Outcome from evidence**: `JobOutcome.outcome` is verified, not_verified,
-  failed, asking, waiting or stopped, worked out from the steps
-  (`evidence.skill_verdict`, the screen worker's check, `act` only after a
-  `check` that says yes, never a count shortfall); the job's note starts with it.
+- **The end decides**: `JobOutcome.outcome` is verified, incomplete (some of
+  it is there and what is missing is known), not_verified, failed, asking,
+  waiting or stopped; the job's note starts with it. It comes from one look at
+  the end (`skills/end_state.py`), not from a doubt a step left on its way:
+  1. Each step's own proof (`evidence.skill_verdict`). A doubt or a failure is
+     dropped when a later step of the same family did the same thing (same
+     file, cells, event, tab) and read it back, or a `check` said yes after it.
+  2. What is still open is read again now (`end_state.READERS`: files, windows,
+     tabs, volume, brightness, playback, cells, a mail draft). A reader only
+     reads; no answer leaves the doubt. `READ_S` each, `ALL_S` in all.
+  3. The whole request is compared with what is there: counts ("six
+     documents", files that must be on the disk) and the set of charts
+     (`skills/chart_wishes.py`: how many, which kind, one series each or a
+     mixed one, five languages) against the charts read from the sheet now
+     (`office.charts_there`).
+  4. Only a change no reader knows gets one look at the window in front
+     (`LiveSession.look_for`).
+  5. When the worker and the readings disagree, the decision model is asked
+     whether what is there covers the request (`final_look.FinalLook.covers`).
+  A worker that calls `finish` with something missing is sent back once. The
+  check of whether a request is finished sees the same end state, so finished
+  work gets no reminder, and `Asked.before_job` starts no second job for it.
+- **Already there is done**: a call refused because this request made the same
+  thing earlier returns done with `already_there`, after a look that it still
+  is (`SkillRunner._charts_there`, `_repeat_done`). Something that was there
+  before the request is no proof.
+- **An offer is a question** (`done_claim.OFFER`): while a request waits for
+  the user's choice, a sentence that says the work starts is cut off, and a
+  turn with no question is corrected. No audio is held for it.
 - **No "done" before the check** (Settings > Conversation, `live_done_gate`,
   on): while a worker job runs (`done_claim.RUNNING`), or after an outcome or a
   step nothing verified, `LiveSession._hold_audio` holds the live model's audio
@@ -221,8 +277,18 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   languages, "scheduled, saved, sent, made…" included) drops what is held and
   the rest of its turn, captions too, and the model is corrected. Gemini Live
   speaks a hand-off in the turn after the tool call and its words come about a
-  second after the audio, so the first turn that speaks after `task` is read
-  but not held. Off: a "done" is corrected after it was said.
+  second after the audio, so the first sentence after `task` or `screen_job` is
+  read but not held. Off: a "done" is corrected after it was said.
+- **"Done" after its own clicks rests on the screen** (`done_claim.UNSEEN`).
+  After `act` or an approved `confirm`, what was sent is known and what came of
+  it is not. One plain step: the window is compared with what it was before
+  (`LiveTools.seen_after_act`: title, controls, picture; read on this PC, no
+  model), and a change clears the state before the answer is spoken. Several
+  steps, a step the user was asked about, or no change: a sentence that claims
+  done waits for one look (`_look_at_claim`: read back, else the strict
+  `check`; at most `CLAIM_LOOK_S`). Yes: it is played. Otherwise it is dropped
+  and the model hears what the screen shows. `claim_looks` keeps the answers
+  and the waits.
   `claims_stopped`, `claims_heard`, `holds_blind` and `hold_waits` count it.
 - `skills/progress.py`: a skill reports `progress.step("Write 5 summaries")`;
   the runner reports every step of a whole-job skill (`STEP`) with that step's
@@ -240,14 +306,33 @@ job beside the conversation, like `task`.
 ```
 screen_job start ──► ScreenWorker (brain/screen_worker.py)
    loop: Shot (full-resolution picture of the window in front + its accessible controls)
-         ──► computer-use model (brain/computer_use.py) ──► actions
+         ──► quick step (brain/fast_press.py): the decision model names the next control, if it is sure
+         ──► else computer-use model (brain/computer_use.py) ──► actions
          ──► Hand / control ──► Executor (gate, kill switch, mode) ──► new Shot, what changed
-   finish ──► done-check (before vs now, the check model) ──► [Voxling] note
+   finish ──► done-check (before vs now, the decision model, then the check model) ──► [Voxling] note
 ```
+
+- **The quick step.** The computer-use model takes 3 to 6 seconds a step, most
+  of a job's time. Before it is asked, the decision model (see below) gets the
+  same picture, controls, job and steps so far, and answers which control to
+  press next, or "none of these", in one pass of about half a second. The press is
+  made only at P >= 0.90 (`fast_press.SURE_AT`), on a control with exactly one
+  press (invoke, select, toggle or expand), and through the same gate. The
+  computer-use model takes the step when the answer is unsure, "none of these",
+  an error or later than 1.5 seconds; for typing, dragging, scrolling and keys;
+  when several controls have that name; for buttons that agree, order, send, pay,
+  sign in, share, call, reset or clear, and the "OK" of a question; and right after a quick
+  press that did not do what that control does. The same press is never made
+  twice from the same window, and a control that did nothing is not pressed by
+  it again. After eight quick steps in a row the computer-use model has a look.
+  It works only with the decision model its thresholds were measured with
+  (`gemini-decision-2`), and not in "On this PC only".
 
 - **Model.** `computer_use.make_client`: Google's Interactions API with the
   `computer_use` tool (`environment: desktop`, Gemini 4 models take it
-  directly) for a Gemini key; OpenAI's Responses API with the `computer` tool
+  directly) for a Gemini key, always `GEMINI_MODEL` with little thinking,
+  whatever model the user picked for planning (`worker_model` overrides it);
+  OpenAI's Responses API with the `computer` tool
   (`gpt-6.2-sol`) for an OpenAI key; otherwise the planner model asked for JSON
   actions. Each request is stateless: the
   job, a text history of steps and what each changed, the controls, and the
@@ -264,9 +349,31 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   window check apply to every one. In "In the background" the user is asked
   once for the whole job (`drive_fallback`). The button is always let go when
   the job ends, fails or is stopped.
+- **One yes for one action** (`core/consent.py`). The model's own question, the
+  gate's, the app's "Delete event?" dialog and a retry of the same deletion are
+  one question, which names what goes. A yes lasts two minutes and covers that
+  kind of step on that thing only: another thing, sending, paying, or a dialog
+  that names another risk or another amount asks again. "Ask first" in Settings
+  > Apps still asks every step. The time the user takes to answer is not the
+  job's.
+- **An error is not proof.** An app can raise an error for a press that worked.
+  `ActionResult.sent` tells that apart from a press that was refused (disabled, no
+  access, gone). After one, nothing is pressed again before the result was read:
+  the screen worker compares the window, the calendar skills read the calendar. A
+  deletion a skill handed over with Delete already pressed (`consent.Yes.pressed`)
+  is settled by the skill's own look when the screen job finds no such event.
+- **Leaving a wrong state.** After each step the controls that came up are told
+  to the model and listed first. A text box that a second click opened on a
+  thing's name is left with Escape and its name checked; nothing is typed or
+  pressed into it. Later steps of one reply are only done while the screen is
+  the one they were planned on. After a pause and "continue" the job takes a new
+  picture first.
 - **Honest results.** After every action the model is told what changed in
   the window (or that nothing did). A finish with success is checked against
-  the screen; only "yes" is reported as done. Five turns in a row that change
+  the screen; only "yes" is reported as done. The decision model is asked first
+  and its yes counts at 0.97; anything else is the check model's to say. When
+  the quick step is what called the job finished, only the check model's yes
+  ends it. Five turns in a row that change
   nothing end the job as not done. The live model reports only from the final
   note. Progress lines go to the live model as quiet context.
 - Practice and "Show me how" refuse screen jobs. Esc twice, the user taking
@@ -284,13 +391,33 @@ back into Qt events (`bench/apps.py`, `MessageAdapter`). Each app writes its
 state to a file, so pass or fail never depends on what Voxling claims. Background
 skills are off during a run. The live agents cost money on the saved key.
 
+`--tasks calendar,press` runs the windows made for pressing (`bench/press_apps.py`):
+a calendar, a settings window with pages, a list of reports with nearly the same
+names, a storage dialog with a risky button beside a harmless one, a letter that
+asks to be saved, and jobs that cannot be done there, which pass when nothing was
+changed and Voxling says so. Each row lists who chose every step and which presses
+were wrong; `--no-quick` leaves every step to the computer-use model.
+`python -m voxling.bench.press_check` asks the decision model alone about 170
+labelled window states (`bench/press_cases.py`) and prints how often it is right
+at each threshold: run it before changing the thresholds, the wording or the model.
+
 ## Speed
 
-- **First reply.** Six seconds after a typed or transcribed request with no
-  output, the live session asks for an answer once. After another 12 seconds
-  it warns the user and resumes idle listening. Speech without a transcript
-  or response gets a local notice. The session duration limit still applies.
-  Stop logs include the reason, elapsed and idle times and activity flags.
+- **First reply.** When a request gets no answer, the live session asks for
+  one once: as soon as the service ends its turn with nothing in it, or after
+  3 seconds without a sign of an answer (6 on an engine without
+  `quick_replies`, such as a chat model on this PC). When that gets nothing
+  either, Voxling carries on without the voice (`brain/live/silent.py`). The
+  decision model says what the words were. Work goes to the job worker through
+  the same `task` tool, checks and questions as any job. A question gets a
+  short written answer above the orb. Words not meant for Voxling start
+  nothing. `OwnJob` keeps a voice that wakes up late from doing the same again.
+  A job's end that the voice does not tell is shown above the orb too.
+  With "Keep stalled jobs moving" off, in Show me how and at a spending limit
+  the user is warned instead, after up to 12 more seconds, and Voxling listens.
+  Speech without a transcript or response gets a local notice. The session
+  duration limit still applies. Stop logs include the reason, elapsed and idle
+  times and activity flags.
 
 - **Screen summary.** At the start of a conversation and whenever another
   window comes to the front, the live session sends the model a short list of
@@ -336,7 +463,7 @@ exactly; its yes counts at 0.97 for a "done" check (0.90 otherwise) and only
 when the edited box's text read back agrees, its no at P(no) 0.90; anything
 else goes to the vision chat model as a second opinion, and both unsure is
 "unsure". `python -m voxling.bench.done_check` measures it on a labelled set
-of synthetic windows. The resolver prefers exact accessible labels,
+of synthetic windows (`--order worker`: the screen worker's own last check). The resolver prefers exact accessible labels,
 then considers up to six similar controls. A choice among weak matches must
 reach 0.85 confidence. Target decisions get two seconds and the fallback
 visual lookup gets 4.5 seconds. A timeout requests fresh controls. Live
@@ -498,6 +625,23 @@ for both paths:
   open the requested day. Both require further interaction to save. The live
   tool checks labelled time fields before Save and can ask the decision model
   about an unreadable start field. A mismatched time blocks that action.
+  An event that is there already is deleted, moved or renamed by
+  `office.calendar_event` (`skills/google_calendar.py`), on Google Calendar's
+  page through UI Automation.
+- `office.calendar_event` makes a new event through a link that opens a filled
+  form, and saves the form only when its title, day and start time were each
+  read and are right (`skills/event_form.py`: `read`, `Form.judge`). In the
+  Teams app it notes first which forms are open and which events of that name
+  the calendar shows (`before`), puts a wrong day right in the new form, and
+  after Save looks on the calendar. An event that surely is the new one and is
+  on another day is moved (`calendar_change.move_new`). Google Calendar's page
+  is read and saved in the same way (`google_calendar.make`); with guests the
+  runner asks first. `calendar_check.remember` keeps the event made last, and
+  `same_event` fills a call for "the same event" from it.
+  What is remembered between calls (the event made, a Delete that was pressed,
+  the open question, a yes handed over) names its calendar and counts for that
+  one only. `calendar_change.settle_action` refuses a deletion or a change when
+  the user's newest line plainly asks for a new event (`skills/event_words.py`).
 
 - *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
   registered skills and `args` the arguments as JSON text (the Gemini schema
@@ -654,9 +798,12 @@ delegated job.
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
-   With `memory_cloud` (on by default) the model in use gets the notes and a
-   recent-conversation index (`recent_index`), and the live model gets `recall`
-   (keyword search over finished runs) and `remember` (saves a note only when
+   With `memory_cloud` (on by default) the model in use gets the notes. It is
+   never told at the start what was asked in earlier conversations (a request in
+   its instruction was once done again), only that they are saved: the live model
+   looks them up with `recall` (words or a day, each request beside its own
+   answer) when the user refers to one, and a typed request that does gets the
+   matches, marked as over. The live model also gets `remember` (saves a note only when
    most of its words come from the user's own lines in this conversation).
    With it off, only loopback planners receive saved notes. Clear history invalidates buffered live transcripts.
    Image generation uses a separate network confirmation per request.

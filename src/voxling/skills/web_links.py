@@ -24,6 +24,11 @@ tag, author, video, sign-in or share page, not an advert), on the page's own sit
 when the page is a news aggregator (Yahoo, MSN, Google News, Ground News, a browser's news feed). A link that goes
 through a redirect (``google.com/url?q=``, ``r.search.yahoo.com/.../RU=``) is listed with the address it leads to.
 
+A page that shows a check instead of its stories ("verify you are human", a cookie choice, a sign-in) is told apart from
+a page without links (``wall_of``). Voxling never does such a check itself: the user is asked to do it in the open tab
+and to say "continue", and the job goes on from there (23 Dec 2026: Reuters showed its check, and all the user heard was
+that no stories were found).
+
 Privacy: read-only; the page's host and path and the number of links are logged, never a link's text.
 """
 from __future__ import annotations
@@ -55,6 +60,15 @@ NO_PAGE = N_("No web page is open in a browser. Open the page first, or say its 
 NO_TAB = N_("No open browser tab matches that. Say the tab's title or the page's address.")  # tr: why a step did not work
 NO_LINKS = N_("Voxling found no links on that page.")  # tr: why a step did not work
 NO_ARTICLES = N_("Voxling found no news stories among the links on that page.")  # tr: why a step did not work
+
+# What stands between Voxling and the page, and what the user is asked. Only they can do it.
+WALLS = {
+    "human": N_('This site wants to check that you are human. Please do the check in the open tab, then say "continue".'),  # tr: said aloud when a website shows a captcha instead of its page
+    "cookies": N_('This site asks about cookies first. Please choose in the open tab, then say "continue".'),  # tr: said aloud when a website shows a cookie question instead of its page
+    "signin": N_('This site wants you to sign in first. Please do that in the open tab, then say "continue".'),  # tr: said aloud when a website shows a sign-in page
+    "blocked": N_('This site doesn\'t show its page yet. If the open tab shows a check or a question, please answer it, then say "continue".'),  # tr: said aloud when a website shows nothing Voxling can read
+}
+WALL_TEXT = 6000  # characters of the page read to tell a check from a page without stories
 
 
 # =========================================================================== one link
@@ -450,6 +464,98 @@ class Page:
     links: list[Link] = field(default_factory=list)
     source: str = ""  # "browser" | "web"
     why: str = ""  # why there are no links
+    text: str = ""  # what the page says, read only when it has few links (``wall_of``)
+    refused: bool = False  # the browser shows no links, and the site refused to be read without it
+
+
+# --------------------------------------------------------------------------- a check instead of the page
+
+_HUMAN_URL = re.compile(r"captcha|challenges\.cloudflare|/cdn-cgi/challenge|google\.[a-z.]+/sorry|_incapsula_|perfdrive\.com|/px/|"
+                        r"distil_r_|/(?:robot|human)[-_]?(?:check|verif)", re.I)
+_HUMAN_TITLE = re.compile(
+    r"^\W*(?:just a moment|attention required|one more step|are you (?:a )?(?:human|robot)|robot check|bot (?:check|verification)|"
+    r"human verification|verify(?:ing)? (?:that )?you(?:'re| are)|security (?:check|verification)|checking your browser|"
+    r"pardon our interruption|access (?:to this page has been )?denied|(?<!re)captcha|un momento|un instant|een moment|"
+    r"eres humano|etes vous humain|لحظ[ةه]|تحقق)", re.I)
+_HUMAN = re.compile(
+    r"(?:verify|verifying|confirm|prove|make sure|check(?:ing)?|sure) (?:that |if )?(?:it is actually )?you(?: a|')?re? (?:not )?(?:a |an )?(?:real )?(?:human|robot|bot|person)|"
+    r"it is actually you we are dealing with|are you (?:a )?(?:human|robot)|not a (?:robot|bot)\b|unusual (?:traffic|activity)|press (?:and|&) hold|"
+    r"(?:slide|swipe|drag)[\w ]{0,20} to (?:complete|verify|secure|continue)|complete (?:the|this|a) (?:security check|captcha|puzzle|challenge)|"
+    r"checking (?:your browser|if the site connection is secure)|review(?:ing)? the security of your connection|"
+    r"enable js and disable any ad ?blocker|enable javascript and cookies to continue|verification required|(?<!re)captcha|"
+    r"(?:eres|que eres) (?:un )?(?:ser )?humano|no soy un robot|trafico inusual|verificacion de seguridad|"
+    r"(?:etes|que vous etes) (?:un )?(?:etre )?humain|pas un robot|trafic (?:exceptionnel|inhabituel)|verification de securite|"
+    r"(?:je|u) een (?:mens|robot)|geen robot|ongebruikelijk verkeer|beveiligingscontrole|"
+    r"انك (?:انسان|بشر|لست)|لست (?:برنامج )?روبوت|انا لست روبوت|حرك[ةه] مرور غير|نشاط غير (?:معتاد|عادي)", re.I)
+_COOKIE_URL = re.compile(r"//(?:consent|guce|cmp|privacy-?mgmt)\.|/(?:consent|collectconsent|cookiewall|cookie-?consent)\b", re.I)
+_COOKIES = re.compile(
+    r"(?:accept|reject|agree to|decline|allow) all|accept (?:the )?cookies|(?:we|our partners)[^.]{0,60} use[^.]{0,30} cookies|before you continue|"
+    r"cookie (?:settings|preferences|consent)|(?:aceptar|rechazar) (?:todo|todas)|(?:utilizamos|usamos) cookies|"
+    r"(?:tout|tous) (?:accepter|refuser)|utilis(?:ons|ent) des cookies|continuer sans accepter|alles (?:accepteren|weigeren|afwijzen)|"
+    r"gebruiken[^.]{0,30} cookies|cookies (?:accepteren|weigeren)|(?:قبول|رفض) (?:ال)?(?:كل|جميع)|ملفات تعريف الارتباط", re.I)
+_SIGNIN_URL = re.compile(r"//(?:login|signin|accounts?|auth|sso|id)\.|/(?:login|log-in|signin|sign-in|sign_in|sso|account/(?:begin|login))\b", re.I)
+_SIGNIN = re.compile(
+    r"(?:sign|log) in to (?:continue|read|view|see|access)|please (?:sign|log) in|you (?:need|have) to (?:be )?(?:sign|log)(?:ged)? ?in|"
+    r"(?:subscribe|register) to (?:continue|read)|create (?:a |an |your )?(?:free )?account to|"
+    r"inicia(?:r)? sesion para|identificate para|(?:connectez|identifiez) vous (?:pour|afin)|log in om|(?:meld je aan|aanmelden|inloggen) om|"
+    r"(?:سجل|تسجيل) (?:ال)?دخول (?:ل|حتي|كي|من اجل)", re.I)
+
+
+def wall_of(url: str, title: str, text: str, links: int) -> str:
+    """What the page shows instead of itself: "human" (a check that the visitor is no robot), "cookies", "signin", or ""
+    for a page like any other. ``links``: how many it has: a page full of them, with a cookie line at its foot or
+    "Sign in" at its top, is no wall."""
+    from ..core.save_place import fold  # one spelling per letter, no accents
+
+    said = " ".join(fold(text)[:WALL_TEXT].split())
+    name = fold(title)
+    if links <= 25 and (_HUMAN_URL.search(url) or _HUMAN_TITLE.search(name) or (len(said) < 2500 and _HUMAN.search(said))):
+        return "human"
+    if links <= 25 and _COOKIE_URL.search(url) or (links <= 15 and len(said) < 5000 and _COOKIES.search(said)):
+        return "cookies"
+    if links <= 25 and _SIGNIN_URL.search(url) or (links <= 15 and _SIGNIN.search(said)):
+        return "signin"
+    return ""
+
+
+def wall_result(wall: str, page: Page, before: str = "") -> SkillResult:
+    """Nothing was read because of a check only the user can do: they are asked to, and the same call goes on after."""
+    question = WALLS[wall]
+    where = short_address(page.url) or "the page"
+    summary = (f"Not done: {where} shows no stories yet. {before}Tell the user exactly this, in their language: {question} "
+               "Never do such a check for them, and never click, type or wait on it yourself. When they say it is done, "
+               "call this again with the same arguments: nothing they have said before is asked again.")
+    log.info("web.links: %s shows a check instead of the page (%s): asking the user", where, wall)
+    return SkillResult(False, summary, {"links": [], "wall": wall, "ask_user": True, "question": question,
+                                        "page_url": page.url, "page": short_address(page.url)},
+                       error=question, read_only=True)
+
+
+def _said_by(uia: Any, hwnd: int) -> str:
+    read = getattr(uia, "document_text", None)
+    if not callable(read):
+        return ""
+    try:
+        return str(read(hwnd, WALL_TEXT) or "")
+    except Exception:  # noqa: BLE001 - the page has no readable text
+        log.debug("the page's text could not be read", exc_info=True)
+        return ""
+
+
+def wall_in_front() -> tuple[str, Page]:
+    """(what the browser tab in front shows instead of its page, the page) (blocking): for a job whose tabs could
+    not be read."""
+    if not _browser_windows():
+        return "", Page(why=NO_PAGE)
+    uia = web_read.UIA()
+    try:
+        page = from_browser(uia)
+    finally:
+        try:
+            uia.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return wall_of(page.url, page.title, page.text, len(page.links)), page
 
 
 def _from_uia_rows(rows: list[Any]) -> list[Link]:
@@ -529,12 +635,13 @@ def from_browser(uia: Any, tab: str = "", only: str = "") -> Page:
         page_url = web_read.tab_url(str(found.get("url") or "")) or str(found.get("url") or "")
         if not page_url:
             page_url = web_read.tab_url(web_read._address(web_read._elements(uia, hwnd, 200)))
+        rows = _from_uia_rows(list(found.get("rows") or found.get("links") or []))
+        text = _said_by(uia, hwnd) if len(rows) <= 25 else ""
     finally:
         if moved and back is not None:
             web_read._select(uia, back)
     title = re.sub(r"\s+-\s+(?:Google Chrome|Microsoft\u200b? Edge|Brave|Mozilla Firefox|Opera|Vivaldi)$", "", title)
-    return Page(page_url, web_read._tab_name(title), web_read.BROWSER_APPS[app],
-                _from_uia_rows(list(found.get("rows") or found.get("links") or [])), "browser")
+    return Page(page_url, web_read._tab_name(title), web_read.BROWSER_APPS[app], rows, "browser", text=text)
 
 
 def from_web(url: str, *, local_ok: Iterable[str] = ()) -> Page:
@@ -551,7 +658,7 @@ def from_web(url: str, *, local_ok: Iterable[str] = ()) -> Page:
     if "html" not in ctype and "xml" not in ctype and ctype:
         return Page(final, why=web_read.NOT_A_PAGE, source="web")
     found = web_read.readable(body)
-    return Page(final, found.title, "", html_links(body, final), "web")
+    return Page(final, found.title, "", html_links(body, final), "web", text=str(getattr(found, "text", "") or "")[:WALL_TEXT])
 
 
 def pick(links: list[Link], page_url: str, kind: str, start: int, count: int) -> list[Link]:
@@ -628,6 +735,8 @@ def read_links(args: dict[str, Any]) -> tuple[Page, list[Link]]:
                 fetched.title = fetched.title or page.title
                 fetched.browser = page.browser
                 page = fetched
+            else:
+                page.refused = not page.links and fetched.why in (web_read.REFUSED, web_read.BUSY)
     chosen = pick(page.links, page.url, kind, start, count) if page.links else []
     return page, chosen
 
@@ -656,6 +765,16 @@ def _links(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     took = time.perf_counter() - started
     log.info("web.links: %d %s of %d link(s) on %s (%s), %.2f s", len(chosen), kind, len(page.links),
              short_address(page.url) or "no page", page.source or "-", took)
+    wall = "" if start > 1 or page.why in (NO_PAGE, NO_TAB) else (
+        wall_of(page.url, page.title, page.text, len(page.links)) or ("blocked" if page.refused else ""))
+    if not chosen or (wall == "human" and len(page.links) <= 10):  # such a page may link to its own help and privacy page
+        if wall and page.browser:
+            return wall_result(wall, page)
+        if wall or page.why == web_read.REFUSED:  # fetched only: there is no tab yet in which the user could do it
+            return SkillResult(False, f"Not done: {short_address(page.url)} does not let itself be read this way. Open it "
+                               "in the browser with web.open, then call this again without url; if the page then shows a "
+                               "check, the user is asked to do it.", {"links": [], "page": short_address(page.url)},
+                               error=NO_ARTICLES if kind == "articles" else NO_LINKS, read_only=True)
     if page.why and not page.links:
         return SkillResult(False, f"Not done: {page.why}", {"links": [], "page": short_address(page.url)},
                            error=page.why if page.why in (NO_PAGE, NO_TAB) else NO_LINKS, read_only=True)

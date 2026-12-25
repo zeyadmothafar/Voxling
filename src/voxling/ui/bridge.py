@@ -37,7 +37,9 @@ live (``liveState``): the state of the live conversation, one of ``LIVE_STATES``
 ``voiceLevel(mic, speaker)`` arrives about 20 times a second while a
 conversation is on, each 0..1. ``caption(who, text, final)`` carries what was
 said: ``who`` is "you" or "voxling", ``text`` is the whole line so far (not a
-delta), and ``final`` marks the end of that line.
+delta), and ``final`` marks the end of that line. Voxling's line comes in
+whole sentences there; ``voiceCaption`` carries the same words for the orb, one
+by one as the voice says them.
 
 usage (``liveUsage``)::
 
@@ -90,6 +92,10 @@ class Bridge(QObject):
     liveState = Signal(str, str)  # LIVE_STATES, short label ("" = none)
     voiceLevel = Signal(float, float)  # mic 0..1, speaker 0..1, ~20 Hz while live
     caption = Signal(str, str, bool)  # who ("you" | "voxling"), the whole line so far, final?
+    # Voxling's line for the orb, in step with the voice: line number, its words so far, how many characters of them have
+    # been spoken (only those are shown), final? Line -1 begins a conversation whose captions come this way (final: ends
+    # it, and whole sentences show again).
+    voiceCaption = Signal(int, str, int, bool)
     liveUsage = Signal(dict)  # see module docstring
     liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
     liveCamera = Signal(bool)  # the conversation sees the webcam (True) or the screen (False): the badge by the orb
