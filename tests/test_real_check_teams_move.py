@@ -505,6 +505,37 @@ def test_a_dialog_nobody_knows_is_left_alone(monkeypatch, tmp_path):
     assert not window.pressed and not window.done and list(steps)[-1] == "app_dialog"
 
 
+@pytest.mark.parametrize("slides", [1, 3, 8, 30])
+def test_the_question_is_answered_while_it_still_moves_to_its_place(monkeypatch, tmp_path, slides):
+    """The sixth real run: Cancel, the title, Close, and then the check's own guard refused the OK, whose place had changed since it was read."""
+    window, mine = open_already(asks=True, slides=slides)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["facts"]["did"] == ["keep editing", "close", "discard"] and steps["app_dialog"]["state"] == "ok", steps["app_dialog"]
+    assert not result["refused"] and steps["app_move"]["state"] == "ok" and window.entries == [THEIRS, mine] and result["left_behind"] == []
+
+
+@pytest.mark.parametrize("which", ["keep", "discard"])
+def test_a_question_that_goes_a_moment_after_its_answer(monkeypatch, tmp_path, which):
+    """Something on the page changes first; the question, or the form behind it, is still read for a moment."""
+    import threading
+
+    window, mine = open_already(asks=True)
+    press, form, went = window.press, window._form, []
+
+    def slowly(item):
+        if item.ref[1] != which or went:
+            return press(item)
+        went.append(item.name)
+        threading.Timer(0.4, lambda: press(item)).start()
+        return True
+
+    window.press = slowly
+    window._form = lambda: form() + ([("text", "Working on it", "", (10, 900, 100, 20), "busy")] if went and window.throwing else [])
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["state"] == "ok" and steps["app_dialog"]["facts"]["did"] == ["keep editing", "close", "discard"], steps["app_dialog"]["facts"]
+    assert steps["app_move"]["state"] == "ok" and window.entries == [THEIRS, mine] and not result["refused"]
+
+
 def test_an_ok_beside_other_words_is_left_alone(monkeypatch, tmp_path):
     window, _mine = open_already(asks=True, asks_by=("Cancel this event?", "OK", "Cancel"))
     _mod, _result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
@@ -526,13 +557,17 @@ def test_the_guard_presses_an_ok_only_for_that_question(monkeypatch):
     monkeypatch.setattr(guard, "_trail", lambda *_a: None)
     token = mod.STEP.set("s")
     try:
-        ok = next(i for i in window.page().items if i.name == "OK")
+        monkeypatch.setattr(mod, "QUESTION_S", 0.05)
+        ok = next(i for i in guard.page(5).items if i.name == "OK")
         assert not guard.press(ok)  # it is not known whose form it is
         check.left_form["own"] = True
         assert guard.press(ok) and pressed == ["OK"]
         window.asks_by = ("Send it?", "OK", "Cancel")
         assert not guard.press(ok)
+        assert "no such question" in check.ok_refused
         window.asks_by = REAL_QUESTION
+        elsewhere = next(i for i in guard.page(6).items if i.name == "OK")  # of another window
+        assert not guard.press(elsewhere)
         window.dialogs = inner.dialogs = lambda *_a: []
         assert not guard.press(ok)
         check.left_form, check.move_open = {}, {"title": "Voxling test AB12CD", "old": datetime(2027, 1, 7, 19), "start": datetime(2027, 1, 7, 20), "hwnd": 5}
