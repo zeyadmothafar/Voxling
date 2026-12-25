@@ -6,6 +6,8 @@
 
 **Tell your PC what to do. Voxling sees the screen and does it.**
 
+Website: [voxling.app](https://voxling.app)
+
 [![Tests](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)

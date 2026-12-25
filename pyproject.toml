@@ -60,7 +60,8 @@ connections = []
 dev = ["pytest>=8.0"]
 
 [project.urls]
-Homepage = "https://github.com/zeyadmothafar/Voxling"
+Homepage = "https://voxling.app"
+Repository = "https://github.com/zeyadmothafar/Voxling"
 Issues = "https://github.com/zeyadmothafar/Voxling/issues"
 
 [project.scripts]
