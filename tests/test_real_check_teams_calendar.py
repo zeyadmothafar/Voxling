@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 11
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 12
 
 
 # =========================================================================== after the second run against the real Teams
@@ -917,12 +917,15 @@ def test_a_more_that_hides_nothing_of_the_day_does_not_keep_the_check_from_seein
 
     desktop._more = more
     wire(Both(desktop), monkeypatch)
+    # with no page from before Delete to go by (as for a question that is asked later): the fold is over the hours
+    monkeypatch.setattr(cc, "spot_on", lambda *a, **k: None)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
     result = asyncio.run(mod.run(check))
     got = states(result)
     assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][-1])
     assert result["left_behind"] == [] and desktop.entries == [THEIRS]
     assert any("more all 1 above 1" in line for line in result["steps"][-1]["log"]), result["steps"][-1]["log"]
+    assert result["steps"][-1]["facts"]["place_from_before"] is False and result["steps"][-1]["facts"]["by"] != "place"
 
 
 # =========================================================================== after the fourth run against the real Teams
@@ -1345,6 +1348,81 @@ def test_probe_new_goes_only_with_probe_and_in_the_browser(monkeypatch, tmp_path
     assert "New event once in the tab it opened itself" in capsys.readouterr().out
 
 
+# -- the check's own look after Delete, on a week that folds events away (the real Teams, every run of 24 and 25 Dec)
+
+
+FOLD = ("button", "+2 more", (100 + 1 * 142 + 20, 300, 60, 16))  # among the hours; this week has no Day view to go to
+
+
+def test_the_checks_own_look_after_delete_says_gone_on_a_week_that_folds_events_away(monkeypatch, tmp_path):
+    """25 Dec 2026, the real Teams, four runs: the delete's own look said "absent (step place)" and the check's own look
+    right after it "unknown" (more on_day 4, folded week, day_view none): it had no page from before Delete to compare
+    with. Now it has the one of its own look before Delete."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", extra=(FOLD,))
+    wire(Both(desktop), monkeypatch)
+    result = asyncio.run(mod.run(mod.Check(tmp_path / "result.json", ("app",), today=TODAY)))
+    got, by = states(result), {s["step"]: s for s in result["steps"]}
+    assert got["app_look"] == "ok" and got["app_delete"] == "ok", (got, by["app_delete"])
+    assert by["app_look"]["facts"]["place_kept"] is True
+    assert got["app_gone"] == "ok" and by["app_gone"]["facts"]["by"] == "place", by["app_gone"]
+    assert by["app_gone"]["facts"]["place_from_before"] is True and result["left_behind"] == []
+    assert desktop.entries == [THEIRS] and THEIRS[0] not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
+def test_the_checks_look_after_delete_stays_not_known_when_the_page_from_before_proves_nothing(monkeypatch, tmp_path):
+    """No guess that a fold does not hold it: when one more event is folded away after Delete than before (the check's
+    own event may be the one), or another event left the page, the look says "not known" as before."""
+    mod = load()
+    for what in ("one more is folded", "another event left"):
+        desktop = Window([THEIRS], hwnd=5, kind="fields", extra=(FOLD,))
+        wire(Both(desktop), monkeypatch)
+        check = mod.Check(tmp_path / f"{what[:3]}.json", ("app",), today=TODAY)
+        step = check.step
+
+        async def stepped(name, *a, _step=step, _what=what, _desktop=desktop, **kw):
+            if name == "app_gone":  # between the delete and the check's own look
+                if _what == "one more is folded":
+                    _desktop.extra = (("button", "+3 more", FOLD[2]),)
+                else:
+                    _desktop.entries[:] = []
+            return await _step(name, *a, **kw)
+
+        check.step = stepped
+        result = asyncio.run(mod.run(check))
+        by = {s["step"]: s for s in result["steps"]}
+        assert by["app_look"]["facts"]["place_kept"] is True and by["app_gone"]["state"] == "unknown", (what, by["app_gone"])
+        assert by["app_gone"]["facts"]["place_from_before"] is True and by["app_gone"]["facts"]["by"] != "place"
+        assert len(result["left_behind"]) == 1, result["left_behind"]  # named: it may still be there
+
+
+def test_the_page_from_before_is_only_kept_for_one_event_in_view_on_a_page_that_can_prove_something():
+    title = "Voxling test 7A9B3C"
+
+    def kept(*entries, twice=False, **kw):
+        window = Window([*entries], hwnd=5, kind="fields", at=DAY, **kw)
+        window.top = top[0]
+        app = App(window)
+        page = app.page(5)
+        if twice:  # one more of that title and start, drawn beside the first as a calendar draws two at one time
+            first = next(i for i in page.items if title in i.name)
+            x, y, w, h = first.screen_rect
+            page.items.append(Element(9000, first.role, first.name, rect=(x + w + 4, y, w, h), screen_rect=(x + w + 4, y, w, h)))
+        return cc.spot_on(app, page, TODAY, title, DAY, "19:00")
+
+    top = [1500]  # the evening is in view
+    spot = kept(THEIRS, own(), extra=(FOLD,))
+    assert spot is not None and spot.title == title and sum(spot.others.values()) == 1 and spot.hidden == 2
+    top[0] = 800
+    assert kept(THEIRS, own(), extra=(FOLD,)) is None  # the event is not in view: its place is not known
+    top[0] = 1500
+    assert kept(THEIRS) is None  # not on the page
+    assert kept(THEIRS, own(), twice=True) is None  # two of that title and start: which one would be gone?
+    assert kept(own()) is None  # no other event: an empty calendar and one that is loading look the same
+    assert kept(THEIRS, own(), showing=False) is None  # no calendar
+    assert kept(THEIRS, own(start="18:00", end="19:00")) is None  # another start than the one that was made
+
+
 # -- --from-another-view: the Calendar's own link, tried from a view that is not the calendar (25 Dec 2026: the real
 #    Teams came up on its Calendar view again after its window was shut, so the link had nothing to show)
 
@@ -1373,7 +1451,7 @@ def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_c
     assert shown["acts"] == {"calendar_link": 1} and shown["facts"]["calendar_link"] == "view"
     assert shown["facts"]["calendar_way"] == "link" and shown["facts"]["state"] == "shown" and shown["facts"]["show_s"] >= 0
     assert window.view_links == [dict(mod.OTHER_VIEWS)["calls"]] and window.calendar_links == [cc.CALENDAR_LINK]
-    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 11
+    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 12
 
 
 def test_from_another_view_takes_the_second_link_when_teams_does_nothing_for_the_first(monkeypatch, tmp_path):

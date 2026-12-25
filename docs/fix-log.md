@@ -771,6 +771,23 @@ branch as it was)
     that starts it, a new event's form and the Calendar (a chat's, a call's or another app's link is refused in every
     run). *Not known:* whether Teams takes either view link (the ids are those of its Calls and Files apps; the last
     part of each link is a guess), and what it shows for one it does not take.
+  - *The check's own look after Delete said "unknown" in every real run (24 and 25 Dec), and the delete's own look
+    "absent".* The real week folds events away ("+N more", four in view; no day headings and no hour marks are read,
+    so none can be placed on a day or over the hours) and its view switch is one button the skill does not take, so
+    a look that only has the page after Delete can not say "not there": the event may be behind a fold. The delete
+    skill's own look can, because it has the page from before Delete (`calendar_check.Spot`): the very view (unit,
+    days, scroll), every other event still listed, the event not at its place and not on its day, and the number of
+    other events plus the numbers of the "+N more" unchanged, twice in a row. An event that was only folded away
+    raises a "+N" by one, and one that took a freed place lowers one by one: the sum holds only when exactly this
+    event left. The check's `*_gone` look had no such page. Now its own look before Delete keeps one
+    (`calendar_check.spot_on`: only for one event of that title, day and start, in view, with another event on the
+    page) and the look after Delete is handed it, once. The stand-in failed as the real app did first: a week with
+    "+2 more" and no Day view gave "absent (step place)" from the skill and "unknown" from the check; now "ok", and
+    the result says how (`by: place`, `place_from_before`, `place_kept`; result version 12; the page itself is never
+    written). *What stays "Not known", and should:* a question asked later with no page from before; an event that
+    was itself out of view or folded before Delete; a page where one more event is folded away afterwards (it may
+    be this one), where another event left or came, or that is scrolled or showing other days; a month. No fold is
+    ever taken as not holding the event without that proof. Six removals of the rule's parts are each noticed.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of

@@ -1141,7 +1141,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 11, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 12, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2023,9 +2023,14 @@ async def run(check: Check) -> dict[str, Any]:
 
             return work
 
+        before_delete: dict[str, Any] = {}  # the page around the check's own event as its look before Delete found it; never written
+
         def look(fresh: bool, want: str) -> Callable[[], Any]:
             """Look for the event on its day. The step is "ok" when the calendar says ``want`` (found, or absent after
-            Delete), else it has the look's own state; ``facts["state"]`` always has it."""
+            Delete), else it has the look's own state; ``facts["state"]`` always has it. A look that finds the event
+            keeps the page around it (``calendar_check.Spot``), and the look after Delete is handed it, as the delete
+            skill's own look is: on a week that folds events away ("+2 more") nothing else can say "not there" (the
+            real Teams, 24 and 25 Dec 2026: the skill's look said "absent", the check's own "unknown")."""
             async def work() -> tuple[str, dict[str, Any]]:
                 stop = threading.Event()
 
@@ -2036,11 +2041,14 @@ async def run(check: Check) -> dict[str, Any]:
                     day = date.fromisoformat(ev["day"])
                     reader = cc.READER()
                     try:
-                        got = cc.look(reader, window.hwnd, title, day, ev["at"], page_only=page_only,
+                        was = before_delete.pop("was", None) if want == "absent" else None
+                        got = cc.look(reader, window.hwnd, title, day, ev["at"], page_only=page_only, was=was,
                                       seconds=LIMITS["look"] - 4.0, fresh=fresh, today=check.today, stop=stop)
                         facts: dict[str, Any] = {"state": got.state, "why": check.scrub(got.why, 200), "in_view": got.in_view,
-                                                 "entries": got.entries,
+                                                 "entries": got.entries, "by": str(got.facts.get("step") or ""),
                                                  "copies": got.match.copies if got.match is not None else 0}
+                        if want == "absent":
+                            facts["place_from_before"] = was is not None
                         if got.match is not None and re.fullmatch(r"\d\d:\d\d", str(got.match.time or "")):
                             facts["at"] = got.match.time  # the check's own event: when the calendar shows it
                         if got.state in ("found", "absent", "other_time"):
@@ -2052,6 +2060,11 @@ async def run(check: Check) -> dict[str, Any]:
                                 facts["own_at"] = [[one["day"] or "?", one["at"], one["by"], one["heads"], one["role"]]
                                                    for one in cc.titled(page, view, title)[:6]]
                                 facts["on_page"] = sum(1 for i in page.items if cc.is_entry(i))
+                            if want == "found":
+                                before_delete.pop("was", None)
+                                if view is not None:  # None unless it is the one event of that title and start
+                                    before_delete["was"] = cc.spot_on(reader, page, check.today, title, day, ev["at"])
+                                facts["place_kept"] = before_delete.get("was") is not None
                         return ("ok" if got.state == want else got.state), facts
                     finally:
                         reader.close()
