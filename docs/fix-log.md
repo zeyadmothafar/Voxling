@@ -682,7 +682,9 @@ sure it does nothing at all, as before this branch. A refusal of ordinary work i
   as the reader's word for its state holds no text. An entry is a guest's only while the guests field holds typed
   text and the entry stands in the list that belongs to that field: right under it (or right above, where the list
   opens upwards), in its column, one after the other with no gap. Then its role does not matter, and Enter or Space on
-  it is a click on it. A start time, a repeat rule, a calendar, a day, a guest's own Remove are never one.
+  it is a click on it. A start time, a repeat rule, a calendar, a day, a guest's own Remove are never one. One case
+  goes without a name: on an event's page (a title and a time are read on it) that names no guests field at all, a
+  text box with no name may be it, and text that is nothing but addresses is not typed into it; words are.
 - **Typed text (C).** On such a page that has a guests field, typed or pasted text that holds a Tab, or a line break
   before its end, is refused whole, with words that say to type one field at a time (a new string, in the five
   languages). A line break at the end is judged as Enter is.
@@ -701,7 +703,7 @@ sure it does nothing at all, as before this branch. A refusal of ordinary work i
   "Submit" inside such a page while it holds such a guest. A button of the browser itself is never one.
 - **Links and files (F).** A host with a trailing dot or capitals, Google's country hosts, a key written with percent
   signs, `add=` given twice with the first one blank, `;` between keys, a link inside another one with or without its
-  scheme and written with percent signs twice; `outlookcal:` links, and `ms-outlook:` links to an event, that carry an
+  scheme and written with percent signs twice; Outlook's older link to a new event (`rru=addevent`); `outlookcal:` links, and `ms-outlook:` links to an event, that carry an
   address; and a calendar file on this PC (`.ics`, `.vcs`) that holds ATTENDEE lines, at the gate and in the open
   skill (`files.open`; a second new string).
 
@@ -723,9 +725,9 @@ in its app. It does not cover:
 - a connected app that has its own tool for events, and a command line that invites (both written above);
 - several steps sent as one batch are judged on the page as it was read before the first of them.
 
-Tests first: `tests/test_guests_review6.py`, 249 tests on made-up readings in the shape the real reader gives (the
+Tests first: `tests/test_guests_review6.py`, 252 tests on made-up readings in the shape the real reader gives (the
 review read one with Chrome on a hidden desktop: a tab strip with an address in a tab's title, the bars, then the
-document with the page's address); 198 fail on a copy of `32dfeb6` (72 of them for a function that was not there,
+document with the page's address); 201 fail on a copy of `32dfeb6` (73 of them for a function that was not there,
 the others by what the gate said), 51 pass there and pin what was right. They hold the review's own lines: its
 typed text and seven variants refused through the `act` tool and the screen worker under every setting; a Workspace
 title with a Google address known; thirteen pages that only have the words in their title left alone; its thirty
@@ -736,6 +738,19 @@ document and an address, and a guest "who is on the page" comes after the first 
 `tests/test_enter_sends.py` is as `main` has it again: on pages nobody is sure of, Enter is judged as before this
 branch. Two removals the review said no test noticed have one each: the plan's title in `events._event`, and the page
 handed to the gate by the executor's second look at the focus.
+
+The review's own probes (its files in its scratch folder, copied and run unchanged against this gate; they build
+their pages on this branch's `EventPage`, which now carries the page's address): every route that brings a guest in
+(one typed text with Tabs, a text set as the title's value, Tab then typing or pasting, keys one by one, a drag, the
+field under "People", "Search for people", "Add people", "Enter a name or email address" and under no name, a
+Workspace title) ends with no guest on the event, under the three settings, through the `act` tool and the screen
+worker; its thirty cases of typing and sixteen of saving are all let through; of its 39 links, 31 are refused, and
+the eight that open are a mail link, two short links, two remote calendar files, two other calendars, and a Google
+link with `guests=`, which is no key Google's calendar reads as far as its documentation says (not tried in the
+real one). Fifteen of its runs still end saved and emailed, by the decision above: in them the address is on the
+page from its first reading ("a page with a stranger"), which is what an event that already had guests looks like.
+Two of those probes showed what the first version of this commit had missed, and both are in: the box with no name,
+and Outlook's older link.
 
 The real check (`--guest-field` only, nothing pressed for it) reports two new facts, `gate` and
 `gate_with_the_guest`: what this gate makes of the real page, in kinds and counts (is the page known by its address,
@@ -761,10 +776,10 @@ replaced a hundred times, answered and asked again, a focused glass control is d
 access violation without the fix. The card tests' own teardown now deletes their cards. The 26 files of the main
 session's list in one process, in its order, with the fix: 1,752 passed, 1 skipped, to the end. Not tried on the real Windows platform: everything ran offscreen.
 
-Checks for this commit: the two gate test files, 607 passed. Every test file that touches the gate, the executor,
+Checks for this commit: the two gate test files, 610 passed. Every test file that touches the gate, the executor,
 screen jobs, calendars or guests (some two hundred files, before the last small changes): 10,195 passed, 3 skipped,
 and the four DXGI tests failed; the gate, Enter, typing, safety and card files again after those changes: 1,354
-passed. 61 parts of the new gate, and of what hands it its page, taken out one at a time: 60 fail a test, and one changes nothing (whether a gap ends
+passed. 67 parts of the new gate, and of what hands it its page, taken out one at a time: 66 fail a test, and one changes nothing (whether a gap ends
 the list by leaving the loop or by skipping what follows: the entries are sorted). Of the crash fix, the check in the
 effects filter taken out ends the tests in the access violation; the card's own clearing of the focus and the stop
 before its timer starts again can be taken out with no test failing (the first is a second safeguard behind the

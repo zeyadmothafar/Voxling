@@ -466,6 +466,25 @@ def test_a_browser_tab_that_is_called_guests_heads_no_list():
     assert says(CHROME, address_bar, Command("type", raw="type", n=122, text="example.com\n"), came)[0] == "allow"
 
 
+def test_an_address_into_a_box_without_a_name_is_refused_where_an_events_page_names_no_guests_field():
+    """The sixth review's field with no name at all: on an event's page that names no guests field, a box without a
+    name may be it. Only an address by itself is refused there: words go in."""
+    typing = lambda text: Command("type", raw="type", n=10, text=text)  # noqa: E731
+    bare = page(*event(box=""))
+    box = next(e for e in bare if e.n == 10)
+    assert says(CHROME, box, typing(EVE), bare, allow_all=True) == ("deny", gf.FIELD)
+    assert says(CHROME, box, typing(f"{EVE}, {OMAR}"), bare, allow_all=True) == ("deny", gf.FIELD)
+    assert says(CHROME, box, typing("Room 4"), bare)[0] == "allow"
+    assert says(CHROME, box, typing(f"ask {EVE} about the room"), bare)[0] == "allow"
+    # Where the page names its guests field, a box without a name is something else.
+    other = el(60, "field", "", rect=(80, 520, 500, 30), actions=frozenset({"set_value"}))
+    both = page(*event(), other)
+    assert says(CHROME, other, Command("type", raw="type", n=60, text=EVE), both, allow_all=True)[0] == "allow"
+    # And on a page of the calendar that shows no event's form (the week), it is a search box or the like.
+    week = browser("https://calendar.google.com/calendar/u/0/r/week", "Google Calendar - Week of January 1", other)
+    assert says(CHROME, other, Command("type", raw="type", n=60, text=EVE), week, allow_all=True)[0] == "allow"
+
+
 def test_the_organizers_line_is_the_users_own_where_the_page_names_no_account():
     """Outlook and Teams have no button that names the account: the word beside the line says whose it is."""
     plain = lambda **kw: page(*[e for e in event(**kw) if e.n != 11])  # noqa: E731
@@ -730,6 +749,7 @@ GUEST_LINKS = [
     "view-source:https://calendar.google.com/calendar/render?add=eve@example.com",
     "https://outlook.office.com./calendar/0/deeplink/compose?to=eve@example.com",
     "https://outlook.cloud.microsoft/calendar/deeplink/compose?to=eve@example.com",
+    "https://outlook.live.com/owa/?rru=addevent&to=eve@example.com",  # Outlook's older link to a new event
     "ms-outlook://events/new?title=Budget&attendees=eve@example.com",
     "ms-outlook:calendar/compose?to=eve@example.com",
     "outlookcal:compose?to=eve@example.com",
@@ -743,6 +763,7 @@ PLAIN_LINKS = [
     "https://google.com.evil.example/calendar/render?add=eve@example.com",  # not Google's host: another site's own business
     "https://mail.google.com/mail/?view=cm&to=eve@example.com",
     "ms-outlook://compose?to=eve@example.com",  # a message
+    "https://outlook.live.com/owa/?path=/mail/action/compose&to=eve@example.com",  # a message, on the web
     "ms-outlook://events/new?title=Budget",
     "outlookcal:",
     "mailto:eve@example.com",
