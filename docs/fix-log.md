@@ -938,15 +938,18 @@ suggestions of Teams' people picker; both wait for the session that owns the Tea
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `50246c1`; merged
-into main in `cfbdb26` and `90a3b81` and pushed; full suite on merged main: 14,337 passed, none failed). Tried in the
-real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps: from the Calls view the Calendar view
-opened in 3.5 s by the Calendar button's own Toggle (Teams' own links for the Calendar opened nothing there); the event
-was made and found on its day in 8.9 s, deleted with one answer to the app's question and seen gone in 7.4 s, and the
-check's later look said "not there". Still open, from a review of `2b792bb..50246c1` (stand-ins only, and not new in
-that range): a deletion does not read the app's question before it answers, so a meeting with attendees can have its
-cancellation sent, or a whole series deleted, on a yes that was for one plain event; and Teams in a browser does not
-make an event yet. How it got there: the main session ran the check against the real Teams
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `964687a`; merged
+into main in `cfbdb26`, `90a3b81` and `1b0f74e` and pushed; whole suite on `964687a`: 16,383 passed, none failed). Tried
+in the real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps, twice: from the Calls view, and from
+a chat view, where every look had been held as "question" until `a212712` (a pair of buttons with a question's names
+holds a look only when it lies over the page, not inside a row, a list or a message of it). On the chat view the
+Calendar view opened in 1.8 s by the Calendar button's own Toggle (Teams' own links for the Calendar open nothing on
+this PC); the event was made and found on its day in 9.2 s, deleted with one answer to the app's question and seen
+gone in 7.5 s, and the check's later look said "not there". Since `f8f0957`, `224bf37` and `4a0e8e6` a deletion reads
+the app's question before it answers: guests on the event's own page are read before Delete, a question that says
+people are told or that names a series is kept and the user is asked, and only the question's own pair of buttons is
+answered. That part is tried on stand-ins only: a real check may not make an event with guests or a series. Still
+open: Teams in a browser does not make an event yet. How it got there: the main session ran the check against the real Teams
 three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
