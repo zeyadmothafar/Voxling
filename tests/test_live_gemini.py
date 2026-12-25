@@ -316,6 +316,42 @@ def test_each_message_says_one_thing_and_only_background_tools_answer_silently()
     assert [a["response"].get("scheduling") for a in (*answers["act"], *answers["look"])].count("every Monday") == 2
 
 
+def test_a_number_that_is_none_does_not_break_the_message():
+    """Python writes NaN and Infinity, which no other reader of JSON takes: the conversation would end over one tool's answer."""
+    from voxling.brain.live import openai_realtime
+
+    def strict(text: str) -> Any:
+        return json.loads(text, parse_constant=lambda name: pytest.fail(f"{name} is no JSON"))
+
+    raw: list[str] = []
+
+    async def handler(s: Session) -> None:
+        await s.accept()
+        while True:
+            raw.append(await s.conn.recv())
+            if "last" in raw[-1]:
+                await s.send({"serverContent": {"turnComplete": True}})
+
+    async def main() -> None:
+        async with FakeGemini(handler) as srv:
+            be = backend(srv)
+            await be.connect("", TOOLS)
+            await be.send_tool_result("1", "act", {"ok": True, "mean": float("nan"), "rows": [1.5, (float("inf"), {"low": -float("inf")})]})
+            await be.send_text("last")
+            await collect(be, "turn_complete")
+            await be.close()
+
+    asyncio.run(main())
+    found = strict(raw[0])["toolResponse"]["functionResponses"][0]["response"]
+    assert found["ok"] is True and found["mean"] is None and found["rows"] == [1.5, [None, {"low": None}]]
+    assert strict(openai_realtime._dumps({"a": float("nan"), float("nan"): "NaN stays a word", "at": HTTPStatus})) == {
+        "a": None, "null": "NaN stays a word", "at": str(HTTPStatus)}
+    loop: list[Any] = []
+    loop.append(loop)
+    with pytest.raises(ValueError):
+        gemini._dumps(loop)
+
+
 def test_schema_conversion_is_recursive():
     schema = {"type": "object", "$schema": "x", "properties": {
         "mode": {"const": "fast"},

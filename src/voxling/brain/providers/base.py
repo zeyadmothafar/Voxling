@@ -35,7 +35,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from ...core import service
-from ...core.redact import hide_voxling_keys
+from ...core.redact import json_for_model
 from ...core.text import N_, fmt, join, marked
 from ...core.types import ChatMessage, ProviderError, Usage
 
@@ -719,7 +719,7 @@ class HttpProvider:
     @asynccontextmanager
     async def _open(self, url: str, body: Mapping[str, Any]) -> AsyncIterator[httpx.Response]:
         """POST a JSON body and hand back the streaming response (2xx only)."""
-        payload = hide_voxling_keys(json.dumps(body, ensure_ascii=False, separators=(",", ":"))).encode("utf-8")
+        payload = json_for_model(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         try:
             async with self._client().stream("POST", url, content=payload, headers=self._headers()) as resp:
                 if resp.status_code >= 400:
