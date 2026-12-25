@@ -193,6 +193,12 @@ OUTLOOK_MEETING = WindowInfo(hwnd=7, pid=1, app="outlook", title="Budget review 
 OUTLOOK_MESSAGE = WindowInfo(hwnd=7, pid=1, app="outlook", title="Budget meeting - Message (HTML)", rect=(100, 50, 400, 300))
 TEAMS = WindowInfo(hwnd=7, pid=1, app="ms-teams", title="New meeting | Microsoft Teams", rect=(100, 50, 400, 300))
 HOTEL = WindowInfo(hwnd=7, pid=1, app="chrome", title="Book a room - Hotel Example - Google Chrome", rect=(100, 50, 400, 300))
+# Views of an app that has a calendar, whose titles do not say calendar: a chat, a mail folder.
+TEAMS_CHAT = WindowInfo(hwnd=7, pid=1, app="ms-teams", title="Chat | Sam Lee | Microsoft Teams", rect=(100, 50, 400, 300))
+TEAMS_CALENDAR = WindowInfo(hwnd=7, pid=1, app="ms-teams", title="Calendar | Microsoft Teams", rect=(100, 50, 400, 300))
+TEAMS_WEB = WindowInfo(hwnd=7, pid=1, app="msedge", title="Calendar | Microsoft Teams - Work - Microsoft Edge", rect=(100, 50, 400, 300))
+OUTLOOK_INBOX = WindowInfo(hwnd=7, pid=1, app="outlook", title="Inbox - Mail", rect=(100, 50, 400, 300))
+OUTLOOK_WEB_MAIL = WindowInfo(hwnd=7, pid=1, app="chrome", title="Mail - Sara Ahmed - Outlook - Google Chrome", rect=(100, 50, 400, 300))
 CARD_WORDS = "card with a Yes button"
 
 
@@ -413,12 +419,42 @@ FIELDS = [
     (TEAMS, "Ajouter des participants obligatoires"), (TEAMS, "Vereiste deelnemers toevoegen"), (TEAMS, "إضافة الحضور المطلوبين"),
     (None, "Add guests"), (None, "Invite attendees"),
 ]
+# The whole suite found it (25 Dec 2026): every window of Teams and Outlook was taken for the calendar, so a chat's
+# "Add participants" and a mail window's "Required" were refused. A word in a name counts only in a calendar's view.
+OTHER_VIEWS = [(TEAMS_CHAT, "Add participants"), (TEAMS_CHAT, "Participants"), (TEAMS_CHAT, "Invite someone or dial a number"),
+               (TEAMS_CHAT, "Deelnemers"), (TEAMS_CHAT, "Ajouter des participants"), (TEAMS_CHAT, "Type to Wedding Guests"),
+               (OUTLOOK_INBOX, "Required"), (OUTLOOK_INBOX, "Optional"), (OUTLOOK_INBOX, "To"),
+               (OUTLOOK_WEB_MAIL, "Required"), (OUTLOOK_WEB_MAIL, "To")]
 NOT_FIELDS = [
+    *OTHER_VIEWS,
     (GOOGLE, "Title"), (GOOGLE, "Add title"), (GOOGLE, "Add description"), (GOOGLE, "Add location"), (GOOGLE, "Search"),
     (HOTEL, "Guests"), (HOTEL, "Add guests"), (OUTLOOK_MESSAGE, "To"), (OUTLOOK_MESSAGE, "Cc"), (OUTLOOK_WEB, "To"),
     (OUTLOOK_WEB, "Add a subject"), (TEAMS, "Type a message"), (TEAMS, "Add title"), (None, "Guests"), (None, "To"),
 ]
 GATES = [dict(), dict(allow_all=True), dict(confirmations=False)]
+
+
+def test_a_word_in_a_name_counts_only_in_a_calendars_view_and_a_whole_name_in_any_view_of_such_an_app():
+    from voxling.core import guest_field
+
+    assert [guest_field.calendar(w) for w in (TEAMS, TEAMS_CALENDAR, TEAMS_WEB, TEAMS_CHAT, OUTLOOK_WEB, OUTLOOK_INBOX,
+                                              OUTLOOK_WEB_MAIL, OUTLOOK_MEETING, OUTLOOK_MESSAGE, GOOGLE, HOTEL)] == [
+        guest_field.TEAMS, guest_field.TEAMS, guest_field.TEAMS, guest_field.OTHER_VIEW, guest_field.OUTLOOK,
+        guest_field.OTHER_VIEW, guest_field.OTHER_VIEW, guest_field.OUTLOOK_FORM, guest_field.OTHER_VIEW, guest_field.GOOGLE, ""]
+    box = lambda name: el(2, "field", name, actions=frozenset({"set_value"}))  # noqa: E731
+    for window, name in OTHER_VIEWS:
+        assert not guest_field.is_guest_field(box(name), window), (window.title, name)
+    # The same words in the calendar's own view are its guests field ...
+    for window in (TEAMS_CALENDAR, TEAMS_WEB, TEAMS):
+        for name in ("Add participants", "Participants", "Deelnemers", "Required"):
+            assert guest_field.is_guest_field(box(name), window), (window.title, name)
+    # ... and the whole name of a guests field is one in any view of an app that has a calendar: a form opened from a
+    # chat keeps the chat's title.
+    for window in (TEAMS_CHAT, OUTLOOK_INBOX, OUTLOOK_WEB_MAIL):
+        for name in ("Add required attendees", "Invite attendees", "Añadir invitados", "Gasten toevoegen"):
+            assert guest_field.is_guest_field(box(name), window), (window.title, name)
+            v = gate_says(window, box(name), Command("press", raw="press enter", keys=("enter",)))
+            assert (v.decision, v.reason) == ("deny", guest_field.FIELD)
 
 
 def gate_says(window, element, cmd, page=None, **kw):

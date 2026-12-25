@@ -54,6 +54,11 @@ def flat(text: Any) -> str:
 # --------------------------------------------------------------------------- which page
 
 GOOGLE, OUTLOOK, OUTLOOK_FORM, TEAMS = "google", "outlook", "outlook_form", "teams"
+# A window of an app that has a calendar, with a title that does not say calendar ("Chat | Sam Lee | Microsoft Teams",
+# "Inbox - Mail"): there only a guests field's whole name counts (``NAMES``), never a word in a name. The whole suite
+# found it (25 Dec 2026): every window of Teams was taken for its calendar, so "Add participants" in a chat, and
+# "Required" in a mail window, were refused as a calendar's guests field.
+OTHER_VIEW = "other view"
 BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "iexplore"})
 OUTLOOK_APPS = frozenset({"outlook", "olk", "hxoutlook"})
 TEAMS_APPS = frozenset({"teams", "ms-teams", "msteams"})
@@ -68,6 +73,21 @@ _OUTLOOK_FORM_TITLE = re.compile(
     r"gebeurtenis|اجتماع|موعد|حدث)\b")
 
 
+# The part of a title that names the view ("Calendar | Microsoft Teams", "Calendar - Sara - Outlook"): a calendar's.
+# In Teams also a meeting's or an event's own ("New meeting | Microsoft Teams"). Not in Outlook, where the first part
+# of a message's title is its subject ("Budget meeting - Message (HTML)"), and a meeting's own window is told by the
+# last part.
+_CALENDAR_VIEW = re.compile(r"\b(?:calendar|calendario|calendrier|agenda|kalender)\b|تقويم")
+_MEETING_VIEW = re.compile(r"\b(?:meeting|event|appointment|reuni[oó]n|evento|cita|r[eé]union|[eé]v[eé]nement|rendez vous|"
+                           r"vergadering|afspraak|gebeurtenis)\b|اجتماع|موعد|حدث")
+
+
+def _calendar_view(raw: str, meetings: bool = False) -> bool:
+    """Does the first part of the window's title, which names the view, name a calendar (or, in Teams, a meeting)?"""
+    first = flat(re.split(r"\s[-–—|]\s", raw.strip())[0])
+    return bool(_CALENDAR_VIEW.search(first) or (meetings and _MEETING_VIEW.search(first)))
+
+
 def _app(window: Any) -> str:
     app = str(getattr(window, "app", "") or "").casefold().strip()
     return app[:-4] if app.endswith(".exe") else app
@@ -75,23 +95,26 @@ def _app(window: Any) -> str:
 
 def calendar(window: Any) -> str:
     """Which calendar a window may be showing: GOOGLE, OUTLOOK (the web, or the app's main window), OUTLOOK_FORM (a
-    meeting's own window in classic Outlook), TEAMS, or "" for a window that is none of them. A browser is told by its
-    tab's title, an app by its name."""
+    meeting's own window in classic Outlook), TEAMS, OTHER_VIEW (Outlook or Teams in a view whose title does not say
+    calendar: only a guests field's whole name counts there), or "" for a window that is none of them. A browser is
+    told by its tab's title, an app by its name."""
     if window is None:
         return ""
     raw = str(getattr(window, "title", "") or "")
     app, title = _app(window), flat(raw)
     if app in OUTLOOK_APPS:
         # "Budget meeting - Message (HTML)" is a message; "Budget review - Meeting" is a meeting: the last part says it.
-        return OUTLOOK_FORM if _OUTLOOK_FORM_TITLE.search(flat(re.split(r"\s[-–—]\s", raw)[-1])) else OUTLOOK
+        if _OUTLOOK_FORM_TITLE.search(flat(re.split(r"\s[-–—]\s", raw)[-1])):
+            return OUTLOOK_FORM
+        return OUTLOOK if _calendar_view(raw) else OTHER_VIEW
     if app in TEAMS_APPS:
-        return TEAMS
+        return TEAMS if _calendar_view(raw, True) else OTHER_VIEW
     if _GOOGLE_TITLE.search(title):
         return GOOGLE
     if "outlook" in title:
-        return OUTLOOK
+        return OUTLOOK if _calendar_view(raw) else OTHER_VIEW
     if "microsoft teams" in title or re.search(r"\bteams\b", title):
-        return TEAMS
+        return TEAMS if _calendar_view(raw, True) else OTHER_VIEW
     return ""
 
 
@@ -121,7 +144,7 @@ NAMES = frozenset(flat(n) for n in (
     # French
     "Ajouter des invités", "Inviter des participants", "Ajouter des participants obligatoires",
     "Ajouter des participants facultatifs", "Participants obligatoires", "Participants facultatifs",
-    "Inviter des participants obligatoires", "Inviter des participants facultatifs", "Ajouter des participants",
+    "Inviter des participants obligatoires", "Inviter des participants facultatifs",
     # Dutch
     "Gasten toevoegen", "Deelnemers uitnodigen", "Vereiste deelnemers toevoegen", "Optionele deelnemers toevoegen",
     "Vereiste deelnemers", "Optionele deelnemers", "Vereiste deelnemers uitnodigen", "Optionele deelnemers uitnodigen",
@@ -157,6 +180,8 @@ def is_guest_field(element: Any, window: Any) -> bool:
         return False  # the name and the page: "Guests" on a hotel's page is a number of people
     if name in NAMES or (kind == OUTLOOK_FORM and name in FORM_NAMES):
         return True
+    if kind == OTHER_VIEW:
+        return False  # a chat, a mail: a word in a name means nothing there ("Add participants", "Required")
     return len(name) <= 60 and bool(WORDS.search(name))
 
 
