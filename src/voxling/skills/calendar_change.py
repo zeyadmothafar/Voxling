@@ -332,6 +332,7 @@ class _Window:
     form_before: set | None = None  # the window before the event's form was opened for a change; None when it was not
     edit_on_page: bool = False  # an event's page that opens without its form: its own Edit is pressed, once (``teams_guests``)
     behind: tuple[Any, Any] = (None, None)  # the form's title and its button for the times, as read before the box over them opened
+    month_shut: str = ""  # what shut the small month over that box: "escape", "field" or "button"; "stays" when nothing did
     over_form: bool = False  # the button opened a box over the form, which has to be shut before the form can be judged
     times: list[Any] = field(default_factory=list)  # the entries of the list of times that was opened last
     chose: bool = False  # the app asked "this event or all of them", and that was answered as the user said
@@ -942,14 +943,21 @@ class _Window:
         did not take that; where a box stands over the form, in each way of ``WAYS``. Raises ``Stuck``."""
         want = self._wanted(fields, start, title)
         typing = hasattr(self.hands, "write_in")
-        tries = [(way, keys) for way in (WAYS if self.over_form else ("+escape",))
-                 for keys in ((False, True) if typing and not way.startswith("list") else (False,))]
-        for n, (way, keys) in enumerate(tries):
+        tries = [("+escape", "", keys) for keys in ((False, True) if typing else (False,))]
+        if self.over_form:
+            new_day = any(key.endswith("date") for key, _now, _text in want)
+            if new_day and not DAY_WAYS:
+                raise Stuck(NO_DAY)
+            days = DAY_WAYS if new_day else ("",)
+            pairs = [(WAYS[min(i, len(WAYS) - 1)], days[min(i, len(days) - 1)]) for i in range(max(len(WAYS), len(days)))]
+            # Typed first: that is what was seen to be kept. By their own value once, at the end.
+            tries = [*((way, day, typing) for way, day in pairs), *([(*pairs[0], False)] if typing else [])]
+        for n, (way, day, keys) in enumerate(tries):
             if n and any(key != "title" for key, _now, _text in want):
                 self.unfold()  # the button was shut to be read, and its fields went with it
-            why = self._put(want, start, keys, way)
-            if not self.fold(way) and not why:
-                why = "the box with its day and times did not shut, so what it changed could not be read"
+            why = self._put(want, start, keys, way, day)
+            if not self.fold(way):  # no other way can be tried then
+                raise Stuck(why or "the box with its day and times did not shut, so what it changed could not be read")
             right, seen = self.reads_right(start, title, FILL_S) if not why else (None, why)
             if right is True and (not want or self.heard()):
                 return
@@ -999,6 +1007,29 @@ class _Window:
         self._order(read)
         return read
 
+    def shut_month(self) -> bool:
+        """The small month over the box with the day and the times, shut: is there none now? In the real Teams (26 Dec 2026) Enter in
+        the field for the day opened it, and it held the focus. Escape goes to one of its days, if that has the focus; else what opened
+        it shuts it, by its own action."""
+        if not self.boxed():
+            return True
+        for how in ("escape", "field", "button"):
+            days = month_days(self.read(), self.day)
+            if not days:
+                return True
+            if how == "escape":
+                item = next((i for i in days if self.hands.focused(i) is True), None) if hasattr(self.hands, "escape_in") else None
+                done = item is not None and self.hands.escape_in(item)
+            else:
+                role = "combobox" if how == "field" else "button"
+                item = next((i for i in self.hands.fields(self.hwnd) if i.role == role and field_key(i) == "start date"), None)
+                done = item is not None and self.hands.expand(item) is not False
+            if done and self.until(lambda now: not month_days(now, self.day), OPEN_S / 2):
+                self.month_shut = how
+                return True
+        self.month_shut = "stays" if month_days(self.read(), self.day) else self.month_shut
+        return self.month_shut != "stays"
+
     def boxed(self) -> bool:
         """Do the fields for the day and the times stand in a box over the form? It hides the form's title, or the window says that a
         dialog is open."""
@@ -1034,6 +1065,8 @@ class _Window:
             its = [fields[k] for k in keys if k in fields]
             if back():
                 return True
+            if not self.shut_month():  # it keeps the focus, so no field of the box could have it
+                return False
             if its:
                 if not hasattr(self.hands, "escape_in"):
                     return False
@@ -1086,44 +1119,46 @@ class _Window:
                 want.append((key, now, ""))  # its day is a button, not a field
         return want
 
-    def _put(self, want: list[tuple[str, Any, str]], start: datetime, keys: bool, way: str = "+escape") -> str:
-        """Put all of it in the form's fields. ``keys``: typed, each in its field with the focus read to be there. ``way``: how
-        the box takes each (``WAYS``). Why it did not work, or ""."""
-        last, how = None, way.partition("+")[0]
+    def _put(self, want: list[tuple[str, Any, str]], start: datetime, keys: bool, way: str = "+escape", day: str = "") -> str:
+        """Put all of it in the form's fields. ``keys``: typed, each in its field with the focus read to be there. ``way``, ``day``:
+        how the box takes each time (``WAYS``) and its day (``DAY_WAYS``). Why it did not work, or ""."""
+        last = None
         for key, now, text in sorted(want, key=lambda w: w[0] == "title"):  # the name last: the box with the times can hide it
+            how = "" if key == "title" else day if key.endswith("date") else way.partition("+")[0]
             item = _form_fields(self.hands.fields(self.hwnd)).get(key)  # filling one field can move the others
             if item is None and key == "title" and self.fold():
                 item = _form_fields(self.hands.fields(self.hwnd)).get(key)
-            if item is None and how and key != "title" and "start time" not in _form_fields(self.hands.fields(self.hwnd)):
+            if item is None and how and "start time" not in _form_fields(self.hands.fields(self.hwnd)):
                 item = _form_fields(self.unfold()).get(key)  # the box shut itself over the field before
             if item is None and key != "start date":
                 continue  # an end's day that only shows when it is another one
             right = item is not None and (_plain(item.value) == _plain(text) if text else _shows(key, item, now))
-            if right and not keys:
+            if right and (not keys or how):
                 continue  # it moved with the start
-            if how == "list" and key != "title":
+            if how == "list":
                 why = self._choose(key, item, now, start)
                 if why:
                     return why
                 continue
-            if key == "start date" and not keys:
+            if key == "start date" and not keys and not how:
                 if item is None or not text or not self._fill(item, text) or not self._reads_day(start.date()):
                     try:
                         self.set_day(start.date())  # the small month that its field or its button opens
                     except Stuck as exc:
                         return str(exc)
                 last = item or last
-                if item is not None and not self._pass_on(key, how, text):
-                    return f"the {key} did not take the key that ends it"
                 continue
-            if item is None or not text or not (self._type(item, text) if keys else self._fill(item, text)):
+            typed = keys and not (key == "title" and self.over_form)  # the form's own field, behind that box: by its value, as before
+            if item is None or not text or not (self._type(item, text) if typed else self._fill(item, text)):
                 return f"the {key} could not be filled in"
             # A page that hears the field before being left writes all of them anew, this one too: once more, now that the
             # focus is in it.
-            if not self._holds(key, text) and (keys or not self._fill(item, text) or not self._holds(key, text)):
+            if not self._holds(key, text) and (typed or not self._fill(item, text) or not self._holds(key, text)):
                 return f"the {key} could not be filled in"
             if key != "title" and not self._pass_on(key, how, text):
                 return f"the {key} did not take the key that ends it"
+            if key.endswith("date") and how and not self.shut_month():
+                return "the small month stayed open over the box with its day and times"
             last = item
         if last is not None:
             self._leave(self.hands.fields(self.hwnd), last)  # a page reads a time when its field is left
@@ -1145,9 +1180,15 @@ class _Window:
         """The time picked in its field's own list, or the day in the small month, by the entry's own action. Why not, or ""."""
         if key.endswith("date"):
             form_day = (self.aim()[0] if key == "start date" else self.aim()[0] + self.aim()[1]).date()
-            return "" if item is not None and self._in_its_month(item, form_day, now.date()) and (
-                key != "start date" or self._reads_day(start.date())) else \
-                f"the {key} could not be chosen in the small month"
+            opener = next((e for e in self.hands.fields(self.hwnd) if e.role == "button" and field_key(e) == key), None)
+            for way in (opener, item):  # the button beside the field, else the field itself
+                try:
+                    if way is not None and self._in_its_month(way, form_day, now.date()):
+                        return "" if (key != "start date" or self._reads_day(start.date())) and self.shut_month() else \
+                            f"the {key} did not take the day picked in the small month"
+                except Stuck:
+                    continue
+            return f"the {key} opened no small month with that day"
         before = self.keys(self.read())
 
         def offered(items: list[Any]) -> list[Any]:
@@ -1155,7 +1196,7 @@ class _Window:
 
         opener = next((e for e in self.hands.fields(self.hwnd) if e.role == "button" and field_key(e) == key), None)
         self.times = []
-        for way in (item, opener):  # its own ExpandCollapse, else the button of the same name beside it
+        for way in (opener, item):  # the button of the same name beside it (what opened it in the real Teams), else its own ExpandCollapse
             if way is None or self.times:
                 continue
             if way is item:
@@ -1455,6 +1496,12 @@ _DAY_ROLES = ("button", "cell", "row", "link", "radio", "checkbox", "menuitem")
 _MONTH_DAYS = 20  # so many days that came at once are a small month, not the calendar behind the form drawn anew
 
 
+def month_days(items: list[Any], near: date) -> list[Any]:
+    """The days of the small month that is open among ``items``, or []."""
+    shown_ = [(i, d) for i in items if i.role in _DAY_ROLES and i.enabled for d in [cc.only_dates(i, near)] if len(d) == 1]
+    return [i for i, _d in shown_] if len({d[0] for _i, d in shown_}) >= _MONTH_DAYS else []
+
+
 def _in_month(fresh: list[Any], day: date) -> Any:
     """``day`` in a small month that has just opened, or None."""
     shown_ = [(i, d) for i in fresh if i.role in _DAY_ROLES and i.enabled for d in [cc.only_dates(i, day)] if len(d) == 1]
@@ -1505,10 +1552,15 @@ DAY_FIRST: Callable[[], bool | None] = _windows_day_first
 # How the box with the day and the times, where it hides the form, is made to pass on what was put in it: what ends each field
 # ("enter", "tab", "list": picked in the field's own list instead of written, "": nothing more), "+", and what shuts the box ("escape",
 # "title": the focus to the form's title, "away": to the app's Calendar button, "button": the button that opened it). Each is judged
-# by the form afterwards, and nothing is saved that does not read as asked. In the order they are tried; only ways that were tried
-# in the real Teams stand here. 26 Dec 2026: "+escape" alone was, and the box throws the time away with it. The real check
-# (``--move``) tries the others on its own event and says which ones keep the time.
-WAYS: tuple[str, ...] = ("+escape",)
+# by the form afterwards, and nothing is saved that does not read as asked. In the order they are tried; only ways that kept a
+# time in the real Teams stand here (the fourth real run, 26 Dec 2026, of the real check's ``--move``). The three without a key did not.
+WAYS: tuple[str, ...] = ("enter+escape", "tab+escape", "list+escape")
+# What ends the field for the day in that box: "tab", "enter", or "list", the day picked in the small month. None has kept a day in
+# the real Teams yet: Enter opened the small month over the box there, and that was not shut. The real check tries each. Until one
+# stands here, a new day is not put in such a box, and that is said.
+DAY_WAYS: tuple[str, ...] = ()
+NO_DAY = ("Voxling cannot change the day of an event in this Teams yet, only its time and its length. Nothing was changed, the time "
+          "neither")
 
 _LONG = re.compile(r"^(?:[ap]m|[صم]|h|hr|hrs|hours?|horas?|heures?|uur|uren|min|mins|minutes?|minutos?|minuten|minuut|ساعه|ساعات|دقيقه|دقائق)$")
 

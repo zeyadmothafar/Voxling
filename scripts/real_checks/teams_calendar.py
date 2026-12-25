@@ -84,14 +84,16 @@ shut in the same way, only when its title is one of the check's own. No event is
 it? The second real run showed that Escape throws it away. In the form of the check's own event, which is never saved in that step,
 each way of ``TIME_WAYS`` is tried once, from the box opened anew and with a time of its own: Enter, or Tab, in the field after the time is
 typed; the time picked in the field's own list, by the entry's own action; and the box shut by the focus on the form's title, on the
-Calendar button, or by the button that opened it. When none keeps the time, Enter and the list are tried with the other three ends (``MORE_WAYS``).
+Calendar button, or by the button that opened it (``MORE_WAYS``: only when none of the first three keeps it; in the fourth real run all three did).
 A box counts as one when it hides the form's title or the window says that a dialog is open, also when that comes a moment after
 its fields (the third real run ended this step there, with no way tried). ``keeps`` holds only ways whose row read the new time.
 ``ways`` has a row for each: whether the box shut, the button's pattern, whether the form then shows the new start, the old one or
 another, whether its length stayed, what would save it, and for a list what it is made of (how many entries, the minutes between
 two, roles, actions, the first names as patterns). The first way that keeps a typed time is then tried with a time that is on no
-half hour, and the first that keeps any with the next day. ``keeps`` are the ways that did. The form is shut without saving (``question``: what the
-app asks then). The moves after it use those ways, in that order, and are not made when there is none. In that step the keys go to
+half hour. Then the day: ``DAY_TRIES``, Tab after it is typed, the day picked in the small month, and Enter, which opened that month in the
+fourth real run and left it open; ``month_shut`` says what shut it. ``keeps`` and ``keeps_days`` are the ways that did. The form is shut without saving (``question``: what the
+app asks then). The moves after it use those ways, in that order, and are not made when there is none; the second move needs a way for the day.
+A step that leaves the form or its box open is followed by ``app_shut``: that is shut without saving, only when the form's title is this run's own. In that step the keys go to
 the box's own time and day fields only, and only while they hold that way's time; no suggested time, "all day" or "recurring" is ever pressed.
 
 ``--move`` (25 Dec 2026, for ``skills.teams_move``) puts two moves between seeing the check's own event and deleting it, each
@@ -298,8 +300,9 @@ GUEST_KEYS = "keys for anything but the made-up address in the attendees field (
 GUEST_LEFT = ("the form of the check's own event, open and NOT saved, with a made-up guest that may still be in it: shut it "
               "without saving (nobody was told anything)")
 MOVE_AT = ("8 pm", "20:00"), ("15:30", "16:15")  # --move: the new time on its day; the start and end on the next one
-TIME_WAYS = ("enter+escape", "tab+escape", "list+escape", "+title", "+away", "+button")  # (``calendar_change.WAYS``)
-MORE_WAYS = ("enter+title", "enter+away", "enter+button", "list+title", "list+away", "list+button")  # when none of those keeps a time
+TIME_WAYS = ("enter+escape", "tab+escape", "list+escape")  # (``calendar_change.WAYS``)
+MORE_WAYS = ("+title", "+away", "+button")  # when none of those keeps a time
+DAY_TRIES = ("tab", "list", "enter")  # (``calendar_change.DAY_WAYS``)
 MOVE_LIST_END = "16:00"  # the end of the second move when only a pick in the list keeps a time: 16:15 may not be in it
 MOVE_PRESS = "a press that is no part of moving the check's own event (--move)"
 MOVE_SAVE = "a Send, or a Save of a form that does not read as the check's own event at its new time (--move)"
@@ -990,6 +993,10 @@ def guest_press(item: Any, check: "Check") -> str:
     return GUEST_PRESS
 
 
+def check_day(check: "Check") -> date:
+    return check.move_open["start"].date() if check.move_open else check.today
+
+
 def left_press(item: Any, check: "Check") -> str:
     """"" when the first step, for a dialog that was open already, may press this: the button that goes on editing, while the
     question is there and it is not known whose form it is about; and Close and Discard once its title is the check's own."""
@@ -997,6 +1004,8 @@ def left_press(item: Any, check: "Check") -> str:
     from voxling.skills import teams_guests as tg
 
     flat, left = ch._flat(str(getattr(item, "name", "") or "")), check.left_form
+    if left.get("times") and getattr(item, "role", "") in ("combobox", "button") and ch.field_key(item) == "start date":
+        return ""  # what opened the small month over the box with the times shuts it
     if getattr(item, "role", "") != "button":
         return LEFT_PRESS
     return "" if (flat in CLOSE_FORM | tg._DISCARD if left.get("own") else left.get("asks") and flat in KEEP_FORM) else LEFT_PRESS
@@ -1467,7 +1476,11 @@ class Guard:
         from voxling.skills import calendar_change as ch
 
         check = self._check
-        its = getattr(item, "role", "") in ("field", "combobox") and ch.field_key(item) in ("start date", "start time", "end date", "end time")
+        from voxling.skills import calendar_check as cc
+
+        # ... or on a day of the small month that stands over that box
+        its = ch.field_key(item) in ("start date", "start time", "end date", "end time") if getattr(item, "role", "") in ("field", "combobox") \
+            else getattr(item, "role", "") in ch._DAY_ROLES and len(cc.only_dates(item, check_day(self._check))) == 1
         if self._late() or self._old_tab(item) or not its or not (check.move_open or check.left_form.get("times")):
             check.refused[LEFT_KEYS] += 1
             return False
@@ -1727,6 +1740,8 @@ class Check:
         self.move = move  # the check's own event is moved twice before it is deleted
         self.move_open: dict[str, Any] = {}  # the move that is on: then only what it is made of is let through (``move_press``)
         self.time_ways: tuple[str, ...] = ()  # the ways that kept a time in this run (``app_time_ways``)
+        self.day_ways: tuple[str, ...] = ()  # ... and a day
+        self.before_form: set | None = None  # the window before the check's own event was opened to be moved (``app_shut``)
         self.no_box = False  # ... and there was no box that needs one
         self.move_save = False  # its one Save may be pressed now: the skill read the form as asked and saw nobody else in it
         self.probe_event = probe_event  # read the event page that is open, and do nothing else
@@ -1754,7 +1769,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 22, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 23, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2477,8 +2492,9 @@ async def run(check: Check) -> dict[str, Any]:
 
             return await asyncio.to_thread(read)
 
-        async def dialog() -> tuple[str, dict[str, Any]]:
-            """What is open in the Teams app already, written down; and shut, when it is the check's own form and nothing else."""
+        async def dialog(mine: str = "") -> tuple[str, dict[str, Any]]:
+            """What is open in the Teams app already, written down; and shut, when it is the check's own form and nothing else.
+            ``mine``: the title of this run's event, whose form a step of this run left open: shut without a flag, and no other."""
             from voxling.skills import teams_guests as tg
 
             stop = threading.Event()
@@ -2492,7 +2508,8 @@ async def run(check: Check) -> dict[str, Any]:
                                  seconds=LIMITS["dialog"] - 5.0)
                 facts: dict[str, Any] = {"found": event_page_facts(hands, window.hwnd, page_only, page_words()), "did": []}
                 left = check.left_form = {"on": True}
-                kept, first = False, event.keys(event.read())  # what is there with the dialog open: not the form's, which it hides
+                shuts = bool(mine) or check.shut_left
+                kept, first = False, check.before_form if mine and check.before_form is not None else event.keys(event.read())  # what is there with the dialog open: not the form's, which it hides
 
                 def shows() -> tuple:
                     return tuple(sorted((i.role, i.name) for i in event.read()))
@@ -2520,9 +2537,10 @@ async def run(check: Check) -> dict[str, Any]:
                             if not done:
                                 return "failed", {**facts, "why": "the question about unsaved changes stays"}
                         elif "title" in fields:
-                            if not (kept or check.shut_left):
+                            if not (kept or shuts):
                                 return "blocked", {**facts, "why": "an event's form is open: nothing was pressed"}
-                            if not OWN_TITLE.fullmatch(" ".join(str(fields["title"].value or "").split())):
+                            reads = " ".join(str(fields["title"].value or "").split())
+                            if reads.casefold() != mine.casefold() if mine else not OWN_TITLE.fullmatch(reads):
                                 left.pop("own", None)
                                 return "blocked", {**facts, "why": "the form that is open is not one of the check's own: it is left as it is"}
                             left["own"] = True
@@ -2531,7 +2549,7 @@ async def run(check: Check) -> dict[str, Any]:
                             if len(close) != 1 or "close" in facts["did"] or not act("close", close[0]):
                                 return "failed", {**facts, "why": "the check's own form does not shut"}
                         elif "start time" in fields:
-                            if not check.shut_left:
+                            if not shuts:
                                 return "blocked", {**facts, "why": "the box with the day and the times of an event's form is open "
                                                    "(--shut-left-form shuts it when the form is the check's own): nothing was pressed"}
                             left["times"] = True
@@ -2539,6 +2557,7 @@ async def run(check: Check) -> dict[str, Any]:
                             if not event.fold():
                                 return "failed", {**facts, "why": "the box with the day and the times does not shut",
                                                   "left_showing": event_page_facts(hands, window.hwnd, page_only, page_words())}
+                            facts["month_shut"] = event.month_shut
                             left.pop("times")
                         elif asks:
                             return "blocked", {**facts, "why": "a dialog is open that the check does not know: nothing was pressed in it"}
@@ -3248,7 +3267,7 @@ async def run(check: Check) -> dict[str, Any]:
                     def unfold(self) -> list[Any]:
                         if "opened" in facts:
                             return super().unfold()  # once more, for the keys: the first time is what is written down
-                        facts["form"] = "opened"
+                        facts["form"], check.before_form = "opened", self.form_before
                         if check.move_open.get("end", start) is None:  # it keeps its own length, which its form has just told
                             long = self.aim()[1]
                             check.move_open["end"] = start + long if timedelta(0) < long <= timedelta(hours=2) else None
@@ -3282,9 +3301,9 @@ async def run(check: Check) -> dict[str, Any]:
                                                                     "days": [len(d) for d in form.days], "day": form.day_right(start.date())}})
                         return out
 
-                    def _put(self, want: Any, at: Any, keys: bool, way: str = "+escape") -> str:
-                        why = super()._put(want, at, keys, way)
-                        facts.setdefault("filled", []).append({"way": way, "by": "keys" if keys else "their own value", "why": check.scrub(why, 120),
+                    def _put(self, want: Any, at: Any, keys: bool, way: str = "+escape", day: str = "") -> str:
+                        why = super()._put(want, at, keys, way, day)
+                        facts.setdefault("filled", []).append({"way": way, "day": day, "by": "keys" if keys else "their own value", "why": check.scrub(why, 120),
                                                                "wanted": [w[0] for w in want], "fields": self.when_fields()})
                         return why
 
@@ -3305,6 +3324,7 @@ async def run(check: Check) -> dict[str, Any]:
 
                     def leave(self) -> str:
                         was_open = self.form_before is not None
+                        check.before_form = self.form_before or check.before_form
                         if was_open and not self.sent and "page" not in facts:
                             facts["page"] = event_page_facts(self.hands, self.hwnd, page_only, known, self.form_keys(), most=70)
                         out = super().leave()
@@ -3315,7 +3335,7 @@ async def run(check: Check) -> dict[str, Any]:
                         return out
 
                 real, tm.Move = tm.Move, Watched
-                ways, ch.WAYS = ch.WAYS, check.time_ways or ch.WAYS
+                ways, ch.WAYS, ch.DAY_WAYS = (ch.WAYS, ch.DAY_WAYS), check.time_ways or ch.WAYS, check.day_ways or ch.DAY_WAYS
                 check.move_open = {"title": title, "old": old, "start": start, "end": end, "hwnd": window.hwnd}
                 try:
                     out = await call(runner, events.NAME, f"move {title} on my Teams calendar {said} to {words}",
@@ -3329,7 +3349,7 @@ async def run(check: Check) -> dict[str, Any]:
                     moved_facts.update(facts)
                     raise
                 finally:
-                    tm.Move, check.move_open, check.move_save, ch.WAYS = real, {}, False, ways
+                    tm.Move, check.move_open, check.move_save, (ch.WAYS, ch.DAY_WAYS) = real, {}, False, ways
 
             moved_facts: dict[str, Any] = {}
             work.facts = moved_facts  # type: ignore[attr-defined]  # what was written down when the clock ended the step
@@ -3352,7 +3372,7 @@ async def run(check: Check) -> dict[str, Any]:
                 plan = {"action": "change", "app": app, "title": title, "day": ev["day"], "at": ev["at"], "which": "", "minutes": 0,
                         "new_minutes": 0, "new_title": title, "new_start": old.isoformat(), "hwnd": window.hwnd, "page_only": page_only}
                 facts = ways_facts  # (told also when the clock ends the step)
-                facts.update(form="not opened", ways=[], keeps=[])
+                facts.update(form="not opened", ways=[], keeps=[], keeps_days=[])
                 rows, began = facts["ways"], time.monotonic()
 
                 class Trying(tm.Move):
@@ -3386,31 +3406,35 @@ async def run(check: Check) -> dict[str, Any]:
                     told = [d for d in form.days[0] if event._told(read, d) is True]
                     return told[0] if len(told) == 1 else None
 
-                def one(way: str, to: datetime, what: str) -> bool:
+                def one(way: str, to: datetime, what: str, day: str = "") -> bool:
                     """One way with one new time, or one new day: is it in the form once the box is shut?"""
-                    row: dict[str, Any] = {"way": way, "what": what, "kept": False}
+                    row: dict[str, Any] = {"way": f"{day}+escape" if day else way, "what": what, "kept": False}
                     rows.append(row)
-                    check.move_open["start"], at = to, time.monotonic()
+                    check.move_open.update(start=to, old=now[0])  # the form's button says the day of the way before
+                    at = time.monotonic()
                     box: Counter = Counter()
                     key = "start date" if to.date() != now[0].date() else "start time"
                     length = event.plan["minutes"]
-                    event.times = []
+                    event.times, event.month_shut = [], ""
                     try:
                         event.day = now[0].date()  # what the form's button says now
                         fields = ch._form_fields(event.unfold())
-                        box = Counter((i.role, i.name) for i in event.read()) if way.startswith("list") else Counter()
+                        box = Counter((i.role, i.name) for i in event.read()) if "list" in (day, way.partition("+")[0]) else Counter()
                         text = ch._like(str(fields[key].value or ""), now[0], to, key == "start date", event.plan.get("day_first")) if key in fields else ""
-                        row["why"] = check.scrub(event._put([(key, to, text)], to, True, way), 120)
+                        row["why"] = check.scrub(event._put([(key, to, text)], to, True, way, day), 120)
                     except ch.Stuck as exc:
                         row["why"] = check.scrub(exc, 160)
-                    if way.startswith("list") and key == "start time":
-                        row["list"] = list_facts(event.times, hands)
+                    if box:
+                        if not day:
+                            row["list"] = list_facts(event.times, hands)
                         if row.get("why") and "list_showing" not in facts:  # it is made of something else than the skill looks for
                             facts["list_showing"] = event_page_facts(hands, window.hwnd, page_only, known, box, most=25)
                     there = ch._form_fields(hands.fields(window.hwnd))
                     row["box"] = "shut itself" if "start time" not in there else "open over the form" if "title" in there else "open, hides the form"
                     escapes = check.acts.get("escape", 0)
                     row["shut"] = event.fold(way)
+                    if day:
+                        row["month_shut"] = event.month_shut  # "": it was not open, or shut itself
                     row["escapes"] = check.acts.get("escape", 0) - escapes
                     form = reads() if row["shut"] and "start time" not in ch._form_fields(hands.fields(window.hwnd)) else None
                     if form is not None:
@@ -3419,17 +3443,17 @@ async def run(check: Check) -> dict[str, Any]:
                         row["button"] = pattern_of(getattr(ef.when_button(hands.fields(window.hwnd), to.date()), "name", ""))
                         row["start"] = "unread" if not form.start else "new" if form.start == f"{to:%H:%M}" else \
                             "old" if form.start == f"{now[0]:%H:%M}" else "another"
-                        day = day_of(form)
-                        row["day"] = None if day is None else (day - now[0].date()).days
+                        its = day_of(form)
+                        row["day"] = None if its is None else (its - now[0].date()).days
                         row["title"] = form.title_right(title)
                         if form.start and form.ends:
                             a, b = (int(c[:2]) * 60 + int(c[3:]) for c in (form.start, form.ends[0]))
                             row["length_kept"] = (b - a) % 1440 == length
-                        row["kept"] = row["title"] is True and form.start == f"{to:%H:%M}" and day == to.date()
+                        row["kept"] = row["title"] is True and form.start == f"{to:%H:%M}" and its == to.date()
                         if row["kept"]:
                             row["saves"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.until(event.button, 1.5))
-                        if form.start and day is not None:  # what it shows now is what the next one starts from
-                            now[0] = datetime.combine(day, datetime.strptime(form.start, "%H:%M").time())
+                        if form.start and its is not None:  # what it shows now is what the next one starts from
+                            now[0] = datetime.combine(its, datetime.strptime(form.start, "%H:%M").time())
                     row["seconds"] = round(time.monotonic() - at, 1)
                     return row["kept"]
 
@@ -3440,7 +3464,7 @@ async def run(check: Check) -> dict[str, Any]:
                     if event.opened() is None:
                         facts["why"] = "its card says that it repeats"
                         return "failed", facts
-                    facts["form"] = "opened"
+                    facts["form"], check.before_form = "opened", event.form_before
                     began_with = ch._form_fields(event.unfold())
                     facts["box"] = {"over_the_form": event.over_form, "title_read": "title" in began_with,
                                     "dialogs": len(tell(window.hwnd, page_only) or []) if callable(tell := getattr(hands, "dialogs", None)) else None}
@@ -3458,9 +3482,9 @@ async def run(check: Check) -> dict[str, Any]:
                     typed = next((w for w in facts["keeps"] if not w.startswith("list")), "")
                     if typed and left():
                         facts["keeps_odd_times"] = one(typed, now[0].replace(hour=20, minute=10), "no half hour")
-                    for way in facts["keeps"][:2]:
-                        if left() and not facts.get("keeps_days"):
-                            facts["keeps_days"] = one(way, now[0] + timedelta(days=1), "the next day") and way
+                    for day in DAY_TRIES:
+                        if left() and one("+escape", now[0] + timedelta(days=1), "the next day", day):
+                            facts["keeps_days"].append(day)
                     return ("ok" if facts["keeps"] else "failed"), facts
                 except ch.Stuck as exc:
                     facts["why"] = check.scrub(exc, 200)
@@ -3476,8 +3500,9 @@ async def run(check: Check) -> dict[str, Any]:
                     except Exception as exc:  # noqa: BLE001 - told; the form may be open
                         facts["form"] = f"left open, not saved ({type(exc).__name__})"
                     finally:
-                        check.time_ways = tuple(facts["keeps"])
-                        check.move_open = {}
+                        if not stop.is_set():  # ended by the clock: the next step may be on already
+                            check.time_ways, check.day_ways = tuple(facts["keeps"]), tuple(facts["keeps_days"])
+                            check.move_open = {}
                         hands.close()
 
             try:
@@ -3485,6 +3510,14 @@ async def run(check: Check) -> dict[str, Any]:
             except asyncio.CancelledError:
                 stop.set()
                 raise
+
+        async def shut_own() -> bool:
+            """The form of this run's own event, which a step left open, shut without saving. False: it is still open, and that is told."""
+            check.move_open = {}
+            shut = await check.step(f"{place}_shut", LIMITS["dialog"], lambda: dialog(title), keep=LIMITS["delete"] + LIMITS["gone"])
+            if shut["state"] != "ok":
+                check.result.setdefault("left_open", []).append(MOVE_LEFT)
+            return shut["state"] == "ok"
 
         async def moves() -> bool:
             """Both moves, each with the check's own look after it. False when it is not known where the event is now."""
@@ -3495,9 +3528,10 @@ async def run(check: Check) -> dict[str, Any]:
             check.move_open = {}
             if tried["state"] == "stopped":
                 tried["facts"].update(ways_facts)
+                check.time_ways, check.day_ways = tuple(ways_facts.get("keeps", ())), tuple(ways_facts.get("keeps_days", ()))
             if tried["state"] != "skipped" and not str(tried["facts"].get("form", "")).startswith(("shut", "not opened")):
-                check.result.setdefault("left_open", []).append(MOVE_LEFT)  # also when the step was ended by the clock
-                return True
+                if not await shut_own():  # also when the step was ended by the clock
+                    return True
             if not check.time_ways and not check.no_box:
                 return True  # no way keeps a time, so the skill would save nothing: the event is where it was
             if check.time_ways and all(w.startswith("list") for w in check.time_ways):
@@ -3507,6 +3541,8 @@ async def run(check: Check) -> dict[str, Any]:
                     ("move", words, clock(began, first), None),
                     ("move_day", f"{after.isoformat()} {start} for {int((clock(after, end) - clock(after, start)).total_seconds() // 60)} minutes",
                      clock(after, start), clock(after, end))):
+                if step == "move_day" and not (check.day_ways or check.no_box):
+                    return True  # no way keeps a day, so the skill would save nothing
                 old, work = (ev["day"], ev["at"]), move(said_as, a, b)
                 tried = await check.step(f"{place}_{step}", LIMITS["move"], work, keep=LIMITS["delete"] + LIMITS["gone"], whole=True)
                 if tried["state"] == "skipped":
@@ -3516,7 +3552,7 @@ async def run(check: Check) -> dict[str, Any]:
                 saved = tried.get("acts", {}).get("save", 0)
                 form = str(tried["facts"].get("form", ""))
                 if form.startswith("left") or form == "opened" or (tried["state"] == "stopped" and not saved):
-                    check.result.setdefault("left_open", []).append(MOVE_LEFT)
+                    await shut_own()
                 places = [(a.date().isoformat(), f"{a:%H:%M}"), old] if saved else [old]
                 for ev["day"], ev["at"] in places:
                     ev["status"] = "an event that may be on the calendar (a move of it was saved)" if saved else "an event on the calendar"

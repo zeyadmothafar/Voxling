@@ -41,6 +41,7 @@ def alone(monkeypatch):
     monkeypatch.setattr(ch, "EDIT_S", 0.01)
     monkeypatch.setattr(ch, "OPEN_S", 0.2)
     monkeypatch.setattr(ch, "WAYS", ("enter+escape",))  # what the stand-in's dialog keeps a time for, when no test says otherwise
+    monkeypatch.setattr(ch, "DAY_WAYS", ("tab",))  # ... and a day
     guest_field.forget()
     guest_card.forget()
 
@@ -111,7 +112,7 @@ def test_a_rename_opens_no_times(monkeypatch):
 def test_each_way_the_fields_can_show(monkeypatch, how):
     cal = GuestWindow([LATE], made=True, **how)
     _desk, out = move(cal, monkeypatch, new_when="tomorrow at 9 am")
-    assert out["verified"] is True and cal.entries == [at(TOMORROW, "09:00", "09:30")] and not cal.keys, out
+    assert out["verified"] is True and cal.entries == [at(TOMORROW, "09:00", "09:30")] and bool(cal.keys) is ("lags" in how), out
 
 
 def test_a_button_that_opens_nothing_changes_nothing(monkeypatch):
@@ -215,7 +216,8 @@ def real(monkeypatch, new_when, entry=EIGHTH, meddle=None, say=None, answer=True
 def test_the_dialog_is_shut_before_the_form_is_read(monkeypatch, new_when, want):
     cal, _desk, out = real(monkeypatch, new_when)
     assert out.get("verified") is True and cal.entries == [(TITLE, date.fromisoformat(want[0]), *want[1:])], out
-    assert cal.done.count("open when") == 1 and "escape" in cal.done and "enter" in cal.done and not cal.keys and cal.done[-1] == "Save"
+    assert cal.done.count("open when") == 1 and "escape" in cal.done and cal.keys and cal.done[-1] == "Save"
+    assert ("enter" in cal.done) is (new_when != "January 9") and ("tab" in cal.done) is (want[0] != "2027-01-08")
 
 
 @pytest.mark.parametrize("how", [{"lists_first": 2}, {"shown_only": "keys help"}, {"sticks": "keys"}])
@@ -227,7 +229,7 @@ def test_the_dialog_with_a_list_open_and_with_fields_that_hear_only_keys(monkeyp
 def test_the_last_field_is_left_before_escape(monkeypatch):
     """A field that is heard only when the focus goes on, and an Escape that throws away what was not heard."""
     cal, _desk, out = real(monkeypatch, "8 pm for 45 minutes", meddle=lambda c: setattr(c, "when_left", True))
-    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1245)] and not cal.keys, (out, cal.keys)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1245)] and set(cal.keys) == {"a", "b"}, (out, cal.keys)
 
 
 def test_a_box_that_has_no_field_for_it_is_shut_with_the_form(monkeypatch):
@@ -347,6 +349,7 @@ NINTH = (TITLE, date(2027, 1, 9), 930, 990)
 def test_each_way_to_make_the_dialog_keep_a_time(monkeypatch, way, how):
     how_, _plus, end = way.partition("+")
     monkeypatch.setattr(ch, "WAYS", (way,))
+    monkeypatch.setattr(ch, "DAY_WAYS", ("list" if how_ == "list" else "tab",))
     if how_ == "list" and "shown_only" in how:
         pytest.skip("an entry of a list is no text")
     cal, _desk, out = real(monkeypatch, "January 9 at 3:30 pm", keeps=(how_ or end,), **how)
@@ -372,10 +375,59 @@ def test_a_way_that_the_dialog_does_not_keep_it_for_saves_nothing(monkeypatch, w
     assert untouched(cal, out, EIGHTH) and "19:00" in out["summary"], out
 
 
-def test_only_ways_that_were_tried_in_the_real_teams_are_used(monkeypatch):
-    """As it is shipped: Escape alone, which throws the time away. Nothing is saved, and that is said."""
+def test_only_ways_that_kept_it_in_the_real_teams_are_used(monkeypatch):
+    """As it is shipped: three ways kept a time in the fourth real run, and no way has kept a day yet."""
     monkeypatch.undo()
-    assert ch.WAYS == ("+escape",)
+    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ()
+
+
+@pytest.mark.parametrize("new_when", ["January 9", "January 9 at 3:30 pm", "January 9 at 8 pm for 2 hours"])
+def test_a_new_day_is_not_done_yet_and_that_is_said(monkeypatch, new_when):
+    monkeypatch.setattr(ch, "DAY_WAYS", ())
+    cal, _desk, out = real(monkeypatch, new_when)
+    assert untouched(cal, out, EIGHTH) and "cannot change the day" in out["summary"] and not cal.keys and "enter" not in cal.done, out
+
+
+def test_an_end_that_moved_with_the_start_is_not_typed_again(monkeypatch):
+    cal, _desk, out = real(monkeypatch, "8 pm")
+    assert out.get("verified") is True and set(cal.keys) == {"a"}, (cal.keys, out)
+
+
+def test_leaving_the_form_shuts_the_small_month_first(monkeypatch):
+    """The skill stopped with the month open over the box: the form is shut all the same, with nothing saved."""
+    def put(self, *_a):
+        self.hands.expand(ch._form_fields(self.hands.fields(self.hwnd))["start date"])
+        raise ch.Stuck("stopped here")
+    monkeypatch.setattr(ch._Window, "_put", put)
+    cal, _desk, out = real(monkeypatch, "8 pm")
+    assert untouched(cal, out, EIGHTH) and "still open" not in out["summary"] and "list day" in cal.done and cal.month is None, (out, cal.done)
+
+
+# ... and the day in it
+
+
+@pytest.mark.parametrize("day", ["tab", "enter", "list"])
+@pytest.mark.parametrize("new_when, want", [("January 9", (9, 1140, 1200)), ("January 9 at 3:30 pm for 45 minutes", (9, 930, 975))])
+@pytest.mark.parametrize("by", ["expand", "button"])
+def test_each_way_to_make_the_dialog_keep_a_day(monkeypatch, day, new_when, want, by):
+    monkeypatch.setattr(ch, "DAY_WAYS", (day,))
+    cal, _desk, out = real(monkeypatch, new_when, keeps_day=(day,), list_by=by)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, want[0]), *want[1:])], (out, cal.done)
+    cal, _desk, out = real(monkeypatch, new_when, keeps_day=(), list_by=by)
+    assert untouched(cal, out, EIGHTH), out
+
+
+@pytest.mark.parametrize("shuts", ["escape", "field", "button"])
+def test_the_small_month_that_enter_opens_is_shut_before_the_box(monkeypatch, shuts):
+    monkeypatch.setattr(ch, "DAY_WAYS", ("enter",))
+    cal, _desk, out = real(monkeypatch, "January 9 at 8 pm", keeps_day=("enter",), month_shuts=(shuts,))
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 9), 1200, 1260)] and cal.month is None, (out, cal.done)
+
+
+def test_a_small_month_that_stays_is_said_and_nothing_is_saved(monkeypatch):
+    monkeypatch.setattr(ch, "DAY_WAYS", ("enter",))
+    cal, _desk, out = real(monkeypatch, "January 9", keeps_day=("enter",), month_shuts=())
+    assert not out["ok"] and "small month stayed open" in out["summary"] and "still open" in out["summary"] and cal.entries == [EIGHTH], out
 
 
 def test_the_next_way_is_tried_when_one_does_not_keep_it(monkeypatch):
@@ -411,7 +463,7 @@ def test_the_key_that_ends_a_field_waits_for_the_text(monkeypatch, again, works)
 
         def once(item, text):
             filled.append(item)
-            return fill(item, text) if works or len(filled) == 1 else None
+            return fill(item, text) if works else None
 
         cal.leave, cal.fill = leave, once
     cal, _desk, out = real(monkeypatch, "8 pm", keeps=("enter",), meddle=meddle)
