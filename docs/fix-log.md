@@ -881,8 +881,8 @@ Checks: the three review files of the gate, 741 passed. Every test file of the g
 calendars, guests, files, the window reader, the web skills, the strings and the budgets (before the last small
 change to the Tab rule): 5,401 passed, 34 skipped. Strings 3,172 in the five languages (one reworded, one taken
 out), `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200,
-both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run on this commit runs as it is
-committed: its counts come in a commit of this entry alone.
+both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run, one process, on this commit
+(`d2adf33`, which holds `main` at `03e3738`): 16,276 passed, 46 skipped, none failed.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
