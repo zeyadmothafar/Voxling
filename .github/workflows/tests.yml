@@ -36,10 +36,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The suite is split in two halves that run side by side. Every test file is in exactly one:
+        # The suite is split in three parts that run side by side. Every test file is in exactly one:
         # "windows" takes the Qt window tests (tests/test_ui_*.py, test_audit2_ui.py,
-        # test_connections_ui.py), "rest" takes every other file, new ones included.
-        part: [windows, rest]
+        # test_connections_ui.py), "r-z" the other files from test_r on, "a-q" everything else, new
+        # files included. As one part, those two needed 35 to 40 minutes, and the limit cut runs off.
+        part: [windows, a-q, r-z]
     env:
       QT_QPA_PLATFORM: offscreen  # Qt windows are drawn off screen, never shown
       PYTHONIOENCODING: utf-8     # test names and messages in Arabic reach the log intact
@@ -77,13 +78,16 @@ jobs:
           # Settings, history and logs of the run go to a throwaway folder, never the runner's profile.
           $env:VOXLING_HOME = Join-Path $env:RUNNER_TEMP "voxling-home"
           New-Item -ItemType Directory -Force $env:VOXLING_HOME | Out-Null
-          # The two halves come from one list, so no file can fall between them. Both keep the
+          # What one part takes the next one leaves out, so no file can fall between them. All keep the
           # alphabetical order of a full local run: some window tests are sensitive to what the
           # files before them left behind, so the order they pass in locally is the order here.
           $windows = @(@(Get-ChildItem tests -Filter "test_ui_*.py" | ForEach-Object { "tests/$($_.Name)" }) +
                        @("tests/test_audit2_ui.py", "tests/test_connections_ui.py") | Sort-Object)
+          $late = @(Get-ChildItem tests -Filter "test_*.py" | ForEach-Object { "tests/$($_.Name)" } |
+                    Where-Object { $_ -match "^tests/test_[r-z]" -and $windows -notcontains $_ } | Sort-Object)
           if ("${{ matrix.part }}" -eq "windows") { $paths = $windows }
-          else { $paths = @("tests") + @($windows | ForEach-Object { "--ignore=$_" }) }
+          elseif ("${{ matrix.part }}" -eq "r-z") { $paths = $late }
+          else { $paths = @("tests") + @($windows + $late | ForEach-Object { "--ignore=$_" }) }
           # -rs lists every skipped test with its reason; a test stuck for ten minutes dumps its stacks.
           python -m pytest -p no:cacheprovider -rs --durations=25 -o faulthandler_timeout=600 `
             --junitxml=test-results.xml @paths
