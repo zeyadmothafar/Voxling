@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 12
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 13
 
 
 # =========================================================================== after the second run against the real Teams
@@ -1285,6 +1285,105 @@ def test_probe_new_presses_new_event_once_in_its_own_tab_says_what_showed_and_sh
     assert "Budget" not in text and "Compose" not in text and "Close" not in text  # kinds and counts, no names
 
 
+class Home(Pc):
+    """Teams in a browser as the real one opens: its own address shows another view than the calendar, and its
+    Calendar button takes a press and does nothing (25 Dec 2026: the view opened by the one click that was sent
+    then). ``takes``: this Teams shows its calendar for the Calendar's own address."""
+
+    def __init__(self, desktop, tab, takes=True):
+        super().__init__(desktop, tab)
+        self.takes = takes
+        tab.showing, tab.dead_calendar = False, True
+
+    def launch(self, browser, url):
+        if url == load().calendar_address():
+            self.homes.append(url)
+            self.teams_tab, self.tab.showing = True, self.takes
+            return True, "Opened"
+        return super().launch(browser, url)
+
+
+def home_pc(monkeypatch, tab, **kw):
+    app = Home(Window([THEIRS], hwnd=5, kind="fields"), tab, **kw)
+    wire(app, monkeypatch)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", app.start_teams)
+    return app
+
+
+def test_with_no_click_a_teams_tab_that_opens_on_another_view_never_gets_to_new_event(monkeypatch, tmp_path):
+    """What --probe-new meets now: the tab opens on Teams' home, the Calendar button does nothing for a press, no
+    click is sent, so the Calendar view is not shown and New event is never pressed."""
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    assert states(result)["web_calendar"] == "failed" and "web_probe_new" not in steps, states(result)
+    assert "without clicking" in steps["web_calendar"]["facts"]["why"] and tab.pressed == ["Calendar"] and tab.clicked == []
+    assert app.homes == [events.TEAMS_WEB.split("#")[0]] and steps["web_start"]["facts"]["address"] == "home"
+
+
+def test_the_probe_opens_its_own_tab_at_the_calendars_address_and_says_whether_that_showed_it(monkeypatch, tmp_path):
+    mod = load()
+    address = mod.calendar_address()
+    assert address == "https://teams.microsoft.com/v2/#/l/entity/ef56c0de-36fc-4ef8-b417-3d82ba9d073c/calendar"
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    assert states(result) == {"web_start": "ok", "web_controls": "ok", "web_calendar": "ok", "web_probe": "ok",
+                              "web_probe_new": "ok"}, states(result)
+    assert app.homes == [address] and steps["web_start"]["facts"]["address"] == "calendar"
+    shown = steps["web_calendar"]
+    assert shown["facts"]["by_address"] is True and shown["facts"]["state"] == "shown" and not shown.get("acts"), shown
+    assert tab.pressed == ["new event", "Close"] and tab.clicked == [] and not result["refused"], tab.pressed
+    assert result["version"] == 13 and result["left_behind"] == []
+    # a Teams that shows its home for that address too: said, and nothing more than the Calendar button is pressed
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab, takes=False)
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    shown = steps["web_calendar"]
+    assert shown["state"] == "failed" and shown["facts"]["by_address"] is False and "web_probe_new" not in steps, shown
+    assert tab.pressed == ["Calendar"] and tab.clicked == []
+    # ... and one whose Calendar button does open the view for a press: shown, and not by the address
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab, takes=False)
+    tab.dead_calendar = False
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    shown = steps["web_calendar"]
+    assert shown["state"] == "ok" and shown["facts"]["by_address"] is False and shown["acts"] == {"press": 1}, shown
+
+
+def test_the_calendars_address_is_opened_only_by_a_probe_in_a_tab_of_its_own(monkeypatch, tmp_path, capsys):
+    mod = load()
+    opened: list = []
+    monkeypatch.setattr(ch, "HANDS", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(cc, "READER", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(events.browsers, "LAUNCH", lambda b, url: (opened.append(url), (True, ""))[1])
+    address = mod.calendar_address()
+    for how, parts, lets in (({}, ("web",), False), ({"probe": True}, ("web",), False), ({"watch": True}, ("web",), False),
+                             ({"probe": True, "calendar_address": True}, ("web",), True)):
+        check = mod.Check(tmp_path / "r.json", parts, "chrome", today=TODAY, **how)
+        back = mod._guard_and_time(check)
+        try:
+            with check.open_step():
+                assert events.browsers.LAUNCH(None, address)[0] is lets, how
+                assert events.browsers.LAUNCH(None, address.replace("/calendar", "/chat"))[0] is False
+            assert events.browsers.LAUNCH(None, address)[0] is False  # after its step
+        finally:
+            back()
+    assert opened == [address]
+    for bad in ({"probe": False}, {"probe": True, "parts": ("app",)}, {"probe": True, "use_open_tab": True}):
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "x.json", bad.get("parts", ("web",)), today=TODAY, probe=bad["probe"], calendar_address=True,
+                      use_open_tab=bad.get("use_open_tab", False))
+    for argv in (["--calendar-address"], ["--probe", "--calendar-address", "--only", "app"],
+                 ["--probe", "--calendar-address", "--only", "web", "--use-open-tab"], ["--calendar-address", "--only", "web"]):
+        with pytest.raises(SystemExit):
+            mod.main(argv)
+    capsys.readouterr()
+    assert mod.main(["--probe", "--calendar-address", "--probe-new", "--only", "web"]) == 0  # without --real it only prints
+    assert "Its own tab is opened at the Calendar's address" in capsys.readouterr().out and opened == [address]
+
+
 def test_probe_new_answers_no_question_of_the_form_and_names_what_it_left(monkeypatch, tmp_path):
     mod = load()
     tab = Shuts([THEIRS], hwnd=9, kind="fields")
@@ -1451,7 +1550,7 @@ def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_c
     assert shown["acts"] == {"calendar_link": 1} and shown["facts"]["calendar_link"] == "view"
     assert shown["facts"]["calendar_way"] == "link" and shown["facts"]["state"] == "shown" and shown["facts"]["show_s"] >= 0
     assert window.view_links == [dict(mod.OTHER_VIEWS)["calls"]] and window.calendar_links == [cc.CALENDAR_LINK]
-    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 12
+    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 13
 
 
 def test_from_another_view_takes_the_second_link_when_teams_does_nothing_for_the_first(monkeypatch, tmp_path):
