@@ -1,8 +1,8 @@
 # Voxling for Mac
 
-**Developer preview for Apple Silicon, macOS 14 or newer.** This preview shares the Voxling 0.5.4 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.5.4 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
-**What has been proved so far.** The offline tests run with stand-ins for macOS, the providers and the apps. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
+**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
 ## What works, what differs, what is missing
 
@@ -10,13 +10,19 @@
 |---|---|---|
 | Typed questions, a photo, the camera, one window, the main display | Works | One request at a time. No conversation history is attached. |
 | Voice conversation (Gemini Live, OpenAI Realtime) | Works differently | You can talk, interrupt and share the display. The voice guide only explains: it has no tools and does nothing by itself. A command you say is offered for review. A plain "yes" right after that offer ends the voice and opens the review, and the review still asks before anything runs. |
+| A cough, a sneeze or a laugh does not end an answer | Works | The same judge of sounds as on Windows. The voice pauses, and goes on when there were no words. |
+| Answers only in your language | Works | An answer that comes in another language is not played. Voxling asks for it again, starts the conversation again with the language fixed, and tells you if that fails too. |
+| Captions that follow the voice | Works | The words appear as they are spoken, in the window and beside the orb. |
 | Echo cancellation | Works differently | The Windows echo canceller is not available. The Mac uses the simpler echo rules. Headphones give the best result. |
 | Opening apps and folders, new empty documents | Works | Each needs a yes. "Open" means Voxling saw the app running. When it cannot check, it says so. |
-| Jobs of several steps | Works differently | Chain commands with "then", or choose **Plan a job** and let the planning model write the steps. A step can only be one of the commands listed below. You approve each step before it runs, and the job stops at the first no or failure. It cannot write, send, edit or read content. |
+| Jobs of several steps | Works differently | Chain commands with "then", or choose **Plan a job** and let the planning model write the steps. A step can only be one of the commands listed below. You approve each step before it runs, and the job stops at the first no or failure. It can open an email draft with your own words, but it writes no text itself, and it cannot send, edit or read content. |
 | "Done" only after a check | Works | A job is called done only when every step was checked. Otherwise the window says **Check the app**. |
 | Only a plain yes counts as a yes | Works | The same rules as on Windows, in five languages. |
-| Calendar events | Works differently | Voxling prepares a draft with the exact day and time. You save it yourself, and Voxling never says it is in your calendar. The command around the title and time is in English. |
+| Calendar events | Works differently | Voxling prepares a draft with the exact day and time. You save it yourself, and Voxling never says it is in your calendar. The command around the title and time is in English. Changing, checking or deleting events that exist is not on the Mac. |
+| Guests by name | Works differently | From your people list (Settings > **Your people**) or an address you give. A name that fits two people, or nobody, is asked about. The review shows every address, and only its Yes button goes on. Voxling puts the guests in a Google Calendar, Outlook or Teams draft and you save or send it. It does not look names up in the calendar's own suggestions, and Apple Calendar drafts take no guests. |
+| Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people, subject and text you gave. You press Send. It does not read, change or translate emails, and attaches nothing. |
 | News stories and search results in new tabs | Works differently | Safari only, from the front page, read through Accessibility. You see every address before the tabs open. |
+| Summaries of news and web pages in Word | Works differently | Up to 10 pages: the stories of the page in front in Safari, that page itself, or addresses you give. After one yes, the provider you chose summarizes them and Voxling writes the Word files itself, one for all or one for each. Pages behind a sign-in are not read. |
 | Web pages to Word | Works differently | Safari only, and only pages that are already open. |
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
 | Clicking and typing in other apps | Works differently | One reviewed click on a named button, or one navigation key, at a time. No typing. |
@@ -29,7 +35,8 @@
 | Interface in English, Arabic, Spanish, French and Dutch | Works | The same catalogues as Windows. Commands are recognized in fewer forms than on Windows. |
 | Floating orb, captions, global shortcuts | Works differently | Off until you turn them on, and off again after you quit. |
 | Installing programs, terminal commands, file search and file changes | Not on Mac | |
-| Email, Teams and WhatsApp messages | Not on Mac | |
+| Reading and sending email, Teams and WhatsApp messages | Not on Mac | |
+| The Windows skills (Windows UI Automation, the Teams app, Office itself, Paint, fast clicks on the screen) | Not on Mac | They are not in the Mac app and are never offered to a model there. A planning model on the Mac knows only the forms listed below. |
 | Charts, tables and edits inside Office | Not on Mac | |
 | Workflows, personal memory, history, receipts and undo | Not on Mac | Short preferences can be kept in Keychain and added to one question. |
 | Private mode, blocked apps, Allow everything | Not on Mac | Every action needs its own yes. |
@@ -38,7 +45,7 @@
 
 ## Run from source
 
-From this checkout on an Apple Silicon Mac with arm64 Python 3.11, run the following.
+From this checkout on a Mac with Python 3.11 made for its processor, run the following.
 
 ```sh
 python3 -m venv .venv
@@ -74,7 +81,17 @@ For a job in your own words choose **Plan a job**. The words go to the planning 
 
 ### Calendar drafts
 
-Type `schedule an event tomorrow at 4pm called Review`. Add `in Google Calendar`, `in Outlook.com`, `in Outlook on the web` or `in Teams` for another calendar. The review shows the exact day and time. It says so when you did not mention morning or afternoon and when Voxling worked the day out from your words. If the day or time is unclear, Voxling asks and does nothing. For Apple Calendar it makes an `.ics` file to import. For the others it opens a form you save yourself. Add guests, places and repeats in the draft.
+Type `schedule an event tomorrow at 4pm called Review`. Add `in Google Calendar`, `in Outlook.com`, `in Outlook on the web` or `in Teams` for another calendar. The review shows the exact day and time. It says so when you did not mention morning or afternoon and when Voxling worked the day out from your words. If the day or time is unclear, Voxling asks and does nothing. For Apple Calendar it makes an `.ics` file to import. For the others it opens a form you save yourself. Add places and repeats in the draft.
+
+Guests: `schedule a meeting with Sara and omar@example.com tomorrow at 4pm in Google Calendar called Review`, or `... called Review and invite Sara`. Add the people you invite under Settings > **Your people**. The list is kept on this Mac only.
+
+### Email drafts
+
+Type `email Sara about lunch saying see you at noon`, and add `in Gmail` or `in Outlook on the web` if you want it there. Without that it opens in your mail app. The review shows who it goes to and every word. Voxling never sends it.
+
+### Summaries in Word
+
+With a news page in front in Safari, type `summarize the top 3 news stories into Word`, or `into separate Word files` for one file each. `summarize this page in Word` and `summarize https://example.com https://example.org into Word` work too. Choose a folder and check the list of addresses. Voxling fetches those pages itself, without your sign-ins, and sends their text to the provider shown. No file is ever written over. A page that could not be read is named in the result.
 
 ### Stories and search results
 
@@ -101,6 +118,8 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 | One window | Select a visible window for an isolated snapshot. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
 | Photo or camera | One re-encoded image accompanies a typed question. The camera runs during local preview. The camera, file and single-window options use one attachment slot and disable voice and full-display sharing while attached. |
 | Plan a job | The selected provider receives the words of the job. |
+| Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
+| Guests and email drafts | The calendar or mail service you chose receives the names, addresses and words of the draft when it opens. |
 | Voice | The selected provider receives live audio including spoken commands. A final recognized command offers to end voice for separate review. Model replies cannot issue commands. The preview ends after 60 quiet seconds, 10 minutes total or an estimated USD 1 of reported usage. |
 | Create image | Select an aspect ratio and review the request. After approval the selected provider receives the prompt. Preview the image in memory. Choose **Save PNG** to write it to a path you select. Cancelling an already submitted request may still incur a charge. |
 | Apps | Manually connect to Todoist, Notion, Jira and Confluence, Linear or GitHub. The first four use browser sign-in. GitHub uses a personal access token. The app stores sign-in details in Keychain. Choose a tool marked read-only that also passes Voxling's policy and review its JSON arguments. They go to that service. Results are displayed as text and never forwarded automatically to a model. Use **Sign out** to forget the connection. |
@@ -121,17 +140,19 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 
 | Area | Required observation |
 |---|---|
-| Packaging | On a clean arm64 profile, build and mount the DMG, verify its checksum, launch the app and confirm no first-launch device prompts. |
+| Packaging | On a clean profile, on an Apple Silicon and on an Intel Mac, mount the DMG, verify its checksum, launch the app and confirm no first-launch device prompts. |
 | Keychain and billing | Save, replace, relaunch and remove test keys. Deny Keychain access. Verify there is no plaintext fallback. Check the cost record and both limits. |
 | Capture | Deny access, then allow it. Check Retina scaling, a secondary display, an occluded window and a closed target. Verify Voxling and unrelated windows stay out of the chosen snapshot. |
 | Input | Reject and approve one benign click. Change focus, move the target or take over the mouse before dispatch. Check duplicate labels, secure fields and permission revocation. |
 | Productivity | Test macOS Automation denial, a missing app, installed iWork and Office versions, and localized Notes accounts. |
 | Jobs | Approve and refuse steps of a chain. Press Stop during a step. Check that "is open" matches what is on the screen, and that a missing app stops the job. |
-| Calendar | Import an `.ics` draft and check its day, time and time zone. Open a draft in Google Calendar, Outlook and Teams. |
+| Calendar | Import an `.ics` draft and check its day, time and time zone. Open a draft in Google Calendar, Outlook and Teams, once with two guests, and check that both addresses arrive in the form. |
+| Email drafts | Open one in Mail, in Gmail and in Outlook on the web, with Arabic text too. Check every field. Send nothing. |
+| Summaries | Summarize three stories of a real news page into one file and into separate files. Open them in Word and in Pages. |
 | Safari links | Read stories and search results on a few real pages. Compare the listed addresses with the page. |
 | Documents | Open the exported copy in Word and in Pages. |
 | Languages | In all five languages look for cut-off text, Yes and No in the dialogs, and the right-to-left layout in Arabic. |
-| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Say a command and then "yes". Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
+| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
 | Providers and services | Test each provider with a disposable question, review the exact attachment, then test MCP refusal, reconnect, sign-out and read-only restrictions. |
 | Distribution | Verify Developer ID signature, notarization acceptance and stapling before external beta distribution. Keep signing material out of the repository. |
 
@@ -139,4 +160,6 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 
 The table at the top lists what the Mac does not have. A successful simulated test run does not establish that a feature works on a real Mac.
 
-The [macOS workflow](../.github/workflows/macos.yml) runs on a Mac when triggered in GitHub. It builds and checks the disk image and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.
+**What a GitHub Mac cannot show.** It has no microphone or loudspeaker, no permission for the screen, Accessibility or Input Monitoring, nobody to answer a permission prompt, no display for the orb, no signed-in Safari, calendar or mail, and no Gatekeeper check of a downloaded app. Those are the rows of the checklist above.
+
+[One workflow](../.github/workflows/macos-tests.yml) runs the whole test suite on an Apple Silicon and an Intel Mac. [The other](../.github/workflows/macos.yml) builds and checks a disk image on each and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.

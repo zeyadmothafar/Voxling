@@ -1,6 +1,6 @@
 # macOS preview build
 
-Use macOS 14 or later on Apple Silicon and a native Python 3.11 or later. From the repository root, run the following in Terminal.
+Use macOS 14 or later and a Python 3.11 or later made for the Mac's processor. The app is built for the processor it is built on: arm64 (Apple Silicon) or x86_64 (Intel). From the repository root, run the following in Terminal.
 
 ```sh
 python3 -m venv .venv
@@ -10,7 +10,9 @@ PYTHON=python bash packaging/macos/build.sh
 open dist/macos/Voxling.app
 ```
 
-The build creates `dist/macos/Voxling.app`, a versioned `Voxling-<version>-macos-arm64.dmg`, and its SHA-256 checksum next to it. The disk image contains Voxling and an Applications shortcut. The build mounts the image to check its contents, the app signature, architecture, and resources. It then starts the packaged app and its doctor in a temporary profile with Qt offscreen and networking disabled. Successful runs of the macOS preview workflow keep the disk image and checksum for seven days as the `Voxling-macOS-arm64-preview` artifact.
+The build creates `dist/macos/Voxling.app`, a versioned `Voxling-<version>-macos-<arm64 or x86_64>.dmg`, and its SHA-256 checksum next to it. The disk image contains Voxling and an Applications shortcut. The build mounts the image to check its contents, the app signature, architecture, and resources. It then starts the packaged app and its doctor in a temporary profile with Qt offscreen and networking disabled. Successful runs of the macOS preview workflow keep the disk image and checksum for seven days as the `Voxling-macOS-arm64-preview` and `Voxling-macOS-x86_64-preview` artifacts.
+
+`python packaging/macos/run_tests.py` runs the whole test suite on a Mac, each file in its own process. Tests that only Windows can run are listed in `tests/windows_only.py` with their reason.
 
 Run the packaged doctor interactively with `dist/macos/Voxling.app/Contents/MacOS/Voxling --doctor`. macOS asks for screen recording, Accessibility, microphone, camera, or Automation permission as you use the corresponding feature. To manage these permissions, open System Settings → Privacy & Security. The local and CI previews use ad-hoc signing. A downloaded preview can trigger a Gatekeeper warning, and ad-hoc builds can require you to grant permissions again after rebuilding.
 

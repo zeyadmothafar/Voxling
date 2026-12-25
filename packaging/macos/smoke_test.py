@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import plistlib
 import subprocess
 import tempfile
@@ -31,7 +32,7 @@ def check_bundle(bundle: Path) -> Path:
 
     resources = contents / "Resources"
     packaged_files = [Path(info["CFBundleIconFile"]), Path("LICENSE"), Path("NOTICE"),
-                      Path("voxling/voice/models/silero_vad_16k.safetensors")]
+                      *(p.relative_to(ROOT / "src") for p in (ROOT / "src/voxling/voice/models").iterdir() if p.is_file())]
     ui = ROOT / "src" / "voxling" / "ui"
     packaged_files.extend(
         Path("voxling") / asset.relative_to(ui.parent)
@@ -51,8 +52,8 @@ def smoke_test(bundle: Path) -> None:
     executable = check_bundle(bundle)
 
     arch = subprocess.check_output(["/usr/bin/lipo", "-archs", executable], text=True).strip()
-    if arch != "arm64":
-        raise SystemExit(f"Expected an arm64 executable, found {arch}")
+    if arch != platform.machine():
+        raise SystemExit(f"Expected {platform.machine()} code, found {arch}")
     subprocess.run(
         ["/usr/bin/codesign", "--verify", "--all-architectures", "--deep", "--strict", bundle],
         check=True, timeout=60,

@@ -9,8 +9,8 @@ import platform
 import sys
 
 version = platform.mac_ver()[0]
-if sys.platform != "darwin" or platform.machine() != "arm64" or int(version.split(".")[0]) < 14:
-    raise SystemExit("Build Voxling on macOS 14 or later with native arm64 Python.")
+if sys.platform != "darwin" or platform.machine() not in ("arm64", "x86_64") or int(version.split(".")[0]) < 14:
+    raise SystemExit("Build Voxling on macOS 14 or later with native Python.")
 if sys.version_info < (3, 11):
     raise SystemExit("Voxling requires Python 3.11 or later.")
 
