@@ -13,6 +13,22 @@ updated.
 
 ---
 
+## 2026-12-25: A tool's answer that holds the word "scheduling" lost it, and could be sent as an order to the model
+Status: Fixed in the code, on branch `claude/voxling-live-one-field`; not merged. Whole suite, in eight parts at the
+same time: 16,798 passed, 42 skipped, 2 failed: `test_skills_apps` (`apps.install`), which fails on `main` too, and a test of a real list
+(`tests/test_win_uia.py`), which passes alone.
+
+**What was wrong.** In a conversation a tool that runs in the background may say when its answer is spoken, in a field called
+`scheduling`. The app took any field of that name out of the answer, also one that was a part of what the tool had found ("every Monday"),
+and sent it on as that order, which the service does not know. Found by reading the code, not seen in use.
+
+**What changed.** Only the three words that are such an order are taken as one (`brain/live/gemini.py`). Anything else stays in the answer.
+
+**Tests:** `tests/test_live_gemini.py`. It also checks every kind of message of a conversation: each says one thing only, yes and no are sent
+as such, and only a tool that the model does not wait for answers silently.
+
+---
+
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
 Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
 eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card

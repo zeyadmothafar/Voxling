@@ -265,6 +265,57 @@ def test_setup_language_only_and_minimal_thinking_keeps_blocking():
         "BLOCKING", "NON_BLOCKING"]
 
 
+def test_each_message_says_one_thing_and_only_background_tools_answer_silently():
+    """A message is a question to the model or it is not, and whoever reads it must be able to tell which: one thing in each,
+    yes and no as such, and SILENT only for a tool that the model does not wait for."""
+    whole: list[dict[str, Any]] = []
+
+    async def handler(s: Session) -> None:
+        await s.accept()
+        while True:
+            msg = await s.recv()
+            whole.append(msg)
+            if msg.get("realtimeInput", {}).get("text") == "last":
+                await s.send({"serverContent": {"turnComplete": True}})
+
+    async def main() -> None:
+        async with FakeGemini(handler) as srv:
+            be = backend(srv)
+            await be.connect("", TOOLS)
+            await be.send_audio(b"\x00\x10" * 1600)
+            await be.send_frame(b"\xff\xd8picture")
+            await be.send_still(b"\xff\xd8picture")
+            await be.send_audio_end()
+            await be.send_context("The window in front changed.")
+            await be.send_turn("Answer now.")
+            for name in ("act", "look"):  # Google waits for the first and not for the second
+                await be.send_tool_result("1", name, {"ok": True, "scheduling": "SILENT"})
+                await be.send_tool_result("2", name, {"ok": True}, quiet=True)
+                await be.send_tool_result("3", name, {"ok": True}, will_continue=True, scheduling="SILENT")
+                await be.send_tool_result("4", name, {"ok": True, "scheduling": "every Monday"}, scheduling="WHEN_IDLE")
+            await be.send_text("last")
+            await collect(be, "turn_complete")
+            await be.close()
+
+    asyncio.run(main())
+    assert len(whole) >= 13
+    answers = {"act": [], "look": []}
+    for msg in whole:
+        assert len(msg) == 1, msg
+        if "realtimeInput" in msg:
+            (what, value), = msg["realtimeInput"].items()
+            assert value is True if what == "audioStreamEnd" else what in ("audio", "video", "text"), msg
+        elif "clientContent" in msg:
+            assert type(msg["clientContent"]["turnComplete"]) is bool
+        else:
+            (answer,) = msg["toolResponse"]["functionResponses"]
+            assert answer.get("scheduling") in (None, "SILENT", "WHEN_IDLE", "INTERRUPT") and type(answer.get("willContinue", False)) is bool
+            answers[answer["name"]].append(answer)
+    assert [a.get("scheduling") for a in answers["act"]] == [None] * 4 and not any("willContinue" in a for a in answers["act"])
+    assert [a.get("scheduling") for a in answers["look"]] == ["SILENT", "SILENT", "SILENT", "WHEN_IDLE"]
+    assert [a["response"].get("scheduling") for a in (*answers["act"], *answers["look"])].count("every Monday") == 2
+
+
 def test_schema_conversion_is_recursive():
     schema = {"type": "object", "$schema": "x", "properties": {
         "mode": {"const": "fast"},
