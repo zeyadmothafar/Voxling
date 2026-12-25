@@ -227,7 +227,7 @@ def test_the_guard_lets_the_new_actions_through_for_the_calendar_button_alone(mo
     acting = {"press", "expand", "toggle", "select", "focus", "key", "click", "scroll", "show", "front", "fill", "leave", "kin"}
     reader_has = {name for name in vars(cc.WindowReader) if not name.startswith("_") and callable(getattr(cc.WindowReader, name))}
     assert (acting & reader_has) <= set(vars(mod.Guard)), (acting & reader_has) - set(vars(mod.Guard))
-    known = acting | {"page", "fields", "value", "place", "dialogs", "face", "parents", "patterns", "key_names", "focused",
+    known = acting | {"page", "fields", "value", "place", "dialogs", "face", "parents", "patterns", "key_names", "focused", "state",
                       "close", "beside", "proved", "tab_front"}
     assert reader_has <= known, reader_has - known  # a new method of the reader is put on one of the two lists
 

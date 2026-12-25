@@ -939,6 +939,24 @@ branch as it was)
     in a hidden Chrome passed. Not tried on the real Teams, and it can not be by the check, which may not make an
     event with guests: what the real Teams' question says for a meeting with attendees, and what its event page
     shows of them, is not known; the words are a guess from the review's cases.
+  - *What is pressed for the Calendar view (the same review, finding E; on the branch, not merged).* (1) What lies at
+    the button's place is asked only when it is a box, or a button or link with the button's own name or none: a
+    button "Unpin" there got a press in the review's probe. (2) After a Toggle or Select the control is asked
+    whether it is on (`UIAElements.switched`, a read): one that says on and shows no calendar yet is given
+    `OPEN_S + LATE_S` and nothing more is pressed or handed (a second Toggle would switch it off); one that is
+    on already is not toggled. In a hidden Chrome a button that stays pressed and a tab say "off" before, and a
+    plain button says nothing. What the real Teams' Calendar button says is not known: the look's
+    `calendar_ways` will show "toggle:on" or "is on" where it does. (3) A calendar that comes late is
+    remembered as the link's ("late") only where no own action was taken before it; otherwise nothing is
+    remembered about the link, not "it takes none" either. Where a calendar shows during a later way and the
+    control says nothing of its state, the later way is still the one remembered: if that was wrong, it costs
+    one wait of 1.5 s at the next look, and the way that then opens it replaces it. (4) `_changed` lets at most
+    8 things differ on a page of any size (it was a fortieth of the page: 15 on a page of 300). (5) "Remove"
+    listed before Delete on an event's page: Delete is preferred (in the commit before this one). Tests for
+    what a review took out unnoticed: the pressing ends with the way that changed the window (four places),
+    and the size limit of what wraps a control, with fields and passwords never among them, on a made-up tree.
+    Checked: 19 new tests, 19 parts taken out one at a time, 18 noticed (the one other is a second guard in
+    the same function); neighbours passed; the ways test in a hidden Chrome passed. Not run on the real Teams.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of

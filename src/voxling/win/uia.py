@@ -1453,6 +1453,30 @@ class UIAElements:
             pass
         return out[:limit]
 
+    def switched(self, element: Element) -> str:
+        """"on" or "off" where the control says so itself (its Toggle state, or whether it is selected), "" where it
+        says nothing or can not be asked. Reads only."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return ""
+
+        def read(ctx: _Ctx) -> str:
+            try:
+                p = ctx.pattern(ref.el, "Toggle")
+                if p is not None:
+                    return "on" if int(p.CurrentToggleState) == 1 else "off"
+                p = ctx.pattern(ref.el, "SelectionItem")
+                if p is not None:
+                    return "on" if bool(p.CurrentIsSelected) else "off"
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            return ""
+
+        try:
+            return str(self._submit(read, 2.0) or "")
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return ""
+
     def patterns(self, element: Element) -> list[str]:
         """Which of its own actions ``element`` lists now: of "Invoke", "Toggle", "SelectionItem", "ExpandCollapse"
         and "LegacyIAccessible". Reads only; ``[]`` when that cannot be established."""

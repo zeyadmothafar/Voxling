@@ -437,7 +437,9 @@ def _shape(page: Any) -> Counter:
 
 def _changed(was: Counter, now: Counter) -> bool:
     apart = sum((was - now).values()) + sum((now - was).values())
-    return apart > max(3, (sum(was.values()) + sum(now.values())) // 40)
+    # A few things come and go on any page (a clock, a badge), more of them on a large one; but a dozen new things
+    # are a menu or another view on a page of any size.
+    return apart > max(3, min(8, (sum(was.values()) + sum(now.values())) // 40))
 
 
 def unit_controls(page: Any, unit: str) -> list[Any]:
@@ -1288,6 +1290,14 @@ class WindowReader:
     def select(self, item: Any) -> bool | None:
         """The control's own Select (SelectionItem), where it lists one. Answers as ``press`` does."""
         return self._own(item, "select")
+
+    def state(self, item: Any) -> str:
+        """"on" / "off" where the control says whether it is switched on or selected (``UIAElements.switched``), else
+        "": reads only."""
+        try:
+            return str(self.uia.switched(item) or "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def kin(self, item: Any) -> list[Any]:
         """What wraps the control at its own place and what it wraps there (``UIAElements.kin``): reads only."""
@@ -2314,11 +2324,26 @@ class _Looker:
         done: list[str] = []  # the ways that went through to the app
         changed = False
         own = 0  # the control's other own actions that were tried, its wrappers' included
+        on = ""  # the way after which the control said that it is on (taken, with no calendar showing yet)
+        state = getattr(self.r, "state", None)
+
+        def says(item: Any) -> str:
+            """"on" / "off" where the control says whether it is switched on or selected, else ""."""
+            try:
+                return str(state(item) or "") if callable(state) else ""
+            except Exception:  # noqa: BLE001 - "can not tell"
+                return ""
 
         def one(button: Any, way: str, target: Any = None) -> bool:
             """One way on one button: True when a calendar shows after it."""
-            nonlocal changed, own
+            nonlocal changed, own, on
             was = _shape(self.page)
+            switch = way.split(" ")[-1] in ("toggle", "select")
+            subject = button if target is None else target
+            if switch and says(subject) == "on":
+                # It is on already, and no calendar shows (it may still be drawing): a Toggle would switch it off.
+                tried.append(f"{way}:is on")
+                return False
             got = self.hit(button, way, target)
             if way == "press":
                 f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
@@ -2332,12 +2357,20 @@ class _Looker:
             first = min(WAY_S, OPEN_S) if way in ("press", "click") else OWN_WAY_S
             if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), first) and self.view is None:
                 self.until(lambda: self.view is not None, OPEN_S)
+            if self.view is None and switch and not _changed(was, _shape(self.page)) and says(subject) == "on":
+                # The control took it and says it is on now; its view has not shown yet (the real Teams' calendar
+                # showed 1.2 s after Toggle). It is given its time, and nothing more is pressed: a second Toggle
+                # would switch it off again, and a press somewhere else could take the view away.
+                on = way
+                tried.append(f"{way}:on")
+                self.until(lambda: self.view is not None or bool(self.modal()), min(OPEN_S + LATE_S, max(0.0, self.left() - 1.0)))
             if self.view is not None:
                 f.update(calendar_ways="+".join([*tried, f"{way}:view"]), calendar_way=way)
                 self.worked("calendar", way)
                 return True
-            changed = _changed(was, _shape(self.page))
-            tried.append(f"{way}:{'changed' if changed else 'same'}")
+            changed = bool(on) or _changed(was, _shape(self.page))
+            if not on:
+                tried.append(f"{way}:{'changed' if changed else 'same'}")
             return False
 
         remembered = _WORKED.get((self.app or "", "calendar")) or ""  # the way that opened it last in this app
@@ -2350,7 +2383,10 @@ class _Looker:
             if not found or changed or not callable(getattr(self.r, "kin", None)) or self.left() < 1.0:
                 return False
             button = found[0][0]
-            kin = list(self.r.kin(button))[:3]
+            # Another button or link that lies on the button is not the button ("Unpin" on a pinned app's button got
+            # a press in a review's probe): one of them is asked only with the button's own name, or with none.
+            kin = [k for k in list(self.r.kin(button))[:3]
+                   if not (k.role in ("button", "link", "menuitem", "tab") and _flat(k.name) and _flat(k.name) != _flat(button.name))]
             f["calendar_kin"] = len(kin)
             plans = [(n, act) for n in range(len(kin)) for act in ("press", "toggle", "select", "open")]
             plans.sort(key=lambda plan: f"kin{plan[0]} {plan[1]}" != remembered)  # the one that worked last comes first
@@ -2420,7 +2456,10 @@ class _Looker:
             if self.view is not None:
                 f.update(calendar_ways="+".join([*tried, "late:view"]), calendar_way="late",
                          calendar_late_s=round(time.monotonic() - began, 1))
-                _WORKED[(self.app or "", "link")] = "late"
+                if not own:
+                    _WORKED[(self.app or "", "link")] = "late"
+                else:  # an own action was taken before it: which of the two showed it is not known, so neither
+                    _WORKED.pop((self.app or "", "link"), None)  # "late" nor "it takes no link" is remembered
                 return ""
         f.update(calendar_ways="+".join(tried), changed_after_press=changed)
         f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
@@ -2436,6 +2475,9 @@ class _Looker:
             return "its Calendar view could not be opened: the Calendar button could not be pressed" + held + (
                 "." + no_click if no_click else "")
         how = " and ".join(dict.fromkeys("clicked" if way == "click" else "pressed" for way in done))
+        if on:
+            return ("its Calendar view did not show: its Calendar button took the press and says that it is on, but the "
+                    "window shows no calendar that Voxling can read")
         if not changed:
             return (f"its Calendar view did not open: its Calendar button was {how}, and the window stayed as it was" + held
                     + ("." + no_click if no_click else ""))
