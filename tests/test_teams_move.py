@@ -353,6 +353,18 @@ def test_each_way_to_make_the_dialog_keep_a_time(monkeypatch, way, how):
     assert out.get("verified") is True and cal.entries == [NINTH], out
 
 
+@pytest.mark.parametrize("hides", ["late", "never"])
+@pytest.mark.parametrize("way", KEPT)
+def test_the_ways_are_used_when_the_dialog_hides_the_form_late_or_never(monkeypatch, way, hides):
+    """The third real run (26 Dec 2026): the fields showed while the form's title could still be read."""
+    how, _plus, end = way.partition("+")
+    monkeypatch.setattr(ch, "WAYS", (way,))
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=(how or end,), hides=hides)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1260)], out
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=(), hides=hides)
+    assert untouched(cal, out, EIGHTH) and "19:00" in out["summary"], out
+
+
 @pytest.mark.parametrize("way", KEPT)
 def test_a_way_that_the_dialog_does_not_keep_it_for_saves_nothing(monkeypatch, way):
     monkeypatch.setattr(ch, "WAYS", (way,))

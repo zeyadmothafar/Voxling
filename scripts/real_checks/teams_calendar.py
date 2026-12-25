@@ -85,6 +85,8 @@ it? The second real run showed that Escape throws it away. In the form of the ch
 each way of ``TIME_WAYS`` is tried once, from the box opened anew and with a time of its own: Enter, or Tab, in the field after the time is
 typed; the time picked in the field's own list, by the entry's own action; and the box shut by the focus on the form's title, on the
 Calendar button, or by the button that opened it. When none keeps the time, Enter and the list are tried with the other three ends (``MORE_WAYS``).
+A box counts as one when it hides the form's title or the window says that a dialog is open, also when that comes a moment after
+its fields (the third real run ended this step there, with no way tried). ``keeps`` holds only ways whose row read the new time.
 ``ways`` has a row for each: whether the box shut, the button's pattern, whether the form then shows the new start, the old one or
 another, whether its length stayed, what would save it, and for a list what it is made of (how many entries, the minutes between
 two, roles, actions, the first names as patterns). The first way that keeps a typed time is then tried with a time that is on no
@@ -1725,6 +1727,7 @@ class Check:
         self.move = move  # the check's own event is moved twice before it is deleted
         self.move_open: dict[str, Any] = {}  # the move that is on: then only what it is made of is let through (``move_press``)
         self.time_ways: tuple[str, ...] = ()  # the ways that kept a time in this run (``app_time_ways``)
+        self.no_box = False  # ... and there was no box that needs one
         self.move_save = False  # its one Save may be pressed now: the skill read the form as asked and saw nobody else in it
         self.probe_event = probe_event  # read the event page that is open, and do nothing else
         self.probe_new = probe_new  # ... and press New event once in a tab it opened itself, and shut what opens
@@ -1751,7 +1754,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 21, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 22, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -3267,7 +3270,7 @@ async def run(check: Check) -> dict[str, Any]:
 
                     def fold(self, way: str = "+escape") -> bool:
                         """What came of the box with the times when it was shut, and what the form's button says then."""
-                        was, hidden = check.acts.get("escape", 0), "title" not in ch._form_fields(self.hands.fields(self.hwnd))
+                        was, hidden = check.acts.get("escape", 0), self.boxed()
                         out = super().fold(way)
                         if hidden:
                             read = self.hands.fields(self.hwnd)
@@ -3404,11 +3407,12 @@ async def run(check: Check) -> dict[str, Any]:
                         row["list"] = list_facts(event.times, hands)
                         if row.get("why") and "list_showing" not in facts:  # it is made of something else than the skill looks for
                             facts["list_showing"] = event_page_facts(hands, window.hwnd, page_only, known, box, most=25)
-                    row["box"] = "open" if "title" not in ch._form_fields(hands.fields(window.hwnd)) else "shut itself"
+                    there = ch._form_fields(hands.fields(window.hwnd))
+                    row["box"] = "shut itself" if "start time" not in there else "open over the form" if "title" in there else "open, hides the form"
                     escapes = check.acts.get("escape", 0)
                     row["shut"] = event.fold(way)
                     row["escapes"] = check.acts.get("escape", 0) - escapes
-                    form = reads() if row["shut"] else None
+                    form = reads() if row["shut"] and "start time" not in ch._form_fields(hands.fields(window.hwnd)) else None
                     if form is not None:
                         event.until(lambda _now: (reads() or form).start_right(f"{to:%H:%M}") is True and (reads() or form).day_right(to.date()), 1.0)
                         form = reads() or form
@@ -3437,9 +3441,12 @@ async def run(check: Check) -> dict[str, Any]:
                         facts["why"] = "its card says that it repeats"
                         return "failed", facts
                     facts["form"] = "opened"
-                    facts["hides_the_form"] = "title" not in ch._form_fields(event.unfold())
-                    if not facts["hides_the_form"]:  # the form can be read beside its fields: nothing is to be found out
-                        facts["keeps"] = list(ch.WAYS)
+                    began_with = ch._form_fields(event.unfold())
+                    facts["box"] = {"over_the_form": event.over_form, "title_read": "title" in began_with,
+                                    "dialogs": len(tell(window.hwnd, page_only) or []) if callable(tell := getattr(hands, "dialogs", None)) else None}
+                    if not event.over_form:  # its fields stand in the form itself: no box to shut, so no way to find
+                        facts["why"] = "no box stands over the form, so no way was tried"
+                        check.no_box = True
                         return "ok", facts
                     half = iter(range(1, 20))
                     for ways in (TIME_WAYS, MORE_WAYS):
@@ -3491,9 +3498,9 @@ async def run(check: Check) -> dict[str, Any]:
             if tried["state"] != "skipped" and not str(tried["facts"].get("form", "")).startswith(("shut", "not opened")):
                 check.result.setdefault("left_open", []).append(MOVE_LEFT)  # also when the step was ended by the clock
                 return True
-            if not check.time_ways:
+            if not check.time_ways and not check.no_box:
                 return True  # no way keeps a time, so the skill would save nothing: the event is where it was
-            if all(w.startswith("list") for w in check.time_ways):
+            if check.time_ways and all(w.startswith("list") for w in check.time_ways):
                 end = MOVE_LIST_END  # only the times of a list can be had
             after = began + timedelta(days=1)
             for step, said_as, a, b in (

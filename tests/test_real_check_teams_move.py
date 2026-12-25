@@ -301,6 +301,28 @@ def test_each_way_is_tried_on_its_own_event_and_the_one_that_keeps_a_time_moves_
     assert not result["refused"] and window.entries == [THEIRS] and not result.get("left_open") and result["left_behind"] == []
 
 
+@pytest.mark.parametrize("hides", ["at once", "late", "never"])
+@pytest.mark.parametrize("keeps", [(), ("list",)])
+def test_every_way_is_tried_whenever_the_box_hides_the_form(monkeypatch, tmp_path, hides, keeps):
+    """The three real runs: Escape throws the time away, and the form's title could be read beside the box's fields, for a moment or not at
+    all. The third one ended here with no way tried, and Escape said to keep a time."""
+    window = Page([THEIRS], hwnd=5, dmy=True, keeps=keeps, hides=hides)
+    mod, result, steps = tried(monkeypatch, tmp_path, window, ways=None)
+    facts = steps["app_time_ways"]["facts"]
+    tries = [r["way"] for r in facts["ways"] if r["what"] == "a half hour"]
+    assert tries == [*mod.TIME_WAYS, *(() if keeps else mod.MORE_WAYS)] and facts["box"]["over_the_form"] is True, facts
+    assert facts["keeps"] == [r["way"] for r in facts["ways"] if r["kept"] and r["what"] == "a half hour"] == (["list+escape"] if keeps else [])
+    assert all(r["start"] == ("new" if r["kept"] else "old") and r["shut"] for r in facts["ways"]), facts["ways"]
+    assert ("app_move" in steps) is bool(keeps) and (not keeps or steps["app_move"]["state"] == steps["app_move_day"]["state"] == "ok")
+    assert not result["refused"] and window.entries == [THEIRS] and result["left_behind"] == [] and "left_open" not in result
+
+
+def test_no_way_is_said_to_keep_a_time_when_none_was_tried(monkeypatch, tmp_path):
+    _mod, _result, steps = tried(monkeypatch, tmp_path, Page([THEIRS], hwnd=5, unfolds="instead"), ways=None)
+    facts = steps["app_time_ways"]["facts"]
+    assert facts["ways"] == [] and facts["keeps"] == [] and "no way was tried" in facts["why"] and steps["app_move"]["state"] == "ok"
+
+
 def test_when_no_way_keeps_a_time_more_are_tried_and_the_event_stays_where_it_was(monkeypatch, tmp_path):
     window = Page([THEIRS], hwnd=5, dmy=True, keeps=())
     where = saved(window)
