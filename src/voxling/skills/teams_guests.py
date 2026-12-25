@@ -18,7 +18,8 @@ is what is new:
    from its page. "Added" is said only when the guest was seen there.
 
 No mouse, ever: the controls' own actions, and for the attendees field keys posted to the very control that was read to
-have the focus a moment before. Anything that does not read as expected ends it with nothing sent, and no screen job goes
+have the focus a moment before. The real form's attendees box is no field but a group the page made itself
+(``Event._box_group``): it is typed in, and never filled, because that would take out the guests who are in it. Anything that does not read as expected ends it with nothing sent, and no screen job goes
 on from it.
 
 What the real Teams calls these controls is known only in part (docs/fix-log.md): the names are matched in five languages,
@@ -33,7 +34,7 @@ import re
 import threading
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable
 
@@ -103,6 +104,10 @@ class Hands(gc.Hands):
         target = self._target(item)
         return bool(target) and self.enter(target)
 
+    def inside(self, item: Any) -> list[dict[str, Any]]:
+        """``item`` and what is in it, unnamed things too (``UIAElements.inside``): reads only."""
+        return list(self.uia.inside(item))
+
     def write_in(self, item: Any, text: str, over: bool) -> bool:
         target = self._target(item)
         return bool(target) and self.write(target, text, over)
@@ -134,6 +139,8 @@ class Event(ch._Window):
         self.edit_on_page = True
         self.hands = event_form._Read(self.hands, self.page_only, None)
         self.form = Form()
+        self.group: Any = None  # the page's own attendees box, where it is no field (``_from_group``)
+        self.pills: list[str] = []  # who is in that box, as its things are named
         self.offers: set[tuple] = set()  # what the list under the field offered: an entry there is no guest
 
     # -- reading the form
@@ -150,6 +157,68 @@ class Event(ch._Window):
 
     def box(self) -> Any:
         """The attendees field (the required ones), or None. Two that can be it: none."""
+        if self.group is None:
+            found = self._box_field()
+            if found is not None:
+                return found
+        return self._box_group()
+
+    def _box_group(self) -> Any:
+        """The attendees box as the real Teams has it (25 Dec 2026): no field, but a group with the name, which takes the
+        text itself or has one part, without a name, that does. Its guests are things in it. None: no such group, more than
+        one, or nothing in it that says it takes text."""
+        look = getattr(self.hands, "inside", None)
+        if look is None:
+            return None
+        rows = look(self.group) if self.group is not None else []
+        if not rows:
+            self.group, self.pills = self._named_group(), []
+            rows = look(self.group) if self.group is not None else []
+        takers = [n for n, r in enumerate(rows) if r["takes"] and r["element"].role != "text"]
+        takers = [n for n in takers if not any(u in takers for u in self._ups(rows, n))]
+        if len(takers) != 1:
+            return None
+        me = takers[0]
+        around = {me, *self._ups(rows, me)}
+
+        def pill(n: int) -> bool:
+            e = rows[n]["element"]
+            return n not in around and e.role != "text" and bool(e.name) and guest_field.flat(e.name) not in guest_field.NAMES
+
+        self.pills = [r["element"].name for n, r in enumerate(rows) if pill(n) and not any(pill(u) for u in self._ups(rows, n))]
+        taker = rows[me]["element"]
+        if taker.role in ("field", "combobox"):
+            text = self.hands.value(taker) or ""
+        else:  # what stands in it and belongs to no guest: typed, and not a guest yet
+            text = " ".join(r["element"].name for n, r in enumerate(rows) if r["element"].role == "text" and me in self._ups(rows, n)
+                            and not any(pill(u) for u in self._ups(rows, n)) and guest_field.flat(r["element"].name) not in guest_field.NAMES)
+        return replace(taker, role="field", name=self.group.name, value=text.strip())
+
+    @staticmethod
+    def _ups(rows: list[dict[str, Any]], n: int) -> list[int]:
+        """What row ``n`` is in, the nearest first."""
+        out = []
+        while (n := rows[n]["up"]) >= 0:
+            out.append(n)
+        return out
+
+    def _named_group(self) -> Any:
+        named = [i for i in self.read() if i.role == "group" and guest_field.flat(i.name) in guest_field.NAMES]
+        named = [i for i in named if not _OPTIONAL.search(normalize(i.name))] or named
+        inner = [i for i in named if not any(o is not i and ch._within(o.screen_rect, i.screen_rect) and
+                                             o.screen_rect[2] * o.screen_rect[3] < i.screen_rect[2] * i.screen_rect[3] for o in named)]
+        return inner[0] if len(inner) == 1 else None
+
+    def wake(self) -> Any:
+        """The attendees field, where its group shows one only once it has the focus: the group is given it by UI
+        Automation's own SetFocus, no click and no key. None: there is none then either."""
+        box = self.box()
+        if box is None and self.group is not None:
+            self.hands.leave(self.group)
+            box = self.wait(self.box, ch.FILL_S)
+        return box
+
+    def _box_field(self) -> Any:
         found = []
         for e in self.hands.fields(self.hwnd):
             if e.role not in ("field", "combobox") or getattr(e, "secure", False):
@@ -165,6 +234,8 @@ class Event(ch._Window):
     def holds(self, box: Any) -> str:
         """The text in the attendees field; "" when it only shows its own name or state."""
         text = box.value
+        if self.group is not None:
+            return guest_field.typed_in(_With(box.name, text))  # read with it: what is no guest's (``_box_group``)
         if not text and hasattr(self.hands, "value"):  # read from the page: names only (``event_form._from_page``)
             try:
                 text = self.hands.value(box)
@@ -185,8 +256,9 @@ class Event(ch._Window):
         return {a for i in self.own(items) for a in gc.addresses_in(i.name)}
 
     def people(self, items: list[Any]) -> list[str]:
-        """What the form's "Remove <someone>" buttons say: a guest who shows by a name alone has one too."""
-        return sorted(i.name for i in self.own(items) if i.role == "button" and ch._REMOVE_ONE.match(ch._flat(i.name)))
+        """What the form's "Remove <someone>" buttons say (a guest who shows by a name alone has one too), and who is in a
+        box the page made itself."""
+        return sorted(self.pills) + sorted(i.name for i in self.own(items) if i.role == "button" and ch._REMOVE_ONE.match(ch._flat(i.name)))
 
     # -- filling it
 
@@ -203,8 +275,9 @@ class Event(ch._Window):
             return "series"
         if which == "all" and not self.chose:
             raise ch.Stuck("Teams did not offer to change every event of the series, only this one")
-        if self.box() is None:
+        if self.wake() is None:
             raise ch.Stuck("its form shows no attendees field that Voxling knows")
+        items = self.read()
         if self.holds(self.box()):
             raise ch.Stuck("its attendees field holds text already that nobody has added")
         form = self.form
@@ -212,7 +285,7 @@ class Event(ch._Window):
         form.before = self.addresses(items)
         # (The organiser's own line, which says so, is the user's: nobody else.)
         theirs = {a for i in self.own(items) if not guests._marks_organiser(i.name) for a in gc.addresses_in(i.name)}
-        form.others = found.guests or bool(theirs) or bool(
+        form.others = found.guests or bool(theirs) or bool(self.pills) or bool(
             ch._page_guests(self.new(items, self.form_before or set()), [e for e in self.hands.fields(self.hwnd)
                                                                          if e.role in ("field", "combobox") and self.holds(e)], self.title))
         for address in wanted:
@@ -223,6 +296,7 @@ class Event(ch._Window):
                 raise ch.Stuck("its form lists someone after that whom nobody asked for")
         if not form.added and ch._unchanged(self.plan):
             return "same"
+        self.until(self.button, GUEST_S)  # the real form has no Send before something was changed in it
         self.right(start, title)
         now = self.read()
         form.listed, form.people = self.addresses(now), self.people(now)
@@ -255,10 +329,11 @@ class Event(ch._Window):
             box = self.box()
             return box if box is not None and gc.same_address(self.holds(box), address) else None
 
-        for keys in (False, True):
+        # A box of the page's own is only ever typed in: text that is put in it takes the place of the guests who are there.
+        for keys in (True,) if self.group is not None else (False, True):
             if keys:  # once more, key by key: a page can show what was put in a field without having heard of it
                 box = self.focus_on()
-                if box is None or not self.hands.write_in(box, address, bool(self.holds(box))):
+                if box is None or self.group is not None and self.holds(box) or not self.hands.write_in(box, address, bool(self.holds(box))):
                     break
             else:
                 self.hands.fill(self.box(), address)
@@ -416,7 +491,7 @@ class Event(ch._Window):
             # It stays: the new guests come out again, so that nobody sends it to them by a later Save.
             out = [self.take_out(a) for a in self.form.added]
             box = self.box()
-            if box is not None and self.holds(box):
+            if box is not None and self.holds(box) and self.group is None:
                 self.hands.fill(box, "")
         except ch.Stuck:
             out = [False]
@@ -431,6 +506,11 @@ class Event(ch._Window):
         mine = [i for i in self.own(self.read()) if i.role == "button" and gc.remove_kind(i.name, address, also) == "named"]
         if len(mine) == 1:
             self.hands.press(mine[0])
+        elif not mine and self.box() is not None and len(self.pills) == 1 and gc.names_guest(self.pills[0], address, also):
+            # A box of the page's own whose guests have no Remove, with this one guest and nobody else in it: emptied.
+            box = self.focus_on()
+            if box is not None and len(self.pills) == 1:
+                self.hands.write_in(box, "", True)
         return bool(self.until(lambda now: not self.naming(now, address), GUEST_S))
 
     # -- afterwards

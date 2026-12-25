@@ -21,6 +21,12 @@ class Page(GuestWindow, Window):
     """The check's window, whose events have guests."""
 
 
+@pytest.fixture(autouse=True, params=["as the real page", "with fields"])
+def shape(request, monkeypatch):
+    monkeypatch.setattr(GuestWindow, "MADE", request.param == "as the real page")
+    return request.param
+
+
 @pytest.fixture(autouse=True)
 def quick_guests(monkeypatch):
     monkeypatch.setattr(tg, "PICK_S", 0.05)
@@ -30,7 +36,7 @@ def quick_guests(monkeypatch):
 def tried(monkeypatch, tmp_path, window, **kw):
     mod = load()
     app = Both(window)
-    for name in ("focused", "write_in", "enter_in"):
+    for name in ("focused", "write_in", "enter_in", "inside"):
         setattr(app, name, getattr(window, name))
     wire(app, monkeypatch)
     monkeypatch.setattr(tg, "HANDS", lambda: app)
@@ -40,7 +46,7 @@ def tried(monkeypatch, tmp_path, window, **kw):
 
 
 @pytest.mark.parametrize("how", [{}, {"lists": False}, {"deaf": True}, {"asks": False}])
-def test_a_made_up_guest_is_tried_and_taken_out_and_nothing_is_saved_with_it(monkeypatch, tmp_path, how):
+def test_a_made_up_guest_is_tried_and_taken_out_and_nothing_is_saved_with_it(monkeypatch, tmp_path, how, shape):
     window = Page([THEIRS], hwnd=5, guests_of={"Budget": ["real@example.com"]}, **how)
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
     assert all(s["state"] == "ok" for s in result["steps"]), [(s["step"], s["state"], s["facts"]) for s in result["steps"] if s["state"] != "ok"]
@@ -49,7 +55,17 @@ def test_a_made_up_guest_is_tried_and_taken_out_and_nothing_is_saved_with_it(mon
     facts = steps["app_guest"]["facts"]
     assert facts["added"] is True and facts["taken_out"] is True and facts["form"] == "shut, not saved"
     assert any("<guest>" in c["name"] for c in facts["shows"]["controls"]) and facts["button_with_a_guest"] == "send update"
-    assert any(c["role"] == "combobox" and c["name"] == "add required attendees" for c in facts["page"]["controls"])
+    if shape == "as the real page":
+        assert facts["attendees_field"] == "a group" and facts["button"] == "none"  # no Send before the change
+        assert facts["sends_with_a_guest"]["save_like"] or facts["sends_with_a_guest"]["send_like"]
+        box = facts["box"]
+        assert [r["name"] for r in box["found"]] == ["invite required attendees"] * 2 and box["found"][0]["takes"] is True
+        assert ("text", "<guest>") in [(r["role"], r["name"]) for r in box["typed"]]
+        assert ("button", "<guest>") in [(r["role"], r["name"]) for r in box["after"]]
+        assert "<guest>" not in [r["name"] for r in box["taken out"]]
+    else:
+        assert facts["attendees_field"] == "a field"
+        assert any(c["role"] == "combobox" and c["name"] == "add required attendees" for c in facts["page"]["controls"])
     # One Send at most, of the check's own new event, and it had no guest.
     assert all(not guests for _title, guests in window.sent) and len(window.sent) == 1
     assert window.entries == [THEIRS] and window.new is None and not window.chips and "left_open" not in result
@@ -70,12 +86,14 @@ def test_no_save_and_no_send_gets_through_while_a_guest_is_tried(monkeypatch, tm
         entry = self.box()
         assert self.hands.write_in(entry, "someone@example.com", True) is False and self.hands.enter(5) is False
         assert self.hands.fill(entry, "someone@example.com") is None and window.text == ""
+        title = next(e for e in self.hands.fields(5) if "title" in e.name.casefold())
+        assert self.hands.write_in(title, "", True) is False and self.hands.write_in(title, address, True) is False
         return real(self, address)
 
     monkeypatch.setattr(tg.Event, "take_out", presses_send)
     mod, result, steps = tried(monkeypatch, tmp_path, window)
     assert steps["app_guest"]["state"] == "ok" and all(not guests for _t, guests in window.sent)
-    assert result["refused"][mod.GUEST_SAVE] == 1 and result["refused"][mod.GUEST_KEYS] == 2 and result["refused"][mod.NOT_FORM] == 1
+    assert result["refused"][mod.GUEST_SAVE] == 1 and result["refused"][mod.GUEST_KEYS] == 4 and result["refused"][mod.NOT_FORM] == 1
 
 
 def test_a_form_that_does_not_shut_is_named_and_the_guest_is_out(monkeypatch, tmp_path):
@@ -90,7 +108,7 @@ def test_a_form_without_the_field_is_listed_and_shut(monkeypatch, tmp_path):
     window = Page([THEIRS], hwnd=5, field=False)
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
     facts = steps["app_guest"]["facts"]
-    assert steps["app_guest"]["state"] == "failed" and facts["attendees_field"] is False and facts["page"]["controls"]
+    assert steps["app_guest"]["state"] == "failed" and facts["attendees_field"] == "none" and facts["page"]["controls"]
     assert facts["form"] == "shut, not saved" and window.entries == [THEIRS] and result["left_behind"] == []
 
 
@@ -128,7 +146,8 @@ def test_a_form_that_shows_another_time_gets_nothing_typed_and_is_listed(monkeyp
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
     facts = steps["app_guest"]["facts"]
     assert steps["app_guest"]["state"] == "failed" and "proof" not in facts and facts["added"] is False
-    assert any(r.get("is") == "start time" and "time" in r["holds_reads"] for r in facts["page"]["controls"])
+    assert any(r.get("is") == "start time" and "time" in r["holds_reads"] or r.get("name_reads") == ["day", "time"]
+               for r in facts["page"]["controls"])
     assert facts["form"] == "shut, not saved" and not window.keys
 
 
