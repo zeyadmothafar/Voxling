@@ -1,7 +1,9 @@
 """A stand-in Teams whose events have guests, for ``test_teams_add_guest.py``: the event's form with an attendees field, the
 list under it, a line for each guest, its Send, and the question before changes are thrown away.
 
-How the real Teams names and draws these is known only in part, so each way it could be is a switch here. Nothing of the
+How the real Teams names and draws these is known only in part, so each way it could be is a switch here. ``made`` is the
+event's page as the real Teams showed it on 25 Dec 2026: one button for the day and the times, which reads "collapsed"; the
+attendees in a box the page made itself, a group with a name and no field; and no Send before something was changed. Nothing of the
 user's Teams is touched; every name and address is made up, at example.com.
 """
 from __future__ import annotations
@@ -21,6 +23,9 @@ NAMES = {  # the attendees field, the button of an event with guests, the button
     "ar": ("إضافة الحضور المطلوبين", "إرسال التحديث", "إغلاق"),
 }
 
+MADE = {"en": "Invite required attendees", "es": "Invitar a asistentes necesarios", "fr": "Inviter des participants obligatoires",
+        "nl": "Vereiste deelnemers uitnodigen", "ar": "دعوة الحضور المطلوبين"}  # the box's name where the page made it
+
 
 class GuestWindow(TeamsWindow):
     """``guests``: the people already in the events, by the event's title. ``known``: address -> name of the ones the
@@ -33,7 +38,9 @@ class GuestWindow(TeamsWindow):
     is no entry of a list and can't be pressed. ``to_read="field"``: that page shows the title in a field, and the time as text.
     ``when_after``: the day and the times come so many seconds after the title. ``field``: the form shows the attendees field."""
 
-    def __init__(self, entries=(), *, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
+    MADE = False  # what ``made`` is when it is not said: the tests run with both
+
+    def __init__(self, entries=(), *, made=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
                  repeats="", echo=False, when_after=0.0, **kw):
         super().__init__(entries, **kw)
@@ -42,6 +49,7 @@ class GuestWindow(TeamsWindow):
         self.deaf, self.card_says, self.loses, self.slips = deaf, card, tuple(loses), slips
         self.asks, self.shuts, self.to_read, self.has_field, self.stays = asks, shuts, to_read, field, stays
         self.button, self.repeats, self.echo, self.when_after, self.opened_at = button, repeats, echo, when_after, 0.0
+        self.made = self.MADE if made is None else made
         self.text = ""  # what the attendees field shows
         self.heard = ""  # ... and what the page has heard of it
         self.chips: list[str] = []  # the guests on the open form
@@ -67,6 +75,8 @@ class GuestWindow(TeamsWindow):
         super().put(*a, **kw)
         self.chips = list(self.people.get(self.new["title"], ()))
         self.text = self.heard = self.focus = ""
+        if self.made and self.new["editing"]:
+            self.new["kind"] = "quick"
         self.was = (list(self.chips), dict(self.new))
         self.reading, self.opened_at = self.to_read, time.monotonic()
         return self
@@ -86,17 +96,26 @@ class GuestWindow(TeamsWindow):
                     ("button", close, "", (900, 140, 60, 32), "close")]
         drawn = not self.new["editing"] or time.monotonic() - self.opened_at >= self.when_after
         rows = [r for r in super()._form() if r[4] != "Save" and (drawn or r[4] == "title")]
+        page = self.made and bool(self.new["editing"])
+        rows = [(role, name, "collapsed" if page and ref == "when" else value, rect, ref) for role, name, value, rect, ref in rows]
         save = self.button or (send if self.chips else super()._form()[-1][1])
-        rows.append(("button", save, "", (700, 140, 80, 32), "Save"))
+        if not page or (self.chips, self.new) != self.was:
+            rows.append(("button", save, "", (700, 140, 80, 32), "Save"))
         if self.shuts:
             rows.append(("button", close, "", (900, 140, 60, 32), "close"))
-        if self.has_field:
+        if self.has_field and page:
+            rows.append(("group", MADE[self.lang], "", (300, 420, 500, 400), "guests"))
+            rows += [("text", self.text or MADE[self.lang], "", (310, 424, 200, 24), "typed")] if self.text or not self.chips else []
+        elif self.has_field:
             rows.append(("combobox", box, self.text or "collapsed", (300, 420, 500, 32), "guests"))
         rows += [("field", "Description", "ask old@example.com", (300, 700, 500, 200), "notes"),
                  ("text", "ask old@example.com", "", (310, 710, 200, 20), "notes text")]
         if self.repeats:
             rows.append(("text", self.repeats, "", (300, 380, 300, 20), "repeats"))
         for i, who in enumerate(self.chips):
+            if page:
+                rows.append(("button", self.label(who), "", (310, 460 + i * 30, 200, 24), f"pill {who}"))
+                continue
             rows.append(("text", self.label(who), "", (300, 460 + i * 30, 200, 24), f"chip {who}"))
             if who not in self.bare:
                 rows.append(("button", f"Remove {self.label(who)}", "", (520, 460 + i * 30, 24, 24), f"remove {who}"))
@@ -166,8 +185,22 @@ class GuestWindow(TeamsWindow):
             self.chips.append(self.slips)
         self.text = self.heard = ""
 
+    def inside(self, item):
+        """The box the page made itself and what is in it (``UIAElements.inside``)."""
+        if self.new is None or item.ref[1] != "guests" or item.role != "group" and not self.made:
+            return []
+        out = []
+        for i, (role, name, _v, rect, ref) in enumerate(self._form(), 1):
+            if str(ref) in ("guests", "typed") or str(ref).startswith("pill "):
+                mine = ref == "guests"
+                out.append({"element": Element(i, role, name, rect=rect, screen_rect=rect, ref=(self, ref)), "up": -1 if mine else 0,
+                            "takes": mine, "focusable": role != "text", "focused": mine and self.focus == "guests",
+                            "kinds": ["Text", "TextEdit"] if role != "button" else ["Invoke"]})
+        return out
+
     def fill(self, item, text):
         if self.new is not None and item.ref[1] == "guests":
+            assert not self.made, "text that is put in this box takes the place of the guests who are in it"
             self.text, self.focus = text, "guests"
             self.heard = "" if self.deaf else text
             return None
@@ -189,6 +222,9 @@ class GuestWindow(TeamsWindow):
 
     def write_in(self, item, text, over):
         assert self.focused(item) and item.ref[1] == "guests", "keys go to the attendees field only"
+        if self.made and over:
+            assert not text and len(self.chips) == 1, "what is selected in this box is the guests too"
+            self.chips.clear()
         self.keys.append("text")
         self.text = self.heard = text
         return True

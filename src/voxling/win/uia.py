@@ -1617,6 +1617,70 @@ class UIAElements:
         except Exception:  # noqa: BLE001 - "cannot tell" is "none known"
             return []
 
+    def inside(self, element: Element, limit: int = 60) -> list[dict[str, Any]]:
+        """``element`` itself and what is in it, in the raw tree's order, things without a name included (``page_items``
+        lists none of those). Each: ``element``; ``up``, the row of what it is in (-1 for the first); ``takes``, whether
+        it says that text can be typed in it (an edit box, or a part of a web page that can be edited); ``focusable``;
+        ``focused``; ``kinds``, the patterns it lists. ``[]`` when it is gone or cannot be read.
+
+        Reads only. For a box that a page made itself: the page lists a named group, and what in it takes text has no
+        name. The names are for the caller's own judging: never log them. Nothing of a password field is given."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return []
+        try:
+            return list(self._submit(lambda ctx: self._inside(ctx, ref, max(1, min(int(limit), 200))), 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return []
+
+    @staticmethod
+    def _inside(ctx: _Ctx, ref: _Ref, limit: int) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        gone = (ctx.COMError, OSError, ValueError, AttributeError)
+
+        def add(el: Any, up: int, depth: int) -> None:
+            if len(out) >= limit or depth > 10:
+                return
+            try:
+                ct = el.CurrentControlType
+                if el.CurrentIsPassword or ct in _SKIP_TYPES:
+                    return
+                r = el.CurrentBoundingRectangle
+                rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
+                role = _ROLE_BY_TYPE.get(ct, "group")
+                name = _WS.sub(" ", "".join(c for c in str(el.CurrentName or "") if c not in _INVISIBLE_MARKS)).strip()[:PAGE_NAME_MAX]
+                enabled, focusable, focused = (bool(el.CurrentIsEnabled), bool(el.CurrentIsKeyboardFocusable),
+                                               bool(el.CurrentHasKeyboardFocus))
+            except gone:
+                return
+            kinds, takes = [], ct == CT_EDIT
+            for kind in ("Value", "Text", "TextEdit", "Invoke", "ExpandCollapse", "SelectionItem"):
+                try:
+                    got = ctx.pattern(el, kind)
+                    if got is None:
+                        continue
+                    if kind == "Value":
+                        kind = "Value, read only" if got.CurrentIsReadOnly else "Value"
+                except gone:
+                    continue
+                kinds.append(kind)
+            # (Each run of text in an editable part of a page lists TextEdit too: only what can have the focus takes keys.)
+            takes = enabled and focusable and (takes or "Value" in kinds or "TextEdit" in kinds) and "Value, read only" not in kinds
+            out.append({"element": Element(len(out) + 1, role, name, enabled=enabled, focused=focused, rect=rect, screen_rect=rect,
+                                           ref=_Ref(el, ref.hwnd, rect, 0, role, name, False)),
+                        "up": up, "takes": takes, "focusable": focusable, "focused": focused, "kinds": kinds})
+            me = len(out) - 1
+            try:
+                found = el.FindAll(ctx.U.TreeScope_Children, ctx.auto.RawViewCondition)
+                children = [found.GetElement(i) for i in range(min(int(found.Length if found else 0), limit))]
+            except gone:
+                return
+            for child in children:
+                add(child, me, depth + 1)
+
+        add(ref.el, -1, 0)
+        return out
+
     def is_selected(self, element: Element) -> bool | None:
         """Is this radio button (or tab, or row) the chosen one now? None when it does not say."""
         ref = getattr(element, "ref", None)

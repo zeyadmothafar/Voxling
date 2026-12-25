@@ -65,7 +65,9 @@ pressed on the way there (the event, Open, Edit) and what kinds of things showed
 does not accept (25 Dec 2026: its name showed, and no day and no time could be read) is listed too, before it is shut
 (``skill_said``, ``census``, ``page``). The guest is then tried only when its title is exactly the check's own, with the run's
 code, the calendar has shown one event of it, and nothing in the form reads as another day or time (``by_run_code``); such a
-step is never "ok", because the skill itself stops there. While that step runs the check
+step is never "ok", because the skill itself stops there. ``box`` is the group called like the attendees field with all that is
+in it: as found, with the address typed, with the guest in it, and emptied again. ``button_with_a_guest`` and
+``sends_with_a_guest`` name what would send the form then; it is never pressed. While that step runs the check
 refuses every Save and Send, whatever they are called, every key but the ones for that very address in that very field,
 and every press but the few the step is made of. A form that does not shut is named in ``left_open``.
 
@@ -977,6 +979,27 @@ def press_trail(event: Any, titles: list[str], today: date) -> list[dict[str, An
     return trail
 
 
+def known_name(name: Any, known: frozenset[str], address: str = "") -> str:
+    """A control's name in known words: any other word is "?", a number "<n>", an address "<address>", the made-up one "<guest>"."""
+    from voxling.core import guest_field
+
+    text = guest_field.ADDRESS.sub(lambda m: " <guest> " if address and m[0].casefold() == address.casefold() else " <address> ",
+                                   str(name or ""))
+    return " ".join([one for w in text.split() for one in ([w] if w in ("<guest>", "<address>") else [
+        "<n>" if t.isdigit() else t if t in known else "?" for t in _tokens(w)])][:12])
+
+
+def box_facts(event: Any, known: frozenset[str], address: str) -> list[dict[str, Any]]:
+    """The group called like the attendees field and all that is in it, unnamed things too, each with the row it is in
+    (``up``), whether it says that it takes text, whether it has the focus, and what it lists. [] when there is no such group.
+    Reads only."""
+    look = getattr(event.hands, "inside", None)
+    group = event.group or event._named_group()
+    return [] if look is None or group is None else [
+        {"up": r["up"], "role": str(r["element"].role), "name": known_name(r["element"].name, known, address), "takes": r["takes"],
+         "focusable": r["focusable"], "focused": r["focused"], "kinds": list(r["kinds"])} for r in look(group)[:40]]
+
+
 def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[str], before: Any = (), address: str = "",
                      most: int = 90) -> dict[str, Any]:
     """The controls of an event's page: kind, name in known words (``known``; any other word is "?", an address
@@ -1002,11 +1025,7 @@ def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[st
     rows.sort(key=lambda i: i.role not in ("field", "combobox"))
     tell, value, out = getattr(hands, "patterns", None), getattr(hands, "value", None), []
     for item in rows[:most]:
-        text = guest_field.ADDRESS.sub(lambda m: " <guest> " if address and m[0].casefold() == address.casefold() else " <address> ",
-                                       str(item.name or ""))
-        words = [one for w in text.split() for one in ([w] if w in ("<guest>", "<address>") else [
-            "<n>" if t.isdigit() else t if t in known else "?" for t in _tokens(w)])][:12]
-        row: dict[str, Any] = {"role": str(item.role), "name": " ".join(words), "in_view": item.n not in page.offscreen,
+        row: dict[str, Any] = {"role": str(item.role), "name": known_name(item.name, known, address), "in_view": item.n not in page.offscreen,
                                "enabled": bool(item.enabled)}
         held = ""
         if item.role in ("field", "combobox") and not getattr(item, "secure", False) and value is not None:
@@ -1306,8 +1325,11 @@ class Guard:
         return bool(check.guest_open) and known and getattr(item, "role", "") in ("field", "combobox")
 
     def write_in(self, item: Any, text: str, over: bool) -> bool:
-        """The made-up address typed key by key in the attendees field (``--guest``); no other text, in no other field."""
-        if not self._attendees(item) or text != self._check.guest_open:
+        """The made-up address typed key by key in the attendees field (``--guest``); no other text, in no other field.
+        "" over what is there: that very field emptied again, once the address was typed in it (nobody else is in the check's
+        own event)."""
+        typed = self._check.acts.get("keys", 0) or self._check.acts.get("fill", 0)
+        if not self._attendees(item) or text != self._check.guest_open and not (text == "" and over and typed):
             self._check.refused[GUEST_KEYS] += 1
             return False
         self._check.acts["keys"] = self._check.acts.get("keys", 0) + 1
@@ -1317,7 +1339,9 @@ class Guard:
         """Enter in the attendees field that holds the made-up address and nothing else (``--guest``)."""
         from voxling.core import guest_field
 
-        text = getattr(item, "value", None) or (self.value(item) if hasattr(self._inner, "value") else "")
+        text = getattr(item, "value", None)
+        if text is None:
+            text = self.value(item) if hasattr(self._inner, "value") else ""
         held = guest_field.typed_in(SimpleNamespace(name=getattr(item, "name", ""), value=text))
         if not self._attendees(item) or held.casefold() != str(self._check.guest_open).casefold():
             self._check.refused[GUEST_KEYS] += 1
@@ -1532,7 +1556,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 17, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 18, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2862,19 +2886,35 @@ async def run(check: Check) -> dict[str, Any]:
                         return "failed", facts
                     facts["form"] = "opened"
                     facts["page"] = event_page_facts(hands, window.hwnd, page_only, words, before)
-                    box = event.box()
-                    facts["attendees_field"] = box is not None
+                    facts["box"] = {"found": box_facts(event, words, address)}
+                    box = event.wake()
+                    facts["attendees_field"] = "none" if box is None else "a field" if event.group is None else "a group"
                     if box is None:
+                        facts["box"]["with the focus"] = box_facts(event, words, address)
                         facts["why"] = "no attendees field that the skill knows"
                         return "failed", facts
                     facts["button"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.button(event.read()))
                     empty = Counter((i.role, i.name) for i in event.read())
                     event.form.opened_from = event.form_before
-                    facts["added"] = event.add_guest(address)
-                    event.form.added = [address]
-                    facts["shows"] = event_page_facts(hands, window.hwnd, page_only, words, empty, address, 30)
+                    guest_in = event.becomes_guest
+
+                    def becomes(*a: Any) -> bool:  # the address stands in the field, and is no guest yet
+                        facts["box"]["typed"] = box_facts(event, words, address)
+                        return guest_in(*a)
+
+                    vars(event)["becomes_guest"] = becomes
+                    try:
+                        facts["added"] = event.add_guest(address)
+                        event.form.added = [address]
+                        event.until(event.button, tg.GUEST_S)
+                    finally:  # also when it did not become one: the list under the field, and what is in the box then
+                        facts["shows"] = event_page_facts(hands, window.hwnd, page_only, words, empty, address, 40)
+                        facts["box"]["after"] = box_facts(event, words, address)
                     facts["button_with_a_guest"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.button(event.read()))
+                    now = form_census(hands, window.hwnd, page_only, check.today)["page"]
+                    facts["sends_with_a_guest"] = {k: now.get(k) for k in ("save_like", "send_like")}
                     facts["taken_out"] = event.take_out(address)
+                    facts["box"]["taken out"] = box_facts(event, words, address)
                     # With the check's own proof only, the skill itself would have stopped before a guest: not "ok".
                     return ("ok" if facts["taken_out"] and "skill_said" not in facts else "failed"), facts
                 except ch.Stuck as exc:
@@ -2890,6 +2930,8 @@ async def run(check: Check) -> dict[str, Any]:
                         event.end = time.monotonic() + tg.SHUT_S
                         if event.form_before is not None:
                             facts["form"] = "left open, not saved" if event.leave() else "shut, not saved"
+                            if facts["form"].startswith("left"):  # what stands in the way: a question with other words?
+                                facts["left_showing"] = event_page_facts(hands, window.hwnd, page_only, words, before, address)
                     except Exception as exc:  # noqa: BLE001 - told; the form may be open
                         facts["form"] = f"left open, not saved ({type(exc).__name__})"
                     finally:

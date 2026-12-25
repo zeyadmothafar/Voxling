@@ -48,7 +48,7 @@ A no, or anything unexpected before the press, shuts the form by its own Close o
 out again and the user is told that the form is open. No screen job goes on from there. A new name or time asked for in the same
 breath goes with it, all or nothing: until now the name was changed and the guest left out.
 
-Shared code touched: `runner.ASK` (a skill's own question in the middle of its run), `LiveTools._say_question` (the voice reads such a
+Shared code touched: `UIAElements.inside` (`win/uia.py`: what is in a control, unnamed things too; reads only), `runner.ASK` (a skill's own question in the middle of its run), `LiveTools._say_question` (the voice reads such a
 question out; other questions are as they were), `guest_field.covered`, `cover` and `named` (the
 ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
 
@@ -71,13 +71,32 @@ drawn in parts, or what opened was a page to be read, with the name in a field.
 - The check alone has one more proof, for its own event only: the title with the code that this run made up, one event of it on the
   calendar, and nothing in the form that reads as another day or time. It lets the attendees field be tried even if the skill stops.
 
+**The second real check** (17:48, at `15781f6`) listed the page; again nothing was typed and nothing was left behind. "Open" leads
+straight to the form, and three things in it are not as the practice page had them:
+- *The day and the times stand on one button.* Voxling knew such a button, but the reader adds its state ("collapsed") to it, so it
+  seemed to say more than when, and was not read. A button's state is left out now. The button's name must say a day and two times and
+  nothing else. (Found on the way: "mar 22/12/2026", a Tuesday in Spanish and French, was read as a day in March.)
+- *The attendees box is no field.* It is a group called "Invite required attendees". In a real browser, a box like that which a page makes
+  itself reads just so, and its own patterns say that it takes text. It is found by its name and by that: the group itself, or the one part
+  in it that takes text, though it has no name. Two of them, or none: no guest is typed. It is only ever typed in with keys, after two
+  readings that it has the focus. Text is never put in it, since that would take out the guests who are there. What stands in it and
+  belongs to no guest counts as typed, not as a guest.
+- *There is no Send before something was changed.* It is looked for once the guest is in.
+
+The practice page has this shape now, and every test runs on it and on the older one. `tests/test_teams_guest_form_real.py` does the same steps
+with the real hands in Chrome, Edge and Brave, on a page of its own on a hidden desktop: a guest goes in by the list and by Enter, Send
+shows and is not pressed, and the guest comes out again. The next real check (version 18) writes what is in the box at each step, and what
+the button that would send is called.
+
 **What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
 whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
 question are called; whether Teams asks something after Send (Voxling answers nothing there, and says that the form is open).
 `scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
 takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
 
-**Known limits.** "All of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are
+**Known limits.** "All of the series" is done only when Teams itself offers that choice. An event can not be moved to another
+time in this form (its times are on the one button, which nothing opens yet): said, and nothing is changed; with a guest in the same breath
+neither is done. An event that ends after midnight names two days on that button and is not read. Place, description and taking a guest out are
 still only in Google Calendar. Guests for an event in classic Outlook are still not added.
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)

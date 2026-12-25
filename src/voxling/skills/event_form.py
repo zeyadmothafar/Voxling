@@ -76,9 +76,15 @@ _BESIDE = (r"to|from|at|and|until|date|time|edit|change|start|starts|end|ends|wh
 # --------------------------------------------------------------------------- reading
 
 
+def _tuesday(text: str) -> str:
+    """"mar 22/12/2026", "mar. 22/12/2026": Tuesday in Spanish and French, which reads as the 22nd of March."""
+    return re.sub(r"\bmar\.?,?\s+(?=\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", "martes ", text, flags=re.I)
+
+
 def days_meant(text: str, near: date) -> frozenset[date]:
     """The days a control's text can mean: one; two for "1/2/2027" without its weekday; none when it names no day or
     several."""
+    text = _tuesday(text)
     days, rest = cc.dates_of(text, near)
     if len(days) != 1:
         return frozenset()
@@ -92,7 +98,10 @@ def days_meant(text: str, near: date) -> frozenset[date]:
 
 
 def _text(e: Any) -> str:
-    return " ".join(f"{getattr(e, 'name', '') or ''} {getattr(e, 'value', '') or ''}".split())
+    """A control's name and what it holds. What a button "holds" is the reader's word for its state: the real Teams' one
+    button for the day and the times reads "collapsed" (25 Dec 2026), and said more than when for that."""
+    held = "" if getattr(e, "role", "") in ("button", "link") else getattr(e, "value", "") or ""
+    return " ".join(f"{getattr(e, 'name', '') or ''} {held}".split())
 
 
 def _rect(e: Any) -> tuple:
@@ -118,6 +127,7 @@ def _under(control: Any, titles: list[Any]) -> bool:
 def _only_when(text: str, near: date) -> tuple[frozenset[date], list[str]]:
     """(the day, the clock times) of a text that says when and nothing else, else nothing: an event of the calendar
     says its name too."""
+    text = _tuesday(text)
     clocks = cc.clocks_of(text)
     rest = cc._cut(cc._WEEKDAY, cc.dates_of(text, near)[1])[0]
     rest = cc._cut(_BESIDE, cc._cut(cc._PART, re.sub(r"\d+", " ", rest))[0])[0]

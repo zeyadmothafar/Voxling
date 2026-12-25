@@ -7366,27 +7366,27 @@
   },
   {
     "text": "Teams sends them the invitation when the event is saved. Voxling asks you once more right before that.",
-    "where": "src/voxling/skills/teams_guests.py:60",
+    "where": "src/voxling/skills/teams_guests.py:61",
     "note": "on the card that lists the guests to add to an event in Microsoft Teams"
   },
   {
     "text": "\"{title}\", {when}: Teams sends the invitation to {guests}.",
-    "where": "src/voxling/skills/teams_guests.py:61",
+    "where": "src/voxling/skills/teams_guests.py:62",
     "note": "a question before a calendar event is sent; {title} is the event, {guests} are email addresses Placeholders {guests}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "If other people are in it already, they may be told about the change too.",
-    "where": "src/voxling/skills/teams_guests.py:62",
+    "where": "src/voxling/skills/teams_guests.py:63",
     "note": "under the same question, when Voxling could not see other people in the event"
   },
   {
     "text": "Someone else made this meeting, so only they can add guests to it.",
-    "where": "src/voxling/skills/teams_guests.py:63",
+    "where": "src/voxling/skills/teams_guests.py:64",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling sent the change, but could not see the guest on the event.",
-    "where": "src/voxling/skills/teams_guests.py:64",
+    "where": "src/voxling/skills/teams_guests.py:65",
     "note": "why a step did not work"
   },
   {

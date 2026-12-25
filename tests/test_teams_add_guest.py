@@ -25,6 +25,13 @@ SAY = "Add sam@example.com to the dummy event"
 WHEN = dict(when="today at 10 pm", action="change")
 
 
+@pytest.fixture(autouse=True, params=["as the real page", "with fields"])
+def shape(request, monkeypatch):
+    """Every test on both: the event's page as the real Teams showed it on 25 Dec 2026, and a form with a field for each thing."""
+    monkeypatch.setattr(GuestWindow, "MADE", request.param == "as the real page")
+    return request.param
+
+
 @pytest.fixture(autouse=True)
 def alone(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "store_path", lambda: tmp_path / "people.json")
@@ -74,7 +81,7 @@ def untouched(cal, *entries):
 
 
 @pytest.mark.parametrize("lang", ["en", "es", "fr", "nl", "ar"])
-def test_one_guest_by_address_is_added_sent_and_seen(monkeypatch, lang):
+def test_one_guest_by_address_is_added_sent_and_seen(monkeypatch, lang, shape):
     cal = GuestWindow([MORNING, LATE], lang=lang)
     desk = Teams(cal, monkeypatch)
     out = desk.say(SAY, attendees=[SAM], **WHEN)
@@ -83,7 +90,8 @@ def test_one_guest_by_address_is_added_sent_and_seen(monkeypatch, lang):
     card, question = desk.asked
     assert [g["address"] for g in desk.cards[0]["guests"]] == [SAM] and SAM in card[0]
     assert question[0] == guest_field.ASK_SEND and SAM in question[1] and "dummy event" in question[1]
-    assert question[1].endswith(tg.IF_OTHERS) and not cal.keys  # nobody was seen in it; the list's own entry was enough
+    assert question[1].endswith(tg.IF_OTHERS)  # nobody was seen in it
+    assert cal.keys == (["text"] if shape == "as the real page" else [])  # and no Enter: the list's own entry was enough
     assert SAM in out["summary"] and "Added" in out["summary"]
 
 
@@ -124,10 +132,13 @@ def test_the_people_already_in_it_are_kept_and_the_question_says_they_may_be_tol
     assert desk.asked[1][1].endswith(ch.ALSO_TOLD) and out["data"]["added"] == [SAM]
 
 
-def test_it_can_move_the_event_with_the_same_question(monkeypatch):
+def test_it_can_move_the_event_with_the_same_question(monkeypatch, shape):
     cal = GuestWindow([LATE])
     desk = Teams(cal, monkeypatch)
     out = desk.say("Move the dummy event to 11 pm and add sam@example.com", attendees=[SAM], new_when="11 pm", **WHEN)
+    if shape == "as the real page":  # its times are on one button, which nothing opens yet: all or nothing, and said
+        assert not out["ok"] and "no start time" in out["summary"] and untouched(cal) and not cal.keys, out
+        return
     assert out["verified"] is True and cal.entries == [at(TODAY, "23:00", "23:30")] and cal.sent == [(TITLE, (SAM,))], out
     assert "23:00" in desk.asked[1][1] and "23:00" in out["summary"]
 
@@ -187,7 +198,7 @@ def test_a_form_that_never_shows_its_time_gets_no_guest(monkeypatch):
 def test_enter_takes_an_address_that_no_list_offers(monkeypatch):
     cal = GuestWindow([LATE], lists=False)
     out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
-    assert out["verified"] is True and cal.keys == ["enter"], out
+    assert out["verified"] is True and cal.keys[-1:] == ["enter"] and cal.keys.count("enter") == 1, out
 
 
 def test_keys_are_typed_where_the_field_does_not_hear_what_is_put_in_it(monkeypatch):
@@ -266,10 +277,62 @@ def test_a_save_button_is_asked_about_like_a_send(monkeypatch):
     assert desk.say(SAY, attendees=[SAM], **WHEN)["verified"] is True and len(desk.asked) == 4
 
 
-def test_a_form_that_can_not_be_shut_has_the_guest_taken_out_and_is_told(monkeypatch):
-    cal = GuestWindow([LATE], guests_of={TITLE: [OLD]}, shuts=False)
+@pytest.mark.parametrize("others", [[], [OLD]])
+def test_a_form_that_can_not_be_shut_has_the_guest_taken_out_and_is_told(monkeypatch, shape, others):
+    cal = GuestWindow([LATE], guests_of={TITLE: others}, shuts=False)
     out = Teams(cal, monkeypatch).say(SAY, send=False, attendees=[SAM], **WHEN)
-    assert not out["ok"] and not cal.sent and cal.chips == [OLD] and "still open and NOT saved" in out["summary"], out
+    assert not out["ok"] and not cal.sent and "still open and NOT saved" in out["summary"], out
+    if shape == "as the real page" and others:  # its guests have no Remove, and the box is never emptied of somebody else
+        assert cal.chips == [OLD, SAM] and "the new guest may still be in it" in out["summary"], out
+    else:
+        assert cal.chips == others and "may still be in it" not in out["summary"], out
+
+
+@pytest.mark.parametrize("text, reads", [
+    ("Fri 1/8/2027 7:00 PM - 7:30 PM", True), ("Fri 08/01/2027 19:00 - 19:30", True), ("vie 8/1/2027 19:00 - 19:30", True),
+    ("ven. 08/01/2027 19 h 00 - 19 h 30", True), ("vr 8-1-2027 van 19:00 tot 19:30", True), ("الجمعة 8/1/2027 7:00 م - 7:30 م", True),
+    ("Friday, January 8, 2027 from 7:00 PM to 7:30 PM", True), ("Fri 1/8/2027 6:00 PM - 6:30 PM", False),
+    ("Fri 1/15/2027 7:00 PM - 7:30 PM", False), ("Budget Fri 1/8/2027 7:00 PM - 7:30 PM", None), ("1/8/2027", None)])
+def test_one_button_with_the_day_and_the_times_proves_the_event(text, reads):
+    """The real page's button reads "collapsed" beside its name. Only a name that says when and nothing else counts."""
+    from datetime import datetime
+
+    from voxling.core.types import Element
+    from voxling.skills import event_form
+
+    form = event_form.read([Element(1, "field", "Add title", value="dummy event", rect=(300, 200, 500, 40), screen_rect=(300, 200, 500, 40)),
+                            Element(2, "button", text, value="collapsed", rect=(300, 260, 400, 32), screen_rect=(300, 260, 400, 32))],
+                           datetime(2027, 1, 8).date())
+    assert form.judge("dummy event", datetime(2027, 1, 8, 19, 0))[0] is reads
+
+
+def test_a_tuesday_in_spanish_or_french_is_no_day_in_march():
+    from datetime import date
+
+    from voxling.skills import event_form
+
+    for text in ("mar 22/12/2026 22:00 - 22:30", "mar. 22/12/2026 22:00 - 22:30"):
+        assert event_form._only_when(text, date(2026, 12, 22)) == (frozenset({date(2026, 12, 22)}), ["22:00", "22:30"])
+    assert event_form.days_meant("mar 5/1/2027", date(2026, 12, 22)) == {date(2027, 1, 5)}  # 5 Jan is the Tuesday, 1 May is not
+    assert event_form.days_meant("22 mar 2027", date(2027, 1, 1)) == {date(2027, 3, 22)}
+
+
+def test_a_group_that_takes_no_text_or_two_of_them_is_no_attendees_field(monkeypatch):
+    for change in (lambda rows: [{**r, "takes": False} for r in rows], lambda rows: [{**rows[0], "takes": False}, *(
+            {**rows[0], "up": 0} for _ in range(2))]):
+        cal = GuestWindow([LATE], made=True)
+        real = cal.inside
+        cal.inside = lambda item, real=real, change=change: change(real(item)) if real(item) else []
+        out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+        assert not out["ok"] and "no attendees field" in out["summary"] and untouched(cal) and not cal.keys, out
+
+
+def test_a_box_that_shows_its_field_only_with_the_focus_is_given_it(monkeypatch):
+    cal = GuestWindow([LATE], made=True)
+    real = cal.inside
+    cal.inside = lambda item: [r if cal.focus else {**r, "takes": False} for r in real(item)]
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))], out
 
 
 def test_no_way_to_ask_is_a_no(monkeypatch):
