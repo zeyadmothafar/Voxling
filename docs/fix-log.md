@@ -788,6 +788,37 @@ branch as it was)
     was itself out of view or folded before Delete; a page where one more event is folded away afterwards (it may
     be this one), where another event left or came, or that is scrolled or showing other days; a month. No fold is
     ever taken as not holding the event without that proof. Six removals of the rule's parts are each noticed.
+  - *Three presses on Delete, the last one answered with an error (every real run of 24 and 25 Dec).* The trail:
+    own event 0.44 s, More 1.69, Open 3.25, Delete 5.38 ok, Delete 5.48 ok, Delete 5.73 "raised". The first is the
+    Delete of the event's own page. The second and third were both made by `calendar_change._answer` as answers to
+    Teams' own question, on two controls that differ in kind or in name (an answer that was given is not given
+    again by kind and name). Which was the question's own the result can not say (kinds only). Two readings fit, and
+    each is stood in for (`tests/test_teams_calendar_delete.py`, `Toolbar`: the page's Delete is a menu item of its
+    toolbar, the question's a button): the page moves under the question, its own Delete reads as new and is listed
+    first, so it was pressed again behind the question and the question's real answer came third and "raised" as the
+    question died; or the question's answer came second and the page's Delete, new while the question closed, third.
+    Both stand-ins gave three presses before. **Now:** where the question has a "keep" button and something that
+    says yes stands beside it (in its row, or stacked right above or below it), only that is its answer
+    (`_the_answer`, `_beside`), and once it was pressed nothing else of that name is; and after any answer that was
+    taken, nothing more of that kind is pressed for `DOUBT_S` (the question may still be closing). Both stand-ins:
+    two presses, no error. A question whose own answer takes the press and stays open is left at that: the calendar
+    then says that the event is still there. In real Chrome, Edge and Brave the delete and move cases pass as before
+    (`tests/test_calendar_change_real.py`).
+    *Its wait.* 2.1 s lay between the press that opens the event's own page and the press on its Delete. Voxling's
+    own part of that is one reading of the fields (0.18 s in the run) and two readings of the page (0.11 s each);
+    the rest is Teams drawing the page, which the press waits for and can not shorten. And 1.5 s lay between More
+    and Open: the menu showed no Delete, and the wait for one went on to its end (1.25 s) although a fix of 24 Dec
+    ends it once the menu reads the same twice: that fix counted menu items only, and the log line it writes was
+    not in the real run's log, so the real menu's items are something else, or nothing new showed at all. Now
+    everything that is new after More is judged (the same three times in a row where it is no menu item).
+    The log now says where a deletion's time goes, in counts and seconds only: when the card was read, what showed
+    after More (how many, of which kinds, whether it was the same in the readings, after how long), after how long
+    the event's own page showed its Delete and how long its fields took, when Delete was pressed, and for every
+    answer its kind, its number of words, whether it stood beside the keep button, how many things could have been
+    the answer and how many were new. *Not known:* which of the two readings was the real one (the next run's log
+    says: "beside its keep button", and whether a second answer is asked for at all), what the real More menu
+    shows, and whether the real question's Cancel stands beside its Delete (if not, the old choice is made, with
+    the hold).
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
