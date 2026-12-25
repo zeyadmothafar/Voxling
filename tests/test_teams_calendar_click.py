@@ -1,4 +1,10 @@
-"""The click that is sent to a window, after the second independent review (of a2f92d6).
+"""The click that is NOT sent any more, as it was after the second independent review (of a2f92d6).
+
+Since the third review (25 Dec 2026) Voxling sends no click into a window at all (``calendar_check.SENT_CLICKS`` is
+False; ``tests/test_teams_calendar_no_click.py`` pins that). The code of the click is kept, unreached, and every test
+here runs it as if it were let on again (the ``clicks_on`` fixture), so that what it would do stays known. The parts of
+this file that are about more than the click (what holds a look, the Calendar's own link, the place of a control) hold
+for presses too.
 
 It found the click of a2f92d6 landing on what lay over the control, in a real Chrome on a hidden desktop: a cover
 outside the accessibility tree on a busy page got it 3 times of 3 (the browser answers "what is at this point?" from
@@ -28,6 +34,15 @@ from voxling.skills.base import SkillContext
 
 from tests.click_page import CONTROL, COVER, Page, button, reader_on
 from tests.test_teams_calendar import DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def clicks_on(monkeypatch):
+    """Every test of this file is about the click Voxling does NOT send (``calendar_check.SENT_CLICKS`` is False, by
+    decision, since the third review). They run the code of the click as if it were let on again, so that what it
+    would do stays known. That nothing is sent as things are is pinned in ``tests/test_teams_calendar_no_click.py``."""
+    monkeypatch.setattr(cc, "SENT_CLICKS", True)
+
 
 TEAMS_ID = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c"
 
@@ -470,31 +485,47 @@ def page_of(*items, scroll=(100, 100, 1000, 900)):
 
 
 def test_a_click_is_only_sent_where_the_calendars_own_control_is():
+    chat = ("button", "Chat", (0, 60, 60, 50), "")  # the app's own bar: a column of such buttons at the edge
     rail = ("button", "Calendar", (0, 120, 60, 50), "")
     card = ("button", "Calendar", (500, 400, 120, 30), "")  # a second button of that name, in a card or a message
     nxt = ("button", "Go to next week January 4, 2027", (210, 5, 30, 30), "")
     week = ("button", "Week", (700, 5, 60, 30), "")
     low = ("button", "Go to next week January 4, 2027", (600, 500, 30, 30), "")  # in a small month, a card or a picker
     low_view = ("button", "Day", (600, 540, 60, 30), "")
-    page = page_of(rail, card, nxt, week, low, low_view)
-    rail_, card_, nxt_, week_, low_, low_view_ = page.items
+    prv = ("button", "Go to previous week December 21, 2026", (170, 5, 30, 30), "")
+    page = page_of(chat, rail, card, nxt, prv, week, low, low_view)
+    _chat, rail_, card_, nxt_, _prv, week_, low_, low_view_ = page.items
     assert cc.click_place(page, rail_, TODAY) is True and cc.click_place(page, card_, TODAY) is False
     assert cc.click_place(page, nxt_, TODAY) is True and cc.click_place(page, week_, TODAY) is True
     assert cc.click_place(page, low_, TODAY) is False and cc.click_place(page, low_view_, TODAY) is False
     twice = page_of(rail, ("button", "Calendar", (0, 400, 60, 50), ""))
     assert cc.click_place(twice, twice.items[0], TODAY) is True
     assert cc.click_place(twice, twice.items[1], TODAY) is False  # a second one of that name, in the bar too: not that one
-    only_card = page_of(("button", "Chat", (0, 60, 60, 50), ""), card)
+    assert cc.click_place(twice, twice.items[1], TODAY, first_only=False) is True  # ... for a click; its own action may be asked
+    only_card = page_of(chat, card)
     assert cc.click_place(only_card, only_card.items[1], TODAY) is False  # the first of its name, and not in the app's bar
-    top = page_of(("button", "Calendar", (300, 8, 90, 34), ""))
-    assert cc.click_place(top, top.items[0], TODAY) is True  # a bar along the top
-    by_id = page_of(rail, ("button", "x", (500, 400, 120, 30), TEAMS_ID))
-    assert cc.click_place(by_id, by_id.items[1], TODAY) is True  # Teams' own id: that one, wherever it is
-    assert cc.click_place(by_id, by_id.items[0], TODAY) is False  # and no other where there is one with the id
+    stacked = page_of(chat, ("button", "Files", (500, 360, 120, 30), ""), card, ("text", "a line of the page", (900, 300, 180, 20), ""))
+    assert cc.click_place(stacked, stacked.items[2], TODAY) is False  # one of a column of buttons, in the middle of the page
+    alone = page_of(rail, ("text", "x", (300, 0, 10, 10), ""))
+    assert cc.click_place(alone, alone.items[0], TODAY) is False  # at the edge, and no bar: a row of a list of chats
+    top = page_of(("tab", "Posts", (420, 60, 70, 32), ""), ("tab", "Calendar", (500, 60, 90, 32), ""), chat)
+    assert cc.click_place(top, top.items[1], TODAY) is False  # a tab of a channel, in a row near the top
+    by_id = page_of(chat, rail, ("button", "x", (500, 400, 120, 30), TEAMS_ID))
+    assert cc.click_place(by_id, by_id.items[2], TODAY) is False  # Teams' own id, and not in the app's bar: not pressed
+    assert cc.click_place(by_id, by_id.items[1], TODAY) is False  # and no other where there is one with the id
+    in_bar = page_of(chat, ("button", "x", (0, 120, 60, 50), TEAMS_ID))
+    assert cc.click_place(in_bar, in_bar.items[1], TODAY) is True
+    # next and previous: the one pair above the days. One without its other half, or two pairs: none of them.
+    lone = page_of(chat, rail, nxt, week)
+    assert cc.click_place(lone, lone.items[2], TODAY) is False
+    card_pair = page_of(nxt, prv, ("button", "Next day", (600, 5, 80, 30), ""), ("button", "Previous day", (510, 5, 80, 30), ""), week)
+    assert not any(cc.click_place(card_pair, i, TODAY) for i in card_pair.items[:4])
+    month = page_of(nxt, prv, ("button", "Go to next month January 1, 2027", (240, 5, 30, 30), ""), week)
+    assert cc.click_place(month, month.items[0], TODAY) is True and cc.click_place(month, month.items[2], TODAY) is False
     listed = page_of(week, ("menuitem", "Day", (700, 300, 120, 30), ""))
     assert cc.click_place(listed, listed.items[1], TODAY) is False
     assert cc.click_place(listed, listed.items[1], TODAY, listed=True) is True  # in the list the look itself opened
-    nothing = page_of(nxt, scroll=None)
+    nothing = page_of(nxt, prv, scroll=None)
     assert cc.click_place(nothing, nothing.items[0], TODAY) is False  # no calendar it could stand above
 
 

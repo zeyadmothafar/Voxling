@@ -22,7 +22,7 @@ from voxling.skills import events
 from tests.test_calendar_check import TITLE as CAL_TITLE
 from tests.test_calendar_check import TODAY as CAL_TODAY
 from tests.test_calendar_check import Calendar, at
-from tests.test_teams_calendar import DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
+from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -357,7 +357,7 @@ def test_a_calendar_that_answers_no_move_gets_two_and_the_answer_says_where_it_m
 # =========================================================================== 9. clicks that are needed to come back
 
 
-def test_the_calendar_is_not_turned_away_by_a_click_without_a_click_left_to_come_back(monkeypatch):
+def test_the_calendar_is_not_turned_away_by_a_click_without_a_click_left_to_come_back(clicks_on, monkeypatch):
     """One make sent its four clicks, the last of them to turn the calendar away, and it stayed a week off."""
     window = Window([OTHER], hwnd=5, kind="fields", dead_moves=True)
     app = App(window)
@@ -369,7 +369,7 @@ def test_the_calendar_is_not_turned_away_by_a_click_without_a_click_left_to_come
     assert window.first() <= DAY < window._shift(1) and len(window.clicked) == 1, (window.first(), window.clicked)
 
 
-def test_the_view_is_not_changed_by_clicks_without_the_clicks_to_put_it_back(monkeypatch):
+def test_the_view_is_not_changed_by_clicks_without_the_clicks_to_put_it_back(clicks_on, monkeypatch):
     third = at(DAY, "19:00", "20:00", "Standup")
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, dead_views=True)
     app = App(window)
@@ -381,7 +381,7 @@ def test_the_view_is_not_changed_by_clicks_without_the_clicks_to_put_it_back(mon
     assert got.state == "unknown"  # it may be folded away: never "not there"
 
 
-def test_a_view_that_turns_out_to_take_only_clicks_is_not_gone_into_without_the_clicks_to_come_back():
+def test_a_view_that_turns_out_to_take_only_clicks_is_not_gone_into_without_the_clicks_to_come_back(clicks_on):
     """The review's probe of a check: the week by a click, the list of views and Day by two more, the day by the
     fourth, and the Day view stayed, because putting it back takes two that the request did not have."""
     third = at(DAY, "19:00", "20:00", "Standup")
@@ -395,7 +395,7 @@ def test_a_view_that_turns_out_to_take_only_clicks_is_not_gone_into_without_the_
     assert "hides some of that day's events" in got.why and "takes more clicks than Voxling sends" in got.why, got.why
 
 
-def test_with_the_clicks_for_both_ways_the_view_is_changed_and_put_back():
+def test_with_the_clicks_for_both_ways_the_view_is_changed_and_put_back(clicks_on):
     third = at(DAY, "19:00", "20:00", "Standup")
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, dead_views=True)
     with cc.request("is it there?"):
@@ -414,7 +414,7 @@ class ClickViews(Window):
         return super().press(item)
 
 
-def test_a_move_in_the_day_view_does_not_take_the_click_that_puts_the_view_back():
+def test_a_move_in_the_day_view_does_not_take_the_click_that_puts_the_view_back(clicks_on):
     """The Day button by one click, and the day in that view by clicks too: the last click is the one back."""
     third = at(DAY, "19:00", "20:00", "Standup")
     window = ClickViews([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, day_button=True, dead_moves=True,
@@ -494,7 +494,7 @@ def looker_on(app, hwnd=5, **more):
     return looker
 
 
-def test_a_look_clicks_nothing_that_is_not_the_calendars_own_whatever_the_hands_would_take():
+def test_a_look_clicks_nothing_that_is_not_the_calendars_own_whatever_the_hands_would_take(clicks_on):
     window = Window([MADE], hwnd=5, kind="fields", new_button="New event")
     app = App(window)
     clicked = []
@@ -596,7 +596,7 @@ def test_nothing_is_pressed_on_top_of_a_move_that_may_land_yet(monkeypatch):
     assert window.pressed == [] and window.first() <= DAY < window._shift(1), (window.pressed, window.first())
 
 
-def test_the_click_back_is_kept_while_the_look_is_in_the_view_it_set():
+def test_the_click_back_is_kept_while_the_look_is_in_the_view_it_set(clicks_on):
     window = ClickViews([OTHER], hwnd=5, kind="fields", day_button=True, dead_views=True, dead_moves=True)
     looker = looker_on(App(window))
     with cc.request("is it there?"):
@@ -617,7 +617,7 @@ def test_a_wait_that_runs_out_of_the_looks_time_ends_as_not_seen():
     assert looker.until(lambda: False, 5.0) is False and time.monotonic() - began < 0.6
 
 
-def test_a_turn_away_whose_press_does_nothing_is_not_made_by_the_last_click():
+def test_a_turn_away_whose_press_does_nothing_is_not_made_by_the_last_click(clicks_on):
     """Where next and previous were not known to take only a click: the press does nothing, the click would turn the
     calendar away, and there is none left for the way back."""
     window = Window([at(TODAY, "19:00", "20:00", "Standup")], hwnd=5, kind="fields", dead_moves=True)
@@ -630,7 +630,7 @@ def test_a_turn_away_whose_press_does_nothing_is_not_made_by_the_last_click():
     assert got.facts.get("click_held") == "back", got.facts
 
 
-def test_a_second_move_in_the_day_view_does_not_take_the_click_that_puts_the_view_back():
+def test_a_second_move_in_the_day_view_does_not_take_the_click_that_puts_the_view_back(clicks_on):
     """One click went before: the week (2), the Day view (3), and the next day would be the fourth, which is the one
     back. The day is not moved to, and the answer is "not known"."""
     third = at(DAY, "19:00", "20:00", "Standup")

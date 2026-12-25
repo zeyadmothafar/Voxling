@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_calendar_check import at
-from tests.test_teams_calendar import CHROME, TODAY, App, Window, fast  # noqa: F401  (fast: the waits, and the clock)
+from tests.test_teams_calendar import clicks_on, CHROME, TODAY, App, Window, fast  # noqa: F401
 from voxling.core.types import Element
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
@@ -129,25 +129,36 @@ def test_nothing_is_made_when_the_calendar_view_can_not_be_shown(monkeypatch, tm
     assert desktop.entries == [THEIRS] and desktop.new is None and "Save" not in desktop.pressed  # nothing was made
     assert result["left_behind"] == [] and result["blocked"] == {"app": [mod.NO_CALENDAR]}
     step = result["steps"][2]
-    # the facts the real run is for: each way of pressing the button, and what the window did
-    assert step["facts"]["calendar_ways"] == "press:same+click:same" and step["facts"]["changed_after_press"] is False
-    # the Calendar's own link first (this stand-in does nothing for it), then the button's own action, then the click
-    assert step["acts"] == {"calendar_link": 1, "press": 1, "click": 1} and step["facts"]["calendar_link"] == "same"
-    assert step["hands"]["click_sent"][0] == 1 and "did not open" in step["facts"]["why"]
-    assert desktop.pressed == ["Calendar"] and desktop.clicked == ["Calendar"]
+    # the facts the real run is for: the way the button was pressed, and what the window did
+    assert step["facts"]["calendar_ways"] == "press:same" and step["facts"]["changed_after_press"] is False
+    # the Calendar's own link first (this stand-in does nothing for it), then the button's own action; no click
+    assert step["acts"] == {"calendar_link": 1, "press": 1} and step["facts"]["calendar_link"] == "same"
+    assert "click_sent" not in step["hands"] and "could not be opened without clicking" in step["facts"]["why"]
+    assert desktop.pressed == ["Calendar"] and desktop.clicked == [] and not result["refused"]
 
 
-def test_a_calendar_button_that_only_a_click_works_on_does_not_stop_the_check(monkeypatch, tmp_path):
+def test_the_check_lets_no_click_through_even_where_the_skills_would_send_one(clicks_on, monkeypatch, tmp_path):
+    """Were the skills' switch ever on again, the check would still refuse every click, and count it."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=True)
+    wire(Both(desktop), monkeypatch)
+    check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
+    result = asyncio.run(mod.run(check))
+    assert states(result)["app_calendar"] == "failed" and desktop.clicked == [] and desktop.new is None, states(result)
+    assert result["refused"] == {mod.NO_CLICK: 1} and mod.NO_CLICKS_AT_ALL is True, result["refused"]
+
+
+def test_a_calendar_button_that_only_a_click_would_work_on_stops_the_part_with_nothing_made(monkeypatch, tmp_path):
     mod = load()
     desktop = Window([THEIRS], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=True)
     wire(Both(desktop), monkeypatch)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
     result = asyncio.run(mod.run(check))
     got = states(result)
-    assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][2])
+    assert got == {"app_start": "ok", "app_controls": "ok", "app_calendar": "failed"}, got
     facts = result["steps"][2]["facts"]
-    assert facts["calendar_ways"] == "press:same+click:view" and facts["calendar_way"] == "click" and facts["state"] == "shown"
-    assert desktop.entries == [THEIRS] and result["left_behind"] == [] and not result["refused"]
+    assert facts["calendar_ways"] == "press:same" and "could not be opened without clicking" in facts["why"]
+    assert desktop.entries == [THEIRS] and desktop.clicked == [] and result["left_behind"] == [] and not result["refused"]
 
 
 class Leaves(Window):
@@ -160,7 +171,7 @@ class Leaves(Window):
 
 def test_a_calendar_that_can_not_be_looked_at_after_the_event_was_made_leaves_it_named(monkeypatch, tmp_path):
     """Nothing is deleted unseen. Before the event is given up, the window is brought to the front and the calendar is
-    looked at once more, with every way of opening its view."""
+    looked at once more."""
     mod = load()
     desktop = Leaves([THEIRS], hwnd=5, kind="fields")
     wire(Both(desktop), monkeypatch)
@@ -180,7 +191,7 @@ def test_a_calendar_that_can_not_be_looked_at_after_the_event_was_made_leaves_it
     assert len(left) == 1 and left[0]["title"].startswith(mod.PREFIX) and left[0]["day"] == DAY.isoformat()
     assert left[0]["what"] == "an event that may be on the calendar" and result["verdict"]["left_behind"] == 1
     by = {s["step"]: s for s in result["steps"]}
-    assert any("calendar_ways press:same+click:same" in line for line in by["app_make"]["log"])
+    assert any("calendar_ways press:same" in line for line in by["app_make"]["log"]) and desktop.clicked == []
     assert by["app_check_again"]["facts"]["why"].startswith("its Calendar view did not open")
 
 
@@ -482,7 +493,7 @@ def test_nothing_is_done_in_a_tab_that_was_in_front_before_and_only_teams_addres
             hands = ch.HANDS()
             theirs = hands.page(9, True).items[0]
             assert hands.press(theirs) is False and hands.show(theirs) is False and not tab.pressed
-            # nor a click, also on a control a click may go to elsewhere: a button called Calendar, read in that tab
+            # nor a click: none is let through anywhere, a button called Calendar read in that tab included
             calendar = Element(77, "button", "Calendar", screen_rect=(0, 120, 60, 50), ref=(tab, "Calendar"))
             hands._from(9, [calendar])
             assert mod.calendar_control(calendar, TODAY) and hands.click(9, calendar) is False and tab.clicked == []
@@ -498,7 +509,7 @@ def test_nothing_is_done_in_a_tab_that_was_in_front_before_and_only_teams_addres
             hands.fill(search, "anything")
             hands.fill(secret, "anything")
             assert tab.new["title"] == ""  # neither went through: not a field of the event's form, and a password field
-        assert dict(check.refused) == {mod.OLD_TAB: 4, mod.NOT_TEAMS: 1, mod.NOT_FORM: 2}, dict(check.refused)
+        assert dict(check.refused) == {mod.OLD_TAB: 3, mod.NO_CLICK: 1, mod.NOT_TEAMS: 1, mod.NOT_FORM: 2}, dict(check.refused)
         assert check.opened == 1
     finally:
         back()
@@ -616,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 8
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 9
 
 
 # =========================================================================== after the second run against the real Teams
@@ -745,7 +756,48 @@ def test_clean_takes_only_a_title_the_check_made(monkeypatch, tmp_path, capsys):
     assert "Voxling test 7A9B3C" in said and "make nothing" in said and "Add --real" in said
 
 
-def test_a_click_is_let_through_for_the_calendar_button_next_and_previous_only(monkeypatch, tmp_path):
+def test_a_controls_own_open_is_let_through_for_what_a_press_is_and_no_more(monkeypatch, tmp_path):
+    mod = load()
+    sent: list[tuple] = []
+
+    class Hands:
+        uia = None
+
+        def press(self, item):
+            sent.append(("press", item.name))
+            return True
+
+        def expand(self, item):
+            sent.append(("expand", item.name))
+            return True
+
+    monkeypatch.setattr(cc, "READER", Hands)
+    monkeypatch.setattr(ch, "HANDS", Hands)
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY)
+    title = f"{mod.PREFIX} AB12CD"
+    check.events["app"] = {"title": title, "day": DAY.isoformat(), "at": "19:00", "where": "teams", "status": "not made"}
+    back = mod._guard_and_time(check)
+    try:
+        hands = cc.READER()
+        week = Element(1, "button", "Week", screen_rect=(700, 5, 60, 30))
+        assert hands.expand(week) is False and not sent  # no step is open
+        with check.open_step():
+            theirs = Element(2, "button", "Budget, 9:00 AM to 10:00 AM", screen_rect=(0, 0, 80, 30))
+            assert hands.expand(theirs) is False and hands.press(theirs) is False and not sent  # another event: neither
+            for name in ("Chat", "Join", "Send", "Delete", "More options", f"{title}, 7:00 PM to 8:00 PM"):
+                item = Element(3, "button", name, screen_rect=(0, 0, 80, 30))
+                del sent[:]
+                assert hands.expand(item) is hands.press(item), name  # one gate for both
+                assert len(sent) in (0, 2), (name, sent)
+            del sent[:]
+            assert hands.expand(week) is True and hands.press(week) is True
+        assert sent == [("expand", "Week"), ("press", "Week")] and check.acts["press_by_open"] >= 1
+        assert check.refused[mod.AFTER] == 1 and mod.NO_CLICK not in check.refused
+    finally:
+        back()
+
+
+def test_no_click_is_let_through_not_for_the_calendar_button_either(monkeypatch, tmp_path):
     mod = load()
     sent: list[str] = []
 
@@ -770,18 +822,14 @@ def test_a_click_is_let_through_for_the_calendar_button_next_and_previous_only(m
             for name in ("Save", "Send", "Delete", "New event", "Join", f"{title}, 7:00 PM to 8:00 PM", "Budget, 9:00 AM to 10:00 AM",
                          "Chat", "Next week planning, 9:00 AM to 10:00 AM"):
                 assert hands.click(5, Element(2, "button", name, screen_rect=(0, 0, 80, 30))) is False, name
-            assert not sent
-            assert hands.click(5, calendar) is True
-            assert hands.click(5, Element(3, "button", "", automation_id="ef56c0de-36fc-4ef8-b417-3d82ba9d073c")) is True
-            assert hands.click(5, Element(4, "button", "Go to next week January 4, 2027")) is True
-            assert hands.click(5, Element(5, "button", "Go to previous week December 21, 2026")) is True
-            # the calendar's own views, by their whole name: the button named for the view that shows, and Day
-            assert hands.click(5, Element(6, "button", "Week")) is True and hands.click(5, Element(7, "menuitem", "Day")) is True
-            assert hands.click(5, Element(8, "button", "Day off, 9:00 AM to 10:00 AM")) is False
-            assert hands.click(5, Element(9, "text", "Week")) is False
-        assert len(sent) == 6 and check.acts == {"click": 6} and check.spent["click_sent"][0] == 6
-        assert [row[3] for row in check.trail] == ["calendar", "calendar", "next", "prev", "views", "day view"]
-        assert dict(check.refused) == {"after its step ended": 1, mod.NOT_CALENDAR: 11}
+            # the calendar's own controls, which a click was let through for until the third review: none of them now
+            assert hands.click(5, calendar) is False
+            assert hands.click(5, Element(3, "button", "", automation_id="ef56c0de-36fc-4ef8-b417-3d82ba9d073c")) is False
+            assert hands.click(5, Element(4, "button", "Go to next week January 4, 2027")) is False
+            assert hands.click(5, Element(5, "button", "Go to previous week December 21, 2026")) is False
+            assert hands.click(5, Element(6, "button", "Week")) is False and hands.click(5, Element(7, "menuitem", "Day")) is False
+        assert sent == [] and check.acts == {} and "click_sent" not in check.spent and check.trail == []
+        assert dict(check.refused) == {mod.NO_CLICK: 16}
     finally:
         back()
 
@@ -1021,7 +1069,7 @@ def test_in_a_run_that_only_reads_the_guard_lets_nothing_through_but_the_calenda
                 assert hands.press(item) is False and hands.click(5, item) is False, name
             hands.leave(calendar)
             assert sent == []
-            assert hands.press(calendar) is True and hands.click(5, calendar) is True
+            assert hands.press(calendar) is True and hands.click(5, calendar) is False
             assert hands.press(Element(3, "link", "Calendar", screen_rect=(300, 400, 80, 20))) is False  # one in a message
             assert hands.parents(calendar) == []  # hands that do not tell
             # No form is opened, by a link either, and nothing is typed, whatever the step allows.
@@ -1030,8 +1078,9 @@ def test_in_a_run_that_only_reads_the_guard_lets_nothing_through_but_the_calenda
             assert events.browsers.LAUNCH(None, form)[0] is False and web.OPENER("msteams:/l/meeting/new?subject=x")[0] is False
             assert events.OPEN_IN_TEAMS("msteams:/l/meeting/new?subject=x", "AppX")[0] is False
             assert hands.fill(Element(30, "field", "Add title"), "anything") is None
-        assert sent == [("press", "Calendar"), ("click", "Calendar")]
-        assert check.refused[mod.PROBE_ONLY] == 18 and check.refused[mod.NOT_CALENDAR] == 6 and "form_link" not in check.acts
+        assert sent == [("press", "Calendar")]
+        assert check.refused[mod.PROBE_ONLY] == 14 and check.refused[mod.NO_CLICK] == 11 and "form_link" not in check.acts
+        assert mod.NOT_CALENDAR not in check.refused  # a click is refused as a click, before what it is for is asked
     finally:
         back()
 

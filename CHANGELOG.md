@@ -265,11 +265,11 @@ draft releases.
 - **Voxling opens the Teams calendar when its button ignores a press.** A second
   check against the real Teams made the event, and then the Calendar button
   took Voxling's press four times and nothing happened, so the event could not
-  be confirmed. Now, when a press changes nothing, Voxling clicks the button
-  inside the Teams window without moving your mouse, and does the same for next
-  and previous week. It says the calendar opened only after reading one, and
-  when nothing works you hear once that the Calendar view did not open. A third
-  check against the real Teams opened its calendar this way.
+  be confirmed. Voxling now says the calendar opened only after reading one,
+  and when it does not open you hear once that the Calendar view did not open.
+  (For a while on this branch Voxling clicked the button inside the Teams
+  window; it no longer clicks anything there, see "Voxling sends no clicks into
+  Teams" below.)
 - **A saved Teams event is confirmed, and "+2 more" no longer stops Voxling
   from saying whether an event is there.** In a third check against the real
   Teams the event was made, found and deleted, and Voxling still said that it
@@ -281,17 +281,14 @@ draft releases.
   another day) is left out of it. When events of that day may be folded away,
   Voxling opens the Day view, which shows them all, before it says "not there".
   Not yet confirmed on the real Teams.
-- **A click from Voxling lands only on the calendar's own buttons, and it
-  answers about an event only from the day you asked about.** An independent
-  review of the Teams calendar work found four ways it could go wrong, before
-  any of them was seen in the real Teams. The click that Voxling sends into
-  the Teams window, for a button that ignores a press, was not checked against
-  what lies on top of that button: a card or a question open there would have
-  got it. Now Voxling asks Windows what is at that very spot right before,
-  clicks only when it is the button itself, clicks nothing and changes no view
-  while a question or a form is open, and sends at most three clicks to one
-  place. An event behind "+1 more" could be called "not on the calendar" when
-  another meeting followed straight after it: now Voxling opens the Day view,
+- **Voxling answers about an event only from the day you asked about.** An
+  independent review of the Teams calendar work found four ways it could go
+  wrong, before any of them was seen in the real Teams. One was the click that
+  Voxling then sent into the Teams window for a button that ignores a press
+  (it sends none now, see below). Voxling presses nothing and changes no view
+  while a question or a form is open. An event behind "+1 more" could be
+  called "not on the calendar" when another meeting followed straight after
+  it: now Voxling opens the Day view,
   or says that it does not know. "It is gone" after Delete waits its moment
   also on a day that has a "+N more". And after turning to the next week and
   back, Voxling makes sure the calendar shows your day before it answers, and
@@ -299,27 +296,33 @@ draft releases.
   view it had (the week, say), unless the Day view is what shows your event,
   and tells you in a few words when the view stays changed. Not yet tried on
   the real Teams.
-- **A click from Voxling can no longer land on what lies over a button.** A
-  second independent review showed, in a real Chrome, that the click Voxling
-  sends into the Teams window could still go to a layer, a card or a dialog
-  over the button: asked what is at that spot, the browser first says "the
-  button" and corrects itself only once the page has replied. Now Voxling moves
-  the pointer there first, waits for the page, and presses and lets go only
-  with the page's own answer that the button is on top, given at that moment.
-  While a dialog, a question, a form or another window of the app is open,
-  Voxling presses and clicks nothing in the calendar and tells you that
-  something is open. The Teams app's Calendar is opened by Teams' own link
-  first, with no click at all, where Teams takes it. One request gets at most
-  four such clicks, and they go only to the Calendar button in Teams' own bar
-  and to the buttons of the calendar's own toolbar. A click now takes about
-  half a second instead of a quarter. Not yet tried on the real Teams.
+- **Voxling sends no clicks into Teams.** For a button that ignored a press,
+  Voxling used to send a mouse click into the Teams window. Three independent
+  reviews each found a way for such a click to land on something else, and the
+  third found one that can not be closed: a layer the page hides from screen
+  readers got every such click in real browsers. So this is a decision, not a
+  repair: Voxling no longer sends any mouse click into Teams or into a browser
+  for the calendar, anywhere. It opens the Teams app's Calendar with Teams' own
+  link, and presses the Calendar button, next and previous and the calendar's
+  views only by the action the button itself offers. Where that does not open
+  the calendar, Voxling says that it could not open the Calendar view without
+  clicking; a new event is then reported as saved but not seen there, never as
+  failed. Not yet tried on the real Teams.
+- **Voxling presses nothing in the calendar while something is open over it.**
+  One press of the look went past that rule and reached the Calendar button
+  behind an open dialog. Every press now goes through the same gate, which also
+  holds for a message with a single button, a box with two answers in any
+  language, an open list or menu, and anything Windows itself calls a dialog.
+  The Calendar button must be a button in Teams' own bar: a channel tab called
+  Calendar or a "Next week" button on a card is never pressed. When Teams shows
+  a message after Voxling asked for its calendar, Voxling says so and stops.
 - **A look at the Teams calendar ends within its time and leaves the calendar
   as it found it.** The same review timed the looks with real waits: the first
   look after Save, which has 9 seconds, took up to 14.5, and making an event
   took 26 seconds where 25 is the limit. On a calendar that was slow to move,
   one look pressed "next week" ten times and left the calendar two weeks away
   without a word. A look now reads nothing that would not be read in time,
-  keeps back the seconds and the clicks it needs to put the view back, presses
+  keeps back the seconds it needs to put the view back, presses
   nothing on top of a press that has not shown yet, and gives a calendar that
   does not answer two presses and no more. Afterwards the calendar is on the
   day you asked about or where it was, in the view it had; when it is not,

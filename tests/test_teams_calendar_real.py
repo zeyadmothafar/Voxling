@@ -41,12 +41,15 @@ CASES = {
     # ... and the Calendar button that does nothing: one look, the reason, no second try
     "app_dead_calendar": ("app", "&open=chat&after=chat&deadcal=1&formdelay=900", {}, "unseen", APP_S),
     # the second check against the real Teams, the same day: its Calendar button takes the press of UI Automation and
-    # does nothing. A click sent to the window opens the view, and the event is found
-    "app_click_calendar": ("app", "&open=chat&after=chat&deadcal=press&formdelay=900&savedelay=1500", {}, "saved", APP_S),
+    # does nothing, and only a click would open the view. Voxling sends none (the third review, 25 Dec 2026): the event
+    # is saved and not seen, and the answer says that the view could not be opened without clicking
+    "app_click_calendar": ("app", "&open=chat&after=chat&deadcal=press&formdelay=900&savedelay=1500", {}, "unseen", APP_S),
     # Teams in a browser tab that is open: no new tab, the calendar's own form
     "tab": ("tab", "&savedelay=1500", {}, "saved", WEB_S),
     "tab_from_chat": ("tab", "&open=chat&savedelay=1500", {}, "saved", WEB_S),
-    "tab_click_calendar": ("tab", "&open=chat&deadcal=press&savedelay=1500", {}, "saved", WEB_S + 2.0),
+    # ... in a tab: its calendar can not be opened without a click, so the form comes by the link in a tab of its own,
+    # and the event is saved and not seen
+    "tab_click_calendar": ("tab", "&open=chat&deadcal=press&savedelay=1500", {}, "unseen", WEB_S),
     # no Teams tab: the web app's own address of the link
     "link": ("link", "&formdelay=1500&savedelay=1500", {}, "saved", WEB_S),
     # ... and Teams' launcher page, left through its own button
@@ -56,8 +59,9 @@ CASES = {
     # "open the calendar for that day, I want to see it": the week after, from the calendar and from another view
     "show": ("show", "", {}, "shown", SHOW_S),
     "show_from_chat": ("show", "&open=chat", {}, "shown", SHOW_S),
-    # ... and with a Calendar button and a next button that only a click works on: each is pressed first, for nothing
-    "show_by_clicks": ("show", "&open=chat&deadcal=press&deadnav=press", {}, "shown", SHOW_S + 4.0),
+    # ... and with a Calendar button and a next button that only a click would work on: pressed once, for nothing, and
+    # nothing is clicked. "Not shown", and why
+    "show_by_clicks": ("show", "&open=chat&deadcal=press&deadnav=press", {}, "not shown", SHOW_S + 2.0),
     # the third check against the real Teams: the saved event shows on its week only once the week was left and come
     # back to. One look, a turn away and back in it, and the event is confirmed
     "app_late": ("app", "&formdelay=900&savedelay=300&shows=2", {}, "saved", APP_S + 3.0),
@@ -81,8 +85,8 @@ CASES = {
     # the second review: a layer that UI Automation does not list lies over the bar. Asked what is at the button, the
     # browser says "the button" at first: the page's own answer is what holds the click
     "show_under_a_layer": ("show", "&open=chat&deadcal=press&cover=layer", {}, "not shown", SHOW_S + 2.0),
-    # ... and a Calendar button with the id the real Teams gives its own: its own action first, then the click
-    "show_calendar_by_id": ("show", "&open=chat&deadcal=press&calid=1", {}, "shown", SHOW_S),
+    # ... and a Calendar button with the id the real Teams gives its own: its own action, and no click for it either
+    "show_calendar_by_id": ("show", "&open=chat&deadcal=press&calid=1", {}, "not shown", SHOW_S),
 }
 
 
@@ -116,8 +120,10 @@ def test_a_new_teams_event_is_made_and_seen_in_time(tmp_path, key, exe):
             assert got["verified"] is True and got["saved"].count(TITLE) == 1 and got["when"] in got["saved"], (name, got)
         if want == "shown":  # the page itself says that its week was moved on, and nothing was made
             assert got["verified"] is True and "next" in got["saved"] and TITLE not in got["saved"], (name, got)
-        if name.startswith("tab") and name != "tab_no_button":
+        if name.startswith("tab") and name not in ("tab_no_button", "tab_click_calendar"):
             assert got["new_windows"] == 0, (name, got)  # made in the tab that was open
+        if name == "tab_click_calendar":  # the tab's calendar could not be opened without clicking: the link, in a tab of its own
+            assert got["new_windows"] == 1 and got["saved"].count(TITLE) == 1, (name, got)
 
 
 def _cases() -> dict:
@@ -281,17 +287,16 @@ def _inner(out: Path, key: str, exe: str) -> int:
             if name == "show_covered":  # a dialog lies over the bar: nothing is pressed behind it, and no click goes anywhere
                 assert saved.split("| pressed")[-1].strip() == "" and "by click" not in saved, (name, saved)
                 assert "the card" not in saved and "a dialog is open" in got["summary"], (name, saved, got["summary"])
-            elif name == "show_under_a_layer":  # its own action once, for nothing; the click is held, and the layer gets nothing
+            elif name == "show_under_a_layer":  # its own action once, for nothing; no click, and the layer gets nothing
                 assert saved.split("| pressed ")[-1].split(",").count("calendar") == 1 and "by click" not in saved, (name, saved)
-                assert "the card" not in saved and "on top of it" in got["summary"], (name, saved, got["summary"])
-            elif name.endswith("_by_id"):  # known by Teams' own id: its own action first all the same, then the click
-                assert "calendar,calendar by click" in saved, (name, saved)
-            elif "click" in name:  # the page itself says that the press came first, and that a click did it
-                assert "calendar,calendar by click" in saved, (name, saved)
-            elif "dead" in name:  # a button that nothing works on: pressed once and clicked once, and no more
-                assert saved.split("|")[-1].count("calendar") == 2 and "calendar,calendar by click" in saved, (name, saved)
-            else:
-                assert "by click" not in saved, (name, saved)  # where the press works, nothing is clicked
+                assert "the card" not in saved and "without clicking" in got["summary"], (name, saved, got["summary"])
+            elif name.endswith("_by_id") or "click" in name or "dead" in name:
+                # a Calendar button that its own action does nothing on: pressed once in a look, and never clicked
+                assert "by click" not in saved and "calendar,calendar" not in saved, (name, saved)
+                if where != "tab":
+                    assert "without clicking" in got["summary"], (name, got["summary"])
+            assert "by click" not in saved, (name, saved)  # the page itself says so: nothing was clicked, in any case
+            assert not cc.POSTED, (name, dict(cc.POSTED))  # ... and no mouse message was posted
             report[name] = {"state": state, "verified": got.get("verified"), "s": took, "saved": saved,
                             "when": f"{day.isoformat()} 7:00 PM-8:00 PM",
                             "looks": sum(line.startswith("calendar look:") for line in lines),

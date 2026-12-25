@@ -27,7 +27,7 @@ from voxling.win import uia
 from voxling.win.uia import PageItems
 
 from tests.test_calendar_check import Calendar, at
-from tests.test_teams_calendar import DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
+from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
 
 TEAMS_ID = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c"
 ASK = "is the dummy event on my Teams calendar?"
@@ -117,7 +117,7 @@ def test_a_late_question_is_answered_before_the_calendar_is_looked_at():
     assert (state, got) == ("told", "") and order == ["delete", "late"], order
 
 
-def test_at_most_three_clicks_go_to_one_place_in_one_look():
+def test_at_most_three_clicks_go_to_one_place_in_one_look(clicks_on):
     window = Window([MADE], hwnd=5, kind="fields")
     looker = cc._Looker(App(window), 5, TITLE, DAY, "19:00", page_only=False, seconds=5.0, fresh=False, today=TODAY, stop=None)
     assert looker.read() and looker.view is not None
@@ -126,7 +126,7 @@ def test_at_most_three_clicks_go_to_one_place_in_one_look():
     assert looker.hit(looker.view.prev, "click") is True  # another place has its own count
 
 
-def test_a_day_that_is_far_is_gone_to_one_click_at_a_time_and_three_at_most():
+def test_a_day_that_is_far_is_gone_to_one_click_at_a_time_and_three_at_most(clicks_on):
     """Ten clicks used to go to one place in a row, 90 ms apart. Now each is sent when the one before has moved the
     calendar, and the fourth is not sent."""
     far = TODAY + timedelta(days=28)
@@ -228,7 +228,7 @@ def windows():
 
 
 @pytestmark_win
-def test_the_posted_click_goes_to_the_innermost_chromium_window_at_its_own_place(windows):
+def test_the_posted_click_goes_to_the_innermost_chromium_window_at_its_own_place(clicks_on, windows):
     """The window that gets the messages of a click, and where in it; each message on its own (``_post``)."""
     x, y = windows.screen(windows.inner, 10, 20)
     at_ = 20 << 16 | 10
@@ -540,7 +540,7 @@ def test_a_second_name_that_nothing_on_the_day_has_gets_the_first_looks_answer(m
 
 
 @pytest.mark.parametrize("click_opens", [True, False])
-def test_a_link_called_calendar_in_a_message_is_never_pressed_or_clicked(click_opens):
+def test_a_link_called_calendar_in_a_message_is_never_pressed_or_clicked(clicks_on, click_opens):
     window = Window([MADE], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=click_opens)
     real, hit = window.page, []
 
@@ -587,10 +587,12 @@ def test_what_can_be_the_calendar_button():
         return bool(cc.calendar_buttons(SimpleNamespace(items=[bar, el(2, role, name, rect=rect, aid=aid)], offscreen=set())))
 
     assert found("button", "Calendar") and found("tab", "Calendar (Ctrl+3)") and found("radio", "Agenda")
-    # in a message, in a list of chats, in a menu: never
+    # a link, a row, a menu item: never, wherever it is and whatever its id (the third review)
     assert not found("link", "Calendar") and not found("row", "Calendar", rect=(70, 300, 250, 40)) and not found("menuitem", "Calendar")
-    assert found("link", "Calendar", rect=(4, 120, 56, 50))  # as an app's bar has it: narrow, at the edge
-    assert found("link", "x", TEAMS_ID) and found("row", "x", TEAMS_ID)  # Teams' own id is Teams' own button
+    assert not found("link", "Calendar", rect=(4, 120, 56, 50)) and not found("link", "x", TEAMS_ID) and not found("row", "x", TEAMS_ID)
+    assert found("button", "x", TEAMS_ID) and found("tab", "x", "app-bar-" + TEAMS_ID)  # Teams' own id is Teams' own button
+    # ... and an id that only has Teams' id somewhere in it is another control's
+    assert not found("menuitem", "Uninstall", f"menu-{TEAMS_ID}-uninstall") and not found("button", "x", f"menu-{TEAMS_ID}-uninstall")
     both = SimpleNamespace(items=[el(1, "button", "Calendar"), el(2, "button", "x", aid=TEAMS_ID)], offscreen=set())
     assert [(i.n, how) for i, how in cc.calendar_buttons(both)] == [(2, "id")]
 
@@ -609,7 +611,7 @@ def no_day(window):
 
 
 @pytest.mark.parametrize("dead_views", [False, True])
-def test_a_list_of_views_that_has_no_day_is_shut_again_however_it_opened(dead_views):
+def test_a_list_of_views_that_has_no_day_is_shut_again_however_it_opened(clicks_on, dead_views):
     """It stayed open when it had opened for a click only: the code that shut it looked for one control named for the
     view, and with the list open there are two ("Week" the button, "Week" in the list)."""
     window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, dead_views=dead_views)
@@ -703,7 +705,7 @@ def test_a_day_that_was_asked_to_be_shown_keeps_the_view_that_shows_it():
 # =========================================================================== 8. the way that worked, by app
 
 
-def test_the_way_that_worked_in_one_app_is_not_taken_for_another(monkeypatch):
+def test_the_way_that_worked_in_one_app_is_not_taken_for_another(clicks_on, monkeypatch):
     """Its key was (a page or not, what): the Teams app and the new Outlook shared it."""
     window = Window([MADE], hwnd=5, kind="fields", showing=False, dead_calendar=True, click_opens=True)
     app = App(window)
@@ -720,7 +722,7 @@ def test_the_way_that_worked_in_one_app_is_not_taken_for_another(monkeypatch):
     assert window.pressed.count("Calendar") == 2 and window.clicked.count("Calendar") == 3  # and the click first, here
 
 
-def test_a_click_that_can_not_be_sent_falls_back_to_the_press():
+def test_a_click_that_can_not_be_sent_falls_back_to_the_press(clicks_on):
     """It counted as "refused" and was tried again the same way three times; the press was never tried."""
     window = Window([MADE], hwnd=5, kind="fields", dead_moves=True)
     app = App(window)
@@ -748,7 +750,7 @@ def with_teams_id(window):
     window.page = page
 
 
-def test_teams_own_calendar_button_is_pressed_its_own_way_first_and_clicked_after(caplog):
+def test_teams_own_calendar_button_is_pressed_its_own_way_first_and_clicked_after(clicks_on, caplog):
     """In each check against the real Teams it took the press and did nothing, so (a2f92d6) it got the click first:
     every look that began outside the calendar began with a click sent to the window. The click is the last way now,
     and first only once it was seen to work there."""
@@ -822,7 +824,7 @@ class Leaves(Window):
         self.showing, self.dead_calendar = False, True
 
 
-def test_from_the_chat_the_turn_fits_into_the_first_look(monkeypatch, caplog):
+def test_from_the_chat_the_turn_fits_into_the_first_look(clicks_on, monkeypatch, caplog):
     """The first wait took what the turn needed: an event that only shows once its week is drawn anew was found by
     the third look. Times as in the app, a fifth of them."""
     for name, value in {"MOVE_S": 0.5, "SETTLE_S": 0.24, "FRESH_S": 1.0, "WAY_S": 0.3, "OPEN_S": 0.8}.items():

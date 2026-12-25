@@ -68,10 +68,10 @@ The user's limits, and how they are kept:
   and when one shows an event form or a draft the check did not make, the part is not run (``blocked``), and nothing
   in that Teams is pressed.
 * The check stands between the skills and their hands (``Guard``): what a skill presses or fills in after its step was
-  ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow. A
-  click sent to a window (the skills' way for a button whose own press does nothing) goes through for the Calendar
-  button, the calendar's next and previous and its views (the button named for the view that shows, and Day) only;
-  the pointer is never moved.
+  ended (it took too long, or the check stopped it) is refused, so nothing happens behind the steps that follow. No
+  mouse click is sent into a window, whatever asks for one and whatever for: the skills send none (a decision after
+  three reviews of the sent click, ``calendar_check.SENT_CLICKS``), and the check refuses every one all the same and
+  counts it (``refused``). The pointer is never moved.
 * What it made it deletes, and looks whether it is gone. Whether something was made is decided from what was pressed
   and filled in, not from what the skill answered: a skill that pressed Save and then failed has its event looked for
   all the same. What it could not see gone is named in ``left_behind``, by its own title, day and time only.
@@ -150,6 +150,10 @@ PROBE_ONLY = "anything but a press on the Calendar button, in a run that only re
 NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
                "nothing was made")
 NOT_CALENDAR = "a click on a control that is not the Calendar button, next, previous or one of the calendar's views"
+# Since the third review of the look (25 Dec 2026) no mouse click is sent into Teams or a browser, by decision: the
+# skills send none, and the check refuses every one that something asks its hands for all the same.
+NO_CLICKS_AT_ALL = True
+NO_CLICK = "a click sent into the window (none is sent, whatever for)"
 SAVE_PRESSED = "an event that Save was pressed for (the skill did not say how it ended)"
 # The step a thread was started in (``asyncio.to_thread`` carries it along): 0 = none.
 STEP: contextvars.ContextVar[int] = contextvars.ContextVar("voxling_real_check_step", default=0)
@@ -214,7 +218,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
-             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held")
+             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
@@ -610,6 +614,9 @@ def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Calla
     facts["dialogs"] = None if told is None else len(told)  # a dialog open in the page: every press is held for one
     facts["windows_named"] = sum(1 for i in page.items if i.role == "window" and i.n not in hidden)
     facts["question_open"] = bool(cc.question_open(page))
+    # A message or a list drawn over the page that says nothing of what it is (told by its shape): a look that has to
+    # press something is held for it too. True on a calendar with nothing open would hold every such look.
+    facts["box_open"] = bool(cc.box_open(page, today))
     place = getattr(hands, "place", None)
     spots: dict[str, str] = {}
     found = cc.calendar_button(page)
@@ -621,7 +628,7 @@ def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Calla
         if at is False:
             continue  # hands that can't tell
         spots[what] = ("nowhere" if at is None else "middle" if tuple(at) == (int(x + w // 2), int(y + h // 2)) else "edge") \
-            + ("" if cc.click_place(page, item, today) else ", not a place the skill clicks")
+            + ("" if cc.click_place(page, item, today, first_only=False) else ", not a place the skill presses")
     facts["click_place"] = spots
     marks = [i for i in page.items if cc._hour_mark(i)]
     area = cc._hours(page)
@@ -696,8 +703,7 @@ def view_control(item: Any) -> bool:
 
 
 def calendar_control(item: Any, today: date) -> bool:
-    """The Calendar button, the calendar's next or previous, or one of its views: the only controls a click is ever
-    sent to."""
+    """The Calendar button, the calendar's next or previous, or one of its views: the only controls a look presses."""
     from types import SimpleNamespace
 
     from voxling.skills import calendar_check as cc
@@ -918,6 +924,14 @@ class Guard:
         return self._timed("value", lambda: self._inner.value(item))
 
     def press(self, item: Any) -> Any:
+        return self._press(item, "press")
+
+    def expand(self, item: Any) -> Any:
+        """A control's own "open" (UI Automation's ExpandCollapse): a press by another of the control's own actions,
+        and let through for what a press is let through for, no more."""
+        return self._press(item, "expand")
+
+    def _press(self, item: Any, how: str) -> Any:
         from voxling.skills import calendar_check as cc
         from voxling.skills import events
 
@@ -934,18 +948,24 @@ class Guard:
             check.refused[why] += 1
             return False
         check.acts["press"] = check.acts.get("press", 0) + 1  # counted before it is made: one that raises was made too
+        if how == "expand":
+            check.acts["press_by_open"] = check.acts.get("press_by_open", 0) + 1
         if events.save_like(getattr(item, "name", "")):
             check.acts["save"] = check.acts.get("save", 0) + 1
         at, out = time.perf_counter(), False
         try:
-            out = self._timed("press", lambda: self._inner.press(item))
+            out = self._timed("press", lambda: getattr(self._inner, how)(item))
             return out
         finally:
             self._trail("press", item, at, out)
 
     def click(self, hwnd: Any, item: Any) -> Any:
-        """A click sent to the window at a control's place: for the Calendar button, next and previous only."""
+        """A click sent to the window at a control's place: the check lets none through, whatever asks for one and
+        whatever it is for (the skills send none either: ``calendar_check.SENT_CLICKS``). Counted in ``refused``."""
         check = self._check
+        if NO_CLICKS_AT_ALL:
+            check.refused[NO_CLICK] += 1
+            return False
         if self._late() or self._old_tab(item):
             return False
         if not calendar_control(item, check.today):
@@ -1070,7 +1090,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 8, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 9, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -1666,8 +1686,9 @@ async def run(check: Check) -> dict[str, Any]:
 
         async def calendar() -> tuple[str, dict[str, Any]]:
             """Before anything is made: can the Calendar view be shown? On 24 Dec 2026 an event was made in the real
-            Teams, its Calendar view would not open, and the event stayed on the user's calendar. Presses (and, when a
-            press changes nothing, clicks) the Calendar button and next or previous only."""
+            Teams, its Calendar view would not open, and the event stayed on the user's calendar. Hands Teams its
+            Calendar's own link, and presses the Calendar button and next or previous by their own action; nothing is
+            clicked."""
             stop = threading.Event()
 
             def show() -> tuple[str, dict[str, Any]]:

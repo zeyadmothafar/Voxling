@@ -2786,21 +2786,31 @@ class UIAElements:
             root = doc if page_only else auto.ElementFromHandle(hwnd)
             kind, aria = ctx.pid["ControlType"], int(getattr(U, "UIA_AriaRolePropertyId", 30101))
             is_dialog = int(getattr(U, "UIA_IsDialogPropertyId", 30174))
+            # What UI Automation itself calls modal: the window pattern's IsModal, and ``aria-modal`` where a page's
+            # says it and the browser hands it on (in the element's ARIA properties, as "modal=true").
+            is_modal = int(getattr(U, "UIA_WindowIsModalPropertyId", 30077))
+            aria_more = int(getattr(U, "UIA_AriaPropertiesPropertyId", 30102))
             cond = None
-            for prop, value in [(kind, ct) for ct in _FACE_TYPES] + [(aria, "dialog"), (aria, "alertdialog"), (is_dialog, True)]:
+            for prop, value in [(kind, ct) for ct in _FACE_TYPES] + [(aria, "dialog"), (aria, "alertdialog"), (is_dialog, True),
+                                                                      (is_modal, True), (aria_more, "modal=true")]:
                 try:
-                    one = auto.CreatePropertyCondition(prop, value)
-                except (ctx.COMError, OSError, ValueError):  # a property this Windows does not know
+                    if prop == aria_more:  # anywhere in that text (PropertyConditionFlags_MatchSubstring, 2)
+                        one = auto.CreatePropertyConditionEx(prop, value, 2)
+                    else:
+                        one = auto.CreatePropertyCondition(prop, value)
+                except (ctx.COMError, OSError, ValueError, AttributeError):  # a property this Windows does not know
                     continue
                 cond = one if cond is None else auto.CreateOrCondition(cond, one)
             req = auto.CreateCacheRequest()
             for prop in (kind, ctx.pid["Name"], ctx.pid["IsOffscreen"], ctx.pid["BoundingRectangle"], aria):
                 req.AddProperty(prop)
-            try:
-                req.AddProperty(is_dialog)
-                knows = True
-            except (ctx.COMError, OSError, ValueError):
-                knows = False
+            known = []
+            for prop in (is_dialog, is_modal):
+                try:
+                    req.AddProperty(prop)
+                    known.append(prop)
+                except (ctx.COMError, OSError, ValueError):
+                    pass
             req.TreeScope = U.TreeScope_Element
             found = root.FindAllBuildCache(U.TreeScope_Descendants, cond, req)
             controls: list[tuple[str, str]] = []
@@ -2815,7 +2825,7 @@ class UIAElements:
                     rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
                     role = str(el.GetCachedPropertyValue(aria) or "")
                     name = _WS.sub(" ", str(el.CachedName or "")).strip()[:PAGE_NAME_MAX]
-                    says = bool(knows and el.GetCachedPropertyValue(is_dialog))
+                    says = any(el.GetCachedPropertyValue(prop) is True for prop in known)
                 except (ctx.COMError, OSError, ValueError):
                     continue
                 if rect[2] <= 0 or rect[3] <= 0:
