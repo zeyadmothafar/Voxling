@@ -45,11 +45,11 @@ class Bar(Window):
     the link a calendar shows in one reading and is gone in the next."""
 
     def __init__(self, entries=(), *, takes="", wrappers=2, lists=ACTS, link_after_s=0.0, opens="", focus_goes="calendar",
-                 forms=None, asks_after_s=0.0, blinks=False, **kw):
+                 forms=None, asks_after_s=0.0, blinks=False, changes="", **kw):
         kw = {"hwnd": 5, "kind": "fields", "showing": False, "dead_calendar": True, **kw}
         super().__init__(entries, **kw)
         self.takes, self.wrappers, self.lists, self.link_after_s = takes, wrappers, tuple(lists), link_after_s
-        self.opens, self.focus_goes = opens, focus_goes
+        self.opens, self.focus_goes, self.changes = opens, focus_goes, changes  # ``changes``: a way that draws another page
         self.did: list[str] = []  # every own action that reached it, but the button's own press (``pressed``)
         self.keys: list[str] = []
         self.focus, self.focused_n, self.link_at = "", 0, None
@@ -95,7 +95,9 @@ class Bar(Window):
             return False
         name = way if kin is None else f"kin{kin} {way}"
         self.did.append(name)
-        if name == self.opens:
+        if name == self.changes:
+            self.extra = tuple(("text", f"Line {n} of another page", (300, 200 + 30 * n, 400, 24)) for n in range(12))
+        elif name == self.opens:
             self.extra = tuple(question("Stay", "Leave"))
         elif name == self.takes:
             self.showing = True
@@ -256,6 +258,60 @@ def test_a_button_that_lists_no_invoke_is_asked_for_what_it_lists_before_it_is_p
     assert got.state == "found" and got.facts["calendar_ways"] == takes + ":view" and time.monotonic() - began < 3.0, got
     assert window.did == [takes] and "Calendar" not in window.pressed
     assert got.facts["calendar_lists"] == "+".join(sorted(["LegacyIAccessible", PATTERNS[takes]]))
+
+
+@pytest.mark.parametrize("takes", ["toggle", "select", "open"])
+def test_in_the_teams_app_what_the_button_lists_is_asked_for_before_the_link_is_handed(monkeypatch, takes):
+    """The real Teams app, 25 Dec 2026 (``real-teams-14-ways.json``): its Calendar button lists Toggle and no Invoke,
+    and Toggle showed the calendar after about a second; the Calendar's own link showed none in 12 s, in any of its
+    forms. The look from the Calls view took 3.5 s, 2.5 of them waiting for the link. So where the button lists no
+    Invoke, what it does list comes before the link, and the link is not handed at all when that opens the view."""
+    monkeypatch.setattr(cc, "LINK_S", 5.0)
+    monkeypatch.setattr(cc, "LATE_S", 5.0)
+    window = Bar([MADE], takes=takes, lists=(takes,))
+    sent: list[str] = []
+    began = time.monotonic()
+    got = look(able(monkeypatch, window, sent))
+    assert got.state == "found" and got.facts["calendar_ways"] == takes + ":view" and time.monotonic() - began < 3.0, got
+    assert sent == [] and window.did == [takes] and "Calendar" not in window.pressed and "calendar_link" not in got.facts
+
+
+def test_where_what_the_button_lists_does_nothing_the_link_is_handed_next_and_then_the_rest(monkeypatch):
+    window = Bar([MADE], lists=("toggle",), takes_calendar_link=True)  # Toggle is listed and dead; the link works
+    sent: list[str] = []
+    got = look(able(monkeypatch, window, sent))
+    assert got.state == "found" and got.facts["calendar_way"] == "link" and sent == [cc.CALENDAR_LINK], got
+    assert window.did == ["toggle"] and "Calendar" not in window.pressed  # asked once, before the link; no press at all
+    other = Bar([MADE], lists=("toggle",), takes="kin0 toggle")  # neither: then the press, and what wraps the button
+    sent = []
+    got = look(able(monkeypatch, other, sent))
+    assert got.state == "found" and got.facts["calendar_way"] == "kin0 toggle" and sent == [cc.CALENDAR_LINK], got
+    assert other.did == ["toggle", "kin0 toggle"] and other.pressed.count("Calendar") == 1
+    # each asked once, none twice (what is not listed is refused at once)
+    assert got.facts["calendar_ways"] == "toggle:same+press:same+select:refused+open:refused+kin0 press:refused+kin0 toggle:view"
+
+
+def test_after_a_way_changed_the_window_nothing_more_is_asked_and_no_link_is_handed(monkeypatch):
+    """A window that changed is given its time to show its days; what it shows then is not pressed in, and Teams
+    is not handed a link on top of it."""
+    window = Bar([MADE], lists=("toggle", "select"), changes="toggle", takes="select", takes_calendar_link=True)
+    sent: list[str] = []
+    got = look(able(monkeypatch, window, sent))
+    assert got.state == "unknown" and "the window changed" in got.why, got
+    assert window.did == ["toggle"] and sent == [] and "Calendar" not in window.pressed
+
+
+def test_a_button_that_lists_invoke_is_pressed_before_the_link_and_one_whose_actions_are_not_known_after_it(monkeypatch):
+    window = Bar([MADE], dead_calendar=False, takes_calendar_link=True)  # lists Invoke, and takes the press
+    sent: list[str] = []
+    got = look(able(monkeypatch, window, sent))
+    assert got.state == "found" and got.facts["calendar_ways"] == "press:view" and sent == [] and window.did == [], got
+    plain = Bar([MADE], dead_calendar=False, takes_calendar_link=True)
+    app = able(monkeypatch, plain, sent)
+    app.patterns = lambda item: []  # hands that can not tell what it lists: the link first, as before
+    got = look(app)
+    assert got.state == "found" and got.facts["calendar_way"] == "link" and plain.did == [], got
+    assert "Calendar" not in plain.pressed and sent == [cc.CALENDAR_LINK] and "calendar_lists" not in got.facts
 
 
 def test_a_button_that_takes_nothing_is_asked_a_bounded_number_of_times_and_the_answer_says_so(monkeypatch):

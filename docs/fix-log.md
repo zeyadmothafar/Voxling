@@ -895,6 +895,21 @@ branch as it was)
     did; two say that nothing is done). *Not known:* what the real button lists, whether the link only needs longer
     (and how long), and whether the real Teams' window takes a posted key at all (it is a WebView2 window, not a
     browser's). If the keyboard turns out to be the only way, turning it on is one constant and its test.
+  - *The real Teams app on `50246c1` (25 Dec 07:58, `real-teams-14-ways.json`), and the order that follows from it
+    (on the branch, not merged).* The Calendar button lists **Toggle and no Invoke**; what wraps it is a named group
+    that lists Invoke. Toggle showed the calendar after 1.2 s and the wrapper's press after 0.9 s; the button's own
+    press was answered "ok" and nothing came in 4 s; the Calendar's link showed no calendar in 12.3 s, and none of
+    its three other forms did in 8 s. From the Calls view the look took 3.5 s (`toggle:view`), 2.5 of them waiting
+    for the link; the whole app part was 10 of 10 with nothing left behind. So the link costs time and opens nothing
+    on this Teams. *The order now:* what the button itself lists is asked for first, before the link: Toggle, Select
+    and Expand where it lists them, and a press only where it lists Invoke (a button that lists none answers "done"
+    to a press and the page gets nothing); the way that worked last in this app first among them. The link is handed
+    only when none of these showed a calendar and the window did not change, and what was asked before it is not
+    asked again after it. Hands that can not tell what a button lists (and a button that lists nothing) get the link
+    first, as before. An own action is given 1.5 s to change the window (0.9 before: the real Toggle took about a
+    second). *Measured on the stand-in:* with a link that is waited 5 s for, a button that takes Toggle is opened in
+    under 3 s with no link handed (before: more than 5 s). On the real Teams the look from another view should take
+    about a second instead of 3.5; not run there yet. The keyboard stays off; it was not needed.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of

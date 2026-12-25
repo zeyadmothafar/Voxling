@@ -315,8 +315,9 @@ draft releases.
   Voxling now asks the Calendar button for each of its own actions (press,
   Toggle, Select, Expand), does the same for the box around the button, and
   gives a Teams that was handed its Calendar link more time to draw its
-  calendar. Still no mouse click and no key is sent. Not yet tried on the real
-  Teams.
+  calendar. Still no mouse click and no key is sent. In the real Teams app the
+  button's Toggle opens the Calendar in about a second, so it is asked for
+  before Teams' link, which opened nothing there.
 - **Deleting a Teams event answers Teams' question once.** Teams asks "Delete
   event?" and Voxling pressed its Delete, then one more thing called Delete on
   the page behind it, which Teams answered with an error, so a deletion that

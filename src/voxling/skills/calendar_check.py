@@ -92,7 +92,7 @@ POSTED: Counter = Counter()  # the mouse messages that were posted, by kind: non
 SENT_KEYS = False
 KEYS_POSTED: Counter = Counter()  # the keys that were posted, by name: none while ``SENT_KEYS`` is False
 GAP_KEY_S = 0.12  # between the focus put on a button and the reading that has to find it there
-OWN_WAY_S = 0.9  # one more of a control's own actions (after the first): the window changes within this when it worked
+OWN_WAY_S = 1.5  # one more of a control's own actions (after the first): the window changes within this when it worked
 OWN_TRIES = 12  # so many of them at most for one Calendar button, its wrappers included
 LATE_S = 8.0  # after Teams was handed its Calendar link and nothing else opened the view: so long more for it to show
 CLICKS_AT = 3  # clicks sent to one place in one look, at most
@@ -2310,8 +2310,6 @@ class _Looker:
             self.steady()
             if self.view is not None:
                 return ""
-        if self.by_link():
-            return ""
         tried: list[str] = []
         done: list[str] = []  # the ways that went through to the app
         changed = False
@@ -2366,19 +2364,37 @@ class _Looker:
         if remembered.startswith("kin") and wrappers():
             return ""
         order = self.ways("calendar")
-        if found and callable(getattr(self.r, "patterns", None)):
-            # A button that lists no Invoke answers "done" to a press and the page gets nothing (a button that stays
-            # pressed lists Toggle alone: Chrome, Edge and Brave, 25 Dec 2026). The actions it does list come first.
-            listed = set(self.r.patterns(found[0][0]))
-            f["calendar_lists"] = "+".join(sorted(listed)) or "none"
-            if listed and "Invoke" not in listed:
-                first = [way for way, name in _OWN_PATTERNS if name in listed]
-                order.sort(key=lambda way: (way != remembered, way not in first))  # the one that worked last stays first
+        # What the button itself lists comes before everything else, the link too. The real Teams app's Calendar
+        # button lists Toggle and no Invoke: Toggle showed the calendar after about a second, the press was answered
+        # "ok" and did nothing, and the link showed no calendar in 12 s in any of its forms (25 Dec 2026,
+        # real-teams-14-ways.json). A press is among these only where the button lists Invoke: a button that lists
+        # none answers "done" to it and the page gets nothing (Chrome, Edge and Brave, the same day).
+        listed = set(self.r.patterns(found[0][0])) if callable(getattr(self.r, "patterns", None)) else set()
+        if listed:
+            f["calendar_lists"] = "+".join(sorted(listed))
+        first = [way for way, name in (("press", "Invoke"), *_OWN_PATTERNS) if name in listed and way in order]
+        first.sort(key=lambda way: way != remembered)  # the one that worked last in this app before the others
+        order.sort(key=lambda way: (way != remembered, way not in first))
+        asked: set[str] = set()  # the ways the first button was asked for before the link
+        for way in first:
+            found = calendar_buttons(self.page)
+            if not found or self.left() < 1.0 or changed:
+                break
+            button, how = found[0]
+            f.update(calendar_tries=len(tried) + 1, calendar_by=how, calendar_role=button.role,
+                     calendar_in_view=button.n not in self.page.offscreen)
+            asked.add(way)
+            if one(button, way):
+                return ""
+        if not changed and self.by_link():
+            return ""
         for way in order:
             for index in (0, 1):
                 found = calendar_buttons(self.page)  # as the window has them now: what was read before may be gone
                 if index >= len(found) or self.left() < 1.0 or changed:
                     break
+                if index == 0 and way in asked:
+                    continue  # asked for before the link, and it did nothing
                 button, how = found[index]
                 if way not in ("press", "click") and own >= OWN_TRIES:
                     break
