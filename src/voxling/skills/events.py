@@ -688,10 +688,11 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
     from .calendar_change import serve
 
     serve(ctx.opened_tabs, ctx.lines)
-    title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
+    plan = args.get(PLAN) or {}  # an event with guests: who they are, and the user's yes to the card that listed them
+    # What the question showed is what is made: the title and the calendar of the plan, where it has them.
+    title = str(plan.get("title") or "") or " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
     details = str(args.get("details") or "")[:MAX_DETAILS]
     location = " ".join(str(args.get("location") or "").split())[:300]
-    plan = args.get(PLAN) or {}  # an event with guests: who they are, and the user's yes to the card that listed them
     try:
         # Each guest by one address: as the card held them at the user's yes, else as said or from the people list.
         if _settled is not None:  # on its way from Outlook to Teams: the card was settled, once, before the first try
@@ -704,7 +705,14 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
         if missing:
             return guests.unsettled(missing, NAME, "Nothing was opened")
         attendees = [g.address for g in people]
-        when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
+        if attendees and not approved:
+            # No guest card was pressed for them (a call that came with no plan): no form is opened with a guest in it.
+            return guests.unpressed(NAME, "Nothing was opened")
+        # The start and the end as they were worked out before the question (``_prepare``), which is what the card and
+        # the question showed. Until the fifth review of 25 Dec 2026 the user's words were read a second time here,
+        # against the clock of that later moment: "in 30 minutes" with the card up for a minute was saved a minute later
+        # than the card said, and "tomorrow at 4" pressed after midnight a day later, with the invitation emailed.
+        when = _planned_when(plan) or parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         zoned = _Zoned(when, ZONE())
     except guests.NotPressed:  # the card's own Yes button was not pressed: nothing with a guest is made
         return guests.unpressed(NAME, "Nothing was opened")
@@ -716,7 +724,7 @@ async def _event(args: dict[str, Any], ctx: SkillContext, _settled: list | None 
     except ValueError as exc:  # WhenError is one
         return SkillResult(False, f"{exc} Nothing was opened. Pass when with the user's own words for the day and "
                            "time.", {"reason": "when"}, error=NO_WHEN)
-    asked = str(args.get("app") or "auto")
+    asked = str(args.get("app") or "auto")  # with guests: the calendar the question named (``_prepare`` put it here)
     app, personal, why = pick(asked)
     data: dict[str, Any] = {
         "app": app, "title": title, "date": when.start.strftime("%Y-%m-%d"),
@@ -1055,8 +1063,15 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     if args.get("action") in ("delete", "change"):
         return await calendar_change.prepare(args, ctx)
     args = {k: v for k, v in args.items() if k != PLAN}
-    if not args.get("attendees") or ctx.mode not in ("background", "drive"):
+    if ctx.mode not in ("background", "drive"):
         return args
+    if not args.get("attendees"):
+        # Without guests there is no question, but the words for the time are still read once, here: the step that
+        # makes the event takes the start from the plan and never asks the clock again.
+        try:
+            return {**args, PLAN: {"when": _when_plan(parse_when(str(args.get("when") or ""), NOW(), args.get("duration")))}}
+        except ValueError:
+            return args  # said when it runs, and nothing is made then
     try:
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         app, _personal, why = pick(str(args.get("app") or "auto"))
@@ -1074,7 +1089,7 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     except (ValueError, web.AskBrowser, web.Refused):
         return args  # said when it runs, and nothing is saved then
     guests.log_found(people, "a new event")
-    plan = {"title": title, "start": when.start.isoformat(), "why": why, "app": app}
+    plan = {"title": title, "start": when.start.isoformat(), "why": why, "app": app, "when": _when_plan(when)}
     if app == "google":
         from .calendar_change import NO_INVITE
         from .event_words import says_no_email
@@ -1085,6 +1100,25 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     else:
         plan.update(guests.found(people, emails=None, notice=(guests.USER_SENDS,), scope=guests.scope(ctx, plan)))
     return {**args, "app": app, PLAN: {**plan, "invite": guests.addresses(plan)}}
+
+
+def _when_plan(when: When) -> dict[str, Any]:
+    """A start and an end as the plan keeps them, from the one reading of the user's words (``_prepare``)."""
+    return {"start": when.start.isoformat(), "end": when.end.isoformat(), "guessed": when.guessed, "sure": when.sure,
+            "said_length": when.said_length, "interpreted": when.interpreted}
+
+
+def _planned_when(plan: dict[str, Any]) -> When | None:
+    """The start and the end the plan holds, or None for a call that came without one."""
+    kept = plan.get("when")
+    try:
+        if not isinstance(kept, dict):
+            return None
+        return When(datetime.fromisoformat(str(kept["start"])), datetime.fromisoformat(str(kept["end"])),
+                    str(kept.get("guessed") or ""), bool(kept.get("sure", True)), bool(kept.get("said_length")),
+                    str(kept.get("interpreted") or ""))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:

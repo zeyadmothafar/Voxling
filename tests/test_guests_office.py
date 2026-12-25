@@ -130,15 +130,17 @@ def test_a_guest_by_a_name_goes_on_in_the_teams_form_with_the_address_from_the_l
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
     out = desk.say("Add Sara to the dummy event", when="today at 10 pm", action="change", attendees=["Sara"])
-    assert desk.asked == [(f'Add Sara Ahmed ({SARA}) to "dummy event", Tuesday 22 December 2026, 22:00', G.STAYS_OPEN, "send")]
-    # The skill itself adds nobody there: the job that fills the form gets the address, and is never told to send.
+    # The skill itself adds nobody there, and since the fifth review of 25 Dec 2026 no screen job types a guest into a
+    # calendar's form (the gate refuses it). So no card asks for a yes to nothing: the guest is said as not added.
+    assert desk.asked == [] and desk.cards == [] if hasattr(desk, "cards") else desk.asked == []
     assert not out["ok"] and out["data"]["reason"] == "not_built" and cal.entries == [LATE]
-    assert f"add the guest {SARA}" in out["summary"] and "Do NOT press Save, Send or Send update" in out["summary"]
+    assert f"NOT added: {SARA}" in out["summary"] and "add the guest" not in out["summary"] and "screen_job" not in out["summary"]
 
 
 def test_a_name_nobody_knows_starts_no_job_in_teams(monkeypatch):
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
     out = desk.say("Add Zed to the dummy event", when="today at 10 pm", action="change", attendees=["Zed"])
-    assert "Zed (no address yet)" in desk.asked[0][0] and "type it on the card, or say it" in desk.asked[0][1]
-    assert not out["ok"] and out["data"]["reason"] == "guest_address" and "screen_job" not in out["summary"] and cal.entries == [LATE]
+    assert desk.asked == []  # nobody is asked for the address of a guest who would not be added anyway
+    assert not out["ok"] and out["data"]["reason"] == "not_built" and "screen_job" not in out["summary"] and cal.entries == [LATE]
+    assert "NOT added: Zed" in out["summary"]

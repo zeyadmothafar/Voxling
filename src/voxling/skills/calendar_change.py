@@ -1257,7 +1257,7 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
                           "time they mean.", NO_NEW_TIME, reason="when")
         plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=" ".join(
             str(args.get("new_title") or "").split())[:events.MAX_TITLE] or plan["title"], **more)
-        if plan.get("invitees"):
+        if plan.get("invitees") and plan["app"] == "google":
             from . import guests
 
             # The guest card that goes with the question (``risk``): who they are, and whether an invitation is emailed.
@@ -1272,6 +1272,10 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
             # came to this skill (a move that also named a place was refused whole, 24 Dec 2026).
             label = events.LABELS.get(plan["app"], "the calendar")
             left = {k: plan.pop(k) for k in LEFT_KEYS if k in plan}
+            if plan.get("invitees"):
+                # A new guest for an event in Teams or Outlook: this skill can't add one there, and a screen job never
+                # types a guest in (``core.guest_field``). So no card is shown for it: it is said as not done.
+                left["invitees"] = plan.pop("invitees")
             if _unchanged(plan) and not plan.get("show"):
                 if not plan.get("invitees"):
                     return _error(_only_left(plan, left, label), NOT_CHANGED, app=plan["app"], found=True, reason="not_built")
@@ -1303,7 +1307,7 @@ def _with_left(out: SkillResult, plan: dict[str, Any]) -> SkillResult:
     if out.data.get("ask_user"):
         return out  # a question first: what is left is said with the answer to it
     left, label = plan["left"], events.LABELS.get(plan["app"], "the calendar")
-    names = [name for name, keys in (("guests", ("add", "remove")), ("place", ("new_place",)), ("description", ("new_details",)))
+    names = [name for name, keys in (("guests", ("add", "remove", "invitees")), ("place", ("new_place",)), ("description", ("new_details",)))
              if any(k in left for k in keys)]
     more = f" NOT done: its {' and '.join(names)}. Voxling's calendar skill changes {ONLY_GOOGLE}: tell the user that this part is not done."
     now = None
@@ -1566,14 +1570,9 @@ def _steps(plan: dict[str, Any], done: dict[str, list[str]] | None = None) -> st
         if address not in [*(done.get("removed") or ()), *(done.get("absent") or ())]:
             steps.append(f"remove the guest {address} (point at their row under Guests and click its X, 'Remove')" if google else
                          f"take {address} out of its attendees (the X or Remove beside exactly that address)")
-    for address in plan.get("add") or ():
-        if address not in [*(done.get("added") or ()), *(done.get("there") or ())]:
-            field_ = "the guests field (Add guests)" if google else "its attendees field"
-            steps.append(f"add the guest {address}: click {field_}, type the address ONCE, click the "
-                         "suggestion under it that names exactly this address (press Enter once only when no list is open under "
-                         "the field: Enter takes the entry a list has marked, who can be someone else), and look that exactly "
-                         f"this address is listed {'under Guests ' if google else ''}before anything else (if it is listed, "
-                         "never type it again; if someone else got in instead, remove them and stop)")
+    # Adding a guest is never a step of a screen job: until the fifth review of 25 Dec 2026 it was ("click the guests
+    # field, type the address ..."), also for a guest no card had been pressed for. Now the gate refuses that typing
+    # (``core.guest_field``), and ``_by_screen`` says who was not added.
     return "; ".join(steps)
 
 
@@ -1605,27 +1604,44 @@ def _by_screen(plan: dict[str, Any], label: str, *, allowed: bool = False, stand
     ``asked``: see ``_last_step``. A job with nothing in it is never handed over: until the review of 24 Dec 2026 a new
     guest for an event whose card did not open went on as "Change the event ... in the calendar in Google Calendar: ."."""
     when = f"{long_day(date.fromisoformat(plan['day']))}" + (f" at {plan['at']}" if plan["at"] else "")
+    # A guest is never handed to a screen job. The ones this skill put on the page itself, after the Yes button of their
+    # card, stay in the plan (the job's last step depends on them); the others are said as not added.
+    put = [a for a in plan.get("add") or () if a in [*((done or {}).get("added") or ()), *((done or {}).get("there") or ())]]
+    missed = [a for a in plan.get("add") or () if a not in put]
+    missed += [str(g.get("said") or "")[:60] for g in plan.get("invitees") or () if not g.get("address") and g.get("said")]
+    if "add" in plan or "invitees" in plan:
+        plan = {**plan, "add": put, "invitees": []}
+    not_added = (f" NOT added: {', '.join(missed)}. A screen job never adds a guest (Voxling refuses to type one on a "
+                 "calendar's page): tell the user that this guest is not on the event, and that they can add them on its "
+                 "page themselves." if missed else "")
+    nothing = "Do not go on with a screen job for this: tell the user what happened." + not_added
     if plan["action"] == "delete":
         job = f'Delete the event {plan["title"]} on {when} from the calendar in {label}.'
     elif _more_of(plan):
+        steps = _steps(plan, done)
+        if not steps and not put and not stands:
+            return nothing  # nothing is left for a job; from a page the skill left open with work on it, a job saves
         where = f" Right now {stands}: go on from there, and do not open the event a second time." if stands else \
             " Open the event (click it, then Edit event) to get to its own page."
-        job = f"In {label}, the event {plan['title']} on {when}.{where} There, {_steps(plan, done)}. {_last_step(plan, asked)}"
+        there = f" There, {steps}." if steps else ""
+        job = f"In {label}, the event {plan['title']} on {when}.{where}{there} {_last_step(plan, asked)}"
     else:
         # Before the event was found its new start is not worked out yet: the user's own words for it go on then.
         moved = (f"move it to {shown(datetime.fromisoformat(plan['new_start']))}" if plan.get("new_start") else
                  f"move it to {plan['new_when']} (the user's own words for its new day and time)" if plan.get("new_when") else "")
+        if (missed or put) and plan.get("new_start") and plan.get("at") and datetime.fromisoformat(plan["new_start"]) == _start(plan):
+            moved = ""  # only a guest was to change: its start stays, and "move it to" where it is is no job
         parts = [p for p in (f"call it {plan['new_title']}" if plan.get("new_title", plan["title"]) != plan["title"] else "", moved) if p]
         if parts:
             job = f'Change the event {plan["title"]} on {when} in the calendar in {label}: ' + " and ".join(parts) + "."
         elif plan.get("show"):
             job = f'Open the event {plan["title"]} on {when} in the calendar in {label}: click it once so that its details show, and change nothing.'
         else:
-            return "Do not go on with a screen job for this: tell the user what happened."
+            return nothing
     if plan["action"] == "delete" and plan.get("which"):
         job += " Only this one, not the series." if plan["which"] == "this" else " The whole series."
     yes = (" The user has said yes already: do not ask them again, and Voxling will not either." if allowed else "")
-    return f'Go on at once with screen_job, op start and this text: "{job}"{yes}'
+    return f'Go on at once with screen_job, op start and this text: "{job}"{yes}{not_added}'
 
 
 # --------------------------------------------------------------------------- classic Outlook

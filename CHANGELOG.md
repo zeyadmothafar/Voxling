@@ -35,7 +35,15 @@ draft releases.
   and Voxling tells you once to press Yes on the card. A plain no takes the
   card away. Anything else you say ("just Sara", "that one", a question) takes
   it away too and invites nobody: Voxling goes on with what you said and
-  shows a new card. Whatever starts the step (a request by voice, a job in
+  shows a new card. The event that is saved is the one the
+  card showed: its day and time are worked out once, when you ask, and not
+  again when you press Yes (a card left up for a minute, or over midnight,
+  used to save a later minute or day). No guest gets on an event any other
+  way: a job on the screen does not type or pick a guest on a calendar's
+  page, does not save a page that holds a guest no card named, and Voxling
+  does not open a calendar link that carries guests, under any setting. A new
+  guest for an event that is already in Teams or Outlook is not added for now:
+  Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and
   without the press of its button nothing with a guest is saved. What you
   typed on the card is kept for the next card of the same event, unless you

@@ -502,6 +502,26 @@ def clear_field(page: Any, typed: str = "") -> bool:
     return not field_holds(page)
 
 
+def leave_nothing_typed(page: Any) -> str:
+    """A change that got stuck leaves nothing typed in the guests field: an address that never became a guest is taken
+    out again, as the real check does, so that the page that stays open holds no half-added guest. When it can't be
+    taken out, no job goes on from the page (``Page.final``). What was done, in words for the result ("" for a field
+    that held nothing)."""
+    try:
+        if not field_holds(page):
+            return ""
+        if clear_field(page):
+            page.stands = "its own page is open and NOT saved, and nothing is typed in its guests field"
+            log.info("guests: what was typed in the guests field was taken out again")
+            return " (Voxling took it out of the guests field again: nothing is typed there now)"
+    except Exception:  # noqa: BLE001 - the page is gone, or it was stopped: nothing more is done on it
+        pass
+    page.final = True
+    page.stands = "its own page is open and NOT saved, with text left in its guests field that Voxling could not take out"
+    log.info("guests: the guests field still holds text: no job goes on from this page")
+    return " (the guests field still holds what was typed: Voxling could not take it out)"
+
+
 def _finder(hands: Any, stop: threading.Event | None) -> Any:
     """A blank new-event page of Google Calendar, to read what its guests field suggests. Built here so that the calendar
     modules are loaded only when a name has to be looked up."""
@@ -838,6 +858,9 @@ def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
         out.append(g)
     typed = sum(1 for g in out if g.source == TYPED)
     guest_card.remember(g.address for g in out)  # one typed on the card too: kept out of the history
+    # For the gate (``core.guest_field``): an event's page that holds one of these may be saved by a job that goes on
+    # from where the skill stopped; one that holds any other address may not.
+    guest_card.approve(g.address for g in out if g.address)
     if answers:
         log.info("guests: the card gave %d answer(s): %d typed address(es)", len(answers), typed)
     return out, [g for g in out if g.state != OK]
