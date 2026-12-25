@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-25: One number that is none could end a conversation (fifth review)
-Status: Fixed in the code, on branch `claude/voxling-valid-json`; not merged. Whole suite, in eight parts at the same time:
+Status: Fixed; merged into `main` on 25 Dec (`e20e506`). On its branch, whole suite, in eight parts at the same time:
 16,795 passed, 43 skipped, 7 failed. Two were the new test itself, whose imports were wrong then: it passes now. Four open the real Office
 (`tests/test_window_size.py`, `tests/test_skills_office_own_app.py`) and pass alone. The seventh is `test_skills_apps` (`apps.install`), which
 fails on `main` too.
@@ -50,7 +50,7 @@ as such, and only a tool that the model does not wait for answers silently.
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
 Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and what stood in the way
-is fixed; the third passed, and only the Send is untried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
+is fixed; the third and fourth passed (the fourth, at `6dd072c`, found the plain Send and pressed nothing), and only the Send is untried in the real Teams. Merged into `main` on 25 Dec (`f22b5da`) (branch `claude/teams-add-guest-28dbba`;
 with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
 without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
 `test_skills_apps` (`apps.install`), which also fails on `main`).

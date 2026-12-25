@@ -6,10 +6,12 @@ are listed here. The format follows
 [semantic versioning](https://semver.org/). Older sections keep the name the app
 had then.
 
-No version has been released on GitHub yet. Versions 0.4.0 and 0.5.0 to 0.5.4 have
+No version has been released on GitHub yet. Versions 0.4.0, 0.5.0 to 0.5.4 and 0.6.0 have
 draft releases.
 
 ## [Unreleased]
+
+## [0.6.0] - draft release
 
 ### Added
 
@@ -21,7 +23,7 @@ draft releases.
   covers that event and those guests for ten minutes. "Added" is said only when
   the event was opened again and lists them. A no shuts the form with nothing
   saved, a repeating event or two of one name are asked about first, and no
-  mouse click is ever sent. Not yet seen to work in the real Teams.
+  mouse click is ever sent. Seen to work in the real Teams up to the Send button, which no check may press: the first real Send will show what Teams asks after it.
 - **A Voxling key: one key for everything.** Subscribe, get a key by email,
   paste it, and Voxling works, with no Google or OpenAI account of your own.
   "Voxling key" is the first choice in Settings > Your key and in the first
