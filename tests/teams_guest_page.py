@@ -8,7 +8,8 @@ name; and no Send before something was changed. Send comes a moment after the ch
 one that opens its options; with nobody in the event it is called Save. Opening the button with the day and the times shows a
 dialog, and nothing of the form behind it can be read then: no title, no Save, no Close, and not that button (the real run of 25 Dec 2026,
 23:55). In it: three comboboxes, "Start date", "Start time" and "End time", which list no Invoke, and a text and a button of the same
-name beside each; and no button that shuts it. That Escape shuts it is a guess. ``question``: what the page asks after Send instead of closing; ``veils``: the form can't be read
+name beside each; and no button that shuts it. Escape shuts it, and throws away what was put in it (the second real run, 26 Dec 2026).
+What makes it keep that is not known, so each way is a switch (``keeps``). ``question``: what the page asks after Send instead of closing; ``veils``: the form can't be read
 behind it. ``sends``: how many plain Sends it has. Nothing of the
 user's Teams is touched; every name and address is made up, at example.com.
 """
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 from tests.google_page import day_text
@@ -47,6 +48,10 @@ class GuestWindow(TeamsWindow):
     ``asks``: the question before changes are thrown away; ``shuts``: the form can be shut. ``to_read``: "Open" shows a page
     with no fields, and its own Edit opens the form. ``echo``: what is typed also stands under the field as plain text, which
     is no entry of a list and can't be pressed. ``to_read="field"``: that page shows the title in a field, and the time as text.
+    ``keeps``: what makes that dialog keep what it shows: "enter" and "tab" in a field, "list" (an entry of a field's own list of
+    times, or a day of its small month), or the end of the dialog by the focus on the form's title ("title") or on the app's Calendar
+    button ("away"), or by the button that opened it ("button"). ``list_by``: what opens those lists: the field's own "expand", the "button"
+    beside it, or "nothing". ``shuts_itself``: the dialog shuts when it has kept something. ``steps``: the minutes between two entries.
     ``dmy``: English dates with the day first ("8/1/2027"), as a Windows set that way has them. ``sticks``: Escape does not shut the
     dialog with the times; "keys": but it shuts when the focus goes to the app's own Calendar button beside it. ``lists_first``: so many lists are open in it, and each takes an Escape. ``unfolds``: what opening the button with
     the day and the times shows: "dialog" (as above), "beside" (its fields, under it), "instead" (its fields
@@ -58,7 +63,7 @@ class GuestWindow(TeamsWindow):
     MADE = False  # what ``made`` is when it is not said: the tests run with both
 
     def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, unfolds="dialog", lags=False, shown_only="",
-                 dmy=False, sticks=False, lists_first=0,
+                 dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30,
                  strays=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
                  repeats="", echo=False, when_after=0.0, **kw):
@@ -73,6 +78,8 @@ class GuestWindow(TeamsWindow):
         self.unfolds, self.lags, self.shown_only, self.strays = unfolds, lags, shown_only, strays
         self.dmy, self.sticks, self.lists_first = dmy, sticks, lists_first
         self.strays_to = None  # the day that the page takes for whatever is put in
+        self.keeps, self.list_by, self.shuts_itself, self.steps = tuple(keeps), list_by, shuts_itself, steps
+        self.list_of, self.kept = "", {}  # the field whose list is open; the form as the dialog found it, or was told to keep it
         self.when_left = False  # those fields are heard only once the focus goes to another one of them; Escape is no such thing
         self.redraws = False  # leaving one of those fields writes all of them anew: text put in the next one before that is lost
         self.unfolded, self.when_shown = False, {}  # the fields for the day and the times; what they show and the page has not heard
@@ -134,7 +141,13 @@ class GuestWindow(TeamsWindow):
 
     def _form(self):
         if self.covered():
-            return [*self._when_rows(), ("button", "Calendar", "", (4, 200, 60, 56), "shell")]
+            rows = [*self._when_rows(), ("button", "Calendar", "", (4, 200, 60, 56), "shell"),
+                    ("radio", "Friday 8:00 PM - 9:00 PM 1 hour", "", (300, 600, 300, 40), "suggested"),
+                    ("checkbox", "All day", "", (300, 560, 80, 20), "all day")]
+            if self.list_of in ("a", "b"):
+                rows += [("row", clock(m, self.lang) + (" (30 mins)" if self.list_of == "b" and m == 1170 else ""), "",
+                          (300, 700 + i * 30, 160, 28), ("time", m)) for i, m in enumerate(range(0, 1440, self.steps))]
+            return rows
         if self.throwing and self.made and self.unfolds == "dialog":
             return [("text", "Discard your changes?", "", (600, 300, 300, 30), "ask"),
                     ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
@@ -246,21 +259,60 @@ class GuestWindow(TeamsWindow):
 
     def expand(self, item):
         """The one own action that this page hears from a button that opens something."""
+        if self.covered() and item.ref[1] in ("a", "b", "day", "when"):
+            if item.ref[1] == "when":  # the button behind the dialog
+                self.done.append("button behind")
+                if "button" in self.keeps:
+                    self._keep()
+                    self._end()
+            elif self.list_by == "expand":
+                self._list(item.ref[1])
+            return True
         assert item.ref[1] == "when", f"{item.ref[1]} is not to be opened"
         self.done.append("open when")
         self.unfolded = not self.unfolded
+        self.kept, self.list_of = dict(self.new), ""
         return True
+
+    def _list(self, ref):
+        self.done.append(f"list {ref}")
+        if ref == "day":
+            self.month = self.new["day"].replace(day=1)
+        else:
+            self.list_of = ref
+
+    def _keep(self):
+        self._left("")
+        self.kept = dict(self.new)
+
+    def _end(self):
+        """The dialog is shut: the form is as it was told to keep it."""
+        self.new.update(self.kept)
+        self.unfolded, self.when_shown, self.list_of, self.month = False, {}, "", None
+
+    def _key(self, item, key):
+        assert self.focused(item) and item.ref[1] in ("day", "a", "end", "b"), f"{key} goes to a field of that dialog only"
+        self.done.append(key)
+        if key in self.keeps:
+            self._keep()
+            if self.shuts_itself:
+                self._end()
+        return True
+
+    def tab_in(self, item):
+        return self._key(item, "tab")
 
     def escape_in(self, item):
         """Escape in a field that has the focus: a list that is open takes it, then the dialog. On the form itself it would ask
         whether the changes are to be thrown away."""
         assert self.focused(item) and item.ref[1] in ("day", "a", "end", "b"), "Escape goes to a field of that dialog only"
         self.done.append("escape")
-        if self.lists_first:
-            self.lists_first -= 1
+        if self.lists_first or self.list_of or self.month:
+            self.lists_first, self.list_of, self.month = max(0, self.lists_first - 1), "", None
+        elif not self.sticks and self.unfolds == "dialog":
+            self._end()
         elif not self.sticks:
-            self.unfolded = False
-            self.when_shown = {}
+            self.unfolded, self.when_shown = False, {}
         return True
 
     def fields(self, hwnd):
@@ -291,6 +343,19 @@ class GuestWindow(TeamsWindow):
         assert ref != "echo", "a bare text can't be pressed"
         assert ref != "shell", "the app's Calendar button is not pressed over an open form"
         assert ref not in ("send options", "after send", "people"), "neither Send's options nor the app's question is ever pressed"
+        assert ref not in ("suggested", "all day"), "nothing of that is ever pressed"
+        if isinstance(ref, tuple) and ref[0] == "time":
+            self._hears(self.list_of, clock(ref[1], self.lang))
+            self.list_of = ""
+            if "list" in self.keeps:
+                self._keep()
+                if self.shuts_itself:
+                    self._end()
+            return True
+        if self.covered() and str(ref).endswith(" opens"):
+            if self.list_by == "button":
+                self._list(ref.split()[0])
+            return True
         if ref == "when" and self.made and self.new["editing"]:
             return True  # its default action says "done", and the page hears nothing (Chromium)
         if ref == "edit":
@@ -318,7 +383,10 @@ class GuestWindow(TeamsWindow):
             self.people[title] = [c for c in self.chips if c not in self.loses]
             self._store()
         else:
-            return super().press(item)
+            done = super().press(item)
+            if isinstance(ref, date) and self.covered() and "list" in self.keeps:
+                self._keep()
+            return done
         return True
 
     def takes(self, option: str) -> None:
@@ -386,8 +454,12 @@ class GuestWindow(TeamsWindow):
         if self.new is not None:
             self._left(item.ref[1])
             self.focus = item.ref[1]
-            if self.focus == "shell" and self.sticks == "keys":
-                self.unfolded = False
+            way = {"shell": "away", "title": "title"}.get(self.focus)
+            if self.covered() and way in self.keeps:
+                self._keep()
+                self._end()
+            elif self.focus == "shell" and self.sticks == "keys":
+                self._end()
             return None
         return super().leave(item)
 
@@ -416,7 +488,12 @@ class GuestWindow(TeamsWindow):
         self.text = self.heard = text
         return True
 
+    def select(self, item):
+        return False
+
     def enter_in(self, item):
+        if self.covered():
+            return self._key(item, "enter")
         assert self.focused(item) and item.ref[1] == "guests", "Enter anywhere else can send the form"
         assert self.text, "Enter in an empty field"
         self.keys.append("enter")

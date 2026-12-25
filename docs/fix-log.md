@@ -14,9 +14,12 @@ updated.
 ---
 
 ## 2026-12-25: An event that is already in Teams could not be moved
-Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`. Its first real check (25 Dec, 23:55, at `5cae482`) moved
-nothing and saved nothing; what stood in the way is fixed below, and has not been tried in the real Teams yet. After that fix, the same groups of tests:
-61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `5cae482`:
+Status: NOT fixed in the real Teams yet; on the branch `claude/teams-add-guest-28dbba`. Two real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
+`f7867b4`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes it keep a time
+is not known. The next real check finds that out (below); until then the skill says "Not changed" in the new Teams. The same groups of tests with this change:
+61 files, 4,934 passed, 18 skipped, 1 failed: `test_guests_review3.py::test_the_rest_of_the_sentence_is_heard_before_a_yes_acts`, a voice test with half a second to spare, while
+seven groups ran at once. Alone it passed 8 times of 8, and its file 354 of 354. 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
+At `f7867b4`, the same groups of tests: 61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `5cae482`:
 The Teams, guest, calendar and translation tests on the branch, 61 files: 4,774 passed, 16 skipped, none failed; and 3 of 3 on practice pages in a real
 Chrome, Edge and Brave. The whole suite was not run on the branch.
 
@@ -53,8 +56,8 @@ that was filled was written over when the field before it was left; it is now fi
 them the real check's) were each switched off in a copy of the code. A test failed for 51; the other two both look for people in the form,
 and a test fails when both are off.
 
-**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 20) makes its own event with no guests,
-moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
+**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 21) makes its own event with no guests,
+tries what makes the dialog keep a time (below), and when something does, moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
 the opened day and time controls are. It can press Save once for each move, only after it has itself read its own title and the new start in the
 form. A Send, any other event and any other text are refused (`tests/test_real_check_teams_move.py`).
 
@@ -80,7 +83,27 @@ Changed for it:
 - The practice pages, the one in a real browser too, now have that dialog, the three fields, and dates with the day first.
 Twenty-six more rules were each switched off in a copy; a test failed for every one.
 
-**What only the real Teams can show.** Whether Escape shuts that dialog and keeps what was put in its fields, whether the button is called Save when nobody
+**The second real check** (26 Dec 2026, 00:28, `--move --shut-left-form`). The dialog that the first run left was shut by one Escape and its form by Close; the
+check's own event was made, found, and deleted, and nothing was left. The move was not saved: the text went into the fields, Escape shut the dialog, and
+the form's button showed the old start again, both when the fields were filled by value and when they were typed in. So Escape shuts that
+dialog and throws away what is in it. It has no button that applies it.
+
+Changed for it:
+- The skill has a list of ways to make the dialog keep a time (`calendar_change.WAYS`): Enter or Tab in the field, the time picked in the field's own
+  list, or the dialog shut by the focus on the form's title or the Calendar button, or by the button that opened it. Each is judged by the form once the dialog is
+  shut, so a way that does not work saves nothing. **Only Escape alone stands in that list now**, since no other was tried in the real Teams.
+- The check (version 21) has a new step before the moves, `app_time_ways`: on its own event, never saved there, it tries each way once from a newly opened
+  dialog and writes down whether the dialog shut, what the button's pattern is, which start the form reads, and what the time list is made of. A way
+  that keeps a half hour is tried with 20:10 and with the next day too. The two moves then use the ways that worked, in that order; with none, nothing is moved.
+- Enter and Tab go only to a field that is read to have the focus and to hold the new text. On the practice page in Chrome the field was written over as the
+  focus came to it, and Enter kept the old time.
+- A list has fixed times. One that is not in it, such as 20:10, needs a way that takes typed text; without one, nothing is saved and the user hears that the list has no such time.
+- The practice pages, the one in a real browser too, throw the time away on Escape as the real one does.
+Thirty-six more rules were each switched off in a copy; a test failed for every one, for four of them only after tests were added.
+
+**What is next.** Run the check, then put the ways that kept a time in `WAYS`, the first that worked first.
+
+**What only the real Teams can show.** What makes that dialog keep a time, whether the button is called Save when nobody
 else is in the event, what Teams asks before it throws changes away, and what it asks after Save. Changing an event with other people in it can't be checked that way:
 it would tell somebody.
 

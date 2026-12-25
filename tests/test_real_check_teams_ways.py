@@ -85,7 +85,7 @@ def test_each_way_is_tried_once_from_the_other_view_and_the_one_that_opens_the_c
     assert not result["refused"], result["refused"]
     # the way that worked was followed by others, from the other view again: Teams is left there, and that is said
     assert facts["ends_on"] == "another view" and result["left_as"] == ["the Teams app shows another view than its Calendar"]
-    assert "left_open" not in result and result["version"] == 20
+    assert "left_open" not in result and result["version"] == 21
     for private in ("Budget", "Calendar grid"):
         assert private not in str(step["facts"])
 

@@ -35,7 +35,7 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
     root = Path(__file__).resolve().parents[1]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]), "VOXLING_HOME": str(tmp_path / "home")}
     with HiddenDesktop(f"VoxlingGuestForm{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), exe], env=env, timeout_s=170)
+        code = desk.run([sys.executable, __file__, str(out), exe], env=env, timeout_s=300)
     result = json.loads(out.read_text(encoding="utf-8"))
     print(f"\n[{key}] {json.dumps(result, indent=1)}")
     assert code == 0, result
@@ -47,34 +47,44 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
         assert got["button"] == "Send" and got["before"] == others and "SENT" not in got["title"], (name, got)
         # With somebody else in the box and no Remove it is never emptied: the form is left without saving instead.
         assert got["taken out"] is (not others) and got["people after"] == ([OLD, SAM] if others else []), (name, got)
+    lost = result["thrown away"]
+    assert "19:00" in lost.get("stuck", "") and lost["ways"] == [False, True] and "SENT" not in lost["title"], lost
     for name, (_query, _start, _length, others) in MOVES.items():
         got = result[name]
+        if name == "thrown away":
+            continue
         assert got.get("state") == "ready" and got["reads"] is True and got["button"] == ("Send" if others else "Save"), (name, got)
         assert got["ways"] == ([False, True] if name == "keys" else [False]), (name, got)
         assert got["others"] is others and "SENT" not in got["title"] and got["left"] == "", (name, got)
 
 
 # The day and the times on their one button, opened, changed in its fields and read back; Save shows and is not pressed.
-MOVES = {"move": ("box=self", datetime(2027, 1, 8, 20, 0), 0, False), "another day": ("box=self", datetime(2027, 1, 11, 15, 0), 60, False),
-         "over midnight": ("box=self", datetime(2027, 1, 8, 23, 45), 0, False),
-         "keys": ("box=self&heard=keys", datetime(2027, 1, 9, 9, 0), 45, False),
+# ``keeps``: what makes the dialog keep them, which is the way the skill is told to use.
+MOVES = {"move": ("box=self&keeps=enter", datetime(2027, 1, 8, 20, 0), 0, False),
+         "another day": ("box=self&keeps=enter", datetime(2027, 1, 11, 15, 0), 60, False),
+         "over midnight": ("box=self&keeps=enter", datetime(2027, 1, 8, 23, 45), 0, False),
+         "by tab": ("box=self&keeps=tab", datetime(2027, 1, 8, 20, 10), 60, False),
+         "from the list": ("box=self&keeps=list", datetime(2027, 1, 8, 20, 0), 60, False),
+         "thrown away": ("box=self", datetime(2027, 1, 8, 20, 0), 0, False),
+         "keys": ("box=self&heard=keys&keeps=enter", datetime(2027, 1, 9, 9, 0), 45, False),
          "beside": ("box=self&beside=1", datetime(2027, 1, 11, 15, 0), 60, False),
-         "next day": ("box=self", datetime(2027, 1, 9, 15, 30), 45, False),
-         "with others": (f"box=self&guest={OLD}", datetime(2027, 1, 8, 20, 0), 0, True)}
+         "next day": ("box=self&keeps=enter", datetime(2027, 1, 9, 15, 30), 45, False),
+         "with others": (f"box=self&keeps=enter&guest={OLD}", datetime(2027, 1, 8, 20, 0), 0, True)}
 
 
-def _moved(hands, hwnd, start, length) -> dict:
+def _moved(hands, hwnd, query, start, length) -> dict:
     """The skill's own steps in the form, from the button to the Save that it would press."""
     from voxling.skills import teams_guests as tg
     from voxling.skills import teams_move as tm
 
     event = tm.Move(hands, hwnd, {"title": "dummy event", "day": "2027-01-08", "at": "19:00", "minutes": 30, "new_minutes": length,
-                                  "new_title": "dummy event"}, False, None, seconds=25.0)
+                                  "new_title": "dummy event"}, False, None, seconds=60.0)  # (the focus takes 2 s for each field on a hidden desktop)
     event.form_before, got = set(), {}
+    tg.ch.WAYS = (query.partition("keeps=")[2].partition("&")[0] + "+escape",)
     try:
         fields = tg.ch._form_fields(event.unfold())
         t, put, got["ways"] = time.monotonic(), event._put, []
-        event._put = lambda want, at, keys: got["ways"].append(keys) or put(want, at, keys)
+        event._put = lambda want, at, keys, way="+escape": got["ways"].append(keys) or put(want, at, keys, way)
         event.put_in(fields, start, "dummy event")
         got["reads"], got["seen"] = event.reads_right(start, "dummy event")
         got["seconds"] = round(time.monotonic() - t, 2)
@@ -119,7 +129,7 @@ def _inner(out: Path, exe: str) -> int:
             event = tg.Event(hands, window.hwnd, {"title": "dummy event", "day": "2027-01-08", "at": "19:00"}, False, None, seconds=25.0)
             got = report[name] = {}
             if name in MOVES:
-                got.update(_moved(hands, window.hwnd, *MOVES[name][1:3]))
+                got.update(_moved(hands, window.hwnd, *MOVES[name][:3]))
                 got["title"] = next((w.title for w in browsers.WINDOWS() if w.hwnd == window.hwnd), "")
                 continue
             read = event_form.read(event.hands.fields(window.hwnd), start.date())

@@ -110,9 +110,15 @@ class Hands(gc.Hands):
 
     def escape_in(self, item: Any) -> bool:
         """Escape, for the box with the day and the times (``calendar_change._Window.fold``)."""
+        return self._key_in(item, 0x1B)
+
+    def tab_in(self, item: Any) -> bool:
+        return self._key_in(item, 0x09)
+
+    def _key_in(self, item: Any, vk: int) -> bool:
         from . import webmail
 
-        target, vk = self._target(item), 0x1B
+        target = self._target(item)
         return bool(target) and bool(webmail._post_keys_windows(target, [
             (msg, vk, webmail._key_lparam(vk, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)], ()))
 

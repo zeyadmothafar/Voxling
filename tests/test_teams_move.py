@@ -40,6 +40,7 @@ def alone(monkeypatch):
     monkeypatch.setattr(tm, "FILL_S", 4.0)
     monkeypatch.setattr(ch, "EDIT_S", 0.01)
     monkeypatch.setattr(ch, "OPEN_S", 0.2)
+    monkeypatch.setattr(ch, "WAYS", ("enter+escape",))  # what the stand-in's dialog keeps a time for, when no test says otherwise
     guest_field.forget()
     guest_card.forget()
 
@@ -214,7 +215,7 @@ def real(monkeypatch, new_when, entry=EIGHTH, meddle=None, say=None, answer=True
 def test_the_dialog_is_shut_before_the_form_is_read(monkeypatch, new_when, want):
     cal, _desk, out = real(monkeypatch, new_when)
     assert out.get("verified") is True and cal.entries == [(TITLE, date.fromisoformat(want[0]), *want[1:])], out
-    assert cal.done.count("open when") == 1 and "escape" in cal.done and not cal.keys and cal.done[-1] == "Save"
+    assert cal.done.count("open when") == 1 and "escape" in cal.done and "enter" in cal.done and not cal.keys and cal.done[-1] == "Save"
 
 
 @pytest.mark.parametrize("how", [{"lists_first": 2}, {"shown_only": "keys help"}, {"sticks": "keys"}])
@@ -284,7 +285,8 @@ def test_a_page_that_takes_the_day_for_the_month_is_not_saved(monkeypatch):
 
 
 def test_a_change_that_is_not_saved_is_thrown_away_by_the_apps_own_question(monkeypatch):
-    cal, _desk, out = real(monkeypatch, "8 pm", strays=600)
+    monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))  # it has changed, and is not saved
+    cal, _desk, out = real(monkeypatch, "8 pm")
     assert untouched(cal, out, EIGHTH) and cal.done[-2:] == ["close", "discard"] and "still open" not in out["summary"], (cal.done, out)
 
 
@@ -300,7 +302,8 @@ def test_a_question_nobody_knows_is_said_to_be_open(monkeypatch):
         form = cal._form
         cal._form = lambda: [("text", "?", "", (600, 300, 300, 30), "ask"), ("button", "Hm", "", (600, 340, 80, 30), "hm")] \
             if cal.throwing else form()
-    cal, _desk, out = real(monkeypatch, "8 pm", strays=600, meddle=other)
+    monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))
+    cal, _desk, out = real(monkeypatch, "8 pm", meddle=other)
     assert not out["ok"] and "dialog of Teams is still open" in out["summary"] and "hm" not in cal.done, (out, cal.done)
 
 
@@ -330,6 +333,106 @@ def test_which_number_is_the_day(monkeypatch, held, on, first, want):
     start = new.replace(hour=19)
     assert window._judged([*fields, item("Start date", good)], start, TITLE)[0] is (None if want is None else True)
     assert window._judged([*fields, item("Start date", bad)], start, TITLE)[0] is None
+
+
+# ... and what makes it keep what was put in it
+
+
+KEPT = ["enter+escape", "tab+escape", "list+escape", "+title", "+away", "+button"]
+NINTH = (TITLE, date(2027, 1, 9), 930, 990)
+
+
+@pytest.mark.parametrize("way", KEPT)
+@pytest.mark.parametrize("how", [{}, {"shuts_itself": True}, {"shown_only": "keys help"}])
+def test_each_way_to_make_the_dialog_keep_a_time(monkeypatch, way, how):
+    how_, _plus, end = way.partition("+")
+    monkeypatch.setattr(ch, "WAYS", (way,))
+    if how_ == "list" and "shown_only" in how:
+        pytest.skip("an entry of a list is no text")
+    cal, _desk, out = real(monkeypatch, "January 9 at 3:30 pm", keeps=(how_ or end,), **how)
+    assert out.get("verified") is True and cal.entries == [NINTH], out
+
+
+@pytest.mark.parametrize("way", KEPT)
+def test_a_way_that_the_dialog_does_not_keep_it_for_saves_nothing(monkeypatch, way):
+    monkeypatch.setattr(ch, "WAYS", (way,))
+    cal, _desk, out = real(monkeypatch, "January 9 at 3:30 pm", keeps=())
+    assert untouched(cal, out, EIGHTH) and "19:00" in out["summary"], out
+
+
+def test_only_ways_that_were_tried_in_the_real_teams_are_used(monkeypatch):
+    """As it is shipped: Escape alone, which throws the time away. Nothing is saved, and that is said."""
+    monkeypatch.undo()
+    assert ch.WAYS == ("+escape",)
+
+
+def test_the_next_way_is_tried_when_one_does_not_keep_it(monkeypatch):
+    monkeypatch.setattr(ch, "WAYS", ("tab+escape", "list+escape"))
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=("list",))
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1260)] and "tab" in cal.done, out
+
+
+@pytest.mark.parametrize("ways, new_when, want", [(("list+escape",), "8:10 pm", None), (("list+escape", "enter+escape"), "8:10 pm", 1210),
+                                                  (("list+escape",), "8:30 pm", 1230)])
+def test_a_time_that_the_list_does_not_have(monkeypatch, ways, new_when, want):
+    """Only half hours in the list: 8:10 pm needs a way that takes what is typed, else nothing is saved and the reason is told."""
+    monkeypatch.setattr(ch, "WAYS", ways)
+    cal, _desk, out = real(monkeypatch, new_when, keeps=("list", "enter"))
+    if want is None:
+        assert untouched(cal, out, EIGHTH) and "list for the start time has no 20:10" in out["summary"], out
+    else:
+        assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), want, want + 60)], out
+
+
+@pytest.mark.parametrize("again, works", [(1, True), (9, False)])
+def test_the_key_that_ends_a_field_waits_for_the_text(monkeypatch, again, works):
+    """The page writes a field anew when the focus comes to it: Enter would then have kept the time that was there."""
+    def meddle(cal):
+        real, fill, left, filled = cal.leave, cal.fill, [again], []
+
+        def leave(item):
+            real(item)
+            if cal.covered() and item.ref[1] == "a" and cal.when_shown.get("a") is None and left[0] and cal.new["a"] != 1140:
+                left[0] -= 1
+                cal.new["b"] += 1140 - cal.new["a"]
+                cal.new["a"] = 1140
+
+        def once(item, text):
+            filled.append(item)
+            return fill(item, text) if works or len(filled) == 1 else None
+
+        cal.leave, cal.fill = leave, once
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=("enter",), meddle=meddle)
+    if works:
+        assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1260)], out
+    else:
+        assert untouched(cal, out, EIGHTH) and "enter" not in cal.done, (out, cal.done)
+
+
+@pytest.mark.parametrize("by, works", [("expand", True), ("button", True), ("nothing", False)])
+def test_what_opens_the_list(monkeypatch, by, works):
+    monkeypatch.setattr(ch, "WAYS", ("list+escape",))
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=("list",), list_by=by)
+    assert out.get("verified") is True if works else untouched(cal, out, EIGHTH) and "opened no list" in out["summary"], out
+
+
+def test_an_entry_that_hears_no_press_is_chosen_by_its_select(monkeypatch):
+    monkeypatch.setattr(ch, "WAYS", ("list+escape",))
+
+    def meddle(cal):
+        press = cal.press
+        cal.press = lambda item: True if isinstance(item.ref[1], tuple) and item.ref[1][0] == "time" else press(item)
+        cal.select = lambda item: press(item)
+    cal, _desk, out = real(monkeypatch, "8 pm", keeps=("list",), meddle=meddle)
+    assert out.get("verified") is True and cal.entries == [(TITLE, date(2027, 1, 8), 1200, 1260)], out
+
+
+@pytest.mark.parametrize("role, name, want", [
+    ("row", "8:00 PM", "20:00"), ("row", "8:30 PM (30 mins)", "20:30"), ("menuitem", "20:00", "20:00"), ("row", "8:00 م", "20:00"),
+    ("radio", "8:00 PM", ""), ("button", "8:00 PM", ""), ("row", "Friday 8:00 PM - 9:00 PM 1 hour", ""), ("row", "Budget 8:00 PM", ""),
+    ("row", "8:00 PM to 9:00 PM", ""), ("row", "8:00 PM - 9:00 PM", ""), ("row", "All day", "")])
+def test_what_an_entry_of_a_list_of_times_is(role, name, want):
+    assert ch.time_entry(SimpleNamespace(role=role, name=name)) == want
 
 
 # =========================================================================== nothing is saved that does not read as asked
