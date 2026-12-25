@@ -70,6 +70,59 @@ known (a video that starts loading is a guess). Found on the way and left alone:
 
 ---
 
+---
+
+## 2026-12-25: A new workbook that was never saved was not emailed on the first try, and attaching it took 16 seconds
+Status: Fixed on the branch `claude/festive-visvesvaraya-448dce` (not merged, not pushed). Not tried in the real Gmail or Office.
+
+**Seen.** A new workbook, open and never saved, was to be attached to a new Gmail email with a summary of it.
+`web.mail_with_files` wrote the summary (14.8 s), logged "saving it first", and ended 3 ms later as a failed job. After one
+more line from the user the job ran again: the summary was written a second time (8.0 s), the email first stayed without
+its text ("pasting the body (try 1): no_body"), and attaching took 16.1 s (5.0, 4.1 and 3.0 s of presses that opened
+nothing, then the mouse, 0.5 s).
+
+**Why.**
+- **The save did not fail: it was never started.** The setting "Ask me where to save each time" was on and the request
+  named no place, so Voxling had to ask. That question came from the draft's own step
+  (`office.save_unsaved_attachments`), which the chain reached only after it had written the summary.
+- **The question was taken for a failure.** `SkillRunner._call` gave every result that a skill returns while it prepares
+  the status "failed", and `_run` knew the question only from two other skills. So the job ended "failed" and did not
+  wait for the answer.
+- **Nothing kept the summary** when the draft after it was not made.
+- **The body was looked for once.** Gmail shows its attach button before the body (seen in the real check of 24 Dec too).
+- **The order of the presses was wrong for Gmail.** Its attach button's own action (Invoke) opened nothing in any
+  logged run on the real Gmail; a press that works opens the file window in about 0.5 s. Invoke still went first, twice,
+  with 9 s of waiting. On 24 Dec the click sent to the window worked every time. On 25 Dec it did not: only 25x7 pixels
+  of the button showed (25x26 the day before). Whether that is the reason is not known.
+- **Found on the way:** a bare name such as "Book1" was looked up as a file first. With an older Book1.xlsx on the
+  desktop, that file would have been attached instead of the open workbook.
+
+**What changed.**
+- **Saved first** (`chains._save_unsaved`): every attachment that is open and was never saved is saved through its save
+  skill before anything is read or written, so the question where to save comes at once. It is a question now
+  (status "asking"), also from `web.mail_draft`, `web.mail_attach` and `office.outlook_draft` by themselves.
+- **A place chosen earlier in the conversation counts** (`save_place.as_earlier`), only for a file saved because an email
+  needs it, only a place the user's own words chose, never in a private conversation or against "don't save it".
+- **The file is waited for** (`office.wait_for_file`, at most 6 s) until it is on disk and can be read.
+- **The summary is kept** for the conversation until the email is made (by file, its size and time, and language). The same
+  call again also knows the file by the name it had before it was saved.
+- **A bare name means the open document** that was never saved, before any file of that name.
+- **The body is waited for** (at most 10 s), and written once more if it went away before anything was pasted.
+- **Gmail's presses**: the click sent to the window first, to where the button is at that moment, after bringing it into
+  view when it is cut off. With the body written and read back, 3.5 s of waiting at most come before the mouse (was 12 s);
+  on a page that may still be loading it stays 12 s. The press that worked comes first the next time, as before; a no to
+  the mouse no longer ends it while another way is left. The log says what was in front when a sent click opened nothing.
+  Outlook on the web keeps its order. The checks that the right file is shown in the email are unchanged.
+
+**Tested.** `tests/test_mail_unsaved_first_try.py` (26 tests, stand-ins only); all but the one that guards a file given with
+its folder fail on the code before. Eight older tests that named the order of the presses in Gmail were changed to the new one.
+Whole suite on `53d2e2e`, in six parts at once: 16,485 passed, 39 skipped, none failed. The real-browser tests on the hidden
+desktop (`VOXLING_REAL_BROWSER_TESTS=1`) were not run.
+
+**Not covered.** Only the real Gmail can show whether the sent click opens the file window once the whole button is in view,
+and why it did not on 25 Dec; without it the first attach in a run should wait about 3.5 s, and later ones go to the mouse at once.
+A file is still saved, and its place asked for, before it is attached; attaching a copy without saving it was not built.
+
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `cfb5e43` at `3fae0a8` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google

@@ -316,6 +316,16 @@ draft releases.
   nothing is pressed a second time), and the orb says "Reconnecting" as soon as
   nothing goes out. A picture of the screen or a window's controls that Windows
   never gives cannot hold up a job, the conversation or the rest of Voxling.
+- **Emailing a new file that was never saved works in one go.** "Take this
+  file, attach it to a new Gmail email and put a summary in it", with a new
+  workbook, document or presentation that is only open: Voxling saves it first.
+  When you did not say where, it asks at once, before it writes anything, and
+  your answer finishes the email. A place you chose earlier in the conversation
+  is used again. The summary is written once, also when the email has to be
+  tried again. An older file of the same name is no longer attached in place of
+  the open one. The email's text no longer stays out when Gmail shows its body
+  late, and attaching starts with the press Gmail has answered before: at
+  most about 4 seconds of waiting before the mouse is used, not 12.
 - **Teams events are made in the Teams you are looking at.** With the Teams
   calendar open in a browser tab, "on my Teams calendar" opened the form in the
   Teams app behind it, or a new tab that ended on a Teams landing page. Voxling
