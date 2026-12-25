@@ -21,7 +21,7 @@ direct route, so a guest who reaches an event's page some other way is not stopp
 name's suggestion for a real contact, and Teams and Outlook, have not been tried in the real apps. Before the merge:
 (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
-fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route and the lock at Save is off; since the fourth review a guest card is approved
+fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route, and since the commit after it saving or sending to guests no card covered asks (the lock at Save is gone); since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -861,7 +861,8 @@ Also in this commit:
   by the lock's code, which is off.
 
 What this entry no longer claims, said plainly: everything above under "the second lock" and "(D)" describes code
-that is off. A guest who gets onto a page by a route the gate does not see (the list in "what the gate does not
+that is off (and deleted since: see "Saving or sending to guests asks" below, which also takes most of the routes
+named next). A guest who gets onto a page by a route the gate does not see (the list in "what the gate does not
 cover", and also: Google Calendar in Gmail's side panel or in a split view, since only the largest document is
 judged; an event's form of Outlook on the web under a mail address; a reading in which an open drop-down has
 dropped the document; a Teams link written with `/_#/`) is saved and emailed by a Save like any other. Left for
@@ -886,8 +887,96 @@ Checks: the three review files of the gate, 741 passed. Every test file of the g
 calendars, guests, files, the window reader, the web skills, the strings and the budgets (before the last small
 change to the Tab rule): 5,401 passed, 34 skipped. Strings 3,172 in the five languages (one reworded, one taken
 out), `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200,
-both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run on this commit runs as it is
-committed: its counts come in a commit of this entry alone.
+both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run, one process, on this commit
+(`d2adf33`, which holds `main` at `03e3738`): 16,276 passed, 46 skipped, none failed.
+
+**Saving or sending to guests asks.** The commit after the seventh review, for a review of its own. The lock at
+Save that the seventh review had switched off is gone for good (`SECOND_LOCK`, `strangers`, the first reading and
+the words "no guest card of Voxling named" are deleted, with their tests in the fifth, sixth and seventh reviews'
+files). In its place there is a question, and the gate's refusals stay what the seventh review left: the direct
+route only.
+
+- **What is asked.** On a page the gate is sure of, a step that saves or sends the event is never refused and never
+  silent when the reading shows a guest that no pressed guest card for this event covers, or when the step presses a
+  Send. Voxling asks its own question ("Save an event that has guests" / "Send an event to its guests"), which names
+  the guests it sees (six at most, then "and 3 more") and says that saving can send them an email. It is asked under
+  every setting, also under Allow everything and with "Ask before risky actions" off: the user's rule is that sending
+  to people is asked even then. The verdict carries no risk kind, so an earlier yes of the same job to some other
+  Send does not answer it, and it is never waived. Practice and "Show me how" do nothing, so they ask nothing.
+- **What counts as saving.** A click or Enter or Space on a control whose name is a Save or an answer to the
+  calendar's own question (the list of the sixth review); Ctrl+S; Enter in the title field, or where nobody can tell
+  what has the focus, also as a line break that ends typed text. A Send is: a control named Send or Invite that does
+  not say "Don't" or "not"; Alt+S in classic Outlook's meeting window; Ctrl+Enter in Outlook and Teams. Enter in a
+  description, a place, a time or the guests box is none of these, and neither is a click on something nobody can
+  name.
+- **A Send always asks**, also when a pressed card named every guest, and also where no guest can be read (Teams
+  shows guests by name: "Voxling cannot read here who they are"). On a page that shows no event and no guest (the
+  calendar's "Send feedback", a mail message) it is none of this rule's business.
+- **One yes covers that page and those guests.** After the yes (`guest_field.yes`, told by the executor from its
+  three places that ask), the same Save and the calendar's own "Send" / "Don't send" after it are not asked about by
+  this rule again; a guest who comes after the yes is asked about anew, by name; another event's page was never
+  asked about. While the calendar's own question hides the form, the guests read a moment before count (two
+  minutes). The cover lasts ten minutes, which stands in for "this request": the gate is not told which request a
+  step belongs to. A no covers nothing.
+- **A pressed card covers its own event.** Guests the skill added after the card's Yes button are saved without a
+  question when the page's title is the card's event; one more guest on that page is asked about, by name.
+- **Which page: the innermost document.** The page of a step is the innermost calendar's document that holds the
+  control it lands on, for a key that names no control the one that holds the focus, and else the largest as before.
+  So Google Calendar in Gmail's side panel and beside a wider page in a split view are a calendar's page now (direct
+  route refused, Save asked about), while the mail around the panel is left alone. Outlook on the web's hosts with
+  an event's form are a calendar's page at any path ("reply with a meeting" under a mail address); its mail with no
+  event's form is not. In the Teams and Outlook apps a form whose title is scrolled out of sight is still told, by
+  a field with a guests field's own name together with a day or a time.
+- **Whose line it is.** `_own` looked for the word "organizer" in a row's whole name, so a guest whose address
+  begins with that word was taken for the user. The word is looked for beside the addresses now.
+- **What is shown is masked in the history** as a card's guests are (`guest_card.remember`); the question's words
+  go to the screen, not to the log.
+
+The replies while a guest card is up (F of the seventh review). 20 of its 89 lines that should leave the card up
+took it away, and the model then showed a new card: "I just pressed it", "it doesn't work", "nothing happens",
+"will it email them", "not yet", "no problem", "I am not at the computer", "I pressed the wrong button", "yes, Sara
+and Will". A list of lines about the card or its button (`card_answer._STAY`, in the five languages) is taken out
+of what was said before it is judged; what is left is still judged, so "not yet, make it 5 pm" is a change. A line
+about trouble with the button is answered with where the card is. "am" is a time of day only after a number. A
+guest's name that is also an everyday word (Will, May, Mark, ...) names the guest where it is written with a
+capital inside the line or stands where a name stands ("only Will", "not Will"), not in "ok I will" or "will it
+email them". A yes that names every guest of the card and nothing else is a yes (the card stays, and the user hears
+to press its button; nothing spoken approves). 4 of 39 change lines were dropped: "call it lunch", "put it in
+Outlook", "scrap that", "I changed my mind" take the card away now. The review's own probe, unchanged: none of the
+89 taken away, none of the 39 kept.
+
+The removals no test noticed (H: 12 of 69). Each has a test now that fails without the line: only a web address is
+a calendar's page; a form without a title is no event's form; a field whose name only holds the word "guests" is
+not the guests field; a mark nobody sees in a field's name does not hide it; the window reader's two uses of "the
+page's document first" go through two small helpers that a test calls (`_cut`, `_value_order`); the card's old box
+gives up the focus at once and tells the card nothing more. One line was taken out instead of tested: the card's
+`removeEventFilter` did nothing the emptied row list does not already do. The lock's three lines went with the lock.
+
+What this still does not cover, said plainly:
+
+- a click on something nobody can name (a point with no control read under it) that happens to save;
+- a guest shown by a name alone on a Save (not a Send): there is no address to compare with a card, so nothing is
+  asked; a Send there asks without names;
+- Enter in a place or description field that a calendar takes as Save;
+- pages the gate is not sure of: other calendars, a reading in which an open drop-down has dropped the document, a
+  Teams link written with `/_#/`, a form with neither its title nor any day or time in sight;
+- the cover is by time (ten minutes for that page and those guests), not by request;
+- a guests list of which only a part is in sight: the question names the part that is read.
+
+Tests first: `tests/test_guests_review8.py` (the question under the three settings, the card, the yes, the Send,
+the pages, through the live `act` tool and a screen job, the replies, the removals), and one more in
+`tests/test_guest_card_teardown.py`. The seventh review's probe files, copied and run unchanged: the four pages its
+route probe ended emailed on (side panel, split view, Outlook under a mail address, Teams with the title out of
+sight) end not emailed on all 90 runs; its six ordinary jobs all done; its 1,120 ordinary steps with none refused;
+its direct and Tab routes clean; its links refused.
+
+Checked on top of `main` at `98de845` (merged in, both sides kept), stand-ins only, nothing real: the whole suite as
+one process, 16,444 passed, 48 skipped, 6 failed. The six were in `tests/test_guests_review.py`, which still held
+the second review's rule that a yes naming every guest is a change; they now say what the eighth review asked for
+(the card stays; with a spoken yes switched on it is a change as before), and that file passes (109). The review's
+probes again after the merge: 242 passed, no run ends emailed. Each of 50 lines taken out one at a time fails a
+test. Strings 3,177, clean in five languages. Budgets untouched (catalogue 7,797 of 7,797, live instruction 25,176
+of 25,200). The real-app check was not run.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
