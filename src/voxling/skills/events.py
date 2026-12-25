@@ -1336,7 +1336,8 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     try:
         when = parse_when(str(args.get("when") or ""), NOW(), args.get("duration"))
         title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
-        app, _personal, why = pick(str(args.get("app") or "auto"), _said(ctx, title))
+        opened = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
+        app, _personal, why = pick(str(args.get("app") or "auto"), _said(ctx, title), str(opened.get(OFFERED) or ""))
         # Who they are: an address as it was said, else the user's own people list (``guests``). Nothing is guessed.
         people = guests.resolve(args["attendees"], lines=guests.said_lines(ctx))
         if not app or not people:

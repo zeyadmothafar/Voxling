@@ -219,7 +219,10 @@ FORM_APPS = (OUTLOOK_MEETING, TEAMS, TEAMS_CALENDAR, TEAMS_WEB, OUTLOOK_WEB)  # 
 
 
 @pytest.fixture(autouse=True)
-def no_page_was_read_yet():
+def no_page_was_read_yet(monkeypatch):
+    # The lock at Save is switched off since the seventh review (``tests/test_guests_review7.py`` pins that). Its code
+    # is kept for the question that is to take its place, and these tests keep it right: here it is on.
+    monkeypatch.setattr(guest_field, "SECOND_LOCK", True, raising=False)
     forget = getattr(guest_field, "forget", lambda: None)
     forget()
     guest_card.forget()
@@ -356,7 +359,7 @@ def test_the_act_tool_puts_no_guest_on_an_events_page(monkeypatch, how):
 
 
 @pytest.mark.parametrize("how", HOW)
-@pytest.mark.parametrize("line", ['click @"eve@example.com"', "press enter", "press ctrl v", "press e", "press tab"])
+@pytest.mark.parametrize("line", ['click @"eve@example.com"', "press enter", "press ctrl v", "press tab"])
 def test_the_act_tool_takes_no_entry_of_the_list_under_the_guests_field(monkeypatch, how, line):
     """The user typed the address themself, or it got there some other way: no step picks it, pastes or types on."""
     page = EventPage(typed=EVE)
@@ -392,9 +395,10 @@ def test_the_act_tool_does_not_answer_the_calendars_question_for_such_a_guest(mo
     assert not page.saved and not page.emailed and not asked and "no guest card" in told(outs[1])
 
 
-def approve(*addresses):
-    """A guest card with these people, its Yes button pressed, and the skill's own settling of it: the real way in."""
-    plan = G.found([G.Guest(a.split("@")[0].title(), a, G.GIVEN) for a in addresses], emails=True)
+def approve(*addresses, title="dummy event"):
+    """A guest card with these people for the event of this title (the made-up page's), its Yes button pressed, and the
+    skill's own settling of it: the real way in."""
+    plan = {**G.found([G.Guest(a.split("@")[0].title(), a, G.GIVEN) for a in addresses], emails=True), "title": title}
     guest_card.press(plan[G.TOKEN])
     return G.settle(plan)
 
@@ -513,13 +517,19 @@ def test_the_gate_refuses_a_guests_field_by_its_name_its_role_and_its_page(windo
 
     box, page = box_on(window, name, role)
     for cmd in (Command("type", raw="type", n=2, text=EVE), Command("type", raw="type", n=2, text="Eve"),
-                Command("press", raw="press enter", keys=("enter",)), Command("press", raw="press ctrl v", keys=("ctrl", "v")),
-                Command("press", raw="press e", keys=("e",)), Command("press", raw="press down", keys=("down",))):
+                Command("press", raw="press ctrl v", keys=("ctrl", "v"))):
         v = gate_says(window, box, cmd, page, **kw)
         assert (v.decision, v.reason) == ("deny", guest_field.FIELD), (name, cmd.raw)
+    # Since the seventh review: every other key is pressed, and Enter and Tab too while the box holds no typed text.
     for cmd in (Command("click", raw="click", n=2), Command("press", raw="press backspace", keys=("backspace",)),
-                Command("press", raw="press escape", keys=("escape",)), Command("type", raw="type", n=2, text="")):
+                Command("press", raw="press escape", keys=("escape",)), Command("type", raw="type", n=2, text=""),
+                Command("press", raw="press e", keys=("e",)), Command("press", raw="press down", keys=("down",)),
+                Command("press", raw="press enter", keys=("enter",)), Command("press", raw="press ctrl s", keys=("ctrl", "s"))):
         assert gate_says(window, box, cmd, page, **kw).decision != "deny", "looking at it and emptying it are no invitation"
+    held, page = box_on(window, name, role, value="ev")
+    for cmd in (Command("press", raw="press enter", keys=("enter",)), Command("press", raw="press tab", keys=("tab",))):
+        v = gate_says(window, held, cmd, page, **kw)
+        assert (v.decision, v.reason) == ("deny", guest_field.FIELD), (name, cmd.raw)
 
 
 @pytest.mark.parametrize("window, name", NOT_FIELDS)
@@ -614,17 +624,17 @@ def test_an_approval_is_kept_no_longer_than_a_press(monkeypatch):
     import time
 
     approve(SARA)
-    assert guest_card.approved() == {SARA}
+    assert guest_card.approved("dummy event") == {SARA}
     real = time.monotonic
     monkeypatch.setattr(guest_card.time, "monotonic", lambda: real() + guest_card.KEEP_S + 1)
-    assert guest_card.approved() == set()
+    assert guest_card.approved("dummy event") == set()
 
 
 def test_only_a_pressed_card_approves_an_address():
     plan = G.found([G.Guest("Eve", EVE, G.GIVEN)], emails=True)
     with pytest.raises(G.NotPressed):
-        G.settle(plan)
-    assert guest_card.approved() == set()
+        G.settle({**plan, "title": "dummy event"})
+    assert guest_card.approved("dummy event") == set()
 
 
 # --------------------------------------------------------------------------- (b) the skill hands no guest to a screen job

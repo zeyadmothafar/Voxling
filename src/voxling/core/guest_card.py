@@ -50,7 +50,8 @@ _answers: dict[str, tuple[float, dict[int, str]]] = {}
 _sealed: dict[str, float] = {}  # cards that a spoken yes approved as their question named them: nothing typed later counts
 # Cards whose own Yes button was pressed, until the skill takes the press (once): when, and what the card held then.
 _pressed: dict[str, tuple[float, dict[int, str]]] = {}
-_approved: dict[str, float] = {}  # the addresses a pressed card named (``approve``), for the gate's look at an event's page
+# The addresses a pressed card named, each with the event that card was for (``approve``): (address, the event's title).
+_approved: dict[tuple[str, str], float] = {}
 _cards: dict[str, tuple[float, str, str]] = {}  # a card's token -> (when, the event it is for, the request it is for)
 # What a card that was taken away leaves for the next card of the same event: (when, the request, who was on it, what
 # was typed on it by the words that were said for the guest).
@@ -122,24 +123,26 @@ def pressed(token: str) -> bool:
     return approval(token) is not None
 
 
-def approve(addresses: Any) -> None:
-    """The skill, at ``guests.settle``: these addresses were on a card whose Yes button was pressed. For the gate's second
-    lock (``guest_field.strangers``): an event's page that holds such an address may be saved by a job that goes on from
-    where the skill stopped. Kept as long as a press is (``KEEP_S``), for this run of the app only."""
-    now = time.monotonic()
+def approve(addresses: Any, event: str) -> None:
+    """The skill, at ``guests.settle``: these addresses were on a card for the event of this title, and its Yes button
+    was pressed. For a look at an event's page (``guest_field.strangers``): the page of THAT event that holds such an
+    address may be saved by a job that goes on from where the skill stopped. Kept as long as a press is (``KEEP_S``),
+    for this run of the app only. A card with no title approves nothing here."""
+    now, title = time.monotonic(), _flat(event)
     with _lock:
         _old(_approved, now)
         for address in addresses or ():
-            if str(address or "").strip():
-                _approved[str(address).strip().casefold()] = now
+            if title and str(address or "").strip():
+                _approved[(str(address).strip().casefold(), title)] = now
 
 
-def approved() -> set[str]:
-    """The addresses that a pressed guest card named, a short while ago."""
-    now = time.monotonic()
+def approved(event: str) -> set[str]:
+    """The addresses that a pressed guest card named for the event of this title, a short while ago. An approval is
+    for one event: the same address on another event's page was approved by nobody."""
+    now, title = time.monotonic(), _flat(event)
     with _lock:
         _old(_approved, now)
-        return set(_approved)
+        return {address for address, of in _approved if title and of == title}
 
 
 def take(token: str) -> dict[int, str]:

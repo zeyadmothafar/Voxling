@@ -50,13 +50,14 @@ draft releases.
   used to save a later minute or day). On the pages of Google Calendar,
   Outlook and Teams, which Voxling tells by the page's address or by the
   event's form in the app, a job on the screen does not type, paste, drag or
-  pick a guest, does not type through several fields with one text, and does
-  not save a page whose guest list holds an address that came since Voxling
-  first read it and that no card named. An event that already had guests is
-  saved as before, and ordinary work on those pages (a start time, a repeat
-  rule, a description) is not held up. Voxling does not open a calendar link
-  or a calendar file that carries guests. All of this under any setting;
-  on a page Voxling cannot tell for sure, the rule does nothing. A new
+  pick a guest in the guests field, and does not type through several fields
+  with one text that holds a Tab: it is sent to the calendar step and its
+  card instead. Voxling does not open a calendar link that carries guests.
+  This holds under any setting, and it is the direct route only: a guest who
+  gets onto a page some other way is not yet stopped when the page is saved.
+  Ordinary work on those pages (a description of several lines, a start
+  time, any key, saving an event that already has guests) is not held up,
+  and on a page Voxling cannot tell for sure the rule does nothing. A new
   guest for an event that is already in Teams or Outlook is not added for now:
   Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and
