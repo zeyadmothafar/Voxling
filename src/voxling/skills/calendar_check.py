@@ -84,6 +84,17 @@ WATCH_MARKS = 48  # marks of one look's timeline (``_Looker.note``), at most
 # the click stays, unreached, with its tests.
 SENT_CLICKS = False
 POSTED: Counter = Counter()  # the mouse messages that were posted, by kind: none while ``SENT_CLICKS`` is False
+# A key posted to a window (Space, for a button that has the keyboard focus) is not a click, and it is not sent either
+# while this is False, which it is. What it can not rule out: between the reading that says "the focus is on this very
+# button" and the app taking the key, the app may move its focus, and Space then goes to whatever has it (a space in a
+# text box, a press of another button). Never Enter: in a chat's box Enter sends what is written there. Only the
+# real-app check's own probe turns this on, for one trial, when it is run with --keys.
+SENT_KEYS = False
+KEYS_POSTED: Counter = Counter()  # the keys that were posted, by name: none while ``SENT_KEYS`` is False
+GAP_KEY_S = 0.12  # between the focus put on a button and the reading that has to find it there
+OWN_WAY_S = 0.9  # one more of a control's own actions (after the first): the window changes within this when it worked
+OWN_TRIES = 12  # so many of them at most for one Calendar button, its wrappers included
+LATE_S = 8.0  # after Teams was handed its Calendar link and nothing else opened the view: so long more for it to show
 CLICKS_AT = 3  # clicks sent to one place in one look, at most
 CLICKS_REQUEST = 4  # clicks sent in one request of the user's (a make and its looks, one check), whatever the places
 POINT_S = 0.25  # after the pointer was moved to a control: so long before anything is believed about what is there
@@ -1006,6 +1017,19 @@ def spot(reader: Any, page: Any, today: date, title: str, day: date, entry: Any,
     return Spot(title, view.unit, view.first, view.last, tuple(entry.screen_rect), others, hidden, at)
 
 
+def spot_on(reader: Any, page: Any, today: date, title: str, day: date, at: str = "") -> Spot | None:
+    """The ``Spot`` of the one event of that title, day and start as ``page`` shows it with nothing open: what a look
+    after Delete can be handed (``look``'s ``was``) by whoever looked at the calendar before Delete was asked for. None
+    when the page has no such event, more than one, or can prove nothing later (``spot``)."""
+    view = None if page.error else view_of(page, today)
+    if view is None:
+        return None
+    found = find_entry(page, view, title, day, at)
+    if found is None or found.kind != "found" or found.copies != 1:
+        return None
+    return spot(reader, page, today, title, day, found.item, [])
+
+
 # --------------------------------------------------------------------------- looking
 
 
@@ -1087,6 +1111,29 @@ def _post(target: int, what: str, at: int) -> bool:
     if not SENT_CLICKS:
         return False
     return _post_message(target, what, at)
+
+
+_KEYS = {"space": 0x20}
+_OWN_PATTERNS = (("toggle", "Toggle"), ("select", "SelectionItem"), ("open", "ExpandCollapse"))  # a way, and its action
+
+
+def _post_key(target: int, key: str) -> bool:
+    """One key (down and up) to window ``target`` of another program: only while ``SENT_KEYS`` allows it, which it
+    does not. The one function that can post a key. No modifier can be posted with it (a window reads Ctrl and Alt
+    from the keyboard itself, not from a message), so no shortcut is ever sent this way. Counted in ``KEYS_POSTED``."""
+    if not SENT_KEYS or sys.platform != "win32" or key not in _KEYS or not target:
+        return False
+    KEYS_POSTED[key] += 1
+    import ctypes
+    from ctypes import wintypes as W
+
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    u.MapVirtualKeyW.argtypes, u.MapVirtualKeyW.restype = [W.UINT, W.UINT], W.UINT
+    vk = _KEYS[key]
+    scan = int(u.MapVirtualKeyW(vk, 0)) & 0xFF
+    down = bool(u.PostMessageW(target, 0x0100, vk, 1 | (scan << 16)))
+    return bool(u.PostMessageW(target, 0x0101, vk, 1 | (scan << 16) | (1 << 30) | (1 << 31))) and down
 
 
 def _post_message(target: int, what: str, at: int) -> bool:
@@ -1227,6 +1274,73 @@ class WindowReader:
         got = self.uia.act(item, "expand")
         self.last_via = str(getattr(got, "via", "") or "")
         return True if got.ok else None if getattr(got, "sent", False) else False
+
+    def _own(self, item: Any, action: str) -> bool | None:
+        got = self.uia.act(item, action)
+        self.last_via = str(getattr(got, "via", "") or "")
+        return True if got.ok else None if getattr(got, "sent", False) else False
+
+    def toggle(self, item: Any) -> bool | None:
+        """The control's own Toggle, where it lists one (a button that stays pressed lists no Invoke in a Chromium
+        page). Answers as ``press`` does; False for a control that has no such action."""
+        return self._own(item, "toggle")
+
+    def select(self, item: Any) -> bool | None:
+        """The control's own Select (SelectionItem), where it lists one. Answers as ``press`` does."""
+        return self._own(item, "select")
+
+    def kin(self, item: Any) -> list[Any]:
+        """What wraps the control at its own place and what it wraps there (``UIAElements.kin``): reads only."""
+        try:
+            return list(self.uia.kin(item))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def patterns(self, item: Any) -> list[str]:
+        try:
+            return list(self.uia.patterns(item))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def key_names(self, item: Any) -> dict[str, str]:
+        """The keys the control itself says it takes (``UIAElements.key_names``): reads only."""
+        try:
+            return dict(self.uia.key_names(item))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def focus(self, item: Any) -> bool | None:
+        """The keyboard focus put on the control by UI Automation (its own SetFocus): no click, no key."""
+        return self._own(item, "focus")
+
+    def focused(self, item: Any) -> bool | None:
+        """Is the keyboard focus on this very control now? None when that can't be told."""
+        try:
+            return self.uia.has_focus(item)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def key(self, item: Any, key: str = "space") -> bool:
+        """NOT SENT while ``SENT_KEYS`` is False, which it is. Else: one key to the control's own window, and only
+        when a reading right before says that the keyboard focus is on this very control."""
+        self.last_why = ""
+        if not SENT_KEYS:
+            self.last_why = "off"
+            return False
+        if self.focused(item) is not True:
+            self.last_why = "focus"
+            return False
+        try:
+            target = int(self.uia.key_window(item) or 0)
+        except Exception:  # noqa: BLE001
+            target = 0
+        if not target:
+            self.last_why = "window"
+            return False
+        if self.focused(item) is not True:  # once more, as near to the key as a reading can be
+            self.last_why = "focus"
+            return False
+        return _post_key(target, key)
 
     def face(self, hwnd: int, page_only: bool | None = None) -> tuple[Counter, tuple] | None:
         """What a click must not find changed (``UIAElements.face``): the window's controls in view by kind and name,
@@ -1718,6 +1832,11 @@ class _Looker:
         out = ["press"]
         if what == "view" and callable(getattr(self.r, "expand", None)):
             out.append("open")  # the control's own "open", for a button that opens the list of views
+        if what == "calendar":
+            # The Calendar button's other own actions, each one where the control lists it: a button that stays
+            # pressed lists no Invoke in a Chromium page, and its default action answers "done" for nothing.
+            out += [way for way, name in (("toggle", "toggle"), ("select", "select"), ("open", "expand"))
+                    if callable(getattr(self.r, name, None))]
         if SENT_CLICKS and callable(getattr(self.r, "click", None)):
             out.append("click")
         first = _WORKED.get((self.app or "", what)) or ""
@@ -1786,7 +1905,7 @@ class _Looker:
         """Clicks sent in this request of the user's; in this look when no request is known."""
         return int(_REQUEST["sent"]) if _REQUEST["open"] else self.sent
 
-    def hit(self, item: Any, way: str) -> bool | None:
+    def hit(self, item: Any, way: str, target: Any = None) -> bool | None:
         """One press of a control of the calendar, the way asked. As ``WindowReader.press`` answers. Nothing is
         pressed or clicked while something is open over the calendar (``modal``): the look ends there (``_Held``).
         Every press of a look comes through here. A control is only pressed when it is one of the calendar's own, by
@@ -1808,7 +1927,15 @@ class _Looker:
             if refused:
                 f["press_held"] = refused
                 return False
-            got = self.r.expand(item) if way == "open" else self.r.press(item)
+            # ``target``: something that wraps the control at its own place, or that it wraps there (``kin``): judged
+            # as the control it belongs to, and acted on with one of its own actions.
+            act = {"press": "press", "open": "expand", "toggle": "toggle", "select": "select"}.get(way.split()[-1])
+            if way.split()[-1] == "key":
+                got = self._by_key(item)
+            elif act is None or not callable(getattr(self.r, act, None)):
+                return False
+            else:
+                got = getattr(self.r, act)(target if target is not None else item)
             if got is not False:
                 self.note(None)
             return got
@@ -1845,6 +1972,32 @@ class _Looker:
             held = str(getattr(self.r, "last_why", "") or "not sent")
         f["click_to"], f["click_held"] = "not sent", held
         return False
+
+    def _by_key(self, item: Any) -> bool | None:
+        """The keyboard for a button that takes none of its own actions: the focus put on it by UI Automation, and
+        Space posted to its window when two readings in a row say that the focus is on this very button. Not sent
+        while ``SENT_KEYS`` is False. False when it was not sent; ``key_held`` says why (a kind)."""
+        f = self.facts
+        if not SENT_KEYS or not all(callable(getattr(self.r, name, None)) for name in ("focus", "focused", "key")):
+            f["key_held"] = "off"
+            return False
+        if self.r.focus(item) is False:
+            f["key_held"] = "no focus"
+            return False
+        self.wait(GAP_KEY_S)
+        self.read()  # a fresh reading: nothing may have opened with the focus
+        kind = self.modal()
+        if kind:
+            f["held"] = kind
+            raise _Held(kind)
+        if self.r.focused(item) is not True:
+            f["key_held"] = "focus elsewhere"
+            return False
+        if not self.r.key(item, "space"):
+            f["key_held"] = str(getattr(self.r, "last_why", "") or "not sent")
+            return False
+        f["keys"] = f.get("keys", 0) + 1
+        return True
 
     def held_why(self) -> str:
         """Why a click was held back, for the answer: the user can close what is in the way and ask again."""
@@ -2112,7 +2265,9 @@ class _Looker:
             return False
         self.note(None)
         was = _shape(self.page)
-        shown = self.until(lambda: self.view is not None or bool(self.modal()), LINK_S)
+        # A Teams that was seen to show its calendar late for the link gets that time at once, with nothing pressed.
+        late = LATE_S if _WORKED.get((app, "link")) == "late" else 0.0
+        shown = self.until(lambda: self.view is not None or bool(self.modal()), LINK_S + min(late, max(0.0, self.left() - LINK_S - 1.0)))
         kind = self.modal()
         if kind:
             # Nothing was open when the link was handed, and something is now: Teams' own answer to the link (an
@@ -2136,7 +2291,11 @@ class _Looker:
         (the first two checks against it), as Gmail's attach button does. So the Teams app is first handed the
         Calendar's own link (``by_link``: nothing is pressed or clicked for it). Then each way gets ``WAY_S`` to change
         the window: the button's own action (whatever the control offers: Invoke, its default action, Select, Toggle,
-        Expand), on a second button too when the window has two that can be it. No click is sent to the window
+        Expand, each asked for by itself too: a press that the control answers "done" for is not tried further by
+        the hands), on a second button too when the window has two that can be it; then the same on what wraps the
+        button at its own place and on what it wraps there (``WindowReader.kin``). A Teams that was handed its link
+        and still shows no calendar is given ``LATE_S`` more at the end, with nothing pressed: its calendar's first
+        drawing took about ten seconds on 24 Dec 2026. No key is sent (``SENT_KEYS``). No click is sent to the window
         (``SENT_CLICKS``); where neither the link nor the button's own action opens the view, the look ends "not
         known" and says that it could not be opened without clicking. In a browser there is the button's own action
         only: the Calendar's own address would load Teams anew in the user's tab. A window that
@@ -2156,32 +2315,97 @@ class _Looker:
         tried: list[str] = []
         done: list[str] = []  # the ways that went through to the app
         changed = False
-        for way in self.ways("calendar"):
+        own = 0  # the control's other own actions that were tried, its wrappers' included
+
+        def one(button: Any, way: str, target: Any = None) -> bool:
+            """One way on one button: True when a calendar shows after it."""
+            nonlocal changed, own
+            was = _shape(self.page)
+            got = self.hit(button, way, target)
+            if way == "press":
+                f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
+                f["press_via"] = str(getattr(self.r, "last_via", "") or "?")
+            if got is False:
+                tried.append(f"{way}:{'held' if way == 'click' else 'refused'}")
+                return False
+            done.append(way)
+            if way not in ("press", "click"):
+                own += 1  # one that the control does not list costs nothing, and is not counted
+            first = min(WAY_S, OPEN_S) if way in ("press", "click") else OWN_WAY_S
+            if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), first) and self.view is None:
+                self.until(lambda: self.view is not None, OPEN_S)
+            if self.view is not None:
+                f.update(calendar_ways="+".join([*tried, f"{way}:view"]), calendar_way=way)
+                self.worked("calendar", way)
+                return True
+            changed = _changed(was, _shape(self.page))
+            tried.append(f"{way}:{'changed' if changed else 'same'}")
+            return False
+
+        remembered = _WORKED.get((self.app or "", "calendar")) or ""  # the way that opened it last in this app
+
+        def wrappers() -> bool:
+            """What wraps the button at its own place, and what it wraps there: a web page often draws one button as
+            a box in a box, and only one of them takes an action (the real Teams' Calendar button took the press of
+            UI Automation and did nothing, 24 and 25 Dec 2026). Each of them, by each of its own actions."""
+            found = calendar_buttons(self.page)
+            if not found or changed or not callable(getattr(self.r, "kin", None)) or self.left() < 1.0:
+                return False
+            button = found[0][0]
+            kin = list(self.r.kin(button))[:3]
+            f["calendar_kin"] = len(kin)
+            plans = [(n, act) for n in range(len(kin)) for act in ("press", "toggle", "select", "open")]
+            plans.sort(key=lambda plan: f"kin{plan[0]} {plan[1]}" != remembered)  # the one that worked last comes first
+            for n, act in plans:
+                if own >= OWN_TRIES or self.left() < 1.0 or changed:
+                    break
+                if one(button, f"kin{n} {act}", kin[n]):
+                    return True
+            return False
+
+        if remembered.startswith("kin") and wrappers():
+            return ""
+        order = self.ways("calendar")
+        if found and callable(getattr(self.r, "patterns", None)):
+            # A button that lists no Invoke answers "done" to a press and the page gets nothing (a button that stays
+            # pressed lists Toggle alone: Chrome, Edge and Brave, 25 Dec 2026). The actions it does list come first.
+            listed = set(self.r.patterns(found[0][0]))
+            f["calendar_lists"] = "+".join(sorted(listed)) or "none"
+            if listed and "Invoke" not in listed:
+                first = [way for way, name in _OWN_PATTERNS if name in listed]
+                order.sort(key=lambda way: (way != remembered, way not in first))  # the one that worked last stays first
+        for way in order:
             for index in (0, 1):
                 found = calendar_buttons(self.page)  # as the window has them now: what was read before may be gone
                 if index >= len(found) or self.left() < 1.0 or changed:
                     break
                 button, how = found[index]
-                was = _shape(self.page)
+                if way not in ("press", "click") and own >= OWN_TRIES:
+                    break
                 f.update(calendar_tries=len(tried) + 1, calendar_by=how, calendar_role=button.role,
                          calendar_in_view=button.n not in self.page.offscreen)
-                got = self.hit(button, way)
-                if way == "press":
-                    f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
-                    f["press_via"] = str(getattr(self.r, "last_via", "") or "?")
-                if got is False:
-                    tried.append(f"{way}:{'held' if way == 'click' else 'refused'}")
-                    continue
-                done.append(way)
-                if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), min(WAY_S, OPEN_S)) \
-                        and self.view is None:
-                    self.until(lambda: self.view is not None, OPEN_S)
-                if self.view is not None:
-                    f.update(calendar_ways="+".join([*tried, f"{way}:view"]), calendar_way=way)
-                    self.worked("calendar", way)
+                if one(button, way):
                     return ""
-                changed = _changed(was, _shape(self.page))
-                tried.append(f"{way}:{'changed' if changed else 'same'}")
+        if not remembered.startswith("kin") and wrappers():
+            return ""
+        found = calendar_buttons(self.page)
+        if found and not changed and SENT_KEYS and self.left() >= 1.5 and one(found[0][0], "key"):
+            return ""
+        if self.linked and f.get("calendar_link") in ("changed", "same") and self.left() >= 1.5:
+            # Teams was handed its Calendar link and has not shown a calendar yet. An app that draws its calendar
+            # for the first time takes its time: this much more, and nothing is pressed meanwhile.
+            began = time.monotonic()
+            self.until(lambda: self.view is not None or bool(self.modal()), min(LATE_S, self.left() - 1.0))
+            f["calendar_late_wait"] = round(time.monotonic() - began, 1)
+            kind = self.modal()
+            if kind:
+                f["held"] = kind
+                raise _Held(kind)
+            if self.view is not None:
+                f.update(calendar_ways="+".join([*tried, "late:view"]), calendar_way="late",
+                         calendar_late_s=round(time.monotonic() - began, 1))
+                _WORKED[(self.app or "", "link")] = "late"
+                return ""
         f.update(calendar_ways="+".join(tried), changed_after_press=changed)
         f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
         held = self.held_why()
@@ -2195,7 +2419,7 @@ class _Looker:
         if not done:
             return "its Calendar view could not be opened: the Calendar button could not be pressed" + held + (
                 "." + no_click if no_click else "")
-        how = " and ".join(dict.fromkeys("pressed" if way == "press" else "clicked" for way in done))
+        how = " and ".join(dict.fromkeys("clicked" if way == "click" else "pressed" for way in done))
         if not changed:
             return (f"its Calendar view did not open: its Calendar button was {how}, and the window stayed as it was" + held
                     + ("." + no_click if no_click else ""))
@@ -2825,10 +3049,11 @@ def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_on
 
 
 def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: float = 0.0, today: date | None = None,
-                  stop: threading.Event | None = None) -> tuple[Any, str]:
+                  stop: threading.Event | None = None, facts: dict[str, Any] | None = None) -> tuple[Any, str]:
     """The Calendar view of window ``hwnd``, opened with its own Calendar button when another view is showing, every way
     ``look`` has (``_Looker.open_calendar``). It goes to no day. (the page that shows the calendar, "") or (None, why
-    not). Never raises."""
+    not). Never raises. ``facts``: filled with the look's own facts (counts, kinds and states; how the view came to
+    show), for the real-app check."""
     looker = _Looker(reader, hwnd, "", today or events.NOW().date(), "", page_only=page_only,
                      seconds=seconds or 2 * WAY_S + OPEN_S + 2.0, fresh=False, today=today or events.NOW().date(),
                      stop=stop, show_only=True)
@@ -2854,6 +3079,8 @@ def show_calendar(reader: Any, hwnd: int, *, page_only: bool = False, seconds: f
         why = "the calendar could not be read"
     log.info("calendar view: %s in %.1f s (%s)", "not showing" if why else "showing", time.monotonic() - started,
              ", ".join(f"{k} {v}" for k, v in looker.facts.items()))
+    if facts is not None:
+        facts.update(looker.facts)
     return (None if why else looker.page), why
 
 

@@ -368,6 +368,20 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **Teams' Calendar from another view, without a click.** With Teams on its
+  Chat or Calls view a new event was saved and then "could not be seen on the
+  calendar": Teams' Calendar button answered a press and did nothing. In real
+  browsers a button that stays pressed takes its Toggle and ignores a press, so
+  Voxling now asks the Calendar button for each of its own actions (press,
+  Toggle, Select, Expand), does the same for the box around the button, and
+  gives a Teams that was handed its Calendar link more time to draw its
+  calendar. Still no mouse click and no key is sent. Not yet tried on the real
+  Teams.
+- **Deleting a Teams event answers Teams' question once.** Teams asks "Delete
+  event?" and Voxling pressed its Delete, then one more thing called Delete on
+  the page behind it, which Teams answered with an error, so a deletion that
+  had worked counted as doubtful. The answer is now the button beside the
+  question's own Cancel, and nothing else of that name is pressed after it.
 - **Voxling presses nothing in the calendar while something is open over it.**
   One press of the look went past that rule and reached the Calendar button
   behind an open dialog. Every press now goes through the same gate, which also

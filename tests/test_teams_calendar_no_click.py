@@ -57,7 +57,10 @@ def test_no_click_is_sent_and_the_switch_says_so_once():
     assert re.findall(r"^SENT_CLICKS\s*=.*$", source, re.M) == ["SENT_CLICKS = False"]  # set in one place, to this
     assert not re.search(r"\bSENT_CLICKS\s*=\s*True", source)
     poster = re.search(r"^def _post_message\(.*?(?=^def |^class )", source, re.M | re.S).group(0)
-    assert source.count("PostMessageW") == poster.count("PostMessageW") > 0  # in the one function that posts
+    keys = re.search(r"^def _post_key\(.*?(?=^def |^class )", source, re.M | re.S).group(0)
+    # a message is posted to another program's window in two functions only: one for the mouse, one for a key
+    assert source.count("PostMessageW") == poster.count("PostMessageW") + keys.count("PostMessageW")
+    assert poster.count("PostMessageW") > 0 and "POSTED[what] += 1" in poster
     only = source[source.index("def _post("):source.index("def _post_message(")]
     assert "if not SENT_CLICKS:\n        return False" in only and source.count("_post_message(") == 2  # ... called by one
 
@@ -78,13 +81,33 @@ def test_the_readers_click_answers_no_at_once_and_asks_the_app_nothing():
     assert reader.click(5, button) is False and reader.last_why == "off"
 
 
+def test_no_key_is_sent_either_and_its_switch_says_so_once():
+    """A key posted to a window is not a click, and it is off as well: only the real-app check's probe turns it on,
+    for its own trial. No modifier can be posted, so no shortcut is; and never Enter, which sends what is written
+    in a chat's box."""
+    assert cc.SENT_KEYS is False
+    posted = dict(cc.KEYS_POSTED)
+    source = inspect.getsource(cc)
+    assert re.findall(r"^SENT_KEYS\s*=.*$", source, re.M) == ["SENT_KEYS = False"]
+    assert not re.search(r"\bSENT_KEYS\s*=\s*True", source)
+    keys = re.search(r"^def _post_key\(.*?(?=^def |^class )", source, re.M | re.S).group(0)
+    assert keys.index("if not SENT_KEYS") < keys.index("KEYS_POSTED[key] += 1") < keys.index("PostMessageW(target")
+    assert cc._KEYS == {"space": 0x20} and source.count("_post_key(") == 2  # defined, and called by the reader's ``key``
+    assert cc._post_key(1234, "space") is False and cc._post_key(1234, "enter") is False and dict(cc.KEYS_POSTED) == posted
+    reader = cc.WindowReader.__new__(cc.WindowReader)
+    assert reader.key(Element(1, "button", "Calendar"), "space") is False and reader.last_why == "off"
+
+
 def test_a_look_has_one_way_to_press_a_control_its_own_action():
     looker = cc._Looker(App(Window([MADE], hwnd=5, kind="fields")), 5, TITLE, DAY, "19:00", page_only=False, seconds=5.0,
                         fresh=False, today=TODAY, stop=None)
     assert looker.read()
     assert [looker.ways(what) for what in ("calendar", "move", "view")] == [["press"]] * 3
     looker.r.expand = lambda item: False  # hands that know a control's own "open": for a control of the views alone
-    assert [looker.ways(what) for what in ("calendar", "move", "view")] == [["press"], ["press"], ["press", "open"]]
+    # ... and the Calendar button's other own actions too, each where the hands know it
+    assert [looker.ways(what) for what in ("calendar", "move", "view")] == [["press", "open"], ["press"], ["press", "open"]]
+    looker.r.toggle = looker.r.select = lambda item: False
+    assert looker.ways("calendar") == ["press", "toggle", "select", "open"] and looker.ways("move") == ["press"]
     cc._WORKED[(looker.app or "", "move")] = "click"  # what an older run remembered counts for nothing
     try:
         assert looker.ways("move") == ["press"]
@@ -200,9 +223,15 @@ def test_the_way_out_of_a_month_is_not_pressed_behind_something_that_is_open(mon
 def test_no_press_of_a_look_goes_past_the_gate():
     """Every press in the looker's own code is ``hit``'s: the reader's ``press`` is called in that one place."""
     source = inspect.getsource(cc._Looker)
-    assert source.count("self.r.press(") == 1 and "self.r.press(item)" in inspect.getsource(cc._Looker.hit)
-    assert source.count("self.r.expand(") == 1 and "self.r.expand(item)" in inspect.getsource(cc._Looker.hit)
+    # a control's own actions (press, open, toggle, select) are called in one place, by their name, in ``hit``
+    for name in ("press", "expand", "toggle", "select"):
+        assert f"self.r.{name}(" not in source, name
+    assert source.count("getattr(self.r, act)(") == 1 and "getattr(self.r, act)(" in inspect.getsource(cc._Looker.hit)
     assert source.count("self.r.click(") == 1 and "self.r.click(self.hwnd, item)" in inspect.getsource(cc._Looker.hit)
+    # the keyboard's steps only in ``_by_key``, which ``hit`` alone calls
+    for name in ("focus", "key"):
+        assert source.count(f"self.r.{name}(") == 1 and f"self.r.{name}(" in inspect.getsource(cc._Looker._by_key), name
+    assert source.count("self._by_key(") == 1 and "self._by_key(item)" in inspect.getsource(cc._Looker.hit)
 
 
 # =========================================================================== boxes that say nothing of what they are
