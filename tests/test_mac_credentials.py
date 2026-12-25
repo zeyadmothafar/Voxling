@@ -205,3 +205,21 @@ def test_failed_legacy_delete_keeps_current_key_authoritative(keychain, monkeypa
     with pytest.raises(OSError, match="Could not remove the secret"):
         store.set("openai", "")
     assert KeychainStore().get("openai") == "current-key"
+
+
+def test_a_look_whether_a_key_is_saved_reads_no_secret(keychain, monkeypatch):
+    store = KeychainStore()
+    asked = []
+
+    def look(query, result):
+        asked.append(dict(query))
+        found = (query["service"], query["account"]) in keychain.items
+        return (keychain.errSecSuccess if found else keychain.errSecItemNotFound), None
+
+    store.set("voxling", "vox_pretend")
+    monkeypatch.setattr(keychain, "SecItemCopyMatching", look)
+    assert store.has("voxling") and not store.has("gemini")
+    assert all(keychain.kSecReturnData not in query for query in asked) and asked[0]["service"] == "Voxling"
+    monkeypatch.setattr(keychain, "SecItemCopyMatching", lambda query, result: (-25308, None))
+    with pytest.raises(OSError):
+        store.has("voxling")

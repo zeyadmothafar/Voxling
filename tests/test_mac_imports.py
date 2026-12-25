@@ -58,6 +58,9 @@ assert jobs.match_local(event).compose_url.endswith("add=sara@example.com")
 assert "view=cm" in jobs.match_local("email Sara about lunch in Gmail").url
 assert jobs.match_local("summarize the top 3 news stories into Word").count == 3
 summaries.fetch_pages(())
+from voxling.mac import plan
+from voxling.ui import spending_window  # the plan's dates and percents
+assert plan.vendor("voxling", "vox_x") == "gemini" and plan.plan_words(None) == ""
 ctx = summaries.context(config.Settings(), "gemini", "fake")
 assert summarize.provider_for(ctx) and summarize.fast_provider_for(ctx)
 summary = summarize.Summary("Title", [{"style": "Normal", "text": "One line"}])

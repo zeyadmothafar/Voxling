@@ -65,6 +65,17 @@ class KeychainStore:
             pass
         raise OSError(join(N_("Could not read the saved secret from macOS Keychain."), _ACCESS_HINT))
 
+    def has(self, name: str) -> bool:
+        """Something is saved under ``name``. The secret is not read, so macOS has nothing to ask the user about."""
+        security = _security()
+        try:
+            status, _ = security.SecItemCopyMatching(_query(security, _check_name(name)), None)
+        except Exception:
+            status = None
+        if status not in (security.errSecSuccess, security.errSecItemNotFound):
+            raise OSError(join(N_("Could not read the saved secret from macOS Keychain."), _ACCESS_HINT))
+        return status == security.errSecSuccess
+
     def set(self, name: str, value: str) -> None:
         if not isinstance(value, str):
             raise TypeError("A secret must be text.")

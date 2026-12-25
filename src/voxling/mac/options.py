@@ -17,6 +17,7 @@ from ..core.text import N_
 from ..ui.i18n import tr
 from .control import ControlError, request_accessibility
 from .guide import MAX_CONTEXT_LENGTH
+from .plan import VOXLING
 from .shortcuts import input_monitoring_allowed, request_input_monitoring
 
 
@@ -38,6 +39,7 @@ class Options(QDialog):
         super().__init__(window)
         put = window.words.put
         self._change = window._save
+        self._chosen = lambda: window.provider.currentData()
         put(self.setWindowTitle, N_("Voxling settings"))
         self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
@@ -171,6 +173,10 @@ class Options(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._chosen() == VOXLING:
+            self.totals.setText(tr("With a Voxling key your plan's monthly allowance counts, not these limits. Choose API key "
+                                   "to see how much is used."))  # tr: "API key" is a button; use its translation
+            return
         try:
             summary = spending.ledger().summary()
         except OSError:
@@ -180,9 +186,13 @@ class Options(QDialog):
                                "call can exceed the limit.", today=f"{summary.today:.4f}", month=f"{summary.month:.4f}"))
 
     def limits(self):
+        if self._chosen() == VOXLING:
+            return SimpleNamespace(spend_limit_day=0.0, spend_limit_month=0.0)
         return SimpleNamespace(spend_limit_day=self.daily.value(), spend_limit_month=self.monthly.value())
 
     def limit_message(self):
+        if self._chosen() == VOXLING:
+            return ""
         try:
             status = spending.blocked(self.limits())
         except OSError:

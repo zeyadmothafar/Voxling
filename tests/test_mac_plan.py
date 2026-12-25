@@ -1,0 +1,302 @@
+"""The Voxling key on the Mac, against Voxling's service played on this PC: where the key goes, what a refusal says,
+and the window to paste it in. No real key, no Keychain and no address but this PC's."""
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QMessageBox, QPushButton
+
+from tests.mac_window import away
+from tests.voxling_service_fake import KEY, FakeService
+from voxling.core import service, spending, subscription
+from voxling.core.config import Settings
+from voxling.core.types import ProviderError
+from voxling.mac import generate, guide, jobs, live, plan, summaries, window
+from voxling.mac.actions import MacActionError
+from voxling.ui import i18n
+
+GOOGLE = "AIza" + "a" * 35
+
+
+class Keys(dict):
+    """A key store in memory, as ``KeychainStore`` is used."""
+
+    def get(self, name):
+        return super().get(name)
+
+    def has(self, name):
+        return name in self
+
+    set = dict.__setitem__
+
+    def delete(self, name):
+        self.pop(name, None)
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    """The service, and the only place anything can be sent to."""
+    real, asked = socket.getaddrinfo, []
+
+    def lookup(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name not in ("127.0.0.1", "localhost", None):
+            asked.append(name)
+            raise OSError("no other address in this test")
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(spending, "record", lambda *a, **k: None)
+    with FakeService() as fake:
+        monkeypatch.setattr(service, "_address", fake.url)
+        subscription.use_source(service.BackendSource())
+        fake.elsewhere = asked
+        yield fake
+    subscription.use_source(None)
+
+
+@pytest.fixture
+def qt():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    yield QApplication.instance() or QApplication([])
+    i18n.set_language("en")
+
+
+def wait_for(done, seconds=8.0):
+    end = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+def no_limits():
+    return SimpleNamespace(spend_limit_day=0.0, spend_limit_month=0.0)
+
+
+def talk(key, provider, monkeypatch):
+    """A conversation with no microphone or speaker: its events up to the first words, or to its end."""
+    sound = SimpleNamespace(start=lambda *a: None, stop=lambda: None, flush=lambda: None)
+    monkeypatch.setattr(live, "MicStream", lambda **kw: sound)
+    monkeypatch.setattr(live, "SpeakerStream", lambda: sound)
+    seen = []
+    conversation = live.LiveGuide(key, lambda *event: seen.append(event), provider=provider)
+
+    async def ready(event, backend, now):
+        conversation._connected = True
+        seen.append(("ready", type(backend).__name__))
+        conversation.stop()
+
+    monkeypatch.setattr(conversation, "_ready", ready)
+    asyncio.run(asyncio.wait_for(conversation.run(), 20))
+    return seen
+
+
+# --------------------------------------------------------------------------- where the key goes
+
+
+def test_every_way_to_a_model_goes_to_voxlings_service_only(cloud, monkeypatch, tmp_path):
+    answer = asyncio.run(guide.ask(KEY, "What is a tide?", provider="voxling"))
+    assert "works" in answer.text
+    assert generate.generate_image(KEY, "a boat", provider="voxling").startswith(b"\x89PNG")
+    with pytest.raises(MacActionError):  # the pretend service proposes no steps: asked, and nothing ran
+        asyncio.run(jobs.prepare_plan("tidy my desktop", "voxling", KEY, no_limits(), lambda: False))
+    pages = [{"title": "Tides", "text": "The moon pulls the sea. " * 30, "ok": True, "url": "https://example.com/a"}]
+    monkeypatch.setattr(summaries, "fetch_pages", lambda urls: pages)
+    ctx = summaries.context(Settings(spend_limit_day=0.01), "voxling", KEY)
+    assert ctx.settings.spend_limit_day == 0 and ctx.secrets.get("openai") is None
+    try:
+        summaries.make(("https://example.com/a",), tmp_path, ctx, "English", False, lambda: False)
+    except MacActionError:
+        pass  # what the pretend service says is no summary; it was asked
+    events = talk(KEY, "voxling", monkeypatch)
+    assert ("ready", "GeminiLiveBackend") in events, events
+
+    assert cloud.elsewhere == []
+    assert {key for _how, _path, key in cloud.seen} == {KEY}
+    paths = " ".join(path for _how, path, _key in cloud.seen)
+    assert "/interactions" in paths and "enerateContent" in paths and any(how == "LIVE" for how, _p, _k in cloud.seen)
+    assert KEY not in " ".join(cloud.bodies)
+
+
+@pytest.mark.parametrize("provider,key", [("openai", KEY), ("gemini", KEY), ("openai", "vox_cut"), ("voxling", GOOGLE),
+                                          ("voxling", "sk-something")])
+def test_a_key_in_the_wrong_place_is_sent_nowhere(cloud, monkeypatch, provider, key):
+    with pytest.raises(ProviderError):
+        asyncio.run(guide.ask(key, "Hello", provider=provider))
+    with pytest.raises(generate.ImageGenerationError):
+        generate.generate_image(key, "a boat", provider=provider)
+    with pytest.raises(MacActionError):
+        asyncio.run(jobs.prepare_plan("tidy my desktop", provider, key, no_limits(), lambda: False))
+    with pytest.raises(ProviderError):
+        summaries.context(Settings(), provider, key)
+    events = talk(key, provider, monkeypatch)
+    assert events[0][0] == "error" and key not in str(events)
+    assert cloud.seen == [] and cloud.elsewhere == []
+
+
+def test_a_key_of_ones_own_goes_where_it_always_went(cloud):
+    with pytest.raises(ProviderError):
+        asyncio.run(guide.ask(GOOGLE, "Hello", provider="gemini"))
+    assert cloud.seen == [] and set(cloud.elsewhere) == {"generativelanguage.googleapis.com"}
+
+
+# --------------------------------------------------------------------------- what a refusal says
+
+
+@pytest.mark.parametrize("code,words", [
+    ("voxling_allowance_used", "Choose API key to see the day it starts again."),
+    ("voxling_key_inactive", "Choose API key and press Manage subscription"),
+    ("voxling_key_unknown", "then choose API key and paste it."),
+])
+def test_a_refusal_says_what_to_do_on_a_mac_and_is_asked_once(cloud, monkeypatch, qt, code, words):
+    cloud.refuse = code
+    said = []
+    for ask in (lambda: asyncio.run(guide.ask(KEY, "Hello", provider="voxling")),
+                lambda: generate.generate_image(KEY, "a boat", provider="voxling"),
+                lambda: asyncio.run(jobs.prepare_plan("tidy my desktop", "voxling", KEY, no_limits(), lambda: False))):
+        before = len([1 for how, _p, _k in cloud.seen if how == "POST"])
+        with pytest.raises(Exception) as error:
+            ask()
+        said.append(str(error.value))
+        assert len([1 for how, _p, _k in cloud.seen if how == "POST"]) == before + 1
+    said.append(next(text for kind, text in talk(KEY, "voxling", monkeypatch) if kind == "error"))
+    for text in said:
+        assert words in text and "Settings > Your key" not in text and "Gemini" not in text and "Google" not in text, text
+        for language in ("ar", "es", "fr", "nl"):
+            i18n.set_language(language)
+            assert "Voxling key" not in i18n.tr(text) and "Choose" not in i18n.tr(text), i18n.tr(text)
+        i18n.set_language("en")
+
+
+def test_a_service_that_cannot_be_reached_names_no_other_service(cloud, monkeypatch):
+    monkeypatch.setattr(service, "_address", "http://127.0.0.1:9")
+    for ask in (lambda: asyncio.run(guide.ask(KEY, "Hello", provider="voxling")),
+                lambda: asyncio.run(jobs.prepare_plan("tidy my desktop", "voxling", KEY, no_limits(), lambda: False))):
+        with pytest.raises(Exception) as error:
+            ask()
+        assert "Voxling" in str(error.value) and "Google" not in str(error.value) and "Gemini" not in str(error.value)
+
+
+# --------------------------------------------------------------------------- the window
+
+
+def press(dialog, words):
+    next(b for b in dialog.findChildren(QPushButton) if b.text() == words).click()
+
+
+def test_a_key_is_checked_before_it_is_kept_and_the_plan_shows(cloud, qt):
+    store = Keys()
+    dialog = plan.VoxlingKey(None, store)
+    assert not dialog.save.isEnabled() and dialog.plan.text() == ""
+    dialog.field.setText("vox_" + "Wrong000" * 5)
+    dialog.save.click()
+    wait_for(lambda: dialog.field.isEnabled())
+    assert store == {} and dialog.saved is None and "does not know this key" in dialog.message.text()
+    dialog.field.setText(f"  {KEY}\n")
+    dialog.save.click()
+    wait_for(lambda: dialog.saved)
+    assert store == {"voxling": KEY} and dialog.field.text() == ""
+    assert dialog.message.text() == "It works. Your plan is Plus."
+    assert "25%" in dialog.plan.text() and "2027" in dialog.plan.text() and "$" not in dialog.plan.text()
+    assert KEY not in " ".join(label.text() for label in dialog.findChildren(QLabel))
+    press(dialog, "Manage subscription")
+    wait_for(lambda: "We sent a link" in dialog.message.text())
+    assert cloud.emails == 1
+    press(dialog, "Remove key")
+    assert store == {} and dialog.saved is False
+
+
+def test_an_answer_after_the_window_closed_keeps_no_key(cloud, qt, monkeypatch):
+    go, asked = threading.Event(), threading.Event()
+
+    def slow(key):
+        asked.set()
+        go.wait(5)
+        return "It works."
+
+    monkeypatch.setattr(service, "check_key", slow)
+    store = Keys()
+    dialog = plan.VoxlingKey(None, store)
+    dialog.field.setText(KEY)
+    dialog.save.click()
+    assert asked.wait(5)
+    dialog.reject()
+    go.set()
+    end = time.monotonic() + 0.3
+    while time.monotonic() < end:
+        qt.processEvents()
+    assert store == {} and dialog.saved is None
+
+
+def test_a_keychain_that_refuses_is_told(cloud, qt):
+    store = Keys()
+    store.set = lambda name, value: (_ for _ in ()).throw(OSError("locked"))
+    dialog = plan.VoxlingKey(None, store)
+    dialog.field.setText(KEY)
+    dialog.save.click()
+    wait_for(lambda: dialog.field.isEnabled())
+    assert dialog.saved is None and dialog.message.text() == plan.NOT_KEPT and dialog.field.text() == KEY
+
+
+@pytest.fixture
+def panel(qt, monkeypatch):
+    store = Keys(gemini=GOOGLE)
+    monkeypatch.setattr(window, "KeychainStore", lambda: store)
+    w = window.Window()
+    yield w
+    away(w)
+
+
+def test_voxling_is_chosen_at_the_start_only_when_its_key_is_saved(panel):
+    panel.use_saved_plan()
+    assert panel.provider.currentData() == "gemini"
+    panel.store.set("voxling", KEY)
+    panel.store.get = lambda name: pytest.fail("the key is not read for this")
+    panel.use_saved_plan()
+    assert panel.provider.currentData() == "voxling"
+
+
+def test_a_voxling_key_cannot_be_saved_as_another_services(panel, monkeypatch):
+    seen = []
+
+    def look(dialog):
+        field = dialog.findChild(QLineEdit)
+        save = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Save")
+        for text in (KEY, GOOGLE):
+            field.setText(text)
+            seen.append((save.isEnabled(), any(label.text() == plan.MISPLACED for label in dialog.findChildren(QLabel))))
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", look)
+    panel._key_dialog("gemini")
+    assert seen == [(False, True), (True, False)]
+
+
+def test_a_plan_has_no_limits_in_dollars_and_says_what_a_request_uses(panel, monkeypatch):
+    panel.options.daily.setValue(0.01)
+    monkeypatch.setattr(spending, "blocked", lambda limits: SimpleNamespace(period="day"))
+    panel.store.set("voxling", KEY)
+    assert panel._key("gemini") is None
+    assert "API charges may apply" in panel.notice.text()
+    panel.provider.setCurrentIndex(panel.provider.findData("voxling"))
+    assert panel._key("voxling") == KEY
+    assert "Voxling allowance" in panel.notice.text() and "API charges" not in panel.notice.text()
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or QMessageBox.No)
+    panel._generate("a boat")
+    assert "Voxling" in asked[0] and "allowance" in asked[0] and "API charges" not in asked[0]
+
+
+def test_a_conversation_with_a_plan_shows_no_dollars():
+    seen = []
+    conversation = live.LiveGuide(KEY, lambda *event: seen.append(event), provider="voxling")
+    usage = SimpleNamespace(cost_usd=lambda: 5.0, booked=True)
+    ended = asyncio.run(conversation._handle(SimpleNamespace(kind="usage", usage=usage), None, None, 0.0))
+    assert ended == "" and seen == []

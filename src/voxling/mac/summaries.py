@@ -15,9 +15,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
 
+from ..core.branding import is_subscriber
 from ..core.text import N_, fmt, fmt_n, join
 from .actions import MacActionError
 from .browser import BrowserError, BrowserRequest, browser_request_targets
+from .plan import VOXLING, vendor
 from .stories import _ARABIC_MARKS, _COUNT, _NUMBERS, _public_web_page, read_front_page, read_stories
 
 MAX_PAGES = 10
@@ -113,8 +115,11 @@ def context(settings, provider: str, key: str):
     """What the shared summary writer needs: the provider picked in the window, its key and the limits."""
     from ..brain.providers import info
 
-    chosen = replace(settings, provider=f"{provider}:{info(provider).default_model}", fast_provider="")
-    return SimpleNamespace(settings=chosen, secrets=SimpleNamespace(get=lambda name: key if name == provider else None))
+    engine = vendor(provider, key)
+    chosen = replace(settings, provider=f"{engine}:{info(engine).default_model}", fast_provider="")
+    if provider == VOXLING:  # a plan has its monthly allowance, not limits in dollars
+        chosen = replace(chosen, spend_limit_conversation=0.0, spend_limit_day=0.0, spend_limit_month=0.0)
+    return SimpleNamespace(settings=chosen, secrets=SimpleNamespace(get=lambda name: key if name in (engine, provider) else None))
 
 
 def _right_to_left(text: str) -> bool:
@@ -190,7 +195,9 @@ def make(urls: tuple[str, ...], folder: Path, ctx, language: str, separate: bool
         asyncio.run(_write([page for _i, page in readable], ctx, language, cancelled,
                            lambda n, summary: made.__setitem__(readable[n][0], summary)))
     except summarize.Unavailable:
-        raise MacActionError(N_("No summary could be written now. Check your key and your spending limits.")) from None
+        raise MacActionError(N_("No summary could be written now. Choose API key to check your Voxling plan.")  # tr: "API key" is a button; use its translation
+                             if is_subscriber(ctx.secrets) else
+                             N_("No summary could be written now. Check your key and your spending limits.")) from None
     saved: list[Path] = []
     unsaved = False
     written = [(made[i], urls[i]) for i in sorted(made)]

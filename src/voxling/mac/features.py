@@ -26,6 +26,7 @@ from .mail import MailDraft
 from .options import Options
 from .pages import export_pages, page_urls
 from .orb import VoiceOrbController
+from .plan import cost
 from .shortcuts import GlobalShortcuts
 from .stories import Stories
 from .summaries import Summaries, context, make
@@ -46,7 +47,7 @@ MODES = {
                        N_("Describe a job in your own words. The provider's planning model writes the steps, and you "
                           "approve each step before it runs. A plan can open apps, folders and web addresses, create "
                           "empty documents and prepare calendar and email drafts."), N_("Plan"),
-                       N_("The words of the job go to {p}. No photo or screen is sent. API charges may apply.")),
+                       N_("The words of the job go to {p}. No photo or screen is sent.")),
     N_("Find on screen"): (N_("Text to locate"),
                            N_("Type a label to locate it on your main display. For text recognition, allow Screen "
                               "Recording in Settings."), N_("Find"),
@@ -67,7 +68,7 @@ MODES = {
                            N_("Reads matching Safari tabs locally. No AI request.")),
     N_("Create image"): (N_("Describe an image"),
                          N_("Choose an aspect ratio and describe your image. Preview it before saving a PNG."),
-                         N_("Review"), N_("{p} generates one image. API charges may apply.")),
+                         N_("Review"), N_("{p} generates one image.")),
 }
 
 
@@ -145,16 +146,20 @@ class Features:
         if assistant:
             local, summarizes = self._local_kind(self.input.text().strip())
             title = tr("Review") if local else tr("Ask {p}", p=provider)
-            note = N_("Typed questions go to {p}. Voice uses {p}. API charges may apply.")
+            note = N_("Typed questions go to {p}. Voice uses {p}.")
             if local:
-                note = (N_("Voxling reads the pages and sends their text to {p}, after your yes. API charges may apply.")
+                note = (N_("Voxling reads the pages and sends their text to {p}, after your yes.")
                         if summarizes else
                         N_("This typed command stays on your Mac. No photo or screen is sent."))
             elif self.share.isChecked():
                 note = N_("One screenshot goes to {p} with text. Voice shares repeated frames with {p}.")
             elif self.attachment:
                 note = N_("One image will go to {p} with your typed question.")
+        costs = mode in ("Plan a job", "Create image") or assistant and (
+            summarizes if local else not self.share.isChecked() and not self.attachment)
         note = tr(note, p=provider)
+        if costs:
+            note += " " + tr(cost(self.provider.currentData()))
         if assistant and not local and self.options.include.isChecked():
             note += " " + tr("Your preferences will be included once with text.")
         self.submit.setText(title)
@@ -370,13 +375,14 @@ class Features:
         n = len(found)
         if n == 1:
             text = fmt("Read this web page, send its text to {service} for a summary and save it as a new Word file in "
-                       "{folder}? API charges may apply.", service=service, folder=folder)
+                       "{folder}?", service=service, folder=folder)
         elif request.separate:
             text = fmt("Read these web pages, send their text to {service} for summaries and save each one as a new Word file "
-                       "in {folder}? API charges may apply.", service=service, folder=folder)
+                       "in {folder}?", service=service, folder=folder)
         else:
             text = fmt("Read these web pages, send their text to {service} for summaries and save them in one new Word file "
-                       "in {folder}? API charges may apply.", service=service, folder=folder)
+                       "in {folder}?", service=service, folder=folder)
+        text = join(text, cost(code))
         if n < request.count:
             text = join(fmt("Voxling found {found} of {n} links on this page.", found=n, n=request.count), text)
         if not self._confirm(N_("Summaries in Word"), text,
@@ -537,8 +543,8 @@ class Features:
     def _generate(self, prompt):
         name, code, ratio = self.provider.currentText(), self.provider.currentData(), self.ratio.currentText()
         if not self._confirm(N_("Generate one image"),
-                             fmt("Send this prompt to {service} for one {ratio} image? API charges may apply.",
-                                 service=name, ratio=ratio)):
+                             join(fmt("Send this prompt to {service} for one {ratio} image?", service=name, ratio=ratio),
+                                  cost(code))):
             return
         key = self._key(code)
         if key:

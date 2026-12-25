@@ -17,7 +17,7 @@ from ..brain.live.prompt import (
     named_languages, spoken_language,
 )
 from ..brain.live.spoken import SpokenWords
-from ..brain.stall import run_blocking, within
+from ..brain.stall import look, run_blocking, within
 from ..core import spending
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt
@@ -25,6 +25,7 @@ from ..core.types import Frame, ProviderError
 from ..voice.echo import EchoCanceller, SmartDetector
 from ..voice.judge import make_judge
 from ..voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
+from .plan import VOXLING, here, vendor as vendor_for
 from .sounds import Sounds, asks
 
 SILENCE_S = 60.0
@@ -47,7 +48,7 @@ STOPPED = N_("Conversation stopped.")
 NO_ANSWER = N_("No answer yet. Check your internet connection and try again.")
 WRONG_LANGUAGE = N_("Voxling kept answering in the wrong language, so you didn't hear it.")
 NOT_HEARD = N_("I could not hear that. Please say it again.")
-LIVE_PROVIDERS = {"gemini": "Gemini Live", "openai": "OpenAI Realtime"}
+LIVE_PROVIDERS = {"gemini": "Gemini Live", "openai": "OpenAI Realtime", "voxling": "Voxling"}
 LANGUAGE_CODES = {name.casefold(): code for code, name in LANGUAGE_NAMES.items()}
 MIC_ERROR = (
     N_("The microphone is unavailable. Check System Settings > Sound > Input and "
@@ -180,12 +181,18 @@ class LiveGuide:
             self._on_event("status", N_("Conversation ended."))
             return
         if not self._key:
-            vendor = "OpenAI" if self._provider == "openai" else "Gemini"
+            vendor = {"openai": "OpenAI", VOXLING: "Voxling"}.get(self._provider, "Gemini")
             self._on_event("error", fmt("Add a {service} API key before starting a conversation.", service=vendor))
             self._on_event("status", N_("Conversation ended."))
             return
 
         remember_secret(self._key)
+        try:
+            engine = vendor_for(self._provider, self._key)
+        except ProviderError as exc:
+            self._on_event("error", str(exc))
+            self._on_event("status", N_("Conversation ended."))
+            return
         loop = asyncio.get_running_loop()
         stop_signal = asyncio.Event()
         self._wake_stop = lambda: loop.call_soon_threadsafe(stop_signal.set)
@@ -193,7 +200,7 @@ class LiveGuide:
             stop_signal.set()
 
         self._on_event("status", fmt("Connecting to {service}.", service=self._service))
-        if self._provider == "openai":
+        if engine == "openai":
             backend = OpenAIRealtimeBackend(api_key=self._key, language=self._language_code)
         else:
             backend = GeminiLiveBackend(
@@ -397,7 +404,7 @@ class LiveGuide:
             if self._connected:
                 generation = self._connection_generation
                 try:
-                    frame = await run_blocking(capture, limit_s=CAPTURE_S, name="mac-live-screen")
+                    frame = await look(capture, limit_s=CAPTURE_S, name="mac-live-screen")
                 except Exception:
                     self._on_event("status", N_("Screen sharing stopped. Voice can continue."))
                     return
@@ -412,7 +419,7 @@ class LiveGuide:
             await asyncio.sleep(interval)
 
     def _provider_error(self, message: str, hint: str = "") -> None:
-        error = scrub(" ".join(part for part in (message, hint) if part))
+        error = scrub(" ".join(part for part in (message, here(hint)) if part))
         if self._key:
             error = error.replace(self._key, "[redacted]")
         self._on_event("error", error or f"The {self._service} connection hit a problem.")
@@ -789,6 +796,8 @@ class LiveGuide:
         elif kind == "usage" and event.usage is not None:
             cost = event.usage.cost_usd()
             self._book_usage(backend, event.usage, cost)
+            if self._provider == VOXLING:  # a plan has its monthly allowance: no dollars to show or to stop at
+                return ""
             self._cost = round(self._cost + cost, 12)
             self._on_event("usage", fmt("Estimated cost ${usd}", usd=f"{self._cost:.4f}"))
             if self._cost >= COST_LIMIT_USD:

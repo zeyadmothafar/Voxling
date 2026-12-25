@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+from tests.mac_window import away
 from voxling.brain.live import job_worker
 from voxling.core import config, safe_file, spending
 from voxling.core.types import Usage
@@ -39,9 +40,7 @@ def panel(monkeypatch):
     app.processEvents()
     yield w
     i18n.set_language("en")
-    w.shutdown()
-    w.close()
-    app.processEvents()
+    away(w)
 
 
 @pytest.fixture

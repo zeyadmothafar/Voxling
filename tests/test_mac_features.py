@@ -11,6 +11,7 @@ from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from tests.mac_window import away
 from voxling.connections.catalog import curated
 from voxling.connections.policy import ToolFacts
 from voxling.core import config, spending
@@ -32,9 +33,7 @@ def panel(monkeypatch):
     app.processEvents()
     yield w
     i18n.set_language("en")
-    w.shutdown()
-    w.close()
-    app.processEvents()
+    away(w)
 
 
 def finish(w):

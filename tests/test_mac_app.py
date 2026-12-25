@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from tests.mac_window import away
 from voxling import __main__ as entry
 from voxling.core.types import Display, Frame, ProviderError
 from voxling.mac import app, guide, jobs, window, work
@@ -35,9 +36,7 @@ def panel(qt, monkeypatch):
     qt.processEvents()
     yield w
     i18n.set_language("en")
-    w.shutdown()
-    w.close()
-    qt.processEvents()
+    away(w)
 
 
 def wait_for(qt, predicate):
