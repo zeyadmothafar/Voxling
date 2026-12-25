@@ -39,6 +39,10 @@ SEND = {"en": "Send", "es": "Enviar", "fr": "Envoyer", "nl": "Verzenden", "ar": 
 SEND_AFTER_S = 0.1
 
 
+REAL_QUESTION = ("Discard changes", "Are you sure you want to discard changes to this event?", "OK", "Cancel")
+OTHER_QUESTION = ("Discard your changes?", "Discard", "Keep editing")
+
+
 class GuestWindow(TeamsWindow):
     """``guests``: the people already in the events, by the event's title. ``known``: address -> name of the ones the
     list under the field offers by name. ``offers``: other people whom the list offers for whatever is typed. ``lists``:
@@ -57,6 +61,7 @@ class GuestWindow(TeamsWindow):
     "field" or its "button".
     ``hides``: when that dialog hides the form behind it: "at once"; "late", a moment after its fields show (the third real run, 26 Dec
     2026); or "never": then only ``dialogs`` tells that it is open.
+    ``asks_by``: what the question about unsaved changes says and offers: as the real one (26 Dec 2026), with an OK and a Cancel.
     ``dmy``: English dates with the day first ("8/1/2027"), as a Windows set that way has them. ``sticks``: Escape does not shut the
     dialog with the times; "keys": but it shuts when the focus goes to the app's own Calendar button beside it. ``lists_first``: so many lists are open in it, and each takes an Escape. ``unfolds``: what opening the button with
     the day and the times shows: "dialog" (as above), "beside" (its fields, under it), "instead" (its fields
@@ -68,7 +73,7 @@ class GuestWindow(TeamsWindow):
     MADE = False  # what ``made`` is when it is not said: the tests run with both
 
     def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, unfolds="dialog", lags=False, shown_only="",
-                 dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30, hides="at once",
+                 dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30, hides="at once", asks_by=REAL_QUESTION,
                  keeps_day=("tab", "list"), month_shuts=("escape", "field", "button"),
                  strays=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
@@ -85,6 +90,7 @@ class GuestWindow(TeamsWindow):
         self.dmy, self.sticks, self.lists_first = dmy, sticks, lists_first
         self.strays_to = None  # the day that the page takes for whatever is put in
         self.keeps, self.list_by, self.shuts_itself, self.steps = tuple(keeps), list_by, shuts_itself, steps
+        self.asks_by = asks_by
         self.keeps_day, self.month_shuts = tuple(keeps_day), tuple(month_shuts)
         self.hides, self.over_at = hides, 0.0  # when the dialog opened
         self.list_of, self.kept = "", {}  # the field whose list is open; the form as the dialog found it, or was told to keep it
@@ -164,8 +170,9 @@ class GuestWindow(TeamsWindow):
                 return rows
             over = rows
         if self.throwing and self.made and self.unfolds == "dialog":
-            return [("text", "Discard your changes?", "", (600, 300, 300, 30), "ask"),
-                    ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
+            *texts, yes, no = self.asks_by
+            return [*(("text", t, "", (600, 270 + 30 * i, 300, 30), "ask") for i, t in enumerate(texts)),
+                    ("button", yes, "", (600, 340, 80, 30), "discard"), ("button", no, "", (700, 340, 100, 30), "keep")]
         box, send, close = NAMES[self.lang]
         title = next(r for r in super()._form() if r[4] == "title")
         if self.reading:

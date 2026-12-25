@@ -76,6 +76,19 @@ _SHUT = _w("close|back|go back", "إغلاق|رجوع", "cerrar|atrás|volver", 
 _DISCARD = _w("discard|discard changes|don't save|don’t save|leave without saving", "تجاهل|تجاهل التغييرات|عدم الحفظ",
               "descartar|descartar cambios|no guardar", "ignorer|ignorer les modifications|ne pas enregistrer",
               "negeren|wijzigingen negeren|niet opslaan")
+# The real question (the fifth real run, 26 Dec 2026) has no such button: "Discard changes", "Are you sure you want to discard changes to
+# this event?", OK and Cancel. An OK is that answer only beside its own words (``discard_question``). The other languages' words are
+# not from the real Teams: where they are others, nothing is answered.
+OK = _w("ok|okay", "موافق", "aceptar", "ok|d'accord", "ok")
+CANCEL = _w("cancel", "إلغاء", "cancelar", "annuler", "annuleren")
+_THROWS = (r"discard (?:your |the |these )?changes|descartar (?:los |tus |sus )?cambios|"
+           r"(?:ignorer|abandonner|annuler) (?:les |vos )?modifications|(?:de |uw |je )?wijzigingen (?:negeren|verwijderen|annuleren)|"
+           r"(?:تجاهل|الغاء) (?:هذه )?التغييرات")
+_ASKS_DISCARD = re.compile(
+    rf"(?:(?:are you sure you want to|do you want to|(?:estas|esta) seguro de que (?:quieres|quiere|desea|deseas)|"
+    rf"(?:voulez-vous|etes-vous sur de vouloir)|(?:weet u|weet je) zeker dat (?:u|je)|هل (?:انت متاكد من|تريد)(?: انك تريد)?) )?"
+    rf"(?:{_THROWS})(?: (?:to|in|of) this (?:event|meeting)| (?:en|de) (?:este|esta) (?:evento|reunion)| (?:de|a) cet evenement|"
+    rf" (?:in|van) deze gebeurtenis| wilt| علي هذا الحدث| في هذا الحدث)?")
 _OPTIONAL = re.compile(r"optional|opcional|facultatif|optionele|اختياري")
 # The form of an event that repeats says so. Not the bare "Repeat" or "Does not repeat", which every form has.
 _REPEATS = re.compile(
@@ -85,6 +98,16 @@ _REPEATS = re.compile(
     r"يتكرر كل|تحرير السلسله|عرض السلسله)(?!\w)")
 _ENTRY = ("row", "menuitem")  # an entry of a list reads as a row (``google_calendar.Page.offered``)
 _BOXES = ("field", "combobox", "document")
+
+
+def discard_question(items: list[Any]) -> tuple[Any, Any] | None:
+    """(what throws the changes away, what goes back to the form) of Teams' own question with an OK and a Cancel; None for any
+    other: its own text has to ask that, and there has to be one of each. The caller sees to it that a dialog is open."""
+    texts = [ch.normalize(str(i.name or "")).strip(" .?!؟¿") for i in items if i.role == "text"]
+    if not any(_ASKS_DISCARD.fullmatch(t) for t in texts):
+        return None
+    ok, cancel = ([i for i in items if i.role == "button" and i.enabled and ch._flat(i.name) in names] for names in (OK, CANCEL))
+    return (ok[0], cancel[0]) if len(ok) == len(cancel) == 1 else None
 
 
 class Hands(gc.Hands):
@@ -516,7 +539,7 @@ class Event(ch._Window):
 
     def leave(self) -> str:
         """The form shut with nothing saved, by its own Close or Discard: "" when it is gone, else how it was left. It
-        answers one question only, the app's "discard the changes?", with its Discard."""
+        answers one question only, the app's "discard the changes?", with its Discard, or its OK (``discard_question``)."""
         if self.form_before is None:
             return ""
 
@@ -533,6 +556,8 @@ class Event(ch._Window):
                 hits = [i for i in self.new(now, self.form_before) if i.role == "button" and i.enabled and ch._flat(i.name) in names]
                 asked = {id(i) for i in self.fresh(now, seen)} if seen else set()
                 hit = next((i for i in hits if id(i) in asked), None) or (hits[0] if hits else None)  # its question's own first
+                question = discard_question(now) if self.dialog_open() else None
+                hit = question[0] if question is not None else hit
                 seen = Counter((i.role, i.name) for i in now)
                 if hit is None or self.hands.press(hit) is False:
                     continue

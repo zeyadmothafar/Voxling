@@ -15,8 +15,8 @@ updated.
 
 ## 2026-12-25: An event that is already in Teams could not be moved
 Status: a new time on the same day, and a new length, are done by a way that kept a time in the real Teams; a move that was saved has not been seen there yet. A new DAY is
-not done yet: Voxling says so and saves nothing. On the branch `claude/teams-add-guest-28dbba`. Four real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
-`f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
+not done yet: Voxling says so and saves nothing. On the branch `claude/teams-add-guest-28dbba`. Five real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
+`f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`; 02:27, at `ace4c2c`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
 it keep a time was found by the fourth: Enter or Tab in the field, or a pick in its list. After it, the same groups of tests: 61 files,
 5,011 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; four more tests were added after that and pass. The whole suite was not run.
 After the third one, the same groups of tests: 61 files, 4,966 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
@@ -60,7 +60,7 @@ that was filled was written over when the field before it was left; it is now fi
 them the real check's) were each switched off in a copy of the code. A test failed for 51; the other two both look for people in the form,
 and a test fails when both are off.
 
-**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 23) makes its own event with no guests,
+**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 24) makes its own event with no guests,
 tries what makes the dialog keep a time (below), and when something does, moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
 the opened day and time controls are. It can press Save once for each move, only after it has itself read its own title and the new start in the
 form. A Send, any other event and any other text are refused (`tests/test_real_check_teams_move.py`).
@@ -124,6 +124,16 @@ be deleted. It stands on 9 January 2027 at 19:00, for the owner to delete. Chang
 - A step that leaves the form open is followed by `app_shut`, which shuts it without saving, also without a flag, only when its title is that run's own. Then the event is deleted.
 - The button beside a time field opens its list in the real Teams, not the field itself: it is used first.
 Twenty-three more rules were each switched off in a copy; a test failed for 22. Not covered: a step of the check that its clock ended must not reset what the next step uses.
+
+**The fifth real check** (26 Dec 2026, 02:27) stopped at its first step. The small month, the box and the form that the fourth run had left were shut in that order, and Close
+brought up Teams' own question, which nothing here knew: "Discard changes", "Are you sure you want to discard changes to this event?", with OK and Cancel. No event was made.
+Changed:
+- That question is known now, by its own words together with exactly one OK and one Cancel, in a window that says a dialog is open. OK throws the changes away, Cancel goes back
+  to the form. An OK beside any other words is never pressed. The words in the other four languages are a guess; where they are others, nothing is pressed.
+- The check (version 24) reads the question itself before it lets an OK through: over the form of its own event of that run, or after Cancel, once the form's title read as its own.
+- The practice page asks as the real one does. Before, it had a Discard button, which the real one has not.
+After it, the same groups of tests: 61 files, 5,054 passed, 18 skipped, none failed. Ten more rules were each switched off in a copy; a test failed for every
+one, for one of them after a test was added. The whole suite and the real browsers were not run again.
 
 **What is next.** Run the check, then put the ways that kept a day in `DAY_WAYS`.
 

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.teams_guest_page import GuestWindow
+from tests.teams_guest_page import OTHER_QUESTION, REAL_QUESTION, GuestWindow
 from tests.test_calendar_check import at
 from tests.test_real_check_teams_calendar import DAY, THEIRS, TODAY, Both, fast, load, wire  # noqa: F401
 from tests.test_teams_calendar import Window
@@ -471,9 +471,12 @@ def test_a_small_month_over_the_box_an_earlier_run_left_is_shut_first(monkeypatc
     assert steps["app_gone"]["state"] == "ok" and window.entries == [THEIRS, mine] and not result["refused"]
 
 
-def test_the_question_about_the_checks_own_form_is_answered_with_discard(monkeypatch, tmp_path):
-    window, mine = open_already(asks=True)
-    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+@pytest.mark.parametrize("asks_by", [REAL_QUESTION, OTHER_QUESTION])
+@pytest.mark.parametrize("how", [{"move": True}, {"move": True, "shut_left": True}])
+def test_the_question_about_the_checks_own_form_is_answered_with_discard(monkeypatch, tmp_path, asks_by, how):
+    window, mine = open_already(asks=True, asks_by=asks_by)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, **how)
+    assert not result["refused"] and steps["app_move"]["state"] == "ok"
     assert steps["app_dialog"]["facts"]["did"] == ["keep editing", "close", "discard"] and steps["app_gone"]["state"] == "ok"
     assert window.entries == [THEIRS, mine] and result["left_behind"] == []
 
@@ -500,6 +503,44 @@ def test_a_dialog_nobody_knows_is_left_alone(monkeypatch, tmp_path):
     _mod, _result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
     assert steps["app_dialog"]["state"] == "blocked" and "does not know" in steps["app_dialog"]["facts"]["why"]
     assert not window.pressed and not window.done and list(steps)[-1] == "app_dialog"
+
+
+def test_an_ok_beside_other_words_is_left_alone(monkeypatch, tmp_path):
+    window, _mine = open_already(asks=True, asks_by=("Cancel this event?", "OK", "Cancel"))
+    _mod, _result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["state"] == "blocked" and steps["app_dialog"]["facts"]["did"] == [] and not window.done
+
+
+def test_the_guard_presses_an_ok_only_for_that_question(monkeypatch):
+    """Whatever asks for it: the check reads the question itself, and whose form it is over has to be known."""
+    from collections import Counter
+
+    mod, pressed = load(), []
+    window = Page([THEIRS], hwnd=5, dmy=True)
+    window.put("Voxling test AB12CD", DAY, 1140, 1200, editing=at(DAY, "19:00", "20:00", "Voxling test AB12CD"))
+    window.throwing = True
+    inner = SimpleNamespace(page=window.page, dialogs=window.dialogs, press=lambda i: pressed.append(i.name) or True)
+    check = SimpleNamespace(step_open="s", refused=Counter(), move_open={}, left_form={"on": True, "hwnd": 5}, tabs_before={}, acts={}, spent={},
+                            today=TODAY, probe=False, trail=[], move_save=False, guest_open="", titles=lambda: [])
+    guard = mod.Guard(check, inner)
+    monkeypatch.setattr(guard, "_trail", lambda *_a: None)
+    token = mod.STEP.set("s")
+    try:
+        ok = next(i for i in window.page().items if i.name == "OK")
+        assert not guard.press(ok)  # it is not known whose form it is
+        check.left_form["own"] = True
+        assert guard.press(ok) and pressed == ["OK"]
+        window.asks_by = ("Send it?", "OK", "Cancel")
+        assert not guard.press(ok)
+        window.asks_by = REAL_QUESTION
+        window.dialogs = inner.dialogs = lambda *_a: []
+        assert not guard.press(ok)
+        check.left_form, check.move_open = {}, {"title": "Voxling test AB12CD", "old": datetime(2027, 1, 7, 19), "start": datetime(2027, 1, 7, 20), "hwnd": 5}
+        assert not guard.press(ok)
+        inner.dialogs = lambda *_a: [(1, 1, 2, 2)]
+        assert guard.press(ok) and pressed == ["OK", "OK"]
+    finally:
+        mod.STEP.reset(token)
 
 
 def test_a_box_that_does_not_shut_ends_the_run(monkeypatch, tmp_path):
