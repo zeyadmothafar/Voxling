@@ -68,6 +68,8 @@ OPEN_S = 2.5  # the event's card or page opening
 GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
 GAP_S = 0.15  # between two reads while something opens
 DOUBT_S = 1.5  # an answer whose press raised: its question gets this long to close before it counts as unanswered
+CARD_S = 0.6  # an event's card that has just opened: read until two readings show the same, for so long at most
+CARD_DRIFT = 12  # pixels a card's control may be from where it was read, against its event, and still be that control
 FORM_S = 6.0
 FILL_S = 1.5  # a field showing the text that was put in it
 
@@ -129,6 +131,7 @@ _ALL = _words("all events|all events in the series|the series|series|entire seri
               "alle gebeurtenissen|alle gebeurtenissen in de reeks|de reeks|reeks|de hele reeks")
 _AGREE = _words("yes|ok|delete|remove|confirm|continue", "نعم|موافق|حذف|إزالة|تأكيد|متابعة", "sí|aceptar|eliminar|borrar|confirmar|continuar",
                 "oui|ok|supprimer|confirmer|continuer", "ja|ok|verwijderen|bevestigen|doorgaan") | _DELETE
+_CARD_CONTROLS = _DELETE | _CANCEL | _CANCEL_SHORT | _MORE | _EDIT | _OPEN  # what Voxling may press on an event's card
 _KEEP = _words("no|cancel|don't delete|do not delete|keep|keep event|keep meeting|don't cancel|go back|close|dismiss",
                "لا|إلغاء|عدم الحذف|إغلاق|الاحتفاظ بالاجتماع|رجوع", "no|cancelar|no eliminar|cerrar|conservar",
                "non|annuler|ne pas supprimer|fermer|conserver", "nee|annuleren|niet verwijderen|sluiten|behouden")
@@ -214,6 +217,7 @@ class _Window:
     doubt: bool = False  # one of those raised an error: it may have worked or not
     unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
     was: cc.Spot | None = None  # the event at its place and the calendar around it, before Delete was pressed
+    card_seen: tuple[int, int] = (0, 0)  # of the card as it was read before: how much of it the last reading had
 
     def __post_init__(self) -> None:
         self.end = time.monotonic() + (self.seconds or ACT_S)
@@ -295,18 +299,23 @@ class _Window:
             still = self._still_open(items, entry)
             if still:
                 return still
+            if self.card_seen[1] and not last:  # counts only: how much of the card that was read is there now
+                log.info("%s: the event's card is not open as it was read (%d of %d of it): the event is pressed for it",
+                         NAME, *self.card_seen)
             before = self.keys(items)
             self.press(entry, "the event")
             fresh = self.until(lambda now, b=before, e=entry: self._opened(now, b, e), OPEN_S)
             if fresh and not self._renaming(fresh, entry):
+                fresh = self._settled(fresh, before)
                 if not any(cc.title_in(i.name, self.title) for i in fresh):
                     raise Stuck("what opened does not name the event")
                 clocks = {c for i in fresh for c in cc.clocks_of(normalize(i.name).replace(normalize(self.title), " "))}
                 if clocks and self.at not in clocks:
                     raise Stuck("what opened is an event at another time")
-                ex, ey = entry.screen_rect[:2]
-                self.plan["card"] = [[i.role, i.name, (i.screen_rect[0] - ex) // 8, (i.screen_rect[1] - ey) // 8]
-                                     for i in fresh[:80]]
+                # Against the event as it reads now, with its card open: one that is selected can sit a little
+                # differently from the one that was pressed.
+                ex, ey = (self.entry() or entry).screen_rect[:2]
+                self.plan["card"] = [[i.role, i.name, i.screen_rect[0] - ex, i.screen_rect[1] - ey] for i in fresh[:80]]
                 return fresh
             # It was selected already, so this press opened its name for editing (or nothing Voxling knows). The focus
             # goes elsewhere: nothing was typed, so the name stays as it is. Then once more, now that it is not selected.
@@ -327,12 +336,46 @@ class _Window:
     def _renaming(items: list[Any], entry: Any) -> bool:
         return any(i.role in ("field", "combobox") and _within(i.screen_rect, entry.screen_rect) for i in items)
 
+    def _settled(self, fresh: list[Any], before: set[tuple]) -> list[Any]:
+        """What opened, once two readings in a row show the same (``CARD_S`` at most). A card is drawn in parts: on
+        24 Dec 2026 the real Teams' card, read the moment it showed, was not found again a second later; the event was
+        pressed a second time for it, which closed the card, and 2.5 s went by before the third press opened it."""
+        end = min(self.end, time.monotonic() + CARD_S)
+        seen = self.keys(fresh)
+        while time.monotonic() < end:
+            time.sleep(GAP_S)
+            now = self.new(self.read(), before)
+            if not now:
+                break  # it went away again: what was read of it is judged as it is
+            keys = self.keys(now)
+            if keys == seen:
+                return now
+            fresh, seen = now, keys
+        return fresh
+
     def _still_open(self, items: list[Any], entry: Any) -> list[Any]:
-        """The event's card as this job saw it a moment ago, when all of it is still there."""
-        card = {tuple(c) for c in self.plan.get("card") or ()}
+        """The event's card as this job saw it a moment ago, when it is still there: every control of it that Voxling
+        may press (Delete, Edit, More, Open) and four in five of the rest, each the same kind of thing with the same
+        name within ``CARD_DRIFT`` pixels of where it was, against the event. All of it at the very pixel was too much
+        to ask: a page moves its things a pixel or two when an event is selected, and an open card was not known
+        again."""
+        card = [tuple(c) for c in self.plan.get("card") or ()]
+        self.card_seen = (0, len(card))
+        if not card:
+            return []
         ex, ey = entry.screen_rect[:2]
-        found = [i for i in items if (i.role, i.name, (i.screen_rect[0] - ex) // 8, (i.screen_rect[1] - ey) // 8) in card]
-        return found if card and len(found) >= len(card) else []
+        left, found = list(items), []
+        for role, name, dx, dy in card:
+            hit = next((i for i in left if i.role == role and i.name == name
+                        and abs(i.screen_rect[0] - ex - dx) <= CARD_DRIFT and abs(i.screen_rect[1] - ey - dy) <= CARD_DRIFT), None)
+            if hit is None:
+                if role in ("button", "menuitem", "link") and _flat(name) in _CARD_CONTROLS:
+                    return []
+                continue
+            left.remove(hit)
+            found.append(hit)
+        self.card_seen = (len(found), len(card))
+        return found if len(found) * 5 >= len(card) * 4 else []
 
     def _controls(self, items: list[Any]) -> Any:
         """The control that takes the event off the calendar, among what opened with it."""
@@ -387,7 +430,23 @@ class _Window:
         before = self.keys(self.read())
         if self.hands.press(more) is False:
             return None
-        return self.until(lambda now: self._menu_delete(self.new(now, before)), OPEN_S / 2)
+        shown: list[Any] = [None]  # the menu's items as the reading before had them
+
+        def ready(now: list[Any]) -> Any:
+            fresh = self.new(now, before)
+            found = self._menu_delete(fresh)
+            if found is not None:
+                return found
+            items = self.keys([i for i in fresh if i.role == "menuitem"])
+            steady, shown[0] = bool(items) and items == shown[0], items
+            return len(items) if steady else None  # it is open, the same twice, and has no Delete: no more waiting
+
+        found = self.until(ready, OPEN_S / 2)
+        if isinstance(found, int):
+            # On 24 Dec 2026 the real Teams' menu had none: the wait went on to its end (1.25 s) all the same.
+            log.info("%s: the event's More menu has %d item(s) and no Delete", NAME, found)
+            return None
+        return found
 
     @staticmethod
     def _menu_delete(fresh: list[Any]) -> Any:
@@ -395,7 +454,10 @@ class _Window:
 
     def _from_page(self, card: list[Any]) -> Any:
         """The Delete of the event's own page. Its name is in a field there: it is read before anything is pressed."""
-        way = _pick(card, _EDIT) or _pick(card, _OPEN) or _pick(self.read(), _EDIT | _OPEN)
+        way = _pick(card, _EDIT) or _pick(card, _OPEN)
+        log.info("%s: Delete is looked for on the event's own page, opened from %s", NAME,
+                 "its card" if way is not None else "the window")
+        way = way or _pick(self.read(), _EDIT | _OPEN)
         if way is None:
             return None
         before = self.keys(self.read())
@@ -436,7 +498,7 @@ class _Window:
                 taken = self.taken(choice, self.commit(choice, "the choice between this event and its series"), before)
                 last, off = time.monotonic(), 0
                 if taken:
-                    self.pressed |= {(i.role, i.name) for i in (this, every)}
+                    self.answered(this, every)
                     if choice.role != "radio":
                         self.before = before = self.keys(items)
                 if not taken or choice.role != "radio":
@@ -446,7 +508,7 @@ class _Window:
             if agree is not None and (keep is not None or _tells(agree)):
                 sure = self.commit(agree, "Delete in the app's own question")
                 if self.taken(agree, sure, before, once=_tells(agree)) or self.away():
-                    self.pressed.add((agree.role, agree.name))
+                    self.answered(agree)
                 last, off = time.monotonic(), 0
                 time.sleep(GAP_S)
                 continue
@@ -456,6 +518,14 @@ class _Window:
                 return ""
             time.sleep(GAP_S)
         return ""
+
+    def answered(self, *answers: Any) -> None:
+        """These answers were given and are not given again: the controls themselves, and the bare text inside each,
+        which a page lists as a thing of its own. On 24 Dec 2026 the real Teams' question was answered with its
+        Delete button; while it was closing, the text "Delete" inside that button was taken for one more answer and
+        pressed, the app gave an error for that press, and the deletion counted as one that may not have worked."""
+        for item in answers:
+            self.pressed |= {(item.role, item.name), ("text", item.name)}
 
     def answer_late(self) -> str | None:
         """A question of the app that came after ``delete`` was through, answered like the others (what ``delete``
@@ -664,6 +734,10 @@ def _through(window: _Window, look: Callable[[], Any]) -> tuple[str, Any]:
         state = ""
         try:
             state = window.delete()
+            if not state:
+                # A question of the app that is open now is answered before the calendar is looked at: the look
+                # clicks nothing and changes no view while one is open, and a press it sent would go on behind it.
+                state = window.answer_late() or ""
             got = look() if not state else ""
             if not state and got.state != "found":
                 late = window.answer_late()
