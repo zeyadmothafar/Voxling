@@ -643,8 +643,9 @@ in it, so it now presses the guest card's button as the user does; and this bran
 to `tests/test_guests_teams_web.py`, on main's own stand-in page, with one more test: nothing opens with guests
 before the card's button. Main's Teams tests, the calendar tests and the guest tests together on the merged tree:
 3,517 passed, 6 skipped (with the gate, Enter and typing tests). The whole suite as one run on the merge (`71c61d3`):
-15,816 passed, 37 skipped, 4 failed: the four DXGI capture tests (`tests/test_gpu_capture.py`), which fail on this PC
-in the night. Run in one process here, it did not end in the access violation the main session saw in parts.
+15,816 passed, 37 skipped, 4 failed: the four DXGI capture tests (`tests/test_gpu_capture.py`: Desktop Duplication gave
+no picture; this branch does not touch screen capture, and the four pass in the run on the gate's tip below). Run in
+one process here, it did not end in the access violation the main session saw in parts.
 
 **The sixth review, the gate made precise.** The sixth review (of `32dfeb6`) found the time fix sound and three
 blockers in `core/guest_field.py`: one route left open, and two kinds of refusal of ordinary work.
@@ -785,8 +786,13 @@ effects filter taken out ends the tests in the access violation; the card's own 
 before its timer starts again can be taken out with no test failing (the first is a second safeguard behind the
 filter's, the second is what starting a timer does anyway). Strings 3,173 in the five languages, `--check --strict`
 clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200, both untouched. Stand-ins
-only; nothing with `--real`. The whole suite on this commit runs as it is committed: its counts come in a commit of
-this entry alone.
+only; nothing with `--real`.
+
+The whole suite as one run, one process, on the tip with the gate, the crash fix and the two additions (`e19f5cd`):
+16,091 passed, 38 skipped, 1 failed, to the end, with no access violation. The one is
+`tests/test_docs_speed_review.py::test_real_word_opens_an_english_and_an_arabic_file_without_repairing_them`, a test
+of `main`'s that starts a hidden Word of its own and stopped with "Word is already open, so a private test copy
+cannot be started": a Word was open on the PC at that moment. Nothing of this branch is in it.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
