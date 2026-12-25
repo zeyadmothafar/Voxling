@@ -645,7 +645,7 @@ class _Window:
         while time.monotonic() < min(self.end, last + GONE_S):
             items = self.read()
             fresh = [i for i in self.new(items, before) if (i.role, i.name) not in self.pressed]
-            keep = _pick(fresh, _KEEP)
+            keep = self._keep(self.new(items, before), fresh)
             # What the question says, without its own answers and without the event's name.
             said = " ".join(normalize(i.name) for i in fresh if _flat(i.name) not in _KEEP | _AGREE | _DONT_SEND
                             ).replace(normalize(self.title), " ")
@@ -750,6 +750,31 @@ class _Window:
             log.info("%s: delete: a question with a bare yes that does not speak of deleting is open: not answered", NAME)
             return False
         return True
+
+    def _keep(self, new: list[Any], fresh: list[Any]) -> Any:
+        """The "keep" button of the app's own question, among everything new that is named like one. A page shows
+        more of them than the question's: a notice with "OK" and "Close", a message's preview beside "Dismiss", the
+        Close of the event's own page, which reads as new when the page moves under the question. Each is tried
+        with what says yes beside it, and the question is the pair whose answer is a button and not a bare text (a
+        preview that says "ok"), then the one whose answer says what it does ("Delete", not a bare "OK"), then the
+        pair under words that speak of deleting, then the one listed last (a question is drawn over the page,
+        after it). With no pair at all, the first one listed, as before."""
+        best: tuple[tuple, Any] | None = None
+        for n, keep in enumerate(_named(fresh, _KEEP)):
+            answers = [i for i in _named([i for i in new if i is not keep], _AGREE | _CANCEL) if _beside(keep, i) is not None]
+            if not answers:
+                continue
+            kx, ky, kw, kh = keep.screen_rect
+            left = min([kx, *(i.screen_rect[0] for i in answers)])
+            right = max([kx + kw, *(i.screen_rect[0] + i.screen_rect[2] for i in answers)])
+            asks = any(i.role not in ("button", "link", "menuitem") and _speaks_of_deleting(i.name)
+                       and 0 <= ky - i.screen_rect[1] <= 12 * max(kh, 1)
+                       and i.screen_rect[0] < right and i.screen_rect[0] + i.screen_rect[2] > left
+                       for i in fresh if i is not keep and not any(i is a for a in answers))
+            rank = (any(i.role not in ("text", "row") for i in answers), any(_flat(i.name) not in _BARE for i in answers), asks, n)
+            if best is None or rank > best[0]:
+                best = (rank, keep)
+        return best[1] if best else _pick(fresh, _KEEP)
 
     def _the_answer(self, new: list[Any], fresh: list[Any], keep: Any) -> tuple[Any, bool, int]:
         """(the control that answers the app's own question with yes, whether it stands beside the question's "keep"

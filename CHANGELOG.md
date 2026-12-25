@@ -308,6 +308,10 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **A deletion answers the question, not a notice beside it.** Of everything new on the page that looks like a
+  question (a notice with OK and Close, a message's preview beside Dismiss, the event page's own Delete and
+  Close), the one answered is the pair whose answer is a button that says Delete, under words about deleting,
+  listed last. Before, a notice's OK was pressed and the question was never answered.
 - **Opening Teams' Calendar: nothing is pressed that is not the button, or twice.** Another button that lies on
   the Calendar button ("Unpin") is no longer pressed as if it were the button. A button that took its Toggle
   and says it is on is given its time to show the calendar and is asked nothing more; one that is on already

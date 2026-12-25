@@ -957,6 +957,18 @@ branch as it was)
     and the size limit of what wraps a control, with fields and passwords never among them, on a made-up tree.
     Checked: 19 new tests, 19 parts taken out one at a time, 18 noticed (the one other is a second guard in
     the same function); neighbours passed; the ways test in a hidden Chrome passed. Not run on the real Teams.
+  - *Which pair of buttons is the question (the same review, finding D, new in `3336dd9`; on the branch, not
+    merged; stand-ins only).* The keep button was the first one listed, and only what stood beside it counted: a
+    notice "[OK] [Close]" listed before the question got its OK and the question was never answered; a
+    message's preview (the text "ok" beside "Dismiss") got its text pressed; the event page's own Delete and
+    Close, moved 16 px under the question, got the page's Delete again. All failed safe. Now every keep button
+    that is new is tried with what says yes beside it (`_Window._keep`), and the question is the pair ranked
+    highest by: its answer is a button and not a text; its answer says what it does ("Delete", not a bare
+    "OK"); words that speak of deleting stand above it; it is listed last. The same button is the one pressed
+    to keep the event where people would be told. Checked: 13 new tests (5 of the first 9 failed before), 6
+    parts taken out one at a time, all noticed; neighbours 1,806 passed; delete and move in a hidden Chrome
+    passed. Not known of the real Teams: where its question is listed among what is new, and what else is new
+    there at that moment.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
