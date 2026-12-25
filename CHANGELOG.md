@@ -308,6 +308,11 @@ draft releases.
   the calendar, Voxling says that it could not open the Calendar view without
   clicking; a new event is then reported as saved but not seen there, never as
   failed. Not yet tried on the real Teams.
+- **Opening Teams' Calendar: nothing is pressed that is not the button, or twice.** Another button that lies on
+  the Calendar button ("Unpin") is no longer pressed as if it were the button. A button that took its Toggle
+  and says it is on is given its time to show the calendar and is asked nothing more; one that is on already
+  is not toggled off. A menu of a dozen items now counts as a change of the window on a large page too, so
+  nothing more is pressed behind it.
 - **A deletion reads the app's question before it answers.** After you said yes to deleting one plain event,
   Voxling answered yes to whatever the calendar app asked next. Now it reads the question first. If it says that
   other people will be told (a cancellation, a notification, an email; in the five languages), or the event's
