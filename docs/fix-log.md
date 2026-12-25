@@ -57,6 +57,8 @@ nothing, then the mouse, 0.5 s).
 
 **Tested.** `tests/test_mail_unsaved_first_try.py` (26 tests, stand-ins only); all but the one that guards a file given with
 its folder fail on the code before. Eight older tests that named the order of the presses in Gmail were changed to the new one.
+Whole suite on `53d2e2e`, in six parts at once: 16,485 passed, 39 skipped, none failed. The real-browser tests on the hidden
+desktop (`VOXLING_REAL_BROWSER_TESTS=1`) were not run.
 
 **Not covered.** Only the real Gmail can show whether the sent click opens the file window once the whole button is in view,
 and why it did not on 25 Dec; without it the first attach in a run should wait about 3.5 s, and later ones go to the mouse at once.
