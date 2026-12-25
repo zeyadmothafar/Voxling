@@ -1546,6 +1546,22 @@ class Guard:
 
     write = enter
 
+    def _throws_away(self, item: Any) -> bool:
+        """The OK of Teams' question about unsaved changes, read by the check itself right now: over the form of this run's own event
+        in a move, or over one whose title was read to be the check's own. An OK of anything else is never pressed."""
+        from voxling.skills import calendar_change as ch
+        from voxling.skills import teams_guests as tg
+
+        check, left = self._check, self._check.left_form
+        hwnd = left.get("hwnd") if left.get("own") else check.move_open.get("hwnd") if check.move_open and not left else None
+        if not hwnd or getattr(item, "role", "") != "button" or ch._flat(str(getattr(item, "name", "") or "")) not in tg.OK:
+            return False
+        tell = getattr(self._inner, "dialogs", None)
+        if not callable(tell) or not tell(hwnd):
+            return False
+        question = tg.discard_question(self._inner.page(hwnd).items)
+        return question is not None and (question[0].name, tuple(question[0].screen_rect)) == (item.name, tuple(item.screen_rect))
+
     def _press(self, item: Any, how: str) -> Any:
         from voxling.skills import calendar_check as cc
         from voxling.skills import events
@@ -1555,6 +1571,8 @@ class Guard:
             return False
         why = left_press(item, check) if check.left_form else guest_press(item, check) if check.guest_open else move_press(item, check) if check.move_open else \
             allowed_press(item, check.titles(), cc.is_entry)
+        if why and self._throws_away(item):
+            why = ""
         if not why and check.move_open and events.save_like(getattr(item, "name", "")):
             check.move_save = False  # once
             why = "" if self._reads_moved() else MOVE_SAVE
@@ -1769,7 +1787,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 23, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 24, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2507,7 +2525,7 @@ async def run(check: Check) -> dict[str, Any]:
                 event = tg.Event(hands, window.hwnd, {"title": "", "day": check.today.isoformat(), "at": "00:00"}, page_only, stop,
                                  seconds=LIMITS["dialog"] - 5.0)
                 facts: dict[str, Any] = {"found": event_page_facts(hands, window.hwnd, page_only, page_words()), "did": []}
-                left = check.left_form = {"on": True}
+                left = check.left_form = {"on": True, "hwnd": window.hwnd}
                 shuts = bool(mine) or check.shut_left
                 kept, first = False, check.before_form if mine and check.before_form is not None else event.keys(event.read())  # what is there with the dialog open: not the form's, which it hides
 
@@ -2526,6 +2544,9 @@ async def run(check: Check) -> dict[str, Any]:
                         buttons = [i for i in items if i.role == "button" and i.enabled]
                         drop = [i for i in buttons if ch._flat(i.name) in tg._DISCARD]
                         keep = [i for i in buttons if ch._flat(i.name) in KEEP_FORM]
+                        real = tg.discard_question(items) if asks else None  # with an OK and a Cancel
+                        if real is not None:
+                            drop, keep = [real[0]], [real[1]]
                         left["asks"] = bool(asks and len(drop) == 1 and keep)
                         if left["asks"]:
                             if left.get("own"):
@@ -3381,7 +3402,7 @@ async def run(check: Check) -> dict[str, Any]:
                     def read(self) -> list[Any]:  # what the app asks before it throws a change away, once
                         out = super().read()
                         if self.leaving and "question" not in facts and any(
-                                i.role == "button" and ch._flat(i.name) in ch_discard for i in self.new(out, self.form_before or set())):
+                                i.role == "button" and ch._flat(i.name) in ch_discard | tg.OK for i in self.new(out, self.form_before or set())):
                             facts["question"] = event_page_facts(self.hands, self.hwnd, page_only, known, shell, most=25)
                         return out
 

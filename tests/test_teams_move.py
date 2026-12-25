@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.teams_guest_page import GuestWindow
+from tests.teams_guest_page import OTHER_QUESTION, REAL_QUESTION, GuestWindow
 from tests.test_calendar_change import TOMORROW, Desk, fast  # noqa: F401
 from tests.test_calendar_check import LATE, MORNING, TITLE, TODAY, at, quick  # noqa: F401
 from voxling.core import guest_card, guest_field
@@ -253,7 +253,7 @@ def test_a_question_over_the_calendar_is_answered_too(monkeypatch):
         press, page, told = cal.press, cal.page, cal.dialogs
 
         def pressed(item):
-            if item.name == "Discard":
+            if item.name in ("Discard", "OK"):
                 asks.clear()
                 return True
             if item.ref[1] == "close":
@@ -286,9 +286,10 @@ def test_a_page_that_takes_the_day_for_the_month_is_not_saved(monkeypatch):
     assert untouched(cal, out, EIGHTH)
 
 
-def test_a_change_that_is_not_saved_is_thrown_away_by_the_apps_own_question(monkeypatch):
+@pytest.mark.parametrize("asks_by", [REAL_QUESTION, OTHER_QUESTION])
+def test_a_change_that_is_not_saved_is_thrown_away_by_the_apps_own_question(monkeypatch, asks_by):
     monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))  # it has changed, and is not saved
-    cal, _desk, out = real(monkeypatch, "8 pm")
+    cal, _desk, out = real(monkeypatch, "8 pm", asks_by=asks_by)
     assert untouched(cal, out, EIGHTH) and cal.done[-2:] == ["close", "discard"] and "still open" not in out["summary"], (cal.done, out)
 
 
@@ -296,6 +297,32 @@ def test_a_dialog_that_stays_is_said_to_be_open(monkeypatch):
     """The real run: "shut", it was said, with the dialog there, and the form behind it."""
     cal, _desk, out = real(monkeypatch, "8 pm", sticks=True)
     assert not out["ok"] and "still open" in out["summary"] and cal.new is not None and not cal.sent and cal.entries == [EIGHTH], out
+
+
+@pytest.mark.parametrize("asks_by", [("Delete this event?", "OK", "Cancel"), ("Send the update?", "OK", "Cancel"),
+                                     ("Do you want to discard changes and cancel the event?", "OK", "Cancel"), ("", "OK", "Cancel")])
+def test_an_ok_beside_other_words_is_never_pressed(monkeypatch, asks_by):
+    monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))
+    cal, _desk, out = real(monkeypatch, "8 pm", asks_by=asks_by)
+    assert "discard" not in cal.done and "keep" not in cal.done and "still open" in out["summary"] and cal.entries == [EIGHTH], (cal.done, out)
+
+
+def test_the_words_alone_are_no_question_when_no_dialog_is_told(monkeypatch):
+    monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))
+    cal, _desk, out = real(monkeypatch, "8 pm", meddle=lambda c: setattr(c, "dialogs", lambda *_a: []))
+    assert cal.throwing and "discard" not in cal.done and not out["ok"] and cal.entries == [EIGHTH], (cal.done, out)
+
+
+@pytest.mark.parametrize("texts, buttons, there", [
+    (["Discard changes"], ["OK", "Cancel", "Close"], True), (["Are you sure you want to discard changes to this event?"], ["OK", "Cancel"], True),
+    (["Discard changes"], ["OK"], False), (["Discard changes"], ["OK", "OK", "Cancel"], False), (["Discard changes"], ["OK", "Cancel", "Cancel"], False),
+    (["Discard changes"], ["Delete", "Cancel"], False), (["Budget: discard changes"], ["OK", "Cancel"], False), ([], ["OK", "Cancel"], False),
+    (["¿Descartar los cambios?"], ["Aceptar", "Cancelar"], True), (["Ignorer les modifications ?"], ["OK", "Annuler"], True),
+    (["Wijzigingen negeren?"], ["OK", "Annuleren"], True), (["تجاهل التغييرات؟"], ["موافق", "إلغاء"], True)])
+def test_what_the_question_about_unsaved_changes_is(texts, buttons, there):
+    items = [SimpleNamespace(role="text", name=t, enabled=True) for t in texts] + [SimpleNamespace(role="button", name=b, enabled=True) for b in buttons]
+    got = tg.discard_question(items)
+    assert (got is not None) is there and (not there or (got[0].name, got[1].name) == tuple(buttons[:2]))
 
 
 def test_a_question_nobody_knows_is_said_to_be_open(monkeypatch):
