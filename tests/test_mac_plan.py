@@ -221,6 +221,7 @@ def test_a_key_is_checked_before_it_is_kept_and_the_plan_shows(cloud, qt):
     assert cloud.emails == 1
     press(dialog, "Remove key")
     assert store == {} and dialog.saved is False
+    away(dialog)
 
 
 def test_an_answer_after_the_window_closed_keeps_no_key(cloud, qt, monkeypatch):
@@ -243,6 +244,7 @@ def test_an_answer_after_the_window_closed_keeps_no_key(cloud, qt, monkeypatch):
     while time.monotonic() < end:
         qt.processEvents()
     assert store == {} and dialog.saved is None
+    away(dialog)
 
 
 def test_a_keychain_that_refuses_is_told(cloud, qt):
@@ -253,6 +255,7 @@ def test_a_keychain_that_refuses_is_told(cloud, qt):
     dialog.save.click()
     wait_for(lambda: dialog.field.isEnabled())
     assert dialog.saved is None and dialog.message.text() == plan.NOT_KEPT and dialog.field.text() == KEY
+    away(dialog)
 
 
 @pytest.fixture
