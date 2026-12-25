@@ -233,7 +233,8 @@ managers and banking apps start at **Ask first**.
 ### Spending limits
 
 Voxling uses your own key, so you pay the AI service directly. While you talk,
-a small line shows an estimate of the cost so far.
+a small line shows an estimate of the cost so far. (With a Voxling key you see
+how much of the month's plan is used instead.)
 
 In **Settings > Spending** you see today's and this month's costs and set
 limits per conversation ($1.00 by default), per day and per month. At 80% of
@@ -289,6 +290,12 @@ or a speech server on your PC, and Windows voices.
 ## Models and keys
 
 Pick a service in **Settings > Your key**. A model is written `vendor:model`.
+
+> **Voxling key (coming).** The same page has a **Voxling key** choice: one key
+> from a Voxling subscription that covers everything, with no account at an AI
+> service of your own. Voxling's service is not online yet, so there are no
+> Voxling keys to buy so far. Using your own key, as described below, stays
+> free and works exactly as before.
 
 | Service | Example | Live conversation | Voice input |
 |---|---|---|---|
@@ -455,7 +462,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## What's tested and known limits
 
-More than 5,000 automated tests run on Windows on every push and before every
+More than 16,000 automated tests run on Windows on every push and before every
 release. The maintainer also uses Voxling on a real Windows 10 PC with two
 displays at different scaling. These have been used for real:
 
@@ -467,6 +474,8 @@ displays at different scaling. These have been used for real:
 Not verified yet:
 
 - Windows 11;
+- macOS: a preview is built and tested on GitHub's Apple Silicon and Intel
+  machines (branch `macos/preview`), but nobody has used it on a real Mac yet;
 - apps running as administrator, games, and remote desktop;
 - real sign-ins to the connected apps (tested against a stand-in server);
 - a signed installer (see [docs/code-signing.md](docs/code-signing.md)).
