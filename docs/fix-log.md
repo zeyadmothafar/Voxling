@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-25: A tool's answer that holds the word "scheduling" lost it, and could be sent as an order to the model
-Status: Fixed in the code, on branch `claude/voxling-live-one-field`; not merged. Whole suite, in eight parts at the
+Status: Fixed, merged into main in `796e7b2` and pushed. Whole suite on main after the merge: 16,804 passed, none failed. On the branch before it: Whole suite, in eight parts at the
 same time: 16,798 passed, 42 skipped, 2 failed: `test_skills_apps` (`apps.install`), which fails on `main` too, and a test of a real list
 (`tests/test_win_uia.py`), which passes alone.
 
