@@ -45,8 +45,7 @@ NOW = at(2026, 12, 20, 15)
 
 
 def status(**kw) -> S.SubscriptionStatus:
-    base = dict(plan="Everyday", used_usd=37.2, allowance_usd=60.0, resets_on=__import__("datetime").date(2027, 1, 1),
-                manage_url="https://billing.example.com/portal")
+    base = dict(plan="Everyday", used_share=0.62, resets_on=__import__("datetime").date(2027, 1, 1), can_manage=True)
     base.update(kw)
     return S.SubscriptionStatus(**base)
 
@@ -282,7 +281,8 @@ def test_a_subscribers_your_key_page_shows_the_plan_and_the_voxling_key(ui):
     assert win.key.info is W.VOXLING_KEY and win.key.has_saved()
     assert not win.key.test.isVisibleTo(win), "Voxling's service checks the key, not a test call"
     assert win.key_row.title_label.text() == "Voxling key"
-    assert "Voxling subscription covers everything" in win.models_lead.text()
+    lead = win.models_lead.text()
+    assert "Voxling subscription covers" in lead and "does not look facts up on the web by itself" in lead
 
 
 def test_a_subscribers_voices_have_numbers_and_the_same_ids(ui):
@@ -526,7 +526,7 @@ def test_pasting_a_voxling_key_in_setup_makes_a_subscriber(ui):
     assert not ctx.secrets.get("gemini")
 
 
-def test_enter_in_the_voxling_key_saves_it_without_a_test(ui):
+def test_enter_in_the_voxling_key_asks_only_voxlings_service(ui):
     ctx, _sub = ui.make(subscriber=False, keys={})
     win = onboarding(ui, ctx)
     win.use_voxling_key(True)
@@ -534,7 +534,9 @@ def test_enter_in_the_voxling_key_saves_it_without_a_test(ui):
     ctx.bridge.keyCheckRequested.connect(lambda *a: asked.append(a))
     win.key.edit.setText("vx-2")
     win.key._on_test()
-    assert ctx.secrets.get(S.KEY_NAME) == "vx-2" and not asked, "nothing is sent to Google with a Voxling key"
+    assert asked == [("voxling", "", "vx-2")] and not ctx.secrets.get(S.KEY_NAME), "saved once the service knows it"
+    ctx.bridge.keyCheckResult.emit("voxling", True, "It works. Your plan is Plus.")
+    assert ctx.secrets.get(S.KEY_NAME) == "vx-2" and win.key.result.text.text() == "It works. Your plan is Plus."
     win.use_voxling_key(False)
     assert win.key.info is not None and win.key.info.id == "gemini"
 

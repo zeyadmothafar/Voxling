@@ -62,6 +62,277 @@ run. The Send itself can't be checked that way: it would email somebody.
 of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are still only in Google
 Calendar. Guests for an event in classic Outlook are still not added.
 
+## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
+eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card
+(`tests/test_gpu_capture.py`), which this branch does not touch; that file passes alone. The fifth is `test_skills_apps`
+(`apps.install`), which also fails on `main`.
+Nothing was tried against a real service: none is online.
+
+**What was wrong.**
+- With a Voxling key, planning a task, checking the screen and turning speech into text still sent a request again when its connection was
+  cut. It may have arrived, and both would count in the person's month. Steps of a job were already sent once.
+- An answer of "busy" was asked again, by the job worker too. It may also have counted.
+- The new waits for a screen job (the video that looked frozen, below) ask the screen model again after 30 seconds, and the last check
+  after 8. With a Voxling key both would count.
+- After an answer that took too long, a subscriber read "Voxling could not use your subscription key". The words "Settings > Your key" in
+  the hint were taken for the reason.
+- A key with its last few characters cut off, or broken over two lines, was not hidden from the assistant any more.
+
+**What changed.**
+- **One rule for every way to a model** (`service.may_send_again`): with a Voxling key a request goes out again only when it surely counted
+  nothing: the connection could not be made at all, or it was turned away for coming too fast. Otherwise the person reads what happened
+  and can ask again. Another model does not take over such a step either. With a key of your own nothing changes.
+- **A screen job with a Voxling key asks once.** The last check waits 16 seconds for its one answer instead of asking twice.
+- **What a subscriber reads** (`core/branding.py`) goes by what happened, and by the hint only when that says nothing: "Voxling's service did
+  not answer in time."
+- **The key filter** (`core/redact.py`) hides a key from 34 characters on, and a whole key that is broken over two or three lines. File names and
+  names in code stay as they are.
+
+**Tests:** `tests/test_voxling_key_safety.py`. Each fix was taken out again in a copy to see that a test fails without it.
+
+---
+
+## 2026-12-25: The Voxling key filter also hid ordinary file names (third review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts at the
+same time: 16,690 passed, 41 skipped, 3 failed. Two of the three open real Word and Excel windows and pass alone. The third is
+`test_skills_apps` (`apps.install`), which also fails on `main`.
+Nothing was tried against a real service: none is online.
+
+**What was wrong.** To keep a Voxling key from the assistant and from the log, the app took out `vox_` and any twelve or more letters
+or digits after it. So `C:\audio\vox_transcription.wav` reached the assistant as `C:\audio\[redacted].wav`, and it could not open the
+file. That also happened to people with a key of their own.
+
+**What changed.**
+- **Only a whole key is hidden** (`core/redact.py`, and the same for messages about speech in `voice/stt.py`): `vox_` and exactly as many
+  letters and digits as a real key has. File names, names in code and a key that is cut off stay as they are. A whole key is still found
+  wherever it stands, as in the second review.
+- **With a Voxling key two more things are not sent twice.** A step of a job whose connection was cut on the way is not sent again: it may
+  have arrived, and both would count in the person's month. The job then stops and says so. A connection that could not be made at all
+  is still tried once more, since nothing was sent. And when a conversation comes back after a drop, the app no longer opens a new one
+  beside the old one: it waits up to 4 seconds for the old one, closes it, and only then starts a new one. With a key of your own
+  nothing changes.
+- **Settings > Your key says what a plan leaves out**: Voxling does not look facts up on the web by itself during a conversation. It said
+  "covers everything" before.
+
+**Corrected later:** this entry said that an answer of "busy" may be asked again because it counts nothing. It may have counted. And a key
+that is cut off is hidden again; see the entry above for both.
+
+**Tests:** `tests/test_voxling_key_safety.py`, `tests/test_subscriber_branding.py`. Each fix was taken out again in a copy to see that a test
+fails without it.
+
+---
+
+## 2026-12-25: A Voxling key on a line of its own was not hidden from the assistant (second review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts: 16,664 passed, 63 skipped,
+2 failed (a real-Word test, because Word was open just then; it passes alone; and `test_skills_apps`, `apps.install`, which
+depends on the order of the files, as before). Nothing was tried against a real service: none is online.
+
+**What was wrong.** The app takes a Voxling key out of every text that goes to a model. It looked for the key at the start of a
+word. By then the text is inside JSON, where a new line is written as a backslash and the letter n, so a key at the start of a line,
+as in the email that brings it, looked like the middle of a word and stayed in. The rule for logs and saved errors had the same gap.
+
+**What changed.**
+- Both rules (`core/redact.py`) now find the key wherever it stands. Tried after an empty line, after a tab, in a file path, in a web
+  address, right after another letter, and in JSON inside JSON, in each of the ways to a model.
+- **With a Voxling key nothing is sent a second time beside the first.** For a slow answer the app asks again and takes whichever comes
+  first, and both could count in the person's month. So a slow step of a job, and a slow look at
+  the screen, are now waited for. With a key of your own nothing changes.
+- **A conversation with a Voxling key asks for no web search of its own and no longer thinking**, which the service does not have. The
+  assistant says that what it knows may be out of date and offers to open a web search. The switch for it is not shown in Settings.
+
+**Tests:** `tests/test_voxling_key_safety.py`, `tests/test_voxling_key_ui.py`. Each fix was taken out again in a copy to see that a
+test fails without it.
+
+---
+
+## 2026-12-25: The Voxling key after an independent review: where the key goes, and what a subscriber reads
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. The review also covered the service itself; those fixes
+are in its private repository. Whole suite, in eight parts: 16,645 passed, 62 skipped, 1 failed
+(`test_skills_apps`, `apps.install`, which depends on the order of the files, as before). Nothing was tried against a real
+service: none is online.
+
+**Asked.** "Make sure no one that's a technical expert can do a workaround and steal from our keys that we sell."
+
+**What was wrong in the app, and what changed.**
+- **The settings file could send the key anywhere.** `base_urls.voxling` took any https address, and any program can write that
+  file. Now only voxling.app and its parts over https, or this PC, count. Another address is not used, and Settings > Your key
+  says so.
+- **A Voxling key pasted in another service's field was sent there** to be checked. It is now neither sent nor saved, and the
+  field says where it belongs. One that was saved as another service's key earlier is not read.
+- **Messages named the company behind it** when no answer came in time, or when a page of something in between (HTML) came back.
+  Nine kinds of call were tried with seven such pages and with no answer; where a Voxling key was used, every message now has
+  Voxling's own words (`service.own_words`). A person with a key of their own still reads which service it was.
+- **"Manage subscription" opened the customer's page straight away**, so whoever had the key could see invoices and cancel the
+  plan. The service now emails the link to the address of the subscription, and the app says so. The app never gets the link.
+- **The app was told the allowance in money** to work out the share. It now gets the share only.
+- **Commands that read saved passwords** (the Windows functions, the password vault, the PowerShell modules and programs for it)
+  are refused in every mode, also with "Allow everything" and when typed into a terminal. `cmdkey /list` shows names only and
+  still asks, also with "Allow everything".
+- **The assistant could read a Voxling key aloud** when one was in a window, a file or the clipboard. Text on its way to a model now
+  has the key taken out, and Voxling types it nowhere. **Left open:** a key that shows in a *picture* of the screen cannot be found
+  this way. A command that hides its words (joined from pieces, or in a script file) gets past the list of refused ones: it asks
+  first, but **not with "Allow everything" on**, where it runs. A Voxling key it prints is still taken out before the model reads
+  it, unless the command hides that too. A program running as the same Windows user can read what Credential
+  Manager holds, for this app as for any other.
+
+**Not a fault:** "the live conversation follows redirects". It did not, and no other call did; there is now a test for all of them.
+
+**Tests:** `tests/test_voxling_key_safety.py` (new), `tests/test_voxling_key_ui.py`, `tests/test_voxling_service.py`. Each fix was
+taken out again in a copy to see that a test fails without it.
+
+---
+
+## 2026-12-25: A Voxling key: one key by subscription, for everything
+Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `f8e1627` merged in); merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. **Voxling's service is not online yet**, so no key works
+today, and this has never been tried against the real one. Whole suite, in eight parts at the same
+time: 16,529 passed, 54 skipped, 2 failed. The two: a real-Word test, which passes alone, and `test_skills_apps`
+(`apps.install`), which fails when its file runs before the one that loads every skill, as before.
+
+**Asked.** "The installable versions should have an option to use a Voxling key, this is the way I will commercialize this
+product." Until now a Voxling key could be saved, but nothing answered to it: calls still needed the person's own key, and the
+plan was a placeholder.
+
+**What changed.**
+- **The key decides where a call goes** (`core/service.py`, new). `service.base(key, own)` gives Voxling's address for a key that
+  starts with `vox_` and the usual one for any other, so a Voxling key cannot reach another service, and a person's own key cannot
+  reach Voxling. All nine kinds of call go through it. The address is `https://api.voxling.app`; `base_urls.voxling` in
+  settings.json can replace it for tests (only by another part of voxling.app or this PC, see above).
+- **The engine sees a view of the settings and keys** (`engine_settings`, `engine_secrets`) while a Voxling key is saved: the
+  choices are the app's own defaults, the dollar limits are off (the plan has an allowance), and no other AI key is there to fall
+  back on. The user's own settings and keys stay as they are and count again when the Voxling key is removed. A skill that saves
+  the settings saves the user's own, not the view.
+- **"Voxling key" is first** in Settings > Your key and on the key step of setup. A pasted key is checked before it is saved; a
+  wrong one is not saved and the field says what to do. The page shows the plan, the share used, the day it starts again and
+  Manage subscription. The panel shows a strip with that button when the allowance is used up, the plan is off or the key is not
+  known.
+- **Every refusal has one plain sentence**, in five languages. A conversation that the service ends says why and is not started
+  again by itself; "busy" is tried again.
+- **The questions before a video summary and before a picture** named another company's key, also to a subscriber. They now say
+  Voxling and the allowance.
+- **For people with a key of their own** one label is different: the step of a video summary reads "Summarize the YouTube video".
+  Nothing else changes.
+
+**Found on the way.**
+- The strict translation check does not notice when Arabic's plural forms (`#few`, `#two` ...) are missing: a clean-up of unused
+  entries took them out and the check still passed. They were put back; the check itself is as it was. **Open.**
+- The log of the live connection's handshake, which would hold the key, was switched off in a way that a library setting up
+  Python's logging undoes. It now stays off. The app's own log never showed a key: every line is cleaned before it is written.
+- `test_skills_apps` (`apps.install`) still fails alone, as before this change.
+
+**Tests:** `tests/test_voxling_service.py` (every kind of call, against a stand-in on this PC) and `tests/test_voxling_key_ui.py`. No
+real key or network.
+
+---
+
+## 2026-12-25: "Open a video and make it full screen" was done, and then Voxling looked frozen
+Status: Fixed, merged into main in `4018f31` and pushed (not tried by voice on a real full-screen video). Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Whole suite: 16,433 passed
+and 2 failed, both settled (under "Tests").
+**Seen** (`voxling.log`, 15:24). The video was full screen and the quick check of the job said so with 0.958 at 15:24:36. Then
+nothing for 21 s; the conversation's connection dropped (1006) at 15:24:57 and came back at 15:24:59; the job was still
+"checking" when the user ended the conversation at 15:25:18 (`check 45.9 s`).
+
+**Why** (the first guess, a blocked event loop, was wrong).
+- *The PC had no internet for about 20 s.* Windows' own event log: name lookups timed out at 15:24:38 and 15:24:50, the
+  connectivity of the network went from "internet" to "local" at 15:24:46 to 15:24:48 and back at 15:24:56 to 15:24:57. The live
+  connection fits that and not a blocked loop: Google still held it after the drop (1008 "already connected"), so no close ever
+  reached it, and the drop is not at a time a missed ping would give.
+- *The last check had no limit.* The decision model's yes counts alone from 0.97. 0.958 went to the slower model for the last
+  word (`screen_worker.model_checker`, `slow`), whose stream only had the HTTP client's 120 s read limit. Its connection died with
+  the network and stayed dead when the network was back: 41 of the 45.9 s.
+- *Nothing said so.* The orb went on showing the job until the socket gave up.
+- *The loop was not blocked for long:* its watchdog (8 s) logged nothing. That alone was no proof: a call that keeps Python's lock
+  stops the watchdog as well, and then there was no line either. It is logged now.
+- *What was not the cause and could have been* (each reproduced with a stand-in): a capture that Windows never answers hung the
+  worker for good; one a second from the live frames used up the threads that `asyncio.to_thread` shares among all of Voxling, and
+  then every tool waited for ever; a grab stuck in DXGI kept its lock, so every later grab, and closing it, hung too; the worker
+  cut, shrank and packed its pictures on the loop, so pings and audio waited for that at each look.
+
+**What changed.**
+- *The end of a job* (`brain/screen_worker.py`). Quick check (3 s at most) 0.97 or more: done. 0.90 to 0.97: the slower model has 4 s
+  to say otherwise and its no stands; no answer, and the quick yes stands (on the labelled set done cases score 0.967 to 0.995 and
+  not-done ones 0.21 at most). Less, or no quick answer: the slower model has 8 s, and 8 s more on a new connection. So about 7 s after a
+  sure quick check, about 20 s at the very most (a model on this PC: 90 s). When nobody answers, the job ends as "could not check, it may be
+  done". It used to be told "not done yet", and the next step could have pressed full screen again, which ends it.
+- *A reply of the screen model:* 30 s, once more on a new connection, then the job ends plainly (120 s for a model on this PC).
+- *Looks* (`stall.look`, new): off the loop, on threads of their own, with a limit, and no more than 4 of one kind left behind.
+  Worker: a picture 5 s, tried twice; controls 2.5 s; the window in front 2 s. Conversation and typed tasks: a picture 7 s and 6 s,
+  controls 5 s, the window 2 s. A look that fails is told as such. The pictures are cut and packed on those threads too.
+- *GPU capture* (`win/gpu_capture.py`, `win/capture.py`): a grab waits 2 s for the one before it, then GDI takes over for 30 s.
+- *A typed task's look at its end* (`brain/loop.py`): 15 s (90 s on this PC).
+- *The orb* says "Reconnecting" once 2 s of the microphone wait to go out (`stalled` in `live/gemini.py`, `openai_realtime.py`).
+- *Watchdog* (`brain/stall.py`): 2.5 s instead of 8, and the first line names the call; every thread's stack after 8 s; the interface
+  thread is watched too (`ui/heartbeat.py`, new); "everything in Voxling stood still" when one call held up all threads (not when the
+  PC slept). Code locations only. In that last case the stacks are taken right after the call, so its name is likely, not certain.
+- *A control that went stale* was already looked for again once and not pressed again; now a test holds it.
+- *The reconnect* was right: one resume, one fresh session beside it, the resume refused, one session live, the job neither lost nor
+  run twice. A test plays that very order with a job running.
+
+**Tests:** `tests/test_video_freeze.py` (25; 19 fail without the fix, 6 hold what was right). The whole suite ran in six
+parts side by side without the real-window tests: 16,433 passed, 88 skipped, 2 failed.
+`test_audit2_skills.py::test_cancelling_a_command_ends_its_whole_process_tree` passes alone.
+`test_job_followups.py::test_a_done_said_while_the_job_runs_is_never_played_and_is_corrected` expected a note in the very instant
+the outcome was recorded; the note goes out 0.1 ms later, before and after this fix, and the test waits for it now (28 of 28). The
+real-window tests on their own: 45 of 46, and `test_scrolling_a_list_without_the_wheel` passes alone.
+**Not covered.** Whether DXGI or UI Automation hangs on a real full-screen video: tried with a page of our own
+in a browser of our own, but it could not be confirmed that the page was full screen and in front, so it proves nothing. The limits
+hold either way. Why the internet dropped just then is not
+known (a video that starts loading is a guess). Found on the way and left alone: `ScreenCapture.wait_change` calls
+`gpu_capture._qpc_frequency`, which is gone since `56371a9`, so a job always waits the full 0.35 s after a step.
+
+---
+
+## 2026-12-25: A new workbook that was never saved was not emailed on the first try, and attaching it took 16 seconds
+Status: Fixed, merged into main in `efe3508` and pushed. Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Not tried in the real Gmail or Office.
+
+**Seen.** A new workbook, open and never saved, was to be attached to a new Gmail email with a summary of it.
+`web.mail_with_files` wrote the summary (14.8 s), logged "saving it first", and ended 3 ms later as a failed job. After one
+more line from the user the job ran again: the summary was written a second time (8.0 s), the email first stayed without
+its text ("pasting the body (try 1): no_body"), and attaching took 16.1 s (5.0, 4.1 and 3.0 s of presses that opened
+nothing, then the mouse, 0.5 s).
+
+**Why.**
+- **The save did not fail: it was never started.** The setting "Ask me where to save each time" was on and the request
+  named no place, so Voxling had to ask. That question came from the draft's own step
+  (`office.save_unsaved_attachments`), which the chain reached only after it had written the summary.
+- **The question was taken for a failure.** `SkillRunner._call` gave every result that a skill returns while it prepares
+  the status "failed", and `_run` knew the question only from two other skills. So the job ended "failed" and did not
+  wait for the answer.
+- **Nothing kept the summary** when the draft after it was not made.
+- **The body was looked for once.** Gmail shows its attach button before the body (seen in the real check of 24 Dec too).
+- **The order of the presses was wrong for Gmail.** Its attach button's own action (Invoke) opened nothing in any
+  logged run on the real Gmail; a press that works opens the file window in about 0.5 s. Invoke still went first, twice,
+  with 9 s of waiting. On 24 Dec the click sent to the window worked every time. On 25 Dec it did not: only 25x7 pixels
+  of the button showed (25x26 the day before). Whether that is the reason is not known.
+- **Found on the way:** a bare name such as "Book1" was looked up as a file first. With an older Book1.xlsx on the
+  desktop, that file would have been attached instead of the open workbook.
+
+**What changed.**
+- **Saved first** (`chains._save_unsaved`): every attachment that is open and was never saved is saved through its save
+  skill before anything is read or written, so the question where to save comes at once. It is a question now
+  (status "asking"), also from `web.mail_draft`, `web.mail_attach` and `office.outlook_draft` by themselves.
+- **A place chosen earlier in the conversation counts** (`save_place.as_earlier`), only for a file saved because an email
+  needs it, only a place the user's own words chose, never in a private conversation or against "don't save it".
+- **The file is waited for** (`office.wait_for_file`, at most 6 s) until it is on disk and can be read.
+- **The summary is kept** for the conversation until the email is made (by file, its size and time, and language). The same
+  call again also knows the file by the name it had before it was saved.
+- **A bare name means the open document** that was never saved, before any file of that name.
+- **The body is waited for** (at most 10 s), and written once more if it went away before anything was pasted.
+- **Gmail's presses**: the click sent to the window first, to where the button is at that moment, after bringing it into
+  view when it is cut off. With the body written and read back, 3.5 s of waiting at most come before the mouse (was 12 s);
+  on a page that may still be loading it stays 12 s. The press that worked comes first the next time, as before; a no to
+  the mouse no longer ends it while another way is left. The log says what was in front when a sent click opened nothing.
+  Outlook on the web keeps its order. The checks that the right file is shown in the email are unchanged.
+
+**Tested.** `tests/test_mail_unsaved_first_try.py` (26 tests, stand-ins only); all but the one that guards a file given with
+its folder fail on the code before. Eight older tests that named the order of the presses in Gmail were changed to the new one.
+Whole suite on `53d2e2e`, in six parts at once: 16,485 passed, 39 skipped, none failed. The real-browser tests on the hidden
+desktop (`VOXLING_REAL_BROWSER_TESTS=1`) were not run.
+
+**Not covered.** Only the real Gmail can show whether the sent click opens the file window once the whole button is in view,
+and why it did not on 25 Dec; without it the first attach in a run should wait about 3.5 s, and later ones go to the mouse at once.
+A file is still saved, and its place asked for, before it is attached; attaching a copy without saving it was not built.
+
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `cfb5e43` at `3fae0a8` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google

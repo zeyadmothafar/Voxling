@@ -24,6 +24,7 @@ from typing import Any, AsyncIterator, Mapping
 
 import httpx
 
+from ...core import service
 from ...core.text import N_, fmt
 from ...core.types import ProviderError, Usage
 from .base import (
@@ -96,6 +97,7 @@ class GeminiProvider(HttpProvider):
         base_url: str = DEFAULT_BASE_URL,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        base_url = service.base(key, base_url)  # a Voxling key goes to Voxling's service, and nowhere else
         super().__init__("gemini", clean_model(model), base_url=base_url, key=key, label=LABEL, transport=transport)
         self._quirks = quirks(self.base_url, self.model)
 

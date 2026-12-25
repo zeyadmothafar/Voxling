@@ -168,6 +168,7 @@ class SpendingPage:
         totals.addWidget(holder)
 
         limits = window._card(page, tr("Limits"))  # tr: heading: the spending limits the user sets
+        self.limits_card = window._last_card  # dollar limits are for a key of one's own; a plan has its allowance
         self.steppers: dict[str, MoneyStepper] = {}
         rows = []
         for name, title, description, step, high in LIMITS:
@@ -186,6 +187,8 @@ class SpendingPage:
         self.status: S.SubscriptionStatus | None = None
         self._relay = _StatusRelay()
         self._relay.got.connect(self._on_status)
+        self._manage_answer = W.Said()
+        self._manage_answer.said.connect(self._on_manage_said)
         self._timer = QTimer(page.parentWidget() or None)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh_totals)
@@ -207,6 +210,8 @@ class SpendingPage:
             W.show_row(row, not subscriber)
         for row in (self.plan_row, self.allowance_row):
             W.show_row(row, subscriber)
+        for w in self.limits_card:
+            w.setVisible(not subscriber)
         if getattr(self.plan_row, "_sep", None) is not None:
             self.plan_row._sep.hide()  # the plan is the card's first row
         if subscriber:
@@ -277,12 +282,15 @@ class SpendingPage:
             self.breakdown.show()
         else:
             self.breakdown.hide()
-        self.manage.setVisible(bool(st.portal))
+        self.manage.setVisible(st.can_manage)
 
     def _manage(self) -> None:
         st = self.status
-        if st is not None and st.portal:
-            W.open_url(st.portal)
+        if st is not None and st.can_manage:
+            W.manage_subscription(self.ctx, self._manage_answer.said)
+
+    def _on_manage_said(self, _level: str, message: str, hint: str) -> None:
+        self.allowance_left.setText(" ".join(tr(x) for x in (message, hint) if x))
 
     def shown(self, visible: bool) -> None:
         """The page came into view (refresh now and every few seconds) or left it."""

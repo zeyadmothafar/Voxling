@@ -357,7 +357,7 @@ class Onboarding(W.Window):
         ahead.setHorizontalSpacing(18)
         ahead.setVerticalSpacing(8)
         for i, text in enumerate((tr("See what Voxling sends, and where."),
-                                  tr("Get a free key from Google, with help at each step."),
+                                  tr("Paste your Voxling key, or get a free key from Google, with help at each step."),
                                   tr("Check that Voxling can hear you."),
                                   tr("Choose how Voxling helps, then say your first request.")), 1):
             ahead.addWidget(_numbered(i, text), (i - 1) // 2, (i - 1) % 2)
@@ -400,6 +400,22 @@ class Onboarding(W.Window):
     def _build_model(self) -> QWidget:
         page, lay = _page(tr("Connect Voxling to Google"), "")
         self.model_page = page
+
+        # First: the key somebody who subscribed got by email. Nothing else to set up.
+        self.voxling_card, vc = W.card(18, 8)
+        vrow = QHBoxLayout()
+        vrow.setSpacing(16)
+        vwords = QVBoxLayout()
+        vwords.setSpacing(3)
+        vwords.addWidget(W.label(tr("Do you have a Voxling key?"), "strong", wrap=True))  # tr: on the key step of setup, for somebody who bought a Voxling plan
+        vwords.addWidget(W.label(tr("It came by email with your subscription. Paste it, and there is nothing else to set "
+                                    "up."), "muted", wrap=True))
+        vrow.addLayout(vwords, 1)
+        self.voxling_button = W.button(tr("Use my Voxling key"), "secondary")
+        self.voxling_button.clicked.connect(lambda: self.use_voxling_key(True))
+        vrow.addWidget(self.voxling_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        vc.addLayout(vrow)
+        lay.addWidget(self.voxling_card)
 
         # The recommended way: four numbered steps on Google's page.
         self.google_steps, gs = W.card(18, 8)
@@ -472,8 +488,7 @@ class Onboarding(W.Window):
         self.other_link = W.LinkButton(tr("Other options"))  # tr: shows the other services and models on this PC
         self.other_link.setToolTip(tr("Another service, or a model that runs on this PC"))
         self.demo_link = W.LinkButton(tr("Try without a key"))
-        self.voxling_link = W.LinkButton(tr("I have a Voxling key"))  # tr: a link: the user subscribed to Voxling and got a key by email
-        self.voxling_link.setToolTip(tr("The key from your Voxling subscription email"))
+        self.voxling_link = W.LinkButton(tr("Use my own key instead"))  # tr: a link back to the user's own AI key
         links.addWidget(self.other_link, 0, Qt.AlignmentFlag.AlignVCenter)
         links.addWidget(self.demo_link, 0, Qt.AlignmentFlag.AlignVCenter)
         links.addWidget(self.voxling_link, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -866,8 +881,9 @@ class Onboarding(W.Window):
             self.key.set_provider(key_info)  # this clears a typed key, so only when the provider really changed
             self._set_key_problem("")
             self._clip_dismissed = False
-        self.key.show_get_key = vendor != RECOMMENDED_VENDOR and not self._voxling  # Google has its own button above
-        self.key.get_key.setVisible(self.key.show_get_key and bool(info and info.key_url) and self.key.needs_key())
+        self.key.show_get_key = self._voxling or vendor != RECOMMENDED_VENDOR  # Google has its own button above
+        self.key.get_key.setVisible(self.key.show_get_key and bool(key_info and key_info.key_url) and self.key.needs_key()
+                                    and not (self._voxling and self.key.has_saved()))
         self.key_label.setText(tr("Key") if (info is None or info.key_name) else "")
         self.key_label.setVisible(bool(info is None or info.key_name))
         self.demo_link.setVisible(not demo)
@@ -886,6 +902,7 @@ class Onboarding(W.Window):
         if bool(on) == self._voxling:
             return
         self._voxling = bool(on)
+        self.key.show_get_key = self._voxling
         self.key.set_provider(W.VOXLING_KEY if self._voxling else W.provider_info(self._vendor))
         self._set_key_problem("")
         self._clip_dismissed = False
@@ -901,15 +918,14 @@ class Onboarding(W.Window):
     def _show_voxling_parts(self) -> None:
         """With a Voxling key: no service, no model, no Google steps; only the key."""
         sub = self._voxling
-        self.voxling_link.setText(tr("Use my own key instead") if sub else tr("I have a Voxling key"))  # tr: a link back to the user's own AI key
-        self.voxling_link.setVisible(sub or not branding.is_subscriber(self.ctx))
+        self.voxling_link.setVisible(sub)
+        self.voxling_card.setVisible(not sub)
         self.other_link.setVisible(not sub)
         self.demo_link.setVisible(not sub and not W.is_demo(self._vendor))
         if sub:
             self.others.setVisible(False)
             self.google_steps.setVisible(False)
             self.money_note.setVisible(False)
-            self.key.get_key.setVisible(False)
             self.demo_note.setVisible(False)
             self.key_label.setText(tr("Voxling key"))  # tr: the key from the Voxling subscription email
             self.key_label.setVisible(True)
@@ -1026,10 +1042,12 @@ class Onboarding(W.Window):
         """Offer to paste when the clipboard holds a key for this service.
         The text is only matched against the key's pattern: never shown or kept."""
         if self._index != MODEL_STEP or self._clip_dismissed or not self.key.needs_key() \
-                or self.key.has_saved() or self.key.typed_key() or self._voxling:
+                or self.key.has_saved() or self.key.typed_key():
             self._show_clip_notice(False)
             return False
-        found = FR.looks_like_key(self.clipboard_text(), self._vendor)
+        text = self.clipboard_text()
+        found = FR.looks_like_key(text, W.VOXLING_KEY.id) or (not self._voxling
+                                                              and FR.looks_like_key(text, self._vendor))
         self._show_clip_notice(found)
         return found
 
@@ -1041,7 +1059,9 @@ class Onboarding(W.Window):
     def paste_key(self) -> None:
         """Put the copied key in the field and test it straight away."""
         text = self.clipboard_text().strip()
-        if not FR.looks_like_key(text, self._vendor):
+        if FR.looks_like_key(text, W.VOXLING_KEY.id):
+            self.use_voxling_key(True)
+        elif self._voxling or not FR.looks_like_key(text, self._vendor):
             self._show_clip_notice(False)
             return
         if self.key.stack.currentIndex() != 0:
@@ -1061,7 +1081,7 @@ class Onboarding(W.Window):
     # a refused key -----------------------------------------------------
     def key_refused(self) -> bool:
         """The service has just refused the key on this step, or is still switching it on."""
-        return not self._voxling and (self._key_problem in REFUSED or self.key.waiting_for_key())
+        return self._key_problem in REFUSED or self.key.waiting_for_key()
 
     def asking_no_key(self) -> bool:
         return not self.no_key.isHidden()
@@ -1088,15 +1108,26 @@ class Onboarding(W.Window):
     # testing -----------------------------------------------------------
     def _test(self, typed: str) -> None:
         self._set_key_problem("")
+        if self._voxling:
+            self.bridge.keyCheckRequested.emit(W.VOXLING_KEY.id, "", typed)
+            return
         self._write_provider()
         self.bridge.settingsSaved.emit()
         self.bridge.keyCheckRequested.emit(self._vendor, self.model.text(), typed)
 
     def _on_key_result(self, vendor: str, ok: bool, message: str) -> None:
-        if vendor != self._vendor or not self.key.is_testing():
+        if vendor != (W.VOXLING_KEY.id if self._voxling else self._vendor) or not self.key.is_testing():
             return
         if ok and self.key.typed_key():
             self.key.save_typed()
+        if self._voxling:  # the service's own sentence says it all: the plan, or what is wrong with the key
+            self.key.set_result(ok, tr(message))
+            self._key_problem = "" if ok else FR.key_problem(message)
+            if ok:
+                self._ask_no_key(False)
+            self._refresh_key_parts()
+            self._update_nav()
+            return
         name = W.short_label(W.provider_info(vendor), vendor)
         if ok:
             # The check's own sentence can name a model; say it plainly here.

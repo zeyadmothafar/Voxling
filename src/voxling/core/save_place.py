@@ -462,6 +462,7 @@ class SaveJob:
     unanswered: int = 0  # times the question went unanswered (a line that was no answer) before this request
     declined: int = 0  # times the user said "don't save it" to a file that can only be made as a file
     question: str = ""  # the question Voxling asked last
+    said: bool = False  # the user's own words chose ``folder`` (not the folder from Settings)
     _places: list[Place] | None = None
 
     @property
@@ -500,13 +501,13 @@ class SaveJob:
         place = later_place(line) or (next(iter(understand(line)), None) if rest else None)
         if place is None:
             return
-        self.folder, self.heard, self.asked = None, place, False
+        self.folder, self.heard, self.asked, self.said = None, place, False, False
         self.unanswered = self.declined = 0
 
     def again(self) -> "SaveJob":
         """The same request once more ("try again" after it seemed finished): what was settled for it holds."""
         return SaveJob(self.request, folder=self.folder, heard=self.heard, sources=list(self.sources),
-                       office_folders=dict(self.office_folders), declined=self.declined)
+                       office_folders=dict(self.office_folders), declined=self.declined, said=self.said)
 
     def places(self) -> list[Place]:
         """What the request said about where to save (a typed answer to the question counts)."""
@@ -801,7 +802,7 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
             job.folder = folder_for(place, job, ctx, settings)
         except NeedPlace as exc:
             raise _ask(job, exc.question) from None
-        job.asked = False
+        job.asked, job.said = False, True
         return job.folder
     elif job.waiting:
         # Called again while the question is still unanswered: nothing new from the user, so no new question
@@ -826,7 +827,7 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
         if all(_key(folder) != _key(f) for f in resolved):
             resolved.append(folder)
     if len(resolved) == 1:
-        job.folder = resolved[0]
+        job.folder, job.said = resolved[0], True
         return job.folder
     if places and model_folder is not None:
         # The request names more than one place, or one Voxling can't find: the model's reading of it.
@@ -834,7 +835,7 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
         job.folder = model_folder
         return job.folder
     if resolved:
-        job.folder = resolved[0]
+        job.folder, job.said = resolved[0], True
         return job.folder
     if ask and job.unanswered < 2:
         # Asked once already and the answer was not understood: once more, plainly. After that it is settled.
@@ -845,6 +846,35 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
         log.info("the question where to save went unanswered twice; using the folder from Settings")
     job.folder = default_folder(settings, ctx)
     return job.folder
+
+
+EARLIER_KEY = ("save_place.earlier",)  # in the conversation's memory: the folder the user last chose for a file
+
+
+def note_earlier(memory: Any) -> None:
+    """After a call: the folder the user's own words chose for this request, for ``as_earlier``."""
+    job = JOB.get()
+    if isinstance(memory, dict) and job is not None and job.said and job.folder is not None and not _private():
+        memory[EARLIER_KEY] = job.folder
+
+
+def as_earlier(memory: Any, settings: Any) -> None:
+    """Before a document is saved only because an email needs it as a file: when this request names no place, the one
+    the user chose earlier in this conversation is taken, and "where should I save it?" is not asked a second time.
+    Never in a private conversation, and never against the user's words ("don't save it")."""
+    job = current_job()
+    folder = memory.get(EARLIER_KEY) if isinstance(memory, dict) else None
+    if job is None or folder is None or not asks(settings) or _private():
+        return
+    if job.folder is not None or job.heard is not None or job.waiting or job.declined or job.places():
+        return
+    try:
+        if not Path(folder).is_dir():
+            return
+    except OSError:
+        return
+    log.info("saving where the user chose to earlier in this conversation")
+    job.folder = Path(folder)
 
 
 def resolve(ctx: Any, raw: Any, *, settings: Any = None, kind: str = "file", exts: tuple[str, ...] = (),

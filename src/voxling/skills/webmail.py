@@ -131,6 +131,18 @@ DIALOG_WAIT_S = 12.0  # the file dialog appearing after the menu item (Chrome st
 # press that worked (``_PRESS_WORKED``), which is where most of the time is saved.
 PRESS_WAITS: dict[str, float] = {"invoke": 5.0, "invoke_again": 4.0, "post_click": 3.0, "mouse_click": 6.0}
 PRESSES = ("invoke", "invoke_again", "post_click", "mouse_click")
+# Gmail's attach button. Its own action (Invoke) opened nothing in any run on the real Gmail (19, 24 and 25 Dec 2026),
+# and a press that works opens the file window in about half a second. So the click sent to the window comes first
+# (no real input; it goes to the control as read a moment ago). On a page that may still be loading, the presses before
+# the mouse stay 12 s apart in all, with the sent click once more after 9 s (scripts that come late).
+GMAIL_PRESSES = (("post_click", 2.0), ("invoke", 4.0), ("invoke_again", 3.0), ("post_click_again", 3.0),
+                 ("mouse_click", 6.0))
+# The email's body was written and read back in this call, so its scripts run: a press that opens nothing now is not one
+# that came too early. 25 Dec 2026: 12 s went by like that before the mouse opened the file window in 0.5 s.
+GMAIL_PRESSES_READY = (("post_click", 2.0), ("invoke", 1.5), ("mouse_click", 6.0), ("post_click_again", 3.0))
+CUT_OFF_PX = 12  # a button that shows less than this is cut off by the page's edge (25 Dec: 25x7 of 25x26)
+SCROLL_WAIT_S = 0.3  # the page moving a control into view
+BODY_WAIT_S = 10.0  # the new email's body showing (Gmail's attach button shows before it)
 DIALOG_CLOSE_S = 8.0  # the file dialog closing after Open
 DIALOG_STEP_S = 0.15  # between looks for the file dialog (a look at the windows, not at the page)
 GONE_WAIT_S = 3.0  # the file window showing when the page has stopped showing its attach button
@@ -1025,24 +1037,52 @@ def forget_presses() -> None:
         pass
 
 
+def _presses(service: str, control: Any, ready: bool) -> list[tuple[str, float]]:
+    """The presses to try, each with how long the file window is waited for after it."""
+    if service == GMAIL and _clickable(control):
+        return list(GMAIL_PRESSES_READY if ready else GMAIL_PRESSES)
+    return [(how, PRESS_WAITS[how]) for how in PRESSES]
+
+
+def _in_place(ui: Any, control: Any, refind: Callable[[], Any] | None) -> Any | None:
+    """The control where it is right now, for a click sent to its place: read again, brought into view when most of it
+    is cut off, and still where it was read. None: it is not sure where it is, and nothing is clicked (the button
+    beside it may be Send)."""
+    if refind is not None:
+        control = refind()
+        if control is not None and _clickable(control) and min(control.screen_rect[2:4]) < CUT_OFF_PX:
+            size = tuple(int(x) for x in control.screen_rect[2:4])
+            ui.act(control, "scroll")
+            SLEEP(SCROLL_WAIT_S)
+            control = refind()
+            now = tuple(int(x) for x in control.screen_rect[2:4]) if control is not None else ()
+            log.info("attach: only %dx%d of the button showed; after bringing it into view: %s", *size,
+                     "%dx%d" % now if now else "gone")
+    if control is None or not _clickable(control) or not ui.is_current(control):
+        return None
+    return control
+
+
 def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str,
           refind: Callable[[], Any] | None = None, mouse: Mouse | None = None,
-          where: tuple[str, str] | None = None) -> Any:
+          where: tuple[str, str] | None = None, ready: bool = False) -> Any:
     """Press ``control`` (the attach button, or Outlook's "Browse this computer") until ``opened()`` returns
-    something: Invoke, Invoke again, a posted click, then one real click (``mouse`` asks first). When another
-    press than Invoke opened it before in this browser and service (``where``), that one comes first. Returns what
-    ``opened`` returned; raises ``AttachFailed`` (no_dialog, mouse_off, mouse_declined, mouse_unsafe)."""
+    something, in the order of ``_presses``: its own action (Invoke), a click sent to the window, one real click
+    (``mouse`` asks first). The press that opened it before in this browser and service (``where``) comes first.
+    ``ready``: the page's scripts are known to run, so a press that opens nothing is not waited for as long. Returns
+    what ``opened`` returned; raises ``AttachFailed`` (no_dialog, mouse_off, mouse_declined, mouse_unsafe)."""
     before = ui.top_windows()
     tried: list[str] = []
     key = (where[0], where[1], what) if where else None
     _load_presses()
-    order = list(PRESSES)
+    order = _presses(where[1] if where else "", control, ready)
     first = _PRESS_WORKED.get(key) if key else None
-    if first in order:
-        order.remove(first)
-        order.insert(0, first)
-        log.info("attach: %s first on the %s (Invoke did not open it here before)", first, what)
-    for i, how in enumerate(order):
+    if first and order[0][0] != first and any(how == first for how, _s in order):
+        order.sort(key=lambda step: step[0] != first)  # stable: the others keep their order
+        log.info("attach: %s first on the %s (it opened it here before)", first, what)
+    refused: AttachFailed | None = None  # why the real click was not made: said when nothing else opened it either
+    for i, (how, wait) in enumerate(order):
+        kind = how.removesuffix("_again")
         if i:
             found = opened()  # a late answer to the last press
             if found:
@@ -1062,7 +1102,7 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
                     break
             control = fresh
         _go_on(f"pressing the {what}")
-        if how in ("invoke", "invoke_again"):
+        if kind == "invoke":
             got = ui.act(control, "invoke")
             done = bool(getattr(got, "ok", False) or getattr(got, "sent", False))  # raised, but it may still open
             if not done and not tried and not _clickable(control):
@@ -1070,7 +1110,12 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
         elif not _clickable(control):
             log.info("attach: the %s has no place on the screen to click", what)
             continue
-        elif how == "post_click":
+        elif kind == "post_click":
+            there = _in_place(ui, control, refind)
+            if there is None:
+                log.info("attach: %s not done: the %s is not where it was read", how, what)
+                continue
+            control = there
             done = bool(ui.post_click(hwnd, control))
         else:
             if mouse is None:
@@ -1078,9 +1123,9 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
             refusal = mouse()
             if refusal:
                 log.info("attach: %s: %s", how, refusal)
-                _log_windows(ui, before)
-                raise AttachFailed(refusal, {"mouse_off": MOUSE_OFF, "mouse_declined": MOUSE_DECLINED}.get(
+                refused = AttachFailed(refusal, {"mouse_off": MOUSE_OFF, "mouse_declined": MOUSE_DECLINED}.get(
                     refusal, MOUSE_DECLINED))
+                continue
             found = opened()  # it may have opened while the user was answering: then no click at all
             if found:
                 return found
@@ -1092,27 +1137,39 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
             why = ui.mouse_click(hwnd, control)
             if why:
                 log.info("attach: %s not done: %s", how, _safe_word(why))
-                _log_windows(ui, before)
-                raise AttachFailed("mouse_unsafe", MOUSE_UNSAFE)
+                refused = AttachFailed("mouse_unsafe", MOUSE_UNSAFE)
+                continue
             done = True
         tried.append(how)
         at = CLOCK()
-        found = _wait(opened, PRESS_WAITS[how], DIALOG_STEP_S) if done else opened()
-        log.info("attach: %s on the %s %s (%.1f s)", how, what,
-                 "opened it" if found else ("was done, nothing opened" if done else "was not taken"), CLOCK() - at)
+        found = _wait(opened, wait, DIALOG_STEP_S) if done else opened()
+        log.info("attach: %s on the %s %s (%.1f s)%s", how, what,
+                 "opened it" if found else ("was done, nothing opened" if done else "was not taken"), CLOCK() - at,
+                 "" if found or kind != "post_click" else f"; in front {_front(ui)}")
         if found:
             if key is not None:
                 was = _PRESS_WORKED.get(key)
-                if how in ("post_click", "mouse_click"):
-                    _PRESS_WORKED[key] = how
+                if kind != "invoke" or _presses(where[1], control, ready)[0][0] != "invoke":
+                    _PRESS_WORKED[key] = kind
                 else:
                     _PRESS_WORKED.pop(key, None)
                 if "post_click" in (was, _PRESS_WORKED.get(key)) and was != _PRESS_WORKED.get(key):
                     _save_presses()
             return found
+    found = opened()  # the last press, answered late
+    if found:
+        return found
     log.info("attach: nothing opened after %s", ", ".join(tried) or "no press")
     _log_windows(ui, before)
-    raise AttachFailed("no_dialog", NO_DIALOG)
+    raise refused or AttachFailed("no_dialog", NO_DIALOG)
+
+
+def _front(ui: Any) -> str:
+    """The window in front, for the log: its class and program, never its title."""
+    try:
+        return str(ui.front_kind()) or "?"
+    except Exception:  # noqa: BLE001 - only for the log
+        return "?"
 
 
 def _clickable(e: Any) -> bool:
@@ -1142,13 +1199,14 @@ def dialog_text(paths: list[Path]) -> str:
 
 
 def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mouse | None = None, app: str = "",
-                 elements: list[Any] | None = None, whole_names: bool = False) -> list[Path]:
+                 elements: list[Any] | None = None, whole_names: bool = False, ready: bool = False) -> list[Path]:
     """Attach ``paths`` to the new email in window ``hwnd`` (a window of the browser ``app``) through one file window:
     the attach button is pressed once and every name goes into the File name box together. Returns the files the
     email then shows as attached (its chips), in order; raises ``AttachFailed`` saying why when the file window did
     not open or did not take the names (it is then cancelled; ``file_in_use`` when it said a file is in use instead
     of taking it), or when the email shows none of them. ``elements``: the page's controls as read a moment ago.
-    ``whole_names``: a file counts as shown only by a chip that holds its whole name (``by_whole_name``)."""
+    ``whole_names``: a file counts as shown only by a chip that holds its whole name (``by_whole_name``).
+    ``ready``: the page's scripts are known to run (``press``)."""
     for stale in ui.file_dialogs(hwnd):
         # A file dialog already open in this browser (an earlier try, a click): nobody filled it in, it
         # blocks the window, and which page opened it is unknown, so the path never goes into it.
@@ -1183,7 +1241,7 @@ def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mou
 
     where = (app or "?", service)
     found = press(ui, hwnd, controls[0], dialog_or_menu, "attach button",
-                  lambda: one(attach_controls(ui.elements(hwnd), service)), mouse, where)
+                  lambda: one(attach_controls(ui.elements(hwnd), service)), mouse, where, ready)
     if found[0] == "menu":
         dialogs = press(ui, hwnd, found[1], lambda: ui.file_dialogs(hwnd), "browse item",
                         lambda: _browse_item(ui.elements(hwnd)), mouse, where)
@@ -1241,10 +1299,11 @@ def attach_files(ui: Any, hwnd: int, service: str, paths: list[Path], mouse: Mou
     return list(seen)
 
 
-def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None = None, app: str = "") -> None:
+def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None = None, app: str = "",
+               ready: bool = False) -> None:
     """Attach ``path`` (``attach_files`` with one file). Returns once the email shows the attachment chip; raises
     ``AttachFailed`` saying why otherwise."""
-    attach_files(ui, hwnd, service, [path], mouse, app)
+    attach_files(ui, hwnd, service, [path], mouse, app, ready=ready)
 
 
 # --------------------------------------------------------------------------- files and windows
@@ -1443,11 +1502,11 @@ def _ready(files: list[Path]) -> tuple[list[Path], str, AttachFailed | None, Pat
 
 
 def _attach_with_copy(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None, app: str,
-                      elements: list[Any] | None = None) -> Path:
+                      elements: list[Any] | None = None, ready: bool = False) -> Path:
     """Attach ``path``; when the file window says it is in use, attach a copy of it instead (once). Returns the
     file that was attached."""
     try:
-        attach_files(ui, hwnd, service, [path], mouse, app, elements)
+        attach_files(ui, hwnd, service, [path], mouse, app, elements, ready=ready)
         return path
     except AttachFailed as exc:
         if exc.code != "file_in_use":
@@ -1458,7 +1517,7 @@ def _attach_with_copy(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse
     if copy is None:
         raise AttachFailed("file_in_use", FILE_IN_USE)
     log.info("attach: trying again with a copy of the file in use")
-    attach_one(ui, hwnd, service, copy, mouse, app)
+    attach_one(ui, hwnd, service, copy, mouse, app, ready)
     return copy
 
 
@@ -1490,7 +1549,7 @@ def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str
                  len(alike), len(files))
     if len(together) > 1:
         try:
-            got = attach_files(ui, hwnd, service, together, mouse, app, elements)
+            got = attach_files(ui, hwnd, service, together, mouse, app, elements, ready=settled)
             elements = None
         except AttachFailed as exc:
             log.info("attach: the %d files did not go in through one file window: %s", len(together), exc.code)
@@ -1506,7 +1565,8 @@ def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str
     while left:
         path = left.pop(0)
         try:
-            attached = _attach_with_copy(ui, hwnd, service, path, mouse, app, elements if len(files) == 1 else None)
+            attached = _attach_with_copy(ui, hwnd, service, path, mouse, app, elements if len(files) == 1 else None,
+                                         settled)
         except AttachFailed as exc:
             # The user's own file is the one to show in its folder, not Voxling's copy of it.
             done = [p.name for p in files if p != path and p not in left]
@@ -1523,7 +1583,7 @@ def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str
             rest = by_whole_name(ui.elements(hwnd), path, [p for p in left if p in alike]) if attached == path else []
             if len(rest) > 1:
                 try:
-                    got = attach_files(ui, hwnd, service, rest, mouse, app, whole_names=True)
+                    got = attach_files(ui, hwnd, service, rest, mouse, app, whole_names=True, ready=settled)
                 except AttachFailed as exc:
                     log.info("attach: the %d files with names alike did not go in through one file window: %s",
                              len(rest), exc.code)
@@ -1676,6 +1736,12 @@ def _flat(text: Any) -> str:
 def _body(ui: Any, hwnd: int) -> Any | None:
     found = _field(ui.elements(hwnd), BODY_NAMES)
     return found[0] if len(found) == 1 else None
+
+
+def _body_there(ui: Any, hwnd: int) -> bool:
+    """Wait (at most ``BODY_WAIT_S``) for the email's body to show. Gmail shows its attach button first (24 Dec 2026),
+    and on 25 Dec a draft stayed without its text because the body was looked for once, too early."""
+    return bool(_wait(lambda: _field(ui.elements(hwnd), BODY_NAMES), BODY_WAIT_S, leave="the email showed its body"))
 
 
 def body_text(ui: Any, element: Any) -> str:
@@ -2607,12 +2673,17 @@ def _rtl_of(node: Any) -> bool:
 
 
 def write_new_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> dict[str, Any]:
-    """Put ``text`` into a new email, above the signature the page put there."""
-    before = shown(ui, hwnd)
-    body = written_body(text, rtl)
-    body.keep = [b for b in before.lines if _flat(b.text)]
-    with _Clip(ui) as clip:
-        out = put_body(ui, hwnd, clip, body, before, start=True)
+    """Put ``text`` into a new email, above the signature the page put there. The page may take its body away for a
+    moment while it loads: nothing was pasted then, so the body is waited for and written once more."""
+    for again in (False, True):
+        before = shown(ui, hwnd)
+        body = written_body(text, rtl)
+        body.keep = [b for b in before.lines if _flat(b.text)]
+        with _Clip(ui) as clip:
+            out = put_body(ui, hwnd, clip, body, before, start=True)
+        if again or out["state"] != "no_body" or not _body_there(ui, hwnd):
+            break
+        log.info("edit: the body shows now; writing it")
     out["kept"] = body.keep
     if kind:
         _BROKEN.pop((int(hwnd), kind), None)
@@ -3401,6 +3472,8 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
             return result
         hwnd, kind = found
         said, outcome, missing = "", {}, []
+        if "body" in later:
+            _body_there(ui, hwnd)
         if later or want_rtl:
             # A body is read back after it is written, and written again when the page was not ready: shorter looks.
             settle(ui, hwnd, step=SETTLE_STEP_S / 2 if "body" in later else SETTLE_STEP_S)

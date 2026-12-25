@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ..core import spending
+from ..core import service, spending
 from ..core.branding import is_subscriber
 from ..core.config import Settings
 from ..core.types import (
@@ -65,6 +65,7 @@ from ..win.handback import give_back
 from .executor import BrainEvents, Executor, TurnContext
 from .evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
 from .history import RunLog
+from .stall import look, within
 from .receipt import CANNOT_UNDO, NOT_TRIED, has_content
 from .undo import ALREADY_UNDONE, CANNOT_UNDO_ANY, NOTHING_TO_UNDO, UNDONE
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
@@ -76,6 +77,10 @@ DONE_YES_AT = 0.9  # the decision model's P(yes) that counts as "the screen show
 MAX_COMMANDS_PER_TURN = 16  # a whole form (fields, a checkbox, the button) fits in one reply
 MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not finished
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed"
+WINDOW_S = 2.0  # asking Windows which window is in front
+PICTURE_S = 6.0  # one picture of the screen
+VERIFY_S = 15.0  # the quick model's look at the end of a task (a model on this PC: VERIFY_LOCAL_S)
+VERIFY_LOCAL_S = 90.0
 SECRET_WAIT_S = 3.0  # how long a turn waits for the window in front to be checked for password fields
 SECRETS_UNKNOWN = N_("Voxling could not check the window in front for password fields, so it did not look at the "
                      "screen. Try again in a moment.")
@@ -526,9 +531,9 @@ class Brain:
             lines = [WITHOUT_SKILLS.get(line, line) for line in lines]
         ctx.user_directed = True
         self.d.events.state("working", "")
-        ctx.window = await asyncio.to_thread(self.d.shell.foreground)
+        ctx.window = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
         try:
-            ctx.frame = await asyncio.to_thread(self._grab, ctx.window, self.d.settings.max_edge)
+            ctx.frame = await look(self._grab, ctx.window, self.d.settings.max_edge, limit_s=PICTURE_S, name="picture")
         except Exception:
             ctx.frame = None
         # The same line several times in a row ("volume up" is five key presses) is one step.
@@ -638,6 +643,8 @@ class Brain:
         status = exc.status or 0
         if planner.rescued or not (status == 429 or status >= 500):
             return False
+        if not service.may_send_again(getattr(planner.provider, "_key", ""), exc):
+            return False  # it may have counted in the subscriber's month: not a second time
         if planner.spec == planner.main_spec:
             spec, effort = planner_profile(planner.main_spec, self.d.settings, "fast", fast_spec=self.d.fast_spec)
         else:
@@ -844,7 +851,7 @@ class Brain:
                 if mistakes:
                     await self._hand_over(planner, f"a step failed: {mistakes[0]}")
                 if result.signature and result.signature == last_signature:
-                    fresh = await asyncio.to_thread(self._grab_small, frame)
+                    fresh = await look(self._grab_small, frame, limit_s=PICTURE_S, name="picture")
                     if frame_diff(frame, fresh) < 1.0:
                         repeats += 1
                         if repeats >= 2:
@@ -961,14 +968,14 @@ class Brain:
             # Old coordinates after the screen changed: do not fire, re-plan.
             pointed = cmd.has_point or cmd.n is not None
             if screen_may_have_changed and pointed and cmd.acts and live:
-                fresh = await asyncio.to_thread(self._grab_small, frame)
+                fresh = await look(self._grab_small, frame, limit_s=PICTURE_S, name="picture")
                 if frame_diff(frame, fresh) > STALE_DIFF:
                     return skip(step)
 
             opens = _opens_something(cmd, element) if cmd.acts and live and not skill else 0.0
             if opens:
                 try:  # what it may open is told apart from what earlier steps of this reply changed
-                    before_opener = await asyncio.to_thread(self._grab_small, frame)
+                    before_opener = await look(self._grab_small, frame, limit_s=PICTURE_S, name="picture")
                 except Exception:
                     before_opener = None
             steps.append(step)
@@ -1083,12 +1090,12 @@ class Brain:
         deadline = time.monotonic() + SECRET_WAIT_S
         while True:
             try:
-                return await asyncio.to_thread(self._grab, window, max_edge)
+                return await look(self._grab, window, max_edge, limit_s=PICTURE_S, name="picture")
             except SecretsUnknown:
                 if time.monotonic() >= deadline or self._stop.is_set():
                     raise
             await asyncio.sleep(0.25)
-            window = await asyncio.to_thread(self.d.shell.foreground)
+            window = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
 
     def _grab_small(self, like: Frame) -> Frame:
         """A cheap frame of the same display, for change detection only."""
@@ -1101,15 +1108,13 @@ class Brain:
 
     async def _observe(self) -> tuple[Frame, ElementTable | None, WindowInfo | None]:
         s = self.d.settings
-        window = await asyncio.to_thread(self.d.shell.foreground)
+        window = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
         frame = await self._grab_checked(window, s.max_edge)
         table: ElementTable | None = None
         if self.d.elements is not None and window is not None and not window.elevated:
             try:
-                table = await asyncio.wait_for(
-                    asyncio.to_thread(self.d.elements.snapshot, frame, window.hwnd, limit=s.element_limit),
-                    timeout=5.0,
-                )
+                table = await look(self.d.elements.snapshot, frame, window.hwnd, limit=s.element_limit,
+                                   limit_s=5.0, name="controls")
             except Exception:
                 log.warning("element snapshot failed", exc_info=True)
                 table = None
@@ -1118,11 +1123,11 @@ class Brain:
     async def _unchanged(self, last: _Obs) -> _Obs | None:
         """``last`` again when the same window is in front and the screen has not moved since."""
         try:
-            window = await asyncio.to_thread(self.d.shell.foreground)
+            window = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
             if window is None or last.window is None or (window.hwnd, window.title, tuple(window.rect)) != (
                     last.window.hwnd, last.window.title, tuple(last.window.rect)):
                 return None
-            fresh = await asyncio.to_thread(self._grab_small, last.frame)
+            fresh = await look(self._grab_small, last.frame, limit_s=PICTURE_S, name="picture")
         except Exception:
             return None
         if frame_diff(last.frame, fresh) >= 1.0:
@@ -1136,10 +1141,10 @@ class Brain:
         hwnd = window.hwnd if window is not None else None
         while not self._stop.is_set():
             try:
-                fg = await asyncio.to_thread(self.d.shell.foreground)
+                fg = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
                 if hwnd is not None and fg is not None and fg.hwnd != hwnd:
                     return True
-                fresh = await asyncio.to_thread(self._grab_small, like)
+                fresh = await look(self._grab_small, like, limit_s=PICTURE_S, name="picture")
                 if frame_diff(like, fresh) > STALE_DIFF:
                     return True
             except Exception:
@@ -1186,15 +1191,15 @@ class Brain:
         at_start: Frame | None = None
         try:
             if opened:
-                start = await asyncio.to_thread(self.d.shell.foreground)
+                start = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
                 await self._changed_since(like, start, OPEN_WAIT_S)
                 deadline = time.monotonic() + max(0.3, s.settle_timeout_ms / 1000)
             await asyncio.sleep(0.22)
-            prev = await asyncio.to_thread(self._grab_small, like)
+            prev = await look(self._grab_small, like, limit_s=PICTURE_S, name="picture")
             stable = 0
             while time.monotonic() < deadline and not self._stop.is_set():
                 await asyncio.sleep(0.11)
-                cur = await asyncio.to_thread(self._grab_small, like)
+                cur = await look(self._grab_small, like, limit_s=PICTURE_S, name="picture")
                 if frame_diff(prev, cur) < STILL_DIFF:
                     stable += 1
                     if stable >= need:
@@ -1218,8 +1223,8 @@ class Brain:
             return None
         try:
             frame, table, window = await early
-            after = await asyncio.to_thread(self._grab_small, like)
-            fg = await asyncio.to_thread(self.d.shell.foreground)
+            after = await look(self._grab_small, like, limit_s=PICTURE_S, name="picture")
+            fg = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1241,17 +1246,24 @@ class Brain:
         provider = None
         try:
             if frame is None or not frame.jpeg:
-                window = await asyncio.to_thread(self.d.shell.foreground)
-                frame = await asyncio.to_thread(self._grab, window, min(s.max_edge, 1024))
+                window = await look(self.d.shell.foreground, limit_s=WINDOW_S, name="window")
+                frame = await look(self._grab, window, min(s.max_edge, 1024), limit_s=PICTURE_S, name="picture")
             decided = await self._verify_by_decision(request, claimed, steps, frame)
             if decided is not None:
                 return decided
             provider = self.d.make_provider(self.d.fast_spec(spec))
-            reply = ""
-            async for delta in provider.stream(verify_messages(request, claimed, steps, frame), max_tokens=120, effort="low"):
-                reply += delta
-                if len(reply) > 600:
-                    break
+            asked = provider
+
+            async def answer() -> str:
+                reply = ""
+                async for delta in asked.stream(verify_messages(request, claimed, steps, frame), max_tokens=120, effort="low"):
+                    reply += delta
+                    if len(reply) > 600:
+                        break
+                return reply
+
+            reply = await within(answer(), VERIFY_LOCAL_S if getattr(provider, "local", False) is True else VERIFY_S,
+                                 what="the look at the end of a task", logger=log)
             usage.add(provider.last_usage)
             return parse_verdict(reply)
         except Exception:

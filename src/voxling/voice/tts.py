@@ -918,8 +918,10 @@ class GeminiSynth:
     ) -> None:
         voice = (voice or "").strip()
         self.voice = voice if voice in GEMINI_TTS_VOICES else ""  # "" = Google chooses, as in a conversation
+        from ..core import service as voxling
+
         self.model = (model or GEMINI_TTS_MODEL).strip().removeprefix("models/")
-        base = (base_url or GEMINI_BASE_URL).rstrip("/")
+        base = voxling.base(key, base_url or GEMINI_BASE_URL).rstrip("/")
         self.base_url = base if re.search(r"/v\d+\w*$", base) else base + "/v1beta"
         self.pace = gemini_pace(rate)
         self._key = key
@@ -961,6 +963,12 @@ class GeminiSynth:
         return {"contents": [{"role": "user", "parts": [part]}], "generationConfig": generation}
 
     def synth(self, text: str) -> Audio:
+        from ..core import service
+
+        with service.own_words(self._key):
+            return self._synth(text)
+
+    def _synth(self, text: str) -> Audio:
         import base64
 
         import httpx
@@ -977,6 +985,11 @@ class GeminiSynth:
             ) from None
         if resp.status_code >= 400:
             status = resp.status_code
+            from ..core import service as voxling
+
+            ours = voxling.problem(resp.content, status)
+            if ours is not None:
+                raise ours
             detail = _scrub(" ".join(resp.text[:160].split()), self._key)
             if status in (401, 403) or (status == 400 and "api key" in detail.lower()):
                 raise ProviderError("Google rejected the key.", status=status, hint="Check the Gemini key in Settings.")
