@@ -923,7 +923,7 @@ def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
     guest_card.remember(g.address for g in out)  # one typed on the card too: kept out of the history
     # For the gate (``core.guest_field``): an event's page that holds one of these may be saved by a job that goes on
     # from where the skill stopped; one that holds any other address may not.
-    guest_card.approve(g.address for g in out if g.address)
+    guest_card.approve((g.address for g in out if g.address), str(plan.get("title") or ""))
     if answers:
         log.info("guests: the card gave %d answer(s): %d typed address(es)", len(answers), typed)
     return out, [g for g in out if g.state != OK]

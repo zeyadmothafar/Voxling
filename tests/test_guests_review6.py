@@ -51,7 +51,9 @@ WEEK = "https://calendar.google.com/calendar/u/0/r/week/2026/12/25"
 
 
 @pytest.fixture(autouse=True)
-def no_page_was_read_yet():
+def no_page_was_read_yet(monkeypatch):
+    # The lock at Save is off since the seventh review; its code is kept, and here it is on (see test_guests_review5).
+    monkeypatch.setattr(gf, "SECOND_LOCK", True, raising=False)
     forget = getattr(gf, "forget", lambda: None)  # (the first gate kept no reading: these tests also run against it)
     forget()
     guest_card.forget()
@@ -364,8 +366,8 @@ def test_a_drag_that_ends_in_the_guests_box_is_refused_and_any_other_drag_is_not
 # =========================================================================== C: typed text with a Tab or a line break
 
 THE_LINE = "Lunch\teve@example.com\n\t\n\n"  # the review's: the title, Tab, the guest, Enter, Tab to Save, Enter, Enter
-WHOLE_TEXTS = [THE_LINE, "Lunch\teve@example.com\n", "Lunch\teve\n", "Lunch\t", "\teve@example.com", "Lunch\nMore", "a\r\nb",
-               "Lunch\n\teve@example.com"]
+WHOLE_TEXTS = [THE_LINE, "Lunch\teve@example.com\n", "Lunch\teve\n", "Lunch\t", "\teve@example.com", "Lunch\n\teve@example.com"]
+# (Since the seventh review only the Tab is refused: a description has several lines. ``tests/test_guests_review7.py``.)
 
 
 @pytest.mark.parametrize("kw", GATES)
@@ -379,7 +381,7 @@ def test_typed_text_that_holds_a_tab_or_a_line_break_inside_is_refused_whole_on_
     # Anywhere else such a text is nobody's business here: a table pasted into a sheet, two lines in a chat.
     sheet = browser("https://docs.google.com/spreadsheets/d/abc/edit", "Guests - Sheets", el(2, "field", "", rect=(100, 200, 80, 20)))
     assert says(W("chrome", "Guests - Sheets"), named(sheet, ""), Command("type", raw="type", n=2, text=text), sheet, allow_all=True)[0] == "allow"
-    week = page(el(2, "field", "Search", rect=(300, 90, 400, 36)), url=WEEK)  # a calendar's page that has no guests field
+    week = page(el(2, "field", "Search", rect=(300, 90, 400, 36)), url=WEEK)  # a calendar's page that shows no event's form
     assert says(CHROME, named(week, "Search"), Command("type", raw="type", n=2, text=text), week, allow_all=True)[0] == "allow"
 
 
@@ -513,7 +515,7 @@ def test_an_event_that_had_guests_before_is_saved_as_before_and_a_guest_who_came
     assert save(page(*event(guests=[OMAR, KIM])))[0] == "allow", "and is back: they were there at the first reading"
     assert save(page(*event(guests=[OMAR, KIM, EVE]))) == ("deny", gf.UNAPPROVED)
     assert save(page(*event(guests=[OMAR, KIM], value=EVE))) == ("deny", gf.UNAPPROVED), "typed in the box, not yet a guest"
-    approve(EVE)
+    approve(EVE, title="Budget review")
     assert save(page(*event(guests=[OMAR, KIM, EVE])))[0] == "allow", "a pressed card named them"
 
 
@@ -546,7 +548,7 @@ def test_an_approved_guest_stays_approved_on_the_page_after_the_approval_itself_
     monkeypatch.setattr(gf.time, "monotonic", lambda: clock[0])
     save = lambda controls: says(CHROME, named(controls, "Save"), CLICK(1), controls, allow_all=True)[0]  # noqa: E731
     assert save(page()) == "allow"
-    approve(EVE)
+    approve(EVE, title="Budget review")
     assert save(page(*event(guests=[EVE]))) == "allow"
     guest_card.forget()  # the approval is used up or too old
     clock[0] += 400.0
@@ -685,20 +687,6 @@ def test_the_second_look_at_the_focus_is_judged_with_the_page_too():
     assert asyncio.run(w.executor._check_focus_again(Command("type", raw="type", text="Lunch"), ctx, None)) is not None
 
 
-def test_a_pages_document_is_never_the_control_that_a_long_reading_leaves_out():
-    """The address of the page is the document's value: a week with hundreds of events must still read with it."""
-    from types import SimpleNamespace
-
-    from voxling.win import uia
-
-    many = [SimpleNamespace(role="button", tier=uia.TIER_ACTIVE, order=i) for i in range(400)]
-    doc = SimpleNamespace(role="document", tier=uia.TIER_CONTEXT, order=7)
-    kept = sorted([*many, doc], key=uia._page_first)[:160]
-    assert kept[0] is doc and [c.order for c in kept[1:4]] == [0, 1, 2]
-    focus = SimpleNamespace(role="field", tier=uia.TIER_FOCUS, order=300)
-    assert sorted([*many, focus], key=uia._page_first)[0] is focus, "without a document: by tier, as ever"
-
-
 def test_the_real_check_reports_what_the_gate_makes_of_the_page_in_counts():
     """``--guest-field`` (run by the main session, once): is the real page known by its address, is its guests field
     found and read as empty, is the made-up guest read in the guest list? Counts and kinds, never an address."""
@@ -783,7 +771,7 @@ def test_a_calendar_link_with_guests_is_told_however_its_host_and_its_keys_are_w
 
 @pytest.mark.parametrize("link", PLAIN_LINKS)
 def test_a_link_that_carries_no_guest_or_that_nobody_can_tell_is_a_link(link):
-    assert not gf.link_guests(link) and not gf.file_guests(link), link
+    assert not gf.link_guests(link), link
 
 
 @pytest.mark.parametrize("link", GUEST_LINKS[:3] + GUEST_LINKS[6:7] + GUEST_LINKS[10:13])
@@ -799,33 +787,6 @@ def test_the_open_skill_does_not_open_such_a_link(monkeypatch, link):
     before = list(stand_in.opened)
     out = asyncio.run(runner.call("web.open", {"url": link}, mode="background", confirm=None))
     assert not out["ok"] and "calendar step" in out["summary"] + str(out.get("error")) and stand_in.opened == before
-
-
-INVITE = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Budget\r\nORGANIZER:mailto:sara@example.com\r\n"
-          "ATTENDEE;CN=Eve Example;RSVP=TRUE:mailto:eve@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
-
-
-def test_a_calendar_file_that_holds_attendees_is_not_opened(tmp_path, monkeypatch):
-    from voxling.skills import files
-
-    invite, plain, notes = tmp_path / "invite.ics", tmp_path / "holiday.ics", tmp_path / "attendee list.txt"
-    invite.write_text(INVITE, encoding="utf-8")
-    plain.write_text(INVITE.replace("ATTENDEE;CN=Eve Example;RSVP=TRUE:mailto:eve@example.com\r\n", ""), encoding="utf-8")
-    notes.write_text("ATTENDEE: eve@example.com", encoding="utf-8")
-    assert gf.file_guests(str(invite)) and gf.file_guests(invite.as_uri()) and gf.file_guests(f'"{invite}"')
-    assert not gf.file_guests(str(plain)) and not gf.file_guests(str(notes)) and not gf.file_guests(str(tmp_path / "gone.ics"))
-    for kw in GATES:
-        assert says(None, None, Command("open", raw="open", text=str(invite)), None, **kw) == ("deny", FILE)
-    assert says(None, None, Command("open", raw="open", text=str(plain)), None, allow_all=True)[0] != "deny" or True
-    load_all()
-    opened: list = []
-    monkeypatch.setattr(files, "OPENER", lambda path: (opened.append(path), (True, ""))[1])
-    runner = SkillRunner(Settings())
-    runner.drafts = DraftTracker("Open the invitation")
-    out = asyncio.run(runner.call("files.open", {"path": str(invite)}, mode="background", confirm=None))
-    assert not out["ok"] and not opened and "calendar file" in out["summary"] + str(out.get("error")), out
-    out = asyncio.run(runner.call("files.open", {"path": str(plain)}, mode="background", confirm=None))
-    assert out["ok"] and opened == [plain]
 
 
 # =========================================================================== the plan's title (a removal no test noticed)

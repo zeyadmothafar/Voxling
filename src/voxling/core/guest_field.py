@@ -23,17 +23,21 @@ module is SURE, and where it is not sure it does nothing at all, as before this 
 
 What is refused there is refused under every setting (the gate returns a refusal before it looks at Allow everything):
 
-* ``FIELD``: typing, pasting, dragging into, or any key that puts text in or takes an entry, in the guests field; a
-  click, Enter or Space on an entry of the list that belongs to that field (right under or above it) while the field
-  holds typed text. A start time, a repeat rule, a calendar or a day is never such an entry.
-* ``ONE_FIELD``: typed text that holds a Tab, or a line break before its end, on a page that has a guests field: the
-  keyboard turns a Tab into the Tab key and a line break into Enter, so one text could fill the next field and save.
-  A line break at the end of typed text is judged as Enter is.
-* ``UNAPPROVED``: Save, Send, Enter and Ctrl+S (Alt+S in classic Outlook) on a page whose own guest list holds an
-  address that was NOT there when Voxling first read that page, and that no pressed guest card named
-  (``guest_card.approved``). An event that already had guests is saved as before.
-* ``LINK`` and ``FILE``: opening, or typing into a browser, a calendar link that carries guests (``link_guests``); opening
-  a calendar file that holds attendees (``file_guests``).
+Since the seventh review the gate refuses only the direct route, and nothing else on such a page:
+
+* ``FIELD``: text typed, pasted, set or dragged INTO the guests field; Enter or Tab in that field while it holds
+  typed text; a click, Enter or Space on an entry of the list that belongs to that field (right under or above it)
+  while the field holds typed text. A start time, a repeat rule, a calendar or a day is never such an entry, and
+  every other key in that field (Ctrl+S, Ctrl+C, the arrows, Page Down) is nobody's business here.
+* ``ONE_FIELD``: typed text that holds a Tab, on such a page: the keyboard turns it into the Tab key, so one text
+  could go on into the guests field, also one that is not in the reading (a quick dialog, a field out of sight). A
+  line break in typed text is not refused: a description has several lines.
+* ``LINK``: opening, or typing into a browser, a calendar link that carries guests (``link_guests``).
+
+It keeps the direct route to the skill and its card. It is not a guarantee against every route: a guest who reaches
+a page some other way is not stopped at Save. That lock (``UNAPPROVED``, ``strangers``) is switched off
+(``SECOND_LOCK``): the reader lists only what is in sight, so a guest who scrolled into view counted as new, and an
+event that already had guests was not saved. Its code stays for the question that is to take its place.
 
 The event skill's own hands do not pass the gate, and they add a guest only after ``settle``.
 
@@ -62,11 +66,13 @@ UNAPPROVED = N_("This event's page holds a guest that no guest card of Voxling n
                 "it. Take the guest out, or save it yourself.")
 LINK = N_("This calendar link would put guests on an event. Guests are invited only by Voxling's calendar step and the "
           "Yes button of its card, so Voxling does not open it.")
-ONE_FIELD = N_("On a calendar's event page Voxling types one field at a time: a Tab or a line break inside the text would "
-               "move on to the next field or save the event. Type each field's text by itself, without them.")
-FILE = N_("This calendar file would invite people to an event. Guests are invited only by Voxling's calendar step and "
-          "the Yes button of its card, so Voxling does not open it.")
-REFUSALS = (FIELD, UNAPPROVED, LINK, ONE_FIELD, FILE)
+ONE_FIELD = N_("On a calendar's event page Voxling types one field at a time: a Tab inside the text would move on to "
+               "the next field. Type each field's text by itself, without a Tab.")
+REFUSALS = (FIELD, UNAPPROVED, LINK, ONE_FIELD)
+# The second lock (no Save while the page's guest list holds an address that came since the first reading): OFF. It
+# refused ordinary work (the seventh review: 14 guests, 6 in sight, one taken out, Save denied). A question at the
+# moment of saving is to take its place; until then ``strangers`` is read by nobody.
+SECOND_LOCK = False
 
 ADDRESS = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad\u202a\u202b\u202c\u2066\u2067\u2068\u2069"))
@@ -203,15 +209,27 @@ def _within(rect: tuple[int, int, int, int], area: tuple[int, int, int, int]) ->
     return ax - 1 <= cx <= ax + aw + 1 and ay - 1 <= cy <= ay + ah + 1
 
 
-def _event_form(controls: Iterable[Any]) -> bool:
-    """Do these controls read as an event's form: a title, and a day or a start time (``skills.event_form.read``)?"""
+def _event_form(controls: Iterable[Any], whole: bool = True) -> bool:
+    """Do these controls read as an event's form: a title, and a day or a start time (``skills.event_form.read``)?
+    ``whole`` False: a title alone is enough (the quick dialog shows its day as a button)."""
     try:
         from ..skills import event_form
 
         form = event_form.read(list(controls), date.today())
     except Exception:  # noqa: BLE001 - a window that reads oddly is not a form anybody is sure of
         return False
-    return form is not None and bool(form.titles) and bool(form.starts or form.days)
+    return form is not None and bool(form.titles) and (not whole or bool(form.starts or form.days))
+
+
+def _title(page: Any) -> str:
+    """The title the event's form on this page holds, "" when it can't be read."""
+    try:
+        from ..skills import event_form
+
+        form = event_form.read(list(page.inside), date.today())
+    except Exception:  # noqa: BLE001
+        return ""
+    return form.title if form is not None else ""
 
 
 def may_hold(window: Any) -> bool:
@@ -501,7 +519,7 @@ def strangers(page: Page) -> set[str]:
     if not page:
         return set()
     now, moment = guest_list(page), time.monotonic()
-    approved = {a.casefold() for a in guest_card.approved()}
+    approved = {a.casefold() for a in guest_card.approved(_title(page))}
     with _lock:
         for key in [k for k, v in _first.items() if moment - v["at"] > KEEP_S]:
             del _first[key]
@@ -599,8 +617,6 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
     text = str(getattr(cmd, "text", "") or "")
     if verb in ("type", "open") and link_guests(text):
         return LINK
-    if verb == "open" and file_guests(text):
-        return FILE
     here = page_of(window, page)
     if not here:
         if page is not None and window is not None:
@@ -608,7 +624,7 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
         return ""
     keys = _keys(cmd, held)
     boxes = here.fields
-    came = strangers(here)  # every step on the page reads who is on it: the first reading is the one before a change
+    came = strangers(here) if SECOND_LOCK else set()
     focused = next((e for e in here.inside if getattr(e, "focused", False)), None)
     if element is not None and not here.holds(element):
         return ""  # the browser's own address bar, a tab, a button of its bars: not the page's, and nobody's business here
@@ -618,21 +634,28 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
     if verb == "type" and text:
         if box is not None and text.strip():
             return FIELD
-        if boxes and ("\t" in text or re.search(r"[\r\n]", text.rstrip("\r\n"))):
+        if box is not None and typed_in(box) and text.strip("\r\n") != text:
+            return FIELD  # a line break typed in the field is Enter in it
+        if "\t" in text and (boxes or _event_form(here.inside, whole=False)):
+            # Whether or not a guests field is in the reading: a quick dialog, a field out of sight. Where the page
+            # shows no event's title at all (the calendar's settings, its search) a pasted table is nobody's business.
             return ONE_FIELD
         if element is None and focused is None and boxes and _only_addresses(text):
             return FIELD  # an address, on an event's page, into a control nobody could name
         if (not boxes and target is not None and _role(target) in TEXT_ROLES - {"document"}
                 and not flat(getattr(target, "name", "")) and _only_addresses(text) and _event_form(here.inside)):
             return FIELD  # an event's page that names no guests field: a box without a name may be it
-        if boxes and text[-1:] in ("\r", "\n"):
+        if text[-1:] in ("\r", "\n"):
             keys = keys | {"enter"}  # the keyboard presses Enter for it
-    typed_enter = verb == "type" and "enter" in keys
-    if (verb in ("press", "hold") and not pointer) or typed_enter:
+            if box is None and is_entry(target, here):
+                return FIELD  # Enter on an entry of the guests' list, typed as a line break
+    elif verb in ("press", "hold") and not pointer:
         if box is not None:
-            tab = "tab" in keys and not typed_in(box) and not keys & {"ctrl", "alt", "win"}
-            if not (keys <= HARMLESS_KEYS or tab):
-                return FIELD
+            other = keys & {"ctrl", "alt", "win"}
+            if keys & {"enter", "tab"} and not other and typed_in(box):
+                return FIELD  # what is typed in the field becomes a guest
+            if {"ctrl", "v"} <= keys or {"shift", "insert"} <= keys:
+                return FIELD  # pasted into the field
         elif keys & {"enter", "space"} and is_entry(target, here):
             return FIELD  # Enter on an entry of the guests' list takes it, as a click does
     if pointer:
@@ -643,7 +666,7 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
         end = (getattr(cmd, "x2", None), getattr(cmd, "y2", None))
         if verb == "drag" and None not in end and any(_within((int(end[0]), int(end[1]), 1, 1), _rect(b)) for b in boxes):
             return FIELD  # what is dragged is dropped into the guests field
-    if came and saves(cmd, target if not pointer else element, keys, here):
+    if SECOND_LOCK and came and saves(cmd, target if not pointer else element, keys, here):
         return UNAPPROVED
     return ""
 
@@ -656,6 +679,7 @@ _SCHEMES = r"https?://|msteams:|ms-outlook:|outlookcal:|webcal:"
 _LINK = re.compile(r"(?:" + _SCHEMES + r")[^\s\"'<>]+", re.I)
 _START = re.compile(_SCHEMES, re.I)
 _BARE = re.compile(r"(?:[a-z0-9\-]+\.)+[a-z]{2,}\.?(?:/[^\s\"'<>]*)?[?#][^\s\"'<>]+", re.I)
+_BARE_WHOLE = re.compile(r"(?:[a-z0-9\-]+\.)+[a-z]{2,}\.?(?:/\S*)?[?#].+", re.I | re.S)
 _OUTLOOK_SCHEMES = ("ms-outlook", "outlookcal")
 _EVENT_WORDS = re.compile(r"event|calendar|meeting|appointment")
 
@@ -698,7 +722,10 @@ def link_guests(text: Any, _depth: int = 0) -> bool:
     if ("=" not in text and ":" not in text) or _depth > 3:
         return False
     links = [m.group() for start in _START.finditer(text) for m in [_LINK.match(text, start.start())] if m]
+    # The whole target, as the shell launches it: a space or an apostrophe in an event's title does not end the link.
+    links += [text[start.start():].strip().strip("\"'<>").replace(" ", "%20") for start in _START.finditer(text)]
     links = links or ["https://" + m for m in _BARE.findall(text)]
+    links += ["https://" + m.group().strip().strip("\"'<>").replace(" ", "%20") for m in [_BARE_WHOLE.search(text)] if m and not _START.search(text)]
     for link in links:
         if _outlook_app_link(link):
             return True
@@ -713,28 +740,6 @@ def link_guests(text: Any, _depth: int = 0) -> bool:
     return False
 
 
-ICS_MAX = 2_000_000  # bytes of a calendar file that are read
-_ATTENDEE = re.compile(rb"^[ \t]*ATTENDEE\b", re.I | re.M)
-
-
-def file_guests(path: Any) -> bool:
-    """Is this a calendar file on this PC (.ics, .vcs) that holds attendees? Opening it shows a meeting with them in
-    it, one press from an invitation. A file that is not there, or that can't be read, is nobody's business here."""
-    text = str(path or "").strip().strip('"')
-    if not text or len(text) > 1024 or not text.casefold().endswith((".ics", ".vcs", ".ical", ".ifb")):
-        return False
-    if re.match(r"[a-z][a-z0-9+.\-]{1,}://", text, re.I) and not text.casefold().startswith("file:"):
-        return False  # a file somewhere else: not fetched to find out
-    try:
-        file = Path(unquote(urlsplit(text).path).lstrip("/") if text.casefold().startswith("file:") else text)
-        if not file.is_file():
-            return False
-        with file.open("rb") as handle:
-            return bool(_ATTENDEE.search(handle.read(ICS_MAX)))
-    except (OSError, ValueError):
-        return False
-
-
-__all__ = ["ADDRESS", "FIELD", "FILE", "LINK", "NOT_SURE", "ONE_FIELD", "Page", "REFUSALS", "UNAPPROVED", "addresses_in",
-           "entries", "file_guests", "flat", "forget", "guest_list", "is_entry", "is_guest_field", "link_guests", "may_hold",
+__all__ = ["ADDRESS", "FIELD", "LINK", "NOT_SURE", "ONE_FIELD", "Page", "REFUSALS", "SECOND_LOCK", "UNAPPROVED", "addresses_in",
+           "entries", "flat", "forget", "guest_list", "is_entry", "is_guest_field", "link_guests", "may_hold",
            "page_of", "refusal", "saves", "site", "strangers", "typed_in"]

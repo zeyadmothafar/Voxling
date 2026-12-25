@@ -3456,23 +3456,19 @@
   },
   {
     "text": "Guests are invited only by Voxling's calendar step, which shows them on a card with a Yes button, so Voxling does not type or pick a guest on a calendar's page.",
-    "where": "src/voxling/core/guest_field.py:59"
-  },
-  {
-    "text": "This event's page holds a guest that no guest card of Voxling named, so Voxling does not save or send it. Take the guest out, or save it yourself.",
-    "where": "src/voxling/core/guest_field.py:61"
-  },
-  {
-    "text": "This calendar link would put guests on an event. Guests are invited only by Voxling's calendar step and the Yes button of its card, so Voxling does not open it.",
     "where": "src/voxling/core/guest_field.py:63"
   },
   {
-    "text": "On a calendar's event page Voxling types one field at a time: a Tab or a line break inside the text would move on to the next field or save the event. Type each field's text by itself, without them.",
+    "text": "This event's page holds a guest that no guest card of Voxling named, so Voxling does not save or send it. Take the guest out, or save it yourself.",
     "where": "src/voxling/core/guest_field.py:65"
   },
   {
-    "text": "This calendar file would invite people to an event. Guests are invited only by Voxling's calendar step and the Yes button of its card, so Voxling does not open it.",
+    "text": "This calendar link would put guests on an event. Guests are invited only by Voxling's calendar step and the Yes button of its card, so Voxling does not open it.",
     "where": "src/voxling/core/guest_field.py:67"
+  },
+  {
+    "text": "On a calendar's event page Voxling types one field at a time: a Tab inside the text would move on to the next field. Type each field's text by itself, without a Tab.",
+    "where": "src/voxling/core/guest_field.py:69"
   },
   {
     "text": "Page down",
@@ -5063,12 +5059,12 @@
   },
   {
     "text": "Open the meeting \"{title}\", {when}, with {people}",
-    "where": "src/voxling/skills/events.py:1416",
+    "where": "src/voxling/skills/events.py:1417",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1417",
+    "where": "src/voxling/skills/events.py:1418",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5078,7 +5074,7 @@
   },
   {
     "text": "Could not find \"{path}\".",
-    "where": "src/voxling/skills/files.py:305, src/voxling/skills/files.py:1595, src/voxling/skills/files.py:2139, src/voxling/skills/files.py:2188, src/voxling/skills/files.py:2547, src/voxling/skills/files.py:2588, src/voxling/skills/files.py:732, src/voxling/skills/files.py:1989, src/voxling/skills/files.py:2252, src/voxling/skills/undo.py:281",
+    "where": "src/voxling/skills/files.py:305, src/voxling/skills/files.py:1595, src/voxling/skills/files.py:2139, src/voxling/skills/files.py:2188, src/voxling/skills/files.py:2541, src/voxling/skills/files.py:2582, src/voxling/skills/files.py:732, src/voxling/skills/files.py:1989, src/voxling/skills/files.py:2252, src/voxling/skills/undo.py:281",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5505,44 +5501,44 @@
   },
   {
     "text": "Could not open \"{name}\": {detail}",
-    "where": "src/voxling/skills/files.py:2522",
+    "where": "src/voxling/skills/files.py:2516",
     "note": "Placeholders {detail}, {name} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Sort the desktop icons by name.",
-    "where": "src/voxling/skills/files.py:2630"
+    "where": "src/voxling/skills/files.py:2624"
   },
   {
     "text": "Sort the desktop icons by name, from Z to A.",
-    "where": "src/voxling/skills/files.py:2631"
+    "where": "src/voxling/skills/files.py:2625"
   },
   {
     "text": "Sort the desktop icons by date modified, oldest first.",
-    "where": "src/voxling/skills/files.py:2632"
+    "where": "src/voxling/skills/files.py:2626"
   },
   {
     "text": "Sort the desktop icons by date modified, newest first.",
-    "where": "src/voxling/skills/files.py:2633"
+    "where": "src/voxling/skills/files.py:2627"
   },
   {
     "text": "Sort the desktop icons by size, smallest first.",
-    "where": "src/voxling/skills/files.py:2634"
+    "where": "src/voxling/skills/files.py:2628"
   },
   {
     "text": "Sort the desktop icons by size, largest first.",
-    "where": "src/voxling/skills/files.py:2635"
+    "where": "src/voxling/skills/files.py:2629"
   },
   {
     "text": "Sort the desktop icons by type.",
-    "where": "src/voxling/skills/files.py:2636"
+    "where": "src/voxling/skills/files.py:2630"
   },
   {
     "text": "Sort the desktop icons by type, from Z to A.",
-    "where": "src/voxling/skills/files.py:2637"
+    "where": "src/voxling/skills/files.py:2631"
   },
   {
     "text": "The desktop icons can be sorted by name, date modified, size or type.",
-    "where": "src/voxling/skills/files.py:2667"
+    "where": "src/voxling/skills/files.py:2661"
   },
   {
     "text": "Voxling has no email address for a guest, so nothing was saved.",

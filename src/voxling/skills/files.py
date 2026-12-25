@@ -2511,12 +2511,6 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
     if not path.exists():
         raise Refused(_not_found(path, fmt('Could not find "{path}". Search for it with files.find.', path=str(path))))
-    from voxling.core import guest_field
-
-    if guest_field.file_guests(str(path)):
-        # A calendar file with attendees opens as a meeting with them in it, one press from an invitation, and no
-        # guest card was shown for them (``core.guest_field``).
-        raise Refused(guest_field.FILE)
     ok, detail = OPENER(path)
     if not ok:
         raise Refused(fmt('Could not open "{name}": {detail}', name=path.name, detail=detail or "unknown error"))

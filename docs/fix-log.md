@@ -16,7 +16,7 @@ updated.
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
-fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed six times; since the fourth review a guest card is approved
+fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route and the lock at Save is off; since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -800,8 +800,89 @@ answers once). Git merged every file by itself but the string list, which was re
 `_page_first`. On the merge: every test file of Teams, the
 calendars, guests, people, the window reader, the real checks, the strings, the budgets, Enter, typing and safety
 (some ninety files), 4,798 passed, 19 skipped; the catalogue at 7,797 of 7,797 bytes and the live instruction at
-25,176 of 25,200. The whole suite as one run on this merge runs as it is committed: its counts come in a commit of
-this entry alone.
+25,176 of 25,200. The whole suite on this merge was started and then stopped at a third, when the seventh
+review came: the next commit's run is the one that counts.
+
+**The seventh review, the gate refuses only the direct route.** The seventh review (of `9dff3e6`) found the card,
+its press and the Qt fix sound, and five blockers in the gate: two routes left, and three refusals of ordinary work.
+
+1. A calendar link with a space or an apostrophe in its title passed: the search for a link stopped at that
+   character, and the shell launches the whole target.
+2. A typed text with a Tab added a guest where the guests field was not in the reading (Google's quick dialog, a
+   field below what is in sight).
+3. A description of several lines was refused, typed, pasted or set.
+4. An event that already had guests was often not saved: the reader lists only what is in sight, so a guest who
+   scrolled into view, or whose line loaded late, counted as one who came since (14 guests, 6 in sight, one taken
+   out: Save denied).
+5. With the keyboard in the empty guests box, ordinary keys were refused: Ctrl+S, Ctrl+C, Ctrl+A, Ctrl+Z, Ctrl+T,
+   Ctrl+Tab, Alt+Tab, Win+D, F5, Page Down, Down.
+
+The decision of the main session, to end the rounds: `main` has no gate at all, so a narrower gate that never blocks
+ordinary work is better than `main`, and one that blocks a description or a Save is not. **The gate keeps the direct
+route to the skill and the card. It is not a guarantee against every route: a guest who reaches a page some other
+way is not yet stopped at Save.** That is the next commit's work, as a question at the moment of saving or sending,
+not as a refusal.
+
+What the gate refuses now, on a page it is sure of, under every setting, and nothing else:
+
+- text typed, pasted, set or dragged into the guests field; Enter, Tab and Shift+Tab in that field while it holds
+  typed text; a pick (a click, Enter, Space) from that field's own list while it holds typed text;
+- typed text that holds a Tab, on a page of such a calendar that shows an event's title field, whether or not a guests field is in the reading (blocker 2). On the calendar's settings or its search, and
+  on every other site, a Tab in typed text is nobody's business here;
+- an address by itself typed into a control nobody can name, or into a box with no name on an event's page that
+  names no guests field (both kept from before; words go in);
+- a calendar link that carries guests, judged whole, to the end of the target, with a space read as the shell
+  writes it (blocker 1).
+
+What was taken out:
+
+- line breaks in typed text: a description of several lines is typed, pasted and set (3). A line break typed in the
+  guests field while it holds text is still Enter there;
+- every key in the guests field but those above (5);
+- the lock at Save (4): **switched off** behind one constant, `guest_field.SECOND_LOCK = False`, with a test that
+  pins it. Its code (`strangers`, the first reading, `saves`) stays for the question that is to take its place,
+  and the fifth and sixth reviews' tests of it run with the constant on, so that it stays right;
+- the refusal of a calendar file with attendees, in the gate and in `files.open`, with its words: an invitation the
+  user received must open.
+
+Also in this commit:
+
+- the window reader puts only the page's largest document first, not every document (with twenty small frames,
+  the buttons listed had fallen from 69 to 48 and the values read from 80 to 59);
+- `events._prepare` passes what was offered to `pick`, as `_event` does: with guests, a yes to the offered Teams
+  app became Teams on the web when that tab was in front (a fault of the merge);
+- a pressed card's approval is for the event that card named (`guest_card.approve(addresses, title)`,
+  `approved(title)`): for ten minutes an address from one card could have counted on any event's page. Read only
+  by the lock's code, which is off.
+
+What this entry no longer claims, said plainly: everything above under "the second lock" and "(D)" describes code
+that is off. A guest who gets onto a page by a route the gate does not see (the list in "what the gate does not
+cover", and also: Google Calendar in Gmail's side panel or in a split view, since only the largest document is
+judged; an event's form of Outlook on the web under a mail address; a reading in which an open drop-down has
+dropped the document; a Teams link written with `/_#/`) is saved and emailed by a Save like any other. Left for
+the next commit with the question at Save: the replies that take the card away or keep it up wrongly (20 of 89
+and 4 of 39 lines of the review), `_own` taking any "organizer@" address for the user's, and the twelve removals
+no test noticed.
+
+Tests first: `tests/test_guests_review7.py`, 142 tests from the review's probes; 110 fail on a copy of `e19f5cd`.
+The job that writes a four-line agenda into the description and saves, the event of 14 guests with 6 in sight and
+one taken out, the rest of a long list looked at before a rename, and the two guests whose lines come a moment
+after the page: all done, by the screen worker, with and without Allow everything. The keys of blocker 5, each one,
+in the empty box and (but Enter and Tab) in a box that holds text. Nine links with a space, an apostrophe or angle
+brackets refused, and five texts with spaces that carry no guest let through. The review's own probe files, copied
+and run unchanged against this commit: its six jobs of ordinary
+work all done, its 1,120 ordinary steps with none refused, its eight links with a space or an apostrophe all refused
+and none of its 27 link runs emailed, its direct route and its Tab route clean on the six calendars' pages (54 runs),
+and the offered Teams app kept with guests. Its probe of pages the gate cannot tell (the side panel, a split view,
+Outlook's form under a mail address, a Teams form with its title out of sight) still ends emailed on all four, as
+said above.
+
+Checks: the three review files of the gate, 741 passed. Every test file of the gate, the screen jobs, the
+calendars, guests, files, the window reader, the web skills, the strings and the budgets (before the last small
+change to the Tab rule): 5,401 passed, 34 skipped. Strings 3,172 in the five languages (one reworded, one taken
+out), `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200,
+both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run on this commit runs as it is
+committed: its counts come in a commit of this entry alone.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
