@@ -1006,6 +1006,19 @@ def spot(reader: Any, page: Any, today: date, title: str, day: date, entry: Any,
     return Spot(title, view.unit, view.first, view.last, tuple(entry.screen_rect), others, hidden, at)
 
 
+def spot_on(reader: Any, page: Any, today: date, title: str, day: date, at: str = "") -> Spot | None:
+    """The ``Spot`` of the one event of that title, day and start as ``page`` shows it with nothing open: what a look
+    after Delete can be handed (``look``'s ``was``) by whoever looked at the calendar before Delete was asked for. None
+    when the page has no such event, more than one, or can prove nothing later (``spot``)."""
+    view = None if page.error else view_of(page, today)
+    if view is None:
+        return None
+    found = find_entry(page, view, title, day, at)
+    if found is None or found.kind != "found" or found.copies != 1:
+        return None
+    return spot(reader, page, today, title, day, found.item, [])
+
+
 # --------------------------------------------------------------------------- looking
 
 
