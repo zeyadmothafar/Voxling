@@ -7,12 +7,14 @@ import os
 import platform
 import subprocess
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
 from smoke_test import ROOT, smoke_test
 
 DIST = ROOT / "dist" / "macos"
+EJECT_WAITS_S = (2, 4, 8, 15)  # after each refusal; macOS may still be reading the app that just ran
 
 
 def notarize(dmg: Path, profile: str) -> None:
@@ -37,6 +39,29 @@ def notarize(dmg: Path, profile: str) -> None:
     subprocess.run(["/usr/bin/xcrun", "stapler", "validate", dmg], check=True, timeout=120)
 
 
+def eject(mount: Path) -> None:
+    """Eject the image at ``mount``: asked again when macOS refuses ("resource busy"), and forced as the last resort.
+    It is mounted read-only, so force can lose nothing."""
+    command = ["/usr/bin/hdiutil", "detach", mount]
+    why = ""
+    for wait in (*EJECT_WAITS_S, None):
+        last = wait is None
+        try:
+            result = subprocess.run([*command, "-force"] if last else command,
+                                    check=False, capture_output=True, text=True, timeout=60)
+            if result.returncode == 0:
+                return
+            why = f"exit {result.returncode}: {(result.stderr or '').strip()}"
+        except subprocess.TimeoutExpired:
+            why = "no answer in 60 seconds"
+        if not os.path.ismount(mount):
+            return  # it went all the same
+        if not last:
+            print(f"macOS refused to eject the disk image ({why}). Trying again in {wait} seconds.", flush=True)
+            time.sleep(wait)
+    raise SystemExit(f"macOS refused to eject the disk image at {mount}, also by force ({why}).")
+
+
 def check_image(dmg: Path, mount: Path) -> None:
     subprocess.run(["/usr/bin/hdiutil", "verify", dmg], check=True, timeout=180)
     mount.mkdir()
@@ -49,8 +74,13 @@ def check_image(dmg: Path, mount: Path) -> None:
         if not applications.is_symlink() or applications.readlink() != Path("/Applications"):
             raise ValueError("The disk image must contain a shortcut to /Applications.")
         smoke_test(mount / "Voxling.app")
-    finally:
-        subprocess.run(["/usr/bin/hdiutil", "detach", mount], check=True, timeout=60)
+    except BaseException:
+        try:
+            eject(mount)
+        except SystemExit as refused:
+            print(refused)  # what is wrong with the image matters more
+        raise
+    eject(mount)
 
 
 def main() -> None:
@@ -71,7 +101,8 @@ def main() -> None:
         if f"Authority={identity}" not in signature.stderr.splitlines():
             raise SystemExit("Rebuild Voxling.app with the same Developer ID Application identity as the disk image.")
 
-    with tempfile.TemporaryDirectory(prefix=".dmg-", dir=DIST) as directory:
+    # A folder that cannot be removed (an image still mounted in it) neither fails a finished build nor hides its error.
+    with tempfile.TemporaryDirectory(prefix=".dmg-", dir=DIST, ignore_cleanup_errors=True) as directory:
         work = Path(directory)
         source = work / "image"
         source.mkdir()

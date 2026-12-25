@@ -1,10 +1,14 @@
 """Guard the on-disk macOS packaging contract without macOS or PyInstaller."""
 from __future__ import annotations
 
+import errno
+import hashlib
+import os
 import plistlib
 import runpy
 import shutil
 import subprocess
+import time
 import tomllib
 from pathlib import Path
 
@@ -114,3 +118,96 @@ def test_mac_notarization_staples_and_validates(package_dmg, monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     package_dmg["notarize"](Path("Voxling.dmg"), "local-profile")
     assert commands == [["notarytool", "submit"], ["stapler", "staple"], ["stapler", "validate"]]
+
+
+class FakeDiskImages:
+    """``hdiutil`` for a build on any computer. It refuses the first ``refusals`` ejects, and the forced one too with
+    ``stuck``. While the image is mounted nothing in it can be deleted, as on a Mac."""
+
+    def __init__(self, refusals: int, stuck: bool = False, keeps_folder: bool = False) -> None:
+        self.refusals, self.stuck, self.keeps_folder = refusals, stuck, keeps_folder
+        self.ejects: list[bool] = []
+        self.mounted = self.read_only = False
+
+    def run(self, command, check=False, **_):
+        name, code = Path(command[0]).name, 0
+        if name == "ditto":
+            shutil.copytree(command[1], command[2])
+        elif command[1] == "create":
+            Path(command[-1]).write_bytes(b"disk image")
+        elif command[1] == "attach":
+            mount = Path(command[command.index("-mountpoint") + 1])
+            (mount / "Voxling.app").mkdir()
+            (mount / "Applications").touch()
+            self.mounted = self.read_only = True
+        elif command[1] == "detach":
+            forced = "-force" in command
+            self.ejects.append(forced)
+            code = 16 if len(self.ejects) <= self.refusals and not (forced and not self.stuck) else 0
+            self.mounted = bool(code)
+            self.read_only = self.mounted or self.keeps_folder
+        if check and code:
+            raise subprocess.CalledProcessError(code, command)
+        return subprocess.CompletedProcess(command, code, stdout="", stderr="Resource busy" if code else "")
+
+
+@pytest.fixture
+def build(package_dmg, monkeypatch, tmp_path):
+    """Runs the whole image build with ``disks``; returns the folder for the finished files and the apps it started."""
+    def start(disks, smoke=lambda app: None):
+        dist, started = tmp_path / "dist", []
+        (dist / "Voxling.app").mkdir(parents=True, exist_ok=True)
+        monkeypatch.delenv("VOXLING_MAC_SIGN_IDENTITY", raising=False)
+        monkeypatch.delenv("VOXLING_MAC_NOTARY_PROFILE", raising=False)
+        names = package_dmg["main"].__globals__
+        monkeypatch.setitem(names, "DIST", dist)
+        monkeypatch.setitem(names, "smoke_test", lambda app: (started.append(app.name), smoke(app)))
+        monkeypatch.setattr(subprocess, "run", disks.run)
+        monkeypatch.setattr(time, "sleep", lambda seconds: None)
+        monkeypatch.setattr(os.path, "ismount", lambda path: disks.mounted)
+        # Windows makes a symbolic link only for an administrator.
+        monkeypatch.setattr(Path, "symlink_to", lambda self, target: self.touch())
+        monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "Applications")
+        monkeypatch.setattr(Path, "readlink", lambda self: Path("/Applications"))
+        unlink = os.unlink
+
+        def guarded(path, *args, **kwargs):
+            if disks.read_only and Path(path).name == "Applications":
+                raise OSError(errno.EROFS, "Read-only file system", "Applications")
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", guarded)
+        return dist, started, package_dmg["main"]
+    return start
+
+
+@pytest.mark.parametrize("disks, ejects", [
+    (FakeDiskImages(0), [False]),
+    (FakeDiskImages(1), [False, False]),
+    (FakeDiskImages(99), [False] * 4 + [True]),  # only force helps
+    (FakeDiskImages(1, keeps_folder=True), [False, False]),  # ejected, and the folder still cannot be removed
+], ids=["at once", "second try", "by force", "folder stays"])
+def test_a_refused_eject_still_ends_with_a_disk_image(build, disks, ejects):
+    dist, started, main = build(disks)
+    main()
+    image, = dist.glob("Voxling-*.dmg")
+    assert started == ["Voxling.app"] and disks.ejects == ejects
+    checksum = hashlib.sha256(image.read_bytes()).hexdigest()
+    assert (dist / f"{image.name}.sha256").read_text() == f"{checksum}  {image.name}\n"
+
+
+def test_an_eject_refused_for_good_is_named(build):
+    dist, started, main = build(FakeDiskImages(99, stuck=True))
+    with pytest.raises(SystemExit, match="refused to eject the disk image.*by force.*exit 16: Resource busy"):
+        main()
+    assert started == ["Voxling.app"] and not list(dist.glob("Voxling-*.dmg*"))
+
+
+def test_an_app_that_does_not_start_is_told_also_when_the_eject_is_refused(build, capsys):
+    def broken(app):
+        raise ValueError("the app did not start")
+
+    dist, _started, main = build(FakeDiskImages(99, stuck=True), broken)
+    with pytest.raises(ValueError, match="the app did not start"):
+        main()
+    assert "refused to eject" in capsys.readouterr().out and not list(dist.glob("Voxling-*.dmg*"))
