@@ -88,7 +88,7 @@ def test_the_page_fails_the_ways_the_real_one_did_and_the_job_is_right_all_the_s
     assert out.ok and out.verified is True and task.first(world, ""), (out.summary, world.desk.report())
     assert page.lost == [] and len(page.pastes) == 1 and "(try 2)" not in caplog.text
     assert page.dialogs_used == 1 and len(page.attached) == 6, "six files, one file window"
-    assert [how for name, how in page.acted if name == "Attach files"] == ["invoke", "invoke", "post_click"]
+    assert [how for name, how in page.acted if name == "Attach files"] == ["post_click"]
     assert "in more than one line" in caplog.text
 
 

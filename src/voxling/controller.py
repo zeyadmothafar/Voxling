@@ -18,9 +18,10 @@ from .brain import history as run_history
 from .brain.evidence import UNCONFIRMED_LABEL
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
-from .core import allow_all, private
+from .core import allow_all, private, service
 from .core import spending
 from .core.config import Settings, save_settings
+from .core.subscription import KEY_NAME as VOXLING, voxling_key
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
 from .win.handback import keeper_of
@@ -229,8 +230,11 @@ class _SessionEvents:
 class Controller(QObject):
     def __init__(self, settings: Settings, secrets: SecretStore, bridge: Bridge):
         super().__init__()
-        self.settings = settings
-        self.secrets = secrets
+        # What talks, plans and speaks sees the settings and keys through Voxling's service while a Voxling key is
+        # saved (core.service); without one these are the user's own, unchanged.
+        service.configure(settings)
+        self.settings: Any = service.engine_settings(settings, secrets)
+        self.secrets: Any = service.engine_secrets(secrets)
         self.bridge = bridge
         self.problems: list[str] = []  # what could not be started, in plain words
 
@@ -1961,6 +1965,7 @@ class Controller(QObject):
     @Slot()
     def on_settings_saved(self) -> None:
         s = self.settings
+        service.configure(service.own_settings(s))
         if s.drive_fallback != self._drive_fallback_seen or not s.drive_allowed:
             from .brain.executor import forget_session_approvals
 
@@ -2029,13 +2034,22 @@ class Controller(QObject):
 
     async def _key_check(self, vendor: str, model: str, key: str) -> None:
         provider = None
+        # A person's own key is checked at its own service, also while a Voxling key is saved.
+        own, own_keys = service.own_settings(self.settings), service.own_secrets(self.secrets)
         try:
+            if vendor == VOXLING:  # Voxling's service knows the key and its plan; no model is asked
+                message = await asyncio.to_thread(service.check_key, key.strip() or voxling_key(own_keys))
+                self.bridge.keyCheckResult.emit(vendor, True, str(message))
+                return
+            if service.is_voxling_key(key):  # it goes to no other service, not even to be checked
+                self.bridge.keyCheckResult.emit(vendor, False, service.MISPLACED)
+                return
             from .brain.providers import info, make_provider
 
             row = info(vendor)
             spec = f"{vendor}:{model or (row.default_model if row else '')}"
-            secrets = _KeyOverlay(self.secrets, row.key_name if row else vendor, key.strip())
-            provider = make_provider(spec, self.settings, secrets)
+            secrets = _KeyOverlay(own_keys, row.key_name if row else vendor, key.strip())
+            provider = make_provider(spec, own, secrets)
             ok, message = await asyncio.wait_for(provider.check(), timeout=30)
         except ProviderError as exc:
             english = f"{exc} {exc.hint}".strip()
@@ -2063,7 +2077,10 @@ class Controller(QObject):
         try:
             from .brain.providers import list_models
 
-            models = await asyncio.wait_for(list_models(vendor, self.settings, self.secrets, key.strip()), timeout=20)
+            if service.is_voxling_key(key):
+                key = ""
+            models = await asyncio.wait_for(list_models(vendor, service.own_settings(self.settings),
+                                                        service.own_secrets(self.secrets), key.strip()), timeout=20)
         except Exception:
             log.warning("model list failed", exc_info=True)
         self.bridge.modelsResult.emit(vendor, list(models))

@@ -33,15 +33,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core import private
+from ...core.branding import is_subscriber
 from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
 from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
-from ...win.capture import SecretsUnknown
+from ...win.capture import CaptureError, SecretsUnknown
 from ..executor import Executor, TurnContext
 from ..memory import PAST_NOTE
-from ..stall import UNWIND_S, log_stacks, run_blocking, within
+from ..stall import UNWIND_S, log_stacks, look, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import hand_over, job_worker, silent, topics
 from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
@@ -137,6 +138,8 @@ SECRETS_UNKNOWN = ("Voxling could not check the window in front for password fie
                    "answering.")
 SECRET_WAIT_S = 3.0  # how long a picture for a tool waits for the window in front to be checked for password fields
 SECRET_RETRY_S = 0.1  # between two tries meanwhile (the read goes on in the background)
+WINDOW_S = 2.0  # asking Windows which window is in front
+PICTURE_S = SECRET_WAIT_S + 4.0  # one picture of the screen, the wait for its password fields included
 INFLIGHT_WAIT_S = 3.0  # how long a tool call waits for the ticker's screen read before reading itself
 UNANSWERED_RUN_S = 2.0  # how long a refused step gets to wind down
 SHUTDOWN_WAIT_S = 0.8  # shutdown(): for the cancelled tasks, then for the change watcher to stop
@@ -2028,6 +2031,11 @@ class LiveTools:
             # The window in front could not be checked for password fields: no picture of it went anywhere.
             out = {"ok": False, "error": SECRETS_UNKNOWN}
             return out
+        except CaptureError as exc:
+            _kind("no_picture")
+            out = {"ok": False, "error": f"Voxling could not look at the screen: {exc} What the last step did is not "
+                   "known. Say so; never say it is done unless you have seen it."}
+            return out
         finally:
             if name in ("act", SKILL_TOOL) and (out is None or "needs_confirmation" not in out):
                 self._release_pointer()  # a step waiting for an answer keeps the orb on its target
@@ -2135,6 +2143,26 @@ class LiveTools:
         except Exception:
             return None
 
+    async def _front(self) -> WindowInfo | None:
+        """The window in front, asked off the loop and for ``WINDOW_S`` at most."""
+        try:
+            return await look(self.h.deps.shell.foreground, limit_s=WINDOW_S, name="window")
+        except TimeoutError as exc:
+            raise CaptureError("Windows did not say in time which window is in front.") from exc
+
+    async def _picture(self, take: Callable[..., Any], *args: Any, limit_s: float = 0.0) -> Any:
+        """A picture of the screen, taken off the loop and off the threads the rest of Voxling works on
+        (``stall.look``). ``CaptureError`` when Windows gives none in time."""
+        try:
+            got = await look(take, *args, limit_s=limit_s or PICTURE_S, name="picture")
+        except TimeoutError as exc:
+            if not self._no_picture:  # once, until there is one again
+                self._no_picture = True
+                log.warning("no picture of the screen: %s", exc)
+            raise CaptureError("Windows gave no picture of the screen in time.") from exc
+        self._no_picture = False
+        return got
+
     def grab(self, window: WindowInfo | None, max_edge: int) -> Frame:
         """A frame of the display the window is on, as ``Brain._grab`` takes it. For the Live stream: a
         picture that cannot be checked for password fields is skipped at once (``SecretsUnknown``), the
@@ -2215,7 +2243,7 @@ class LiveTools:
             # The ticker is reading the controls right now: use its read, unless it is stuck.
             await asyncio.wait({inflight}, timeout=INFLIGHT_WAIT_S)
         gen = self._gen
-        window = await asyncio.to_thread(d.shell.foreground)
+        window = await self._front()
         want = elements and d.elements is not None and window is not None and not window.elevated
         if window is not None and window.pid:
             watcher = self.change_watcher() if self._changes_ready else await self._start_change_watcher()
@@ -2223,7 +2251,7 @@ class LiveTools:
                 watcher.watch(window.pid)  # hooked by the time the line acts
         display = self._display_for(window)
         if not want:
-            frame = await asyncio.to_thread(self._grab_on, display, s.max_edge)
+            frame = await self._picture(self._grab_on, display, s.max_edge)
             return Observation(frame=frame, table=None, window=window, t=self.h.clock())
         assert window is not None
         cached = self._cache
@@ -2231,12 +2259,12 @@ class LiveTools:
             cached = self._cache = None
         like = None if cached is not None else self._frame_like(display, s.max_edge)
         if like is None:
-            frame = await asyncio.to_thread(self._grab_on, display, s.max_edge)
+            frame = await self._picture(self._grab_on, display, s.max_edge)
             if cached is not None and self._same_screen(cached, frame):
                 return Observation(frame=frame, table=cached.table, window=window, t=self.h.clock())
             table = await self._snapshot(frame, window)
         else:
-            grab = asyncio.ensure_future(asyncio.to_thread(self._grab_on, display, s.max_edge))
+            grab = asyncio.ensure_future(self._picture(self._grab_on, display, s.max_edge))
             try:
                 table = await self._snapshot(like, window)
                 frame = await grab
@@ -2255,10 +2283,8 @@ class LiveTools:
     async def _snapshot(self, frame: Frame, window: WindowInfo) -> ElementTable | None:
         d = self.h.deps
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(d.elements.snapshot, frame, window.hwnd, limit=self.settings.element_limit),
-                timeout=5.0,
-            )
+            return await look(d.elements.snapshot, frame, window.hwnd, limit=self.settings.element_limit,
+                              limit_s=5.0, name="controls")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -2397,14 +2423,14 @@ class LiveTools:
         need = 1 if quick and not opens else 2
         await self.h.sleep(0.15)  # the app takes the input
         try:
-            prev = await asyncio.to_thread(self._grab_small, like)
+            prev = await self._picture(self._grab_small, like)
             changed = not opens or (prev is not None and frame_diff(like, prev) >= 0.4)
             stable = 0
             for _ in range(int(math.ceil(timeout / 0.09)) + 1):
                 if self.h.clock() >= deadline or self.h.halted:
                     return
                 await self.h.sleep(0.09)
-                cur = await asyncio.to_thread(self._grab_small, like)
+                cur = await self._picture(self._grab_small, like)
                 if cur is None or prev is None:
                     # No picture could be checked: nothing to compare, so wait on (the deadline ends it).
                     stable, prev = 0, cur
@@ -2423,7 +2449,7 @@ class LiveTools:
 
     async def _screen(self) -> str:
         try:
-            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+            window = await self._front()
         except Exception:
             return "The window in front is unknown."
         return screen_sentence(window)
@@ -2433,7 +2459,7 @@ class LiveTools:
         if cut and cut["lines_total"] < 2:
             cut = {}  # one line: its own result says it all
         try:
-            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+            window = await self._front()
         except Exception:
             return {"ok": ok, "results": results, "screen": "The window in front is unknown.", **cut}
         out: dict[str, Any] = {"ok": ok, "results": results, "screen": screen_sentence(window), **cut}
@@ -2487,6 +2513,8 @@ class LiveTools:
         except SecretsUnknown as exc:
             self._summary_unchecked(exc)
             return None
+        except CaptureError:
+            return None  # no picture just now (the log has it)
         except Exception:
             log.warning("reading the screen for a summary failed", exc_info=True)
             return None
@@ -2514,7 +2542,7 @@ class LiveTools:
         if not self.summaries or not self._idle():
             return
         try:
-            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+            window = await self._front()
         except Exception:
             return
         if window is None or window.own:
@@ -2538,6 +2566,8 @@ class LiveTools:
             except SecretsUnknown as exc:
                 self._summary_unchecked(exc)  # the window is still new: the next beat tries again
                 return
+            except CaptureError:
+                return  # no picture just now (the log has it)
             except Exception:
                 log.warning("reading the screen for a summary failed", exc_info=True)
                 return
@@ -2574,7 +2604,7 @@ class LiveTools:
                 or self._worker_model() is None):
             return None
         try:
-            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+            window = await self._front()
         except Exception:  # noqa: BLE001 - act says what is wrong with the window
             return None
         if window is None or window.own or window.elevated or hand_over.covered(window.app):
@@ -4446,7 +4476,7 @@ class LiveTools:
         if getattr(self.h.deps.backend, "send_still", None) is None:
             return False
         try:
-            shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, STILL_EDGE), STILL_S)
+            shot = await self._picture(self._window_shot, window, STILL_EDGE, limit_s=STILL_S)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - withheld (password fields unknown), slow, gone: look goes on
@@ -4492,7 +4522,7 @@ class LiveTools:
         if await self._ocr_engine() is None:
             return []
         try:
-            shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
+            shot = await self._picture(self._window_shot, window, 0, False, limit_s=LOOK_OCR_S)
             shot = mask_shot(shot, secure_rects(obs.table, screen=True))  # password fields are never read
             found = await self._read_text(shot, limit=LOOK_OCR_S)
         except asyncio.CancelledError:
@@ -4541,7 +4571,7 @@ class LiveTools:
         if engine is None:
             return None
         try:
-            shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
+            shot = await self._picture(self._window_shot, window, 0, False, limit_s=LOOK_OCR_S)
             shot = mask_shot(shot, secure_rects(obs.table, screen=True))
             if shot is None or shot.image is None:
                 return None
@@ -4593,6 +4623,8 @@ class LiveTools:
         async def ask_vision(messages: list) -> str:
             asked = time.perf_counter()
             try:
+                if is_subscriber(self.h.deps.secrets):  # both would count in their month (``GeminiWorkerModel.hedge_s``)
+                    return await asyncio.wait_for(self._ask_once(spec, messages, effort), CHECK_MODEL_S)
                 return await _hedged(lambda: self._ask_once(spec, messages, effort), CHECK_MODEL_S, CHECK_HEDGE_S)
             finally:
                 stats = CALL_STATS.get()
@@ -4639,10 +4671,10 @@ class LiveTools:
         """Everything check sends: read side by side, for at most ``CHECK_READ_S`` beyond the picture."""
         d = self.h.deps
         started = time.monotonic()
-        window = await asyncio.to_thread(d.shell.foreground)
+        window = await self._front()
         before = self._before_for(window, question, compare)
         jobs: dict[str, asyncio.Future] = {
-            "now": asyncio.ensure_future(asyncio.to_thread(self._window_shot, window, CHECK_EDGE)),
+            "now": asyncio.ensure_future(self._picture(self._window_shot, window, CHECK_EDGE)),
         }
         if d.elements is not None and window is not None and not window.elevated and not window.own:
             jobs["obs"] = asyncio.ensure_future(self.observe())
@@ -5165,7 +5197,7 @@ class LiveTools:
         if not done:
             read.add_done_callback(_quiet_outcome)
             try:
-                window = await asyncio.wait_for(asyncio.to_thread(self.h.deps.shell.foreground), BACKGROUND_S)
+                window = await look(self.h.deps.shell.foreground, limit_s=BACKGROUND_S, name="window")
             except Exception:  # noqa: BLE001 - the job starts without it
                 window = None
             earlier = self._cache

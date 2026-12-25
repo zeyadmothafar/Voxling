@@ -619,6 +619,10 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
             if not _worked(out):
                 return steps.stopped(skill, out)
             files[i] = str(_data(out).get("path") or full)
+    said: list[str] = []
+    held = await _save_unsaved(steps, files, ctx, said)  # before the summary: a question comes at once, and nothing is lost
+    if held is not None:
+        return held
     mail: dict[str, Any] = {k: args[k] for k in ("to", "cc", "bcc", "subject", "body") if args.get(k)}
     if args.get("summary") is True:
         body, held = await _summary_body(steps, files, ctx, str(args.get("language") or ""),
@@ -636,12 +640,64 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
     out = await steps.do(skill, mail)
     if not _worked(out):
         return steps.stopped(skill, out)
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs.pop(MAIL_SUMMARIES, None)  # they are in the email: a new one gets new words
     data = {k: v for k, v in _data(out).items() if k != "attachments"}
     data["attachments"] = files
     summary = _sentence(out.get("summary"))
     if "not sent" not in summary.casefold():
         summary += " Not sent: the draft stays for the user."
-    return steps.finish(summary, data)
+    return steps.finish(" ".join([*said, summary]), data)
+
+
+# In the conversation's memory (``SkillContext.opened_tabs``):
+SAVED_FIRST = ("mail.saved_first",)  # an open document's name before it was saved -> the file it was saved to
+MAIL_SUMMARIES = ("mail.summaries",)  # the summaries written for an email that is not drafted yet, by file
+
+
+async def _save_unsaved(steps: _Steps, files: list[str], ctx: SkillContext, said: list[str]) -> SkillResult | None:
+    """Each of ``files`` that names a document open in Office and never saved is saved, and replaced by its file,
+    once that is on disk and can be read. None when all are files now; else the result to return: the question where
+    to save (asked only when neither the request nor the conversation before it says so), or why the save failed.
+    ``said`` gets a sentence for each file saved.
+
+    25 Dec 2026: this was left to the draft's own step. The question came after the summary had been written (15 s),
+    as a failed job, and the answer had the summary written a second time."""
+    from pathlib import Path
+
+    from . import office
+
+    memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
+    for i, file in enumerate(list(files)):
+        hit = await office.unsaved_attachment(file, ctx)
+        if hit is None:
+            # The same call again, after the save worked and a later step did not: the name is a file by now.
+            # Only a bare name: a file given with its folder is that file.
+            bare = PureWindowsPath(file).name == file
+            now = (memory.get(SAVED_FIRST) or {}).get(_open_name(file)) if bare else None
+            if now and await asyncio.to_thread(Path(now).is_file):
+                files[i] = now
+            continue
+        skill, key, name, file_name = hit
+        log.info("%s: an attachment is an open document that was never saved; saving it first (%s)", MAIL_FILES, skill)
+        await asyncio.to_thread(save_place.as_earlier, memory, ctx.settings)
+        out = await steps.do(skill, {key: name, "path": file_name})
+        if not _worked(out):
+            return steps.stopped(skill, out)
+        path = str(_data(out).get("path") or "")
+        if not path or await office.wait_for_file(path) == "missing":
+            return steps.stopped(skill, {"status": "failed"}, why=f"{name} was saved, but its file is not on disk")
+        memory.setdefault(SAVED_FIRST, {})[_open_name(name)] = path
+        said.append(f"{name} had never been saved, so Voxling saved it to {path} first.")
+        files[i] = path
+    return None
+
+
+def _open_name(file: str) -> str:
+    """"Book1" for "Book1" and "Book1.xlsx": the name of a document that is open and has no file."""
+    name = PureWindowsPath(str(file)).name.casefold()
+    stem, dot, ext = name.rpartition(".")
+    return stem if dot and ext in _WORD | _EXCEL | _POWERPOINT else name
 
 
 def _normalize_mail(args: dict[str, Any]) -> dict[str, Any]:
@@ -774,18 +830,29 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
 
     began = _time.perf_counter()
     memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
+    # What was written for this email before a later step failed: used whole, never written a second time.
+    mine: dict = memory.setdefault(MAIL_SUMMARIES, {}) if memory is not None else {}
     known: list[tuple[str, summarize.Summary | None]] = []  # every file that has or gets a summary, in order
     read: list[tuple[str, str, str]] = []
+    paths: list[tuple[str, Any]] = []  # of those read: the file, and its stamp from before it was read
+    whole: set[int] = set()  # places in ``known`` whose summary was written for this email
     failed: list[str] = []
     for file in files:
         name = PureWindowsPath(file).name or file
+        ready = await _kept_summary(mine, file, ctx, language)
+        if ready is not None:
+            whole.add(len(known))
+            known.append((name, ready))
+            continue
         ready = await _kept_summary(memory, file, ctx, language)
         if ready is not None:
             known.append((name, ready))
             continue
+        stamp = await asyncio.to_thread(summarize.stamp_of, file)
         text, kind, why = await _file_text(steps, file, ctx)
         if text.strip():
             read.append((name, text[:FILE_TEXT_CHARS], kind))
+            paths.append((file, stamp))
             known.append((name, None))
         else:
             failed.append(f"{name} ({why})")
@@ -800,6 +867,10 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
             made = await summarize.summarize(read, ctx, language=language)
         except summarize.Unavailable as exc:
             log.info("%s: no summary (%s); the live model writes it", MAIL_FILES, exc)
+    lang = summarize.language_name(language, ctx.settings)
+    for (file, stamp), s in zip(paths, made):
+        if s is not None and stamp is not None:
+            summarize.keep(mine, "email", s, lang, file=file, stamp=stamp)
     if not reused and (not made or not any(made)):
         return "", SkillResult(True, "Nothing drafted yet: Voxling read the files (data.files) but could not write "
                                f"the summary itself. Write a short summary from data.files, then call {MAIL_FILES} "
@@ -816,12 +887,12 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
     parts = [body.strip()] if body.strip() else []
     several = len(known) > 1
     fresh = iter(made)
-    for name, ready in known:
+    for i, (name, ready) in enumerate(known):
         s = ready if ready is not None else next(fresh, None)
         if s is None:
             failed.append(f"{name} (the text model did not answer)")
             continue
-        if ready is not None:
+        if ready is not None and i not in whole:
             # "a short summary": of several documents the start of each, of one all of it when it is short already;
             # the attached documents hold the rest
             s = s.short() if several else s.brief()

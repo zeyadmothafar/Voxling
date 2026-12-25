@@ -636,13 +636,14 @@ class _GpuChain:
             return None
 
     def failed(self, gpu: Any, exc: BaseException) -> None:
+        busy = type(exc).__name__ == "GpuBusy"  # a grab hangs in it: nobody waits behind that one again
         with self.lock:
             self.fails += 1
             if not self.warned:
                 self.warned = True
                 log.warning("screen capture: %s failed (%s); GDI for now", getattr(gpu, "name", "?"),
                             str(exc)[:160] or type(exc).__name__)
-            if self.fails < GPU_FAILS or self.gpu is not gpu:
+            if (self.fails < GPU_FAILS and not busy) or self.gpu is not gpu:
                 return
             self.gpu = None
             self.fails = 0

@@ -41,6 +41,7 @@ from typing import Iterable
 from .commands import MOUSE, is_paste
 from .installs import BASH, CMD, POWERSHELL, InstallScript, downloaded_script, install_script, official_host
 from .keys import base_modifier
+from .redact import has_voxling_key
 from .text import N_, fmt, join, marked
 from .types import MODES, Command, Element, Verdict, WindowInfo
 
@@ -169,6 +170,7 @@ _DENY_REASONS: dict[str, str] = {
     "account": N_("it looks like a command that adds a user account"),  # tr: the end of "Voxling will not type this because {reason}."
     "download": N_("it looks like a command that downloads and runs a program"),  # tr: the end of "Voxling will not type this because {reason}."
     "security": N_("it looks like a command that turns off Windows security"),  # tr: the end of "Voxling will not type this because {reason}."
+    "credentials": N_("it looks like a command that reads saved passwords or other credentials"),  # tr: the end of "Voxling will not run this because {reason}."
     "link": N_("it is a kind of link that has been used to run harmful programs"),  # tr: the end of "Voxling will not open this because {reason}."
 }
 # The whole refusal, by what Voxling was about to do with the text.
@@ -220,6 +222,14 @@ _DENY_RULES: tuple[_DenyRule, ...] = (
     _rule("download", "line", r"\bbitsadmin\b", r"/transfer"),
     _rule("download", "line", r"\bregsvr32\b", r"/i:https?:"),
     _rule("download", "line", r"\bmsiexec\b", r"https?://"),
+    # Windows' own store of passwords and keys (Credential Manager), Voxling's key among them: its functions, the module
+    # and the programs that read it. (cmdkey /list shows names only, so it is not in here.)
+    _rule("credentials", "text",
+          r"\bcred(?:read|enumerate|unprotect|backupcredentials|findbestcredential|readdomaincredentials)[aw]?\b"
+          r"|\bcryptunprotectdata\b|\bpasswordvault\b|\bwindows\.security\.credentials\b|\bvaultcmd\b"
+          r"|\bvault(?:enumerateitems|enumeratevaults|openvault|getitem)\b|\bcredentialmanager\b"
+          r"|\bget-(?:storedcredential|vaultcredential|secret)\b|\bkeymgr\b|\bwin32cred\b"
+          r"|\bkeyring(?:\.exe)?\s+get\b|\bkeyring\.get_(?:password|credential)\b"),
     _rule("security", "line", r"\b(?:set|add)-mppreference\b", r"\s-(?:disable|exclusion)\w*"),
     _rule("security", "text", r"\bdisable(?:realtimemonitoring|antispyware|antivirus)\b"),
     _rule("security", "text", r"\b(?:sc|net1?)(?:\.exe)?\s+(?:stop|delete|config)\s+"
@@ -1103,9 +1113,16 @@ class SafetyGate:
             verdict = Verdict("allow", verdict.reason, verdict.risk)  # Practice: nothing really happens
         elif verdict.decision == "confirm" and not self.confirmations:
             verdict = self._confirmations_off(cmd, verdict, seen, target)
+        if mode in ("background", "drive") and cmd.acts and cmd.verb != "do":
+            # Saving or sending an event to guests that no guest card covered: asked under every setting, Allow
+            # everything and "Ask before risky actions" off too. Never refused, never silent (``guest_field.question``).
+            guests = _guest_field.question(cmd, seen.element, window, seen.page, seen.held)
+            if guests is not None:
+                reason = join(guests[1], verdict.reason) if verdict.decision == "confirm" else guests[1]
+                verdict = Verdict("confirm", reason, "", ask=guests[0])
         if limit is not None and limit.decision == "confirm" and mode != "dry-run":
             if verdict.decision == "confirm":
-                return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk)
+                return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk, ask=verdict.ask)
             return limit
         return verdict
 
@@ -1304,6 +1321,8 @@ class SafetyGate:
 
     def _type(self, cmd: Command, seen: _Seen) -> Verdict:
         element, recent_text = seen.element, seen.recent_text
+        if has_voxling_key(_current_line(recent_text) + cmd.text):
+            return Verdict("deny", N_("This is a Voxling key. Voxling never types it anywhere."), "credentials")
         # A command's text runs only where it is typed into a shell; in Notepad, a document or a chat box
         # it is only text, so the command rules judge it only there.
         shell = types_into_shell(seen.window, element, seen.terminal)

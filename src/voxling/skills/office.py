@@ -7101,6 +7101,53 @@ async def never_saved_file(skill: str, args: dict[str, Any]) -> tuple[str, str, 
         return None
 
 
+async def unsaved_attachment(raw: Any, ctx: SkillContext) -> tuple[str, str, str, str] | None:
+    """``(save skill, its document argument, the open document's name, file name)`` when an attachment names a
+    document that is open in Office and was never saved; None when it is a file, or nothing open has that name.
+
+    A bare name ("Book1") is the open document's own name, so it means that one also when some folder holds an older
+    "Book1.xlsx": looked up as a file it would be the wrong one."""
+    text = str(raw or "").strip()
+    wanted = PureWindowsPath(text).name
+    if not wanted:
+        return None
+    bare = text == wanted and PureWindowsPath(text).suffix.lower() not in _OPEN_KINDS
+    if not bare and await asyncio.to_thread(_is_a_file, text, ctx):
+        return None
+    try:
+        return await _job("Office", lambda com: _unsaved_open(com, wanted))
+    except OfficeError:
+        return None
+
+
+# A file saved a moment ago can still be held (a virus scanner, OneDrive, the Office app finishing): it is waited for.
+READY_WAIT_S = 6.0
+READY_STEP_S = 0.1
+
+
+async def wait_for_file(path: Any, seconds: float | None = None) -> str:
+    """Wait (at most ``seconds``, else ``READY_WAIT_S``) until a file just saved is on disk and can be read:
+    "" when it is, else "missing" or "locked"."""
+
+    def look() -> str:
+        try:
+            with open(path, "rb") as f:
+                return "" if f.read(1) else "missing"  # empty: still being written
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "locked"
+
+    end = time.monotonic() + (READY_WAIT_S if seconds is None else seconds)
+    while True:
+        state = await asyncio.to_thread(look)
+        if not state or time.monotonic() >= end:
+            if state:
+                log.info("the file just saved is still %s", state)
+            return state
+        await asyncio.sleep(READY_STEP_S)
+
+
 async def save_unsaved_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
     """``args`` with every attachment that names a never-saved open Office document replaced by the file it is
     saved to now (``SAVED_FIRST_KEY`` lists them); a ``SkillResult`` when that save must not or could not happen
@@ -7114,20 +7161,12 @@ async def save_unsaved_attachments(args: dict[str, Any], ctx: SkillContext) -> d
     out["attachments"] = list(raws)
     saved: list[tuple[str, str]] = []
     for i, raw in enumerate(raws):
-        text = str(raw or "").strip()
-        if not text or await asyncio.to_thread(_is_a_file, text, ctx):
-            continue
-        wanted = PureWindowsPath(text).name
-        if not wanted:
-            continue
-        try:
-            hit = await _job("Office", lambda com, w=wanted: _unsaved_open(com, w))
-        except OfficeError:
-            hit = None
+        hit = await unsaved_attachment(raw, ctx)
         if hit is None:
             continue
         skill, key, doc_name, file_name = hit
         log.info("an attachment is an open document that was never saved; saving it first (%s)", skill)
+        await asyncio.to_thread(save_place.as_earlier, ctx.opened_tabs, ctx.settings)
         save_args, held = await save_place.settle(skill, {key: doc_name, "path": file_name}, ctx,
                                                   settings=ctx.settings, mode=ctx.mode)
         if held is not None:
@@ -7147,6 +7186,7 @@ async def save_unsaved_attachments(args: dict[str, Any], ctx: SkillContext) -> d
             message = fmt("{name} is open and was never saved, and Voxling could not save it.", name=doc_name)
             return SkillResult(False, f"Not done: {doc_name} was never saved and saving it failed: "
                                f"{result.error or result.summary}", {"reason": "unsaved_document"}, message)
+        await wait_for_file(path)  # one that stays held is attached as a copy, or refused with the reason
         out["attachments"][i] = str(path)
         saved.append((doc_name, str(path)))
     if saved:

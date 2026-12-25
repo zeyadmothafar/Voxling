@@ -52,8 +52,6 @@ WEEK = "https://calendar.google.com/calendar/u/0/r/week/2026/12/25"
 
 @pytest.fixture(autouse=True)
 def no_page_was_read_yet(monkeypatch):
-    # The lock at Save is off since the seventh review; its code is kept, and here it is on (see test_guests_review5).
-    monkeypatch.setattr(gf, "SECOND_LOCK", True, raising=False)
     forget = getattr(gf, "forget", lambda: None)  # (the first gate kept no reading: these tests also run against it)
     forget()
     guest_card.forget()
@@ -146,8 +144,6 @@ NOT_SURE = [
     ("chrome", "Economic outlook 2027 - Example News - Google Chrome", "https://news.example.com/outlook-2027"),
     ("chrome", "Mountain Outlook Hotel - Book - Google Chrome", "https://hotel.example.com/book"),
     ("chrome", "Teams - Example CRM - Google Chrome", "https://crm.example.com/teams"),
-    ("msedge", "Mail - Sara Ahmed - Outlook - Microsoft Edge", "https://outlook.office.com/mail/inbox"),
-    ("msedge", "People - Sara Ahmed - Outlook - Microsoft Edge", "https://outlook.office.com/people/"),
     ("chrome", "Calendar - Google Search", "https://www.google.com/search?q=calendar"),
     ("chrome", "Google Maps", "https://www.google.com/maps/calendar"),
     ("chrome", "Inbox - Gmail", "https://mail.google.com/mail/u/0/#inbox"),
@@ -407,19 +403,6 @@ def test_a_screen_job_does_not_type_through_the_fields_either(monkeypatch, how, 
     assert out.state == "failed" and "one field at a time" in out.summary
 
 
-def test_a_line_break_at_the_end_of_typed_text_is_judged_as_enter_is():
-    first = page()
-    title = named(first, "Title")
-    lunch = Command("type", raw="type", n=2, text="Lunch\n")
-    assert says(CHROME, title, lunch, first)[0] == "allow", "Enter in the title of an event with no guest: as before"
-    came = page(*event(guests=[EVE]))  # a guest came on the page since
-    assert says(CHROME, named(came, "Title"), lunch, came, allow_all=True) == ("deny", gf.UNAPPROVED)
-    assert says(CHROME, named(came, "Title"), Command("type", raw="type", n=2, text="Lunch"), came)[0] == "allow"
-    typed = page(*event(value="ev"), el(60, "row", "Eve Example", rect=(700, 298, 400, 44), focused=True))
-    assert says(CHROME, None, Command("type", raw="type", text="\n"), typed, allow_all=True) == ("deny", gf.FIELD), \
-        "Enter on the entry that has the focus, typed as a line break"
-
-
 # =========================================================================== D: who is on the page
 
 # What stands in a browser's window, or on the calendar's page, and is no guest of the event (the review's list).
@@ -449,23 +432,6 @@ def test_what_is_no_guest_of_the_event_does_not_keep_it_from_being_saved(what, k
     for element, cmd in ((named(after, "Save"), CLICK(1)), (None, CTRL_S), (named(after, "Title"), ENTER), (done, CLICK(80)),
                          (named(after, "Title"), Command("type", raw="type", n=2, text="Lunch\n"))):
         assert says(CHROME, element, cmd, [*after, done])[0] == "allow", (what, cmd.raw)
-
-
-def test_a_browser_tab_that_is_called_guests_heads_no_list():
-    """The browser's own tab strip is not the page: a tab titled "Guests" is no heading of the event's guest list."""
-    first = page(tabs=("Guests",))
-    assert says(CHROME, named(first, "Title"), CLICK(2), first)[0] == "allow"
-    side = page(*event(), el(70, "checkbox", EVE, rect=(60, 600, 200, 24)), tabs=("Guests",))
-    assert gf.guest_list(gf.page_of(CHROME, side)) == set()
-    assert says(CHROME, named(side, "Save"), CLICK(1), side)[0] == "allow"
-    bar = el(71, "field", "Add guests", rect=(900, 40, 200, 28))  # a box of the browser's own that is called so
-    assert says(CHROME, bar, Command("type", raw="type", n=71, text=EVE), [*first, bar], allow_all=True)[0] == "allow"
-    # Enter in the browser's own address bar goes to another page: also while this one holds a guest who came since.
-    came = page(*event(guests=[EVE]), tabs=("Guests",))
-    assert says(CHROME, named(came, "Save"), CLICK(1), came, allow_all=True) == ("deny", gf.UNAPPROVED)
-    address_bar = named(came, "Address and search bar")
-    assert says(CHROME, address_bar, ENTER, came)[0] == "allow"
-    assert says(CHROME, address_bar, Command("type", raw="type", n=122, text="example.com\n"), came)[0] == "allow"
 
 
 def test_an_address_into_a_box_without_a_name_is_refused_where_an_events_page_names_no_guests_field():
@@ -507,69 +473,6 @@ def test_what_an_entry_holds_is_the_entry_too():
         assert says(CHROME, thing, CLICK(thing.n), controls, allow_all=True) == ("deny", gf.FIELD), thing.role
 
 
-def test_an_event_that_had_guests_before_is_saved_as_before_and_a_guest_who_came_since_is_not():
-    had = page(*event(guests=[OMAR, KIM]))
-    save = lambda controls: says(CHROME, named(controls, "Save"), CLICK(1), controls, allow_all=True)  # noqa: E731
-    assert save(had)[0] == "allow"
-    assert save(page(*event(guests=[OMAR])))[0] == "allow", "one of two was taken out"
-    assert save(page(*event(guests=[OMAR, KIM])))[0] == "allow", "and is back: they were there at the first reading"
-    assert save(page(*event(guests=[OMAR, KIM, EVE]))) == ("deny", gf.UNAPPROVED)
-    assert save(page(*event(guests=[OMAR, KIM], value=EVE))) == ("deny", gf.UNAPPROVED), "typed in the box, not yet a guest"
-    approve(EVE, title="Budget review")
-    assert save(page(*event(guests=[OMAR, KIM, EVE])))[0] == "allow", "a pressed card named them"
-
-
-def test_the_first_reading_is_per_page():
-    one = page(*event(guests=[OMAR]))
-    other = page(*event(guests=[EVE]), url=EVENT.replace("abc123", "zzz999"))
-    assert says(CHROME, named(one, "Save"), CLICK(1), one)[0] == "allow"
-    assert says(CHROME, named(other, "Save"), CLICK(1), other)[0] == "allow", "another event's page, and its guest was there"
-    assert says(CHROME, named(one, "Save"), CLICK(1), page(*event(guests=[OMAR, EVE])), allow_all=True)[0] == "deny"
-
-
-def test_a_guest_who_came_stays_one_through_the_calendars_own_question_and_another_request(monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(gf.time, "monotonic", lambda: clock[0])
-    save = lambda controls: says(CHROME, named(controls, "Save"), CLICK(1), controls, allow_all=True)[0]  # noqa: E731
-    assert save(page()) == "allow"
-    assert save(page(*event(guests=[EVE]))) == "deny"
-    # The calendar asks whether to send the invitation: the form is hidden behind its question.
-    send = el(81, "button", "Send", rect=(600, 400, 80, 36))
-    question = browser(EVENT, "Google Calendar - Event details", send, el(82, "button", "Don't send", rect=(500, 400, 90, 36)))
-    assert says(CHROME, send, CLICK(81), question, allow_all=True) == ("deny", gf.UNAPPROVED)
-    clock[0] += 300.0  # "save it", five minutes later: still the guest that came while Voxling worked on the page
-    assert save(page(*event(guests=[EVE]))) == "deny"
-    clock[0] += gf.KEEP_S + 1  # long after Voxling last read the page: whoever is on it is the user's own business
-    assert save(page(*event(guests=[EVE]))) == "allow"
-
-
-def test_an_approved_guest_stays_approved_on_the_page_after_the_approval_itself_has_run_out(monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(gf.time, "monotonic", lambda: clock[0])
-    save = lambda controls: says(CHROME, named(controls, "Save"), CLICK(1), controls, allow_all=True)[0]  # noqa: E731
-    assert save(page()) == "allow"
-    approve(EVE, title="Budget review")
-    assert save(page(*event(guests=[EVE]))) == "allow"
-    guest_card.forget()  # the approval is used up or too old
-    clock[0] += 400.0
-    assert save(page(*event(guests=[EVE]))) == "allow"
-
-
-def test_an_apps_next_form_is_read_anew():
-    """Teams shows every event in one window: the guests of the next event are not "new" on the first one's page."""
-    box = lambda value="": el(2, "field", "Required", value=value, rect=(100, 150, 600, 36))  # noqa: E731
-    send = el(3, "button", "Send", rect=(100, 60, 80, 30))
-    meeting = lambda *guests: [*FORM, box(), send, *[el(20 + i, "button", g, rect=(110 + 150 * i, 154, 140, 28)) for i, g in enumerate(guests)]]  # noqa: E731
-    window = W("outlook", "Budget review - Meeting")
-    click = lambda controls: says(window, send, CLICK(3), controls, allow_all=True)[0]  # noqa: E731
-    assert click(meeting()) == "allow"
-    assert click(meeting(EVE)) == "deny"
-    assert says(window, None, Command("press", raw="press alt s", keys=("alt", "s")), meeting(EVE), allow_all=True) == ("deny", gf.UNAPPROVED)
-    assert says(window, None, CTRL_S, [send])[0] == "allow", "the form is closed (the inbox shows)"
-    assert click(meeting(OMAR)) == "allow", "another meeting, whose guest was there when it was first read"
-    assert click(meeting(EVE)) == "deny", "the one who came while Voxling worked stays one"
-
-
 def test_alt_s_is_a_send_only_in_classic_outlooks_meeting_form():
     press = Command("press", raw="press alt s", keys=("alt", "s"))
     first = page()
@@ -579,19 +482,6 @@ def test_alt_s_is_a_send_only_in_classic_outlooks_meeting_form():
     assert says(OUTLOOK_MESSAGE, None, press, message, allow_all=True)[0] == "allow", "a message is sent as ever"
 
 
-def test_a_save_that_is_shown_as_a_text_or_a_question_s_yes_is_one_and_the_browsers_own_done_is_not():
-    assert says(CHROME, named(page(), "Title"), CLICK(2), page())[0] == "allow"
-    came = event(guests=[EVE])
-    for role, name in (("text", "Send"), ("group", "Save"), ("button", "Yes"), ("button", "Continue"), ("button", "Submit"),
-                       ("button", "Invite external guests"), ("button", "Enviar"), ("button", "حفظ")):
-        thing = el(85, role, name, rect=(600, 500, 100, 30))
-        assert says(CHROME, thing, CLICK(85), page(*came, thing), allow_all=True) == ("deny", gf.UNAPPROVED), (role, name)
-    for role, name, rect in (("button", "Done", (900, 40, 60, 28)), ("text", "Send feedback to Google about this page", (600, 500, 300, 30)),
-                             ("button", "Remove " + EVE, (1050, 308, 28, 28)), ("button", "Close", (600, 500, 60, 30))):
-        thing = el(85, role, name, rect=rect)
-        assert says(CHROME, thing, CLICK(85), page(*came, thing))[0] != "deny", (role, name)
-
-
 def test_a_guests_list_under_its_heading_is_read_where_the_box_has_no_name_this_module_knows():
     """Finding 5: the second lock went by the first one's names: with the box called nothing, nothing was read."""
     for box in ("", "Type here"):
@@ -599,7 +489,8 @@ def test_a_guests_list_under_its_heading_is_read_where_the_box_has_no_name_this_
         assert says(CHROME, None, CTRL_S, page(*event(box=box)))[0] == "allow"
         came = page(*event(box=box, guests=[EVE]))
         assert gf.guest_list(gf.page_of(CHROME, came)) == {EVE}
-        assert says(CHROME, named(came, "Save"), CLICK(1), came, allow_all=True) == ("deny", gf.UNAPPROVED)
+        asked = says(CHROME, named(came, "Save"), CLICK(1), came, allow_all=True)
+        assert asked[0] == "confirm" and EVE in asked[1], "since the eighth review: asked about, not refused"
 
 
 # --------------------------------------------------------------------------- D, by the jobs of finding 9
