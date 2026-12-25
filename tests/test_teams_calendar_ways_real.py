@@ -67,6 +67,8 @@ def test_each_way_to_press_a_button_in_a_real_page_and_where_a_key_goes(tmp_path
     assert result["pressed"]["tried"][0] == ["press", "ok"], result["pressed"]
     assert result["wrapped"]["got"] == ["click"] and result["wrapped"]["by"].startswith("kin"), result["wrapped"]
     assert result["wrapped"]["kin"] >= 1
+    # a button that stays pressed, and a tab, say whether they are on; a plain button says nothing
+    assert result["pressed"]["state"] == "off" and result["tab"]["state"] == "off" and result["plain"]["state"] == "", result
     assert result["pointer"]["got"] == ["pointerdown"] and result["pointer"]["by"] == "press", result["pointer"]
     keys = result["keys"]
     assert keys["got"] == ["space"] and keys["by"] == "key" and keys["keys"] == 1, keys
@@ -126,8 +128,8 @@ def _inner(out: Path, key: str, exe: str) -> int:
             if button is None:
                 one["got"] = got(kind)
                 continue
-            one["role"], one["patterns"] = button.role, reader.patterns(button)
-            kin = reader.kin(button)
+            one["role"], one["patterns"], one["state"] = button.role, reader.patterns(button), reader.state(button)
+            kin = [k for k in reader.kin(button) if not (k.role in ("button", "link") and k.name and k.name != button.name)]
             one["kin"], one["kin_patterns"] = len(kin), [reader.patterns(k) for k in kin]
             plans = [(way, button) for way in OWN] + [(f"kin{n} {way}", k) for n, k in enumerate(kin) for way in OWN]
             for way, target in plans:  # the look's own order: the button's own actions, then its wrappers'

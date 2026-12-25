@@ -45,8 +45,7 @@ if (kind === "plain") {
 } else if (kind === "wrapped") {              // a named box that takes nothing, around the thing that does
   cal = el("div", {id: "cal", role: "button", "aria-label": "Calendar", tabindex: "0"});
   const inner = document.createElement("div");
-  inner.setAttribute("role", "button");
-  inner.setAttribute("aria-label", "Open");
+  inner.setAttribute("role", "button");  // with no name of its own: one named for something else is not pressed
   inner.style.cssText = "width:100%;height:100%";
   inner.addEventListener("click", (e) => { e.stopPropagation(); note("click"); });
   cal.appendChild(inner);
