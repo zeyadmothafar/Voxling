@@ -16,8 +16,8 @@ draft releases.
 - **Add a guest to an event that is already in Teams.** "Add Sara to the Budget
   review event in my Teams calendar": Voxling finds the event, shows the same
   guest card, puts each approved address in the event's own form, and asks once
-  more before it is sent, naming the guests and saying that people already in it
-  may be told too. That question comes even when everything is allowed; one yes
+  more before it is sent, on the screen and aloud, naming the guests and saying
+  that people already in it may be told too. That question comes even when everything is allowed; one yes
   covers that event and those guests for ten minutes. "Added" is said only when
   the event was opened again and lists them. A no shuts the form with nothing
   saved, a repeating event or two of one name are asked about first, and no

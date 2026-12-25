@@ -2491,7 +2491,8 @@ class SkillRunner:
     async def _ask_more(self, name: str, title: Any, detail: Any, confirm: Confirm) -> bool:
         """A skill's own question in the middle of its run (``ASK``): True only for a yes to this very question."""
         usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
-        request = {"kind": "send", "title": title, "detail": detail, "x": None, "y": None, "skill": name}
+        request = {"kind": "send", "title": title, "detail": detail, "x": None, "y": None, "skill": name,
+                   "aloud": True}  # in a conversation the voice reads it out (``LiveTools._say_question``)
         try:
             approved = await asyncio.wait_for(confirm(request), min(usual, ASK_MORE_S))
         except asyncio.TimeoutError:

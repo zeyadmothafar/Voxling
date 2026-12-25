@@ -28,17 +28,18 @@ class GuestWindow(TeamsWindow):
     the field is shown and not heard (keys are). ``card``: what the event's card says of its guests: "address", "name",
     "count" or "nothing". ``loses``: a guest who is sent and not kept. ``slips``: someone else gets in with a guest.
     ``asks``: the question before changes are thrown away; ``shuts``: the form can be shut. ``to_read``: "Open" shows a page
-    with no fields, and its own Edit opens the form. ``field``: the form shows the attendees field."""
+    with no fields, and its own Edit opens the form. ``echo``: what is typed also stands under the field as plain text, which
+    is no entry of a list and can't be pressed. ``field``: the form shows the attendees field."""
 
     def __init__(self, entries=(), *, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
-                 repeats="", **kw):
+                 repeats="", echo=False, **kw):
         super().__init__(entries, **kw)
         self.people = {t: list(p) for t, p in (guests_of or {}).items()}
         self.known, self.offers, self.lists, self.enters = dict(known or {}), tuple(offers), lists, enters
         self.deaf, self.card_says, self.loses, self.slips = deaf, card, tuple(loses), slips
         self.asks, self.shuts, self.to_read, self.has_field, self.stays = asks, shuts, to_read, field, stays
-        self.button, self.repeats = button, repeats
+        self.button, self.repeats, self.echo = button, repeats, echo
         self.text = ""  # what the attendees field shows
         self.heard = ""  # ... and what the page has heard of it
         self.chips: list[str] = []  # the guests on the open form
@@ -96,6 +97,8 @@ class GuestWindow(TeamsWindow):
             if who not in self.bare:
                 rows.append(("button", f"Remove {self.label(who)}", "", (520, 460 + i * 30, 24, 24), f"remove {who}"))
         rows += [("row", o, "", (300, 1000 + i * 40, 400, 36), f"option {o}") for i, o in enumerate(self.options())]
+        if self.echo and self.heard:
+            rows.append(("text", self.heard, "", (300, 960, 400, 24), "echo"))
         if self.throwing:
             rows += [("text", "Discard your changes?", "", (600, 300, 300, 30), "ask"),
                      ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
@@ -126,6 +129,7 @@ class GuestWindow(TeamsWindow):
         if self.new is None:
             return super().press(item)
         self.done.append(str(ref))
+        assert ref != "echo", "a bare text can't be pressed"
         if ref == "edit":
             self.reading = False
         elif ref == "close" and (self.reading or not self.asks or (self.chips, self.new) == self.was):
