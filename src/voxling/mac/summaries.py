@@ -113,12 +113,14 @@ def fetch_pages(urls: tuple[str, ...]) -> list[dict]:
 
 def context(settings, provider: str, key: str):
     """What the shared summary writer needs: the provider picked in the window, its key and the limits."""
-    from ..brain.providers import info
+    from ..brain.providers import fast_spec_for, info
 
     engine = vendor(provider, key)
     chosen = replace(settings, provider=f"{engine}:{info(engine).default_model}", fast_provider="")
-    if provider == VOXLING:  # a plan has its monthly allowance, not limits in dollars
-        chosen = replace(chosen, spend_limit_conversation=0.0, spend_limit_day=0.0, spend_limit_month=0.0)
+    if provider == VOXLING:
+        # The quick model alone: when it fails, a second model would get the same text, and both could count in the
+        # person's month. A plan has its monthly allowance, not limits in dollars.
+        chosen = replace(chosen, provider=fast_spec_for(chosen.provider, chosen) or chosen.provider, spend_limit_conversation=0.0, spend_limit_day=0.0, spend_limit_month=0.0)
     return SimpleNamespace(settings=chosen, secrets=SimpleNamespace(get=lambda name: key if name in (engine, provider) else None))
 
 
@@ -194,6 +196,8 @@ def make(urls: tuple[str, ...], folder: Path, ctx, language: str, separate: bool
     try:
         asyncio.run(_write([page for _i, page in readable], ctx, language, cancelled,
                            lambda n, summary: made.__setitem__(readable[n][0], summary)))
+        if not made and not cancelled() and is_subscriber(ctx.secrets):
+            raise summarize.Unavailable("no summary came")  # most likely the plan: say where it can be seen
     except summarize.Unavailable:
         raise MacActionError(N_("No summary could be written now. Choose API key to check your Voxling plan.")  # tr: "API key" is a button; use its translation
                              if is_subscriber(ctx.secrets) else

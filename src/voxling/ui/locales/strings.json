@@ -430,7 +430,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:1021, src/voxling/brain/executor.py:1039, src/voxling/brain/executor.py:1147, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:110, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/mac/pages.py:189, src/voxling/mac/summaries.py:214, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:1021, src/voxling/brain/executor.py:1039, src/voxling/brain/executor.py:1147, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:110, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/mac/pages.py:189, src/voxling/mac/summaries.py:218, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History. A sentence shown on its own beside another one (a message and its hint)."
   },
   {
@@ -6353,48 +6353,48 @@
   },
   {
     "text": "Stopped. Nothing was sent or saved.",
-    "where": "src/voxling/mac/summaries.py:188"
+    "where": "src/voxling/mac/summaries.py:190"
   },
   {
     "text": "Voxling could not read any of these pages, so nothing was sent or saved. A site can refuse automatic reading or ask for a sign-in.",
-    "where": "src/voxling/mac/summaries.py:191"
+    "where": "src/voxling/mac/summaries.py:193"
   },
   {
     "text": "No summary could be written now. Choose API key to check your Voxling plan.",
-    "where": "src/voxling/mac/summaries.py:198",
+    "where": "src/voxling/mac/summaries.py:202",
     "note": "\"API key\" is a button; use its translation"
   },
   {
     "text": "No summary could be written now. Check your key and your spending limits.",
-    "where": "src/voxling/mac/summaries.py:200"
+    "where": "src/voxling/mac/summaries.py:204"
   },
   {
     "text": "Summarized {done} of {n} pages.",
-    "where": "src/voxling/mac/summaries.py:212",
+    "where": "src/voxling/mac/summaries.py:216",
     "note": "Placeholders {done}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Saved in {folder}: {names}",
-    "where": "src/voxling/mac/summaries.py:216",
+    "where": "src/voxling/mac/summaries.py:220",
     "note": "Placeholders {folder}, {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Could not save every file. Check folder access and free space.",
-    "where": "src/voxling/mac/summaries.py:218"
+    "where": "src/voxling/mac/summaries.py:222"
   },
   {
     "text": "Not read: {address}",
-    "where": "src/voxling/mac/summaries.py:219",
+    "where": "src/voxling/mac/summaries.py:223",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "No summary came for: {address}",
-    "where": "src/voxling/mac/summaries.py:219",
+    "where": "src/voxling/mac/summaries.py:223",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "A model wrote these summaries. Check important facts on the page itself.",
-    "where": "src/voxling/mac/summaries.py:222"
+    "where": "src/voxling/mac/summaries.py:226"
   },
   {
     "text": "The local request failed. Check permissions and try again.",

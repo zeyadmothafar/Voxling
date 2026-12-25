@@ -175,6 +175,16 @@ def test_a_refusal_says_what_to_do_on_a_mac_and_is_asked_once(cloud, monkeypatch
         i18n.set_language("en")
 
 
+@pytest.mark.parametrize("code", ["voxling_allowance_used", "voxling_busy"])
+def test_a_page_whose_summary_failed_goes_to_no_second_model(cloud, monkeypatch, tmp_path, code):
+    cloud.refuse = code
+    monkeypatch.setattr(summaries, "fetch_pages", lambda urls: [{"title": "Tides", "text": "The moon pulls the sea. " * 30}])
+    with pytest.raises(MacActionError, match="check your Voxling plan"):
+        summaries.make(("https://example.com/a",), tmp_path, summaries.context(Settings(), "voxling", KEY), "English", False,
+                       lambda: False)
+    assert len(cloud.seen) == 1 and not list(tmp_path.iterdir())
+
+
 def test_a_service_that_cannot_be_reached_names_no_other_service(cloud, monkeypatch):
     monkeypatch.setattr(service, "_address", "http://127.0.0.1:9")
     for ask in (lambda: asyncio.run(guide.ask(KEY, "Hello", provider="voxling")),
