@@ -6,12 +6,12 @@ are listed here. The format follows
 [semantic versioning](https://semver.org/). Older sections keep the name the app
 had then.
 
-No version has been released on GitHub yet. Versions 0.4.0, 0.5.0 to 0.5.4 and 0.6.0 have
-draft releases.
+Version 0.6.0 is the first public release. Versions 0.4.0 and 0.5.0 to 0.5.4 had
+draft releases only.
 
 ## [Unreleased]
 
-## [0.6.0] - draft release
+## [0.6.0] - 2026-12-26
 
 ### Added
 
