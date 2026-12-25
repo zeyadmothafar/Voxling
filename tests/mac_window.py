@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QApplication
 
 def away(w) -> None:
     """Close ``w`` and delete it now, on the interface's own thread. The app has one window for as long as it runs; the
-    tests open well over a hundred. Left to Python they pile up and go all at once, at any moment and on any thread."""
+    tests open well over a hundred. Left to Python they go at any moment and on any thread, and on a Mac Qt then crashed
+    in a later test."""
     if hasattr(w, "shutdown"):
         w.shutdown()
     w.close()

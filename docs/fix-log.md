@@ -47,9 +47,10 @@ planning model there knows only the Mac's own forms.
 - On an Intel Mac the newest PyObjC package for CoreMedia (13.1) cannot be loaded, and with it the part that asks for the
   microphone. Intel Macs keep an older one (`pyproject.toml`).
 
-- The Mac tests crashed once in about twelve builds, while a new test window opened. The tests left more than seventy closed
-  windows behind, which Python freed all at once. Each is deleted as soon as its test ends. The app has one window, so it
-  was not affected. That this was the cause is likely, not proved: the crash could not be repeated on this PC.
+- The Mac tests crashed inside Qt, in a test that had done nothing wrong. Earlier tests had left closed windows and dialogs
+  to Python, which freed them later, at any moment. Each is now deleted as soon as its test ends. Tried both ways in one job
+  on an Intel Mac: left to Python the tests crash, deleted at once they pass. The app deletes its dialogs itself. After a
+  crash the build log now shows the report of macOS (`packaging/macos/crash_report.py`).
 
 **Tests.** The whole suite runs on GitHub's Macs, Apple Silicon and Intel (`macos-tests.yml`). Tests that only Windows can
 pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.
