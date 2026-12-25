@@ -1,6 +1,6 @@
 """Guests, a place and a description asked for in Teams or Outlook (office.calendar_event, action change).
 
-The skill changes those only in Google Calendar so far. The review of 24 Dec 2026 found that it then refused the whole
+The skill changed those only in Google Calendar (since 25 Dec 2026 it adds guests in Teams too: ``test_teams_add_guest``). The review of 24 Dec 2026 found that it then refused the whole
 call, also the move or the new name it had always done there, and handed the screen worker steps that ended in "click
 Send", which nobody had been asked about. Now it does its part, says what is left, and no job is told to send.
 
@@ -46,55 +46,42 @@ def test_a_move_that_also_names_a_place_is_still_done_in_teams(monkeypatch):
     never_told_to_send(text)
 
 
-def test_a_new_name_with_a_guest_is_done_and_the_guest_is_left_to_the_user(monkeypatch):
-    cal = EventWindow([LATE])
-    desk = Desk(cal, monkeypatch)
-    out = desk.say("Call the dummy event lunch and add sam at example dot com", when="today at 10 pm", action="change",
-                   new_title="lunch", attendees=["sam at example dot com"])
-    assert out["ok"] and cal.entries == [("lunch", *LATE[1:])], out
-    # The skill adds nobody there, and since the fifth review of 25 Dec 2026 no screen job types a guest in either (the
-    # gate refuses it): so no guest card asks for a yes to nothing, and the guest is said as not added.
-    assert desk.asked == []
-    text = out["summary"]
-    assert "NOT done: its guests" in text and out["data"]["not_done"] == ["guests"]
-    assert f"NOT added: {SAM}" in text and "add the guest" not in text and "screen_job" not in text
-    never_told_to_send(text)
+# Since 25 Dec 2026 a new guest is added in Teams by the skill itself (``skills.teams_guests``, ``test_teams_add_guest``). The
+# form of this file's window has no attendees field: a Teams that Voxling does not know its way about in.
 
 
 @pytest.mark.parametrize("everything", [False, True])
-def test_only_a_guest_changes_nothing_and_no_job_is_told_to_send(monkeypatch, everything):
-    """Under Allow everything the screen worker's Send is not asked about: so it is never told to press one."""
+@pytest.mark.parametrize("new", [{}, {"new_title": "lunch"}])
+def test_a_guest_in_a_form_without_an_attendees_field_changes_nothing_and_starts_no_job(monkeypatch, everything, new):
     if everything:
         monkeypatch.setattr(allow_all, "active", lambda _settings: True)
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
-    out = desk.say("Add sam at example dot com to the dummy event", when="today at 10 pm", action="change",
-                   attendees=["sam at example dot com"])
-    assert not out["ok"] and out["data"]["reason"] == "not_built" and cal.entries == [LATE], out
-    assert desk.asked == []  # no card for a guest nobody will add (the fifth review of 25 Dec 2026)
-    assert "Save" not in cal.pressed and f"NOT added: {SAM}" in out["summary"] and "screen_job" not in out["summary"]
-    assert "add the guest" not in out["summary"] and "never adds a guest" in out["summary"]
-    never_told_to_send(out["summary"])
+    out = desk.say("Call the dummy event lunch and add sam at example dot com", when="today at 10 pm", action="change",
+                   attendees=["sam at example dot com"], **new)
+    assert not out["ok"] and out["data"]["reason"] == "stuck" and cal.entries == [LATE] and "Save" not in cal.pressed, out
+    assert len(desk.asked) == 1 and SAM in desk.asked[0][0]  # the guest card; nothing got as far as the question to send
+    text = out["summary"]
+    assert "the guest is not on the event" in text and "Do NOT go on with a screen job" in text and "screen_job" not in text
+    never_told_to_send(text)
 
 
-def test_a_new_guest_in_teams_is_no_question_at_all(monkeypatch):
-    """There was a guest card here, and a no to it changed nothing. Now there is nothing to say no to: the name is
-    changed, which was asked for, and the guest is said as not added."""
+def test_a_no_to_the_card_leaves_the_name_as_it_is_too(monkeypatch):
+    """One question for one request: a no to it changes nothing."""
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
     out = desk.say("Call the dummy event lunch and add sam at example dot com", False, when="today at 10 pm", action="change",
                    new_title="lunch", attendees=["sam at example dot com"])
-    assert out["ok"] and cal.entries == [("lunch", *LATE[1:])] and desk.asked == [] and "screen_job" not in out["summary"]
-    assert f"NOT added: {SAM}" in out["summary"]
+    assert out["status"] == "declined" and cal.entries == [LATE] and len(desk.asked) == 1, out
 
 
-def test_a_meeting_with_guests_stays_open_and_nothing_more_goes_on(monkeypatch):
+def test_a_meeting_with_guests_that_also_gets_a_place_stays_open_and_nothing_more_goes_on(monkeypatch):
     cal = EventWindow([LATE], guests="mine")
     desk = Desk(cal, monkeypatch)
-    out = desk.say("Move it to 11 pm and add sam@example.com", when="today at 10 pm", action="change", new_when="11 pm",
-                   attendees=[SAM])
+    out = desk.say("Move it to 11 pm and put it in Room 4", when="today at 10 pm", action="change", new_when="11 pm",
+                   location="Room 4")
     assert out["ok"] and "NOT saved" in out["summary"] and "Save" not in cal.pressed and not cal.told, out
-    assert "NOT done: its guests" in out["summary"] and "screen_job" not in out["summary"]  # its form is open for the user
+    assert "NOT done: its place" in out["summary"] and "screen_job" not in out["summary"]  # its form is open for the user
 
 
 def test_a_place_and_a_description_alone_go_on_without_a_send(monkeypatch):

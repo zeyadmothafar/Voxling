@@ -80,6 +80,12 @@ _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_nested_s
 # While a whole-job skill prepares after its call has returned (``chains._prepare``: it finds and reads while the
 # user is asked where to save): its steps have no way to ask the user, so one that needs a yes is not done.
 QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_quiet_steps", default=False)
+# While a call runs: how its skill asks the user one more thing in the middle of it, where what is asked is only known
+# then (``skills.teams_guests``: the question before a Teams event is sent to its guests). True only for a yes. It asks
+# under every setting, Allow everything too. None: there is no way to ask, so what needs a yes is not done.
+ASK: contextvars.ContextVar[Callable[[str, Any, Any], Awaitable[bool]] | None] = contextvars.ContextVar(
+    "voxling_ask_more", default=None)
+ASK_MORE_S = 40.0  # such a question waits no longer: the skill's own time goes on while it is open
 # While a call runs: where a whole-job skill hands in the task it goes on with after its call has returned to ask
 # (``SkillRunner.meanwhile``). The runner holds it, so a stop, the end of the conversation or another request ends it.
 MEANWHILE: contextvars.ContextVar[Callable[[Any], None] | None] = contextvars.ContextVar(
@@ -1126,6 +1132,8 @@ class SkillRunner:
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
         step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=None if QUIET.get() else confirm))
         held = MEANWHILE.set(self.meanwhile)
+        ask = ASK.set(None if confirm is None or QUIET.get() else
+                      lambda skill, title, detail: self._ask_more(skill, title, detail, confirm))
         try:
             out = await self._call(name, args, mode, confirm)
             out = await self._repeat_done(name, args, out, mode)
@@ -1152,6 +1160,7 @@ class SkillRunner:
             return out
         finally:
             self._release_chart(info.get("chart_slot"))
+            ASK.reset(ask)
             MEANWHILE.reset(held)
             STEP.reset(step)
             save_place.JOB.reset(job)
@@ -2475,6 +2484,20 @@ class SkillRunner:
             guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
         return True
+
+    async def _ask_more(self, name: str, title: Any, detail: Any, confirm: Confirm) -> bool:
+        """A skill's own question in the middle of its run (``ASK``): True only for a yes to this very question."""
+        usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+        request = {"kind": "send", "title": title, "detail": detail, "x": None, "y": None, "skill": name}
+        try:
+            approved = await asyncio.wait_for(confirm(request), min(usual, ASK_MORE_S))
+        except asyncio.TimeoutError:
+            return False
+        except Exception as exc:  # noqa: BLE001 - a question that could not be asked is a no
+            log.warning("skill %s: its own question failed: %s", name, type(exc).__name__)
+            return False
+        # The user may have switched to Practice or "Show me how" while it was open.
+        return approved is True and self.enabled and getattr(self.settings, "mode", "background") not in ("guide", "dry-run")
 
     async def _run(self, skill: Skill, name: str, args: dict, ctx: SkillContext, level: str) -> dict:
         limit = self._timeout(skill)

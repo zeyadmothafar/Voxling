@@ -19,7 +19,7 @@ from voxling.core.safety import SafetyGate
 from voxling.core.types import Element
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
-from voxling.skills import events, office
+from voxling.skills import events, office, teams_guests
 from voxling.skills.base import SkillContext, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
 
@@ -239,6 +239,7 @@ class Desk:
         window = SimpleNamespace(hwnd=5, app=app, title=title, own=False)
         monkeypatch.setattr(cc, "READER", lambda: cal)
         monkeypatch.setattr(ch, "HANDS", lambda: cal)
+        monkeypatch.setattr(teams_guests, "HANDS", lambda: cal)
         monkeypatch.setattr(events.browsers, "WINDOWS", lambda: [window])
         monkeypatch.setattr(events, "FRONT", lambda: window)
         monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(new_progid="AppX" + "a" * 32))
