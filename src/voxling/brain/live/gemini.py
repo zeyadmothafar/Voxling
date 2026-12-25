@@ -556,6 +556,12 @@ class GeminiLiveBackend:
             self._audio_pending -= oldest.size
         self._kick()
 
+    @property
+    def stalled(self) -> bool:
+        """The connection is open and takes nothing: as much of the microphone waits as is ever kept (2 s). 25 Dec 2026:
+        the PC was without internet for 20 s before the socket gave up, and nothing on the screen said so."""
+        return self._state == "open" and self._audio_pending >= self.AUDIO_BACKLOG_BYTES * 0.9
+
     async def send_audio_end(self) -> None:
         if self._state != "open":
             return

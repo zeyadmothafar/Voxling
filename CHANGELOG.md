@@ -308,6 +308,14 @@ draft releases.
 
 ### Fixed
 
+- **A job ends when its result is seen, also when the internet drops.** "Open
+  a video and make it full screen" was done, and then Voxling looked frozen:
+  the connection was gone for 20 seconds, and the last check of the job waited
+  for an answer without a limit. Now the last check takes seconds at most, a
+  check nobody answers is told as "could not be checked" (never as done, and
+  nothing is pressed a second time), and the orb says "Reconnecting" as soon as
+  nothing goes out. A picture of the screen or a window's controls that Windows
+  never gives cannot hold up a job, the conversation or the rest of Voxling.
 - **Teams events are made in the Teams you are looking at.** With the Teams
   calendar open in a browser tab, "on my Teams calendar" opened the form in the
   Teams app behind it, or a new tab that ended on a Teams landing page. Voxling
