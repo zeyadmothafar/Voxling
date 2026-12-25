@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import tempfile
 import tomllib
@@ -76,7 +77,7 @@ def main() -> None:
         source.mkdir()
         subprocess.run(["/usr/bin/ditto", app, source / app.name], check=True, timeout=120)
         (source / "Applications").symlink_to("/Applications")
-        dmg = work / f"Voxling-{version}-macos-arm64.dmg"
+        dmg = work / f"Voxling-{version}-macos-{platform.machine()}.dmg"
         subprocess.run(
             ["/usr/bin/hdiutil", "create", "-srcfolder", source, "-volname", "Voxling",
              "-fs", "HFS+", "-format", "UDZO", dmg],

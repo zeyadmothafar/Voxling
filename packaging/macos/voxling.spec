@@ -1,5 +1,6 @@
 # An onedir .app with no additional unpacking at startup.
 import os
+import platform
 import plistlib
 import tomllib
 from pathlib import Path
@@ -56,7 +57,7 @@ exe = EXE(
     exclude_binaries=True,
     # Retain Terminal output for diagnostics invoked through Contents/MacOS/Voxling.
     console=True,
-    target_arch="arm64",
+    target_arch=platform.machine(),  # arm64 or x86_64: the Mac it is built on
     codesign_identity=SIGNING_IDENTITY,
     entitlements_file=str(PACKAGING / "entitlements.plist") if SIGNING_IDENTITY else None,
     strip=False,

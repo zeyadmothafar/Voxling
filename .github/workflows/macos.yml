@@ -11,8 +11,15 @@ permissions:
 
 jobs:
   preview:
-    runs-on: macos-15
-    timeout-minutes: 35
+    name: preview (${{ matrix.mac.name }})
+    runs-on: ${{ matrix.mac.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mac:
+          - {name: Apple Silicon, runner: macos-15, architecture: arm64, machine: arm64}
+          - {name: Intel, runner: macos-15-intel, architecture: x64, machine: x86_64}
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -23,11 +30,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-          architecture: arm64
+          architecture: ${{ matrix.mac.architecture }}
 
       - name: Install dependencies
         run: |
-          python -c 'import platform, sys; assert (sys.platform, platform.machine()) == ("darwin", "arm64")'
+          python -c 'import platform, sys; assert (sys.platform, platform.machine()) == ("darwin", "${{ matrix.mac.machine }}")'
           python -m pip install --disable-pip-version-check ".[dev]" -r packaging/requirements-build.txt
           python -m pip check
 
@@ -39,19 +46,19 @@ jobs:
           python -m voxling --smoke-test
           python -m pytest -p no:cacheprovider tests/test_mac_*.py
 
-      - name: Build and verify the Apple Silicon disk image
+      - name: Build the disk image, then start the app that is in it
         run: |
           PYTHON=python bash packaging/macos/build.sh
           cd dist/macos
-          shasum -a 256 -c Voxling-*-macos-arm64.dmg.sha256
+          shasum -a 256 -c Voxling-*-macos-${{ matrix.mac.machine }}.dmg.sha256
 
       - name: Keep the preview disk image
         uses: actions/upload-artifact@v7
         with:
-          name: Voxling-macOS-arm64-preview
+          name: Voxling-macOS-${{ matrix.mac.machine }}-preview
           path: |
-            dist/macos/Voxling-*-macos-arm64.dmg
-            dist/macos/Voxling-*-macos-arm64.dmg.sha256
+            dist/macos/Voxling-*-macos-${{ matrix.mac.machine }}.dmg
+            dist/macos/Voxling-*-macos-${{ matrix.mac.machine }}.dmg.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 def run(file: Path, reports: Path, limit: float) -> tuple[Path, str, list, float]:
     report = reports / f"{file.stem}.xml"
     began = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="voxling-tests-") as home:
-        env = {**os.environ, "VOXLING_HOME": home, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
+    # macOS names its temporary folder through a link (/var is /private/var); the tests compare whole paths.
+    with tempfile.TemporaryDirectory(prefix="voxling-tests-", dir=os.path.realpath(tempfile.gettempdir())) as home:
+        env = {**os.environ, "VOXLING_HOME": home, "TMPDIR": os.path.dirname(home), "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
         command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--tb=short",
                    "-o", f"faulthandler_timeout={max(10, limit - 20):.0f}", f"--junitxml={report}", str(file)]
         try:
