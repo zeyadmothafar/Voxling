@@ -704,6 +704,11 @@ class OpenAIRealtimeBackend:
             self._audio_pending -= oldest.size
         self._kick()
 
+    @property
+    def stalled(self) -> bool:
+        """The connection is open and takes nothing: as much of the microphone waits as is ever kept (2 s)."""
+        return self._state == "open" and self._audio_pending >= self.AUDIO_BACKLOG_BYTES * 0.9
+
     async def send_audio_end(self) -> None:
         """Nothing to send: the microphone goes on sending silence when muted or while the echo guard
         holds it, and the service's voice activity detection ends the turn on that silence. (An

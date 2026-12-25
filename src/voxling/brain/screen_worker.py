@@ -70,6 +70,7 @@ from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, Compu
                            request_text)
 from ..win.handback import give_back, keeper_of
 from .executor import UNCHECKED, TurnContext
+from .stall import look, within
 from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
 from .typed import AGAIN, Repeats, Typing, came_up, fold, offered
 
@@ -79,7 +80,12 @@ MAX_TURNS = 24  # model turns in one job
 MAX_SECONDS = 240.0
 MAX_EDGE = 1600  # longest side of the window picture the model gets
 MAX_REJECTED = 2  # "done" claims the check turned down before the job ends as not done
-SNAPSHOT_S = 2.5
+CONTROLS_S = 2.5  # reading the window's controls: not read by then, the picture has to do
+LOOK_S = 5.0  # one picture of the window (the check for password fields and the reading of its text included)...
+LOOKS = 2  # ...and this many tries: the second goes another way when the first hangs in the GPU (``win.capture``)
+WINDOW_S = 2.0  # asking Windows which window is in front, and on which display
+MODEL_S = 30.0  # a reply of the screen model takes 3 to 6 s; none by then: asked once more, on a new connection
+MODEL_LOCAL_S = 120.0  # ... of a model on this PC
 SETTLE_S = 0.35  # after an action: at most this long for the window to react and settle...
 SETTLE_QUIET_S = 0.08  # ...and done sooner, once it changed and then stayed still this long
 PROGRESS_EVERY_S = 6.0
@@ -427,9 +433,25 @@ class ScreenWorker:
             return await self._shoot(window, table)
 
     async def _shoot(self, window: WindowInfo | None, table: bool) -> Shot:
-        from PIL import Image
+        try:
+            win, display = await look(self._where, window, limit_s=WINDOW_S, name="window")
+        except TimeoutError as exc:
+            raise NoLook("Windows did not say in time which window is in front") from exc
+        grab_image = getattr(self.capture, "grab_image", None)
+        if display is not None and callable(grab_image):
+            shot = await self._shoot_pixels(grab_image, display, win, table)
+            if shot is not None:
+                return shot
+        edge = max(display.width, display.height) if display is not None else 4096
+        shot = await self._picture(self._take, display, win, edge)
+        if table and self.elements is not None:
+            shot.table = await self._snapshot(shot.frame, win)
+            shot.focus = await self._focus(shot.frame, win, shot.table)
+        return shot
 
-        win = window or await asyncio.to_thread(self._window)
+    def _where(self, window: WindowInfo | None) -> tuple[WindowInfo | None, Any]:
+        """The window in front (or ``window``) and the display it is on."""
+        win = window or self._window()
         display = None
         display_at = getattr(self.capture, "display_at", None)
         if win is not None and display_at is not None and win.rect[2] > 0:
@@ -441,13 +463,24 @@ class ScreenWorker:
         if display is None:
             displays = self.capture.displays()
             display = displays[0] if displays else None
-        grab_image = getattr(self.capture, "grab_image", None)
-        if display is not None and callable(grab_image):
-            shot = await self._shoot_pixels(grab_image, display, win, table)
-            if shot is not None:
-                return shot
-        edge = max(display.width, display.height) if display is not None else 4096
-        full = await asyncio.to_thread(self.capture.grab, display, max_edge=edge, quality=92)
+        return win, display
+
+    async def _picture(self, take: Callable[..., Any], *args: Any) -> Any:
+        """``take(*args)``, which copies the screen and makes the picture of it: off the loop, each try with a limit."""
+        for left in range(LOOKS - 1, -1, -1):
+            try:
+                return await look(take, *args, limit_s=LOOK_S, name="picture")
+            except TimeoutError as exc:
+                log.warning("screen job: %s%s", exc, "; once more" if left else "")
+                if not left:
+                    raise NoLook("Windows gave no picture of it in time") from exc
+        raise AssertionError("unreachable")
+
+    def _take(self, display: Any, win: WindowInfo | None, edge: int) -> Shot:
+        """The window's picture from a JPEG of the display (a capture that gives no pixels). On a thread."""
+        from PIL import Image
+
+        full = self.capture.grab(display, max_edge=edge, quality=92)
         img = Image.open(io.BytesIO(full.jpeg)).convert("RGB")
         rx, ry, rw, rh = full.region
         sx, sy = img.width / max(1, rw), img.height / max(1, rh)
@@ -465,11 +498,7 @@ class ScreenWorker:
             crop = crop.resize((max(1, round(crop.width * scale)), max(1, round(crop.height * scale))), Image.LANCZOS)
         frame = Frame(jpeg=b"", width=crop.width, height=crop.height, region=(x0, y0, x1 - x0, y1 - y0),
                       display_id=full.display_id, seq=full.seq, t=full.t)
-        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, frame))
-        if table and self.elements is not None:
-            shot.table = await self._snapshot(frame, win)
-            shot.focus = await self._focus(frame, win, shot.table)
-        return shot
+        return Shot(frame=frame, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, frame))
 
     async def _shoot_pixels(self, grab_image: Callable, display: Any, win: WindowInfo | None,
                             table: bool) -> Shot | None:
@@ -493,21 +522,26 @@ class ScreenWorker:
         reading = None
         if table and self.elements is not None:  # the controls are read while the screen is captured
             reading = asyncio.ensure_future(self._snapshot(frame, win))
+
+        def take() -> Shot | None:  # on a thread: the crop, the resize and the PNG take 0.1 to 0.3 s on a big screen
+            full = grab_image(display)
+            if full is None or getattr(full, "image", None) is None or tuple(full.region) != tuple(display.rect):
+                return None
+            crop = full.image.crop((x0 - rx, y0 - ry, x1 - rx, y1 - ry))
+            if crop.size != size:
+                crop = crop.resize(size, Image.LANCZOS)
+            made = replace(frame, seq=full.seq, t=full.t)
+            return Shot(frame=made, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, made))
+
+        shot = None
         try:
-            full = await asyncio.to_thread(grab_image, display)
-        except BaseException:
-            if reading is not None:
+            shot = await self._picture(take)
+        finally:
+            if shot is None and reading is not None:
                 reading.cancel()
-            raise
-        if full is None or getattr(full, "image", None) is None or tuple(full.region) != tuple(display.rect):
-            if reading is not None:
-                reading.cancel()
+        if shot is None:
             return None
-        crop = full.image.crop((x0 - rx, y0 - ry, x1 - rx, y1 - ry))
-        if crop.size != size:
-            crop = crop.resize(size, Image.LANCZOS)
-        frame = replace(frame, seq=full.seq, t=full.t)
-        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop, zoom=_zoom_of(display, frame))
+        frame = shot.frame
         if reading is not None:
             got = await reading
             shot.table = replace(got, frame_seq=frame.seq) if got is not None else None
@@ -516,22 +550,20 @@ class ScreenWorker:
 
     async def _snapshot(self, frame: Frame, win: WindowInfo | None) -> ElementTable | None:
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self.elements.snapshot, frame, win.hwnd if win is not None else None,
-                                  limit=SNAPSHOT_LIMIT),
-                SNAPSHOT_S)
-        except (asyncio.TimeoutError, Exception):
+            return await look(self.elements.snapshot, frame, win.hwnd if win is not None else None,
+                              limit=SNAPSHOT_LIMIT, limit_s=CONTROLS_S, name="controls")
+        except Exception:
             return None
 
     async def _focus(self, frame: Frame, win: WindowInfo | None, table: ElementTable | None) -> Element | None:
         """The control with the keyboard focus. A text box inside a button (a title being renamed in place) is not
         in the table, so it is asked for by itself."""
         found = next((e for e in (table.elements if table is not None else ()) if e.focused), None)
-        look = getattr(self.elements, "focused_element", None)
-        if (found is not None and found.role in _FIELDS) or look is None or win is None:
+        ask = getattr(self.elements, "focused_element", None)
+        if (found is not None and found.role in _FIELDS) or ask is None or win is None:
             return found
         try:
-            own = await asyncio.wait_for(asyncio.to_thread(look, frame, win.hwnd), 1.0)
+            own = await look(ask, frame, win.hwnd, limit_s=1.0, name="focus")
         except Exception:  # noqa: BLE001 - not known
             return found
         return own if own is not None else found
@@ -1155,7 +1187,7 @@ class ScreenWorker:
         read = getattr(self.elements, "full_text", None)
         if same is not None and callable(read) and _cut(str(same.value or "")):
             try:
-                full = await asyncio.wait_for(asyncio.to_thread(read, same), FULL_TEXT_S)
+                full = await look(read, same, limit_s=FULL_TEXT_S, name="text")
             except Exception:  # noqa: BLE001 - not read: what the look kept is what is known
                 full = None
         return self._holds(box, text, before, now, offers, entered=entered, full=full)
@@ -1299,6 +1331,10 @@ class ScreenWorker:
             raise
         except ComputerUseError as exc:
             out.state, out.summary = "failed", str(exc)
+        except NoLook as exc:
+            out.state, out.checked, out.ended = "failed", "unsure", "gave_up"
+            out.summary = (f"Voxling could not look at the screen: {exc}. {self._did()}, and what came of it was not seen: "
+                           "it may be done.") if self.actions else f"Voxling could not look at the screen: {exc}."
         except Exception as exc:  # a bug here must never leave the button down or kill the conversation
             log.exception("screen worker failed")
             out.state, out.summary = "failed", ("The screen job failed because of a problem inside Voxling "
@@ -1396,7 +1432,7 @@ class ScreenWorker:
             if turn is None:
                 self.counts["replies"] += 1
                 with self._timed("model"):
-                    turn = await self.client.next(request_text(job, history, controls, " ".join(notes)), pictures)
+                    turn = await self._reply(request_text(job, history, controls, " ".join(notes)), pictures)
                 self._model_next, self._quick_row = False, 0
             self.usage.add(turn.usage)
             if not turn.actions:
@@ -1422,6 +1458,12 @@ class ScreenWorker:
                         await self._settle(shot, acted_at)
                         shot = await self.shoot()
                     answer, why = await self._check(job, first, shot, alone=a.by == QUICK)
+                    if answer == UNANSWERED and a.by != QUICK:
+                        # Nobody could say. "Not done yet" would be a guess, and the step after it could undo what was
+                        # done (full screen pressed once more ends full screen).
+                        return WorkerOutcome(state="failed", turns=turn_no, checked="unsure", ended="gave_up",
+                                             summary=_NOT_CHECKED.format(did=self._did() if self.actions else
+                                                                         "No step was done"))
                     if a.by == QUICK and answer != "yes":
                         # The screen model has claimed nothing: it takes the next step, and hears what the check saw.
                         history.append(f"{len(history) + 1}. (Voxling looked whether the job is done already: {answer}: "
@@ -1576,8 +1618,9 @@ class ScreenWorker:
                         self.progress("Done, and checked on the screen.", force=True)
                         return WorkerOutcome(state="done", turns=turn_no, checked="yes",
                                              summary=why or _AS_ASKED.format(job=job[:200]))
-                    history.append(f"{len(history) + 1}. (Voxling looked: that went through, and the job is not all "
-                                   f"done yet: {why})")
+                    history.append(f"{len(history) + 1}. (Voxling looked: that went through, "
+                                   + (f"and the job is not all done yet: {why})" if answer != UNANSWERED else
+                                      "but it could not check whether the job is all done.)"))
             if look_again or (shot is before and acted):
                 shot = await self.shoot()
             if any(a.name not in (FINISH, ZOOM) for a in turn.actions):
@@ -1588,6 +1631,24 @@ class ScreenWorker:
                                              "stopped without finishing the job.")
         return WorkerOutcome(state="failed", turns=self.max_turns, ended="gave_up",
                              summary="Voxling ran out of steps before the screen job was done.")
+
+    async def _reply(self, text: str, pictures: list[Picture]) -> Turn:
+        """The screen model's next reply. One that does not come within the limit is asked for once more, on a new
+        connection: the old one may have died with the network (25 Dec 2026)."""
+        limit = MODEL_LOCAL_S if getattr(self.client, "local", False) is True else MODEL_S
+        for left in (1, 0):
+            try:
+                return await within(self.client.next(text, pictures), limit, what="a reply of the screen model",
+                                    logger=log)
+            except TimeoutError:
+                if self.stopping() or not left:
+                    break
+                self.progress("The model has not answered; asking it again.", force=True)
+        raise ComputerUseError("The service that works out the next step did not answer in time. Check the internet "
+                               "connection.")
+
+    def _did(self) -> str:
+        return "One step was done" if self.actions == 1 else f"{self.actions} steps were done"
 
     async def _look(self) -> Shot:
         """The window now; once more when its controls could not be read (an app that is busy redrawing)."""
@@ -1614,7 +1675,7 @@ class ScreenWorker:
             return
         end = time.monotonic() + most
         try:
-            changed = await asyncio.to_thread(wait, area, since, min(most, SETTLE_S))
+            changed = await look(wait, area, since, min(most, SETTLE_S), limit_s=most + 1.0, name="settle")
         except Exception:  # noqa: BLE001
             changed = None
         if changed is None:
@@ -1625,7 +1686,8 @@ class ScreenWorker:
         while changed and time.monotonic() < end:
             left = end - time.monotonic()
             try:
-                changed = await asyncio.to_thread(wait, area, time.monotonic(), min(quiet, left))
+                changed = await look(wait, area, time.monotonic(), min(quiet, left), limit_s=left + 1.0,
+                                     name="settle")
             except Exception:  # noqa: BLE001
                 return
 
@@ -1640,7 +1702,7 @@ class ScreenWorker:
                 return await checker(job, before, now, state)
         except Exception as exc:
             log.info("screen job check failed: %s", type(exc).__name__)
-            return "unsure", "the check did not answer"
+            return UNANSWERED, "the check did not answer"
 
 
 # A job with more than one part, in the languages Voxling speaks: only the model knows when all of it is done.
@@ -1651,6 +1713,14 @@ _KEY_ACTIONS = frozenset({"press_key", "key_down", "key_up", "hotkey"})
 # Keys that leave what is picked as it is: what they do is done to that very thing.
 _KEEPS_PICK = frozenset({"escape", "delete", "enter", "f2", "apps", "menu", "contextmenu", "shift", "ctrl", "alt"})
 READ_AGAIN_S = 0.4
+UNANSWERED = "unanswered"  # ``_check``: nobody said yes, no or unsure
+QUICK_STANDS_AT = 0.90  # P(done) of the decision model that stands when the second look does not answer (24 done and
+# not done cases: done 0.967 to 0.995, not done 0.21 at most; ``judge.DONE_YES_AT`` alone needs no second look)
+SECOND_LOOK_S = 4.0  # that second look: it takes about 1.8 s, 2.7 s at the slowest tenth
+SLOW_CHECK_S = 8.0  # the slower model where the decision model was not sure or silent; once more on a new connection
+LOCAL_CHECK_S = 90.0  # a model on this PC
+_NOT_CHECKED = ("{did}, but Voxling could not check the result: the service that looks at the screen did not answer. "
+                "It may be done: look before doing any of it again, and do not say it is done.")
 DECIDED_S = 3.0  # the decision model's part of the last check: no answer by then, and the slower model looks
 QUICK = "quick"  # ``Action.by``: the decision model chose this step
 MOVED_AT_ONCE = 12
@@ -1874,6 +1944,10 @@ def _key_name(key: Any) -> str:
     return _KEY_ALIASES.get(low, low)
 
 
+class NoLook(Exception):
+    """Windows gave no look at the screen within the limits."""
+
+
 def _done_question(job: str) -> str:
     return (f"The user asked: {job!r}. Comparing BEFORE (when the job started) with NOW, is this job "
             "completely done as asked? Judge only what you see.")
@@ -1885,13 +1959,18 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
 
     With ``decider`` the decision model is asked first (``decided_done``). Only its sure yes counts, with nothing to say
     why; anything else goes to the slower model, whose word it then is, as without one. ``slow`` on the result is that
-    slower check alone, for a job that the decision model itself called finished."""
+    slower check alone, for a job that the decision model itself called finished.
+
+    Every way out is bounded (25 Dec 2026: the slower model's connection died, and a job whose result had been seen
+    waited 41 s for it, until the user gave up): the decision model has ``DECIDED_S``. Was it sure enough
+    (``QUICK_STANDS_AT``), the slower one has ``SECOND_LOOK_S`` to say otherwise, and the quick yes stands when it does
+    not answer. Else the slower one has ``SLOW_CHECK_S``, twice; ``TimeoutError`` after that, or its own error."""
     from .live.base import close_stream
     from .live.prompt import check_messages, parse_check
 
-    async def slow(job: str, before: Shot, now: Shot, state: str) -> tuple[str, str]:
-        messages = check_messages(_done_question(job), _jpeg(now), state=state, before=_jpeg(before))
-        provider = make_provider(spec)
+    async def ask(provider: Any, job: str, before: Shot, now: Shot, state: str) -> tuple[str, str]:
+        messages = check_messages(_done_question(job), await asyncio.to_thread(_jpeg, now), state=state,
+                                  before=await asyncio.to_thread(_jpeg, before))
         reply = ""
         try:
             stream = provider.stream(messages, max_tokens=160, effort=effort)
@@ -1912,6 +1991,21 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
                 pass
         return parse_check(reply)
 
+    async def slow(job: str, before: Shot, now: Shot, state: str, *, limit_s: float = 0.0,
+                   tries: int = 2) -> tuple[str, str]:
+        while True:
+            provider = make_provider(spec)
+            local = getattr(provider, "local", False) is True
+            limit = LOCAL_CHECK_S if local else (limit_s or SLOW_CHECK_S)
+            tries = 1 if local else tries
+            try:
+                return await within(ask(provider, job, before, now, state), limit, what="the check of a screen job",
+                                    logger=log)
+            except TimeoutError:
+                tries -= 1
+                if tries <= 0:
+                    raise
+
     if decider is None:
         return slow
 
@@ -1919,7 +2013,15 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
         from .live.judge import DONE_YES_AT
 
         sure = await decided_done(decider, job, before, now, state)
-        return ("yes", "") if sure is not None and sure >= DONE_YES_AT else await slow(job, before, now, state)
+        if sure is None or sure < QUICK_STANDS_AT:
+            return await slow(job, before, now, state)
+        if sure >= DONE_YES_AT:
+            return "yes", ""
+        try:
+            return await slow(job, before, now, state, limit_s=SECOND_LOOK_S, tries=1)
+        except Exception as exc:  # noqa: BLE001 - it had its chance to say otherwise
+            log.info("screen job: the second look did not answer (%s); the quick check's yes stands", type(exc).__name__)
+            return "yes", ""
 
     check.slow = slow  # type: ignore[attr-defined]
     return check
@@ -1934,7 +2036,8 @@ async def decided_done(decider: Callable[[], Any], job: str, before: Shot, now: 
         backend = decider()
         if not measured(backend):
             return None
-        ev = Evidence(question=_done_question(job), now=_jpeg(now), before=_jpeg(before), state=state)
+        ev = Evidence(question=_done_question(job), now=await asyncio.to_thread(_jpeg, now),
+                      before=await asyncio.to_thread(_jpeg, before), state=state)
         got = await asyncio.wait_for(ask_decision(backend, ev), DECIDED_S)
     except Exception as exc:  # noqa: BLE001 - the slower check does it then
         log.info("screen job: the quick check did not answer (%s)", type(exc).__name__)
