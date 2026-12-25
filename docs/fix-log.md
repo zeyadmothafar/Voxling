@@ -29,6 +29,104 @@ as such, and only a tool that the model does not wait for answers silently.
 
 ---
 
+---
+
+## 2026-12-25: A guest could not be added to an event that is already in Teams
+Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and what stood in the way
+is fixed; the third passed, and only the Send is untried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
+with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
+without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
+`test_skills_apps` (`apps.install`), which also fails on `main`).
+
+**Seen.** 25 Dec 2026, about 15:19: a guest was asked for on an event in the Teams calendar. `office.calendar_event` ran 4.5 s and
+failed. A new Teams event with a guest had worked.
+
+**Why.** It was never built. The skill found the event, and then set new guests aside for everything but Google Calendar
+(`reason: not_built`); since the gate refuses to type a guest on a calendar's page, no screen job could do it either.
+
+**What changed** (`skills/teams_guests.py`, new; the app, and Teams in a browser by the same code):
+1. The event is found and its card is opened as for every other change. Two of that name: asked which. It repeats: asked first.
+   Two of one name at one time, or a meeting someone else made: said, and nothing is opened.
+2. The same guest card as everywhere, approved by its own Yes button only. A name comes from Settings > People, or its address is
+   typed on the card.
+3. The event's own form is opened. Each address is put in the attendees field and becomes a guest by the list's entry for exactly
+   that address, else by Enter. Enter is not pressed while the list offers anybody else, and keys are posted only to the control
+   that two readings say has the focus. A guest counts once the form names that address and the field is empty. An address in the
+   description is no guest. Anybody else who appears ends it.
+4. **Before it is sent, Voxling asks once more**, also under Allow everything: which event, which guests, and that the people
+   already in it may be told too ("if other people are in it", where none could be seen). In Teams a Save of an event with guests
+   sends too, so the button counts as a Send whatever it is called. One yes covers that event and those guests for ten minutes.
+   In a conversation the voice reads this question out, once, as soon as nobody is speaking (after 5 s in any case). A spoken yes
+   counts for it only from then on; a press of its button, or a no, counts at once. The guest card still takes no spoken yes.
+5. The form is read again from the start. Another title, start, address or person, or a question of Teams over it: not sent.
+6. Afterwards the event is found on the calendar, and its guests are read from its card, else from its page. "Added" is said only
+   then; else the user hears that it was sent and could not be confirmed.
+
+A no, or anything unexpected before the press, shuts the form by its own Close or Discard. Where that fails, the new guest is taken
+out again and the user is told that the form is open. No screen job goes on from there. A new name or time asked for in the same
+breath goes with it, all or nothing: until now the name was changed and the guest left out.
+
+Shared code touched: `UIAElements.inside` (`win/uia.py`: what is in a control, unnamed things too; reads only), `runner.ASK` (a skill's own question in the middle of its run), `LiveTools._say_question` (the voice reads such a
+question out; other questions are as they were), `guest_field.covered`, `cover` and `named` (the
+ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
+
+**Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers
+each case above in five languages where words matter, and one conversation through the voice's own tools. Forty-three of the rules
+(three of them the real check's) were each switched off in a copy of the code; a test failed for all but one, "the box is emptied only when
+the guest is alone in it", which the code asks twice.
+
+**The first real check** (25 Dec 2026, 17:23, at `66fa595`, `--guest`). The check's own event was made, found and deleted. Its page
+opened, its name was read about a second after Open, and neither its day nor its start time could be read, so the skill stopped:
+nothing was typed, and the form was shut unsaved. The result did not hold what the page showed, so why is not known: the form may be
+drawn in parts, or what opened was a page to be read, with the name in a field.
+- The skill now waits up to 3 s for the start time once the name shows (and 1 s more for the day). Where none comes and the page has
+  an Edit of its own, that is pressed, once. Before, one reading decided, and Edit was looked for only while no name showed.
+- The check lists the page, and what each press led to, also when the skill does not accept the form.
+- **What the skill accepts for an event of the user's own is as it was.** The entry with that name, on that day and at that time, was pressed
+  on the calendar; what opened names it, and shows no other time. Its form must then show exactly that name and that start time. A
+  day that reads as another one stops it; a day that can't be read is let through only when the event is not moved to another day. A
+  start time that can't be read always stops it.
+- The check alone has one more proof, for its own event only: the title with the code that this run made up, one event of it on the
+  calendar, and nothing in the form that reads as another day or time. It lets the attendees field be tried even if the skill stops.
+
+**The second real check** (17:48, at `15781f6`) listed the page; again nothing was typed and nothing was left behind. "Open" leads
+straight to the form, and three things in it are not as the practice page had them:
+- *The day and the times stand on one button.* Voxling knew such a button, but the reader adds its state ("collapsed") to it, so it
+  seemed to say more than when, and was not read. A button's state is left out now. The button's name must say a day and two times and
+  nothing else. (Found on the way: "mar 22/12/2026", a Tuesday in Spanish and French, was read as a day in March.)
+- *The attendees box is no field.* It is a group called "Invite required attendees". In a real browser, a box like that which a page makes
+  itself reads just so, and its own patterns say that it takes text. It is found by its name and by that: the group itself, or the one part
+  in it that takes text, though it has no name. Two of them, or none: no guest is typed. It is only ever typed in with keys, after two
+  readings that it has the focus. Text is never put in it, since that would take out the guests who are there. What stands in it and
+  belongs to no guest counts as typed, not as a guest.
+- *There is no Send before something was changed.* It is looked for once the guest is in.
+
+The practice page has this shape now, and every test runs on it and on the older one. `tests/test_teams_guest_form_real.py` does the same steps
+with the real hands in Chrome, Edge and Brave, on a page of its own on a hidden desktop: a guest goes in by the list and by Enter, Send
+shows and is not pressed, and the guest comes out again. The next real check (version 18) writes what is in the box at each step, and what
+the button that would send is called.
+
+**The third real check** (18:10, at `0ea6272`) passed all eight steps: the day and time were read from the button, the address was typed in the
+group, became a guest and came out again, and the form was shut unsaved. It also showed that the skill would have stopped before Send: with
+the guest in, the page has two buttons called "Send", and it wanted one. They are a button in two parts. The one that can be pressed and
+does not open anything is taken now; the one that opens Send's options never is; two that can be pressed stop it as before. The practice
+page has both, and shows them a moment after the change.
+
+**After Send**, which no check can try (it would email somebody): the skill waits for the form to close and the calendar to come back. If
+something new stands there instead, such as a question about who gets the update, nothing in it is pressed, its words are told to the
+user, and the result is "could not be confirmed". The form stays open for them. When it did close, "added" is said only after the event was
+opened again and lists the guest; a guest who is not seen there is told as sent and not confirmed.
+
+**What only the real Teams can show.** How the event's card and page list a guest once it was sent; whether Teams asks
+something after Send (Voxling answers nothing there, and tells what it asks).
+`scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
+takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
+
+**Known limits.** "All of the series" is done only when Teams itself offers that choice. An event can not be moved to another
+time in this form (its times are on the one button, which nothing opens yet): said, and nothing is changed; with a guest in the same breath
+neither is done. An event that ends after midnight names two days on that button and is not read. Place, description and taking a guest out are
+still only in Google Calendar. Guests for an event in classic Outlook are still not added.
+
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
 Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
 eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card

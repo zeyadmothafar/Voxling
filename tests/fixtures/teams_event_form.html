@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- A stand-in for an event's page in the new Teams, as it was read on 25 Dec 2026: the day and the times on one button that
+     opens, the attendees in a box the page made itself (an editable part with a name, no edit box), Send only after a change.
+     ?box=self | inner : the named part is what takes the text, or an unnamed one in it. ?guest=<address> : in it already. -->
+<html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
+<style>body{font:14px sans-serif;margin:20px}.well{border:1px solid #888;width:500px;min-height:30px;padding:4px}
+.pill{background:#dde;border-radius:8px;padding:2px 6px;margin:2px}#list{width:500px}[role=option]{height:32px}
+.ph{color:#777;pointer-events:none}</style></head><body>
+<div id="bar"><button aria-label="Close" id="close">x</button> <button>Delete</button></div>
+<input id="title" aria-label="Add title" value="dummy event" style="width:400px"><br><br>
+<div id="place"></div><div id="list" role="listbox" aria-label="Suggestions" hidden></div><br>
+<button aria-expanded="false" aria-haspopup="dialog">Fri 1/8/2027 7:00 PM - 7:30 PM</button><br><br>
+<div role="textbox" contenteditable="true" aria-label="Event body" style="border:1px solid #888;height:60px">notes</div>
+<p id="said">keys 0</p>
+<script>
+const q = new URLSearchParams(location.search), NAME = "Invite required attendees", inner = q.get("box") === "inner"
+const place = document.getElementById("place"), list = document.getElementById("list")
+place.innerHTML = inner
+  ? `<div role="group" aria-label="${NAME}" class="well"><span class="ph">${NAME}</span><span id="well" contenteditable="true" style="display:inline-block;min-width:200px"></span></div>`
+  : `<div id="well" contenteditable="true" aria-label="${NAME}" class="well"></div>`
+const well = document.getElementById("well")
+const typed = () => [...well.childNodes].filter(n => !(n.classList && n.classList.contains("pill"))).map(n => n.textContent).join("").replace(/[\u200b\u00a0]/g, "").trim()
+function pill(a) {
+  [...well.childNodes].forEach(n => { if (!(n.classList && n.classList.contains("pill"))) n.remove() })
+  const p = document.createElement("span"); p.className = "pill"; p.contentEditable = "false"; p.tabIndex = -1
+  const who = document.createElement("span"); who.tabIndex = 0; who.setAttribute("role", "group"); who.setAttribute("aria-label", a)
+  who.textContent = a; p.append(who); p.onclick = () => {}
+  well.append(p, "\u200b"); list.hidden = true; list.innerHTML = ""; send()
+}
+// Send in two parts of one name, a moment after the change: the button, and the one that opens its options.
+function send() { setTimeout(() => { if (!document.getElementById("send")) {
+  const b = document.createElement("button"); b.id = "send"; b.textContent = "Send"
+  b.onclick = () => { document.title = "SENT"; said.textContent = "sent" }
+  const more = document.createElement("button"); more.textContent = "v"; more.setAttribute("aria-label", "Send")
+  more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false")
+  more.onclick = () => { document.title = "SENT options"; more.setAttribute("aria-expanded", "true") }; bar.append(b, more) } }, 300) }
+well.addEventListener("input", () => { const t = typed(); list.innerHTML = ""; list.hidden = !t
+  if (t.includes("@") && q.get("lists") !== "0") { const o = document.createElement("div"); o.setAttribute("role", "option"); o.textContent = "Use this address: " + t
+    o.onclick = () => pill(t); list.append(o) } else list.hidden = true })
+let keys = 0
+document.addEventListener("keydown", e => { said.textContent = "keys " + (++keys) + (document.activeElement === well ? " in the box" : " elsewhere")
+  if (e.key === "Enter" && document.activeElement === well) { e.preventDefault(); if (typed()) pill(typed()) } })
+if (q.get("guest")) pill(q.get("guest"))
+document.getElementById("close").onclick = () => { document.body.innerHTML = "<p>closed</p>" }
+</script></body></html>
