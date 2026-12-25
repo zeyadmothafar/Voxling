@@ -58,7 +58,7 @@ def test_each_way_is_tried_once_from_the_other_view_and_the_one_that_opens_the_c
     mod = load()
     window = bar(takes="toggle")
     result, steps = run(mod, window, monkeypatch, tmp_path)
-    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_away": "ok", "app_ways": "ok"}, states(result)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_holds": "ok", "app_away": "ok", "app_ways": "ok"}, states(result)
     step, facts = steps["app_ways"], steps["app_ways"]["facts"]
     forms = [name for name, _uri in mod.calendar_forms()]
     assert ways(step) == ["link", "press", "toggle", "select", "open",
@@ -85,7 +85,7 @@ def test_each_way_is_tried_once_from_the_other_view_and_the_one_that_opens_the_c
     assert not result["refused"], result["refused"]
     # the way that worked was followed by others, from the other view again: Teams is left there, and that is said
     assert facts["ends_on"] == "another view" and result["left_as"] == ["the Teams app shows another view than its Calendar"]
-    assert "left_open" not in result and result["version"] == 14
+    assert "left_open" not in result and result["version"] == 15
     for private in ("Budget", "Calendar grid"):
         assert private not in str(step["facts"])
 
@@ -248,3 +248,43 @@ def test_the_flags_of_the_ways_go_with_the_run_from_another_view(tmp_path, capsy
     assert "every way to open the Calendar view with no click" in said and "Space" in said and "Add --real" in said
     assert mod.acts_of(["Toggle", "LegacyIAccessible"]) == ["press", "toggle"] and mod.acts_of([]) == []
     assert mod.acts_of(["SelectionItem", "ExpandCollapse"]) == ["select", "open"]
+
+
+# =========================================================================== what holds a look (version 15)
+
+
+def test_the_probe_says_what_holds_a_look_on_any_view_before_the_steps_a_hold_ends(monkeypatch, tmp_path):
+    """The real Teams, left on a chat, was held as "question" and no step said what the question was."""
+    from tests.test_teams_calendar_chat_view import QUESTION, chat
+
+    mod = load()
+    window = bar(takes="toggle")
+    window.extra = tuple((i.role, i.name, i.screen_rect) for i in chat(*QUESTION).items[2:])
+    result, steps = run(mod, window, monkeypatch, tmp_path)
+    assert list(states(result))[:3] == ["app_start", "app_controls", "app_holds"], states(result)
+    facts = steps["app_holds"]["facts"]
+    assert facts["would_hold"] == "question" and facts["the_same_on_both"] is True and len(facts["readings"]) == 2, facts
+    one = facts["readings"][0]
+    assert set(one) >= {"dialog", "window", "form", "question", "box", "would_hold", "items", "in_view"}
+    asked = one["question"]
+    assert asked["by_names_alone"] is True and asked["held"] is True and asked["pairs"] >= 5 and asked["say_no"] >= 4
+    held = [w for w in asked["weighed"] if w.get("held")]
+    assert len(held) == 1 and held[0]["roles"] == "button+button" and held[0]["texts"] == 1 and held[0]["covers"] >= 1, asked
+    assert held[0]["inside"] and "row" not in held[0]["inside"] and len(held[0]["at"]) == 2
+    assert one["form"] == {"open": False, "fields": 2, "title_like": 0, "start_like": 0, "save_like": 1}, one["form"]  # "Send"
+    assert one["dialog"]["count"] == 0 and one["window"]["others"] == 0
+    assert window.did == [] and window.pressed == [] and window.keys == []  # it reads, and presses nothing
+    for private in ("Lunch", "Team sync", "Leave this meeting", "Type a message", "Missed call"):
+        assert private not in str(result), private
+
+
+def test_on_a_chat_with_nothing_over_it_the_probe_says_that_nothing_holds_and_what_it_weighed(monkeypatch, tmp_path):
+    from tests.test_teams_calendar_chat_view import chat
+
+    mod = load()
+    window = bar(takes="toggle")
+    window.extra = tuple((i.role, i.name, i.screen_rect) for i in chat().items[2:])
+    result, steps = run(mod, window, monkeypatch, tmp_path)
+    facts = steps["app_holds"]["facts"]
+    assert facts["would_hold"] == "" and facts["readings"][1]["question"]["by_names_alone"] is True, facts
+    assert facts["readings"][1]["question"]["held"] is False and facts["readings"][1]["question"]["pairs"] >= 4

@@ -969,6 +969,26 @@ branch as it was)
     parts taken out one at a time, all noticed; neighbours 1,806 passed; delete and move in a hidden Chrome
     passed. Not known of the real Teams: where its question is listed among what is new, and what else is new
     there at that moment.
+  - *A chat is no question (real Teams app, 25 Dec, run on `4a0e8e6`; on the branch, not merged).* On the view the
+    user had left Teams on (382 things, 81 buttons, 76 rows, a slider, one field) every look was held as
+    "question" in 0.3 s and nothing was tried: no Calendar view, no event. The hold is on main too.
+    `question_open` went by names alone: a button that says no within 640 x 220 px of one that says yes. Which
+    two buttons it was on the real view is not known. Now `question_found` (`skills/calendar_check.py`): a pair
+    holds only when its two buttons stand beside each other (one row, or one right above the other), the
+    rectangle around them and the text right above them covers something the page listed before them (what
+    they lie wholly inside is not covered), and the app does not say that they are inside a row, a list or a
+    tree (`WindowReader.parents`, asked of 3 pairs at most, each a read of at most 3 s). A dialog that says it
+    is one, a form and another window are told as before. A form and a box were not changed: on a stand-in of a
+    chat (compose field, Send, a slider, a search box) neither holds, and tests pin that. Given up on purpose:
+    a question of an app that does not say it is a dialog and that lies over bare ground holds nothing. The
+    tests' stand-in question now lies over the app's bar (it lay on bare ground and was listed before the
+    page's content). The check (result version 15) has a step `*_holds` with `--probe`, before the steps a hold
+    ends: two readings 0.7 s apart of what was taken for a dialog, another window, a form, a question and a
+    box, in kinds, sizes and counts, and what the look itself would say. Checked: 15 new tests (9 of the
+    first 11 failed before, the look among them with the real run's own sentence); 10 parts taken out, all
+    noticed; neighbours 1,821 passed; the Teams cases, the open-question cases and the click cases in a
+    hidden Chrome passed. Not run on the real Teams: whether its chat's pairs cover anything listed before
+    them, and what its parents say, is what the new step will show.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
