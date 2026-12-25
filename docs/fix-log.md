@@ -35,6 +35,13 @@ Edge and Brave out of sight, with layers and dialogs that lie or come over the b
 The rest of that review (a look that overran its time, left the calendar on other weeks or in another view, and said
 "found" for the previous day's event) and the first real run of Teams in a browser (Save pressed, the event on no
 look, one event of that title on the page) are answered below as well, on stand-ins and in real browsers out of sight.
+**Voxling sends no clicks into Teams any more.** A third independent review, of `d7e537b`, found the sent click still
+landing on something else in one kind of case that it sees no way to close (a layer hidden from the accessibility tree,
+in another element than the button: 58 of 58 clicks in real browsers). So the main session decided, after three
+reviews: no mouse click is sent into a window for the calendar, anywhere; the code of it stays, switched off
+(`calendar_check.SENT_CLICKS`). Every earlier statement in this entry that a click "lands on the button or is not
+sent", or that a button is "clicked when the press changes nothing", describes what the branch did before that
+decision and is not what it does now (below, "The third review: no click is sent").
 
 **Seen.** Four requests for one event, "a dummy event on Friday at 7 pm on my Teams calendar", with the Teams calendar open in a
 browser tab in front:
@@ -673,6 +680,88 @@ branch as it was)
     the app.
   - *Not known*: where the real Teams showed that event, and whether the skill misread its day; what the form in
     the tab is; whether the tab in front after a save by link is always the link's.
+- **The third review: no click is sent (25 Dec, of `d7e537b`, by an independent session, in real Chrome, Edge and
+  Brave out of sight, the page logging its own mouse events).**
+  - *What it found.* (1, blocker) A layer hidden from the accessibility tree (`aria-hidden`) whose nearest listed parent
+    does not hold the point got the whole click, 58 of 58, idle and busy, `click()` True each time; one variant is a
+    hidden badge of the neighbouring Chat button that overhangs Calendar. The page answers with the layer's listed
+    parent, whose rectangle does not hold the point, so the browser falls back to its tree and says "the button": no
+    question to UI Automation tells that from a true yes. (2) `day_view` pressed the Calendar button directly, not
+    through the gate: behind a dialog, a question and another window, 6 of 6, and the look said "found". (3) A click
+    that was "let go" stayed pressed in the page. (4) "Sent" was said when nothing was clicked. (5) The cap counted
+    finished clicks only. (6) Eight shapes of box held no look (a plain box with only OK, `aria-modal` without a role,
+    a group or a form with Cancel and Reschedule or Apply, a popover, a list box, a status, an alert, "Rester /
+    Quitter"). (7) The place rule let through a channel tab called Calendar, a "Next week" of a card above the days,
+    and any control whose id contains Teams' Calendar id. (8) A dialog that Teams showed for Voxling's own link was
+    told as "a dialog is open in that window".
+  - *The decision (the main session's, A to I).* **No mouse message is posted for a look**: `SENT_CLICKS = False`, with
+    the finding that would have to be closed first in the comment beside it. `_post` posts nothing while it is False,
+    `WindowReader.click` answers False at once and asks the app nothing, a look is offered the control's own actions
+    alone (`_Looker.ways`), and `hit` refuses a click. Findings 3, 4 and 5 go with it. The code of the click and its
+    tests stay; those tests turn the switch on for themselves (`clicks_on`).
+  - *How the calendar is opened now.* In the Teams app by Teams' own link (as before), then by the Calendar button's
+    own action (`UIAElements.act`: Invoke, Select for a tab or a radio button, the default action, Toggle,
+    ExpandCollapse, whichever the control lists). In a browser by the button's own action only: the calendar's own
+    address in that tab is not used, because loading it would load Teams anew, and that ends a meeting or loses a form
+    that is open in the tab (there is no way to tell from outside that neither is). Where nothing opens it, the look
+    ends "not known": "its Calendar view did not open: its Calendar button was pressed, and the window stayed as it
+    was. The Calendar view could not be opened without clicking, and Voxling does not click in another app's window".
+    A make then says that Save was pressed and the form closed, that it should be saved, and why the calendar could
+    not be looked at (`unconfirmed`, never a failed save); "show me that day" says "not shown" and why.
+  - *Views.* By the control's own action only. New from a real Chrome on 25 Dec: a button that opens a menu
+    (`aria-haspopup`) has no Invoke pattern at all; its default action answers "done" and the page gets nothing; its
+    own ExpandCollapse is what the page takes. So a control of the calendar's views has a second own way, "open"
+    (`WindowReader.expand`, the existing `act(..., "expand")`), tried when the press changed nothing. Until now only
+    the click opened such a list. Where a view has no own action that works, there is no Day view, and a folded day
+    stays "not known".
+  - *Every press through the one gate (finding 2).* `day_view`'s press goes through `hit`. And `hit` asks of a press
+    what it asked of a click: is this one of the calendar's own controls by its name (`may_click`) and by its place
+    (`click_place`)? A press that is kept back is in the facts (`press_held`: other, place).
+  - *What holds a look (finding 6).* Besides a dialog, a question, a form and another window: what UI Automation
+    itself calls modal (`UIAElements._face` also takes the window pattern's IsModal and `aria-modal` where the browser
+    hands it on in the element's ARIA properties), and a "box" told by its shape (`calendar_check.box_open`): the page
+    ends, in the order it lists itself, with one to three short plain buttons and right before them a text drawn
+    above them, or with a list or menu of modest size and its items, and something listed before is drawn below it.
+    Not the calendar's own list of views. In real Chrome, Edge and Brave all eight shapes of the review now hold the
+    look and the Calendar button behind them is not pressed (the page says so); with nothing open it is pressed.
+    This errs to holding: a page of the real Teams that simply ends that way would make every look that has to press
+    something "not known" (the probe now writes `box_open` for the page as it is found).
+  - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
+    row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
+    (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
+    what was read, one of a column of such controls (`_in_bar`). Next and previous are pressed only as the one pair
+    above the calendar's days and within their width, side by side (`_own_pair`): one that stands alone, or a second
+    pair, is a card's, and then neither is pressed. A second button called Calendar in the bar may be pressed its own
+    way when the first did nothing (as before).
+  - *Teams' own link (finding 8).* Handed at most once in a request (and, as before, not again to a Teams that showed
+    no calendar for it); not while Teams has another top-level window open (a meeting, a call: `calendar_link another
+    window`); and when something is open after it that was not open before, the look ends and says "Teams showed a
+    message when Voxling asked for its calendar with Teams' own link, so nothing more was pressed; the message is
+    still open there".
+  - *The check* (result version 9). `Guard.click` refuses every click, whatever asks and whatever for, and counts it
+    (`refused`: "a click sent into the window (none is sent, whatever for)"). A control's own "open" goes through the
+    same gate as a press (`Guard.expand`, `press_by_open`). The probe keeps `--calendar-link` and writes `box_open`.
+  - *Tests.* `tests/test_teams_calendar_no_click.py` (63): the constant is False and set in one place; no mouse
+    message is posted in whole looks and makes where only a click would have done it (counted at the one function
+    that posts); the answers' words; the press behind a dialog, a question, a window and a box (fails on `d7e537b`);
+    the boxes by shape, in five languages; the channel tab, the id that only contains Teams' id, the card's "Next
+    week"; the link once, not beside another window, and its message. `tests/test_teams_calendar_modal_real.py`
+    (opt-in): the review's shapes in the installed browsers. `tests/test_teams_calendar_real.py`: after every case
+    the page says that nothing was clicked and the count of posted messages is zero. 26 removals of the new parts
+    were each noticed by a test (a 27th showed a rule that was redundant; it is gone).
+  - *Measured* (hidden browsers, Chrome; Edge and Brave within 0.3 s; before = `1314bdf`, with clicks). Unchanged:
+    app 4.9 s, from the chat 3.8, in a tab 10.7 and 11.1, by the link 4.0, the launcher 4.4, show 0.8 and 0.9, the
+    late event 5.3. A Calendar button that only a click opened: the make now ends "saved, not seen" in 4.4 s (found
+    in 5.3 before); in a tab 5.5 s, saved by the link in a tab of its own and not seen (13.2, seen, before); "show me
+    that day" there "not shown" in 2.4 s (shown in 8.8). A folded day, its list of views opened by the control's own
+    "open" in place of a click: found in 2.8 s (4.9 before), and a new event behind another one confirmed in 6.4 s
+    (8.8). The eight boxes: held, nothing pressed, in each browser (about 50 s for the twelve pages).
+  - *Not known.* Whether the real Teams takes its Calendar link (the probe with `--calendar-link` says). If it does
+    not, and its Calendar button still lists no action that works, Voxling can not open the real Teams' Calendar view
+    at all from another view: every make there ends "saved, not seen" and every check "not known", with the reason.
+    Whether the real Teams' pages end in something the box rule takes for a box (`box_open` in the probe). Whether the
+    real view switch (one button with a sentence for a name, which the skill does not take yet) answers to "open".
+    What the real Teams does with its link while a meeting window is open (it is not handed then).
 - **Left as they are, on purpose**: moving an event that Teams put on another day takes its own time on top of the 25 s
   (cutting it would leave the event on the wrong day); deleting has no "the Teams in front" rule yet (it is in
   `calendar_change`, another session's file).

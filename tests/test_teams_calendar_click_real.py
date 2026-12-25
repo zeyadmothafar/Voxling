@@ -16,6 +16,10 @@ hidden window), and only the processes the test started are stopped. The inner r
 that desktop.
 
 What it can't tell: how the real Teams draws what it puts over its own bar.
+
+Since the third review (25 Dec 2026) Voxling sends no click at all (``calendar_check.SENT_CLICKS`` is False): that
+review found a layer hidden from the accessibility tree, in another element than the button, that got every click.
+This test runs the code of the click as if it were let on again, so that what it does stays known.
 """
 from __future__ import annotations
 
@@ -85,6 +89,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
     from voxling.skills import browsers
     from voxling.skills import calendar_check as cc
 
+    cc.SENT_CLICKS = True  # the code of the click, as if it were let on again (it is off: see the top of this file)
     report: dict = {}
     code = 2
     tmp = Path(tempfile.mkdtemp(prefix="voxling-click-"))

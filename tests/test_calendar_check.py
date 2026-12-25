@@ -26,6 +26,15 @@ from voxling.skills.base import REGISTRY, SkillContext, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
 from voxling.win.uia import PageItems
 
+
+@pytest.fixture
+def clicks_on(monkeypatch):
+    """Voxling sends no clicks into a window (``calendar_check.SENT_CLICKS`` is False, by decision). The code that
+    would send one stays, unreached; a test that takes this fixture runs it as if it were let on again, so that what
+    it would do stays known: where a click may go, how many, and what holds one."""
+    monkeypatch.setattr(cc, "SENT_CLICKS", True)
+
+
 NOW = datetime(2026, 12, 22, 8, 27)  # a Tuesday
 TODAY = NOW.date()
 TITLE = "dummy event"
@@ -417,7 +426,7 @@ def test_stopping_stops_it():
     assert look(cal, date(2026, 12, 24), stop=stop).why == "the look was stopped"
 
 
-def test_only_the_calendars_own_buttons_are_pressed():
+def test_only_the_calendars_own_buttons_are_pressed(clicks_on):
     others = [("button", "Next week planning, 10:00 AM to 11:00 AM, Wednesday, December 23, 2026"),
               ("button", "Next steps"), ("button", "Next"), ("button", "Previous day review"),
               ("button", "Go to next month January 1, 2027"), ("button", "Calendar sync with Sam"),
