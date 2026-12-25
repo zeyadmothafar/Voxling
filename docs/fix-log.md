@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-25: "Open a video and make it full screen" was done, and then Voxling looked frozen
-Status: Fixed on branch `claude/video-freeze-592317`, not merged. Whole suite: 16,433 passed
+Status: Fixed, merged into main in `4018f31` and pushed (not tried by voice on a real full-screen video). Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Whole suite: 16,433 passed
 and 2 failed, both settled (under "Tests").
 **Seen** (`voxling.log`, 15:24). The video was full screen and the quick check of the job said so with 0.958 at 15:24:36. Then
 nothing for 21 s; the conversation's connection dropped (1006) at 15:24:57 and came back at 15:24:59; the job was still
@@ -73,7 +73,7 @@ known (a video that starts loading is a guess). Found on the way and left alone:
 ---
 
 ## 2026-12-25: A new workbook that was never saved was not emailed on the first try, and attaching it took 16 seconds
-Status: Fixed on the branch `claude/festive-visvesvaraya-448dce` (not merged, not pushed). Not tried in the real Gmail or Office.
+Status: Fixed, merged into main in `efe3508` and pushed. Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Not tried in the real Gmail or Office.
 
 **Seen.** A new workbook, open and never saved, was to be attached to a new Gmail email with a summary of it.
 `web.mail_with_files` wrote the summary (14.8 s), logged "saving it first", and ended 3 ms later as a failed job. After one
