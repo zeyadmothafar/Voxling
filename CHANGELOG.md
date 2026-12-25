@@ -311,8 +311,11 @@ draft releases.
 - **Voxling presses nothing in the calendar while something is open over it.**
   One press of the look went past that rule and reached the Calendar button
   behind an open dialog. Every press now goes through the same gate, which also
-  holds for a message with a single button, a box with two answers in any
-  language, an open list or menu, and anything Windows itself calls a dialog.
+  holds for anything Windows itself calls a dialog and for a message with its
+  buttons, in any language, or an open list that lies over the calendar's
+  events or its toolbar. (A first version of this held for the real Teams
+  calendar with nothing open, so nothing could be made there; a menu, a list
+  or a notice that is part of the page itself no longer counts.)
   The Calendar button must be a button in Teams' own bar: a channel tab called
   Calendar or a "Next week" button on a card is never pressed. When Teams shows
   a message after Voxling asked for its calendar, Voxling says so and stops.

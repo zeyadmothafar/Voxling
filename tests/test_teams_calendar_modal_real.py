@@ -27,7 +27,10 @@ import pytest
 from tests.test_browser_tabs_real import ENABLED, HIDDEN_DESKTOP_FLAGS, _browsers
 
 FIXTURE = Path(__file__).parent / "fixtures" / "calendar_boxes.html"
-KINDS = ("none", "plainok", "ariamodal", "group", "form", "french", "popover", "listbox", "status", "alert", "dialog", "modal")
+# Nothing is open in the first three: the page as it is, the same message in a free corner (over nothing), and a menu
+# bar of one item, which the page lists last (as the real Teams' Calendar view may: 25 Dec 2026, held with nothing open).
+FREE = ("none", "beside", "menubar")
+KINDS = (*FREE, "plainok", "ariamodal", "group", "form", "french", "popover", "listbox", "status", "alert", "dialog", "modal")
 TODAY = date(2026, 12, 24)
 
 
@@ -42,13 +45,16 @@ def test_a_box_over_the_page_holds_the_look_and_the_page_as_it_is_does_not(tmp_p
     with HiddenDesktop(f"VoxlingBoxes{os.getpid()}") as desk:
         code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=240)
     result = json.loads(out.read_text(encoding="utf-8"))
-    print(f"\n[{key}] " + json.dumps({k: (v if not isinstance(v, dict) else {a: b for a, b in v.items() if a != 'tail'})
+    print(f"\n[{key}] " + json.dumps({k: (v if not isinstance(v, dict) else {a: b for a, b in v.items() if a not in ('tail', 'box')})
                                       for k, v in result.items()}))
+    print(f"[{key}] boxes " + json.dumps({k: v.get("box") for k, v in result.items() if isinstance(v, dict) and v.get("box")}))
     assert code == 0 and "error" not in result, result
     assert result["posted"] == {}, result["posted"]  # no mouse message, in any of it
-    free = result["none"]
-    assert free["modal"] == "" and free["pressed"] is True and free["hit"] is not False, free  # nothing open: it is pressed
-    for kind in KINDS[1:]:
+    for kind in FREE:
+        free = result[kind]
+        assert free["modal"] == "" and free["pressed"] is True and free["hit"] is not False, (kind, free)  # it is pressed
+    assert result["beside"]["box"]["shape"] == "answers" and result["menubar"]["box"].get("why_not", "one item") == "one item", result
+    for kind in KINDS[len(FREE):]:
         got = result[kind]
         assert got["modal"] in ("dialog", "question", "box"), (kind, got)
         # ... and nothing behind it was pressed (a true modal dialog takes the page behind it out of the tree: no button)
@@ -93,7 +99,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
             time.sleep(1.2)  # the page draws its box a moment after its title
             looker = cc._Looker(reader, win.hwnd, "x", TODAY, "", page_only=False, seconds=8.0, fresh=False, today=TODAY, stop=None)
             looker.read()
-            one: dict = {"modal": looker.modal(), "items": len(looker.page.items),
+            one: dict = {"modal": looker.modal(), "items": len(looker.page.items), "box": cc.box_found(looker.page, TODAY),
                          "tail": [(i.role, len(i.name.split())) for i in looker.page.items[-6:]]}
             button = next((i for i in looker.page.items if i.role == "button" and i.name == "Calendar"), None)
             one["button"] = button is not None
