@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 9
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 10
 
 
 # =========================================================================== after the second run against the real Teams
@@ -997,6 +997,48 @@ def test_the_probe_says_what_would_hold_a_look_and_where_a_click_would_go(monkey
     assert facts["click_place"]["calendar"].startswith("nowhere") and facts["click_place"]["next"].startswith("edge")
     assert len(asked) == 3 and window.pressed == [] and window.clicked == [] and not result["refused"]
     assert "Words of a dialog" not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
+def test_the_probe_says_what_has_the_shape_of_a_box_and_what_the_page_ends_with(monkeypatch, tmp_path):
+    """25 Dec 2026: the real Teams' Calendar view, with nothing open, held every look as "a message or a list over the
+    page", and the result could not say what on the page it was. Now the probe does, in kinds, sizes and counts."""
+    mod = load()
+
+    def facts_of(tail, name):
+        window = Window([THEIRS], hwnd=5, kind="fields", heads=True)
+        page = window.page
+
+        def with_tail(hwnd=0, page_only=False):
+            out = page(hwnd, page_only)
+            out.items += [Element(9000 + n, role, text, rect=rect, screen_rect=rect, ref=(window, f"tail {n}"))
+                          for n, (role, text, rect) in enumerate(tail)]
+            return out
+
+        window.page = with_tail
+        wire(Told(window), monkeypatch)
+        check = mod.Check(tmp_path / name, ("app",), today=TODAY, probe=True)
+        result = asyncio.run(mod.run(check))
+        assert window.pressed == [] and window.clicked == [] and not result["refused"]
+        return {s["step"]: s for s in result["steps"]}["app_probe"]["facts"], (tmp_path / name).read_text(encoding="utf-8")
+
+    # what the real page may end with: a menu of one item, in its title bar. The shape of a list, and it holds nothing
+    facts, text = facts_of([("menu", "", (1040, 0, 60, 32)), ("menuitem", "Private words of a menu", (1040, 0, 60, 32))], "a.json")
+    box = facts["box"]
+    assert facts["box_open"] is False and box["held"] is False and box["shape"] == "list" and box["why_not"] == "one item", box
+    assert (box["w"], box["h"]) == (60, 32) and box["children"] == {"menuitem": 1} and box["rule_of_25_dec"] is True, box
+    assert box["covers"] == {"events": 0, "calendar_controls": 0, "other": 0} and box["same_on_a_second_reading"] is True
+    assert box["against_the_days"] == "above" and box["against_the_toolbar"] == "in its row", box
+    ends = facts["page_ends_with"]
+    assert [e["role"] for e in ends[-2:]] == ["menu", "menuitem"] and ends[-1]["words"] == 5 and ends[-1]["w"] == 60, ends[-2:]
+    assert set(ends[-1]) == {"role", "words", "w", "h", "where", "taken_as", "enabled"} and "Private words" not in text
+    # a message with its button across next and previous: it holds, and the probe says what it covers
+    facts, text = facts_of([("text", "Private words of a message", (150, 6, 300, 12)), ("button", "OK", (150, 20, 120, 30))], "b.json")
+    box = facts["box"]
+    assert facts["box_open"] is True and box["shape"] == "answers" and box["covers"]["calendar_controls"] >= 2, box
+    assert box["children"] == {"button": 1, "text": 1} and box["against_the_toolbar"] == "over" and "Private words" not in text
+    # nothing of that shape: an empty answer, and still what the page ends with
+    facts, _text = facts_of([], "c.json")
+    assert facts["box_open"] is False and facts["box"] == {} and len(facts["page_ends_with"]) == 10
 
 
 def test_the_probe_says_when_a_scroll_lists_events_that_were_not_listed_before(monkeypatch, tmp_path):

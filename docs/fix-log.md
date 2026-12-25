@@ -724,8 +724,38 @@ branch as it was)
     above them, or with a list or menu of modest size and its items, and something listed before is drawn below it.
     Not the calendar's own list of views. In real Chrome, Edge and Brave all eight shapes of the review now hold the
     look and the Calendar button behind them is not pressed (the page says so); with nothing open it is pressed.
-    This errs to holding: a page of the real Teams that simply ends that way would make every look that has to press
-    something "not known" (the probe now writes `box_open` for the page as it is found).
+    This erred to holding, and too far: see "The real run of `5533ea3`" below for the rule as it is now.
+  - *The real run of `5533ea3` (25 Dec 04:03, the Teams app, Calendar showing, nothing open): every look was held.*
+    `app_calendar` failed in 1.1 s with "a message or a list is open over the page there", nothing was made, and the
+    probe right after said `box_open` true with no dialog, no question and no window. The shape alone had held,
+    whenever something listed before it was drawn below it, and the real page ends in something of that shape with
+    nothing open. Which part of the page it was could not be told from the result (the page has one menu with one
+    menu item, a combo box, a link and three documents, in every run). The stand-in was made to fail the same way
+    first: a calendar that ends in a menu of one item, a list of one row or a notice with one button was held, on the
+    calendar and on another view (10 of 12 cases). **The rule now** (`calendar_check.box_found`; `box_open` is its
+    `held`): the shape holds a look only when it lies OVER the page. It must cover, by 6 px or more each way,
+    something the page listed before it: on a calendar an event, a "+N more", next or previous, a view or another
+    control in their row (the days and the toolbar); on another view anything a person reads or presses, pictures
+    not. What the box lies wholly inside holds it and is not covered by it (an event that is a group with a line and
+    a "Join" button of its own). A list or a menu needs two items or more: one item is a menu bar or a menu button
+    of the page. A page lays its own parts beside each other, so what covers another part is drawn over it. A look
+    that is held for a box says what it was in its facts (`box`: shape, size, what it covers, in counts).
+    *Tests.* Eight pages like the real one with nothing open, on the calendar and on another view, hold no look
+    (three places for the menu of one item, one of them as large as the days; a notice above the days; one over a
+    picture; the title bar's buttons; a list of one row; an event's own line and button). The review's shapes still
+    hold it where they lie over an event, the toolbar or a line of the page; the same message in a free corner does
+    not. In real Chrome, Edge and Brave: a free corner and a menu bar of one item listed last hold nothing and the
+    button is pressed; the eight shapes over an event hold it and nothing is pressed. All 22 Teams cases pass in the
+    three browsers, with the times of `5533ea3`. Ten removals of the rule's parts are each noticed.
+    *The probe* (result version 10) says WHAT has the shape and why it holds or not: `box` (shape, `held`, `why_not`,
+    size, its parts by role, what it covers by kind, where it is against the days and against the toolbar, whether
+    the rule of 25 Dec would have held for it, and whether a second reading 0.3 s later is the same) and
+    `page_ends_with` (the last ten things the page lists: role, number of words, size, where, what the look takes
+    each for). No name is written.
+    *Given up, on purpose:* a box over an empty stretch of the days, a list of one item, and a box that the page does
+    not list last hold nothing unless they say that they are a dialog or have a question's answers by name.
+    *Not known:* what on the real page has the shape (the next probe says), and whether anything that is always on
+    the real page covers an event or the toolbar; if it did, `box.held` would be true again in the probe.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of

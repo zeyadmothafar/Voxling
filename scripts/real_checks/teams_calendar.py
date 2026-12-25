@@ -218,7 +218,7 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
-             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held")
+             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held", "box")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
@@ -587,6 +587,28 @@ def new_form_facts(hands: Any, hwnd: int, today: date, passes: list[Any], stop: 
         "its button for shutting it was pressed, and it stayed open")}
 
 
+def tail_facts(page: Any, today: date, n: int = 10) -> list[dict[str, Any]]:
+    """What the page lists last, in view (a page lists what it draws over itself last): for each of the last ``n`` its
+    role, how many words its name has, its size, where it is, and what the look takes it for. No name."""
+    from voxling.skills import calendar_check as cc
+
+    hidden = set(page.offscreen)
+    seen = [i for i in page.items if i.n not in hidden and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+    heads = [i.screen_rect for i in seen if len(cc.only_dates(i, today)) == 1]
+    area = cc._hours(page)
+    out = []
+    for item in seen[-n:]:
+        try:
+            kind = ("event" if cc.is_entry(item) else "fold" if cc._MORE.match(cc._flat(item.name)) else
+                    "next or previous" if cc._nav(item, today) is not None else "view" if cc.view_control(item) else "")
+        except Exception:  # noqa: BLE001
+            kind = "?"
+        out.append({"role": str(item.role), "words": len(_tokens(item.name)), "w": int(item.screen_rect[2]),
+                    "h": int(item.screen_rect[3]), "where": _where(item.screen_rect, heads, area), "taken_as": kind,
+                    "enabled": bool(getattr(item, "enabled", True))})
+    return out
+
+
 def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Callable[[], bool]) -> dict[str, Any]:
     """The Calendar view as it is found, and at the stops a look scrolls its day through. Reads, and scrolls what
     scrolls the hours the way a look does (it is put back where it was). Nothing is pressed."""
@@ -614,9 +636,21 @@ def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Calla
     facts["dialogs"] = None if told is None else len(told)  # a dialog open in the page: every press is held for one
     facts["windows_named"] = sum(1 for i in page.items if i.role == "window" and i.n not in hidden)
     facts["question_open"] = bool(cc.question_open(page))
-    # A message or a list drawn over the page that says nothing of what it is (told by its shape): a look that has to
-    # press something is held for it too. True on a calendar with nothing open would hold every such look.
-    facts["box_open"] = bool(cc.box_open(page, today))
+    # A message or a list that says nothing of what it is and lies over something of the page: a look that has to press
+    # something is held for it. On 25 Dec 2026 the shape alone held, and the real Teams' Calendar view with nothing
+    # open was held for every look. ``box`` says WHAT has the shape and why it holds or does not (its size, its parts
+    # by role, what it covers, where it is against the days and the toolbar, and whether the rule of that day would
+    # have held for it); ``page_ends_with`` is what the page lists last, whatever shape that has. Kinds, sizes and
+    # counts only. ``box_open`` true on a calendar with nothing open would hold every look that has to press.
+    box = cc.box_found(page, today)
+    facts["box_open"] = bool(box.get("held"))
+    facts["box"] = box
+    facts["page_ends_with"] = tail_facts(page, today)
+    if box and not stop():
+        # Is it part of the page as it stands? The same shape, in the same place, on a second reading a moment later.
+        time.sleep(0.3)
+        same = cc.box_found(hands.page(hwnd, page_only), today) == box
+        facts["box"] = {**box, "same_on_a_second_reading": same}
     place = getattr(hands, "place", None)
     spots: dict[str, str] = {}
     found = cc.calendar_button(page)
@@ -1090,7 +1124,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 9, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 10, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:

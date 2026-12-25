@@ -28,9 +28,9 @@ first). A control is pressed by an action it offers itself through UI Automation
 default action, Select, Toggle, ExpandCollapse; for a button that opens the list of views also ExpandCollapse alone,
 ``WindowReader.expand``), and only when it is the calendar's own by its whole name AND by its place (``may_click``,
 ``click_place``: the app's own bar; the one pair of next and previous above the calendar's days). Every press goes
-through one gate (``_Looker.hit``), which presses nothing while a dialog, a question, a form, a message or list over
-the page, or another window of the app is open (``modal``, ``box_open``): the look then ends "not known" and says what
-is open. The code of the click is still here, unreached (``WindowReader.click``, ``_post``), with its tests. A view
+through one gate (``_Looker.hit``), which presses nothing while a dialog, a question, a form, a message or list that
+lies over the calendar, or another window of the app is open (``modal``, ``box_found``): the look then ends "not
+known" and says what is open. The code of the click is still here, unreached (``WindowReader.click``, ``_post``), with its tests. A view
 the look changed, or a list of views it opened, is put back before the look ends.
 
 The same page is behind Teams, Teams on the web, the new Outlook and Outlook on the web. Google Calendar is left as it
@@ -564,42 +564,113 @@ def question_open(page: Any) -> bool:
                for a in no for b in yes)
 
 
-_BOX_LEAVES = ("button", "text", "link", "field", "combobox", "checkbox", "radio", "tab", "listitem", "menuitem", "image")
+# What a box can lie over: the things of a page that a person reads or presses. Not a picture (a page's background is
+# one), and not what only holds other things (a group, a document).
+_BOX_LEAVES = ("button", "text", "link", "field", "combobox", "checkbox", "radio", "tab", "listitem", "row", "menuitem")
 
 
 def box_open(page: Any, near: date) -> bool:
-    """Is a box drawn over the page that says nothing of what it is: a message with one to three buttons under it, or
-    an open list? A page lists what it draws over itself last (a box is added at its end), and draws it in the middle:
-    so the last things the page lists are looked at, and they count when something listed before them is drawn below
-    them. (a) One to three plain buttons of a few words each, none of them an event or a control of the calendar,
-    with a text listed right before them and drawn above them: "Your changes will be lost. [OK]", "[Rester]
-    [Quitter]", whatever the language. (b) A list or a menu of modest size with its items; not the calendar's own
-    list of its views, which a look opens itself. The third review of the
-    look (25 Dec 2026) pressed the Calendar button behind eight such boxes in a real browser: a plain one with OK, one
-    that says ``aria-modal`` and has no role, a group and a form with Cancel and Reschedule or Apply, a popover, a list
-    box, a status and an alert. It can hold a look for a page that simply ends that way: then the answer is "not
-    known", which is the side to err on."""
+    """Is a box drawn OVER the page that says nothing of what it is: a message with one to three buttons under it, or
+    an open list? ``box_found`` says what it is; this is its ``held``."""
+    return bool(box_found(page, near).get("held"))
+
+
+def box_found(page: Any, near: date) -> dict[str, Any]:
+    """What the page ends with, where that has the shape of a box, and whether it holds a look: kinds, sizes and
+    counts only, for the log and the check's probe. {} when the page does not end in such a shape.
+
+    A page lists what it draws over itself last (a box is added at its end). The shapes: (a) "answers": one to three
+    plain buttons of a few words each, none of them an event or a control of the calendar, with a text listed right
+    before them and drawn above them ("Your changes will be lost. [OK]", "[Rester] [Quitter]", whatever the
+    language); (b) "list": a list or a menu of modest size with its items.
+
+    The shape alone holds nothing. On 25 Dec 2026 it did, whenever something listed before it was drawn below it, and
+    the real Teams' Calendar view, with nothing open, was held for every look (its page has a menu of one item, a
+    combo box and a link of its own; which of them it was, the probe says from now on). A box holds a look only when
+    it lies OVER the page (``held``):
+
+    * it covers something the page listed before it, by 6 px or more each way: on a calendar an event, a "+N more",
+      next or previous, a view or another control in their row (the calendar's days and its toolbar); on another
+      view anything a person reads or presses. What merely holds the box (it lies wholly inside it) is not covered by it. A page lays its own parts
+      beside each other, so what covers another part is drawn over it;
+    * and a list or a menu has two items or more: one with a single item is a menu bar or a menu button of the page
+      (never the calendar's own list of its views either, which a look opens itself).
+
+    Not held, on purpose: a box over an empty stretch of the days, a list of one item, and a box that the page does
+    not list last (a page of several documents can list one of them after it). A dialog that says it is one, a
+    question by the names of its answers, a form and another window are told without this (``_Looker.modal``)."""
     seen = [i for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
     if len(seen) < 3:
-        return False
+        return {}
 
     def plain(i: Any) -> bool:
         name = _flat(events.plain_name(i.name))
         return bool(name) and len(name.split()) <= 4 and not is_entry(i) and not _MORE.match(name) \
             and _nav(i, near) is None and not view_control(i)
 
-    return _answers(seen, plain) or _open_list(seen)
+    found = _answers(seen, plain) or _open_list(seen)
+    if found is None:
+        return {}
+    shape, start, parts, rect = found
+    counted = [i for i in parts if i.role != "text"]
+    calendar = view_of(page, near) is not None
+    bar = [i.screen_rect for i in seen if _nav(i, near) is not None]  # next and previous: the row of the calendar's toolbar
+    row = (min(r[1] for r in bar), max(r[1] + r[3] for r in bar)) if bar else None
+    covers = {"events": 0, "calendar_controls": 0, "other": 0}
+    for i in seen[:start]:
+        if i.role not in _BOX_LEAVES and not is_entry(i):
+            continue
+        x, y, w, h = i.screen_rect
+        across = min(x + w, rect[0] + rect[2]) - max(x, rect[0])
+        down = min(y + h, rect[1] + rect[3]) - max(y, rect[1])
+        if across < 6 or down < 6:
+            continue
+        if x <= rect[0] and y <= rect[1] and x + w >= rect[0] + rect[2] and y + h >= rect[1] + rect[3]:
+            continue  # what the box lies wholly inside holds it, and is not covered by it
+        name = _flat(events.plain_name(i.name))
+        in_row = row is not None and row[0] <= y + h / 2 <= row[1]  # "Today", "New event": the toolbar's other controls
+        kind = "events" if is_entry(i) or _MORE.match(name) else \
+            "calendar_controls" if _nav(i, near) is not None or view_control(i) or in_row else "other"
+        covers[kind] += 1
+    over = covers["events"] + covers["calendar_controls"] + (0 if calendar else covers["other"])
+    why = ""
+    if shape == "list" and all(view_control(i) for i in counted):
+        why = "the calendar's own list of views"
+    elif shape == "list" and len(counted) < 2:
+        why = "one item"  # a menu bar, a menu button
+    elif not over:
+        why = "covers nothing of the calendar" if calendar else "covers nothing"
+    low = max(i.screen_rect[1] + i.screen_rect[3] for i in parts)
+    out: dict[str, Any] = {
+        "held": not why, "shape": shape, "why_not": why, "w": int(rect[2]), "h": int(rect[3]),
+        "children": dict(Counter(i.role for i in parts)), "covers": covers, "calendar": calendar,
+        # what held a look on 25 Dec 2026: something listed before the shape is drawn below it
+        "rule_of_25_dec": any(i.role in (*_BOX_LEAVES, "image") and i.screen_rect[1] >= low - 2 for i in seen[:start]),
+    }
+    area = _hours(page) if getattr(page, "scrollers", None) else None
+    if area is not None and area.role != "document" and area.screen_rect[2] > 0:
+        ax, ay, aw, ah = area.screen_rect
+        out["against_the_days"] = ("over" if _overlap(rect, area.screen_rect) else "above" if rect[1] + rect[3] <= ay else
+                                   "below" if rect[1] >= ay + ah else "left" if rect[0] + rect[2] <= ax else "right")
+    if row is not None:
+        top, bottom = row
+        out["against_the_toolbar"] = ("over" if any(_overlap(rect, r) for r in bar) else
+                                      "in its row" if rect[1] < bottom and top < rect[1] + rect[3] else
+                                      "above" if rect[1] + rect[3] <= top else "below")
+    return out
 
 
-def _below(seen: list[Any], at: int, box: list[Any]) -> bool:
-    """Over the page: something that the page listed before the box is drawn below it."""
-    low = max(i.screen_rect[1] + i.screen_rect[3] for i in box)
-    return any(i.role in _BOX_LEAVES and i.screen_rect[1] >= low - 2 for i in seen[:at])
+def _around_all(items: list[Any]) -> tuple[int, int, int, int]:
+    left, top = min(i.screen_rect[0] for i in items), min(i.screen_rect[1] for i in items)
+    right = max(i.screen_rect[0] + i.screen_rect[2] for i in items)
+    bottom = max(i.screen_rect[1] + i.screen_rect[3] for i in items)
+    return left, top, right - left, bottom - top
 
 
-def _answers(seen: list[Any], plain: Any) -> bool:
-    """(a) of ``box_open``: the page ends with one to three plain buttons and, right before them, the text they answer
-    (a fourth button before them is no text: a bar of buttons is no answer to something)."""
+def _answers(seen: list[Any], plain: Any) -> tuple[str, int, list[Any], tuple] | None:
+    """(a) of ``box_found``: the page ends with one to three plain buttons and, right before them, the text they answer
+    (a fourth button before them is no text: a bar of buttons is no answer to something). ("answers", where it begins
+    in ``seen``, its parts, the rectangle around them)."""
     at = len(seen)
     box: list[Any] = []
     while at and len(box) < 3 and seen[at - 1].role in ("button", "link") and plain(seen[at - 1]):
@@ -619,25 +690,24 @@ def _answers(seen: list[Any], plain: Any) -> bool:
             at -= 1
             said.append(seen[at])
         if any(t.role == "text" for t in said):
-            return _below(seen, at, box + said)
-    return False
+            parts = box + [t for t in said if t.role == "text"]
+            return "answers", at, parts, _around_all(parts)
+    return None
 
 
-def _open_list(seen: list[Any]) -> bool:
-    """(b) of ``box_open``: the page ends with a list or a menu of modest size and its items."""
+def _open_list(seen: list[Any]) -> tuple[str, int, list[Any], tuple] | None:
+    """(b) of ``box_found``: the page ends with a list or a menu of modest size and its items."""
     at = len(seen)
     box: list[Any] = []
     while at and len(box) < 40 and seen[at - 1].role in ("listitem", "row", "menuitem", "text"):  # an option reads as a row
         at -= 1
         box.append(seen[at])
     if not at or not box or seen[at - 1].role not in ("list", "menu") or not any(i.role != "text" for i in box):
-        return False
-    if all(view_control(i) for i in box if i.role != "text"):
-        return False  # the calendar's own list of its views (Day, Week, ...), which a look opens and picks from
+        return None
     x, y, w, h = seen[at - 1].screen_rect
     if w > 640 or h > 520:
-        return False
-    return _below(seen, at - 1, box)
+        return None
+    return "list", at - 1, box, (x, y, w, h)
 
 
 def form_open(page: Any) -> bool:
@@ -1670,9 +1740,10 @@ class _Looker:
         element that says it is a dialog or an alert dialog, a window inside the window), "window" (another window of
         the app over this one: one it owns, or one that was not there when the look began), "form" (a new event's
         form), "question" (two buttons that answer one, for an app whose question says nothing of what it is), "box"
-        (a message or a list drawn over the page that says nothing of what it is, told by its shape: ``box_open``).
-        "" when nothing is. While something is, the look presses nothing. It errs to holding: a held look says "not
-        known", and a press behind something open can answer a question the user has not read."""
+        (a message or a list that says nothing of what it is and lies over something of the page: ``box_found``).
+        "" when nothing is. While something is, the look presses nothing: a press behind something open can answer a
+        question the user has not read. What held is in the facts (``held``, and for a box ``box``: its shape, size
+        and what it covers, in kinds and counts)."""
         page = self.page
         ask = getattr(self.r, "dialogs", None)
         told = ask(self.hwnd, self.page_only) if callable(ask) else None
@@ -1690,7 +1761,16 @@ class _Looker:
             others = frozenset()
         if any(owned or h not in self.windows_were for h, owned in others):
             return "window"
-        return self.in_the_way() or ("box" if page is not None and box_open(page, self.today) else "")
+        kind = self.in_the_way()
+        if kind or page is None:
+            return kind
+        box = box_found(page, self.today)
+        if not box.get("held"):
+            return ""
+        self.facts["box"] = "{shape} {w}x{h}, covers events {e} controls {c} other {o}".format(
+            shape=box["shape"], w=box["w"], h=box["h"], e=box["covers"]["events"], c=box["covers"]["calendar_controls"],
+            o=box["covers"]["other"])
+        return "box"
 
     def clear(self, seconds: float = 1.0) -> str:
         """``modal``, after giving what is open ``seconds`` to go (a dialog that is just closing)."""

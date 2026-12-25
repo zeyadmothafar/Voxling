@@ -191,7 +191,7 @@ def test_the_way_out_of_a_month_is_not_pressed_behind_something_that_is_open(mon
     if what == "window":
         monkeypatch.setattr(cc, "APP_WINDOWS", lambda hwnd: frozenset({(77, True)}))
     if what == "box":
-        boxed(window, [("text", "Your changes will be lost.", (310, 210, 300, 20)), ("button", "OK", (310, 250, 60, 30))])
+        boxed(window, over_the_toolbar("OK"))
     got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
     assert window.pressed == [] and got.state == "unknown" and got.facts.get("held"), (window.pressed, got)
     assert "presses nothing behind it" in got.why, got.why
@@ -222,11 +222,18 @@ def boxed(window, rows, where="end"):
     window.page = with_box
 
 
-def page_with(*rows, below=True):
+def over_the_toolbar(*names):
+    """A message and its buttons drawn across the calendar's next and previous (the stand-in has them at 170 and 210)."""
+    return [("text", "Your changes will be lost.", (150, 6, 300, 12)),
+            *[("button", name, (150 + 130 * n, 20, 120, 30)) for n, name in enumerate(names)]]
+
+
+def page_with(*rows, under=True):
+    """A page that is no calendar, with ``rows`` listed last; ``under``: a line of the page lies where they are drawn."""
     items = [Element(1, "button", "Chat", screen_rect=(0, 60, 60, 50)), Element(2, "button", "Calendar", screen_rect=(0, 120, 60, 50)),
-             Element(3, "text", "a page", screen_rect=(300, 20, 200, 30))]
-    if below:
-        items.append(Element(4, "text", "its last line", screen_rect=(300, 700, 200, 20)))
+             Element(3, "text", "a page", screen_rect=(300, 20, 200, 30)), Element(4, "text", "its last line", screen_rect=(300, 700, 200, 20))]
+    if under:
+        items.append(Element(5, "text", "a line of the page that the box lies over", screen_rect=(320, 240, 380, 20)))
     items += [Element(10 + n, role, name, screen_rect=rect) for n, (role, name, rect) in enumerate(rows)]
     return SimpleNamespace(items=items, offscreen=set())
 
@@ -251,18 +258,29 @@ def test_a_message_with_its_buttons_over_the_page_is_a_box_whatever_they_are_cal
 def test_an_open_list_over_the_page_is_a_box():
     rows = [("list", "", (300, 200, 420, 180)), ("listitem", "Delete", (300, 200, 420, 30)), ("listitem", "Rename", (300, 230, 420, 30))]
     assert cc.box_open(page_with(*rows), TODAY) is True
+    assert cc.box_open(page_with(*rows, under=False), TODAY) is False  # beside the page's own things, over none of them
+    one = cc.box_found(page_with(*rows[:2]), TODAY)
+    assert one["held"] is False and one["why_not"] == "one item", one  # a menu bar, a menu button: part of the page
     as_read = [("list", "Actions", (300, 200, 420, 180)), ("row", "Delete", (300, 200, 420, 30)), ("row", "Rename", (300, 230, 420, 30))]
     assert cc.box_open(page_with(*as_read), TODAY) is True  # a list box in a real browser: its options read as rows
-    menu = [("menu", "", (300, 200, 200, 120)), ("menuitem", "Delete", (300, 200, 200, 30))]
+    menu = [("menu", "", (300, 200, 200, 120)), ("menuitem", "Delete", (300, 200, 200, 30)), ("menuitem", "Rename", (300, 230, 200, 30))]
     assert cc.box_open(page_with(*menu), TODAY) is True
     assert cc.box_open(page_with(("list", "", (300, 100, 900, 800)), ("listitem", "a chat", (300, 100, 900, 60))), TODAY) is False  # the page's own
-    views = [("menu", "", (700, 40, 160, 130)), *[("menuitem", name, (700, 40 + 30 * n, 160, 30)) for n, name in enumerate(("Day", "Work week", "Week", "Month"))]]
-    assert cc.box_open(page_with(*views), TODAY) is False  # the calendar's own list of its views: a look opens it and picks from it
+    views = [("menu", "", (300, 200, 160, 130)), *[("menuitem", name, (300, 200 + 30 * n, 160, 30)) for n, name in enumerate(("Day", "Work week", "Week", "Month"))]]
+    found = cc.box_found(page_with(*views), TODAY)  # the calendar's own list of its views: a look opens it and picks from it
+    assert found["held"] is False and found["why_not"] == "the calendar's own list of views" and found["covers"]["other"] == 1, found
 
 
 def test_what_a_page_simply_ends_with_is_no_box():
     ok = ("button", "OK", (310, 250, 60, 30))
-    assert cc.box_open(page_with(SAID, ok, below=False), TODAY) is False  # nothing listed before it is drawn below it
+    assert cc.box_open(page_with(SAID, ok, under=False), TODAY) is False  # it lies over nothing: the page's own last lines
+    found = cc.box_found(page_with(SAID, ok, under=False), TODAY)
+    assert found["shape"] == "answers" and found["why_not"] == "covers nothing" and found["rule_of_25_dec"] is True, found
+    touched = page_with(SAID, ok, under=False)  # a line of the page that the box only touches (3 px) is not under it
+    touched.items.insert(4, Element(6, "link", "a line of the page", screen_rect=(310, 277, 200, 20)))
+    assert cc.box_found(touched, TODAY)["covers"]["other"] == 0 and cc.box_open(touched, TODAY) is False
+    held = cc.box_found(page_with(SAID, ok), TODAY)
+    assert held["held"] is True and held["covers"] == {"events": 0, "calendar_controls": 0, "other": 1} and held["children"] == {"button": 1, "text": 1}
     assert cc.box_open(page_with(ok), TODAY) is False  # a button, and no text above it
     far = ("text", "a heading", (310, 20, 300, 20))
     assert cc.box_open(page_with(far, ("button", "OK", (310, 600, 60, 30))), TODAY) is False  # its text is far above
@@ -289,10 +307,13 @@ def test_the_calendars_own_pages_hold_no_look():
 @pytest.mark.parametrize("names", [("OK",), ("Rester", "Quitter"), ("Cancel", "Reschedule")], ids=str)
 @pytest.mark.parametrize("showing", [True, False], ids=["on the calendar", "on the chat"])
 def test_a_look_presses_nothing_behind_a_box(names, showing):
-    window = Window([MADE], hwnd=5, kind="fields", showing=showing, extra=[("text", "a line of the page", (100, 600, 500, 20))])
-    boxed(window, [SAID, *[("button", name, (310 + 130 * n, 250, 120, 30)) for n, name in enumerate(names)]])
+    # on the chat: over a link of the page; on the calendar: over its next and previous
+    window = Window([MADE], hwnd=5, kind="fields", showing=showing, extra=[("link", "a link of the page", (330, 240, 200, 24))])
+    boxed(window, over_the_toolbar(*names) if showing else
+          [SAID, *[("button", name, (310 + 130 * n, 250, 120, 30)) for n, name in enumerate(names)]])
     got = cc.look(strict(App(window)), 5, TITLE, DAY, "19:00", today=TODAY)
     assert window.pressed == [] and got.state == "unknown" and got.facts["held"] == "box", (window.pressed, got)
+    assert got.facts["box"].startswith("answers ") and ("controls 0" not in got.facts["box"] if showing else "other 1" in got.facts["box"]), got.facts["box"]
     assert "a message or a list is open over the page there" in got.why and "presses nothing behind it" in got.why
 
 
@@ -395,3 +416,101 @@ def test_a_message_that_teams_shows_for_the_link_ends_the_look_and_is_told_as_vo
     assert got.facts["calendar_link"] == "a message" and got.facts["held"] == "after the link, dialog", got.facts
     assert "Teams showed a message when Voxling asked for its calendar with Teams' own link" in got.why, got.why
     assert "a dialog is open in that window" not in got.why
+
+
+# =========================================================================== the real Teams calendar, with nothing open
+#
+# 25 Dec 2026, 04:03, the real Teams app on 5533ea3: the Calendar view showed, with no form, no dialog and no menu open,
+# and the look was held ("a message or a list is open over the page there"): nothing was made. The page has, besides
+# its buttons and groups, one menu with one menu item, one combo box, one link and three documents, as in every run
+# before. Which of them the rule took for an open box is not known (the probe says it from now on); the rule had held
+# for whatever the page ends with whenever something listed before it is drawn below it.
+
+
+def real_like(window, tail, where="end"):
+    """The stand-in's calendar with what the real page has and nothing open: three documents, a combo box and a link
+    of the toolbar, and ``tail`` at the page's end (what the real page ends with is not known: each guess is a test)."""
+    page = window.page
+
+    def with_it(hwnd=0, page_only=False):
+        out = page(hwnd, page_only)
+        own = [("document", "", (0, 0, 1200, 1000)), ("document", "", (60, 0, 1140, 1000)), ("document", "", (100, 100, 1000, 900)),
+               ("combobox", "Search", (400, 0, 300, 28)), ("link", "Skip to main content", (0, 0, 120, 20))]
+        made = [Element(9000 + n, role, name, rect=rect, screen_rect=rect, ref=(window, f"own {n}"))
+                for n, (role, name, rect) in enumerate(own + list(tail))]
+        out.items = out.items + made if where == "end" else made + out.items
+        return out
+
+    window.page = with_it
+
+
+REAL_TAILS = {
+    # a menu bar of one item in the title bar (top right): the likeliest
+    "a menu of one item in the title bar": [("menu", "", (1040, 0, 60, 32)), ("menuitem", "Settings and more", (1040, 0, 60, 32))],
+    # ... in the calendar's own toolbar, beside its buttons
+    "a menu of one item in the toolbar": [("menu", "", (840, 5, 40, 30)), ("menuitem", "More options", (840, 5, 40, 30))],
+    # ... whose own box is large and lies across the days (a container that is as large as what it belongs to)
+    "a menu of one item as large as the days": [("menu", "", (100, 100, 600, 500)), ("menuitem", "More options", (640, 104, 40, 30))],
+    # a line of text and a button under it, in the page's own flow (a notice at the top of the page)
+    "a notice with one button above the days": [("text", "You are viewing your work week.", (700, 40, 300, 18)), ("button", "Got it", (700, 62, 80, 30))],
+    # the title bar's own buttons
+    "the title bar's buttons": [("text", "Calendar", (500, 0, 80, 20)), ("button", "Minimize", (1050, 0, 40, 30)), ("button", "Maximize", (1090, 0, 40, 30)),
+                                ("button", "Close", (1130, 0, 40, 30))],
+    # an event that is a group with a line and a button of its own inside it (the real page has one event that is a group)
+    "an event's own line and button": [("group", "Standup, 7:00 PM to 8:00 PM, Friday, January 1, 2027", (300, 300, 140, 100)),
+                                       ("text", "Starts in 5 minutes", (310, 310, 120, 16)), ("button", "Join", (310, 332, 60, 24))],
+    # a line and a button under it that lie over nothing of the calendar's own but over a picture and a plain line
+    "a notice over a picture": [("image", "", (640, 30, 200, 40)), ("link", "Help", (0, 30, 40, 16)),
+                                ("text", "You are viewing your work week.", (700, 40, 300, 18)),
+                                ("button", "Got it", (700, 62, 80, 30))],
+    # the toolbar's combo box with its list of one, as the page has them when nothing is open
+    "a list of one row beside the calendar": [("list", "", (0, 400, 60, 50)), ("row", "Apps", (0, 400, 60, 50))],
+}
+
+
+def test_a_box_over_another_control_of_the_toolbar_holds_the_look():
+    """Not next or previous, but in their row: the calendar's "Today"."""
+    window = Window([MADE], hwnd=5, kind="fields", showing=False)
+    cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)  # the calendar shows now, a week from the day
+    window.at, window.pressed[:] = TODAY, []
+    boxed(window, [("text", "Your changes will be lost.", (40, 6, 110, 12)), ("button", "OK", (40, 20, 110, 30))])
+    app = strict(App(window))
+    found = cc.box_found(app.page(5), TODAY)
+    assert found["held"] is True and found["covers"] == {"events": 0, "calendar_controls": 1, "other": 0}, found
+    got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert window.pressed == [] and got.facts["held"] == "box", (window.pressed, got)
+
+
+def test_on_a_calendar_only_its_own_things_count_as_covered():
+    """A notice of the page with a link of its own that it overlaps, in a free corner: on a calendar that holds nothing
+    (the days and the toolbar are what a box must lie over there); on another view any line of the page counts."""
+    notice = [("link", "Learn more", (760, 66, 120, 20)), ("text", "You are viewing your work week.", (700, 40, 300, 18)),
+              ("button", "Got it", (700, 62, 80, 30))]
+    on_calendar, elsewhere = Window([MADE], hwnd=5, kind="fields"), Window([MADE], hwnd=5, kind="fields", showing=False)
+    for window in (on_calendar, elsewhere):
+        boxed(window, notice)
+    found = cc.box_found(App(on_calendar).page(5), TODAY)
+    assert found["held"] is False and found["covers"] == {"events": 0, "calendar_controls": 0, "other": 1}, found
+    assert cc.box_found(App(elsewhere).page(5), TODAY)["held"] is True
+
+
+def test_a_box_beside_the_calendars_own_things_holds_no_look():
+    """The shape alone is not enough: the same message in a free corner of the page lies over nothing."""
+    window = Window([MADE], hwnd=5, kind="fields")
+    boxed(window, [("text", "Your changes will be lost.", (800, 40, 300, 18)), ("button", "OK", (800, 62, 80, 30))])
+    app = strict(App(window))
+    found = cc.box_found(app.page(5), TODAY)
+    assert found["held"] is False and found["why_not"] == "covers nothing of the calendar" and found["rule_of_25_dec"] is True, found
+    assert found["against_the_days"] == "above" and found["against_the_toolbar"] == "below", found
+    assert cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY).state == "found"
+
+
+@pytest.mark.parametrize("what", list(REAL_TAILS))
+@pytest.mark.parametrize("showing", [True, False], ids=["on the calendar", "on another view"])
+def test_what_the_real_teams_page_has_with_nothing_open_holds_no_look(what, showing):
+    window = Window([MADE], hwnd=5, kind="fields", showing=showing)
+    real_like(window, REAL_TAILS[what])
+    app = strict(App(window))
+    assert cc.box_open(app.page(5), TODAY) is False, what
+    got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY)
+    assert got.state == "found" and "held" not in got.facts, (what, got)
