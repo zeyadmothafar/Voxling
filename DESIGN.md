@@ -364,7 +364,7 @@ A 72 px capsule that sums up the conversation in one line. When off, it is glass
 
 ### Navigation
 - **Nav rail:** a glass well of 42 px rows. The current row is a raised glass capsule (strength 1.6) that slides to the new row over 200 ms, with a 4 x 16 orange tick and 600 text. Hovered rows show a faint capsule and switch to body ink. Arrow keys, Home and End move the selection.
-- **Menus** (`GlassMenu`, tray and combo popups): regular glass at 20 px radius with 6 px padding. Rows are 12 px capsules. The active row is glass on glass at strength 1.25, and a checked row carries a 3.6 px orange dot. Separators are hairlines inset 16 px. The menu fades in over 200 ms.
+- **Menus** (`GlassMenu`, tray and combo popups): regular glass at 20 px radius with 6 px padding. Rows are 12 px capsules. The active row is glass on glass at strength 1.25, and a checked row carries a 3.6 px orange dot. Separators are hairlines inset 16 px. The menu fades in over 200 ms. A menu too tall for its place stays one column of whole rows and scrolls: the glass scroll bar lies in 8 px the rows give up at their trailing end, a hairline marks the edge where the list goes on, and the current choice is in view as it opens. It opens above its control when there is more room there.
 - **Tooltips** (`GlassTip`): thin glass, 14 px radius, 9.5pt, at most 300 px wide. They appear 20 px below the pointer and stay on screen for at least 3.5 s, or 60 ms per character if longer.
 - **Scroll bars:** a 4 px ink capsule (0.30 alpha) that widens to 6.5 px (0.52) when hovered. It appears on hover or scroll and fades 1.1 s after the last movement.
 - **Page changes** (`FadeStack`): the new page cross-fades in over 380 ms while sliding up 12 px. When going back, the slide runs the other way.

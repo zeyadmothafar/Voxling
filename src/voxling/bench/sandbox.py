@@ -419,3 +419,26 @@ class SandboxMonitor:
 
 def first(items: Iterable[int]) -> int:
     return next(iter(items), 0)
+
+
+class BenchElements:
+    """UI Automation as it is, but for the keyboard focus: a window on a hidden desktop is never the active one, so
+    Windows names no focused control there. An app that tells it in its state file ("focus") is believed."""
+
+    def __init__(self, elements: Any, state: Any) -> None:
+        self._elements, self._state = elements, state
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._elements, name)
+
+    def focused_element(self, frame: Any, hwnd: int | None = None) -> Any:
+        from ..core.types import Element
+
+        focus = (self._state() or {}).get("focus")
+        if not isinstance(focus, dict) or frame is None:
+            return None
+        x, y, w, h = focus["rect"]
+        x0, y0 = frame.from_screen(x, y)
+        x1, y1 = frame.from_screen(x + w, y + h)
+        return Element(0, "field", str(focus.get("name") or ""), str(focus.get("value") or ""), focused=True,
+                       rect=(x0, y0, x1 - x0, y1 - y0), screen_rect=(x, y, w, h))

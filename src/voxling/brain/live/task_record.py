@@ -49,7 +49,7 @@ def _add(items: list[str], value: str) -> None:
 @dataclass
 class TaskRecord:
     goal: str
-    outcome: str = "running"  # verified | not_verified | failed | asking | waiting | stopped | running
+    outcome: str = "running"  # verified | incomplete | not_verified | failed | asking | waiting | stopped | running
     summary: str = ""
     files: list[str] = field(default_factory=list)  # made or changed
     read: list[str] = field(default_factory=list)  # only read
@@ -60,8 +60,18 @@ class TaskRecord:
     verified: list[str] = field(default_factory=list)  # steps whose change was read back or checked
     unverified: list[str] = field(default_factory=list)  # changes nothing confirmed
     failed: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)  # asked for, and not there at the end
+    there: list[str] = field(default_factory=list)  # what the look at the end found (``skills.end_state``)
     question: str = ""  # what the task is waiting for the user to answer
     unseen_events: dict[str, str] = field(default_factory=dict)  # title -> its line in ``unverified``
+
+    def settle(self, end: Any) -> None:
+        """The look at the end of the job (``end_state.EndState``) replaces what the steps left open on their way:
+        a doubt a later step or a reading settled is gone, and so is a step that did not work when all is there."""
+        self.verified += [x for x in end.settled if x not in self.verified]
+        self.unverified = list(end.doubts)
+        self.missing, self.there = list(end.missing), list(end.there)
+        self.failed = list(end.failed) + ([] if end.complete else [x for x in end.stumbles if x not in end.failed])
 
     def add_step(self, name: str, args: dict, result: Any, said: str = "", verdict: bool | None = None) -> None:
         """One step of the worker (``name``: a skill, screen_job, act...) and its result. ``said``: the step's own
@@ -83,10 +93,12 @@ class TaskRecord:
             _add(self.unverified, what)
         data = res.get("data") if isinstance(res.get("data"), dict) else {}
         title = " ".join(str(data.get("title") or args.get("title") or "").split()).casefold()
+        action = str(args.get("action") or "")
         if name == "office.calendar_event" and verdict is False and title:
-            self.unseen_events[title] = what
-        elif name == "office.calendar_check" and data.get("found") is True:
-            line = self.unseen_events.pop(title, "")  # saved but not confirmed then, seen on the calendar now
+            self.unseen_events[f"-{title}" if action == "delete" else title] = what
+        elif name == "office.calendar_check" and isinstance(data.get("found"), bool):
+            # Saved but not confirmed then, seen on the calendar now; or deleted but not confirmed, and gone now.
+            line = self.unseen_events.pop(title if data["found"] else f"-{title}", "")
             if line in self.unverified:
                 self.unverified.remove(line)
                 _add(self.verified, line)
@@ -103,9 +115,15 @@ class TaskRecord:
         for url in found[1]:
             _add(self.links, url)
         if name in _EVENT:
-            title = _clip(args.get("title") or args.get("subject") or args.get("text"), 60)
-            when = _clip(args.get("when") or args.get("date") or args.get("start"), 60)
-            data = res.get("data") if isinstance(res.get("data"), dict) else {}
+            old = _clip(args.get("title") or args.get("subject") or args.get("text"), 60)
+            title = _clip(args.get("new_title"), 60) or old
+            when = _clip(args.get("new_when") or args.get("when") or args.get("date") or args.get("start"), 60)
+            if action in ("delete", "change") and old:  # what was listed before is no longer so
+                self.events = [e for e in self.events if not e.casefold().startswith(f"'{old}'".casefold())]
+            if action == "delete":
+                if verdict is True:
+                    _add(self.events, f"'{old}' was deleted" if old else "an event was deleted")
+                return
             app = _clip(args.get("app") or data.get("app"), 30)
             _add(self.events, " ".join(x for x in (f"'{title}'" if title else "event", f"at {when}" if when else "",
                                                    f"in {app}" if app else "") if x))
@@ -135,7 +153,7 @@ class TaskRecord:
         parts = [f"Task: {_clip(self.goal, 140)} -> {self.outcome}"]
         for label, items in (("files made or changed", self.files), ("files read", self.read),
                              ("tabs", self.links), ("events", self.events), ("drafts", self.drafts),
-                             ("windows", self.windows), ("not verified", self.unverified),
+                             ("windows", self.windows), ("missing", self.missing), ("not verified", self.unverified),
                              ("failed", self.failed)):
             if items:
                 parts.append(f"{label}: " + "; ".join(items))

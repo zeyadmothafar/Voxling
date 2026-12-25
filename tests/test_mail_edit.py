@@ -54,6 +54,7 @@ class EditMail(FakeMail):
     # the end (a page where the selection was lost), "nothing" (keys that never arrive).
     paste: str = ""  # default: "replace" when set_value works, else "nothing" (an old fake page)
     html_dir: bool = True  # the page keeps dir="rtl" of pasted HTML (Gmail might drop it)
+    direction_keys: bool = False  # Windows has a right-to-left keyboard, so the browser's own direction keys work
     clip: tuple = ("text", "the user's own clipboard")
     clip_restored: int = 0
     undo: list = None  # bodies before each paste, for Ctrl+Z
@@ -65,7 +66,7 @@ class EditMail(FakeMail):
             self.paste = "replace" if self.takes_text else "nothing"
 
     def elements(self, hwnd):
-        out = [e for e in super().elements(hwnd) if e.name != "Subject"]
+        out = [e for e in super().elements(hwnd) if e.name not in ("Subject", "Message Body")]
         if hwnd == self.dialog_hwnd:
             return out
         out += [Element(50, "field", "Subject", value=self.subject),
@@ -96,6 +97,15 @@ class EditMail(FakeMail):
 
     def select_text(self, element):
         self.selected += 1
+        return True
+
+    def caret_start(self, element):
+        return True
+
+    def post_direction(self, hwnd, rtl):
+        self.acted.append(("direction keys", "posted"))
+        if self.direction_keys:
+            self.direction = "rtl" if rtl else "ltr"
         return True
 
     def read_text(self, element):
@@ -162,9 +172,9 @@ def test_without_gmails_right_to_left_button_it_is_not_claimed_and_the_setting_i
     assert result.ok and fake.body == ARABIC_BODY, "the text itself changed"
     assert result.verified is False and result.data["direction"] == "ltr"
     assert result.data["direction_reason"] == "no_rtl_button"
-    assert ("The body is NOT right to left yet (pasting it again as right-to-left text did not change it, and the "
-            "email shows no right-to-left button). Do not say it is.") in (
-        result.summary)
+    assert ("The body is NOT right to left yet (neither right to left text nor the browser's own direction keys "
+            "changed it, and the email shows no right to left button). Do not say it is.") in result.summary
+    assert ("direction keys", "posted") in fake.acted, "every other way was tried before Gmail's setting is named"
     assert "Right-to-left editing support" in result.summary and "Never try it with act" in result.summary
     again = _edit(fake, monkeypatch, tmp_path, rtl=True)
     assert "Right-to-left editing support" not in again.summary, "told once"
@@ -211,10 +221,11 @@ def test_a_text_the_page_did_not_take_is_said(monkeypatch, fast, launched, tmp_p
 
 def test_a_new_arabic_draft_is_made_right_to_left_and_checked(monkeypatch, fast, launched, tmp_path):
     pc(monkeypatch, windows=[window(1, "chrome", "Inbox - Gmail - Google Chrome")])
-    fake = EditMail(body=ARABIC_BODY)
+    fake = EditMail(body="", subject="الملخص")
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
     result = run("web.mail_draft", {"service": "gmail", "subject": "الملخص", "body": ARABIC_BODY}, mail_ctx(tmp_path))
     assert len(launched) == 1 and result.ok and fake.direction == "rtl"
+    assert "body=" not in launched[0][1] and fake.body == ARABIC_BODY and fake.pasted == 1, "pasted, not in the address"
     assert result.data["direction"] == "rtl" and "checked on the screen" in result.summary
     english = EditMail(subject="Summary")
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: english)

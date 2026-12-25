@@ -81,6 +81,53 @@ async def _run(order: str, cases, settings, secrets, repeat: int, yes_at: float 
     return rows
 
 
+async def _run_worker(cases, settings, secrets, repeat: int) -> list[dict]:
+    """The screen worker's own last check (``screen_worker.decided_done``), the decision model's part of it alone: what it
+    is not sure of goes to the slower model, so all that can go wrong with it is a sure yes that is not true."""
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from ..brain.decide import decision_backend
+    from ..brain.live.judge import DONE_YES_AT
+    from ..brain.screen_worker import decided_done
+
+    def shot(jpeg: bytes) -> SimpleNamespace:
+        import io
+
+        return SimpleNamespace(image=Image.open(io.BytesIO(jpeg)).convert("RGB"))
+
+    gate = asyncio.Semaphore(6)
+
+    async def one(case, rep: int) -> dict:
+        async with gate:
+            t = time.perf_counter()
+            p = await decided_done(lambda: decision_backend(settings, secrets), case.request, shot(case.before or case.now),
+                                   shot(case.now), case.state)
+        answer = "yes" if p is not None and p >= DONE_YES_AT else "asks"
+        return {"order": "worker", "run": rep + 1, "case": case.id, "kind": case.kind, "label": case.label,
+                "answer": answer, "p_yes": p, "seconds": round(time.perf_counter() - t, 2), "cost": 0.0}
+
+    rows = list(await asyncio.gather(*(one(c, r) for r in range(repeat) for c in cases)))
+    for r in rows:
+        print(f"worker   {r['case']:22} label={r['label']:3} got={r['answer']:5} p={r['p_yes']} {r['seconds']:5.2f}s")
+    return rows
+
+
+def _pressed() -> list:
+    """The windows of ``press_cases`` as cases for this check: nearly all of them are unfinished, many by one press."""
+    from ..brain.screen_worker import _jpeg, _state_line
+    from .done_cases import Case
+    from .press_cases import DONE, build
+
+    out = []
+    for c in build():
+        label = "yes" if c.done else "no" if DONE not in c.right else "-"
+        state = "\n".join(_state_line(e) for e in c.shot.table.elements[:60])
+        out.append(Case(c.id, "press", c.job, label, _jpeg(c.shot), _jpeg(c.first), state, title=c.shot.window.title))
+    return out
+
+
 def summary(rows: list[dict]) -> str:
     lines = [f"{'order':9} {'n':>3} {'right':>6} {'falseYes':>8} {'falseNo':>7} {'unsure':>6} {'medianS':>7} "
              f"{'p90S':>5} {'$/check':>8}"]
@@ -97,11 +144,26 @@ def summary(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def by_view(rows: list[dict]) -> str:
+    """How finished work, and work with something missing, is judged in each view of the ordinary set."""
+    lines = [f"{'view':16} {'finished: yes/no/unsure':>24} {'missing: yes/no/unsure':>24}"]
+    for view in dict.fromkeys(r["kind"] for r in rows):
+        cells = []
+        for label in ("yes", "no"):
+            got = [r["answer"] for r in rows if r["kind"] == view and r["label"] == label]
+            cells.append("/".join(str(sum(a == w for a in got)) for w in ("yes", "no")) + f"/{sum(a not in ('yes', 'no') for a in got)}")
+        lines.append(f"{view:16} {cells[0]:>24} {cells[1]:>24}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m voxling.bench.done_check")
-    ap.add_argument("--order", default="vision,decision")
+    ap.add_argument("--order", default="vision,decision", help="vision, decision, worker (a screen job's last check)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--cases", default="all", help="comma-separated case ids")
+    ap.add_argument("--set", default="built", choices=("built", "ordinary", "press"),
+                    help="ordinary: finished and unfinished work in small, scrolled, blurry and unreadable windows; "
+                         "press: every window of press_cases, most of them a step or two before the end")
     ap.add_argument("--yes-at", type=float, default=None, help="override judge.DONE_YES_AT (calibration)")
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "voxling-bench" / "done-check.json"))
     args = ap.parse_args(argv)
@@ -109,21 +171,26 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["VOXLING_HOME"] = home  # the run's spending ledger and settings stay out of the user's own
     from ..core import spending
     from ..win.credentials import CredentialStore
-    from .done_cases import build
+    from .done_cases import build, ordinary
 
     spending.use_ledger(spending.Ledger(folder=Path(home) / "spending"))
-    cases = build()
+    cases = ordinary() if args.set == "ordinary" else _pressed() if args.set == "press" else build()
     if args.cases != "all":
         want = set(args.cases.split(","))
         cases = [c for c in cases if c.id in want]
     settings, secrets = _settings(), CredentialStore()
     rows: list[dict] = []
     for order in args.order.split(","):
+        if order == "worker":
+            rows += asyncio.run(_run_worker(cases, settings, secrets, args.repeat))
+            continue
         rows += asyncio.run(_run(order, cases, settings, secrets, args.repeat, args.yes_at))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     print(summary(rows))
+    if args.set == "ordinary":
+        print(by_view(rows))
     return 0
 
 

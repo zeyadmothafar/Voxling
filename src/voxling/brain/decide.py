@@ -296,7 +296,8 @@ class _HttpDecider:
         tokens_out = int(_num(usage.get("output_tokens") or usage.get("completion_tokens")))
         if tokens_in <= 0:  # about 4 characters a token, and a low-resolution screenshot
             tokens_in = len(context or "") // 4 + sum(len(q.text) // 4 + 20 for q in questions) + (300 if jpeg else 0)
-        spending.record("check", self.name, text_cost(self.model, Usage(tokens_in, tokens_out)),
+        kind = "screen" if spending.current_kind("") == "screen" else "check"  # a screen job's steps are screen work
+        spending.record(kind, self.name, text_cost(self.model, Usage(tokens_in, tokens_out)),
                         tokens_in=tokens_in, tokens_out=tokens_out)
 
     def _raise_for(self, status: int) -> None:

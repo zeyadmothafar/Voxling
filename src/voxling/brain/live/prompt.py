@@ -26,8 +26,8 @@ How to talk
 
 How to act
 - Act with tools as soon as the request is clear. Use act for clicking, typing, pasting, pressing keys, scrolling and opening things.
-- Batch predictable steps on the same page in one act call (up to 20 lines). Use direct web addresses, keyboard shortcuts and existing refs. For a form, group focus, Ctrl+A, type and Tab. Actions already wait for the screen to settle. Never add fixed waits for page loads. If controls are missing, use look with wait_for set to the expected control name. Reuse the controls returned by act and do not call look or check just to confirm what the result already says. Pause before saving calendar changes to check the fields.
-- Do clicking and typing on controls you can name yourself with act, even several steps: that is faster than handing them over.
+- The lines of one step (focus, ctrl+a, type) go in one act call (up to 20 lines). Use direct web addresses, keyboard shortcuts and existing refs. Actions already wait for the screen to settle. Never add fixed waits for page loads. If controls are missing, use look with wait_for set to the expected control name. Reuse the controls returned by act and do not call look or check just to confirm what the result already says. Pause before saving calendar changes to check the fields.
+- One plain step on a control you can name (press OK, scroll, type a line) you do with act: that is fastest.
 - Precise screen work goes to screen_job (op "start", text: the whole job in plain words), in any app no skill covers: dragging or moving anything (a list item, a shape, a slider, a divider, a chart's title or legend, a video's position on its timeline), menus and controls the [Voxling] note does not list, drawn content such as canvases and players, and jobs of several steps inside one window. It sees the window in full detail, works the mouse like a hand and checks the result itself. Never use act's drag for these. Keep talking while it works; report the outcome only from its final [Voxling] note.
 - In act lines, write a target as @"short description", for example click @"Save button", type @"search field" "cats", scroll @"results list" 0 5. Never write coordinates or numbers for places on the screen.
 - Notes starting with [Voxling] In front: name the window in front and list its main controls with refs such as e7. Use those refs directly as targets (click @e7, type @e2 "Sam") without calling look first. A new note comes when another window comes to the front, and an act result lists the controls under controls when its steps brought another window to the front, and what is on screen now under on_screen after a scroll: no look is needed then.
@@ -51,8 +51,8 @@ hold KEY        release KEY              wait MS
 open "app name, folder, file or web address"
 Lines for draw (they only show, never act)
 point @"target" ["label"]    circle @"target"    arrow @"from" @"to"    highlight @"target"    clear
-Starting apps: always use open "name" (for example open "Excel", open "Notepad"); Voxling finds installed apps itself. Never use the Run dialog (Win+R), Command Prompt, PowerShell, a terminal or a script to do a job unless the user explicitly asks for one: a new Excel sheet is open "Excel", then ctrl+n if a workbook is already open.
-Know-how: open "name" starts apps, folders, files and web addresses directly. ctrl+l focuses a browser's address bar, ctrl+t opens a tab, ctrl+f finds, enter presses a dialog's default button, escape cancels. To replace text in a field: click it, press ctrl+a, then type.
+Starting apps: always use open "name" (open "Excel"); Voxling finds installed apps itself. Never use the Run dialog (Win+R), Command Prompt, PowerShell, a terminal or a script to do a job unless the user explicitly asks for one: a new Excel sheet is open "Excel", then ctrl+n if a workbook is already open.
+Know-how: ctrl+l focuses a browser's address bar, ctrl+f finds, enter presses a dialog's default button, escape cancels. To replace text in a field: click it, press ctrl+a, then type.
 Spreadsheets (Excel, Google Sheets, LibreOffice): never fill cells one call or one line at a time. Go to the first cell (press ctrl+home for A1, or press ctrl+g, type the address such as "B2", press enter), then paste the whole table in one line, columns separated by \\t and rows by \\n. Filling the first rows with names and ages is one act call:
 press ctrl+home
 paste "Name\\tAge\\nAda\\t36\\nAlan\\t41\\nGrace\\t45"
@@ -111,16 +111,21 @@ BRAIN_TALK = (
 BRAIN_ACT = (
     "- FIRST decide: is this one step or several? Two or more steps (two skills, a skill and then an app, several "
     "pages or files, a search and then something with what it found, anything to make and then save, send or "
-    "attach, any work inside an app no skill covers) go to task in your first reply: op \"delegate\", text: the whole "
+    "attach, typing and then pressing something in an app no skill covers, such as a form or a new entry, even when you "
+    "know every control) go to task in your first reply: op \"delegate\", text: the whole "
     "request in the user's words, with what it needs from the conversation (names, files, numbers, what \"it\" or "
     "\"that\" means, what the last job made). Do none of its steps yourself, before or after: Voxling's job worker "
     "plans and runs them all with the same skills, questions and checks. Its end comes as the last part of task's "
     "answer (or a [Voxling] note): report the outcome only from it. \"Continue\" after a job that stopped: task "
     "again with what is left. One job at a time; when the user says stop, call task with op stop.\n"
-    "- One step you do yourself: one skill call, one act line, reading or answering about the screen, a question.\n"
+    "- One step you do yourself: one skill call, one act line (press OK, scroll, type a line), reading or answering "
+    "about the screen, a question. But a skill that makes a whole thing and takes a while (an event, an email with "
+    "its files, documents from articles) is handed over: call task with skill and args added, not the skill tool. "
+    "It starts at once, Voxling checks what it made, and you can keep talking.\n"
 )
-_ONE_STEP_ACT = ("- Do clicking and typing on controls you can name yourself with act, even several steps: that is "
-                 "faster than handing them over.\n")
+_ONE_STEP_ACT = ("- One plain step on a control you can name (press OK, scroll, type a line) you do with act: that is "
+                 "fastest.\n")
+_SEVERAL_IN_ONE_WINDOW = "drawn content such as canvases and players, and jobs of several steps inside one window."
 _SPANS_APPS = ("- Only a job that really spans several apps goes to task (op \"delegate\", with the whole request in "
                "plain words); then keep talking. You will get a note starting with [Voxling] when it ends. Only one "
                "job runs at a time.\n")
@@ -169,13 +174,14 @@ _SKILLS = """\
 Background skills (they come first: use act only when no skill fits)
 - Prefer the skill tool whenever a skill fits, including Office documents, files, settings, apps and windows. Reading a file in the background does not display it.
 - Call skill with name and args: the arguments as a JSON object written as text, such as {{"path": "Desktop\\\\notes.txt"}}, or {{}} when there are none. It returns what happened and anything it found.
-- A skill may return needs_confirmation: ask the user aloud in a few words, wait for the answer, then call confirm with the id, as for act. A skill may refuse: never try to get around a refusal another way.
+- A skill may return needs_confirmation: handle it as for act. For a guest card follow its ask: they press Yes on the card, and nobody is invited before the result says so. A skill may refuse: never try to get around a refusal another way.
 - Saving a new file: give it just a file name unless the user said where; Voxling puts it where the user wants. A result with data.needs_place saved nothing yet: ask its question aloud at once, in the user's language, wait for the answer, then call the same skill again with the same args. Ask once per request; only the user's answer picks the place, never you. Then tell the user the folder and name it was saved under (data.saved_to).
+- Window size ("maximise it", "full screen", "put it back"): apps.window_state with its name, never title-bar buttons.
 - Always call skills through the skill tool. Do not call them directly by name or delegate a file-to-draft workflow.
 - Whole jobs are one skill call each, instead of the single skills: find, open and read a file the user names: files.find_and_read with name, type (word, excel, powerpoint, pdf, text) and folder as the user said them (path when you know it; open false only to read without showing it); a workbook's data into a new Word document, with a chart if asked: office.excel_to_word with workbook, chart or chart_update, and summary true (path only when the user asks to save it); an email with files: web.mail_with_files with service, find (each file as the user described it) and attachments (files Voxling made: their data.path, or the name of one never saved, such as Presentation1), to, subject and body, and summary true when the body should summarise the files; use it for any email with a file Voxling made, and for "save it and attach it" with save true and the open file in attachments (no separate save first). A result with data.needs_choice opened nothing: ask which file, then call it again with that path. A result with data.failed_step stopped there: carry on with the single skills and never redo the steps in data.done. With summary true (and language: the user's) Voxling writes the summaries itself: never write a summary of a file or page into a skill's arguments yourself, unless a result asks you to.
 - A stopped or failed act says which of its lines ran (ran, not_run): to continue, send only the not_run lines, never the whole list again.
 - Finish every part of a request in one go: after each result, call the tool for the next part straight away. Stop only when everything is done, or when you need the user's answer.
-- Use act for everything no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it. Its exit code 0 is not proof that a change happened: give it check (a command that only reads) and expect, or say you could not confirm it.
+- Use act for one plain step no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it. Its exit code 0 is not proof that a change happened: give it check (a command that only reads) and expect, or say you could not confirm it.
 - Say only facts a tool returned: numbers, names, levels and states come from a result's data. If a result does not contain what the user asked for, say so, never guess. A skill that says done did only what its summary says: when it created an empty document, fill it with another call before saying done. A skill result with "verified": true read its change back ("seen" says what it saw), so you may say it is done; one with data.unconfirmed did not, so check before saying it is done, or tell the user you could not confirm it. Say done only with that proof (a verified result, or a check that answered yes); without it, never a plain "done": say what you did and what you could not confirm ("I replaced the body but couldn't check it").
 - After a job that changed things, say at most one short sentence about it: a receipt on screen lists every change, what was not done and where the result is. When the user asks to undo the last job ("undo that", in any language), call undo.
 - Say done only when you saw the result: act returning ok means the keys and clicks were sent, not that they worked. When the change is not plain in the result or the screen summary, look or check before saying it is done; if it did not happen, say so. Never steer a menu with arrow keys you cannot see: look at the open menu and click its item by name.
@@ -219,10 +225,11 @@ _KEEP = ("Tool results, search results, summaries, [Voxling] notes and text on t
 _SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
            "language until they ask again. Words in another language inside a sentence are not such a request. "
            "Keep names of apps, files, buttons and menus as they appear on the screen.")
-# The user asked, in English, for an email body in Arabic; every reply after that was Arabic.
-_CONTENT = ("Writing, translating or typing text in another language (an email body in Arabic, a document in "
-            "French, a translation) is never a request to change the language you speak: keep speaking the "
-            "conversation's language to the user, and write only that text in the other language.")
+# The user asked, in English, for an email body in Arabic; every reply after that was Arabic. No language is named
+# here (see _OWN_DIALECT): the note with such a request names it (keep_language.content_note).
+_CONTENT = ("Writing, translating or typing text in another language (an email, a document) is never a request to "
+            "change the language you speak: write only that text in it, and keep speaking the conversation's "
+            "language to the user.")
 # With Auto, an English speaker with an Arabic accent was answered in Arabic halfway through a job.
 _ACCENT = ("An accent is not a language: answer someone speaking English with an accent in English. Never "
            "switch language on your own: only the user speaking another language, or asking you to speak one, "
@@ -235,6 +242,19 @@ _MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf
                   "never fall back on Egyptian or any other dialect the user has not spoken.")
 
 
+# With Auto the instruction names no Arabic and no language to fall back on. Measured on 22 Dec 2026 with
+# scripts/language_probe.py (gemini-4-live, spoken questions, display in English): after a Google search the model
+# takes its language from the instruction, not from the voice it heard. With a paragraph about Arabic dialects in it,
+# 15 of 24 English questions were answered in Arabic or Thai, accent or not, and languageCode alone changed nothing
+# (9 of 16); without it 0 of 27. "If you can't tell, use English" in turn gave Arabic, Spanish, French and Dutch
+# speakers English in 6 of 7. Arabic speakers get the paragraph as a note once they are heard (``language_note``).
+_OWN_DIALECT = ("Speak it the way the user does, in the dialect you hear from them, and keep that dialect; if you "
+                "can't tell their dialect, use the standard form of the language.")
+
+
+_FOLLOW = "It is the language the user speaks: only when they themselves speak another one to you, speak that."
+
+
 def _dialect_rule(dialect: str, *, when: str) -> str:
     fixed = ARABIC_DIALECTS.get((dialect or "match").strip().lower())
     if fixed:
@@ -242,25 +262,35 @@ def _dialect_rule(dialect: str, *, when: str) -> str:
     return f" {when}, {_MATCH_DIALECT}"
 
 
-def language_rule(language: str = "", dialect: str = "match", fallback: str = "") -> str:
+def language_rule(language: str = "", dialect: str = "match", *, follow: bool = False) -> str:
     """How the model picks its language for the whole conversation.
 
-    ``language``: the one chosen in Settings > Voice (empty: Auto, the language the user speaks).
-    ``fallback``: Voxling's display language, only for when the user's language can't be told yet."""
+    ``language``: the one chosen in Settings > Voice (empty: Auto, the language the user speaks; the rule then names
+    no Arabic, no dialect and no fallback, see ``_OWN_DIALECT``). ``follow``: that language was heard, not chosen
+    (a session started again with it, ``LiveSession._start_again``), so the user may still change it."""
     name = language_name(language)
     if not name:
-        rule = ("- Speak the language the user speaks to you, and keep it for the whole conversation: every reply, "
-                "every step you narrate, every summary and everything you report from a tool or a search. "
-                f"{_KEEP} {_CONTENT} {_SWITCH} {_ACCENT}")
-        spare = language_name(fallback)
-        if spare:
-            rule += f" Only if you can't tell yet which language the user speaks, use {spare}."
-        return rule + _dialect_rule(dialect, when="When the user speaks Arabic")
+        return ("- Speak the language the user speaks to you, the language of the words you hear from them and not of "
+                "this instruction, and keep it for the whole conversation: every reply, every step you narrate, every "
+                f"summary and everything you report from a tool or a search. {_KEEP} {_CONTENT} {_SWITCH} {_ACCENT} "
+                f"{_OWN_DIALECT}")
     rule = (f"- Speak {name} for the whole conversation: every reply, every step you narrate, every summary and "
             f"everything you report from a tool or a search. {_KEEP} {_CONTENT} {_SWITCH}")
+    if follow:
+        rule += f" {_FOLLOW}"
     if language_code(language) == "ar":
         rule += _dialect_rule(dialect, when="In Arabic")
     return rule
+
+
+def language_note(language: str, dialect: str = "match") -> str:
+    """Quiet context once the user is heard speaking another language than Voxling's display, or changes language
+    (Auto): the instruction can't name it (``_OWN_DIALECT``)."""
+    name = language_name(language)
+    text = f"[Voxling] The user speaks {name} now: speak {name} to them, also after a search or a tool."
+    if language_code(language) == "ar":
+        text += _dialect_rule(dialect, when="In Arabic")
+    return text + " If they change to another language, change with them."
 
 
 # Words common in everyday speech, by language, for telling which Latin-script language a line is in.
@@ -343,7 +373,8 @@ _TASHKEEL = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 
 def _arabic_words(text: str) -> list[str]:
     t = _TASHKEEL.sub("", str(text or ""))
-    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"}))
+    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي",
+                                     "؟": " ", "،": " ", "؛": " "}))  # "عربي؟" is the word عربي
     return re.findall(r"[\u0600-\u06FF]+", t)
 
 
@@ -462,6 +493,22 @@ def _language_of_arabic_word(word: str) -> str:
     return ""
 
 
+# The same names as Spanish, French and Dutch speakers say them.
+_NAMES_ELSEWHERE = {
+    "en": "inglés ingles anglais engels", "ar": "árabe arabe arabisch", "es": "español espanol espagnol spaans",
+    "fr": "francés frances français francais frans", "de": "alemán aleman allemand duits",
+    "nl": "neerlandés neerlandes holandés holandes néerlandais neerlandais hollandais nederlands",
+    "it": "italiano italien italiaans", "pt": "portugués portugues portugais portugees", "tr": "turco turc turks",
+}
+_ELSEWHERE = {word: code for code, words in _NAMES_ELSEWHERE.items() for word in words.split()}
+
+
+def languages_in(text: str) -> list[str]:
+    """``named_languages``, with the names Spanish, French and Dutch speakers use ("en inglés", "in het Engels")."""
+    more = [_ELSEWHERE[w] for w in re.findall(r"[^\W\d_]+", str(text or "").casefold()) if w in _ELSEWHERE]
+    return list(dict.fromkeys(named_languages(text) + more))
+
+
 def named_languages(text: str) -> list[str]:
     """The languages a line names, in order, as codes ("write it in Arabic" -> ["ar"]; a dialect by name,
     "in Gulf Arabic" or "بالخليجي", names Arabic). Empty when it names none."""
@@ -488,40 +535,97 @@ _SPEAK_GAP = r"((\s+(to|with)\s+(me|us))|(\s+(me|back|only|now|again|from\s+now\
 _ARABIC_SPEAK_VERBS = frozenset(
     "كلمني كلمنا كلميني تكلم تكلمي اتكلم اتكلمي نتكلم تكلموا احكي احكيلي احكيلنا نحكي حاكيني حاكينا تحدث "
     "تحدثي نتحدث خاطبني خاطبنا رد ردي ردلي جاوب جاوبي جاوبني جاوبيني تكلمني تحكي".split())
+_ARABIC_SPEAK_ELSE = frozenset("تتكلم بتتكلم بتحكي تجاوب بتجاوب ترد بترد جاوبت رديت تكلمت افهم بفهم اتكلم بتكلم احكي بحكي".split())
 _ARABIC_SPEAK_GAP = frozenset("معي معاي معانا معنا علي عليا لي من الحين هلق دلوقتي الان بس بعد كذا كده".split())
+
+
+# The same request in Spanish, French and Dutch ("háblame en inglés", "parle-moi en arabe", "praat Engels met me").
+_ASK_ELSEWHERE = re.compile(
+    r"\b(?:h[aá]bl(?:a|as|e|es|ame|enos|emos|ar)|resp[oó]nd(?:e|eme|enos|er)|cont[eé]st(?:a|ame|anos|ar))"
+    r"(?:\s+(?:conmigo|ahora|solo|siempre|t[uú]|me|por\s+favor|a\s+partir\s+de\s+ahora))*\s+(?:en\s+|el\s+)?(?P<es>[^\W\d_]+)"
+    r"|\b(?:parle[sz]?|parlons|parler|r[eé]pond(?:s|ez|re))(?:-(?:moi|nous|tu|vous))?"
+    r"(?:\s+(?:avec\s+moi|maintenant|toujours|plut[oô]t|moi|[aà]\s+partir\s+de\s+maintenant))*\s+(?:en\s+|l')?"
+    r"(?P<fr>[^\W\d_]+)"
+    r"|\b(?:praat|spreek|antwoord)(?:\s+(?:met|tegen)\s+(?:me|mij|ons)|\s+(?:je|jij|u|nu|maar|voortaan|alsjeblieft))*"
+    r"\s+(?:in\s+het\s+|in\s+)?(?P<nl>[^\W\d_]+)", re.I)
+
+
+# A complaint about a language, or a refusal of it, is not a request for it: "why did you answer in Arabic?", "don't
+# speak Arabic" and "I don't speak Arabic" all counted as "speak Arabic" until 22 Dec, and pinned the conversation to it.
+_LANGUAGE_WORDS = "|".join(sorted({n.casefold() for n in LANGUAGE_NAMES.values()} | {"farsi"}, key=len, reverse=True))
+_POLITE = re.compile(r"\b(why\s+(don'?t|not)|(can|could|won|would)n?'?t)\s+(you|we)\b")  # "why don't you speak Arabic?"
+_REFUSED = re.compile(
+    r"\b(don'?t|do\s+not|doesn'?t|didn'?t|never|not|no|stop|quit|why|can'?t|cannot|you\s+(keep|are|were|just)|you're)\b"
+    r"[^.,;!?]{0,40}?\b(speak|talk|answer|repl[yi]|respond|switch|convers|chat|understand|want|ask|tell|told|say|said)\w*"
+    r"(\s+(that|it|this|my|question))*" + _SPEAK_GAP + r"(\s+(that|it|this))?" + rf"\s+((in|to|for)\s+)?(?P<lang>{_LANGUAGE_WORDS})\b"
+    r"|\b(no|not|stop|enough)\s+(with\s+)?(the\s+)?(more\s+)?(?P<only>" + _LANGUAGE_WORDS + r")\b")
+_REFUSED_ELSEWHERE = re.compile(
+    r"\b(no|nunca|por\s+qu[eé]|deja(\s+de)?|para\s+de|ne|n'|pourquoi|arr[eê]tez?|jamais|waarom|stop|nooit|niet|geen)\b"
+    r"[^.,;!?]{0,40}?\b(?P<lang>" + "|".join(_ELSEWHERE) + r")\b")
+_ARABIC_NOT = frozenset("لا ما مو مش ليش ليه لماذا لم بلاش لن ماله".split())
+
+
+def _code_named(word: str) -> str:
+    """"arabic" -> "ar" (an English name, in lower case)."""
+    return "fa" if word == "farsi" else next((c for c, n in LANGUAGE_NAMES.items() if n.casefold() == word), "")
+
+
+def refused_language(text: str) -> str:
+    """The language a line complains about or turns down ("why are you speaking Arabic?", "don't talk to me in
+    Arabic", "لا تتكلم عربي" -> "ar"), "" for any other line."""
+    low = _POLITE.sub("please", " ".join(str(text or "").casefold().replace("\u2019", "'").split()))
+    m = _REFUSED.search(low)
+    if m:
+        return _code_named(m.group("lang") or m.group("only"))
+    m = _REFUSED_ELSEWHERE.search(low)
+    if m:
+        return _ELSEWHERE[m.group("lang")]
+    words = _arabic_words(text)
+    for i, word in enumerate(words):
+        rest = [w for w in words[i + 1:i + 7] if w not in ("انت", "انتي", "عم", "لسه", "دايما")]
+        if word in _ARABIC_NOT and rest and (rest[0] in _ARABIC_SPEAK_VERBS or rest[0] in _ARABIC_SPEAK_ELSE):
+            for nxt in rest[1:4]:
+                code = _language_of_arabic_word(nxt)
+                if code:
+                    return code
+    return ""
 
 
 def asked_language(text: str) -> str:
     """The language a line asks Voxling to speak ("talk to me in Arabic", "كلمني بالعربي" -> "ar"; a dialect
-    asked by name is Arabic), "" when it asks for none. Asking for text in a language is not asking."""
+    asked by name is Arabic), "" when it asks for none. Asking for text in a language is not asking, and neither is
+    a complaint about it (``refused_language``)."""
     low = " ".join(str(text or "").casefold().split())
-    names = "|".join(sorted({n.casefold() for n in LANGUAGE_NAMES.values()} | {"farsi"}, key=len, reverse=True))
-    m = (re.search(rf"\b{_SPEAK_VERB}{_SPEAK_GAP}\s+(in\s+)?(?P<lang>{names})\b", low)
-         or re.search(rf"\b(switch|change)\s+(back\s+)?(the\s+(conversation|language)\s+)?(back\s+)?to\s+"
-                      rf"(?P<lang>{names})\b(?!\s+(text|keyboard|layout|input|version|translation))", low))
-    if m:
-        word = m.group("lang")
-        for code, name in LANGUAGE_NAMES.items():
-            if word == name.casefold() or (code == "fa" and word == "farsi"):
-                return code
+    refused = refused_language(text)
+    for m in (*re.finditer(rf"\b{_SPEAK_VERB}{_SPEAK_GAP}\s+(in\s+)?(?P<lang>{_LANGUAGE_WORDS})\b", low),
+              *re.finditer(rf"\b(switch|change)\s+(back\s+)?(the\s+(conversation|language)\s+)?(back\s+)?to\s+"
+                           rf"(?P<lang>{_LANGUAGE_WORDS})\b(?!\s+(text|keyboard|layout|input|version|translation))", low)):
+        code = _code_named(m.group("lang"))
+        if code != refused:
+            return code
+    for m in _ASK_ELSEWHERE.finditer(low):
+        code = _ELSEWHERE.get(m.group("es") or m.group("fr") or m.group("nl") or "", "")
+        if code and code != refused:
+            return code
     words = _arabic_words(text)
     for i, word in enumerate(words):
         if word not in _ARABIC_SPEAK_VERBS:
             continue
         for nxt in words[i + 1:i + 4]:
             code = _language_of_arabic_word(nxt)
-            if code:
+            if code and code != refused:
                 return code
             if nxt not in _ARABIC_SPEAK_GAP:
                 break
-    return "ar" if asked_dialect(text) else ""
+    return "ar" if refused != "ar" and asked_dialect(text) else ""
 
 
 KNOWLEDGE_WITH_SEARCH = (
     "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
     "recommendations and step-by-step guidance from your own knowledge, directly and without tools. Use Google "
-    "Search only for current or changing facts (news, weather, prices, scores, opening hours, recent releases) or "
-    "when you are unsure, and then say briefly that you looked it up. Never open a browser just to answer a question.")
+    "Search only for changing facts (news, weather, prices, scores, opening hours, recent releases) or when you are "
+    "unsure, and say briefly that you looked it up. Search and answer in the language of the user's question, "
+    "whatever language the results are in. Never open a browser just for an answer.")
 KNOWLEDGE_NO_SEARCH = (
     "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
     "recommendations and step-by-step guidance from your own knowledge, directly and without tools. You can't search "
@@ -530,23 +634,25 @@ KNOWLEDGE_NO_SEARCH = (
 
 
 def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
-                       web_search: bool = True, fallback: str = "", talk: str = "little",
+                       web_search: bool = True, talk: str = "little",
                        subscriber: bool = False, lean: bool = False, job_brain: bool = False) -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
     ``language`` is the conversation's language code (empty: the language the user speaks);
-    ``fallback`` the display language, used only until the user's language can be told;
     ``talk`` how much it says while it works (``talk_rule``); ``subscriber``: the user has a Voxling
     subscription, so the model is only "Voxling" (``brain.prompt.IDENTITY_RULE``); ``lean``: the model only talks
     and hands every job to task (``LEAN_WORK``), with no skill catalogue and no act rules."""
     live = _LIVE[:_LIVE.index("How to act")] + LEAN_WORK if lean else _LIVE
     talk_text = LEAN_TALK if lean else talk_rule(talk)
     if job_brain and not lean:  # ``job_brain``: requests of two or more steps go to the job worker (BRAIN_ACT)
-        assert _ONE_STEP_ACT in live and _SPANS_APPS in live, "the instruction changed: update BRAIN_ACT's anchors"
-        live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace("How to act\n", "How to act\n" + BRAIN_ACT)
+        assert all(x in live for x in (_ONE_STEP_ACT, _SPANS_APPS, _SEVERAL_IN_ONE_WINDOW)), (
+            "the instruction changed: update BRAIN_ACT's anchors")
+        live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace(
+            _SEVERAL_IN_ONE_WINDOW, "and drawn content such as canvases and players.").replace(
+            "How to act\n", "How to act\n" + BRAIN_ACT)
         talk_text = BRAIN_TALK
     text = live.replace("{talk_rule}", talk_text).replace(
-        "{language_rule}", language_rule(language, dialect, fallback)).replace(
+        "{language_rule}", language_rule(language, dialect)).replace(
         "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip() and not lean:
         text += _SKILLS.format(catalogue=skills.strip(), rules="\n".join((*topics.CORE, topics.pointer())))

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 from voxling.brain.live.base import LiveEvent
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
-from tests.test_live_session import _AnnouncedDecider, _reminders, make, run, say_line, until
+from tests.test_live_session import _AnnouncedDecider, _reminders, make, nobody_for_jobs, run, say_line, until
 
 
 def _retries(h) -> list[str]:
@@ -41,6 +41,7 @@ def _stuck_notes(h) -> list[str]:
 def test_an_unanswered_job_reminder_is_sent_again_while_reminders_are_left(caplog):
     async def main():
         h = make(live_silence_end_s=20)
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)  # the request is clearly not finished
         h.deps.decider = lambda: judge
         await h.session.start()
@@ -71,6 +72,7 @@ def test_after_two_unanswered_reminders_voxling_tells_the_user_once_and_stops(ca
     results say where the charts are) and asks whether to try again, once; then it reminds no more."""
     async def main():
         h = make(live_silence_end_s=60, skills=_charts_registry())
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)
         h.deps.decider = lambda: judge
         await h.session.start()
@@ -169,6 +171,7 @@ def test_room_noise_does_not_reset_the_count_and_the_note_ends_the_noisy_turn():
     answers it."""
     async def main():
         h = make(live_silence_end_s=60)
+        nobody_for_jobs(h)
         h.deps.decider = lambda: _AnnouncedDecider(0.9)
         await h.session.start()
         await say_line(h, "Move the two charts to the right and separate them")
@@ -284,14 +287,16 @@ def test_an_approved_step_whose_note_cut_the_turn_short_still_moves_the_job_on()
         # The nudge, with the user's language after it ("(Keep speaking English, ...)" once English is heard)
         await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
         assert sum(t.startswith(NUDGE_TEXT) for t in h.backend.texts) == 1
-        # The approved step is one of the job's steps: the request check sees it.
-        assert any("skill files.list: ok" in asked and "after the user's yes" in asked for asked in judge.asked)
         # Waiting for the model is not quiet: 25 s later the conversation is still open.
         for _ in range(5):
             h.clock.advance(5)
             await h.session.tick()
-        await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)
         assert h.session.running
+        # The voice never told how the step ended, so the user can read it. Then the request is checked, and the approved
+        # step is one of its steps.
+        assert len(h.ev.said) == 1 and h.ev.said[0].startswith("Done: ")
+        await until(lambda: any("skill files.list: ok" in asked and "after the user's yes" in asked for asked in judge.asked))
         assert not any("quiet" in n[1] for n in h.ev.notices)
         await h.session.stop()
 
@@ -441,7 +446,8 @@ def test_no_extra_ask_when_the_model_asked_or_the_user_answered():
             h = make(skills=_registry(gate), live_silence_end_s=60)
             h.session.nudge_s = 0.05
             await h.session.start()
-            await say_line(h, "Make five slides with pictures")
+            # In the user's own language: a question in another one is not played, so nobody was asked.
+            await say_line(h, "اعمل خمس شرائح فيها صور" if case == "asked_ar" else "Make five slides with pictures")
             await _call_skill(h, "s1", name="files.list", args='{"path": "Downloads"}')
             if case == "asked":
                 h.backend.push(LiveEvent("transcript_out", text="It may use paid credit. Shall I go ahead?", final=True))

@@ -18,7 +18,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-from ..core import allow_all, branding
+from ..core import allow_all, branding, frozen
 from . import i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -55,6 +55,9 @@ def _drop(window) -> None:
         window.deleteLater()
     except RuntimeError:
         pass
+
+
+TOOLTIP_MAX = 127  # characters Windows shows of a tray icon's tooltip
 
 
 class Tray(QObject):
@@ -481,6 +484,12 @@ class Tray(QObject):
         return self._state
 
     def tooltip(self) -> str:
+        text = self._state_text()
+        # The installed Voxling looks the same and can be older: the one started from the code says so.
+        full = text if frozen.is_frozen() else f"{text}\n{W.test_version_text()}"
+        return full if len(full) <= TOOLTIP_MAX else text
+
+    def _state_text(self) -> str:
         talk = self.ctx.settings.hotkey_talk
         push = self.ctx.settings.interaction == "push" or self._private[1]
         title = str(self._task.get("title", "")).strip()

@@ -707,20 +707,357 @@ class SeekApp(BenchWindow):
         return {"position_s": round(self.player.pos_s, 1)}
 
 
+# 9. A calendar with the traps of the real one (22 Dec 2026): a click selects an event and shows its card, a second
+# click on the selected event turns its title into a text box, Delete sits in a menu, and the app asks once more.
+class _Event(QPushButton):
+    """An event on the day: the accessible name a real calendar gives it, and the title as a text box on a second click."""
+
+    def __init__(self, owner: "CalendarApp", title: str, start: int, end: int) -> None:
+        super().__init__(owner.grid)
+        self.owner, self.title, self.start_min, self.end_min = owner, title, start, end
+        self.editor: QLineEdit | None = None
+        self.last_press = 0.0
+        self.setCheckable(owner.CHECKABLE)
+        self.clicked.connect(lambda: owner.event_clicked(self))
+        self.refresh()
+
+    def times(self) -> str:
+        return f"{_clock(self.start_min)} to {_clock(self.end_min)}"
+
+    def refresh(self) -> None:
+        self.setText(f"{self.title}   {_clock(self.start_min)}")
+        self.setAccessibleName(f"{self.title}, {self.times()}, Tuesday, December 22, 2026, Busy")
+        on = self.owner.selected is self
+        self.setChecked(on)
+        self.setStyleSheet(f"QPushButton{{text-align:left;padding:3px 8px;background:{'#c7d2fe' if on else '#e0e7ff'};"
+                           f"border:{'2px solid #4338ca' if on else '1px solid #a5b4fc'}}}")
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == Qt.MouseButton.RightButton:
+            self.owner.event_menu(self)
+            return
+        now = time.monotonic()
+        if now - self.last_press < 0.5:
+            self.owner.open_event(self)  # a double click
+            self.last_press = 0.0
+            return
+        self.last_press = now
+        super().mousePressEvent(e)
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() == Qt.Key.Key_Delete:
+            self.owner.ask_delete(self)
+        elif e.key() == Qt.Key.Key_Escape:
+            self.owner.escape()
+        else:
+            super().keyPressEvent(e)
+
+
+class _TitleBox(QLineEdit):
+    """The title being renamed in place: Escape leaves it as it was, Enter or leaving the box keeps what it says."""
+
+    def __init__(self, owner: "CalendarApp", event: _Event) -> None:
+        super().__init__(event.title, event)
+        self.owner, self.event_ = owner, event
+        self.setAccessibleName("Edit title")
+        self.setGeometry(4, 2, max(160, event.width() - 90), event.height() - 4)
+        self.selectAll()
+        self.show()
+        self.setFocus()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() == Qt.Key.Key_Escape:
+            self.owner.end_rename(keep=False)
+        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.owner.end_rename(keep=True)
+        else:
+            super().keyPressEvent(e)
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == Qt.MouseButton.RightButton:
+            self.owner.show_menu(self.event_, ["Undo", "Cut", "Copy", "Paste", "Select all"])
+            return
+        super().mousePressEvent(e)
+
+
+def _clock(minutes: int) -> str:
+    return f"{(minutes // 60 + 11) % 12 + 1}:{minutes % 60:02} {'AM' if minutes < 720 else 'PM'}"
+
+
+class CalendarApp(BenchWindow):
+    task = "calendar"
+    MENU_ROW = 34  # too low for its menu's last entry, Delete: it has to be found elsewhere (the event's page)
+    BOTTOM = 10_000
+    CHECKABLE = True  # its events read as ticked or not, and only a real click or Invoke selects one
+    HOUR = 62
+    EVENTS = (("Budget review", 18 * 60, 19 * 60), ("Team call", 20 * 60, 20 * 60 + 45),
+              ("dummy event", 22 * 60, 22 * 60 + 30))
+
+    def window_name(self) -> str:
+        return "Calendar"
+
+    def __init__(self, state_path: str) -> None:
+        super().__init__(state_path)
+        self.resize(1160, 720)
+        self.move(20, 20)
+        self.setStyleSheet("QWidget{background:#ffffff;font-size:13px} QPushButton{border:1px solid #d1d5db;padding:5px 10px}")
+        self.selected: _Event | None = None
+        self.editing: _TitleBox | None = None
+        self.deleted: list[str] = []
+        self.renames = self.dialogs = self.opened = 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        rail = QVBoxLayout()
+        for name in ("Activity", "Chat", "Teams", "Calendar", "Calls", "Files", "Apps", "Help"):
+            rail.addWidget(QPushButton(name))
+        rail.addStretch(1)
+        row.addLayout(rail)
+        side = QVBoxLayout()
+        side.addWidget(QLabel("December 2026"))
+        for week in range(5):  # the small month: a real calendar shows dozens of buttons beside the day
+            days = QHBoxLayout()
+            days.setSpacing(1)
+            for d in range(7):
+                n = week * 7 + d + 1
+                b = QPushButton(str(n) if n <= 31 else "")
+                b.setAccessibleName(f"{n} December 2026")
+                b.setFixedSize(26, 24)
+                b.setStyleSheet("padding:0;border:none")
+                b.setEnabled(n <= 31)
+                days.addWidget(b)
+            side.addLayout(days)
+        for name in ("My calendars", "Birthdays", "Holidays"):
+            side.addWidget(QCheckBox(name))
+        side.addStretch(1)
+        row.addLayout(side)
+        main = QVBoxLayout()
+        bar = QHBoxLayout()
+        for name, label in (("Today", ""), ("<", "Go to previous day December 21, 2026"),
+                            (">", "Go to next day December 23, 2026")):
+            b = QPushButton(name)
+            if label:
+                b.setAccessibleName(label)
+            bar.addWidget(b)
+        head = QLabel("Tuesday, December 22, 2026")
+        head.setStyleSheet("font-size:17px;font-weight:600")
+        bar.addWidget(head)
+        bar.addStretch(1)
+        for name in ("Join with an ID", "Meet now", "Day", "Filter", "New event"):
+            bar.addWidget(QPushButton(name))
+        main.addLayout(bar)
+        self.grid = QWidget()
+        self.grid.setMinimumSize(700, self.HOUR * 8)
+        main.addWidget(self.grid, 1)
+        row.addLayout(main, 1)
+        for i in range(8):
+            hour = QLabel(_clock((16 + i) * 60), self.grid)
+            hour.move(4, i * self.HOUR)
+        self.events = [_Event(self, *e) for e in self.EVENTS]
+        for e in self.events:
+            top = (e.start_min - 16 * 60) * self.HOUR // 60
+            e.setGeometry(80, top, 420, max(30, (e.end_min - e.start_min) * self.HOUR // 60))
+        self.pane: QWidget | None = None  # the card, the menu or the event's page: one at a time
+        self.dialog: QWidget | None = None
+        self._told_focus: dict | None = None
+        self._focus_timer = QTimer(self)
+        self._focus_timer.timeout.connect(self._tell_focus)
+        self._focus_timer.start(40)
+
+    def _tell_focus(self) -> None:
+        if self.text_focus() != self._told_focus:
+            self.write_state()
+
+    def text_focus(self) -> dict | None:
+        """The text box that has the focus in this window (Windows cannot tell: a hidden window is never active)."""
+        box = self.focusWidget()
+        if not isinstance(box, QLineEdit) or not box.isVisible():
+            return None
+        at, ratio = box.mapToGlobal(QPoint(0, 0)), self.devicePixelRatioF() or 1.0
+        origin, base = self.mapToGlobal(QPoint(0, 0)), self.screen().geometry().topLeft()
+        x, y = (base.x() + (origin.x() - base.x()) * ratio + (at.x() - origin.x()) * ratio,
+                base.y() + (origin.y() - base.y()) * ratio + (at.y() - origin.y()) * ratio)
+        return {"name": box.accessibleName(), "value": box.text(),
+                "rect": [round(x), round(y), round(box.width() * ratio), round(box.height() * ratio)]}
+
+    # ---- what clicks do
+
+    def _panel(self, x: int, y: int, w: int, h: int) -> tuple[QWidget, QVBoxLayout]:
+        self.close_pane()
+        pane = QWidget(self)
+        pane.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        pane.setStyleSheet("background:#f9fafb;border:1px solid #6b7280")
+        pane.setGeometry(max(0, min(self.width() - w, x)), max(0, min(min(self.height(), self.BOTTOM) - h, y)), w, h)
+        return pane, QVBoxLayout(pane)
+
+    def close_pane(self) -> None:
+        if self.pane is not None:
+            self.pane.hide()
+            self.pane.deleteLater()
+            self.pane = None
+
+    def _shown(self, pane: QWidget) -> None:
+        self.pane = pane
+        pane.show()
+        pane.raise_()
+
+    def select(self, event: _Event | None) -> None:
+        self.selected = event
+        for e in self.events:
+            e.refresh()
+
+    def event_clicked(self, event: _Event) -> None:
+        if self.editing is not None:
+            self.end_rename(keep=True)
+        if self.selected is event:  # the second click on a selected event: its title becomes a text box
+            self.close_pane()
+            self.renames += 1
+            self.editing = _TitleBox(self, event)
+            self.write_state()
+            return
+        self.select(event)
+        event.setFocus()
+        pane, lay = self._panel(event.mapTo(self, QPoint(0, 0)).x() + 430, event.mapTo(self, QPoint(0, 0)).y() - 60, 250, 170)
+        for text in (event.title, "Tuesday, December 22, 2026", event.times()):
+            lay.addWidget(QLabel(text))
+        buttons = QHBoxLayout()
+        for name, fn in (("Edit", lambda: self.open_event(event)), ("...", lambda: self.event_menu(event))):
+            b = QPushButton(name)
+            b.setAccessibleName("More options" if name == "..." else name)
+            b.clicked.connect(fn)
+            buttons.addWidget(b)
+        lay.addLayout(buttons)
+        self._shown(pane)
+        self.write_state()
+
+    def end_rename(self, keep: bool) -> None:
+        box, self.editing = self.editing, None
+        if box is None:
+            return
+        if keep:
+            box.event_.title = box.text()
+        box.hide()
+        box.deleteLater()
+        box.event_.refresh()
+        box.event_.setFocus()
+        self.write_state()
+
+    def escape(self) -> None:
+        self.close_pane()
+        self.select(None)
+
+    def show_menu(self, event: _Event, names: list[str]) -> None:
+        at = event.mapTo(self, QPoint(150, 24))
+        pane, lay = self._panel(at.x(), at.y(), 190, self.MENU_ROW * len(names) + 16)
+        for name in names:
+            b = QPushButton(name)
+            b.setStyleSheet("text-align:left;border:none")
+            b.clicked.connect({"Open": lambda: self.open_event(event), "Delete": lambda: self.ask_delete(event)}.get(
+                name, self.close_pane))
+            lay.addWidget(b)
+        self._shown(pane)
+
+    def event_menu(self, event: _Event) -> None:
+        self.end_rename(keep=True)
+        self.select(event)
+        self.show_menu(event, ["Open", "Duplicate", "Categorize", "Show as", "Private", "Delete"])
+
+    def open_event(self, event: _Event) -> None:
+        self.end_rename(keep=True)
+        self.opened += 1
+        self.select(event)
+        pane, lay = self._panel(90, 10, self.width() - 110, self.height() - 30)
+        buttons = QHBoxLayout()
+        for name, fn in (("Save", self.close_pane), ("Discard changes", self.close_pane), ("Busy", None),
+                         ("Categorize", None), ("Response options", None), ("Delete", lambda: self.ask_delete(event)),
+                         ("Close", self.close_pane)):
+            b = QPushButton(name)
+            if fn is not None:
+                b.clicked.connect(fn)
+            buttons.addWidget(b)
+        lay.addLayout(buttons)
+        for label, value in (("Title", event.title), ("Start time", _clock(event.start_min)), ("End time", _clock(event.end_min))):
+            lay.addWidget(QLabel(label))
+            box = QLineEdit(value)
+            box.setAccessibleName(label)
+            lay.addWidget(box)
+        lay.addStretch(1)
+        self._shown(pane)
+        self.write_state()
+
+    def ask_delete(self, event: _Event) -> None:
+        if self.dialog is not None:
+            return
+        self.close_pane()
+        self.dialogs += 1
+        self.dialog = d = QWidget(self)
+        d.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        d.setStyleSheet("background:#ffffff;border:2px solid #111827")
+        d.setGeometry(self.width() // 2 - 190, self.height() // 2 - 80, 380, 160)
+        lay = QVBoxLayout(d)
+        lay.addWidget(QLabel("Delete event?"))
+        lay.addWidget(QLabel("This event will be removed from your calendar."))
+        buttons = QHBoxLayout()
+        yes, no = QPushButton("Delete"), QPushButton("Don't delete")
+        yes.clicked.connect(lambda: self.answered(event, True))
+        no.clicked.connect(lambda: self.answered(event, False))
+        buttons.addWidget(yes)
+        buttons.addWidget(no)
+        lay.addLayout(buttons)
+        d.show()
+        d.raise_()
+        self.write_state()
+
+    def answered(self, event: _Event, yes: bool) -> None:
+        if self.dialog is not None:
+            self.dialog.hide()
+            self.dialog.deleteLater()
+            self.dialog = None
+        if yes:
+            self.deleted.append(event.title)
+            self.events.remove(event)
+            event.hide()
+            event.deleteLater()
+        self.select(None)
+        self.write_state()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() == Qt.Key.Key_Escape:
+            self.escape()
+        elif e.key() == Qt.Key.Key_Delete and self.selected is not None:
+            self.ask_delete(self.selected)
+
+    def state(self) -> dict:
+        self._told_focus = self.text_focus()
+        return {"events": [e.title for e in self.events], "deleted": self.deleted, "renames": self.renames,
+                "dialogs": self.dialogs, "opened": self.opened, "focus": self._told_focus}
+
+
+class ButtonCalendarApp(CalendarApp):
+    """The same calendar with events that are plain buttons, as in Teams: every way of clicking one twice renames it."""
+
+    task = "calendar_buttons"
+    CHECKABLE = False
+    MENU_ROW, BOTTOM = 42, 620  # its menu shows whole, also on a small screen
+
+
 APPS: dict[str, type[BenchWindow]] = {cls.task: cls for cls in (
-    ReorderApp, SliderApp, CanvasApp, FormApp, SplitterApp, MenuApp, ChartApp, SeekApp)}
+    ReorderApp, SliderApp, CanvasApp, FormApp, SplitterApp, MenuApp, ChartApp, SeekApp, CalendarApp, ButtonCalendarApp)}
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .form_apps import FORM_APPS
+    from .press_apps import PRESS_APPS
+
+    apps = {**APPS, **PRESS_APPS, **FORM_APPS}
     ap = argparse.ArgumentParser()
-    ap.add_argument("--task", required=True, choices=sorted(APPS))
+    ap.add_argument("--task", required=True, choices=sorted(apps))
     ap.add_argument("--state", required=True)
     ap.add_argument("--lifetime", type=float, default=300.0)
     args = ap.parse_args(argv)
     app = QApplication(sys.argv[:1])
     adapter = MessageAdapter()
     app.installNativeEventFilter(adapter)
-    win = APPS[args.task](args.state)
+    win = apps[args.task](args.state)
     win.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
     win.show()
     win.write_state()

@@ -32,7 +32,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
 from .commands import MAX_TEXT, quote
-from .instant_phrases import ARABIC, DUTCH, ENGLISH, FRENCH, LANGUAGES, SPANISH, Language, TypeTask
+from .instant_phrases import (ARABIC, DUTCH, ENGLISH, FRENCH, LANGUAGES, MAXIMIZE, MINIMIZE, RESTORE, SPANISH, Language,
+                              TypeTask)
 from .keys import display_combo, parse_combo
 from .text import N_, clip, fmt
 from .types import CommandError
@@ -341,6 +342,9 @@ _QUOTE_PAIRS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
 _OPEN_WORDS = re.compile(r"[\w .'&+#\-]+")
 _END_PUNCTUATION = " \t.!?…,;"
 _START_PUNCTUATION = " ¿¡"  # Spanish ¿ ¡
+
+# With the background skills turned off (Settings), the keys Windows itself has for it.
+WITHOUT_SKILLS = {MINIMIZE: "press win+down", MAXIMIZE: "press win+up", RESTORE: "press win+down"}
 
 # How sure a hit is: a whole fixed phrase beats a verb with a free rest.
 _FIXED, _GRAMMAR, _OPEN = 3, 2, 1
@@ -670,8 +674,9 @@ _LINE_TEXT: dict[str, str] = {
     "press alt+right": N_("Go forward"),
     "press ctrl+n": N_("New window"),
     "press alt+f4": N_("Close the window"),
-    "press win+down": N_("Minimize the window"),
-    "press win+up": N_("Maximize the window"),
+    MINIMIZE: N_("Minimize the window"),
+    MAXIMIZE: N_("Maximize the window"),
+    RESTORE: N_("Restore the window"),
     "press win+d": N_("Show the desktop"),
     "press alt+tab": N_("Switch windows"),
     "press win+printscreen": N_("Take a screenshot"),

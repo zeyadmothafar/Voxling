@@ -176,6 +176,10 @@ class _Events:
     def caption(self, who: str, text: str, final: bool) -> None:
         self.c.bridge.caption.emit(who, text, bool(final))
 
+    def voice_caption(self, line: int, text: str, spoken: int, final: bool) -> None:
+        """The orb's caption, word by word as the voice says it (the panel gets whole sentences: ``caption``)."""
+        self.c.bridge.voiceCaption.emit(int(line), text, int(spoken), bool(final))
+
     def live_usage(self, info: dict) -> None:
         self.c.bridge.liveUsage.emit(dict(info))
 
@@ -1085,7 +1089,10 @@ class Controller(QObject):
         cid = f"c-{self._confirm_seq}"
         fut: asyncio.Future = self.loop.create_future()
         self._confirms[cid] = fut
-        timeout = max(5, int(self.settings.confirm_timeout_s))
+        from .core import guest_card
+
+        # A guest card has a box to type an address in: it waits longer than a yes-or-no question.
+        timeout = int(guest_card.seconds(request, max(5, int(self.settings.confirm_timeout_s))))
         self.bridge.confirmRequested.emit({**request, "id": cid, "timeout_s": timeout})
         self.bridge.companionState.emit("paused", N_("Waiting for you"))
         try:

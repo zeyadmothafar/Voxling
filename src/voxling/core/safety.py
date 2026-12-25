@@ -77,12 +77,16 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "nl": ("verwijderen", "verwijder", "weggooien", "de-installeren", "prullenbak legen"),
     },
     "send": {
-        "en": ("send", "resend", "post", "publish", "submit"),
-        "ar": ("إرسال", "أرسل", "نشر", "انشر", "تقديم"),
-        "fr": ("envoyer", "renvoyer", "publier", "poster", "soumettre"),
-        "es": ("enviar", "reenviar", "publicar"),
-        "de": ("senden", "absenden", "abschicken", "veröffentlichen", "posten", "einreichen"),
-        "nl": ("verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "publiceren", "indienen"),
+        # Cancelling a meeting tells everyone in it.
+        "en": ("send", "resend", "post", "publish", "submit", "cancel meeting", "cancel event"),
+        "ar": ("إرسال", "أرسل", "نشر", "انشر", "تقديم", "إلغاء الاجتماع", "إلغاء الحدث"),
+        "fr": ("envoyer", "renvoyer", "publier", "poster", "soumettre", "annuler la réunion", "annuler l'événement"),
+        "es": ("enviar", "reenviar", "publicar", "cancelar reunión", "cancelar la reunión", "cancelar evento",
+               "cancelar el evento"),
+        "de": ("senden", "absenden", "abschicken", "veröffentlichen", "posten", "einreichen", "besprechung absagen",
+               "termin absagen"),
+        "nl": ("verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "publiceren", "indienen",
+               "vergadering annuleren", "gebeurtenis annuleren"),
     },
     # Asked only when Voxling has just typed something (a user name, a password).
     "credentials": {
@@ -735,6 +739,180 @@ def _short(text: str, limit: int = 40) -> str:
     return flat if len(flat) <= limit else flat[:limit].rstrip() + "\u2026"
 
 
+# --------------------------------------------------------------------------- an Enter that sends
+
+# In a chat app and in a mail app, Enter after typed text is asked about, as it always was: it may send what was
+# typed, ring someone, make a channel, or press whatever has the focus. One thing changed after 24 Dec 2026, when
+# "Press Enter?" was asked twice in the event form of Teams' calendar: there is no question where the control with
+# the keyboard is *positively* a text box whose Enter sends nothing. That is a search box, a recipients line, a
+# subject, a calendar form's own title, place, time and attendees boxes, and in a mail app the mail's own text. A
+# text box is one of these only when every word of its name is a known one: a chat's name inside the name of its
+# message box ("Message to #job-search", "Type to Wedding Guests") makes nothing harmless, and "Invite someone",
+# "Channel name", "Add people", a status or a topic are asked about. A row, a link or a button is asked about too
+# (Enter presses it). Whatever cannot be told is asked about.
+HARMLESS, MESSAGE, UNKNOWN = "harmless", "message", "unknown"
+_TEXT_BOXES = frozenset({"field", "combobox"})
+_MESSAGE_LEAD = re.compile(
+    r"^(?:(?:type|write|send|enter|add|leave|post|start)\s+(?:(?:a|an|your|new|the)\s+)*"
+    r"(?:message|reply|comment|post|conversation)\b|(?:message|msg|reply|comment|post|say)\b|"
+    r"(?:type|write|send|talk|chat)\s+(?:to|with)\b|aa$)")
+_MESSAGE_BOX = re.compile(
+    r"\b(?:messages?|msg|reply|replies|comment|post|mensajes?|respuesta|responder|comentario|publicacion|reponse|"
+    r"repondre|commentaire|publication|bericht|berichten|antwoord|antwoorden|reactie|reageer|opmerking|nachricht|"
+    r"antwort|antworten|kommentar)\b|(?<!\w)(?:رساله|رسالة|رسائل|رد|تعليق|منشور)(?!\w)")
+_SEARCH_LEAD = re.compile(
+    r"^(?:search|find|filter|look for|go to|jump to|buscar|busqueda|filtrar|rechercher|recherche|filtrer|zoek|zoeken|"
+    r"filteren|suche|suchen|durchsuchen)\b|^(?:بحث|ابحث|البحث|تصفيه|تصفية)(?!\w)")
+# A search box that also does something: "Search or start new chat", "Search for people to invite".
+_SEARCH_ACTS = re.compile(
+    r"\b(?:invite|call|dial|ring|add|start|create|new|join|send|share|ask|invitar|llamar|agregar|anadir|inviter|"
+    r"appeler|ajouter|uitnodigen|bellen|toevoegen|einladen|anrufen|hinzufugen)\b|(?<!\w)(?:دعوة|اتصال|اضافة|اضافه)(?!\w)")
+
+
+def _words(text: str) -> frozenset[str]:
+    return frozenset(_fold(w) for w in text.split())
+
+
+# The words of a harmless box's name. ``_BOX_NOUNS`` say which box it is (a name needs one of them); ``_BOX_FILL``
+# say nothing by themselves ("Add a", "for this event", "required"); ``_BOX_PEOPLE`` name the people of an event only
+# next to "required" or "optional" (alone, "participants" may be the people of a call).
+_BOX_NOUNS = _words(
+    "title subject location place where room attendees attendee guests guest date time start starts end ends when "
+    "duration repeat repeats recurrence description details agenda timezone zone reminder "
+    "titulo asunto ubicacion lugar sala asistentes asistente invitados invitado fecha hora inicio fin duracion "
+    "repetir repeticion descripcion detalles "
+    "titre objet lieu emplacement salle invites heure debut duree repeter repetition "
+    "titel onderwerp locatie plaats ruimte genodigden genodigde gasten gast datum tijd begintijd eindtijd begindatum "
+    "einddatum begin einde duur herhalen herhaling beschrijving "
+    "betreff ort raum uhrzeit zeit beginn ende startzeit endzeit dauer wiederholen wiederholung beschreibung "
+    "عنوان العنوان موضوع الموضوع موقع الموقع مكان المكان مدعوين المدعوين المدعوون ضيوف الضيوف حضور الحضور تاريخ "
+    "التاريخ وقت الوقت بداية بدايه البداية نهاية نهايه النهاية البدء الانتهاء مدة المدة تكرار التكرار وصف الوصف "
+    "تفاصيل التفاصيل")
+_BOX_FILL = _words(
+    "a an the your this new for of or and to in on at add enter type choose select pick set edit here event events "
+    "meeting meetings appointment calendar required optional invite am pm all day box field "
+    "un una el la los las de del para o y este esta nuevo nueva agregar anadir elegir seleccionar escribir escriba "
+    "introducir introduzca evento reunion cita calendario obligatorio obligatorios opcional opcionales requerido "
+    "requeridos invitar aqui "
+    "une le les des du d pour ou et cet cette nouveau nouvelle nouvel ajouter ajoutez choisir selectionner saisir "
+    "saisissez entrer entrez evenement rendez vous calendrier obligatoire obligatoires facultatif facultatifs "
+    "inviter ici "
+    "een het voor of en dit deze nieuw nieuwe toevoegen voeg toe kies kiezen selecteer selecteren typ voer "
+    "gebeurtenis vergadering afspraak vereist vereiste verplicht verplichte optioneel optionele uitnodigen hier "
+    "ein eine einen der die das fur oder und neu neue neues neuen hinzufugen auswahlen eingeben termin besprechung "
+    "ereignis kalender erforderlich erforderliche optionale einladen "
+    "اضافة اضافه اضف ادخل اختر ل الى او و هذا هذه جديد جديدة حدث الحدث اجتماع الاجتماع التقويم مطلوب المطلوبين "
+    "المطلوبون اختياري الاختياريين الاختياريون دعوة هنا")
+_BOX_PEOPLE = _words("participants participant participantes participante deelnemers deelnemer teilnehmer مشاركين "
+                     "المشاركين المشاركون")
+_BOX_NEEDED = _words("required optional obligatorio obligatorios opcional opcionales requerido requeridos obligatoire "
+                     "obligatoires facultatif facultatifs vereist vereiste verplicht verplichte optioneel optionele "
+                     "erforderlich erforderliche optionale مطلوب المطلوبين المطلوبون اختياري الاختياريين الاختياريون")
+_TO_LINES = _words("to cc bcc para cco cci aan")
+_TO_FILL = _words("recipients recipient line field box")
+# A mail's own text, in a mail app: "Message body", "Page 1 content" (a mail written in Word's editor).
+_BODY_NOUNS = _words("body cuerpo corps berichttekst hoofdtekst nachrichtentext textkorper نص")
+_BODY_FILL = _words("message email mail e text editor compose rich area page content del mensaje correo du de "
+                    "courriel tekst van het bericht nachricht الرسالة البريد")
+_TO_WHOM = re.compile(r"^(?:message\s+(?:to\s+)?(?=[#@\w])(?!in\b|here\b)|(?:reply|type|write|chat|talk|send(?:\s+a\s+message)?)"
+                      r"\s+(?:to|with)\s+)(?P<who>.+)$", re.I)
+
+
+def enter_box(element: Element | None, *, mail: bool = False) -> str:
+    """What a plain Enter does in the control that has the keyboard, in a chat window (``mail``: in a mail app):
+    ``HARMLESS`` only for a text box that is positively one whose Enter sends nothing, ``MESSAGE`` for a box that
+    takes a message and for whatever has no name to tell by, ``UNKNOWN`` for everything else."""
+    if element is None:
+        return MESSAGE
+    name = re.sub(r"\([^)]*\)", " ", re.split(r",\s*press\b", _fold(element.name or ""))[0])
+    words = re.findall(r"[^\W\d_]+", name)
+    name = " ".join(name.split())
+    if not words:
+        return MESSAGE
+    known = frozenset(words)
+    if mail and element.role in _TEXT_BOXES | {"document"} and known <= _BODY_NOUNS | _BODY_FILL and (
+            known & _BODY_NOUNS or {"page", "content"} <= known):
+        return HARMLESS
+    if element.role not in _TEXT_BOXES | {"document"}:
+        return UNKNOWN  # a row, a link, a button: Enter presses it
+    if _MESSAGE_LEAD.match(name):
+        return MESSAGE
+    if element.role in _TEXT_BOXES and _SEARCH_LEAD.match(name):
+        return UNKNOWN if _SEARCH_ACTS.search(name) else HARMLESS
+    if _MESSAGE_BOX.search(name):
+        return MESSAGE
+    if element.role not in _TEXT_BOXES or element.secure:
+        return UNKNOWN
+    if words[0] in _TO_LINES and known <= _TO_LINES | _TO_FILL:
+        return HARMLESS
+    people = known & _BOX_PEOPLE
+    if known <= _BOX_NOUNS | _BOX_FILL | _BOX_PEOPLE and (known & _BOX_NOUNS or people) and (
+            not people or known & _BOX_NEEDED):
+        return HARMLESS
+    return UNKNOWN
+
+
+def _enter_window(window: WindowInfo | None) -> str:
+    """The kind of window whose plain Enter is asked about after typed text: "chat", "mail" (a mail app; a mail
+    page in a browser is asked about at its send shortcut only, as before), or ""."""
+    if _is_chat(window):
+        return "chat"
+    return "mail" if _app(window) in MAIL_APPS else ""
+
+
+def unsent_after_enter(window: WindowInfo | None, element: Element | None, keys: Iterable[str] = ()) -> bool:
+    """After this Enter (or this line break in typed text) went through: is what Voxling typed before it still
+    unsent? Yes in a chat or mail window when the Enter landed anywhere but in a message box: it picked a search
+    result, a mention or a recipient, and the message typed earlier is still there for the next Enter to send. The
+    executor keeps its note of the typed text then, so that the next Enter is asked about."""
+    where = _enter_window(window)
+    held = {base_modifier(k) or k for k in keys}
+    if not where or held & {"ctrl", "alt", "win"}:
+        return False
+    if "shift" in held:
+        return True  # Shift+Enter is a new line in the message: nothing went out
+    return enter_box(element, mail=where == "mail") != MESSAGE
+
+
+def chat_name(element: Element | None) -> str:
+    """Who a message typed here goes to, as its own message box says it ("Message to #general", "Reply to Sam
+    Lee"); "" when the box does not say. A window's title is no proof of it: the question names the window then."""
+    own = " ".join(str(element.name or "").split()) if element is not None else ""
+    found = _TO_WHOM.match(own)
+    who = found.group("who").strip(" .\u2026:") if found else ""
+    return _short(who, 60) if who else ""
+
+
+def _enter_asks(where: str, kind: str, window: WindowInfo | None, element: Element | None, reason: str) -> Verdict:
+    """The question before an Enter that may send: what will happen, and to whom or where."""
+    title = _short((window.title if window is not None else "") or _app(window), 60)
+    name = _short(str(element.name or ""), 60) if element is not None else ""
+    if kind == UNKNOWN and name:
+        return Verdict("confirm", _ENTER_UNKNOWN, "send", ask=fmt('Press Enter on "{what}"', what=name))  # tr: a question's title: may Voxling press Enter? {what} is the name of the control that has the keyboard
+    if kind == UNKNOWN or (where == "mail" and not name):
+        reason = _ENTER_UNKNOWN
+    if where == "mail" and not name:
+        return _sends_mail(window, reason)
+    who = chat_name(element) if kind == MESSAGE else ""
+    if who:
+        ask = fmt('Send the message to "{who}"', who=who)  # tr: a question's title: may Voxling send the chat message it typed? {who} is the chat's name on the screen
+    elif title:
+        ask = fmt('Send the message in "{window}"', window=title)  # tr: a question's title: may Voxling send the chat message it typed? {window} is the window's title
+    else:
+        ask = N_("Send the message")  # tr: a question's title: may Voxling send the chat message it typed?
+    return Verdict("confirm", reason, "send", ask=ask)
+
+
+def _sends_mail(window: WindowInfo | None, reason: str) -> Verdict:
+    title = _short((window.title if window is not None else "") or _app(window), 60)
+    ask = fmt('Send the email in "{window}"', window=title) if title else N_("Send the email")  # tr: a question's title: may Voxling send the email that is open? {window} is the window's title
+    return Verdict("confirm", reason, "send", ask=ask)
+
+
+_ENTER_UNKNOWN = N_("Voxling typed in this window and cannot tell what Enter does here: it may send what was typed, "
+                    "or do something other people see.")
+
+
 # --------------------------------------------------------------------------- what open would start
 
 # Link types opened without asking: web pages, a new email, Windows Settings, the Store and the
@@ -860,6 +1038,7 @@ class _Seen:
     resolved: tuple[str, ...] | None = None  # what an open target resolved to: (kind, value, display)
     link: str = ""  # the program a resolved Start Menu shortcut starts
     terminal: bool = False  # the focused control is a terminal's input (``terminal_reason``)
+    page: tuple[Element, ...] | None = None  # the controls of the window as last read (``guest_field``)
 
 
 class SafetyGate:
@@ -888,6 +1067,7 @@ class SafetyGate:
         point: tuple[int, int] | None = None,
         target: WindowInfo | None = None,
         terminal: bool = False,
+        page: Iterable[Element] | None = None,
     ) -> Verdict:
         """The verdict for ``cmd``.
 
@@ -904,10 +1084,13 @@ class SafetyGate:
         on and ``target`` the window under it, for the user's limits (``access``). ``terminal``: the focused
         control is a terminal's input, such as an editor's or the Claude app's built-in terminal (the UIA
         side reads it, ``terminal_reason``): typing, pasting and Enter there ask, Allow everything or not.
+        ``page``: the controls of the window as last read, for the rules about a calendar's guests (``guest_field``):
+        no guest is typed or picked on an event's page, and a page that holds one no card named is not saved.
         """
         seen = _Seen(element, window, recent_text or "",
                      frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
-                     tuple(resolved) if resolved else None, link or "", bool(terminal))
+                     tuple(resolved) if resolved else None, link or "", bool(terminal),
+                     tuple(page) if page is not None else None)
         verdict = self._assess(cmd, mode, seen)
         if verdict.decision == "deny":
             return verdict
@@ -1080,6 +1263,10 @@ class SafetyGate:
         if window is not None and window.elevated:
             return Verdict("deny", N_("This window runs as administrator, so Voxling cannot and will not control it."),
                            "system")
+        # Guests are invited only by the event skill and the Yes button of its card: refused here, under every setting.
+        guest = _guest_field.refusal(cmd, seen.element, window, seen.page, seen.held)
+        if guest:
+            return Verdict("deny", guest, "send")
         # move and scroll change nothing by themselves; what follows them (a click, a held button let
         # go, Enter on the focused control) is judged by the element it lands on. focus #N is judged
         # as a click: with the mouse (Drive, or the fallback from the background) it is one.
@@ -1162,7 +1349,10 @@ class SafetyGate:
                     if verdict.decision != "allow":
                         return verdict
         if ("\n" in cmd.text or "\r" in cmd.text) and _is_chat(seen.window):
-            return Verdict("confirm", N_("This text ends with a new line, which sends the message in a chat app."), "send")
+            kind = enter_box(element)  # a line break in typed text is an Enter: the same rule as pressing it
+            if kind != HARMLESS:
+                return _enter_asks("chat", kind, seen.window, element,
+                                   N_("This text ends with a new line, which sends the message in a chat app."))
         return _ALLOW
 
     def _open(self, cmd: Command, seen: _Seen) -> Verdict:
@@ -1221,10 +1411,19 @@ class SafetyGate:
         if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):
             return Verdict("confirm", N_("This deletes the selected files or folders."), "delete")
         if "enter" in keys and "shift" not in keys and recent_text.strip():
-            native = app in MAIL_APPS or app in CHAT_APPS
-            web = _is_chat(window) or ("ctrl" in keys and _is_mail(window))
-            if native or web:
-                return Verdict("confirm", N_("Pressing Enter here may send the message Voxling just typed."), "send")
+            # In a chat app and in a mail app, as it always was; left out only where the control with the keyboard
+            # is positively a box whose plain Enter sends nothing (``enter_box``). With Ctrl or Alt it is a send
+            # shortcut wherever the keyboard is.
+            where = _enter_window(window)
+            if "ctrl" in keys and (where == "mail" or (not where and _is_mail(window))):
+                return _sends_mail(window, N_("Ctrl+Enter sends the email that is open in this window."))
+            if where:
+                kind = enter_box(seen.element, mail=where == "mail")
+                if mods and kind == HARMLESS:
+                    kind = MESSAGE
+                if kind != HARMLESS:
+                    return _enter_asks(where, kind, window, seen.element,
+                                       N_("Pressing Enter here sends the message Voxling just typed in this chat."))
         if {"alt", "s"} <= keys and app in MAIL_APPS:
             return Verdict("confirm", N_("Alt+S sends the email in this app."), "send")
         element = seen.element
@@ -1255,3 +1454,4 @@ _RISK_OF = {"money": "pay", "credentials": "credentials", "sensitive": "send", "
             "unclear": "system"}
 
 from . import allow_all as _allow_all  # noqa: E402  (at the end: allow_all reads this module lazily)
+from . import guest_field as _guest_field  # noqa: E402

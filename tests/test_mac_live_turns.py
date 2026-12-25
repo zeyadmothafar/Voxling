@@ -57,7 +57,7 @@ def talk(monkeypatch):
     """Run one conversation: ``await steps(h, guide)`` after it is listening."""
     detector = Detector()
     monkeypatch.setattr(live, "SmartDetector", lambda: detector)
-    for name, value in (("TRANSCRIPT_GAP_S", .03), ("TURN_END_S", .06), ("REPLY_S", .15), ("REPLY_GRACE_S", .15)):
+    for name, value in (("TRANSCRIPT_GAP_S", .03), ("TURN_END_S", .06), ("REPLY_S", .15), ("REPLY_GRACE_S", .15), ("WORDS_WAIT_S", .03)):
         monkeypatch.setattr(live, name, value)
 
     def run(steps, language="English", backend=None):
@@ -246,17 +246,75 @@ def test_you_did_not_answer_brings_back_the_question(talk):
     talk(steps)
 
 
-def test_a_wrong_looking_start_is_played_when_the_words_do_not_settle_it(talk, monkeypatch):
-    monkeypatch.setattr(live, "HOLD_MAX_S", .05)
-
+def test_a_name_in_another_script_inside_the_right_language_is_played(talk):
     async def steps(h, guide):
         h.backend.push(said("How is my friend called?"))
-        h.backend.push(reply("محمد"))
+        h.backend.push(reply("Your friend is called محمد"))
         h.backend.push(LiveEvent("audio", audio=b"name"))
+        h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: h.speaker.played == [b"name"])
+        await settled(h)
         assert h.backend.texts == []
 
     talk(steps)
+
+
+def test_a_whole_short_turn_in_another_language_is_never_played(talk):
+    async def steps(h, guide):
+        h.backend.push(said("Can you see it?"))
+        h.backend.push(reply("نعم"))
+        h.backend.push(LiveEvent("audio", audio=b"wrong"))
+        await asyncio.sleep(.1)
+        assert h.speaker.played == []  # no clock lets it go
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: h.backend.texts)
+        assert "Can you see it?" in h.backend.texts[0]
+        assert h.speaker.played == [] and ("reply", "نعم") not in h.events
+
+    talk(steps)
+
+
+def test_the_language_the_user_asked_to_hear_is_not_wrong(talk):
+    async def steps(h, guide):
+        h.backend.push(said("How do you say thank you very much in Arabic?"))
+        h.backend.push(reply("شكرا جزيلا لك يا صديقي العزيز"))
+        h.backend.push(LiveEvent("audio", audio=b"arabic"))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: h.speaker.played == [b"arabic"])
+        await settled(h)
+        assert h.backend.texts == []
+
+    talk(steps)
+
+
+def test_a_second_wrong_answer_starts_the_session_again_and_a_third_is_told(talk):
+    class Renews(Backend):
+        def __init__(self):
+            super().__init__()
+            self.renewed = []
+
+        def renew(self, system, language=""):
+            self.renewed.append((system, language))
+            self.push(LiveEvent("reconnecting"))
+            self.push(LiveEvent("ready", fresh=True))
+            return True
+
+    async def steps(h, guide):
+        h.backend.push(said("Where is the Dock on this screen?"))
+        for n in range(2):
+            h.backend.push(reply(ARABIC))
+            h.backend.push(LiveEvent("audio", audio=b"wrong"))
+            h.backend.push(LiveEvent("turn_complete"))
+            await until(lambda: len(h.backend.texts) == n + 1)
+        (system, language), = h.backend.renewed
+        assert language == "en" and "Speak English for the whole conversation" in system
+        assert "still waiting for the answer" in h.backend.texts[1] and "Where is the Dock" in h.backend.texts[1]
+        h.backend.push(reply(ARABIC))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: ("status", live.WRONG_LANGUAGE) in h.events)
+        assert h.speaker.played == [] and len(h.backend.texts) == 2
+
+    talk(steps, backend=Renews())
 
 
 def test_a_drop_mid_question_restores_it_and_an_answer_is_still_due(talk):

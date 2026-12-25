@@ -39,6 +39,7 @@ PAGES: tuple[tuple[str, str], ...] = (
     ("connections", N_("Connections")),  # tr: settings page name in the side rail: apps such as Notion that Voxling works in
     ("apps", N_("Apps")),  # tr: settings page name in the side rail: where Voxling may act and look, app by app
     ("workflows", N_("Workflows")),  # tr: settings page name in the side rail: saved routines Voxling runs again by name
+    ("people", N_("People")),  # tr: settings page name in the side rail: the people the user invites, with their email addresses
     ("privacy", N_("Privacy")),  # tr: settings page name in the side rail
     ("general", N_("General")),  # tr: settings page name in the side rail
     ("advanced", N_("Advanced")),  # tr: settings page name in the side rail
@@ -102,7 +103,8 @@ COMMAND_POLICY_HELP = {
     "quiet": N_("Commands that only look, such as listing files, run at once; anything that changes something still asks."),
 }
 # Other names a hint may use for a page ("Settings > Your key").
-PAGE_ALIASES: dict[str, str] = {"your key": "models", "key": "models", "your": "models", "models": "models"}
+PAGE_ALIASES: dict[str, str] = {"your key": "models", "key": "models", "your": "models", "models": "models",
+                                "contacts": "people", "people list": "people", "guests": "people"}
 
 ARABIC_DIALECT_CHOICES = (  # settings.arabic_dialect; brain/live/prompt.ARABIC_DIALECTS says how each speaks
     ("match", N_("Match how I speak")),  # tr: Arabic dialect: use the same dialect as the user
@@ -382,7 +384,7 @@ class SettingsWindow(W.Window):
             "conversation": self._build_conversation, "models": self._build_models, "voice": self._build_voice,
             "shortcuts": self._build_shortcuts, "safety": self._build_safety, "privacy": self._build_privacy,
             "connections": self._build_connections, "apps": self._build_apps, "workflows": self._build_workflows,
-            "spending": self._build_spending,
+            "spending": self._build_spending, "people": self._build_people,
             "general": self._build_general, "advanced": self._build_advanced, "about": self._build_about,
         }
         for key, _title in PAGES:
@@ -502,6 +504,8 @@ class SettingsWindow(W.Window):
             self.connections.refresh()
         elif PAGES[row][0] == "workflows":
             self.workflows.refresh()
+        elif PAGES[row][0] == "people":
+            self.people.refresh()  # a job that is running reads the same file
         elif PAGES[row][0] == "apps":
             self.apps.refresh()
 
@@ -1743,6 +1747,13 @@ class SettingsWindow(W.Window):
 
         self.workflows = WorkflowsPage(self, page)
 
+    def _build_people(self) -> None:
+        page = self._new_page("people", tr("People"), tr("The people you invite, with their email addresses. Say a name, "
+                                                         "and Voxling takes the address from here, never a guess."))
+        from .people_page import PeoplePage
+
+        self.people = PeoplePage(self, page)
+
     # ------------------------------------------------------------------ Apps
     def _build_apps(self) -> None:
         page = self._new_page("apps", tr("Apps"), tr("Where Voxling may act, app by app, and what it may see."))
@@ -2650,7 +2661,7 @@ class SettingsWindow(W.Window):
         words = QVBoxLayout()
         words.setSpacing(2)
         words.addWidget(W.label("Voxling", "heading"))
-        self.version = W.label(tr("Version {version}", version=self.ctx.version), "muted", selectable=True)
+        self.version = W.label(W.version_text(self.ctx.version), "muted", selectable=True)
         words.addWidget(self.version)
         words.addWidget(W.label(tr("A voice and screen agent for Windows. Say it, and it is done."), "muted",
                                 wrap=True))
@@ -2763,6 +2774,7 @@ class SettingsWindow(W.Window):
             f"border-radius: {theme.R_CONTROL}px; padding: 8px; }}"
             f"QPlainTextEdit:focus {{ border-color: {p.accent}; }}"
         )
+        self.people.apply_theme()
 
     def refresh(self) -> None:
         """Re-read every control from ``ctx.settings`` without saving anything."""

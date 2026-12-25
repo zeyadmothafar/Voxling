@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<!-- The stand-in Google Calendar of tests/google_page.py in a real browser, for test_google_calendar_real.py: what the
+     page holds comes from there (texts: google_calendar_words.json), this file makes real buttons, radio buttons, fields
+     and addresses of it. A day or a time is read when its field is left; the other fields as they are typed in, and
+     Enter in the guests field makes a guest of what is in it. Nothing here is Google's. -->
+<html><head><meta charset="utf-8"><title>…</title><style>
+body{margin:0;font:13px sans-serif;height:760px;overflow:hidden}
+#grid{position:absolute;left:290px;top:112px;width:940px;height:330px;overflow:auto}
+.i{position:absolute;overflow:hidden;white-space:nowrap}.i[role=button]{background:#e8f0fe}
+.line{position:absolute;width:1px;height:1px;overflow:hidden}
+[role=dialog]{position:absolute;left:0;top:0;background:#fff}
+</style></head><body><div id="grid"></div><div id="page"></div><script>
+const tab = document.body.dataset.tab = "TAB";
+let shown = "", busy = false;
+// One after the other, in the order things happened on the page: what was typed last is known before a button's press.
+let queue = Promise.resolve();
+function ask(what, body) {
+  queue = queue.then(async () => {
+    const r = await fetch("/do/" + what + "?tab=" + tab, {method: "POST", body: JSON.stringify(body || {})});
+    draw(await r.json(), what === "enter");  // Enter in the guests field empties it, though the focus is in it
+  }).catch(() => {});
+  return queue;
+}
+const live = new Map();  // the fields and radio buttons on the page: they stay, only what they hold changes
+function make(i) {
+  const at = `left:${i.rect[0]}px;top:${i.rect[1]}px;width:${i.rect[2]}px;height:${i.rect[3]}px`;
+  let e = document.createElement(i.role === "radio" ? "label" : i.rich ? "div" : i.input ? "input" : i.role === "text" ? "span" : "div");
+  e.className = "i"; e.style = at;
+  if (i.role === "radio") {
+    const r = document.createElement("input");
+    r.type = "radio"; r.name = "choice"; r.checked = i.on; r.onclick = () => ask("press", {n: i.n});
+    live.set(i.name, r);
+    e.append(r, i.name);
+  } else if (i.input) {
+    if (i.rich) {  // the description: a box of rich text as on the real page, which follows what is typed in it
+      e.contentEditable = "true"; e.setAttribute("role", "textbox"); e.style.whiteSpace = "pre-wrap";
+      Object.defineProperty(e, "value", {get() { return e.innerText.replace(/\n$/, ""); }, set(v) { e.textContent = v; }});
+    }
+    e.value = i.value; e.setAttribute("aria-label", i.name);
+    if (i.role === "combobox") e.setAttribute("role", "combobox");
+    e.was = i.value;
+    const tell = () => { if (e.value !== e.was) { e.was = e.value; ask("fill", {key: i.key, value: e.value}); } };
+    if (!i.rich) e.onblur = tell;
+    if (i.typed) e.oninput = tell;  // read as it is typed in, not when it is left
+    // Enter in the description is a new line of it, and nothing more
+    e.onkeydown = (k) => { if (k.key === "Enter" && !i.rich) { e.was = e.value; ask("enter", {key: i.key, value: e.value}); } };
+    live.set(i.name, e);
+  } else {
+    const role = i.within === "listbox" ? "option" : i.within === "tree" ? "treeitem" : i.role;
+    if (i.role !== "text") { e.setAttribute("role", role); e.tabIndex = i.within === "tree" ? -1 : 0; e.onclick = () => ask("press", {n: i.n}); }
+    if (i.id) e.id = i.id;  // Google's own id of the control, as the real page has them (xSaveBu, xCancelBu, xRemRtcBu)
+    if (i.within === "tree") e.onfocus = () => ask("focus", {n: i.n});  // a guest's Remove can show only with the focus on their line
+    if (i.own) {  // a guest's own Remove: the page knows when it has the focus, and hears Enter on it as any button does
+      e.onfocus = () => ask("focus", {n: i.n});
+      e.onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); ask("enter", {n: i.n}); } };
+    }
+    if (i.event) {  // the line for screen readers, then what the box shows, as on the real page
+      const line = document.createElement("div"); line.className = "line"; line.textContent = i.name;
+      const box = document.createElement("div"); box.setAttribute("aria-hidden", "true"); box.textContent = i.box;
+      e.append(line, box);
+    } else if (i.icon) { e.setAttribute("aria-label", i.name); e.textContent = "•"; }
+    else e.textContent = i.name;
+  }
+  return e;
+}
+function draw(s, force) {
+  document.title = s.title;
+  document.documentElement.lang = s.lang; document.documentElement.dir = s.dir;
+  if (location.pathname + location.search !== s.path) history.pushState(null, "", s.path);
+  const same = JSON.stringify(s.items.map(i => i.input || i.role === "radio" ? [i.role, i.name] : i));
+  if (same === shown) {
+    for (const i of s.items) {
+      const e = live.get(i.name);
+      if (e && i.input && (force || e !== document.activeElement) && e.value !== i.value) e.value = e.was = i.value;
+      if (e && i.role === "radio") e.checked = i.on;
+    }
+  } else {
+    shown = same;
+    const grid = document.getElementById("grid"), page = document.getElementById("page");
+    // A field that is on the page before and after stays the very same one: it keeps the focus and what is typed in it.
+    const kept = new Map();
+    for (const i of s.items) { const e = live.get(i.name); if (i.input && e && e.parentNode === page) kept.set(i.name, e); }
+    live.clear();
+    const top = grid.scrollTop; grid.replaceChildren();
+    for (const child of [...page.children]) if (![...kept.values()].includes(child)) child.remove();
+    let into = page;
+    const lists = {};  // the guests are items of a tree, what is offered under the field options of a list
+    for (const i of s.items) {
+      if (i.dialog) { into = document.createElement("div"); into.setAttribute("role", "dialog");
+                      into.setAttribute("aria-label", i.name); into.box = i.rect;  // a box of its own, as on the real page
+                      into.style = `left:${i.rect[0]}px;top:${i.rect[1]}px;width:${i.rect[2]}px;height:${i.rect[3]}px`;
+                      page.append(into); continue; }
+      const old = into === page ? kept.get(i.name) : null;
+      if (old) { live.set(i.name, old); if ((force || old !== document.activeElement) && old.value !== i.value) old.value = old.was = i.value;
+                 continue; }
+      const e = make(i);
+      if (into.box) { e.style.left = i.rect[0] - into.box[0] + "px"; e.style.top = i.rect[1] - into.box[1] + "px"; }
+      if (i.within) {
+        if (!lists[i.within]) { lists[i.within] = document.createElement("div"); lists[i.within].setAttribute("role", i.within);
+                                lists[i.within].setAttribute("aria-label", i.within === "tree" ? "Guests invited to this event." : "Suggestions");
+                                into.append(lists[i.within]); }
+        lists[i.within].append(e);
+      } else if (i.event) { e.style.left = i.rect[0] - 290 + "px"; grid.append(e); } else into.append(e);
+    }
+    grid.scrollTop = top;
+  }
+  // The guests and the place are combo boxes that open a list, as on the real page: each says whether its list is open.
+  for (const i of s.items) {
+    const e = live.get(i.name);
+    if (e && i.input && (i.expanded === true || i.expanded === false)) {
+      e.setAttribute("aria-haspopup", "listbox"); e.setAttribute("aria-expanded", String(i.expanded));
+    }
+  }
+  if (s.loading || s.waits) setTimeout(() => ask("look"), 250);  // ... or the page is to draw itself anew in a while
+}
+ask("look");
+</script></body></html>

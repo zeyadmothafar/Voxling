@@ -85,13 +85,24 @@ class LiveEventsRecorder:
     def notice(self, level, message, hint=""):
         self.notices.append((level, message, hint))
 
+    @staticmethod
+    def _button(request, approved):
+        """The recorder stands for the pill and for the guest card: a yes to a card is the press of its Yes button,
+        which leaves the card's own mark (``ui.guest_card``), and without which the skill invites nobody."""
+        from voxling.core import guest_card
+
+        card = guest_card.of(request)
+        if approved and card is not None:
+            guest_card.press(str(card.get("token") or ""))
+        return approved
+
     async def confirm(self, request):
         self.confirms.append(request)
         if self.answer is not None:
-            return self.answer
+            return self._button(request, self.answer)
         self.pill = asyncio.get_running_loop().create_future()
         try:
-            return await self.pill
+            return self._button(request, await self.pill)
         except asyncio.CancelledError:
             self.pill_cancelled += 1
             raise
@@ -208,6 +219,12 @@ def make(*, mode="background", checker_turns=None, coordinate_space="pixels", ec
     session.tools.confirm_grace_s = 0.05
     return SimpleNamespace(session=session, s=s, clock=clock, ev=ev, backend=backend, mic=mic, speaker=speaker,
                            cap=cap, shell=shell, inp=inp, els=els, checker=checker, brain=brain, deps=deps)
+
+
+def nobody_for_jobs(h) -> None:
+    """Nobody can do the request without the voice (no job worker, no planner): the notes to a silent voice are all
+    there is, as with "Show me how", a spending limit or the setting off. With somebody, see test_live_silent.py."""
+    h.deps.brain = None
 
 
 async def until(cond, timeout: float = 3.0) -> None:
@@ -669,8 +686,11 @@ def test_silent_first_request_gets_one_retry_then_a_fresh_idle_period(kind, capl
         assert h.ev.usages[-1]["silence_left_s"] is None
         assert secret not in REPLY_TEXT
         h.clock.advance(14)
+        await h.session.tick()  # no answer to the note: were the words a request? Not these, so nothing starts
+        await until(h.session._taking_over.done)
         await h.session.tick()
         await asyncio.sleep(0)
+        assert not h.brain.runs
         assert h.session.running and h.ev.state_names[-1] == "listening"
         assert h.ev.notices[-1][0] == "warn" and h.backend.texts.count(REPLY_TEXT) == 1
         h.clock.advance(20.1)
@@ -1059,6 +1079,7 @@ def test_slow_tools_get_one_reminder_even_after_the_stall_deadline():
 
     async def main():
         h = make()
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)
         h.deps.decider = lambda: judge
         h.session.nudge_s = 0.04
@@ -1112,6 +1133,7 @@ def test_an_old_tool_result_never_prompts_after_the_user_takes_over(change):
 def test_turn_end_judge_waits_for_playback_and_does_not_recheck_after_quiet():
     async def main():
         h = make()
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)
         h.deps.decider = lambda: judge
         await h.session.start()
@@ -1207,6 +1229,7 @@ def test_a_model_that_goes_quiet_mid_sentence_is_checked_and_reminded():
     """The model said half a sentence ("Finding the") and then nothing: no tool call, no end of turn."""
     async def main():
         h = make()
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)
         h.session.d.decider = lambda: judge
         await h.session.start()

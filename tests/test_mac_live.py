@@ -50,6 +50,7 @@ class Harness:
         monkeypatch.setattr(live, "MicStream", make_mic)
         monkeypatch.setattr(live, "SpeakerStream", lambda: self.speaker)
         monkeypatch.setattr(live, "EchoGuard", lambda: EchoGuard(mode="headphones"))
+        monkeypatch.setattr(live, "make_judge", lambda: None)  # tests/test_mac_sounds.py has them
 
     def guide(self, capture=None, key=KEY, language="French", dialect="match", provider="gemini"):
         return live.LiveGuide(

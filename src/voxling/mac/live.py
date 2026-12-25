@@ -16,13 +16,16 @@ from ..brain.live.prompt import (
     LANGUAGE_NAMES, DialectTrack, asked_language, language_code, language_name, language_rule,
     named_languages, spoken_language,
 )
+from ..brain.live.spoken import SpokenWords
 from ..brain.stall import run_blocking, within
 from ..core import spending
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt
 from ..core.types import Frame, ProviderError
 from ..voice.echo import EchoCanceller, SmartDetector
+from ..voice.judge import make_judge
 from ..voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
+from .sounds import Sounds, asks
 
 SILENCE_S = 60.0
 DURATION_S = 600.0
@@ -38,10 +41,11 @@ TURN_END_S = 2.0  # words heard, none new for this long, yet the room still soun
 TURN_END_HOLD_S = 6.0
 REPLY_S = 8.0
 REPLY_GRACE_S = 12.0
-HOLD_MAX_S = 2.0  # a reply that may start in the wrong language waits this long at most
+WORDS_WAIT_S = 1.0  # audio whose words have not come at all is let go after this long
 REPLY_NUDGE = "[Voxling] Please answer the user's most recent request. If you did not hear it, ask them to repeat it."
 STOPPED = N_("Conversation stopped.")
 NO_ANSWER = N_("No answer yet. Check your internet connection and try again.")
+WRONG_LANGUAGE = N_("Voxling kept answering in the wrong language, so you didn't hear it.")
 NOT_HEARD = N_("I could not hear that. Please say it again.")
 LIVE_PROVIDERS = {"gemini": "Gemini Live", "openai": "OpenAI Realtime"}
 LANGUAGE_CODES = {name.casefold(): code for code, name in LANGUAGE_NAMES.items()}
@@ -104,7 +108,7 @@ class LiveGuide:
         self._spoken = ""
         self._asked_language = ""
         self._content_language = ""
-        self._language_question = False
+        self._may_speak: frozenset[str] = frozenset()  # other languages the user asked to hear
         self._english_replies = 0
         self._stop_requested = threading.Event()
         self._wake_stop: Callable[[], None] | None = None
@@ -133,11 +137,26 @@ class LiveGuide:
         self._turn_said = ""
         self._spoken_over = False  # a new line was settled while this turn was open
         self._drop_audio = False
-        self._drift_fixes = 0
-        self._drift_hold = False
+        self._drift_notes = 0  # turns in the wrong language since the last right answer
+        self._renewed = self._renewing = False  # the session was (is being) started again with the language pinned
+        self._words_late = False  # this turn's audio came without words
         self._owed = False  # the next turn must answer the question itself
         self._held: list[bytes] = []
         self._held_at: float | None = None
+        self._reply = ""
+        self._speaking = False
+        self._last_said = ""
+        self._system = ""
+        # Set for the conversation by ``_conversation``.
+        self._backend: LiveBackend | None = None
+        self._speaker: SpeakerStream | None = None
+        self._echo: EchoGuard | None = None
+        self._detector: SpeechDetector | SmartDetector | None = None
+        self._judge = None
+        self._voice_waits = False  # the voice is paused while a sound over it is judged
+        self._notes: set[asyncio.Task] = set()
+        self._sounds = Sounds(self)
+        self._words = SpokenWords(None, self._show_words, lambda: asyncio.get_running_loop().time())
 
     def stop(self) -> None:
         """Request shutdown from any thread, including before run() starts."""
@@ -243,6 +262,7 @@ class LiveGuide:
             canceller = EchoCanceller()
             if canceller.start():
                 echo.canceller = mic.processor = speaker.echo_sink = canceller
+        echo.judge = make_judge()  # words or a cough
         try:
             detector = SmartDetector()
         except (OSError, ImportError, ValueError):
@@ -267,7 +287,7 @@ class LiveGuide:
         if self._stop_requested.is_set():
             return STOPPED
         spending.set_conversation(time.time())
-        system = GUIDE_PROMPT + "\n" + language_rule(self._language_code, self._dialect.fixed)
+        system = self._system = GUIDE_PROMPT + "\n" + language_rule(self._language_code, self._dialect.fixed)
         if hasattr(backend, "restore_note"):
             backend.restore_note = self._restore_note
         try:
@@ -288,6 +308,9 @@ class LiveGuide:
         if self._stop_requested.is_set():
             return STOPPED
 
+        self._backend, self._speaker, self._echo, self._detector = backend, speaker, echo, detector
+        self._judge = getattr(echo, "judge", None)
+        self._words.follow(getattr(speaker, "voice_position", None))
         started = self._last_activity = asyncio.get_running_loop().time()
         self._disconnected_at = started
         workers = {
@@ -328,10 +351,31 @@ class LiveGuide:
                     current_generation = generation
                     echo.reset()
                     detector.reset()
+                    if self._judge is not None:
+                        self._judge.reset()
                 audio = echo.process(pcm, *speaker.echo_reference())
-                change = detector.feed(audio)
                 now = loop.time()
-                if echo.heard_user or change == "start":
+                judge = self._judge if self._judge is not None and self._judge.active else None
+                held_back = False
+                if judge is not None:
+                    # Until it is known whether this is a voice or a cough, the service gets silence.
+                    heard = judge.feed(audio, voice=self.voice_queued(), strict=self.answering)
+                    audio, held_back = heard.out, heard.held_back
+                    if heard.speech:
+                        if not self._sounds.begin(now):
+                            self._barge_in(speaker)
+                    elif self._sounds.waits:
+                        if judge.sounding:
+                            self._sounds.still_sounding(now)
+                    else:
+                        if heard.other or (self._voice_waits and not heard.pause):
+                            echo.shut()
+                        if heard.pause:
+                            self.hold_voice()
+                        else:
+                            self.resume_voice()
+                change = None if held_back and not detector.speaking else detector.feed(audio)
+                if judge is None and (echo.heard_user or change == "start"):
                     self._barge_in(speaker)
                 if change in ("start", "end"):
                     self._speech(change == "start", now)
@@ -399,8 +443,7 @@ class LiveGuide:
     def _note_input(self, line: str) -> str:
         if not line:
             return ""
-        self._language_question = keep_language.language_question(line)
-        self._drift_fixes = 0
+        self._may_speak = keep_language.may_speak(line, self._may_speak)
         if not self._spoken:
             self._spoken = spoken_language(line)
         self._dialect.hear(line)
@@ -411,62 +454,144 @@ class LiveGuide:
             return f"[Voxling] The user asked to be spoken to in {self._reply_language()}. Keep speaking it."
         reply = self._reply_code()
         self._content_language = next((code for code in named_languages(line) if code != reply), "")
-        if self._content_language and not self._language_question:
+        if self._content_language and not keep_language.language_question(line):
             return keep_language.content_note(self._content_language, self._reply_language())
         return ""
 
-    def _drift_watched(self) -> bool:
-        return (
-            not self._drop_audio and not self._language_question
-            and self._drift_fixes < keep_language.DRIFT_FIXES and bool(self._reply_code())
-        )
-
-    def _drifted(self) -> str:
+    def _drifted(self, *, ended: bool = False) -> str:
         """The language this turn is wrongly spoken in, or an empty string."""
-        spoken = keep_language.spoken_part(self._turn_said)
-        if not self._drift_watched() or keep_language.letters(spoken) < keep_language.DRIFT_LETTERS:
+        if self._drop_audio:
             return ""
-        found, pinned = spoken_language(spoken), self._reply_code()
-        if not found or found == pinned or keep_language.same_script_family(found, pinned):
-            self._drift_hold = False
-            return ""
-        return found
+        return keep_language.wrong_language(self._turn_said, self._reply_code(), allowed=self._may_speak, ended=ended)
 
     def _language_unsure(self) -> bool:
-        """The reply may be starting in the wrong language, so it waits for more words."""
-        if not self._drift_watched():
+        """The reply's audio waits: no words of it have come yet, or they may begin in the wrong language."""
+        code = self._reply_code()
+        if self._drop_audio or not code:
             return False
-        spoken, pinned = keep_language.spoken_part(self._turn_said), self._reply_code()
-        return keep_language.other_script(spoken, pinned) or (
-            self._drift_hold and spoken_language(spoken) != pinned
-        )
+        if not self._turn_said.strip():
+            return not self._words_late
+        return keep_language.may_be_wrong(self._turn_said, code, allowed=self._may_speak)
 
     async def _correct_language(self, backend: LiveBackend, speaker: SpeakerStream, found: str, now: float) -> None:
-        """Cut the wrong-language reply off and ask for the answer again, with the user's own question."""
-        self._drift_fixes += 1
-        self._drift_hold = True
-        self._silence(speaker)
-        self._turn_said = ""
+        """A turn in the wrong language is never played. A note asks for the answer again; after a second such turn the
+        session starts again with the language pinned, and if that fails too the user is told."""
+        self._drift_notes += 1
+        self._silence(speaker, cut=True)
+        self._turn_said, self._reply = "", ""
         self._owed = bool(self._question)
         self._reply_at, self._nudged = now, False
-        cut = getattr(backend, "cut_reply", None)  # Gemini stops by itself when a note comes in
-        if callable(cut):
-            cut()
-        note = keep_language.drift_note(found, self._reply_language(), self._question)
-        await within(backend.send_text(note), SEND_S)
+        unheard = getattr(backend, "drop_reply", None)
+        if callable(unheard):
+            unheard()  # a session started again is not told these words as something Voxling said
+        code, language = self._reply_code(), self._reply_language()
+        renew = getattr(backend, "renew", None)
+        if self._drift_notes > keep_language.NOTES and not self._renewed and callable(renew):
+            system = self._system.replace(language_rule(self._language_code, self._dialect.fixed),
+                                          language_rule(code, self._dialect.fixed))
+            if renew(system, code):
+                self._renewed = self._renewing = True
+                return
+        if self._renewed or self._drift_notes > keep_language.NOTES_ONLY:
+            self._reply_at = None
+            self._on_event("status", WRONG_LANGUAGE)
+            return
+        stop = getattr(backend, "cut_reply", None)  # Gemini stops by itself when a note comes in
+        if callable(stop):
+            stop()
+        await within(backend.send_text(keep_language.drift_note(found, language, self._question)), SEND_S)
 
-    def _silence(self, speaker: SpeakerStream) -> None:
+    def _silence(self, speaker: SpeakerStream, *, cut: bool = False) -> None:
         """Stop the voice now, and drop what is left of the model's turn."""
         self._held, self._held_at = [], None
-        if speaker.playing or speaker.pending_ms() > 0:
+        self._voice_waits = False
+        if cut or self.voice_queued():
             speaker.flush()
+        self._words.finish(cut=True)
         if self._turn_open:
             self._drop_audio = True
 
     def _barge_in(self, speaker: SpeakerStream) -> None:
         """The user talks over the reply: stop it here, before the provider notices."""
-        if self._held or speaker.playing or speaker.pending_ms() > 0:
+        if self._held or self.voice_queued():
             self._silence(speaker)
+
+    # What ``Sounds`` needs of the conversation.
+
+    @property
+    def answering(self) -> bool:
+        """An answer is being made, or due: a cough must not cut it."""
+        return self._turn_open or self._reply_at is not None
+
+    @property
+    def question(self) -> str:
+        return self._question
+
+    def reply_code(self) -> str:
+        return self._reply_code()
+
+    def asked_something(self) -> bool:
+        return asks(self._last_said + " " + self._turn_said)
+
+    def voice_queued(self) -> bool:
+        return self._speaker.playing or self._speaker.pending_ms() > 0
+
+    def hold_voice(self) -> bool:
+        """Pause the voice (again: a pause ends by itself after a while). False: this speaker can't."""
+        hold = getattr(self._speaker, "hold", None)
+        if hold is None:
+            return False
+        self._voice_waits = bool(hold()) or self._voice_waits
+        return True
+
+    def resume_voice(self) -> None:
+        if self._voice_waits:
+            self._voice_waits = False
+            self._speaker.resume()
+
+    def stop_voice(self) -> None:
+        """There were words: the rest of the answer is dropped."""
+        if self._turn_open or self.voice_queued():
+            self._silence(self._speaker)
+
+    def forget_sound(self) -> None:
+        """It was not the user: the voice goes on, and nothing the user said waits for an answer."""
+        self._echo.shut()
+        if self._judge is not None:
+            self._judge.forget()
+        self._detector.reset()
+        self._local_speech = self._remote_speech = False
+        self._unheard_at = None
+        self._voice_waits = False
+        self._speaker.resume()
+
+    def keep_heard(self) -> tuple[str, str]:
+        """The service cut the answer, but the voice goes on to its last whole word: (heard, what came after it)."""
+        full = " ".join(self._reply.split())
+        kept = self._words.cut_off(getattr(self._speaker, "keep", None))
+        if kept is None or not full.startswith(kept):
+            return full[-160:], ""
+        self._reply = kept + " "
+        return kept[-160:], " ".join(full[len(kept):].split()[:12])
+
+    def ask(self, note: str) -> None:
+        """A note to the model, from a place that can't wait for it."""
+        async def send() -> None:
+            try:
+                await within(self._backend.send_text(note), SEND_S)
+            except Exception:
+                pass  # the reply that does not come is noticed like any other
+
+        task = asyncio.create_task(send())
+        self._notes.add(task)
+        task.add_done_callback(self._notes.discard)
+
+    def _show_words(self, line: int, text: str, spoken: int, final: bool) -> None:
+        """``SpokenWords``: this much of the line has been heard."""
+        if line < 0:
+            self._words.follow(None)  # it went wrong: whole sentences from now on
+        elif text[:spoken].strip():
+            self._on_event("reply", " ".join(text[:spoken].split()))
 
     def _speech(self, started: bool, now: float, local: bool = True) -> None:
         """A speech detector (this Mac's, or the provider's) heard the user start or stop."""
@@ -510,27 +635,33 @@ class LiveGuide:
         self._reply_at = self._unheard_at = self._turn_end_at = None
 
     def _play(self, pcm: bytes, speaker: SpeakerStream, now: float) -> bool:
-        if self._language_unsure() and (self._held_at is None or now - self._held_at < HOLD_MAX_S):
+        if self._language_unsure():
             self._held.append(pcm)
             if self._held_at is None:
                 self._held_at = now
-            return False
+            # Words that look wrong are never let go by the clock: more of them, or the turn's end, decide.
+            if self._turn_said.strip() or now - self._held_at < WORDS_WAIT_S:
+                return False
+            self._words_late = True
+            return self._release(speaker)
         self._release(speaker)
-        speaker.play(pcm)
+        self._words.play(speaker, pcm)
         return True
 
     def _release(self, speaker: SpeakerStream) -> bool:
         held, self._held, self._held_at = self._held, [], None
         for pcm in held:
-            speaker.play(pcm)
+            self._words.play(speaker, pcm)
+        if held and self._sounds.waits:
+            self.hold_voice()
         return bool(held)
 
     def _turn_over(self, now: float, interrupted: bool) -> bool:
         """The model's turn ended. True when the question it owed an answer to still has none."""
         said = keep_language.spoken_part(self._turn_said)
         heard, spoken_over = self._turn_open and not self._drop_audio, self._spoken_over
-        self._turn_open = self._drop_audio = self._spoken_over = False
-        self._turn_said = ""
+        self._turn_open = self._drop_audio = self._spoken_over = self._words_late = False
+        self._turn_said, self._last_said = "", said or self._last_said
         if interrupted and spoken_over and self._reply_at is None:
             self._reply_at = now  # the line that interrupted is still to be answered
         if self._reply_at is not None:
@@ -538,7 +669,8 @@ class LiveGuide:
         if interrupted or not heard:
             self._answered, self._question = self._question or self._answered, ""
             return False
-        self._drift_hold = False
+        if said:
+            self._drift_notes, self._renewed = 0, False  # an answer in the right language
         if self._spoken == "en" and spoken_language(said) == "en":
             self._english_replies += 1
         owed, self._owed = self._owed, False
@@ -560,100 +692,140 @@ class LiveGuide:
 
     async def _receive(self, backend: LiveBackend, speaker: SpeakerStream) -> str:
         loop = asyncio.get_running_loop()
-        reply = ""
-        speaking = False
         async for event in backend.events():
             if self._stop_requested.is_set():
                 return STOPPED
-            kind, now = event.kind, loop.time()
-            if kind == "transcript_in":
-                if event.text:
-                    self._heard(now)
-                    self._input = (self._input + event.text)[-4000:]
-                    self._on_event("heard", " ".join(self._input.split()))
-                if event.final:
-                    line, self._input = " ".join(self._input.split()), ""
-                    self._on_event("final_input", line)
-                    note = self._note_input(line)
-                    self._settle(line, now)
-                    send_context = getattr(backend, "send_context", None)
-                    if note and send_context is not None and self._connected:
-                        await within(send_context(note), SEND_S)
-            elif kind == "transcript_out":
-                if event.text and not self._drop_audio:
-                    self._replying(now)
-                    self._turn_said = (self._turn_said + event.text)[-4000:]
-                    if found := self._drifted():
-                        reply, speaking = "", False
-                        await self._correct_language(backend, speaker, found, now)
-                        continue
-                    if self._held and not self._language_unsure() and self._release(speaker) and not speaking:
-                        speaking = True
-                        self._on_event("status", "Speaking…")
-                    reply = (reply + event.text)[-4000:]
-                    self._on_event("reply", " ".join(reply.split()))
-                if event.final:
-                    reply = ""
-                    if self._turn_said:
-                        self._turn_said += " "
-            elif kind == "audio" and event.audio:
-                if self._drop_audio:
-                    continue
-                self._replying(now)
-                if self._play(event.audio, speaker, now) and not speaking:
-                    speaking = True
-                    self._on_event("status", "Speaking…")
-            elif kind == "activity":
-                self._speech(event.active, now, local=False)
-            elif kind in ("interrupted", "turn_complete"):
-                interrupted = kind == "interrupted"
-                if interrupted:
-                    self._held, self._held_at = [], None
-                    speaker.flush()
-                else:
-                    self._release(speaker)
-                reply, speaking = "", False
-                if self._turn_over(now, interrupted) and self._connected:
-                    note = keep_language.answer_note(self._question, self._reply_language())
-                    await within(backend.send_text(note), SEND_S)
-                self._on_event("status", "Listening…")
-            elif kind == "usage" and event.usage is not None:
-                cost = event.usage.cost_usd()
-                self._book_usage(backend, event.usage, cost)
-                self._cost = round(self._cost + cost, 12)
-                self._on_event("usage", fmt("Estimated cost ${usd}", usd=f"{self._cost:.4f}"))
-                if self._cost >= COST_LIMIT_USD:
-                    return fmt("Conversation ended at the ${usd} estimated cost limit.", usd=f"{COST_LIMIT_USD:.2f}")
-            elif kind == "reconnecting":
-                self._connected = False
-                if self._disconnected_at is None:
-                    self._disconnected_at = now
-                self._chunks.clear()
-                reply, speaking = "", False
-                self._forget_turn()
-                speaker.flush()
-                self._on_event("status", fmt("Reconnecting to {service}.", service=self._service))
-            elif kind == "ready":
-                restoring = self._connection_generation > 0 and not self._connected
-                self._connection_generation += 1
-                self._connected = True
-                self._disconnected_at = None
-                self._last_activity = now
-                self._on_event("status", "Listening…")
-                if restoring and self._question:
-                    self._reply_at, self._nudged = now, False
-                send_context = getattr(backend, "send_context", None)
-                if restoring and not event.fresh and send_context is not None:
-                    note = self._restore_note()
-                    if note:
-                        await within(send_context(note), SEND_S)
-            elif kind == "error":
-                self._provider_error(event.text, event.hint)
-                if not event.retryable:
-                    return N_("Conversation ended.")
-            elif kind == "closed":
+            instead = self._sounds.event(event, loop.time())
+            for each in [event] if instead is None else instead:
+                if reason := await self._handle(each, backend, speaker, loop.time()):
+                    return reason
+            if event.kind == "closed":
                 break
         return fmt("The {service} connection closed.", service=self._service)
+
+    def _said(self, piece: str) -> None:
+        """More words of the reply: shown as they are heard, or at once when the speaker can't tell."""
+        self._reply = (self._reply + piece)[-4000:]
+        if self._words.follows:
+            self._words.say(piece, sum(map(len, self._held)) / 48_000)
+            if not self._language_unsure():
+                self._words.allow()
+        elif not self._language_unsure():
+            self._on_event("reply", " ".join(self._reply.split()))
+
+    def _spoke(self) -> None:
+        if not self._speaking:
+            self._speaking = True
+            self._on_event("status", "Speaking…")
+
+    async def _handle(self, event, backend: LiveBackend, speaker: SpeakerStream, now: float) -> str:
+        """One event from the service. Returns why the conversation ends, or nothing."""
+        kind = event.kind
+        if kind == "transcript_in":
+            if event.text:
+                self._heard(now)
+                self._input = (self._input + event.text)[-4000:]
+                self._on_event("heard", " ".join(self._input.split()))
+            if event.final:
+                line, self._input = " ".join(self._input.split()), ""
+                self._on_event("final_input", line)
+                note = self._note_input(line)
+                self._settle(line, now)
+                send_context = getattr(backend, "send_context", None)
+                if note and send_context is not None and self._connected:
+                    await within(send_context(note), SEND_S)
+        elif kind == "transcript_out":
+            if event.text and not self._drop_audio:
+                self._replying(now)
+                self._turn_said = (self._turn_said + event.text)[-4000:]
+                if found := self._drifted():
+                    self._speaking = False
+                    await self._correct_language(backend, speaker, found, now)
+                    return ""
+                self._said(event.text)
+                if self._held and not self._language_unsure() and self._release(speaker):
+                    self._spoke()
+            if event.final and self._turn_said and not self._drop_audio:
+                self._turn_said += " "
+                self._reply += " "
+        elif kind == "audio" and event.audio:
+            if self._drop_audio:
+                return ""
+            self._replying(now)
+            if self._play(event.audio, speaker, now):
+                self._spoke()
+        elif kind == "activity":
+            if not self._sounds.waits:
+                self._speech(event.active, now, local=False)
+        elif kind in ("interrupted", "turn_complete"):
+            interrupted, wrong = kind == "interrupted", ""
+            if interrupted:
+                self._held, self._held_at = [], None
+                self._voice_waits = False
+                speaker.flush()
+            elif not self._drop_audio and self._turn_said.strip():
+                wrong = self._drifted(ended=True)
+            if not interrupted and not wrong:
+                self._release(speaker)
+                self._words.allow()
+                if self._reply and not self._words.follows and not self._drop_audio:
+                    self._on_event("reply", " ".join(self._reply.split()))
+            self._words.finish(cut=interrupted or bool(wrong) or self._drop_audio)
+            self._speaking = False
+            if wrong:
+                self._turn_open = self._spoken_over = self._words_late = False
+                await self._correct_language(backend, speaker, wrong, now)
+                return ""
+            self._reply = ""
+            if self._turn_over(now, interrupted) and self._connected:
+                note = keep_language.answer_note(self._question, self._reply_language())
+                await within(backend.send_text(note), SEND_S)
+            self._on_event("status", "Listening…")
+        elif kind == "usage" and event.usage is not None:
+            cost = event.usage.cost_usd()
+            self._book_usage(backend, event.usage, cost)
+            self._cost = round(self._cost + cost, 12)
+            self._on_event("usage", fmt("Estimated cost ${usd}", usd=f"{self._cost:.4f}"))
+            if self._cost >= COST_LIMIT_USD:
+                return fmt("Conversation ended at the ${usd} estimated cost limit.", usd=f"{COST_LIMIT_USD:.2f}")
+        elif kind == "reconnecting":
+            self._connected = False
+            if self._disconnected_at is None:
+                self._disconnected_at = now
+            self._chunks.clear()
+            self._speaking = False
+            self._forget_turn()
+            speaker.flush()
+            self._on_event("status", fmt("Reconnecting to {service}.", service=self._service))
+        elif kind == "ready":
+            await self._ready(event, backend, now)
+        elif kind == "error":
+            self._provider_error(event.text, event.hint)
+            if not event.retryable:
+                return N_("Conversation ended.")
+        return ""
+
+    async def _ready(self, event, backend: LiveBackend, now: float) -> None:
+        restoring = self._connection_generation > 0 and not self._connected
+        self._connection_generation += 1
+        self._connected = True
+        self._disconnected_at = None
+        self._last_activity = now
+        self._on_event("status", "Listening…")
+        if restoring and self._question:
+            self._reply_at, self._nudged = now, False
+        if self._renewing:  # started again with the language pinned: the user's question once more
+            self._renewing = False
+            speak = self._reply_language()
+            note = (keep_language.answer_note(self._question, speak) if self._question
+                    else keep_language.report_note(speak))
+            await within(backend.send_text(note), SEND_S)
+            return
+        send_context = getattr(backend, "send_context", None)
+        if restoring and not event.fresh and send_context is not None:
+            note = self._restore_note()
+            if note:
+                await within(send_context(note), SEND_S)
 
     def _forget_turn(self) -> None:
         """The connection dropped: nothing half said or half heard belongs to the next turn."""
@@ -663,7 +835,9 @@ class LiveGuide:
         self._input, self._input_at = "", None
         self._held, self._held_at = [], None
         self._turn_open = self._drop_audio = self._local_speech = self._remote_speech = False
-        self._turn_said = ""
+        self._voice_waits = self._words_late = False
+        self._turn_said = self._reply = ""
+        self._words.finish(cut=True)
         self._reply_at = self._unheard_at = self._turn_end_at = None
 
     async def _watch(self, backend: LiveBackend, speaker: SpeakerStream, started: float) -> str:
@@ -683,11 +857,16 @@ class LiveGuide:
             elif now - self._last_activity >= SILENCE_S:
                 return N_("Conversation ended after a period of quiet.")
             else:
-                if self._held_at is not None and now - self._held_at >= HOLD_MAX_S:
+                if self._held and not self._turn_said.strip() and now - (self._held_at or now) >= WORDS_WAIT_S:
+                    self._words_late = True  # audio with no words at all: nothing to tell its language by
                     self._release(speaker)
-                await self._watch_reply(backend, busy, now)
+                for event in self._sounds.tick(now):
+                    await self._handle(event, backend, speaker, now)
+                if not self._sounds.waits:
+                    await self._watch_reply(backend, busy, now)
             left = min(DURATION_S - (now - started), SILENCE_S - (now - self._last_activity))
-            await asyncio.sleep(max(0.01, min(0.1, left)))
+            self._words.tick()
+            await asyncio.sleep(max(0.01, min(0.05, left)))
 
     async def _watch_reply(self, backend: LiveBackend, busy: bool, now: float) -> None:
         if self._input_at is not None and now - self._input_at >= TRANSCRIPT_GAP_S:

@@ -1682,7 +1682,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert [a.text() for a in tray.mode_menu.actions()] == ["Practice", "In the background", "Use my mouse",
                                                             "Show me how"]
     assert [a.isChecked() for a in tray.mode_menu.actions()] == [False, True, False, False]
-    assert tray.state() == "idle" and tray.tooltip() == "Voxling: idle. Press Ctrl+Win to start talking."
+    assert tray.state() == "idle" and tray.tooltip().splitlines()[0] == "Voxling: idle. Press Ctrl+Win to start talking."
     assert not tray.stop_action.isEnabled()
 
     # state follows the bridge
@@ -1916,6 +1916,32 @@ def test_voice_level_drives_the_orb_only_while_a_conversation_is_on(app, ctx, ke
     assert panel.live.orb.spk.target == pytest.approx(0.6)
     ctx.bridge.liveState.emit("off", "")
     assert panel.live.levels() == (0.0, 0.0) and panel.live.orb.live == "off"
+
+
+def test_words_that_follow_the_voice_are_for_the_orb_only(app, ctx, keep):
+    """A screen reader reads the panel's lines: whole sentences, each once, and not a new text for every word."""
+    panel = Panel(ctx)
+    keep(panel)
+    ctx.bridge.liveState.emit("speaking", "")
+    told = []
+
+    def note() -> None:
+        if not told or told[-1] != panel.captions.accessibleDescription():
+            told.append(panel.captions.accessibleDescription())
+
+    note()
+    text = "Your mail is open. Sara wrote twice today."
+    ctx.bridge.caption.emit("voxling", "Your mail is open.", False)
+    note()
+    for i, ch in enumerate(text + " "):
+        if ch == " ":
+            ctx.bridge.voiceCaption.emit(0, text, i, i == len(text))
+            note()
+    assert panel.captions.lines() == [("voxling", "Your mail is open.", False)]
+    ctx.bridge.caption.emit("voxling", text, True)
+    note()
+    assert panel.captions.lines() == [("voxling", text, True)]
+    assert len(told) == 3, told
 
 
 def test_captions_build_a_short_conversation(app, ctx, keep):
@@ -2176,7 +2202,7 @@ def test_tray_starts_and_ends_a_conversation(app, ctx, keep):
     ctx.settings.interaction = "push"
     ctx.bridge.settingsChanged.emit()
     assert not tray.live_action.isVisible(), "hold to talk has no conversation to start"
-    assert tray.tooltip() == "Voxling: idle. Hold Ctrl+Win to talk."
+    assert tray.tooltip().splitlines()[0] == "Voxling: idle. Hold Ctrl+Win to talk."
 
 
 # --------------------------------------------------------------------------- motion

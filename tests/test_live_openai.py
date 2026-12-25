@@ -449,12 +449,12 @@ def test_audio_backlog_is_bounded_and_keeps_the_newest():
 
         be = OpenAIRealtimeBackend(api_key=KEY, connect=connect)
         await be.connect("", [])
-        for i in range(50):
+        for i in range(100):  # 40 ms each: 4 s
             await be.send_audio(pcm16(640, i))
         queued = [m for m in be._out if m.kind == "audio"]
-        assert sum(m.size for m in queued) <= be.AUDIO_BACKLOG_BYTES + 1920
+        assert be.AUDIO_BACKLOG_BYTES / 2 < sum(m.size for m in queued) <= be.AUDIO_BACKLOG_BYTES + 1920
         last = json.loads(queued[-1].text)["audio"]
-        assert set(np.frombuffer(base64.b64decode(last), dtype="<i2").tolist()) <= {48, 49}
+        assert set(np.frombuffer(base64.b64decode(last), dtype="<i2").tolist()) <= {98, 99}
         await be.close()
 
     run(main())
@@ -1405,3 +1405,32 @@ def test_live_session_drives_the_backend_end_to_end():
         return h, svc, be
 
     run(main())
+
+
+def test_a_reply_to_a_cough_is_cut_before_or_after_it_begins():
+    """The reply is asked for when the sound ends, before anybody knows that there were no words in it."""
+
+    async def main() -> tuple[FakeService, Recorder, list[bool]]:
+        svc = FakeService()
+        be = backend(svc)
+        rec = Recorder(be)
+        await be.connect("", [])
+        svc.ws.push({"type": "input_audio_buffer.committed", "item_id": "u1"},
+                    {"type": "conversation.item.input_audio_transcription.completed", "item_id": "u1", "transcript": "Achoo!"})
+        await until(lambda: "response.create" in svc.ws.types())
+        cut = [be.cut_reply()]  # asked for, not begun
+        await be.send_text("[Voxling] go on")
+        whole = response("r1", audio_delta("a1"), said("Bless you!", "a1"))
+        svc.ws.push(whole[0])
+        await until(lambda: "response.cancel" in svc.ws.types())
+        svc.ws.push(*whole[1:-1], {"type": "response.done", "response": {"id": "r1", "status": "cancelled"}})
+        await until(lambda: svc.ws.types().count("response.create") == 2)
+        svc.ws.push(*response("r2", audio_delta("a2"), said("by paying.", "a2")))
+        await until(lambda: rec.of("turn_complete") and len(rec.of("turn_complete")) == 2)
+        cut.append(be.cut_reply())
+        await be.close()
+        return svc, rec, cut
+
+    _svc, rec, cut = run(main())
+    assert cut == [True, False]
+    assert "".join(e.text for e in rec.of("transcript_out")) == "by paying." and len(rec.of("audio")) == 1

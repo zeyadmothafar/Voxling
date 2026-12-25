@@ -43,6 +43,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter, QPaintEvent, QScreen
 from PySide6.QtWidgets import QWidget
 
+from ..core import guest_card
 from . import glass, i18n, theme
 from . import overlay_win32 as win32
 from .bridge import AppContext
@@ -125,6 +126,7 @@ from .overlay_paint import (
     you_font,
 )
 from .overlay_pill import MARGIN as PILL_MARGIN
+from .overlay_spoken import SpokenBlock, SpokenCaption, fading_box, paint_spoken, spoken_size
 from .overlay_pill import ConfirmPill
 
 log = logging.getLogger("voxling.overlay")
@@ -153,7 +155,7 @@ class _Text(NamedTuple):
     name: str  # "label", "you", "voxling", "say"
     key: int  # Monitor.key of the display it is on
     box: Box  # local DIPs: the glass, as it is drawn this frame
-    block: TextBlock
+    block: TextBlock | SpokenBlock
     opacity: float
     rise: float
 
@@ -224,6 +226,7 @@ class Overlay(QObject):
         self.orb = OrbModel()
         self.orb.allow_all = getattr(getattr(ctx, "settings", None), "allow_all", "off") in ("session", "always")
         self.captions = CaptionModel()
+        self.spoken = SpokenCaption()  # Voxling's words as the voice says them; ``captions`` has them while it can't tell
         self.say = BubbleModel()
         self.ink = InkModel()
         self.capture = CaptureHub(self, source=capture_source, threaded=capture_source is None)
@@ -235,6 +238,7 @@ class Overlay(QObject):
         self._watched: list[QScreen] = []
         self._windows_hidden = True  # every overlay window is hidden from capture
         self._pill: ConfirmPill | None = None
+        self._guest_card = None  # ui.guest_card.GuestCard, made for the first question about an event's guests
         self._hit = None  # the orb's click spot (OrbHitSpot), real windows only
         self.cost = ""  # the conversation's cost so far, the orb's quiet detail ("" when none)
         self._hit_rect: tuple[int, int, int, int] | None = None
@@ -439,6 +443,7 @@ class Overlay(QObject):
             (b.allowAllChanged, self._on_allow_all),
             (b.voiceLevel, self._on_voice),
             (b.caption, self._on_caption),
+            (b.voiceCaption, self._on_voice_caption),
             (b.pointerTarget, self._on_target),
             (b.pointerRelease, self._on_release),
             (b.inkDraw, self._on_ink_draw),
@@ -481,6 +486,11 @@ class Overlay(QObject):
             self._pill.close()
             self._pill.deleteLater()
             self._pill = None
+        if self._guest_card is not None:
+            self._guest_card.hide()
+            self._guest_card.close()  # a question still open on it is answered no
+            self._guest_card.deleteLater()
+            self._guest_card = None
         if self._hit is not None:
             self._hit.hide()
             self._hit.close()
@@ -804,6 +814,7 @@ class Overlay(QObject):
             animate = True if pref == "on" else False if pref == "off" else win32.client_animations_enabled()
         self._animate = bool(animate)
         self.orb.animate = self.captions.animate = self.say.animate = self.ink.animate = self._animate
+        self.spoken.animate = self._animate
         if self._pill is not None:
             self._pill.animate = self._animate
         if self._ctx.settings.theme not in ("light", "dark"):
@@ -873,6 +884,10 @@ class Overlay(QObject):
             self.cost = ""
             if self._hit is not None:
                 self._hit.set_cost("")
+        if str(state) == "connecting":
+            self.spoken.reset(self._clock())  # the new conversation says how its captions come
+        elif str(state) in ("off", "error"):
+            self.spoken.settle(self._clock())
         self._refresh_environment()
         if not self.orb.set_live(str(state), str(label or ""), self._clock()):
             return
@@ -1038,9 +1053,20 @@ class Overlay(QObject):
         return bool(getattr(self._ctx.settings, "live_captions", True)) and self.orb.enabled
 
     def _on_caption(self, who: str, text: str, final: bool) -> None:
-        if not self._captions_on():
+        if not self._captions_on() or (who == "voxling" and self.spoken.on):
             return
         if self.captions.update(str(who), str(text or ""), bool(final), self._clock()):
+            self._wake()
+
+    def _on_voice_caption(self, line: int, text: str, spoken: int, final: bool) -> None:
+        """Voxling's words as the voice says them. Line -1: from now on they come this way (final: no longer)."""
+        now = self._clock()
+        if line < 0:
+            (self.spoken.reset if final else self.spoken.begin)(now)
+        elif not self._captions_on():
+            self.spoken.passed(int(line), int(spoken))
+        else:
+            self.spoken.heard(int(line), str(text or ""), int(spoken), bool(final), now)
             self._wake()
 
     def _on_transcript(self, text: str, final: bool) -> None:
@@ -1090,8 +1116,10 @@ class Overlay(QObject):
             if not enabled:
                 self.say.clear(now)
                 self.captions.clear(now)
+                self.spoken.clear(now)
         if not getattr(self._ctx.settings, "live_captions", True):
             self.captions.clear(now)
+            self.spoken.clear(now)
         self._set_palette(theme.palette(self._ctx.settings.theme))
         self._refresh_environment(force=True)
         self._update_capture()
@@ -1104,6 +1132,7 @@ class Overlay(QObject):
         screen readers hear. Captions and the say card are Voxling's own speech
         and keep their words; each keeps choosing its direction from its text."""
         self._blocks.clear()
+        self.spoken.forget_layouts()
         for w in self._windows.values():
             w.retranslate()
         if self._hit is not None:
@@ -1131,6 +1160,9 @@ class Overlay(QObject):
         if not isinstance(request, dict) or not request.get("id"):
             log.warning("ignored a confirmation request without an id")
             return
+        if guest_card.of(request) is not None:
+            self._ask_guests(request)  # who is invited: a card with every guest and a box for an address, not the pill
+            return
         self._refresh_environment()
         if self._pill is None:
             self._pill = ConfirmPill(self._pal)
@@ -1150,7 +1182,20 @@ class Overlay(QObject):
         self._place_pill()
         self._wake()
 
+    def _ask_guests(self, request: dict) -> None:
+        if self._guest_card is None:
+            from .guest_card import GuestCard
+
+            self._guest_card = GuestCard(self._ctx)
+            self._guest_card.answered.connect(self._on_guests_answered)
+        self._guest_card.ask(request)
+
+    def _on_guests_answered(self, confirm_id: str, approved: bool) -> None:
+        self._ctx.bridge.confirmAnswered.emit(confirm_id, bool(approved))
+
     def _on_confirm_resolved(self, confirm_id: str) -> None:
+        if self._guest_card is not None:
+            self._guest_card.resolved(str(confirm_id))
         if self._pill is not None and self._pill.request_id == str(confirm_id):
             self._pill.dismiss(self._clock())
             self._wake()
@@ -1222,6 +1267,7 @@ class Overlay(QObject):
         self.frames += 1
         wake: Wake = self.orb.advance(now)
         wake = soonest(wake, self.captions.advance(now))
+        wake = soonest(wake, self.spoken.advance(now))
         wake = soonest(wake, self.say.advance(now))
         wake = soonest(wake, self.ink.advance(now))
         if self._pill is not None:
@@ -1359,16 +1405,24 @@ class Overlay(QObject):
             bottom = ay - ORB_D / 2.0 - CAPTION_GAP
             for who in ("voxling", "you"):
                 line = self.captions.line(who)
-                opacity = line.opacity(now)
-                if not line.text or opacity <= 0.0:
+                said = self.spoken.frame(now, min(CAPTION_MAX_W, area[2]) - 2 * CAPTION_PAD_X) if who == "voxling" else None
+                opacity = self.spoken.opacity(now) if said is not None else line.opacity(now)
+                block: TextBlock | SpokenBlock
+                if said is not None:
+                    self._sizes.pop(who, None)
+                    block = said
+                    w, h = spoken_size(said)
+                    if self.spoken.moving(now):
+                        wake = 0.0
+                elif not line.text or opacity <= 0.0:
                     self._sizes.pop(who, None)
                     continue
-                block = self._block(who, line.text, area[2])
-                you = who == "you"
-                size = caption_size(block, you)
-                (w, h), growing = self._grown_size(who, size, opacity < 0.02 and line.fade.target > 0, now)
-                if growing:
-                    wake = 0.0
+                else:
+                    block = self._block(who, line.text, area[2])
+                    size = caption_size(block, who == "you")
+                    (w, h), growing = self._grown_size(who, size, opacity < 0.02 and line.fade.target > 0, now)
+                    if growing:
+                        wake = 0.0
                 box = clamp_box((ax - w / 2.0, bottom - h, w, h), area)
                 for a in avoid_on.get(m.key, []):
                     if boxes_overlap(box, a):  # step up past the pill (or anything else) in the way
@@ -1465,7 +1519,9 @@ class Overlay(QObject):
                 # Capture the caption's full width, not the width it is growing through.
                 full = caption_size(self._texts[name].block, name == "you")
                 cx = phys[0] + phys[2] / 2.0
-                phys = (cx - full[0] * mon.dpr / 2.0, phys[1], full[0] * mon.dpr, full[1] * mon.dpr)
+                # A caption that follows the voice stands on its lower edge and grows up.
+                top = phys[1] + phys[3] - full[1] * mon.dpr if isinstance(self._texts[name].block, SpokenBlock) else phys[1]
+                phys = (cx - full[0] * mon.dpr / 2.0, top, full[0] * mon.dpr, full[1] * mon.dpr)
             self.capture.set_region(name, phys, mon.dpr, interval, level)
             mat = self.capture.material(name)
             clear = self.capture.enabled and mat is not None and mat.dpr == mon.dpr and covers(mat, phys, 1.0)
@@ -1513,11 +1569,15 @@ class Overlay(QObject):
                 continue
             mat = self.capture.material(name)
             pad = GLASS_PAD + 4.0 + CAPTION_RISE
+            said = isinstance(t.block, SpokenBlock)
             items[name] = (
                 grow(t.box, pad),
-                (t.box, id(t.block), round(t.opacity, 3), round(t.rise, 2), mat.version if mat else 0,
-                 round(self._clarity_of(name), 3), self._pal.name),
+                (t.box, t.block.key if said else id(t.block), round(t.opacity, 3), round(t.rise, 2),
+                 mat.version if mat else 0, round(self._clarity_of(name), 3), self._pal.name),
             )
+            words = fading_box(t.box, t.block) if said else None
+            if words is not None:  # a word fading in repaints only itself
+                items["words"] = (words, t.block.fading)
         mp = self._mute_place
         if mp is not None and mp[0] == mon.key:
             fade = self._mute_fade.value(now)
@@ -1636,6 +1696,10 @@ class Overlay(QObject):
             if t is None or t.key != mon.key or not wanted(grow(t.box, GLASS_PAD + CAPTION_RISE)):
                 continue
             placed, clarity = self._placed(name, mon), self._clarity_of(name)
+            if isinstance(t.block, SpokenBlock):
+                paint_spoken(p, t.box, t.block, dark=dark, color=text_color, placed=placed, clarity=clarity,
+                             opacity=t.opacity, rise=t.rise)
+                continue
             if name == "say":
                 paint_say(p, t.box, t.block, pal=self._pal, placed=placed, clarity=clarity, opacity=t.opacity, rise=t.rise)
                 continue

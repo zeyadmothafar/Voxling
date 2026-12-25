@@ -2,7 +2,10 @@
 <!-- A stand-in for Teams' calendar (tests/test_calendar_check_real.py). Control names as in the receipts of
      21 Dec 2026: "Calendar", "Create a new event.", "Go to next day December 22, 2026", "Event icon, X, 10:00 PM
      to 10:30 PM". It opens on the working day (08:00), so late hours are below the visible part.
-     ?today=2026-12-22&view=day|week|workweek&open=chat|calendar&virtual=1&delay=600&dated=0&event=title|day|hh:mm|hh:mm (repeat) -->
+     ?today=2026-12-22&view=day|week|workweek&open=chat|calendar&virtual=1&delay=600&dated=0&event=title|day|hh:mm|hh:mm (repeat)
+     With &act=1 (tests/test_calendar_change_real.py) an event opens: its card, "More options", its page and the
+     "Delete event?" dialog; a second click on a selected event opens its name for editing, as in Teams.
+     &delete=card|menu|page&series=1&guests=mine|late -->
 <html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
 <style>
   body { margin: 0; font: 14px "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden }
@@ -16,6 +19,7 @@
 <nav aria-label="Apps"><button>Activity</button><button>Chat</button><button id="cal">Calendar</button></nav>
 <main id="main"></main>
 <div id="log" role="note" aria-label="touched 0"></div>
+<div id="over"></div>
 <script>
 const q = new URLSearchParams(location.search), H = 80;
 const D = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -25,6 +29,7 @@ const long = d => d.toLocaleDateString("en-US", {month: "long", day: "numeric", 
 const full = d => d.toLocaleDateString("en-US", {weekday: "long", month: "long", day: "numeric", year: "numeric"});
 const clock = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"}`;
 const mins = s => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+let selected = null, told = 0, redraw = () => {};
 const view = q.get("view") || "day", dated = q.get("dated") !== "0", delay = Number(q.get("delay") || 0);
 const events = q.getAll("event").map(e => e.split("|")).map(([title, day, a, b]) => ({title, day, a: mins(a), b: mins(b)}));
 let day = D(q.get("today")), touched = 0;
@@ -55,7 +60,7 @@ function calendar() {
       if (i < 0 || i >= days()) continue;
       if (q.get("virtual") && (e.b / 60 * H < top || e.a / 60 * H > bottom)) continue;
       const b = document.createElement("button");
-      b.className = "event"; b.onclick = touch;
+      b.className = "event"; b.onclick = q.get("act") ? () => openEvent(e, b) : touch;
       b.style = `top:${e.a / 60 * H}px;height:${Math.max(24, (e.b - e.a) / 60 * H)}px;left:${60 + i * w}px;width:${w - 6}px`;
       b.setAttribute("aria-label", `Event icon, ${e.title}, ${clock(e.a)} to ${clock(e.b)}` + (dated && view !== "day" ? `, ${full(D(e.day))}` : ""));
       b.innerHTML = `<span>${e.title}</span>`;
@@ -64,9 +69,74 @@ function calendar() {
   };
   const scroll = document.getElementById("scroll");
   scroll.scrollTop = 8 * H;
+  redraw = draw;
   scroll.onscroll = draw;
   setTimeout(draw, delay);
 }
+// ---- an event that opens (?act=1)
+const over = document.getElementById("over"), main = document.getElementById("main");
+const button = (label, press) => { const b = document.createElement("button"); b.textContent = label; b.onclick = press; return b; };
+const box = (style, role, label, ...kids) => {
+  const d = document.createElement("div"); d.style = "position:fixed;background:#fff;border:1px solid #888;padding:8px;" + style;
+  d.setAttribute("role", role); if (label) d.setAttribute("aria-label", label); d.append(...kids); over.append(d); return d; };
+const line = text => { const p = document.createElement("div"); p.textContent = text; return p; };
+const note = () => document.getElementById("log").setAttribute("aria-label",
+  `left ${events.map(e => `${e.title} ${e.day} ${clock(e.a)}-${clock(e.b)}`).join("; ")} | told ${told}`);
+const shut = () => { over.innerHTML = ""; main.inert = false; };
+const guests = q.get("guests") || "", where = q.get("delete") || "card", del = guests === "mine" ? "Cancel meeting" : "Delete";
+function openEvent(e, b) {
+  shut();
+  if (selected === e) {  // a second click on it: its name opens for editing
+    const r = b.getBoundingClientRect(), name = document.createElement("input");
+    name.value = e.title; name.style = `position:fixed;left:${r.left + 4}px;top:${r.top + 2}px;width:${r.width - 30}px`;
+    name.onkeydown = k => { if (k.key === "Escape") { shut(); } if (k.key === "Enter") { e.title = name.value; shut(); redraw(); note(); } };
+    name.onblur = () => { selected = null; name.remove(); };
+    over.append(name); name.focus(); return;
+  }
+  selected = e;
+  const card = box("left:420px;top:180px;width:300px", "dialog", e.title, line(e.title), line(`${clock(e.a)} - ${clock(e.b)}`));
+  if (q.get("series")) card.append(line("Occurs every Tuesday"));
+  if (guests === "mine") card.append(line("Attendees"), line("Sam"));
+  card.append(button("Edit", () => form(e)));
+  if (where === "card") card.append(button(del, () => remove(e)));
+  card.append(button("More options", () => {
+    const menu = box("left:640px;top:300px", "menu", "");
+    for (const [name, press] of [["Duplicate", shut], ...(where === "menu" ? [[del, () => remove(e)]] : []), ["Print", shut]]) {
+      const m = button(name, press); m.setAttribute("role", "menuitem"); m.style.display = "block"; menu.append(m); }
+  }));
+}
+function remove(e) {
+  if (!q.get("series")) return sure(e, false);
+  const menu = box("left:640px;top:360px", "menu", "");
+  for (const [name, all] of [["This event", false], ["All events in the series", true]]) {
+    const m = button(name, () => sure(e, all)); m.setAttribute("role", "menuitem"); m.style.display = "block"; menu.append(m); }
+}
+function sure(e, all) {
+  over.innerHTML = ""; main.inert = true;  // as a modal dialog does: the page behind it is not read any more
+  const others = guests === "mine" || guests === "late";
+  box("left:380px;top:260px;width:320px", "alertdialog", "", line(others ? "Cancel event? Attendees: 3" : "Delete event?"),
+    button(others ? "Send cancellation" : "Delete", () => {
+      if (others) told++;
+      for (let i = events.length - 1; i >= 0; i--) if (events[i] === e || (all && events[i].title === e.title)) events.splice(i, 1);
+      selected = null; shut(); calendar(); note(); }),
+    button("Cancel", shut));
+}
+function form(e) {
+  shut();
+  const us = s => { const [y, m, d] = s.split("-").map(Number); return `${m}/${d}/${y}`; }, f = {};
+  const read = t => { const m = /^(\d+):(\d\d) (AM|PM)$/.exec(t); return m ? (m[1] % 12 + (m[3] === "PM" ? 12 : 0)) * 60 + Number(m[2]) : NaN; };
+  main.innerHTML = "";
+  for (const [label, value] of [["Add title", e.title], ["Start date", us(e.day)], ["Start time", clock(e.a)], ["End date", us(e.day)], ["End time", clock(e.b)]]) {
+    const i = document.createElement("input"); i.setAttribute("aria-label", label); i.value = value; i.style.display = "block"; f[label] = i; main.append(i); }
+  f["Start time"].oninput = () => {  // the end moves with the start
+    const a = read(f["Start time"].value); if (!isNaN(a)) f["End time"].value = clock((a + e.b - e.a) % 1440); };
+  main.append(button("Save", () => {
+    const [m, d, y] = f["Start date"].value.split("/").map(Number);
+    Object.assign(e, {title: f["Add title"].value, day: iso(new Date(y, m - 1, d)), a: read(f["Start time"].value), b: read(f["End time"].value)});
+    selected = null; calendar(); note(); }), button("Discard changes", () => { selected = null; calendar(); }));
+  if (where === "page") main.append(button(del, () => remove(e)));
+}
+if (q.get("act")) note();
 function chat() { document.getElementById("main").innerHTML = `<h1>Chat</h1><p>${"dummy event, 10:00 PM to 10:30 PM"}</p>`; }
 document.getElementById("cal").onclick = calendar;
 q.get("open") === "chat" ? chat() : calendar();

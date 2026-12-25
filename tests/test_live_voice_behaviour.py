@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from voxling.brain.live.base import LiveEvent
-from voxling.brain.live.prompt import language_rule, spoken_language, system_instruction
+from voxling.brain.live.prompt import language_note, language_rule, spoken_language, system_instruction
 from voxling.brain.live.session import conversation_language
 from voxling.core import spending
 from voxling.core.config import Settings
@@ -56,14 +56,16 @@ def test_auto_follows_the_user_not_the_display_language():
     assert conversation_language(s) == ""  # Auto: the user's own language, not Voxling's English
     s.language = "ar"
     assert conversation_language(s) == "ar"
-    rule = language_rule("", "match", fallback="en")
+    rule = language_rule("", "match")
     assert "Speak the language the user speaks to you" in rule and "Speak English for the whole" not in rule
-    assert "Only if you can't tell yet which language the user speaks, use English." in rule
-    assert "same Arabic dialect the user speaks" in rule  # the dialect rule holds in Auto too
+    # It names no language to fall back on and nothing about Arabic: after a search the model answered in whatever
+    # language the instruction named (22 Dec, scripts/language_probe.py). A note tells it once Arabic is heard.
+    assert "Arabic" not in rule and "if you can't tell yet" not in rule and "dialect you hear from them" in rule
+    assert "same Arabic dialect the user speaks" in language_note("ar", "match")
     assert "summary" in rule and "never read them out as they are" in rule
-    fixed = language_rule("", "egyptian")
-    assert "When the user speaks Arabic, speak Egyptian Arabic every time" in fixed
-    text = system_instruction("background", "", fallback="en")
+    assert "In Arabic, speak Egyptian Arabic every time" in language_note("ar", "egyptian")
+    text = system_instruction("background", "")
+    assert "Arabic" not in text
     assert "in the user's language" in text and "Speak English for the whole" not in text
 
 

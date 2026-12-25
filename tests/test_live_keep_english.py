@@ -75,18 +75,27 @@ def test_english_heard_with_an_arabic_or_other_display_names_nothing_as_before()
     run(main())
 
 
-def test_an_arabic_line_then_an_english_transcript_stays_arabic():
+def test_an_arabic_line_then_an_english_one_names_neither_until_voxlings_answer_tells():
+    """The service once wrote Arabic speech down as English, and an Arabic speaker may really go on in English. The
+    model hears the voice itself: until its answer tells, it is asked for the language it just heard."""
     async def main():
         for display in ("en", "ar"):
             h = make(language="", ui_language=display, arabic_dialect="match")
             await h.session.start()
             await say_line(h, ARABIC)
             assert h.session.reply_language() == "Arabic"
-            # The service writes the next Arabic line down as English: still Arabic, never English.
             await say_line(h, "Can you open it and give me a summary of the table please?")
-            assert h.session.reply_language() == "Arabic", display
+            assert h.session.reply_language() == "", display
             out = await call_tool(h, "say", call_id="s", text="The table has 12 rows.")
-            assert out["answer_in"].startswith("Arabic: tell the user about this in"), display
+            assert out["answer_in"] == "Speak the language the user just spoke to you, whatever language this is in."
+            h.session.note("[Voxling] Still working.")
+            await until(lambda: _notes(h, "[Voxling] Still working"))
+            assert _notes(h, "[Voxling] Still working")[0].endswith("(Speak the language the user just spoke to you.)")
+            # Voxling heard Arabic and answers in it: the English line was the service's transcript.
+            h.backend.push(LiveEvent("transcript_out", text="الجدول فيه اتناشر صف وكلهم عن المبيعات."))
+            h.backend.push(LiveEvent("transcript_out", final=True))
+            h.backend.push(LiveEvent("turn_complete"))
+            await until(lambda: h.session.reply_language() == "Arabic")
             h.session.note("[Voxling] The job finished.")
             await until(lambda: _notes(h, "[Voxling] The job finished"))
             note = _notes(h, "[Voxling] The job finished")[0]
@@ -110,10 +119,9 @@ def test_with_an_english_display_another_language_heard_is_still_followed_then_e
 
 
 def test_the_auto_rule_says_an_accent_is_not_a_language():
-    for fallback in ("", "en", "ar"):
-        assert ACCENT in language_rule("", "match", fallback)
-        assert "Never switch language on your own" in language_rule("", "match", fallback)
-    assert ACCENT in system_instruction("background", "", fallback="en")
+    assert ACCENT in language_rule("", "match")
+    assert "Never switch language on your own" in language_rule("", "match")
+    assert ACCENT in system_instruction("background", "")
     # A language chosen in Settings is pinned by name already: its rule is unchanged.
     assert ACCENT not in language_rule("en") and ACCENT not in language_rule("ar")
 
@@ -198,7 +206,7 @@ def test_the_retry_texts_carry_the_english_reminder():
     from voxling.brain.live import session as live
 
     source = inspect.getsource(live.LiveSession)
-    for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT",
+    for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "OUT_OF_VIEW_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT",
                  "NEXT_TEXT", "STRONG_TEXT"):
         # Sent at once (``_send_text_safe(NAME...``), or built first (``text = NAME.format(...)``) and sent below.
         sent = [line for line in source.splitlines()

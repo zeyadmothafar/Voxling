@@ -157,6 +157,8 @@ class LiveBackend(Protocol):
 
     name: str  # e.g. "gemini-live:gemini-4-live"
     max_fps: float  # the most screen frames per second it accepts
+    # A backend may set ``quick_replies = True``: an answer begins within a second or two, so FIRST_REPLY_S without a
+    # sign of one means that none is coming (``session._first_reply_s``). A chat model on this PC may just be thinking.
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         """Open the conversation. Raises ``ProviderError`` (with a hint) when it cannot."""
@@ -234,6 +236,9 @@ class Speaker(Protocol):
     def level(self) -> float:
         """Loudness of what is playing right now, 0..1."""
 
+    # Optional: ``voice_position() -> (heard_s, end_s)``, how far the queued audio has been heard. With it the orb's
+    # caption shows each word as it is spoken (``spoken.py``).
+
 
 class LiveEvents(Protocol):
     """How the live conversation reaches the UI. Implemented by the controller.
@@ -247,6 +252,11 @@ class LiveEvents(Protocol):
     def voice_level(self, mic: float, speaker: float) -> None: ...
 
     def caption(self, who: str, text: str, final: bool) -> None: ...
+
+    # Optional: ``voice_caption(line, text, spoken, final)``, for a caption that follows the voice. The first ``spoken``
+    # characters of the line have been heard; the rest is only there to be laid out. ``final``: the line is over.
+    # Line -1 (no text) comes first, when the conversation starts; with ``final`` it ends this way of captioning.
+    # ``caption`` still gets every whole sentence.
 
     def live_usage(self, info: dict[str, Any]) -> None: ...
 

@@ -345,6 +345,9 @@ def test_a_different_program_first_on_path_asks_again(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "a"))
     mgr, opened = _manager(_stdio("mytool"))
     try:
+        # The manager connects by itself when it starts: on a busy PC that came after the yes below, and rightly
+        # started the approved program. Let it be refused first.
+        assert mgr.connect("mine").result(10) == programs.NEEDS_YES
         found = mgr.program("mine")
         assert found is not None and os.path.normcase(found.path) == os.path.normcase(str(first))
         assert mgr.approve("mine", found) is not None

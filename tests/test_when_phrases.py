@@ -120,6 +120,8 @@ ENGLISH = [
     (TUE, "at 10 Downing Street tomorrow at 3pm", "Wed 23 Dec 15:00"),
     (TUE, "schedule a one-on-one with Kim on Monday at 11 a.m.", "Mon 28 Dec 11:00"),
     (TUE, "Good morning, I need a meeting tomorrow at 4 p.m. about the second quarter", "Wed 23 Dec 16:00"),
+    (TUE, "tomorrow at 10 p m.", "Wed 23 Dec 22:00"),  # as gemini-4-neon wrote it in a replay
+    (TUE, "tomorrow at 10:30 a m", "Wed 23 Dec 10:30"),
     # the ends of a month and a year
     (NEW_YEARS_EVE, "tomorrow at 3pm", "Fri 01 Jan 15:00"), (NEW_YEARS_EVE, "in 2 hours", "Fri 01 Jan 01:30"),
     (NEW_YEARS_EVE, "tonight at 12", "Fri 01 Jan 00:00"), (NEW_YEARS_EVE, "at 9am", "Fri 01 Jan 09:00"),

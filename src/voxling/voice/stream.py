@@ -6,7 +6,8 @@
 * ``SpeakerStream`` (implements ``Speaker``) plays 24 kHz PCM16 that arrives
   faster than real time. ``play`` only queues; a PortAudio callback drains the
   queue. ``flush`` (the user interrupted) fades out over 8 ms and is silent
-  within one callback.
+  within one callback. ``hold`` pauses it while the conversation decides
+  whether a sound is the user speaking; ``resume`` goes on from the same sample.
 * ``SpeechDetector`` is a small energy-based voice detector for the interface
   (the service runs its own).
 * ``EchoGuard`` keeps Voxling from hearing itself through the speakers: a gate
@@ -492,14 +493,23 @@ class SpeakerStream:
     clicks. ``flush`` keeps only the next 8 ms, fades them out and drops the
     rest. The queue holds at most ``max_seconds``; more is dropped.
 
-    ``play``, ``flush``, ``pending_ms``, ``level`` and ``playing`` may be called
-    from any thread. ``start``/``stop`` are thread-safe; ``stop`` is idempotent.
+    ``hold`` pauses the voice: the next 20 ms fade out, and stay in the queue.
+    ``resume`` (or ``HOLD_MAX_S`` without one, so that a microphone that went
+    away never leaves Voxling mute) plays the same 20 ms again, fading in, and
+    goes on: nothing is lost, and no part of a word is heard twice. What is held
+    back still counts as ``pending_ms``, and not as ``playing``. ``keep`` drops
+    the end of the queue only.
+
+    ``play``, ``flush``, ``hold``, ``resume``, ``keep``, ``pending_ms``, ``level`` and
+    ``playing`` may be called from any thread. ``start``/``stop`` are thread-safe; ``stop`` is idempotent.
     """
 
     BLOCK_MS = 20
     FADE_IN_MS = 5
     FADE_OUT_MS = 8
     TAIL_FADE_MS = 3
+    HOLD_FADE_MS = 20
+    HOLD_MAX_S = 4.0
     ECHO_REFERENCE_S = 0.12  # cover the microphone's capture block and input latency
     AUDIBLE = 33.0  # about -60 dBFS: quieter than this is silence for ``playing``
 
@@ -528,9 +538,14 @@ class SpeakerStream:
         self._q: deque[Any] = deque()
         self._head = 0  # samples already used from self._q[0]
         self._queued = 0
+        self._played_s = 0.0  # seconds of queued audio given to the device since this object was made ...
+        self._played_at = 0.0  # ... and when the last of it was
         self._gain = 0.0  # envelope gain reached at the end of the last sample played
         self._fade_left = 0  # samples of the flush fade-out still to play
         self._fade_step = 0.0
+        self._held_at: float | None = None  # paused since then (``hold``)
+        self._hold_faded = False  # ... and the fade-out has been played: only silence comes out
+        self._fade_in_ms = float(self.FADE_IN_MS)  # the next fade-in's length (longer after a pause)
         self._sound_until = 0.0
         self._level = 0.0
         self._echo_levels: tuple[tuple[float, float], ...] = ()  # (expiry, level) per audible block
@@ -634,6 +649,7 @@ class SpeakerStream:
                 self._q.clear()
                 self._head = 0
                 self._queued = 0
+                self._let_go()
                 if len(kept):
                     self._q.append(kept)
                     self._queued = len(kept)
@@ -642,6 +658,55 @@ class SpeakerStream:
                 else:
                     self._fade_left = 0
                     self._gain = 0.0
+
+    def hold(self) -> bool:
+        """Pause: the voice fades out now and keeps its place. False when nothing is waiting to be played.
+        Called again during a pause, it lasts ``HOLD_MAX_S`` from then on."""
+        with self._q_lock:
+            if self._held_at is None:
+                if not self._queued or self._fade_left > 0:
+                    return False
+                self._hold_faded = self._gain <= 0.0
+            self._held_at = self._clock()
+            return True
+
+    def resume(self) -> None:
+        """Go on after ``hold``, from the sample where the voice began to fade out."""
+        with self._q_lock:
+            self._let_go()
+
+    def _let_go(self) -> None:
+        """No longer paused. Call with ``_q_lock`` held."""
+        if self._held_at is not None:
+            self._held_at = None
+            if self._hold_faded:
+                self._fade_in_ms = float(self.HOLD_FADE_MS)
+            self._hold_faded = False
+
+    def keep(self, position: float) -> None:
+        """Drop what is queued after this place in the voice (seconds, counted as ``voice_position`` does); the last
+        20 ms before it fade out."""
+        np = _np()
+        with self._feed:
+            if self._resampler is not None:
+                self._resampler = _Resampler(self._resampler.src, self._resampler.dst)
+            with self._q_lock:
+                n = max(0, int(round((position - self._played_s) * self._out_rate)))
+                if n >= self._queued:
+                    return
+                kept = self._take(n).copy()
+                self._q.clear()
+                self._head = self._queued = 0
+                if len(kept):
+                    m = min(len(kept), max(1, self._out_rate * self.HOLD_FADE_MS // 1000))
+                    kept[-m:] *= np.linspace(1.0, 0.0, m, dtype="float32")
+                    self._q.append(kept)
+                    self._queued = len(kept)
+
+    @property
+    def held(self) -> bool:
+        """Paused by ``hold``, with the rest of the voice still to come."""
+        return self._held_at is not None and self._queued > 0
 
     @property
     def playing(self) -> bool:
@@ -663,6 +728,16 @@ class SpeakerStream:
     def pending_ms(self) -> float:
         """How much audio is queued and not yet played, in milliseconds."""
         return self._queued * 1000.0 / self._out_rate
+
+    def voice_position(self) -> tuple[float, float]:
+        """(heard, end): seconds of queued audio that have left the speaker since this object was made, and the same
+        count at the end of the queue. ``heard`` stands still while nothing plays; audio dropped by ``flush`` never
+        counts, so ``end`` falls back then. The live caption shows each word when ``heard`` reaches it."""
+        with self._q_lock:
+            played, at = self._played_s, self._played_at
+            end = played + self._queued / self._out_rate
+        under_way = max(0.0, self._latency - max(0.0, self._clock() - at))  # given to the device, not heard yet
+        return max(0.0, played - under_way), end
 
     @property
     def device_format(self) -> tuple[int, int]:
@@ -726,15 +801,41 @@ class SpeakerStream:
             return np.zeros(0, dtype="float32")
         return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
+    def _fading_to_hold(self, frames: int) -> Any:
+        """The samples that fade out as a pause begins, left in the queue; none once they were played.
+        Call with ``_q_lock`` held."""
+        np = _np()
+        if self._hold_faded:
+            return np.zeros(0, dtype="float32")
+        self._hold_faded = True
+        want = min(frames, max(1, self._out_rate * self.HOLD_FADE_MS // 1000))
+        x = self._take(want)
+        if len(x):  # back to the front: ``resume`` starts with them
+            rest = self._q.popleft()[self._head:] if self._q and self._head else None
+            if rest is not None and len(rest):
+                self._q.appendleft(rest)
+            self._head = 0
+            self._q.appendleft(x)
+            self._queued += len(x)
+        return x
+
     def _callback(self, outdata: Any, frames: int, time_info: Any, status: Any) -> None:
         """Runs on the PortAudio thread every 20 ms. Fills ``outdata``; never blocks for long."""
         np = _np()
         try:
             out = np.zeros(frames, dtype="float32")
             with self._q_lock:
-                x = self._take(frames)
+                if self._held_at is not None and self._clock() - self._held_at > self.HOLD_MAX_S:
+                    self._let_go()
+                x = self._fading_to_hold(frames) if self._held_at is not None else self._take(frames)
                 n = len(x)
-                if n:
+                if n and self._held_at is not None:
+                    # Paused: this much fades out, and is still in the queue for ``resume``.
+                    out[:n] = x * np.linspace(self._gain, 0.0, n, dtype="float32")
+                    self._gain, self._fade_left = 0.0, 0
+                elif n:
+                    self._played_s += n / self._out_rate
+                    self._played_at = self._clock() + n / self._out_rate
                     env = np.empty(n, dtype="float32")
                     i = 0
                     if self._fade_left > 0:
@@ -746,9 +847,11 @@ class SpeakerStream:
                             self._gain = 0.0
                         i = m
                     if i < n:
-                        step = 1.0 / max(1, self._out_rate * self.FADE_IN_MS // 1000)
+                        step = 1.0 / max(1.0, self._out_rate * self._fade_in_ms / 1000)
                         env[i:] = np.minimum(1.0, self._gain + step * np.arange(1, n - i + 1))
                         self._gain = float(env[-1])
+                        if self._gain >= 1.0:
+                            self._fade_in_ms = float(self.FADE_IN_MS)
                     out[:n] = x * env
                     if self._queued == 0:
                         # Ran dry (an underrun or the end of a reply): fade the last few ms to zero.
@@ -966,6 +1069,7 @@ class EchoGuard:
         self._effective = ""
         self.refresh(output_name)
         self.canceller = canceller
+        self.judge: Any = None  # a ``judge.SpeechJudge`` for what this guard lets through (``echo.make_echo_parts``)
         self.coupling_db = 0.0  # echo at the mic minus speaker level; starts high (safe) and learns down
         self.aec_coupling_db = 0.0  # the same, for what echo cancellation leaves
         self._aec_stretch_low = self.aec_coupling_db
@@ -984,6 +1088,11 @@ class EchoGuard:
         self._quiet_ms = 0.0
         self._open = True
         self._held_back: deque[bytes] = deque()  # with echo cancellation: chunks not sent while deciding
+
+    def shut(self) -> None:
+        """What opened the gate was not the user (``judge``): close it now, not after ``CLOSE_MS``. Voxling's voice
+        goes on, and what is left of its echo must not come through as the rest of that sound."""
+        self._held, self._loud, self._quiet_ms = False, 0, 0.0
 
     @property
     def cancelling(self) -> bool:

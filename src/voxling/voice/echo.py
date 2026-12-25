@@ -271,6 +271,12 @@ class SileroVad:
         self._c = np.zeros(128, "float32")
         self._ctx = np.zeros(self.CONTEXT, "float32")
 
+    @property
+    def memory(self) -> Any:
+        """What the network keeps from one window to the next (128 numbers), after the last one: ``judge`` reads
+        from it what kind of sound it hears."""
+        return self._h
+
     def __call__(self, window: Any) -> float:
         """``window``: 512 float samples in -1..1. Returns 0..1."""
         np = _np()
@@ -369,8 +375,9 @@ class SmartDetector:
 def make_echo_parts(settings: Any, *, sd: Any = None) -> tuple[Any, Any, Any]:
     """(MicStream, SpeakerStream, EchoGuard) for a conversation, joined by an echo canceller when
     ``settings.live_echo_cancel`` is on and the output is not headphones (``settings.live_speaker``, or the
-    device's name for "auto"). The canceller loads here, so a library that cannot load is logged once and
-    the conversation goes on with the echo guard alone. Opens no device."""
+    device's name for "auto"). The guard carries the conversation's ``judge.SpeechJudge``. The canceller loads
+    here, so a library that cannot load is logged once and the conversation goes on with the echo guard alone.
+    Opens no device."""
     from .stream import EchoGuard, MicStream, SpeakerStream
 
     guard = EchoGuard(getattr(settings, "live_speaker", "auto"), sd=sd)
@@ -380,6 +387,9 @@ def make_echo_parts(settings: Any, *, sd: Any = None) -> tuple[Any, Any, Any]:
         if not canceller.start():
             canceller = None
     guard.canceller = canceller
+    from .judge import make_judge
+
+    guard.judge = make_judge()  # words or a cough: what the guard lets through is judged before it counts
     if canceller is not None:
         log.info("echo cancellation on (output: %s)", guard.output_name or "default")
     else:

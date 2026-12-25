@@ -435,8 +435,9 @@ something that's labelled in an unusual way. Use it only while you watch.
   on your PC with a local model.
 - **Memory:** your preference notes and history stay on your PC. Setup asks
   once whether the AI may use them (yes to start). With **Settings > Privacy >
-  Let the AI use my memory** on, the model in use gets your notes and a short
-  index of recent conversations. Turn it off to keep them from cloud models.
+  Let the AI use my memory** on, the model in use gets your notes, and
+  matching earlier conversations when you refer to one. Turn it off to keep them
+  from cloud models.
 - **History** is saved as ordinary, unencrypted files in
   `%LOCALAPPDATA%\Voxling\`. Turn it off with **Settings > Privacy > Keep a
   history of requests**, or delete it with **Clear history**.

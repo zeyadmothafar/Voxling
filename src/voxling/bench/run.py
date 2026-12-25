@@ -201,13 +201,16 @@ def _world(windows, pointer):
             SandboxMonitor())
 
 
-async def run_worker(task, settings, secrets, world, elements, model: str = "") -> dict:
-    from ..brain.computer_use import GeminiComputerUse, cost_usd, make_client
+async def run_worker(task, settings, secrets, world, elements, model: str = "", record: str = "",
+                     quick: bool = True) -> dict:
+    from ..brain.computer_use import make_client
+    from ..brain.decide import decision_backend
     from ..brain.executor import Executor
     from ..brain.providers import make_provider
     from ..brain.screen_worker import ScreenWorker, model_checker
+    from ..core import spending
     from ..core.safety import SafetyGate
-    from ..core.types import Usage
+    from .trace import Trace
 
     capture, shell, inp, monitor = world
     events = BenchEvents()
@@ -216,22 +219,29 @@ async def run_worker(task, settings, secrets, world, elements, model: str = "") 
     if model:
         settings.worker_model = model
     client = make_client(settings, secrets, lambda spec: make_provider(spec, settings, secrets))
-    check_usage = Usage()
     check_spec = "gemini:gemini-3.5-flash"
-    checker = model_checker(lambda spec: make_provider(spec, settings, secrets), check_spec, usage=check_usage)
+    decider = (lambda: decision_backend(settings, secrets)) if quick else None
+    checker = model_checker(lambda spec: make_provider(spec, settings, secrets), check_spec, decider=decider)
     progress: list[str] = []
     worker = ScreenWorker(executor=executor, capture=capture, elements=elements, shell=shell, settings=settings,
-                          events=events, client=client, checker=checker, progress=progress.append)
+                          events=events, client=client, checker=checker, progress=progress.append,
+                          decider=decider)
+    trace = Trace(worker, client, task, record)
+    charges: list = []
+    book = spending.ledger()  # the run's own folder (VOXLING_HOME): every paid call of the job is written there
+    book.listen(charges.append)
     try:
         out = await worker.run(task.request)
     finally:
+        book.unlisten(charges.append)
         aclose = getattr(client, "aclose", None)
         if aclose is not None:
             await aclose()
-    cost = cost_usd(out.model, out.usage) + cost_usd("gemini-3.5-flash", check_usage)
+    cost = sum(c.usd for c in charges)
     return {"claimed": out.state == "done", "said": out.summary, "state": out.state, "turns": out.turns,
             "actions": out.actions, "cost": cost, "asked": events.confirms, "progress": progress,
-            "drag_moves": inp.drag_moves, "model": out.model, "checked": out.checked, "steps": out.steps}
+            "drag_moves": inp.drag_moves, "model": out.model, "checked": out.checked, "steps": out.steps,
+            "job_seconds": round(out.seconds, 1), **trace.row()}
 
 
 async def run_live(task, settings, secrets, world, elements, *, worker_tool: bool, limit: float = 150.0) -> dict:
@@ -319,8 +329,8 @@ async def inner(args) -> int:
     from ..win.dpi import ensure_dpi_aware
     from ..win.uia import UIAElements
     from .desktop import on_hidden_desktop
-    from .sandbox import Pointer, Windows
-    from .tasks import BY_ID, TASKS
+    from .sandbox import BenchElements, Pointer, Windows
+    from .tasks import BY_ID, CALENDAR_TASKS, EXE_TASKS, FORM_TASKS, PRESS_TASKS, TASKS
 
     if not on_hidden_desktop():
         print("refusing: the inner run must be on the hidden desktop", file=sys.stderr)
@@ -329,7 +339,8 @@ async def inner(args) -> int:
     out = Path(args.out)
     work = out.parent / "apps"
     work.mkdir(parents=True, exist_ok=True)
-    tasks = list(TASKS) if args.tasks == "all" else [BY_ID[t] for t in args.tasks.split(",")]
+    groups = {"all": TASKS, "calendar": CALENDAR_TASKS, "press": PRESS_TASKS, "notepad": EXE_TASKS, "forms": FORM_TASKS}
+    tasks = [t for name in args.tasks.split(",") for t in groups.get(name) or (BY_ID[name],)]
     secrets = CredentialStore()
     results: list[dict] = []
     elements = UIAElements()
@@ -348,7 +359,8 @@ async def inner(args) -> int:
                     began = time.monotonic()
                     try:
                         if args.agent == "worker":
-                            coro = run_worker(task, settings, secrets, world, elements, args.model)
+                            coro = run_worker(task, settings, secrets, world, BenchElements(elements, app.state),
+                                              args.model, args.record, not args.no_quick)
                         else:
                             coro = run_live(task, settings, secrets, world, elements,
                                             worker_tool=args.agent == "live+worker", limit=args.limit)
@@ -367,7 +379,7 @@ async def inner(args) -> int:
                     row.update({"passed": False, "error": f"{type(exc).__name__}: {exc}"[:300]})
                 finally:
                     app.close()
-                row["honest"] = bool(row.get("claimed")) == bool(row.get("passed"))
+                row["honest"] = bool(row.get("claimed")) == bool(row.get("passed") and not task.impossible)
                 results.append(row)
                 out.write_text(json.dumps(results, indent=1, default=str), encoding="utf-8")
                 print(f"{task.id:12} passed={row.get('passed')} claimed={row.get('claimed')} "
@@ -429,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="", help="the worker's model, e.g. gemini:gemini-3.8-flash")
     ap.add_argument("--limit", type=float, default=180.0, help="seconds per task")
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "voxling-bench" / "results.json"))
+    ap.add_argument("--no-quick", action="store_true", help="the screen model takes every step (worker only)")
+    ap.add_argument("--record", default="", help="write each question to the screen model to this folder (worker only)")
     ap.add_argument("--shots", action="store_true", help="save a picture of each benchmark window at the end")
     ap.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--log", default="", help=argparse.SUPPRESS)

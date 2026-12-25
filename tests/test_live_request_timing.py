@@ -13,7 +13,7 @@ from pathlib import Path
 from voxling.brain.live.base import LiveEvent
 from voxling.brain.live.timing import PREFIX, parse
 from voxling.skills.base import FunctionSkill, SkillResult
-from tests.test_live_session import _reminders, make, run, say_line, until
+from tests.test_live_session import _reminders, make, nobody_for_jobs, run, say_line, until
 
 ROOT = Path(__file__).resolve().parents[1]
 SECOND_OF_AUDIO = bytes(24_000 * 2)  # 24 kHz, 16-bit mono
@@ -151,6 +151,7 @@ def test_an_early_stop_and_its_reminder_are_counted_and_timed(caplog):
 def test_a_reminder_nobody_answers_is_counted_as_unanswered(caplog):
     async def main():
         h = make(live_silence_end_s=600)
+        nobody_for_jobs(h)
         h.deps.decider = lambda: _Judge(h.clock, [0.9, 0.9, 0.9, 0.9, 0.9])
         await h.session.start()
         await say_line(h, "Put three text files in the Test folder")
@@ -175,6 +176,7 @@ def test_a_reminder_nobody_answers_is_counted_as_unanswered(caplog):
 def test_a_request_voxling_gives_up_on_ends_when_it_went_back_to_listening(caplog):
     async def main():
         h = make(live_silence_end_s=600)
+        nobody_for_jobs(h)
         await h.session.start()
         await say_line(h, "Open my calendar")
         h.clock.advance(6.0)  # nothing at all came back: Voxling asks the model for an answer

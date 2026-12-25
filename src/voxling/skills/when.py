@@ -188,6 +188,7 @@ def normalize(text: str) -> str:
     t = _ARABIC_MARKS.sub("", t).translate(_LETTERS)
     t = "".join(_plain(c) for c in t)
     t = re.sub(r"(?<![a-z])([ap])\s*\.\s*m\b\.?", r"\1m", t)
+    t = re.sub(r"(?<=\d) ?([ap]) m\b\.?", r" \1m", t)  # "10 p m", as a model writes it
     return " ".join(t.split())
 
 

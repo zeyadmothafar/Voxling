@@ -45,7 +45,9 @@ from typing import Any, Awaitable, Callable
 
 from ..core import save_place
 from ..core.text import N_, fmt, join
+from . import chart_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
+from .counted import EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, rest_of_sentence, spread
 
 log = logging.getLogger("voxling.skills.runner")
 
@@ -57,6 +59,7 @@ ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network",
 CATALOGUE_BUDGET = 7_797  # bytes of skill catalogue in a prompt (room for office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
+SEVERAL_IN_ONE = N_("This would put several of them in one document, and you asked for one each.")  # tr: why a step did not work
 
 Confirm = Callable[[dict], Awaitable[bool]]
 # The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
@@ -72,6 +75,15 @@ STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = con
 # While office.word_many makes its documents: each office.word_new is a new document, never a change to the one
 # this conversation made before (``SkillRunner.same_document``).
 NEW_EACH: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_new_each", default=False)
+# While a whole-job skill runs its own steps: what it makes was decided with the call itself (``SkillRunner._several_in_one``).
+_NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_nested_step", default=False)
+# While a whole-job skill prepares after its call has returned (``chains._prepare``: it finds and reads while the
+# user is asked where to save): its steps have no way to ask the user, so one that needs a yes is not done.
+QUIET: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_quiet_steps", default=False)
+# While a call runs: where a whole-job skill hands in the task it goes on with after its call has returned to ask
+# (``SkillRunner.meanwhile``). The runner holds it, so a stop, the end of the conversation or another request ends it.
+MEANWHILE: contextvars.ContextVar[Callable[[Any], None] | None] = contextvars.ContextVar(
+    "voxling_meanwhile", default=None)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -83,6 +95,7 @@ GUIDE_ERROR = N_("In “Show me how”, Voxling explains and points; it does not
 DECLINED_ERROR = N_("You did not allow this step.")  # tr: why a step did not work
 NO_ANSWER_ERROR = N_("Nobody answered in time, so Voxling did not do it.")  # tr: why a step did not work
 NO_WAY_TO_ASK = N_("This step needs your yes, and Voxling had no way to ask.")  # tr: why a step did not work
+NO_GUEST_CARD = N_("Voxling could not show the guest list to ask you, so nothing was saved.")  # tr: why a calendar step with guests did not work: the card that lists the guests could not be made
 INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
 TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
@@ -129,6 +142,7 @@ def _show(value: Any) -> str:
 MISSING, WRONG_TYPE, UNKNOWN_FIELD, NOT_AN_OPTION, OUT_OF_RANGE, BAD_LENGTH, BAD_COUNT, GIVEN_TWICE = (
     "missing", "wrong type", "unknown", "not one of the options", "out of range", "wrong length",
     "wrong number of items", "given twice")
+NOT_JSON = "not valid JSON"  # the arguments as a whole
 
 # The slips ``check_args`` fixes when it is given a ``fixes`` list: only those whose meaning is certain.
 # Each fix is ``(where, how)``: how is "number", "boolean" (text that parses exactly), "list" (one value
@@ -595,6 +609,63 @@ def _said_time(text: str) -> str:
     return read if same else written
 
 
+def _time_words(drafts: Any, heard: str, given: str, now: Any) -> str:
+    """The words an event's day and time are read from. When the user said more for the same request ("make it Friday
+    at 7", or a second event for the job that runs), all their lines together name two times: the line the call's own
+    time comes from counts, else the newest one that says a day and a time."""
+    lines = list(getattr(drafts, "lines", None) or [])
+    if len(lines) < 2:
+        return heard
+    from .when import WhenAsk, parse_when
+
+    def start(text: str) -> Any:
+        try:
+            read = parse_when(text, now)
+        except WhenAsk as ask:
+            return ask
+        except Exception:  # noqa: BLE001 - no time in it
+            return None
+        return read.start if read.sure else None
+
+    whole = [(line, at) for line in reversed(lines) if (at := start(line)) is not None]
+    mine = start(given) if given.strip() else None
+    return next((line for line, at in whole if mine is not None and at == mine), whole[0][0] if whole else heard)
+
+
+# "Make it five", "only three", "four is enough": the number a request asked for, changed.
+_NOW_ONLY = re.compile(
+    r"(?<!\w)(?:make (?:it|that|them)|only|just|instead|enough|is fine|will do|solo|solamente|que sean|hazlo|bastan?|"
+    r"seulement|juste|fais[- ]en|suffi\w+|alleen|maar|slechts|genoeg|maak er|فقط|بس|خليهم|خليها|اجعلهم|اجعلها|يكفي|بدل)(?!\w)")
+_BARE_NUMBER = re.compile(r"(?<![\w:.,/-])(\d{1,2})(?![\w:/%-]|[.,]\d| ?(?:am|pm|a\.m|p\.m|o'clock|h\b|uur\b))|(?<!\w)([^\W\d]+)(?!\w)")
+
+
+def _another_count(text: str, asked: dict[str, int]) -> dict[str, int]:
+    """How many of each thing a request asks for after "make it five": the same things, that many."""
+    if len(text.split()) > 12 or not _NOW_ONLY.search(text) or re.search(r"(?<!\w)(?:at|a las|à|om|الساعة) \d", text):
+        return {}
+    found = {int(m.group(1)) if m.group(1) else NUMBER_WORDS.get(m.group(2), 0) for m in _BARE_NUMBER.finditer(text)}
+    found = {n for n in found if 2 <= n <= 50}
+    return dict.fromkeys(asked, found.pop()) if len(found) == 1 else {}
+
+
+def _counts_now(before: "DraftTracker", new: "DraftTracker") -> tuple[dict[str, int], Spread]:
+    """(how many of each thing, one document for each or one for all) of a request after one more line of it."""
+    asked, how = new.asked, new.spread
+    if not asked and before.asked:
+        asked = _another_count(new.request, before.asked)
+    if how.kind == OPEN and before.spread.kind == OPEN and rest_of_sentence(new.request):
+        both = f"{before.request.rstrip(' .,;')} {new.request}"
+        how = spread(both)
+        asked = {**items_asked(both), **asked} if how.kind == EACH else asked
+    elif how.kind == EACH and "documents" not in asked:  # "no, a separate one for each"
+        n = before.asked.get("documents") or max(before.asked.values(), default=0)
+        asked = {**asked, "documents": n} if n else asked
+    asked = {**before.asked, **asked}
+    if how.kind == ONE:
+        asked.pop("documents", None)
+    return asked, how if how.kind != OPEN else before.spread
+
+
 def _dark_theme(text: str) -> dict[str, str]:
     """Resolve an explicit two-colour dark palette locally, including preference notes."""
     if not re.search(r"\bblack\b|أسود|اسود|سوداء", text):
@@ -634,6 +705,7 @@ class DraftTracker:
         # document's contents or from the mere presence of a file in Explorer.
         text = " ".join(request.casefold().replace("’", "'").split())
         self.request = text
+        self.lines = [text] if text else []  # what was said for it, one by one (``goes_on``, ``add``)
         self.deck_created = ""
         self.deck_pending = False
         self.deck_revision = bool(re.search(
@@ -692,6 +764,9 @@ class DraftTracker:
         # separate them" moves those (20 Dec: two more office.excel_chart calls put two more charts on top of the
         # first two). A new chart is made only as many times as this request asks for one.
         self.chart_count = _charts_asked(text)
+        # ... and what each of them is to hold: "a pie comparing both, and a bar chart for each" is one chart of two
+        # series and two of one. The set is judged as a whole, at the end of the job (``end_state``).
+        self.charts_wanted = chart_wishes.wishes(text) if self.chart_count else chart_wishes.Wishes()
         self.chart_change = bool(re.search(
             r"\b(?:move|moving|put|place|shift|drag|recolou?r|colou?r|paint|change|edit|update|fix|resize|bigger|"
             r"smaller|larger|separate|apart|spread|arrange|line (?:them |it )?up|align|overlap\w*|side by side|"
@@ -699,7 +774,8 @@ class DraftTracker:
             r"turn (?:it|them))\b|(?:حرك|حرّك|انقل|غير|غيّر|لون|افصل|رتب|رتّب|كبر|صغر)", text))
         # "A chart for debts and a chart for assets, separately": one chart per series. A chart made for it that
         # holds several series is not what was asked (21 Dec: one chart had both, and the request check passed it).
-        self.charts_separate = bool(re.search(_CHARTS_SEPARATE, text))
+        self.charts_separate = (not self.charts_wanted.may_mix if self.charts_wanted
+                                else bool(re.search(_CHARTS_SEPARATE, text)))
         self.charts_apart = bool(re.search(
             r"\b(?:separate|apart|spread|arrange|line (?:them |the charts |both )?up|align|overlap\w*|side by side|"
             r"next to each other|beside each other|one (?:under|below|above|beside|next to) (?:the )?(?:other|"
@@ -709,6 +785,11 @@ class DraftTracker:
         # request asks for, and what its calls made (``SkillRunner._count_note``). 21 Dec 2026: six asked, one made,
         # and nothing told the model so.
         self.asked = items_asked(text)
+        # ... whether each item gets a document of its own or one holds them all, and the steps that tell which document
+        # holds which (``one_each``). 23 Dec 2026: one document with six summaries, where six were asked for.
+        self.spread = spread(text)
+        self.did: list[Any] = []
+        self.held_docs: set[bytes] = set()  # documents held once because they look like several items in one
         self.counted: dict[str, set[str]] = {}
         self.read_document = False
         self.opened_summary = False
@@ -716,12 +797,90 @@ class DraftTracker:
         self.uncertain = False
         self.save = save_place.SaveJob(request)  # where this request's new files go, decided once
 
+    # What a request's words ask for, by what it is about: a later line that says something about one of these counts
+    # for all of it ("make it longer" after "in a new Word document" changes that document).
+    _WISHES = (
+        ("deck_revision", "deck_theme", "style_requested", "show_deck"),
+        ("requested_time", "calendar_edit"),
+        ("mail_change",),
+        ("doc_two", "doc_new", "doc_change", "doc_add"),
+        ("chart_count", "charts_wanted", "chart_change", "charts_separate", "charts_apart"),
+    )
+
+    def goes_on(self, line: str, *, made_document: bool = False) -> "DraftTracker":
+        """The same request after the user said more for it: an answer, a change, "try again".
+
+        Everything they settled stays (the folder, how many, what they asked for), and what the newest words settle
+        again counts from now on. What was opened or made in the earlier try is judged afresh, as they asked.
+        ``made_document``: a Word document was made for it already, so "make it longer" means that one."""
+        new = DraftTracker(line)
+        if not new.request:
+            return self
+        new.asked, new.spread = _counts_now(self, new)
+        for group in self._WISHES:
+            if not any(getattr(new, name) for name in group):
+                for name in group:
+                    setattr(new, name, getattr(self, name))
+        new.doc_new = new.doc_new or (self.doc_new and not made_document)
+        new.counted, new.did, new.held_docs = self.counted, self.did, self.held_docs
+        new.request = f"{self.request} {new.request}".strip()[-4000:]
+        new.lines = [*self.lines, *new.lines][-12:]
+        new.save = self.save
+        new.save.go_on(line, rest=rest_of_sentence(line))
+        return new
+
+    def add(self, line: str) -> None:
+        """More work for the job that runs for this request ("and a chart of it too"): it does both."""
+        new = DraftTracker(line)
+        if not new.request:
+            return
+        charts, time_said = self.chart_count + new.chart_count, self.requested_time
+        self.asked, self.spread = _counts_now(self, new)
+        for group in self._WISHES:
+            if any(getattr(new, name) for name in group):
+                for name in group:
+                    setattr(self, name, getattr(new, name))
+        self.request = f"{self.request} {new.request}".strip()[-4000:]
+        self.lines = [*self.lines, *new.lines][-12:]
+        if new.chart_count:
+            self.chart_count, self.charts_wanted = charts, chart_wishes.wishes(self.request)
+        if time_said and self.requested_time != time_said:
+            self.requested_time = ""  # two events in one job: neither time is the only right one
+        self.save.go_on(line, rest=rest_of_sentence(line))
+
+    def said(self, line: str) -> None:
+        """Something the user said for this request that starts no work of its own: their answer to a guest card that
+        was no plain yes ("not Sara, invite bob at example dot com"). It is among their words from now on (``lines``),
+        so an address said in it is one they gave; nothing else about the request changes."""
+        text = " ".join(str(line or "").casefold().replace("’", "'").split())[:1500]
+        if text and self.lines[-1:] != [text]:
+            self.lines = [*self.lines, text][-12:]
+
     @staticmethod
     def fingerprint(args: dict) -> bytes:
         fields = {k: v for k, v in args.items() if v}
         for key in ("subject", "body"):
             fields[key] = fields.get(key, "").replace("\r\n", "\n").strip()
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+
+# The request a running job works for, by the runner it runs on: what the user says meanwhile ("what's the weather?")
+# is a request of its own, and never swaps the job's folder or its counts under it (``SkillRunner.working_for``).
+def _same_request(before: Any, now: Any) -> bool:
+    """``now`` is ``before`` going on: the same request, the same place being settled for it (an answer keeps the
+    request's ``SaveJob``), or its words with more after them (a typed answer; a line that was no answer)."""
+    if now is before:
+        return True
+    a, b = getattr(before, "save", None), getattr(now, "save", None)
+    if a is not None and a is b:
+        return True
+    was = " ".join(str(getattr(a, "request", "") or getattr(before, "request", "") or "").split()).casefold()
+    is_now = " ".join(str(getattr(b, "request", "") or getattr(now, "request", "") or "").split()).casefold()
+    return bool(was) and is_now.startswith(was)
+
+
+_WORKING_FOR: contextvars.ContextVar[tuple[Any, DraftTracker] | None] = contextvars.ContextVar(
+    "voxling_working_for", default=None)
 
 
 class SkillRunner:
@@ -735,10 +894,15 @@ class SkillRunner:
         self.events = events
         self.gate = gate
         self._registry = registry
+        # Work a skill goes on with after its call returned to ask the user (``meanwhile``): the task, and the
+        # request it is for.
+        self._meanwhile: list[tuple[Any, DraftTracker]] = []
         self.drafts = DraftTracker()
+        self.heard = ""  # the user's newest line in a voice conversation (``Asked.line_for``)
         # the request that led to a question about an event's time, the question, and the exact times it named
         self._when_asked: tuple[DraftTracker, str, tuple] | None = None
         self._when_heard: set = set()  # exact times the user was asked about and answered: not asked about again
+        self._when_chosen: dict[str, Any] = {}  # a question about an event's time that was answered -> the time they chose
         self._last_deck = ""
         self._deck_time = 0.0
         self.powerpoint_open = _powerpoint_open  # tests replace this
@@ -758,6 +922,58 @@ class SkillRunner:
         self.charts: list[dict[str, Any]] = []
         # The pages and tabs web.open opened in this conversation (``SkillContext.opened_tabs``).
         self.opened_tabs: dict = {}
+        # The calls of the latest request that worked and read themselves back (``_repeat_done``).
+        self._worked: dict[tuple[str, str], tuple[DraftTracker, dict, dict]] = {}
+
+    # ------------------------------------------------------------------ the request now
+
+    @property
+    def drafts(self) -> DraftTracker:
+        """The user's request now; inside a running job, the request that job works for."""
+        job = _WORKING_FOR.get()
+        return job[1] if job is not None and job[0] is self else self._drafts
+
+    @drafts.setter
+    def drafts(self, value: DraftTracker) -> None:
+        self._drafts = value
+        if self._meanwhile:  # the user stopped, or asks for something else: what was kept going for a question ends
+            self.stop_meanwhile("another request", keep=value)
+
+    def meanwhile(self, task: Any) -> None:
+        """A skill goes on working after its call returned to ask the user something (``chains._prepare``: the
+        stories are found, read and summarised while "where should I save them?" is open). The runner holds that
+        task for the request it belongs to and ends it when the user stops, the conversation ends, or they ask for
+        something else; the answer to the question leaves it running."""
+        self._meanwhile = [(t, d) for t, d in self._meanwhile if not t.done()] + [(task, self.drafts)]
+
+    def stop_meanwhile(self, why: str = "stopped", *, keep: DraftTracker | None = None) -> int:
+        """End the work kept going behind a question (``meanwhile``). ``keep``: the request now; work that is for
+        it stays (the same request with its answer: the voice's, or typed after it). Returns how many ended."""
+        left, ended = [], 0
+        for task, drafts in self._meanwhile:
+            if task.done():
+                continue
+            if keep is not None and _same_request(drafts, keep):
+                left.append((task, drafts))
+                continue
+            task.cancel()
+            ended += 1
+        self._meanwhile = left
+        if ended:
+            log.info("skills: the work behind a question ended (%s; %d task%s)", why, ended, "" if ended == 1 else "s")
+        return ended
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        """What the user said for the request now, line by line, the newest last. ``heard`` too: a line said while a job runs
+        is no part of that job's request until the job takes it up, but the live model's own steps are to follow it."""
+        lines = tuple(getattr(self.drafts, "lines", None) or ())
+        job, heard = _WORKING_FOR.get(), DraftTracker(self.heard).request if self.heard else ""
+        return lines if not heard or lines[-1:] == (heard,) or job is not None and job[0] is self else (*lines, heard)
+
+    def working_for(self, drafts: DraftTracker) -> None:
+        """This task (a job's own) works for ``drafts`` until it ends, whatever the user says meanwhile."""
+        _WORKING_FOR.set((self, drafts))
 
     # ------------------------------------------------------------------ what exists
 
@@ -834,13 +1050,66 @@ class SkillRunner:
 
     # ------------------------------------------------------------------ one call
 
+    async def read_only(self, name: str, args: dict) -> SkillResult | None:
+        """Run a skill that only reads, for the look at the end of a job (``end_state``): no question, no receipt, no
+        line in the record. None for any other skill, or one that is not there."""
+        from ..brain.evidence import READ_ONLY_SKILLS
+
+        skill = self.registry.get(name) if name in READ_ONLY_SKILLS else None
+        if skill is None:
+            return None
+        ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode="background", home=self.home)
+        return await skill.run(args, ctx)
+
+    async def final_look(self, steps: list, *, request: str = "", also: str = "", since: float = 0.0) -> Any:
+        """``end_state.look`` at what these steps made, compared with the request."""
+        from . import end_state
+
+        drafts = self.drafts  # its counts follow the user's changes line by line; its words in one piece do not tell those
+        mine = {"asked": drafts.asked, "how": drafts.spread} if request and request == getattr(drafts, "request", "") else {}
+        return await end_state.look(steps, request=request, also=also, call=self.read_only, since=since, **mine)
+
+    async def _repeat_done(self, name: Any, args: Any, out: dict, mode: str) -> dict:
+        """The same call again in one request, refused or failed because what it makes is there: done, not a failure.
+
+        Only when the first one worked and read itself back, and a reading now finds it still there; a repeat whose
+        own read-back saw no change stays a failure."""
+        drafts = self.drafts
+        if mode not in ("background", "drive") or not getattr(drafts, "request", "") or not isinstance(out, dict):
+            return out
+        key = (str(name), json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
+        if out.get("ok") and out.get("status") == DONE:
+            if out.get("verified") is True:
+                if self._worked and next(iter(self._worked.values()))[0] is not drafts:
+                    self._worked.clear()
+                self._worked[key] = (drafts, out, parse_args_text(args)[0] if not isinstance(args, dict) else args)
+            return out
+        earlier = self._worked.get(key)
+        if (earlier is None or earlier[0] is not drafts or out.get("status") not in (REFUSED, FAILED)
+                or out.get("verified") is False):
+            return out
+        from . import end_state
+
+        before = earlier[1]
+        step = end_state.Step(str(before.get("skill") or name), earlier[2] if isinstance(earlier[2], dict) else {}, before)
+        if await end_state.read_again(step, self.read_only, 0.0) is not True:
+            return out
+        log.info("skill %s: the same call again in this request, and what it made is there: done", step.name)
+        return {**before, "already_there": True, "summary": (
+            f"Already there: this same call worked earlier in this request, and what it made is still there. Nothing "
+            f"was done twice; this step is done. {before.get('summary') or ''}").strip()}
+
     async def _nested(self, name: str, args: Any, *, mode: str, confirm: Confirm | None) -> dict:
         """One step of a whole-job skill (``STEP``): its own sentence goes out as real progress first
         (``skills.progress``: above the orb, and to the live model for a job), then it runs as any call."""
         from . import progress
 
         progress.step(self.describe(name, args))
-        return await self.call(name, args, mode=mode, confirm=confirm)
+        token = _NESTED.set(True)
+        try:
+            return await self.call(name, args, mode=mode, confirm=confirm)
+        finally:
+            _NESTED.reset(token)
 
     async def call(self, name: str, args: Any, *, mode: str, confirm: Confirm | None = None) -> dict:
         """Run one call and return ``SkillResult.for_model()`` plus ``skill``, ``risk`` and ``status``.
@@ -855,9 +1124,11 @@ class SkillRunner:
         info: dict = {"fixes": [], "problems": [], "args": None}
         info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
-        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=confirm))
+        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=None if QUIET.get() else confirm))
+        held = MEANWHILE.set(self.meanwhile)
         try:
             out = await self._call(name, args, mode, confirm)
+            out = await self._repeat_done(name, args, out, mode)
             level = out.get("risk") or "-"
             if info["fixes"]:  # a copy (a result may be kept for a repeat call); its undo steps move with it
                 undo = self._undo_for.pop(id(out), None)
@@ -868,7 +1139,8 @@ class SkillRunner:
             self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
             used = args if info["args"] is None else info["args"]
             self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
-            self._count_note(name, out)
+            self._note_did(str(out.get("skill") or name or ""), parse_args_text(used)[0], out)
+            self._count_note(name, out, parse_args_text(used)[0])
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -880,6 +1152,7 @@ class SkillRunner:
             return out
         finally:
             self._release_chart(info.get("chart_slot"))
+            MEANWHILE.reset(held)
             STEP.reset(step)
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
@@ -912,14 +1185,15 @@ class SkillRunner:
             self._when_heard.update(last[2])
         heard = getattr(drafts, "request", "") or ""
         if heard and name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
-            named = events.named_in(heard)  # "my Gmail calendar" with Teams in front: Google Calendar
+            # "my Gmail calendar" with Teams in front: Google Calendar
+            named = events.named_last(self.lines, heard, str(args.get("title") or ""))
             if named:
                 args["app"] = named
         title = " ".join(str(args.get("title") or "").casefold().split())
-        words = heard  # without the event's name: "called Monday review" is no day
-        if len(title) > 2:
-            words = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " , ", heard)
         now = events.NOW()
+        words = _time_words(drafts, heard, str(args.get("when") or ""), now)
+        if len(title) > 2:  # without the event's name: "called Monday review" is no day
+            words = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " , ", words)
         said = unclear = None
         try:
             said = parse_when(words, now) if words.strip() else None
@@ -982,6 +1256,28 @@ class SkillRunner:
             self._say_day_first(mine)
         return args
 
+    def _time_chosen(self, args: dict) -> dict:
+        """The call after the user's answer to "Friday 25 December or Friday 1 January?": what they chose holds for the same
+        words from now on (23 Dec 2026: "next Friday at 7" for Teams, and a minute later for Google Calendar)."""
+        from . import events
+        from .when import WhenError, parse_when
+
+        asked = self._when_asked
+        if asked is not None and asked[0] is not self.drafts and asked[2]:
+            try:
+                start = parse_when(str(args.get("when") or ""), events.NOW()).start
+            except (WhenError, ValueError):
+                return args
+            if start in asked[2]:
+                self._when_chosen[asked[1]] = start
+        return args
+
+    def _answered_already(self, ask: Any) -> Any:
+        """The start the user chose when this very question was asked before, or None."""
+        from .when import question
+
+        return self._when_chosen.get(question(ask)) if ask.kind == "two" else None
+
     def _say_day_first(self, w: Any) -> None:
         """Words that had to be worked out ("next week Tuesday", "tonight at 12"): the user hears the exact day and time
         and says yes before anything is saved. Plain words ("tomorrow at 4pm") are never asked about, nor is a time that
@@ -1007,7 +1303,76 @@ class SkillRunner:
             "exact day and time they chose, as YYYY-MM-DD HH:MM.",
             {"opened": False, "saved": False, "ask_user": True, "reason": "when", "question": text}, error=text))
 
-    def _count_note(self, name: Any, out: dict) -> None:
+    # ------------------------------------------------------------------ one thing for each item (``one_each``)
+
+    def _note_did(self, name: str, args: Any, out: dict) -> None:
+        """Keep the steps that tell what the request's items are and which document holds which."""
+        did = getattr(self.drafts, "did", None)
+        if did is None or name not in one_each.TELL or not getattr(self.drafts, "request", ""):
+            return
+        from .end_state import Step
+
+        did.append(Step(name, args if isinstance(args, dict) else {}, out))
+        del did[:-60]
+
+    @staticmethod
+    def _where_said(args: dict, ctx: SkillContext, mode: str) -> dict:
+        """A new document given only a file name goes where the user said ("on my desktop"), as with office.word_many;
+        without a place in their words it goes in Documents, as before."""
+        job = save_place.current_job()
+        path = str(args["path"]).strip()
+        if job is None or re.search(r"[\\/:]", path) or not (job.folder or job.heard or job.places()):
+            return args
+        try:
+            return {**args, "path": str(save_place.resolve(ctx, path, kind="document", exts=("docx", "pdf"), default_ext="docx",
+                                                           mode=mode))}
+        except (save_place.NeedPlace, save_place.PlaceRefused):
+            return args  # nothing clear was said: the skill's own rule
+
+    def _several_in_one(self, name: str, args: dict) -> dict | None:
+        """The user wants a document for each item, and this call puts several of them in one: not made, and the call that
+        makes them all is named. None: go on. What only looks like it is held once; the same call again makes it."""
+        drafts = self.drafts
+        n, how = (getattr(drafts, "asked", None) or {}).get("documents", 0), getattr(drafts, "spread", None)
+        if n < 2 or how is None or how.kind != EACH or how.also_one or _NESTED.get():
+            return None
+        many = name in ("office.word_many", "web.articles_to_docs")
+        specs = [d for d in args.get("documents") or [] if isinstance(d, dict)] if many else [args]
+        if not specs or len(specs) >= n:
+            return None
+        items = one_each.known_items(drafts.did).of(n)
+        docs = one_each.made(drafts.did, items, n, drafts.request)
+        if len([d for d in docs if not d.several]) >= n:
+            return None  # they all have theirs: this one comes on top
+        sure, holds = "", 0
+        for spec in specs:
+            sure, holds = one_each.holds_several(spec, items, n, drafts.request)
+            if not sure and name == "office.word_append" and one_each.adds_another(
+                    spec, str(args.get("document") or (self.last_doc or {}).get("name") or ""), docs, items):
+                sure, holds = one_each.SURE, 2
+            if sure == one_each.SURE or sure and not many:
+                break
+        else:
+            return None
+        again = ""
+        if sure != one_each.SURE:
+            mark = hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).digest()
+            if mark in drafts.held_docs:
+                return None
+            drafts.held_docs.add(mark)
+            again = " If this really is ONE of them (its parts are about the same item), send the same call again."
+        stories = any(x.url for x in items)
+        texts = "office.word_many once, with documents: one {title, paragraphs} for each item"
+        call = (f"web.articles_to_docs with count {n} (it reads the pages, writes the summaries and makes every document), or {texts}"
+                if stories and holds < n else texts + (", with the texts you have just written" if holds >= n else ""))
+        log.info("skill %s: not made: %d documents are asked for, one for each, and this one holds %s", name, n,
+                 f"{holds} of them" if again == "" else "as many parts")
+        return self._result(name, "-", REFUSED, SkillResult(
+            False, f"Not made, and nothing changed: the user asked for {n} Word documents, one for each, and this puts "
+            f"{holds} of them in one. Make all {n} now: {call}.{again}", {"one_each": True, "asked": n, "holds": holds},
+            error=SEVERAL_IN_ONE))
+
+    def _count_note(self, name: Any, out: dict, args: Any = None) -> None:
         """The request asked for N of something (documents, tabs, summaries) and this call makes them: say how
         many of the N this request has made so far, so the model goes on, or says so, instead of "done"."""
         try:
@@ -1022,16 +1387,21 @@ class SkillRunner:
                 label, skills = _COUNTED[kind]
                 if skill not in skills:
                     continue
-                keys = _made_keys(kind, skill, data)
+                keys = _made_keys(kind, skill, data, args)
                 if not keys and not (skill == "web.articles_to_docs" and _job_touches(kind, data)):
                     continue
+                if kind == "documents" and drafts.spread.kind == EACH:  # one that holds several is the document of none
+                    items = one_each.known_items(drafts.did).of(n)
+                    several = {d.path.casefold() for d in one_each.made(drafts.did, items, n, drafts.request) if d.several}
+                    keys = [k for k in keys if k not in several]
                 have = drafts.counted.setdefault(kind, set())
                 have.update(keys)
                 m = len(have)
                 if m < n:
                     short = True
+                    same = " (the same call again makes only those)" if kind not in ("slides", "sheets", "emails") else ""
                     notes.append(f"{n} {label} asked, {m} made so far in this request: {n - m} still missing. "
-                                 "Make the missing ones (the same call again makes only those), or tell the user "
+                                 f"Make the missing ones{same}, or tell the user "
                                  f"which could not be made and why; never say all {n} are done.")
                 else:
                     notes.append(f"{n} {label} asked, {m} made: that count is complete.")
@@ -1189,8 +1559,8 @@ class SkillRunner:
         from ..brain.receipt import CURRENT
 
         ledger = CURRENT.get()
-        if ledger is None or not out or out.get("status") in ("cancelled", ASKING):
-            return  # a call that only asked where to save did nothing yet
+        if ledger is None or not out or out.get("status") in ("cancelled", ASKING) or out.get("already_there"):
+            return  # a call that only asked where to save did nothing yet, a repeat did nothing more
         try:
             skill = str(out.get("skill") or name or "")
             parsed, _error = parse_args_text(args)
@@ -1208,6 +1578,8 @@ class SkillRunner:
         out["skill"] = name
         out["risk"] = level
         out["status"] = status
+        if res.data.get("already_there") is True:
+            out["already_there"] = True
         return out
 
     def _refuse(self, name: str, level: str, status: str, summary: str, error: str = "") -> dict:
@@ -1230,12 +1602,13 @@ class SkillRunner:
             near = [n for n in sorted(self.registry) if n.split(".", 1)[0] == name.split(".", 1)[0]][:8]
             hint = f" Skills in that group: {', '.join(near)}." if near else ""
             return self._refuse(name, "-", UNKNOWN, f'There is no skill called "{name[:60]}".{hint}')
-        args, error = parse_args_text(raw_args)
-        if error or args is None:
-            return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
         info = _ARGS_INFO.get()
         if info is None:
             info = {"fixes": [], "problems": [], "args": None}
+        args, error = parse_args_text(raw_args)
+        if error or args is None:
+            info["problems"].append(("args", NOT_JSON if NOT_JSON in error else BAD_LENGTH if "too long" in error else WRONG_TYPE))
+            return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
         # Known other names of the skill's fields (file_path for path) are read as the real ones first, so
         # everything below, the safety checks and the user's approval included, sees what the model meant.
         args, info["fixes"], error = apply_aliases(name, skill.params or {}, args, info["problems"])
@@ -1286,13 +1659,30 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
-        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict):
+        same = False  # "the same event": its day and time are the ones of the event made last
+        if name == "office.calendar_event" and isinstance(args, dict):
+            from .calendar_check import same_event
+
+            args, same = same_event(args, getattr(self.drafts, "request", "") or "", self.opened_tabs)
+        if name == "office.calendar_event" and isinstance(args, dict):
+            from .calendar_change import settle_action
+
+            args, unsaid = settle_action(args, getattr(self.drafts, "request", "") or "", self.opened_tabs, self.lines)
+            if unsaid:
+                return self._refuse(name, "-", INVALID, unsaid)
+        # (deleting or changing an event: the words tell which one, or its new time; ``calendar_change`` reads them)
+        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict) and not same \
+                and args.get("action") not in ("delete", "change"):
             from .when import WhenAsk
 
             try:
-                args = self._event_words(name, dict(args))
+                args = self._time_chosen(self._event_words(name, dict(args)))
             except WhenAsk as ask:
-                return self._ask_when(name, ask)
+                before = self._answered_already(ask)
+                if before is None:
+                    return self._ask_when(name, ask)
+                args = {**args, "when": f"{before:%Y-%m-%d %H:%M}"}
+                log.info("skill %s: the user has answered which day they mean by these words: taken", name)
         settled = settle_args(skill, args, aliases=False)
         info["fixes"] = info["fixes"] + settled.fixes
         info["problems"].extend(settled.problems)
@@ -1305,6 +1695,14 @@ class SkillRunner:
                                 f"done. {name}({hint}): {about}")
         if info["fixes"]:
             info["args"] = args
+        if name in one_each.WRITES and mode in ("background", "drive"):
+            try:
+                held = self._several_in_one(name, args)
+            except Exception as exc:  # noqa: BLE001 - this check never keeps a document from being made
+                log.warning("skill %s: the check for several items in one failed: %s at %s", name, type(exc).__name__, _where(exc))
+                held = None
+            if held is not None:
+                return held
         rerouted = ""
         if name == "office.word_new":
             args = {k: v for k, v in args.items() if k != "document"}  # only Voxling names the document to replace
@@ -1339,7 +1737,7 @@ class SkillRunner:
                 args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]),
-                           opened_tabs=self.opened_tabs, request=getattr(self.drafts, "request", "") or "")
+                           opened_tabs=self.opened_tabs, request=getattr(self.drafts, "request", "") or "", lines=self.lines)
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Voxling does not know the mode "{str(mode)[:20]}".',
@@ -1375,6 +1773,10 @@ class SkillRunner:
                 args = {k: v for k, v in args.items() if k not in ("path", "format")}
                 info["args"] = args
                 log.info("skill %s: the path is the document's own file; saving it in place", name)
+        if name == "office.word_new" and args.get("path") and mode in ("background", "drive") and not _NESTED.get():
+            there = await asyncio.to_thread(self._where_said, args, ctx, mode)
+            if there is not args:
+                args = info["args"] = there
         if name in save_place.SAVERS:
             # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
             # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
@@ -1442,7 +1844,7 @@ class SkillRunner:
 
                     risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
                                 risk.kind)
-                answer = await self._ask(skill, name, what, risk, confirm)
+                answer = await self._ask(skill, name, what, risk, confirm, args)
                 if answer is not True:
                     return answer
             elif self._allow_all():
@@ -1629,6 +2031,9 @@ class SkillRunner:
             return None  # one of several documents made in one call: each is new
         if not last or not last.get("name") or not getattr(drafts, "request", ""):
             return None  # no request to go by (a step written out in full, a test): as asked
+        if (getattr(drafts, "asked", None) or {}).get("documents", 0) > 1 \
+                and " ".join(str(args.get("title") or "").casefold().split()) != last.get("title"):
+            return None  # one of several: the next one, never a new version of the one before it
         if last.get("request") is drafts:
             # The same request again: a retry or a second try of the same document, not "a report and a letter".
             if getattr(drafts, "doc_two", False) or not _same_content(last, args):
@@ -1679,10 +2084,14 @@ class SkillRunner:
             if twins:  # exactly the same call again in this request: sent twice in parallel, or repeated
                 if not twins[-1].get("chart"):
                     return twins[-1].get("pending")
-                return self._same_call(twins[-1], asked)
-            if len(mine) < max(1, asked):
+                return self._same_call(twins, len(mine), asked)
+            if len(mine) < max(1, asked) or self._one_more_series(args, mine):
                 return None  # the request asked for this many
-            elif same:
+            there = _as_asked(args, [c for c in mine if c.get("chart")])
+            if there:  # what this call asks for is one of them: done, nothing to add or change
+                return self._charts_there(there, "and holds what this call asks for." if len(there) == 1 else
+                                          "and hold what this call asks for.")
+            if same:
                 target = same[-1]
             else:
                 return self._charts_made(mine, asked)
@@ -1722,14 +2131,40 @@ class SkillRunner:
                                 "them first.")
         return "office.excel_chart_update", {**changes, **place, "chart": target["chart"]}
 
-    def _same_call(self, chart: dict, asked: int) -> dict:
-        """The answer to an office.excel_chart call exactly like one this request already made a chart with."""
-        more = (" If the user asked for another chart, call it again with that chart's own series (its column's "
-                "header, e.g. series [\"Costs\"]), or make them all at once with separate true." if asked >= 2 else "")
-        return self._refuse("office.excel_chart", "-", REFUSED,
-                            f"Not added: {chart['chart']} was just made in this request by exactly this call (on "
-                            f"{chart['sheet'] or 'the sheet'}), so no copy of it was added.{more} To change it, use "
-                            "office.excel_chart_update.")
+    def _one_more_series(self, args: dict, mine: list[dict]) -> bool:
+        """"A bar chart for each": as many as the data has series, so another series' own chart is one of them."""
+        wanted = getattr(self.drafts, "charts_wanted", None)
+        key = _series_key(args)
+        return bool(wanted and wanted.each and key and "|" not in key and len(mine) < 12
+                    and all(key != c.get("series") for c in mine))
+
+    def _same_call(self, charts: list[dict], made: int, asked: int) -> dict:
+        """The answer to an office.excel_chart call exactly like one this request already made a chart with: what it
+        asks for is there, so the step is done (22 Dec 2026: "not added, it exists already" was told to the user as
+        a failure of work that was finished). While the request still wants more charts than are made, the copy is
+        sent back instead: that call was meant for another chart."""
+        if asked > made:
+            return self._refuse(
+                "office.excel_chart", "-", REFUSED,
+                f"Not added: {charts[-1]['chart']} was just made in this request by exactly this call (on "
+                f"{charts[-1]['sheet'] or 'the sheet'}), so no copy of it was added. If the user asked for another "
+                "chart, call it again with that chart's own series (its column's header, e.g. series [\"Costs\"]), or "
+                "make them all at once with separate true. To change it, use office.excel_chart_update.")
+        return self._charts_there(charts, "by exactly this call.")
+
+    def _charts_there(self, charts: list[dict], how: str) -> dict:
+        """An office.excel_chart call whose charts are there already, as asked: done, and nothing added."""
+        first, names = charts[0], ", ".join(c["chart"] for c in charts)
+        many = len(charts) > 1
+        return self._result("office.excel_chart", "-", DONE, SkillResult(
+            True, f"Already there: {names} {'were' if many else 'was'} made in this request (on "
+            f"{first['sheet'] or 'the sheet'}) {how} Nothing was added twice; this step is done. To change "
+            f"{'one' if many else 'it'}, use office.excel_chart_update.",
+            {"workbook": first["workbook"], "sheet": first["sheet"], "chart": first["chart"],
+             "type": first.get("type") or "", "already_there": True, "charts": [
+                 {"chart": c["chart"], "type": c.get("type") or "", "series": [{"name": n} for n in c.get("holds") or []]}
+                 for c in charts]},
+            verified=True, seen=f"{names} {'are' if many else 'is'} on {first['sheet'] or 'the sheet'}"))
 
     def _charts_made(self, mine: list[dict], asked: int) -> dict:
         """The answer to one office.excel_chart call more than the request asked for."""
@@ -1754,8 +2189,11 @@ class SkillRunner:
             if isinstance(redirect, asyncio.Future):
                 await asyncio.wait({redirect}, timeout=CHART_WAIT_S)
                 continue
-            if isinstance(redirect, dict) and redirect.get("data", {}).get("charts_made"):
-                gone = await self._charts_gone(redirect["data"]["charts_made"])
+            data = redirect.get("data", {}) if isinstance(redirect, dict) else {}
+            there = data.get("charts_made") or [c["chart"] for c in data.get("charts") or []
+                                                if data.get("already_there")]
+            if there:
+                gone = await self._charts_gone(there)
                 if gone:
                     log.info("skill office.excel_chart: %d chart(s) of this request are not there any more", len(gone))
                     self.charts = [c for c in self.charts if not (c.get("request") is self.drafts
@@ -1836,12 +2274,15 @@ class SkillRunner:
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         if not data.get("chart"):
             return
-        names = [str(c.get("chart")) for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")]
-        for i, chart in enumerate(names or [str(data["chart"])]):
+        rows = {str(c.get("chart")): c for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")}
+        for i, chart in enumerate(rows or [str(data["chart"])]):
             entry = slot if i == 0 and slot is not None and any(c is slot for c in self.charts) else {}
+            row = rows.get(chart, {})
+            holds = [str(x.get("name") or "") if isinstance(x, dict) else str(x) for x in row.get("series") or []]
             entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
                           "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
                           "series": _series_key(args), "chart": chart, "call": _chart_call(args),
+                          "type": _chart_kind(args), "title": str(row.get("title") or ""), "holds": holds,
                           "when": time.monotonic(), "request": self.drafts})
             if not any(c is entry for c in self.charts):
                 self.charts.append(entry)
@@ -1850,7 +2291,9 @@ class SkillRunner:
     def _separate_check(self, out: dict) -> None:
         """The user asked for a chart per series ("a chart for debts and a chart for assets, separately"), and a
         chart this call made or changed holds several: say so first in the result, where the request check reads
-        it, and the change is not proven (21 Dec: the chart of both columns passed as done)."""
+        it, and the change is not proven (21 Dec: the chart of both columns passed as done). Only when no chart the
+        request asks for may hold several: a request for a pie of both and a bar chart each is judged as a set, at
+        the end (``end_state``; 22 Dec: that pie was doubted, and finished work was called unfinished)."""
         if not getattr(self.drafts, "charts_separate", False):
             return
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
@@ -1893,6 +2336,11 @@ class SkillRunner:
             return
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         doc = str(data.get("document") or "")
+        if data.get("file_only"):
+            # Written as a file (office.word_many): Word never had it open, so it is not "the document" a later
+            # "make it shorter" means. Neither is an older one any more: the newest documents are these.
+            self.last_doc = None
+            return
         if not doc:
             return
         if name == "office.word_new":
@@ -1975,7 +2423,8 @@ class SkillRunner:
             log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
             return "unclear"
 
-    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
+    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None,
+                   args: dict | None = None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""
         if confirm is None:
             return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
@@ -1984,19 +2433,46 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        from ..core import guest_card
+
+        card = getattr(skill, "card", None)
+        if card is not None and args is not None:
+            # A calendar event's guests: the question comes as a card that lists every one of them (``skills.guests``).
+            try:
+                shown = card(args)
+            except Exception as exc:
+                # Never asked as a plain question instead: a plain question takes "yes, just Sara" for a yes, and the
+                # step would then invite everyone (review of 24 Dec 2026). Nothing with guests is saved without the card.
+                log.warning("skill %s: its card could not be made: %s", name, type(exc).__name__)
+                return self._refuse(name, "confirm", FAILED, "Not done: the card that lists the guests could not be "
+                                    "made, so the user could not be asked and nothing was saved. Tell the user; never "
+                                    "say that anyone was invited.", NO_GUEST_CARD)
+            if shown:
+                request["card"] = shown
+                # Its question names every guest, and the user's yes covers each of them: never cut at the 200
+                # characters of an ordinary question's title (``describe``), which took the last guests off it.
+                try:
+                    request["title"] = " ".join(str(skill.describe(args)).split())[:4000] or what
+                except Exception:  # noqa: BLE001 - the short title, as before
+                    pass
         limit = self.confirm_timeout_s
         if limit is None:
-            limit = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+            usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))
+            limit = guest_card.seconds(request, usual) + 5.0  # a card with a box to type in waits longer
+        token = str((request.get("card") or {}).get("token") or "")  # what was typed on a card nobody said yes to is dropped
         try:
             approved = await asyncio.wait_for(confirm(request), limit)
         except asyncio.TimeoutError:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: nobody answered in time.", NO_ANSWER_ERROR)
         except asyncio.CancelledError:
+            guest_card.drop(token)
             raise
         except Exception as exc:
             log.warning("skill %s: asking the user failed: %s", skill.name, type(exc).__name__)
             approved = False
         if approved is not True:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
         return True
 
@@ -2021,8 +2497,9 @@ class SkillRunner:
         asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
             and name in ("office.word_many", "web.articles_to_docs")
         # A calendar that can't be used asks before another one is (office.calendar_event's question).
+        # So does a web page that shows a check instead of its stories: only the user can do that (web_links.WALLS).
         asking = asking or (not res.ok and isinstance(res.data, dict) and res.data.get("ask_user") is True
-                            and name == "office.calendar_event")
+                            and name in ("office.calendar_event", "web.links", "web.articles_to_docs"))
         out = self._result(name, level, DONE if res.ok else ASKING if asking else FAILED, res)
         if res.ok and res.undo:
             if len(self._undo_for) > 64:
@@ -2052,56 +2529,7 @@ def _doc_words(args: dict) -> set[str]:
 
 _COUNT_WORDS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
-# --------------------------------------------------------------------------- how many things a request asks for
-
-_NUMBER_WORDS = {
-    # English, Spanish, French, Dutch, Arabic (and its Egyptian and Gulf spellings): 2 to 12
-    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "eleven": 11, "twelve": 12, "couple": 2,
-    "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
-    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
-    "twee": 2, "drie": 3, "vier": 4, "vijf": 5, "zes": 6, "zeven": 7, "acht": 8, "negen": 9, "tien": 10,
-    "اثنين": 2, "اتنين": 2, "ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "تلات": 3, "تلاتة": 3, "اربع": 4, "أربع": 4,
-    "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "خمسه": 5, "ست": 6, "ستة": 6, "سته": 6, "سبع": 7, "سبعة": 7,
-    "ثمان": 8, "ثمانية": 8, "تمانية": 8, "تسع": 9, "تسعة": 9, "عشر": 10, "عشرة": 10,
-}
-_KIND_NOUNS = {
-    "documents": r"(?:word\s+)?(?:documents?|docs?|word\s+files?|documentos?|documenten|مستندات|ملفات\s+وورد|وثائق)",
-    "tabs": r"(?:tabs?|pestañas?|onglets?|tabbladen|tabs|تبويبات|علامات\s+تبويب)",
-    "summaries": r"(?:summar(?:y|ies)|resúmenes|résumés|samenvattingen|ملخصات)",
-    "stories": r"(?:news|articles?|stories|headlines|links|noticias|artículos|actualités|nouvelles|artikelen|"
-               r"nieuwsberichten|berichten|أخبار|اخبار|مقالات|عناوين)",
-}
-_EACH = (r"\b(?:each|every|one per|its own|their own|own|separate|separately|cada|chaque|chacun\w*|elk\w*|"
-         r"apart\w*)\b|(?:كل|منفصل|منفصلة|لوحده|لوحدها)")
-_ANY_TAB = r"\btabs?\b|pestañas?|onglets?|tabblad(?:en)?|تبويب"
-_ANY_DOC = r"\b(?:documents?|docs?|word|documentos?|documenten)\b|مستند|وورد|وثيقة|وثائق"
-_SUMMARISE = r"summari[sz]\w*|resum\w*|samenvat\w*|لخص|تلخيص|ملخص"
-
-
-def items_asked(text: str) -> dict[str, int]:
-    """How many documents, tabs, summaries and stories a request asks for: "open those six news, each in its own
-    tab, summarise each, a Word document each" -> 6 of each. Only counts of two or more (one is no list)."""
-    text = " ".join(str(text or "").casefold().split())
-    number = r"(\d{1,2}|" + "|".join(sorted(map(re.escape, _NUMBER_WORDS), key=len, reverse=True)) + r")"
-    found: dict[str, int] = {}
-    for kind, noun in _KIND_NOUNS.items():
-        for m in re.finditer(number + r"\s+(?:[^\W\d]+\s+){0,3}?" + noun + r"(?!\w)", text):
-            word = m.group(1)
-            n = int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 0)
-            if 2 <= n <= 50:
-                found[kind] = max(found.get(kind, 0), n)
-    n = max(found.values(), default=0)
-    if n and re.search(_EACH, text):
-        # "six news ... each in a separate tab ... a Word document each": every kind named gets the count
-        if re.search(_ANY_TAB, text):
-            found.setdefault("tabs", n)
-        if re.search(_ANY_DOC, text):
-            found.setdefault("documents", n)
-        if re.search(_SUMMARISE, text):
-            found.setdefault("summaries", n)
-    return {k: v for k, v in found.items() if k != "stories" or len(found) == 1}
-
+# --------------------------------------------------------------------------- how many things a request asks for (``counted``)
 
 # Each kind: what the user calls them, and the skills whose results make them.
 _COUNTED = {
@@ -2110,6 +2538,9 @@ _COUNTED = {
     "tabs": ("tabs", ("web.open", "web.articles_to_docs")),
     "summaries": ("pages read to summarise", ("web.read", "web.articles_to_docs")),
     "stories": ("pages read", ("web.read", "web.articles_to_docs")),
+    "slides": ("slides", ("office.ppt_new", "office.ppt_update")),
+    "sheets": ("sheets", ("office.excel_new", "office.excel_fill", "office.excel_table")),
+    "emails": ("email drafts", ("web.mail_draft", "web.mail_with_files", "web.email", "office.outlook_draft")),
 }
 
 
@@ -2123,8 +2554,9 @@ def _job_touches(kind: str, data: dict) -> bool:
     return bool(data.get("pages"))
 
 
-def _made_keys(kind: str, skill: str, data: dict) -> list[str]:
-    """What a call's result made of one kind: document paths (or names), opened addresses, pages read."""
+def _made_keys(kind: str, skill: str, data: dict, args: Any = None) -> list[str]:
+    """What a call's result made of one kind: document paths (or names), opened addresses, pages read, slides, sheets
+    written, emails drafted (``args``: who each is to, and about what)."""
     if skill == "web.articles_to_docs":
         return []  # its own steps (web.open, web.read, office.word_many) were counted as they ran
     if kind == "documents":
@@ -2133,6 +2565,15 @@ def _made_keys(kind: str, skill: str, data: dict) -> list[str]:
         if not keys:  # one document: its file once saved, else its name in Word
             keys = [str(data.get("path") or data.get("document") or "")]
         return [k.casefold() for k in keys if k]
+    args = args if isinstance(args, dict) else {}
+    if kind == "slides":
+        n = data.get("slides") if skill in _COUNTED["slides"][1] else 0  # how many the presentation has now
+        return [f"slide {i + 1}" for i in range(n if isinstance(n, int) else 0)]
+    if kind == "sheets":
+        return [str(data["sheet"])] if skill in _COUNTED["sheets"][1] and data.get("sheet") else []
+    if kind == "emails":
+        to = args.get("to") if isinstance(args.get("to"), list) else [args.get("to")]
+        return [] if args.get("edit") else [f"{', '.join(str(x) for x in to if x)} {args.get('subject') or ''}".strip()] if skill in _COUNTED["emails"][1] else []
     if kind == "tabs":
         urls = [str(u) for u in data.get("urls") or [] if u] + ([str(data["url"])] if data.get("url") else [])
         blank = data.get("new_empty_tabs") if isinstance(data.get("new_empty_tabs"), int) else 0
@@ -2168,7 +2609,10 @@ def _charts_asked(text: str) -> int:
         best = max(best, 1)
     if best == 1 and re.search(r"\b(?:make|turn|change|switch|convert)\s+(?:it|them|that|this|these|those)\b", text):
         return 0  # "make it a pie chart": that chart, as a pie
-    return best
+    wanted = chart_wishes.wishes(text)
+    if wanted.count <= 1 and best == 0 and re.search(r"\b(?:make|turn|change|switch|convert)\b", text):
+        return 0
+    return max(best, wanted.count)
 
 
 _CHARTS_SEPARATE = (  # one chart per series; "separate them" alone moves charts apart (charts_apart), not this
@@ -2217,6 +2661,33 @@ def _same_chart_data(args: dict, chart: dict) -> bool:
     if not asked:
         return not chart.get("asked")
     return asked in (chart.get("range"), chart.get("asked"))
+
+
+def _as_asked(args: dict, made: list[dict]) -> list[dict]:
+    """The charts made in this request that are what an office.excel_chart call asks for: its kind, and its series
+    by name (one chart of them, or one each with separate true); [] when any of it is not there."""
+    from .office import _CHART_STYLE_KEYS, _flag
+
+    if any(args.get(k) not in (None, "", []) for k in _CHART_STYLE_KEYS if k not in ("type", "title")):
+        return []  # its colors, place or size: a change to the chart, not the same chart again
+    names = [n for n in _series_key(args).split("|") if n]
+    kind = _chart_kind(args)
+    alike = {"bar", "column"} if kind in ("bar", "column") else {kind}  # people call both a bar chart
+    title = chart_wishes.fold(args.get("title"))
+    mine = [c for c in made if str(c.get("type") or "") in alike
+            and (not title or title == chart_wishes.fold(c.get("title")))]
+    if not names or not mine:
+        return []
+
+    def holds(chart: dict, wanted: list[str]) -> bool:
+        have = [chart_wishes.fold(h) for h in chart.get("holds") or []]
+        return len(have) == len(wanted) and all(any(w == h or chart_wishes.same_name(w, h) for h in have) for w in
+                                                map(chart_wishes.fold, wanted))
+
+    if not _flag(args.get("separate")):
+        return [c for c in mine if holds(c, names)][-1:]
+    each = [next((c for c in mine if holds(c, [n])), None) for n in names]
+    return [c for c in each if c is not None] if all(c is not None for c in each) else []
 
 
 def _same_content(last: dict, args: dict) -> bool:
