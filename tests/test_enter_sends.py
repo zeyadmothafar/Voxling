@@ -21,6 +21,17 @@ from voxling.core.safety import HARMLESS, MESSAGE, UNKNOWN, SafetyGate, chat_nam
 from voxling.core.types import Command, Element, ElementTable, Frame, Verdict, WindowInfo
 
 GATE = SafetyGate()
+
+# Since 25 Dec 2026 (the fifth review of the guests-by-name work) the gate refuses every key that enters text or takes
+# an entry of a list in the guests / attendees field of a calendar's event page: guests are invited only by the event
+# skill and its card (``core.guest_field``, ``tests/test_guests_review5.py``). Enter in such a field is still a
+# harmless box for THIS rule (``enter_box``); what the gate says of it is that refusal, and no longer "allow".
+GUESTS_FIELD = "Guests are invited only by Voxling's calendar step"
+
+
+def refused_as_a_guests_field(v: Verdict) -> bool:
+    return v.decision == "deny" and GUESTS_FIELD in str(v.reason)
+
 TEAMS_CHAT = WindowInfo(hwnd=1, app="ms-teams.exe", title="Chat | Sam Lee | Microsoft Teams")
 TEAMS_CALENDAR = WindowInfo(hwnd=2, app="ms-teams.exe", title="Calendar | Microsoft Teams")
 WEB_TEAMS_CALENDAR = WindowInfo(hwnd=3, app="msedge.exe", title="Calendar | Microsoft Teams - Work - Microsoft Edge")
@@ -238,8 +249,14 @@ def test_message_boxes_in_the_languages_voxling_speaks_are_asked_about(name):
 def test_what_was_asked_about_before_and_is_not_positively_harmless_is_asked_about(name, role):
     """S1 of the review: each of these was asked about before the rule changed, and not after."""
     assert enter_box(box(name, role)) == UNKNOWN, (name, role)
+    # On the calendar's own view of Teams a text box named for the people of an event is its guests field: refused.
+    guests = role == "field" and name in ("Invite someone or dial a number", "Add participants", "Participants",
+                                          "Ajouter des participants", "Deelnemers", "Invite", "Search for people to invite")
     for window in (TEAMS_CHAT, TEAMS_CALENDAR, SLACK, WEB_CHAT):
         v = enter(window, box(name, role))
+        if guests and window is TEAMS_CALENDAR:
+            assert refused_as_a_guests_field(v), (name, role, window.title)
+            continue
         assert (v.decision, v.risk) == ("confirm", "send"), (name, role, window.title)
         assert v.ask == f'Press Enter on "{name}"' and "cannot tell what Enter does" in v.reason
 
@@ -272,10 +289,16 @@ def test_a_send_shortcut_is_asked_about_wherever_the_keyboard_is():
                                   "Add a subject", "Subject"])
 def test_the_event_form_of_teams_calendar_is_not_asked_about(name):
     """What happened on 24 Dec 2026, and all this rule set out to change."""
+    guests = name in ("Add required attendees", "Add optional attendees", "Invite required attendees", "Invite attendees",
+                      "Add guests")
     for window in (TEAMS_CALENDAR, WEB_TEAMS_CALENDAR):
         for role in ("field", "combobox"):
             assert enter_box(box(name, role)) == HARMLESS, (name, role)
-            assert enter(window, box(name, role)).decision == "allow", (name, role)
+            v = enter(window, box(name, role))
+            if guests:  # not asked about, and not pressed either: the guests field is the event skill's alone
+                assert refused_as_a_guests_field(v), (name, role)
+            else:
+                assert v.decision == "allow", (name, role)
 
 
 @pytest.mark.parametrize("name", ["Search", "Search (Ctrl+E)", "Search Acme Inc", "Search messages", "Find in chat",
@@ -288,7 +311,14 @@ def test_the_event_form_of_teams_calendar_is_not_asked_about(name):
                                   "Erforderliche Teilnehmer hinzufügen", "إضافة الحضور المطلوبين"])
 def test_search_boxes_recipient_lines_and_form_boxes_in_the_languages_voxling_speaks(name):
     assert enter_box(box(name)) == HARMLESS, name
-    assert enter(TEAMS_CHAT, box(name)).decision == "allow"
+    v = enter(TEAMS_CHAT, box(name))
+    if name in ("Añadir invitados", "Agregar asistentes obligatorios", "Ajouter des invités",
+                "Ajouter des participants obligatoires", "Gasten toevoegen", "Vereiste deelnemers toevoegen",
+                "إضافة الحضور المطلوبين"):
+        # The whole name of a calendar's guests field, in any window of an app that has a calendar: refused.
+        assert refused_as_a_guests_field(v), name
+    else:
+        assert v.decision == "allow"
 
 
 def test_a_web_chat_is_asked_about_and_a_web_form_is_not():
@@ -296,8 +326,9 @@ def test_a_web_chat_is_asked_about_and_a_web_form_is_not():
     assert (v.decision, v.risk) == ("confirm", "send")
     assert v.ask == 'Send the message in "(2) WhatsApp - Google Chrome"'
     assert enter(WEB_CHAT, box("Search")).decision == "allow"
-    for name in ("Add guests", "Add title", "Search", "Add location", "Type a message", "Channel name"):
+    for name in ("Add title", "Search", "Add location", "Type a message", "Channel name"):
         assert enter(WEB_FORM, box(name)).decision == "allow", name  # no chat and no mail app: never asked about
+    assert refused_as_a_guests_field(enter(WEB_FORM, box("Add guests")))  # ... but the guests field is the skill's alone
 
 
 # --------------------------------------------------------------------------- mail apps
