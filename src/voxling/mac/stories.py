@@ -228,6 +228,30 @@ def _is_search_page(url: str) -> bool:
     )
 
 
+def read_stories(count: int) -> tuple[tuple[str, str], ...]:
+    """(title, address) of the first news stories of the page in front. Raises when there are none."""
+    return _read(count, search=False)
+
+
+def read_front_page() -> tuple[str, str]:
+    """(title, address) of the public page in front in Safari."""
+    try:
+        native = _NativeSafari()
+        window = native.front_window()
+        page = next((node for node, role in _elements(native, window, time.monotonic() + _SCAN_SECONDS, limit=200)
+                     if role == "AXWebArea"), None)
+        address = "" if page is None else _safe_target(_url(native, page))
+        title = native.attribute(window, "AXTitle")
+    except MacActionError:
+        raise
+    except Exception:
+        raise MacActionError(N_("Voxling could not read the current Safari page through Accessibility.")) from None
+    if not address:
+        raise MacActionError(N_("Safari’s current tab does not show a public web page Voxling can read."))
+    title = title if isinstance(title, str) else ""
+    return " ".join("".join(ch for ch in title[:240] if unicodedata.category(ch) not in _CONTROLS).split()), address
+
+
 def _read(count: int, *, search: bool) -> tuple[tuple[str, str], ...]:
     if type(count) is not int or not 1 <= count <= MAX_TABS:
         raise MacActionError(fmt("Choose between 1 and {n} Safari links.", n=MAX_TABS))

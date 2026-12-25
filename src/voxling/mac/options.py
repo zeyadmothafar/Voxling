@@ -94,6 +94,11 @@ class Options(QDialog):
             N_("Accessibility is ready.") if request_accessibility() else
             N_("Allow Accessibility in System Settings, then try again.")))
         action(row, N_("Check Screen Recording"), window.request_capture)
+        note(N_("Say a name instead of an address in calendar and email drafts."))
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        action(row, N_("Your people"), self._people)
+        row.addStretch()
         note(N_("Arabic voice dialect"))
         self.dialect = QComboBox()
         for code, title in DIALECTS.items():
@@ -153,6 +158,13 @@ class Options(QDialog):
         self.monthly = limit(N_("Monthly"), "spend_limit_month")
         self.message = note("")
         action(layout, N_("Done"), self.accept)
+
+    def _people(self):
+        from .people import People
+
+        dialog = People(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def say(self, text):
         self.message.setText(tr(text))
