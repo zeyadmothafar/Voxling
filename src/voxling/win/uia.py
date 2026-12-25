@@ -1539,6 +1539,44 @@ class UIAElements:
                 child = walker.GetNextSiblingElementBuildCache(child, req)
         return names
 
+    def browser_tab_front(self, hwnd: int, *, budget_s: float = 4.0) -> tuple[int, int]:
+        """(which tab of browser window ``hwnd`` is in front, how many tabs it has): the place in the window's own tab
+        strip, from 0, of the one tab that says it is selected; -1 when none says so, or more than one. No name is
+        read, and the page is never entered. Read-only. Raises ``UIAError`` when the window cannot be read."""
+        return self._submit(lambda ctx: self._browser_tab_front(ctx, int(hwnd)), budget_s)
+
+    @staticmethod
+    def _browser_tab_front(ctx: _Ctx, hwnd: int, limit: int = 3000) -> tuple[int, int]:
+        from collections import deque
+
+        req = getattr(ctx, "_req_tab_front", None)
+        if req is None:
+            req = ctx._request(("ControlType",), ctx.U.TreeScope_Element)
+            ctx._req_tab_front = req  # type: ignore[attr-defined]
+        root = ctx.auto.ElementFromHandle(hwnd)
+        if not root:
+            raise UIAError("The browser window is gone.")
+        walker = ctx.walker
+        chosen: list[int] = []
+        queue, seen, tabs = deque([root]), 0, 0
+        while queue and seen < limit:
+            child = walker.GetFirstChildElementBuildCache(queue.popleft(), req)
+            while child and seen < limit:
+                seen += 1
+                ct = int(child.CachedControlType)
+                if ct == CT_TABITEM:
+                    try:
+                        pattern = ctx.pattern(child, "SelectionItem")
+                        if pattern is not None and bool(pattern.CurrentIsSelected):
+                            chosen.append(tabs)
+                    except (ctx.COMError, OSError, ValueError):
+                        pass
+                    tabs += 1
+                elif ct != CT_DOCUMENT:  # a page: its own tabs are not the browser's
+                    queue.append(child)
+                child = walker.GetNextSiblingElementBuildCache(child, req)
+        return (chosen[0] if len(chosen) == 1 else -1), tabs
+
     def focus_terminal(self, hwnd: int | None = None) -> str:
         """Why the control with keyboard focus in ``hwnd`` (``None`` = foreground) is a terminal's input, or "".
 

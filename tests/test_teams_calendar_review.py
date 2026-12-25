@@ -883,7 +883,7 @@ def test_a_fold_that_only_shows_further_down_the_day_is_unfolded_after_the_scrol
 def test_a_list_of_views_is_not_opened_without_time_to_choose_from_it():
     window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, at=DAY)
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=1.0)
-    assert got.facts["day_view"] == "list, no time for it" and "views" not in window.pressed and window.clicked == [], got
+    assert got.facts["day_view"] == "no time for it" and "views" not in window.pressed and window.clicked == [], got
     assert got.state == "unknown" and window.list_open is False
 
 

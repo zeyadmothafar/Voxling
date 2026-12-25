@@ -56,7 +56,7 @@ def fast(monkeypatch):
                                  "AGAIN_S": 1.0}),
                            (ch, {"GAP_S": 0.001, "OPEN_S": 0.05, "FORM_S": 0.2, "FILL_S": 0.03, "ACT_S": 1.0, "GONE_S": 0.2}),
                            (cc, {"SETTLE_S": 0.02, "FRESH_S": 0.05, "MOVE_S": 0.1, "OPEN_S": 0.1, "READ_GAP_S": 0.001,
-                                 "WAY_S": 0.1, "TIDY_S": 2.0, "_WORKED": {}, "APP_OF": lambda hwnd: "ms-teams.exe",
+                                 "WAY_S": 0.1, "TIDY_S": 2.0, "_WORKED": {}, "_KEPT": {}, "APP_OF": lambda hwnd: "ms-teams.exe",
                                  "LINK_S": 0.05, "POINT_S": 0.0, "APP_WINDOWS": lambda hwnd: frozenset()}),
                            (events, {"TEAMS_FORM_WAIT_S": 0.2, "TEAMS_SAVE_WAIT_S": 0.2, "NOW": lambda: NOW,
                                      "TEAMS_APPS": lambda: events.TeamsApps()})):

@@ -36,6 +36,20 @@ things it is inside of where the app tells; the hour scale and what scrolls; and
 controls of the calendar's toolbar are made of ("week", "switch calendar view"). Of a name only words of those lists
 are ever written, a word that is not in them as "?".
 
+``--probe-new`` (with ``--probe --only web``) adds one step, ``web_probe_new``: in the Teams tab the check opened itself
+in this run, and never in one that was open before, it presses the calendar's own New event button once and writes what
+showed (how many controls are new and of what roles, how many fields, what they are inside of (a dialog, a pane, the
+page), whether the address, the tab or the window changed, whether the skill reads it as a form). Then it presses the
+one new button whose whole name is Close, Cancel or Discard, once, and reads whether the form went. It types nothing,
+presses no Save, and answers no question: a form that stays, asks something, has no such button or has two is left
+open and named in ``left_open``. On 24 Dec 2026 the skill pressed New event in the real Teams in Chrome and could read
+no form there; this says what is there instead.
+
+Every step in a browser also writes ``tab``: the place, from 0, of the tab in front in the window's own tab strip, and
+how many tabs it has (a look reads the tab in front). A look step writes ``own_at``: for each event of the check's
+own title on the page, its day, its start, how its day was told ("name": a date in its own name, "column": the date
+heading above it, "view", "none") and how many days the headings above it name.
+
 ``--watch`` runs a part as always, but the skill's first look after Save only reads for ``WATCH_S`` seconds: it goes to
 the event's week and presses nothing more. The log line "calendar watch:" of that step then says, second by second,
 whether the event was on the page: an event that shows there came by itself, with time; one that shows only in the
@@ -179,6 +193,9 @@ it did not make. After a make that did not end saved it writes what the window s
          shows), reads it as it is and at the stops a look scrolls its day through (the scroll is put back), and
          writes what kinds of controls say "+N more", where they lie, the hour scale, and which known words the
          toolbar's controls are made of. Parts: app, web.
+  --probe-new   with --probe --only web: also presses New event once, in a Teams tab the check opened itself in this
+         run, writes what showed (kinds and counts), and presses the one button that shuts it (Close, Cancel or
+         Discard). Nothing is typed, saved or answered; a form that does not shut is left open and named.
   --watch   a part as above, but the first look after Save only reads for {WATCH_S:.0f} s (nothing pressed once the
          event's week shows), and the step's log says each second whether the event was on the page.
 """
@@ -434,6 +451,136 @@ def tool_facts(page: Any, today: date) -> list[dict[str, Any]]:
         if len(out) >= 40:
             break
     return out
+
+
+# --probe-new. A button that shuts a form nothing was typed in, by its whole name. Never one that sends or saves.
+SHUTS = frozenset(("close", "cancel", "discard", "cerrar", "cancelar", "descartar", "fermer", "annuler", "ignorer",
+                   "sluiten", "annuleren", "negeren", "إغلاق", "اغلاق", "إلغاء", "الغاء", "تجاهل"))
+NEW_WAIT_S = 6.0  # what New event opened is read for this long, until two readings are the same
+SHUT_S = 4.0  # ... and what its Close did
+NEW_FORM_LEFT = "a new-event form in the check's own Teams tab (the probe pressed New event once and typed nothing): "
+
+
+def new_form_facts(hands: Any, hwnd: int, today: date, passes: list[Any], stop: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
+    """``--probe-new``: one press of the calendar's own New event button, what showed after it (kinds, roles, counts,
+    and whether its fields are in a dialog, a pane or a new page), and one press of the one button that shuts it.
+    Nothing is typed, nothing is saved, and no second button is pressed: a form that does not shut, or that asks
+    something, is left and named. ``passes``: the controls the check lets through, once each."""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import event_form as ef
+    from voxling.skills import events
+
+    def keyed(page: Any) -> Counter:
+        return Counter((str(i.role), str(i.name)) for i in page.items)
+
+    def tabs() -> list[int] | None:
+        front = getattr(getattr(hands, "uia", None), "browser_tab_front", None)
+        try:
+            return list(front(hwnd)) if callable(front) else None
+        except Exception:  # noqa: BLE001 - not known
+            return None
+
+    def open_dialogs(page: Any) -> int | None:
+        tell = getattr(hands, "dialogs", None)
+        told = tell(hwnd, True) if callable(tell) else None
+        return None if told is None else len(told)
+
+    def inside(item: Any) -> str:
+        """What a field is in, by the roles of what it is inside of: never a name."""
+        tell = getattr(getattr(hands, "uia", None), "parents", None)
+        try:
+            roles = [str(role).casefold() for role, _name in (tell(item, 8) if callable(tell) else [])]
+        except Exception:  # noqa: BLE001
+            roles = []
+        if not roles:
+            return "?"
+        return next((kind for kind in ("dialog", "alertdialog", "window", "form", "pane", "group") if kind in roles), "page")
+
+    def read_form(page: Any) -> dict[str, int] | None:
+        form = ef.read([i for i in page.items], today)
+        return None if form is None else {"titles": len(form.titles), "days": len(form.days), "starts": len(form.starts)}
+
+    before = hands.page(hwnd, True)
+    facts: dict[str, Any] = {"pressed": False}
+    if before.error or not before.items:
+        return "failed", {**facts, "why": "the tab could not be read"}
+    if cc.view_of(before, today) is None:
+        return "skipped", {**facts, "why": "the tab shows no calendar"}
+    if cc.form_open(before) or cc.question_open(before) or open_dialogs(before):
+        return "skipped", {**facts, "why": "a form, a question or a dialog is open in the tab already"}
+    new = ch._pick(before.items, ef.NEW_EVENT)
+    facts["new_event_known"] = new is not None
+    if new is None:
+        return "skipped", {**facts, "why": "the calendar shows no New event button the skill knows"}
+    had, address, strip = keyed(before), str(getattr(before, "url", "") or ""), tabs()
+    windows = len(ef._browsers())
+    facts["before"] = {"items": len(before.items), "tab": strip, "windows": windows}
+    passes.append(new)
+    began = time.monotonic()
+    facts["pressed"] = hands.press(new) is not False
+    if not facts["pressed"]:
+        return "failed", {**facts, "why": "New event did not take the press"}
+    page, last, same, reads = before, -1, 0, 0
+    while time.monotonic() - began < NEW_WAIT_S and not stop():
+        time.sleep(0.4)
+        now = hands.page(hwnd, True)
+        reads += 1
+        if now.error or not now.items:
+            continue
+        page = now
+        same = same + 1 if len(now.items) == last else 0
+        last = len(now.items)
+        if same >= 2 and time.monotonic() - began >= 1.2:
+            break
+    fresh = [i for i in page.items if (str(i.role), str(i.name)) not in had]
+    kept = sum((keyed(page) & had).values())
+    fields = [i for i in fresh if i.role in ("field", "combobox")]
+    buttons = [i for i in fresh if i.role in ("button", "menuitem")]
+    shut = [i for i in buttons if cc._flat(i.name) in SHUTS and not _SENDS.search(str(i.name))]
+    strip_now, dialogs = tabs(), open_dialogs(page)
+    homes = Counter(inside(i) for i in fields[:12])
+    moved = str(getattr(page, "url", "") or "") != address
+    where = ("new window" if len(ef._browsers()) != windows else "new tab" if strip_now != strip else
+             "nothing new" if not fresh else "dialog" if dialogs or any(h in homes for h in ("dialog", "alertdialog", "window"))
+             else "new page" if moved or kept * 2 < len(before.items) else "pane")
+    facts["after"] = {
+        "seconds": round(time.monotonic() - began, 1), "reads": reads, "settled": same >= 2, "items": len(page.items),
+        "kept": kept, "new": len(fresh), "new_roles": dict(Counter(str(i.role) for i in fresh).most_common(10)),
+        "fields": len(fields), "fields_in": dict(homes), "fields_in_view": sum(1 for i in fields if i.n not in page.offscreen),
+        "field_kinds": dict(Counter(name_kind(str(i.role), i.name, today) for i in fields).most_common(8)),
+        "buttons": len(buttons), "save_like": sum(1 for i in buttons if events.save_like(i.name)), "shut_like": len(shut),
+        "dialogs": dialogs, "windows_named": sum(1 for i in fresh if i.role == "window"), "form_open": bool(cc.form_open(page)),
+        "question_open": bool(cc.question_open(page)), "read_as_form": read_form(page), "address_changed": moved,
+        "address": ef._kind(getattr(page, "url", "")) or "none", "tab": strip_now, "windows": len(ef._browsers()),
+        "calendar_shows": cc.view_of(page, today) is not None, "where": where}
+    if where == "nothing new":
+        return "ok", {**facts, "shut": "nothing opened"}
+    # Shut it: the one button of what opened that is called Close, Cancel or Discard. Nothing was typed, so nothing is
+    # lost; a form that asks about it all the same is left with its question, and so is one with no such button or two.
+    if where in ("new window", "new tab") or len(shut) != 1 or stop():
+        facts["shut"] = "not tried: " + ("it opened in another tab or window" if where in ("new window", "new tab") else
+                                         f"{len(shut)} buttons that would shut it")
+        return "left_open", {**facts, "left": NEW_FORM_LEFT + "it was left open, since no one button that shuts it was found"}
+    passes.append(shut[0])
+    took = hands.press(shut[0]) is not False
+    end, gone, asks = time.monotonic() + SHUT_S, False, False
+    while took and time.monotonic() < end and not stop():
+        time.sleep(0.4)
+        now = hands.page(hwnd, True)
+        if now.error or not now.items:
+            continue
+        left = [i for i in now.items if i.role in ("field", "combobox") and (str(i.role), str(i.name)) not in had]
+        asks = bool(cc.question_open(now)) or bool(open_dialogs(now)) and where != "dialog"
+        if not left and not cc.form_open(now) and not asks:
+            gone = True
+            break
+    facts["shut"] = "shut" if gone else "asked something" if asks else "pressed, and it stayed" if took else "its button did not take the press"
+    if gone:
+        return "ok", facts
+    return "left_open", {**facts, "left": NEW_FORM_LEFT + (
+        "its button for shutting it was pressed, and it asked something, which was not answered" if asks else
+        "its button for shutting it was pressed, and it stayed open")}
 
 
 def probe_facts(hands: Any, hwnd: int, page_only: bool, today: date, stop: Callable[[], bool]) -> dict[str, Any]:
@@ -780,6 +927,9 @@ class Guard:
         why = allowed_press(item, check.titles(), cc.is_entry)
         if not why and check.probe and not is_calendar_button(item):
             why = PROBE_ONLY
+            if any(item is one for one in check.probe_pass) and not events.save_like(getattr(item, "name", "")):
+                check.probe_pass[:] = [one for one in check.probe_pass if one is not item]  # once
+                why = ""
         if why:
             check.refused[why] += 1
             return False
@@ -882,7 +1032,9 @@ class Check:
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
                  use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
                  clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
-                 calendar_link: bool = False) -> None:
+                 calendar_link: bool = False, probe_new: bool = False) -> None:
+        if probe_new and not (probe and tuple(parts) == ("web",)):
+            raise ValueError("probe_new: with probe, and in the browser only")
         if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
                                   or len([p for p in parts if p in ("app", "web")]) != 1):
             raise ValueError("clean: a title of the check's own, and one of app and web")
@@ -894,6 +1046,9 @@ class Check:
         self.probe = probe  # read the Calendar view and write what is there: nothing is made, nothing pressed but its button
         self.watch = watch  # the first look after Save only reads, for ``WATCH_S``
         self.calendar_link = calendar_link  # a run that only reads may hand Teams the Calendar's own link as well
+        self.probe_new = probe_new  # ... and press New event once in a tab it opened itself, and shut what opens
+        self.probe_pass: list[Any] = []  # the controls ``--probe-new`` may press, once each: New event, and what shuts its form
+        self.tab_now: Callable[[], Any] | None = None  # in a browser: which tab is in front, written after every step
         self.out, self.parts, self.browser = out, parts, browser
         self.use_open_tab, self.via_link, self.no_start = use_open_tab, via_link, no_start
         self.tabs_before: dict[int, str] = {}  # browser windows in which nothing is done while they show this title; never written
@@ -915,11 +1070,13 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 7, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 8, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
             self.result["probe"] = True
+        if probe_new:
+            self.result["probe_new"] = True
         if watch:
             self.result["watch"] = {"seconds": WATCH_S}
 
@@ -1028,6 +1185,13 @@ class Check:
                 state, facts = "failed", {"why": f"the check itself raised {type(exc).__name__}", "said": False}
         # The step is over: from here on its threads can press and fill in nothing.
         entry.update(state=state, seconds=round(time.monotonic() - started, 2), facts=facts)
+        if self.tab_now is not None:
+            # In a browser: the place of the tab in front in the window's own strip, and how many tabs it has. A look
+            # reads the tab in front; the first real run could not say which one that had been.
+            try:
+                entry["tab"] = await asyncio.wait_for(asyncio.to_thread(self.tab_now), 5.0)
+            except Exception:  # noqa: BLE001 - not known
+                entry["tab"] = None
         if self.spent:
             entry["hands"] = {k: list(v) for k, v in self.spent.items()}
         if self.acts:
@@ -1352,6 +1516,22 @@ async def run(check: Check) -> dict[str, Any]:
             w.hwnd: str(getattr(w, "title", "") or "") for w in ef._browsers()
             if not (check.use_open_tab and events._front_calendar(w)[0] == "teams_web")}
 
+        def tab_now() -> dict[str, Any] | None:
+            window = find()
+            if window is None:
+                return None
+            hands = ch.HANDS()
+            try:
+                front = getattr(getattr(hands, "uia", None), "browser_tab_front", None)
+                if not callable(front):
+                    return None
+                at, count = front(window.hwnd)
+                return {"front": at, "count": count}
+            finally:
+                hands.close()
+
+        check.tab_now = tab_now if place == "web" else None
+
         def when() -> str:
             return f"{ev['day']} {ev['at']}".strip()
 
@@ -1518,6 +1698,31 @@ async def run(check: Check) -> dict[str, Any]:
                 stop.set()
                 raise
 
+        async def probe_new() -> tuple[str, dict[str, Any]]:
+            """``--probe-new``: New event pressed once in the tab the check opened itself, what showed, and that shut
+            again without anything typed or saved (``new_form_facts``)."""
+            if began["facts"].get("opened") is not True:
+                return "skipped", {"pressed": False, "why": "the Teams tab was open before the run: New event is only "
+                                   "pressed in a tab the check opened itself"}
+            stop = threading.Event()
+
+            def work() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"pressed": False, "why": "no window of it is open"}
+                hands = ch.HANDS()
+                try:
+                    return new_form_facts(hands, window.hwnd, check.today, check.probe_pass, stop.is_set)
+                finally:
+                    del check.probe_pass[:]
+                    hands.close()
+
+            try:
+                return await asyncio.to_thread(work)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
         async def probe() -> tuple[str, dict[str, Any]]:
             """``--probe``: what the Calendar view has, in kinds and counts. Reads, and scrolls the hours as a look
             does (put back afterwards). Nothing is pressed."""
@@ -1662,6 +1867,9 @@ async def run(check: Check) -> dict[str, Any]:
                             view = None if page.error else cc.view_of(page, check.today)
                             if view is not None:
                                 facts["own_title"] = len(cc.entries_of(page, view, title))
+                                # Where the page has them, and how each day was told: days, times and kinds only.
+                                facts["own_at"] = [[one["day"] or "?", one["at"], one["by"], one["heads"], one["role"]]
+                                                   for one in cc.titled(page, view, title)[:6]]
                                 facts["on_page"] = sum(1 for i in page.items if cc.is_entry(i))
                         return ("ok" if got.state == want else got.state), facts
                     finally:
@@ -1742,6 +1950,10 @@ async def run(check: Check) -> dict[str, Any]:
         if check.probe:
             if opened["state"] == "ok":
                 await check.step(f"{place}_probe", LIMITS["probe"], probe)
+                if check.probe_new and place == "web":
+                    done = await check.step(f"{place}_probe_new", LIMITS["probe"], probe_new)
+                    if done["facts"].get("left"):
+                        check.result.setdefault("left_open", []).append(done["facts"]["left"])
             return  # nothing is made
         if clean:
             await cleaning(opened["state"] == "ok")
@@ -1867,6 +2079,10 @@ def main(argv: list[str] | None = None) -> int:
                         "the step's log says each second whether the event was on the page")
     parser.add_argument("--calendar-link", action="store_true", help="with --probe: the Teams app is also handed the "
                         "Calendar's own link (it opens that view; nothing is made, pressed or clicked for it)")
+    parser.add_argument("--probe-new", action="store_true", help="with --probe --only web: also press the calendar's "
+                        "New event button once, in a tab the check opened itself, write what showed (kinds and counts), "
+                        "and shut it again with its one Close, Cancel or Discard button; nothing is typed or saved, and "
+                        "a form that does not shut is left open and named")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     parts = tuple(p for p in PARTS if not opts.only or p in {x.strip() for x in opts.only.split(",")})
@@ -1895,11 +2111,15 @@ def main(argv: list[str] | None = None) -> int:
         parts = tuple(p for p in parts if p != "pick")
         if not parts:
             parser.error("--probe reads the Calendar view of the app or of the browser: --only app or web")
+    if opts.probe_new and not (opts.probe and parts == ("web",)):
+        parser.error("--probe-new goes with --probe --only web")
     if not opts.real:
         print(PLAN)
         if opts.probe:
             print("This run: read the Calendar view (" + ", ".join(parts) + "), make nothing, press nothing but the "
-                  "Calendar button. Add --real to run it.")
+                  "Calendar button" + (", and then New event once in the tab it opened itself and the one button that "
+                                       "shuts what opened (nothing typed, nothing saved)" if opts.probe_new else "")
+                  + ". Add --real to run it.")
         elif clean:
             print(f'This run: delete the one event "{clean["title"]}" on {clean["day"]} in Teams ({parts[0]}), and make '
                   "nothing. Add --real to run it.")
@@ -1915,7 +2135,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
                   via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
-                  calendar_link=opts.calendar_link)
+                  calendar_link=opts.calendar_link, probe_new=opts.probe_new)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

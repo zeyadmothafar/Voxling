@@ -313,6 +313,36 @@ draft releases.
   four such clicks, and they go only to the Calendar button in Teams' own bar
   and to the buttons of the calendar's own toolbar. A click now takes about
   half a second instead of a quarter. Not yet tried on the real Teams.
+- **A look at the Teams calendar ends within its time and leaves the calendar
+  as it found it.** The same review timed the looks with real waits: the first
+  look after Save, which has 9 seconds, took up to 14.5, and making an event
+  took 26 seconds where 25 is the limit. On a calendar that was slow to move,
+  one look pressed "next week" ten times and left the calendar two weeks away
+  without a word. A look now reads nothing that would not be read in time,
+  keeps back the seconds and the clicks it needs to put the view back, presses
+  nothing on top of a press that has not shown yet, and gives a calendar that
+  does not answer two presses and no more. Afterwards the calendar is on the
+  day you asked about or where it was, in the view it had; when it is not,
+  Voxling tells you where it is. A view you chose yourself while Voxling was
+  looking is left alone, and a Day view that Voxling opened for an event it
+  found is put back after you delete that event. Not yet tried on the real
+  Teams.
+- **"Is it there?" is no longer answered with yesterday's event.** When a
+  calendar names the new days at once and draws their events a moment later,
+  Voxling could read the event of the day before under the new day's heading
+  and say that it is there. An event that stood at that very place before the
+  calendar moved now has to still be there half a second later.
+- **A new Teams event that shows on another day is told.** The first check of
+  Teams in a real browser pressed Save, saw the form close, did not see the
+  event on its day and said only that it could not be confirmed, while the
+  week had an event of exactly that name. Voxling now says on which day and at
+  what time the calendar shows one, and moves it to its day when it is sure
+  that it is the new one. Why the real Teams showed it elsewhere, or whether
+  Voxling misread its day, is not known yet; the next check writes it down.
+- **Events hidden above the hours are told apart in Brave too.** In Brave the
+  proof that a "+1 more" stands above the hours of the day failed by a few
+  pixels, so a day with an all-day event more read as "may be hidden" where
+  Chrome and Edge said "not there".
 - **Deleting a Teams event takes fewer steps.** A fourth check against the real
   Teams made an event, confirmed it and deleted it. The deletion took almost
   11 seconds: Voxling pressed the event three times where once is enough,
