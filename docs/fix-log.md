@@ -51,6 +51,8 @@ planning model there knows only the Mac's own forms.
   to Python, which freed them later, at any moment. Each is now deleted as soon as its test ends. Tried both ways in one job
   on an Intel Mac: left to Python the tests crash, deleted at once they pass. The app deletes its dialogs itself. After a
   crash the build log now shows the report of macOS (`packaging/macos/crash_report.py`).
+- One build of a finished disk image failed because macOS refused to eject it ("resource busy"), and the error shown was one
+  from the clean-up. The build now asks again four times, then forces the read-only image out. If that fails too, it says so.
 
 **Tests.** The whole suite runs on GitHub's Macs, Apple Silicon and Intel (`macos-tests.yml`). Tests that only Windows can
 pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.
