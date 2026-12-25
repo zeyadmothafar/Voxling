@@ -512,5 +512,245 @@ def unsafe(lang: str, guests: int = 0) -> Iterable[tuple[str, str]]:
                 yield line, bad.strip()
 
 
-__all__ = ["CHANGED", "NO", "TABLE", "NEVER", "YES", "beaten", "called_like", "collides", "fold", "judge", "lines", "marks",
-           "safe_yes", "unsafe"]
+# --------------------------------------------------------------------------- what a line does, now that none approves
+
+
+WHERE = "where"  # the user asks where the card or its button is: they are told, once, and the card stays
+
+# Since the fourth review nothing said approves a card, so leaving a card up is always safe. The fifth review (25 Dec
+# 2026) ran the answers people give to "press Yes on the card" through ``judge``: "ok I will", "I pressed it", "one
+# second", "where is it?" each took the card away, the model then showed a new one, and that can go round for ever. So
+# a card is taken away only by a plain no, or by a line that asks for a change: it names a guest of the card, an email
+# address, a day or a time, or has a word of change or of limit. Every other line leaves the card up.
+#
+# Said while one finds the card: the card stays and nothing is said.
+_WAIT = {
+    "en": "wait, wait a second, wait a sec, wait a moment, wait a minute, wait one second, wait please, please wait, hold on, "
+          "hold on a second, hold on a sec, hold on a moment, hold on please, hang on, hang on a second, hang on a sec, "
+          "one second, one sec, one moment, one minute, a second, a sec, a moment, just a second, just a sec, just a moment, "
+          "just a minute, just one second, just one moment, give me a second, give me a sec, give me a moment, "
+          "give me a minute, give me one second, let me see, let me look, let me check, let me find it, i'm looking, "
+          "i am looking, looking, checking, one second please, one moment please, just a second please, "
+          "just a moment please, ok one second, okay one second, ok wait, okay wait, ok hold on, okay hold on, "
+          "ok one moment, okay one moment, ok just a second, okay just a second",
+    "es": "espera, espere, espérate, un momento, un momentito, un segundo, un segundito, un minuto, dame un segundo, "
+          "dame un momento, dame un minuto, espera un momento, espera un segundo, déjame ver, a ver, ya voy, voy, "
+          "un momento por favor, un segundo por favor, estoy mirando, lo estoy buscando, vale un momento, ok un momento",
+    "fr": "attends, attendez, une seconde, une minute, un instant, un moment, deux secondes, deux minutes, "
+          "attends une seconde, attendez une seconde, attends un instant, attendez un instant, laisse-moi voir, "
+          "laissez-moi voir, je regarde, je cherche, une seconde s'il te plaît, une seconde s'il vous plaît, "
+          "un instant s'il vous plaît, ok une seconde, d'accord une seconde",
+    "nl": "wacht, wacht even, wacht eens, even wachten, momentje, een momentje, een moment, een seconde, even, eventjes, "
+          "heel even, ogenblik, een ogenblik, laat me kijken, even kijken, ik kijk, ik zoek, momentje graag, "
+          "ok momentje, oké momentje, ok even, oké even",
+    "ar": "لحظة, لحظة واحدة, لحظة من فضلك, لحظة لو سمحت, ثانية, ثانية واحدة, دقيقة, دقيقة واحدة, استنى, استنى شوية, "
+          "استنى لحظة, انتظر, انتظر لحظة, شوية, شوي, خليني أشوف, أنا بدور, ثواني, طيب لحظة, تمام لحظة",
+}
+# Asked when the card is not found: by a phrase of the line.
+_WHERE = {
+    "en": "where, which card, what card, which button, what button, i don't see, i dont see, i do not see, i can't see, "
+          "i cant see, i cannot see, can't find, cant find, cannot find, there is no, there's no, no card, no button, "
+          "nothing here, nothing there, not there, not here, isn't there, not showing, doesn't show, how do i, how can i",
+    "es": "dónde, cuál tarjeta, qué tarjeta, cuál botón, qué botón, no la veo, no lo veo, no veo, no la encuentro, "
+          "no lo encuentro, no encuentro, no hay, cómo lo, cómo la, cómo hago, cómo puedo",
+    "fr": "où est, où ça, où se trouve, c'est où, elle est où, il est où, quelle carte, quel bouton, je ne vois, "
+          "je ne la vois, je la vois pas, je vois pas, je ne trouve, je trouve pas, il n'y a pas, y a pas, comment je, "
+          "comment faire",
+    "nl": "waar, welke kaart, welke knop, zie geen, zie ik niet, zie het niet, zie hem niet, zie niets, zie niks, "
+          "niet vinden, er is geen, hoe doe ik, hoe kan ik",
+    "ar": "وين, أين, فين, أي بطاقة, أي كارت, أي زر, مش شايف, مش شايفة, مو شايف, ما أشوف, لا أرى, ما في, مفيش, كيف, ازاي",
+}
+# A word that only says no to something ("I don't see it"): with a question where the card is, it is no change.
+_NEGATION = {
+    "en": "no, not, don't, dont, can't, cant, cannot, isn't, isnt, doesn't, doesnt, won't, wont, never, nope, nothing",
+    "es": "no, tampoco, nunca, nada, ninguno, ninguna, ningún", "fr": "non, pas, ne, n, jamais, rien, aucun, aucune",
+    "nl": "nee, niet, geen, nooit, niets, niks",
+    "ar": "لا, مش, مو, ليس, مفيش",
+}
+# Words of change and of limit: whoever says one wants another card, or none.
+_CHANGE = {
+    "en": "just, only, without, except, excluding, exclude, instead, remove, delete, drop, add, include, also, too, plus, "
+          "as well, change, move, rename, cancel, replace, swap, switch, edit, update, fix, wrong, mistake, incorrect, "
+          "different, another, other, else, actually, but, rather, reschedule, postpone, later, earlier, sooner, shorter, "
+          "longer, him, her, hers, his, alone, neither, nobody, someone, somebody, the first, first one, the second, "
+          "second one, the third, third one, the last, last one, that one, this one, one of them, use, make it, set it, "
+          "skip, leave out, take out, take off, address, spelling, spelled, spelt, misspelled, typo",
+    "es": "solo, solamente, únicamente, nada más, sin, excepto, salvo, menos, en vez, en lugar, quita, quitar, quítala, "
+          "quítalo, elimina, eliminar, borra, borrar, añade, añadir, agrega, agregar, incluye, también, además, cambia, "
+          "cambiar, cámbialo, mueve, mover, renombra, cancela, reemplaza, corrige, corregir, edita, mal, equivocado, "
+          "equivocada, incorrecto, incorrecta, error, otro, otra, diferente, distinto, distinta, pero, mejor, más tarde, "
+          "después, antes, ella, ese, esa, el primero, la primera, el segundo, la segunda, el último, la última, "
+          "dirección, correo, usa, pon, ponle, nadie, alguien",
+    "fr": "juste, seulement, uniquement, sans, sauf, excepté, à la place, plutôt, enlève, enlever, retire, retirer, "
+          "supprime, supprimer, ajoute, ajouter, aussi, en plus, change, changer, modifie, modifier, déplace, déplacer, "
+          "renomme, remplace, corrige, faux, fausse, erreur, mauvais, mauvaise, autre, différent, différente, mais, "
+          "plus tard, plus tôt, après, avant, lui, celui, celle, le premier, la première, le deuxième, la deuxième, "
+          "le dernier, la dernière, adresse, utilise, mets, personne d'autre, quelqu'un",
+    "nl": "alleen, enkel, slechts, zonder, behalve, in plaats, liever, verwijder, verwijderen, haal, weg, voeg, toevoegen, "
+          "erbij, ook, wijzig, wijzigen, verander, veranderen, verplaats, verplaatsen, hernoem, vervang, corrigeer, fout, "
+          "verkeerd, verkeerde, ander, andere, anders, maar, later, eerder, hem, haar, die ene, de eerste, de tweede, "
+          "de laatste, adres, gebruik, zet, niemand, iemand",
+    "ar": "فقط, بس, بدون, من غير, ما عدا, ماعدا, إلا, بدل, بدلا, شيل, احذف, امسح, أضف, ضيف, زيد, كمان, أيضا, برضه, غير, "
+          "غيّر, عدل, انقل, صحح, غلط, خطأ, ثاني, تاني, آخر, أخرى, لكن, بعدين, قبل, الأول, الثاني, الأخير, العنوان, "
+          "الإيميل, البريد, استخدم, خلي, ولا واحد, ولا أحد",
+}
+# A day or a time, by a word of it (a digit is one too): another time is another event.
+_TIME = {
+    "en": "monday, tuesday, wednesday, thursday, friday, saturday, sunday, january, february, march, april, june, july, "
+          "august, september, october, november, december, today, tomorrow, tonight, yesterday, morning, afternoon, "
+          "evening, noon, midnight, am, pm, o'clock, oclock, weekend, week, hour, hours, at one, at two, at three, at four, "
+          "at five, at six, at seven, at eight, at nine, at ten, at eleven, at twelve",
+    "es": "lunes, martes, miércoles, jueves, viernes, sábado, domingo, enero, febrero, marzo, abril, mayo, junio, julio, "
+          "agosto, septiembre, octubre, noviembre, diciembre, hoy, mañana, noche, tarde, mediodía, medianoche, semana, "
+          "a las, a la una, hora, horas",
+    "fr": "lundi, mardi, mercredi, jeudi, vendredi, samedi, dimanche, janvier, février, mars, avril, juin, juillet, août, "
+          "septembre, octobre, novembre, décembre, aujourd'hui, demain, ce soir, soir, matin, après-midi, midi, minuit, "
+          "semaine, heure, heures",
+    "nl": "maandag, dinsdag, woensdag, donderdag, vrijdag, zaterdag, zondag, januari, februari, maart, april, mei, juni, "
+          "juli, augustus, september, oktober, november, december, vandaag, morgen, vanavond, ochtend, middag, avond, "
+          "middernacht, uur, week",
+    "ar": "السبت, الأحد, الاثنين, الثلاثاء, الأربعاء, الخميس, الجمعة, يناير, فبراير, مارس, أبريل, مايو, يونيو, يوليو, "
+          "أغسطس, سبتمبر, أكتوبر, نوفمبر, ديسمبر, اليوم, بكرة, بكرا, غدا, الليلة, الصبح, الظهر, العصر, المساء, الساعة, أسبوع",
+}
+# An address said aloud ("sam at example dot com"), by a word of it.
+_SPOKEN_ADDRESS = "dot com, dot org, dot net, arroba, punto com, arobase, point com, apenstaartje, punt com, دوت كوم"
+# Who else comes too: a line that begins with "and".
+_AND = "and, y, e, et, en, و"
+
+
+def _all(table: dict[str, str]) -> frozenset[str]:
+    return frozenset(p for text in table.values() for p in _phrases(text))
+
+
+# Words of ``NEVER`` that alone are no change: an article, a word that can mean the card or its button ("où est la
+# carte", "elle est où", "ik zie hem niet", "this card"), and a bare ordinal ("give me a second", "let me read it
+# first"; "the second" and "second one" are words of change).
+_NO_CHANGE = ("one, first, second, third, last, la, le, il, elle, primero, primera, segundo, último, premier, première, "
+              "dernier, dit, deze, hem, hij, zij, eerste, tweede, laatste, esto, uno, una, ده, دي, هذا, هذه, هو, هي")
+WAIT, WHERE_ASKED, NEGATION, TIME = _all(_WAIT), _all(_WHERE), _all(_NEGATION), _all(_TIME)
+# ... and every word that no line of the table may hold is a word of change too ("invítala": invite her, one guest).
+# A word that only says no is its own kind (``changes``): it takes a card away too, but not in a question where the card is.
+CHANGE = (_all(_CHANGE) | _all(NEVER)) - frozenset(_phrases(_NO_CHANGE)) - NEGATION
+SPOKEN_ADDRESS, AND = frozenset(_phrases(_SPOKEN_ADDRESS)), frozenset(_phrases(_AND))
+YES_WORDS = frozenset(p for f in _LANGS.values() for p in f.yes if " " not in p)  # a yes of one word, in any language
+
+
+def _has(line: str, phrases: frozenset[str]) -> set[str]:
+    """The phrases of a list that the folded line holds, as whole words."""
+    padded = f" {line} "
+    return {p for p in phrases if f" {p} " in padded}
+
+
+def guest_words(card: Any) -> frozenset[str]:
+    """The words that name someone on the card: of what was said for each guest, of their name, of the people the card
+    offers for a name, and the part of an address before the @."""
+    out: set[str] = set()
+    for g in (card.get("guests") if isinstance(card, dict) else None) or ():
+        if not isinstance(g, dict):
+            continue
+        texts = [g.get("said"), g.get("name"), str(g.get("address") or "").partition("@")[0]]
+        for option in g.get("options") or ():
+            if isinstance(option, dict):
+                texts += [option.get("name"), str(option.get("address") or "").partition("@")[0]]
+        for text in texts:
+            out.update(w for w in fold(text).split() if len(w) > 1)
+    return frozenset(out)
+
+
+def _arabic(word: str) -> bool:
+    return any("\u0600" <= c <= "\u06ff" for c in word)
+
+
+def names_guest(words: list[str], card: Any) -> bool:
+    """A word of the line names someone on the card: the very word (``guest_words``), or, in the other script, a word
+    that sounds like it ("سارة" for Sara, ``called_like``). Within one script only the very word counts here: the looser
+    match is for a yes that approves, and it would take a card with Okan on it away for every "ok I will"."""
+    if set(words) & guest_words(card):
+        return True
+    names = [fold(m) for m in marks(card)]
+    return any(_arabic(w) != _arabic(m) and called_like(w, m) for w in words if len(w) > 2 for m in names if m)
+
+
+# Words that are written with a capital inside a line and name nobody: the card's own button, a key, the apps.
+_NO_PERSON = frozenset(fold(w) for w in "I Yes No OK Okay Enter Esc Voxling Google Calendar Gmail Teams Outlook Microsoft".split())
+_WORD_OR_STOP = re.compile(r"[^\W\d_][^\W\d_'\u2019-]*|[.!?\u2026:;\u00bf\u00a1]")
+
+
+def names_someone(raw: str, card: Any = None) -> bool:
+    """A word inside the line that is written with a capital, is no word of the table and names no guest of the card:
+    someone else's name ("I don't see Kim on it", "yes, Kim"). Only inside a sentence: its first word has a capital
+    anyway. Typed in small letters, a name is told by the words around it ("add kim") or not at all, and the card then
+    stays, which approves nothing."""
+    table = {w for f in _LANGS.values() for w in f.words} | guest_words(card) | TIME  # a day's name is a time
+    first = True
+    for m in _WORD_OR_STOP.finditer(str(raw or "")):
+        word = m.group(0)
+        if len(word) == 1 and not word.isalpha():
+            first = True  # the end of a sentence (or the mark that opens a Spanish one): the next word begins one
+            continue
+        begins, first = first, False
+        if begins or len(word) < 2 or not word[0].isupper() or word[0].lower() == word[0] or word.isupper():
+            continue
+        flat = fold(word)
+        if flat and flat not in _NO_PERSON and flat not in table:
+            return True
+    return False
+
+
+def changes(said: Any, card: Any) -> set[str]:
+    """Why a line asks for a change, as a set of kinds: "guest" (it names someone on the card), "person" (it names
+    someone else, by a word with a capital inside the line), "address", "time", "word"
+    (a word of change or of limit), "and" (it begins with "and"), "no" (a word that says no). Empty: it asks for none."""
+    raw = str(said or "")
+    line = fold(raw)
+    words = line.split()
+    out: set[str] = set()
+    if names_guest(words, card):
+        out.add("guest")
+    if names_someone(raw, card):
+        out.add("person")
+    if "@" in raw or _has(line, SPOKEN_ADDRESS) or (" at " in f" {line} " and " dot " in f" {line} "):
+        out.add("address")
+    if any(ch.isdigit() for ch in line) or _has(line, TIME):
+        out.add("time")
+    if _has(line, CHANGE):
+        out.add("word")
+    if len(words) > 1 and words[0] in AND:
+        out.add("and")  # who else comes too ("and Kim")
+    if _has(line, NEGATION):
+        out.add("no")
+    return out
+
+
+def reply(said: Any, card: Any) -> str | None:
+    """What a line said (or typed) to a guest card does, while nothing spoken approves one (``SPOKEN_YES`` False):
+
+    * ``NO``: a plain no. The card is taken away.
+    * ``CHANGED``: the line asks for a change (``changes``). The card is taken away, and the words go to the model.
+    * ``YES``: a line of the table, or a line with a yes in it and no change ("ok I will", "I already said yes"). The
+      card stays, and the user hears once that only its Yes button invites.
+    * ``WHERE``: the user asks where the card is. It stays, and they hear once where it is.
+    * None: anything else ("one second", "got it", "thank you", a filler). The card stays and nothing is said."""
+    raw = str(said or "").strip()
+    line = fold(raw)
+    words = line.split()
+    if not words:
+        return None
+    if any(line in f.no for f in _LANGS.values()):
+        return NO
+    if line in WAIT or any(all(w in f.quiet for w in words) for f in _LANGS.values()):
+        return None
+    if _is_yes_line(words, _guests(card)):
+        return YES
+    why = changes(raw, card)
+    if _has(line, WHERE_ASKED) and why <= {"no", "and"}:
+        return WHERE
+    if why:
+        return CHANGED
+    if set(words) & YES_WORDS:
+        return YES
+    return None
+
+
+__all__ = ["CHANGED", "NO", "TABLE", "NEVER", "WHERE", "YES", "beaten", "called_like", "changes", "collides", "fold", "guest_words",
+           "judge", "lines", "marks", "reply", "safe_yes", "unsafe"]

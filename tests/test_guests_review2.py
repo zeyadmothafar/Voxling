@@ -611,7 +611,7 @@ def test_an_address_in_the_events_own_title_is_not_its_guests_row(monkeypatch):
     """The card shows the title too. An approved address written there stood for the guest's row, so a guest the page
     had replaced was "listed"."""
     title = f"Call {OMAR}"
-    page = page_of(rewrites={OMAR: "omar.k@example.com"}, account=ME)
+    page = page_of(rewrites={OMAR: "omar.k@example.com"}, rewrite_when="save", account=ME)  # swapped only as it is saved
     said = f"Create an event called {title} on Friday at 7 pm in my Google calendar and invite {OMAR}"
     _desk, out = make(page, monkeypatch, words=said, title=title, attendees=[OMAR])
     assert next(e for e in page.events if e.title == title).people == ("omar.k@example.com",)

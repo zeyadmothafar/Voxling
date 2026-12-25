@@ -522,6 +522,68 @@ def leave_nothing_typed(page: Any) -> str:
     return " (the guests field still holds what was typed: Voxling could not take it out)"
 
 
+FORM_S = 2.0  # a new event's form is read for its guests this long before it is given up as not listing them
+
+
+def form_read(items: Any, rows: list[str], approved: list[str], shown_as: dict[str, str] | None = None) -> tuple[list[str], int, Compared]:
+    """One reading of an event's form against the approved addresses: (the addresses on it that nobody approved, how
+    many approved guests are not on it, the comparison). ``rows``: the lines of the page that can be a guest's
+    (``Page.lines``). Nothing is pressed: the real check reads a real page with this, in counts."""
+    from . import google_calendar as gc
+
+    got = compare(list(approved), rows, own=account_of(items), shown_as=shown_as)
+    by_name = sum(1 for row in rows if not gc.addresses_in(row))  # lines that name someone without an address
+    missing = max(0, len(got.missing) - by_name)
+    # One address nobody approved, beside every approved guest, may be the user's own as the organiser.
+    strange = [] if got.may_be_own and len(got.others) == 1 and not got.missing else list(got.others)
+    return strange, missing, got
+
+
+def form_guests(page: Any, approved: Any, shown_as: dict[str, str] | None = None) -> str:
+    """Before Save is pressed on a new event's form: does its guest list hold the approved addresses, and no other?
+    "" when it does; else why it is not saved, in words for the result.
+
+    Fifth review (25 Dec 2026): the form was saved as the link filled it, and its guests were compared only afterwards.
+    When the page put another address in a guest's place, that address was emailed and the user was told too late. Now
+    Save is pressed only when every line of the form's guest list that holds an address holds an approved one (or the
+    organiser's own), and every approved guest is on it, by the address or, where the form lists people by a name alone,
+    by a line that can be theirs. A strange address is taken out where its line has a Remove; the form is still not
+    saved then, because the guest it stood for is missing."""
+    from . import calendar_change as ch
+    from . import google_calendar as gc
+
+    wanted = [str(a) for a in approved or () if str(a).strip()]
+    if not wanted:
+        return ""
+    end = time.monotonic() + FORM_S
+    while True:
+        items = page.read()
+        strange, missing, got = form_read(items, [str(i.name) for i in page.lines(items)], wanted, shown_as)
+        if not (strange or missing) or time.monotonic() >= end:
+            break
+        time.sleep(2 * ch.GAP_S)
+    if not strange and not missing:
+        return ""
+    log.info("guests: the new event's form is not saved: %d address(es) nobody approved, %d approved guest(s) not on it",
+             len(strange), missing)
+    taken = []
+    for address in strange:
+        try:
+            if page.remove_guest(address):
+                taken.append(address)
+        except Exception:  # noqa: BLE001 - no Remove that Voxling knows, or the page went away: it is said, and not saved
+            pass
+    parts = []
+    if strange:
+        left = [a for a in strange if a not in taken]
+        parts.append(f"the form's guest list holds {_some(strange)}, which the user did NOT approve (the calendar itself put "
+                     "it there)" + ("; Voxling took it out again" if taken and not left else
+                                    f"; Voxling could not take out {_some(left)}" if left else ""))
+    if got.missing:
+        parts.append(f"it does not list {_some(got.missing)} by that address")
+    return "; ".join(parts)
+
+
 def _finder(hands: Any, stop: threading.Event | None) -> Any:
     """A blank new-event page of Google Calendar, to read what its guests field suggests. Built here so that the calendar
     modules are loaded only when a name has to be looked up."""
@@ -845,10 +907,11 @@ def settle(plan: dict[str, Any]) -> tuple[list[Guest], list[Guest]]:
     way to a yes that was no yes to every guest: a spoken line, an ``act`` line whose question named nobody. So the yes
     is not taken from whoever asked: the one place that turns a card into guests takes it from the card itself, once."""
     token = str(plan.get(TOKEN) or "")
-    if not guest_card.pressed(token):
+    # What the card held at the press, and nothing typed on it since (``guest_card.press``).
+    answers = guest_card.approval(token)
+    if answers is None:
         guest_card.drop(token)
         raise NotPressed
-    answers = guest_card.take(token)
     out: list[Guest] = []
     for i, g in enumerate(of(plan)):
         if i in answers:

@@ -171,6 +171,20 @@ def when_words(day: date, at: str) -> str:
     return f"{day.day} {MONTHS[day.month - 1]} {day.year} at {clock}"
 
 
+def form_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
+    """The page's guest list as the skill reads it before Save on a new event's form, in counts: would it be saved with
+    this one approved guest, how many lines it has, and how many of them hold no address."""
+    from voxling.skills import google_calendar as gc
+    from voxling.skills import guests
+
+    rows = [str(i.name) for i in page.lines(items)]
+    strange, missing, got = guests.form_read(items, rows, [address])
+    return {"would_save": not strange and not missing, "lines": len(rows),
+            "lines_without_an_address": sum(1 for row in rows if not gc.addresses_in(row)),
+            "approved_by_address": len(got.listed), "approved_not_seen": len(got.missing), "other_addresses": len(got.others),
+            "organiser_known": bool(got.organiser), "one_may_be_the_users_own": bool(got.may_be_own)}
+
+
 def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> list[str]:
     lines = [
         f'make one event called "Voxling test <code>" (a random code) on {when_words(day, START)}, with no guests',
@@ -887,6 +901,10 @@ class Check:
                     facts["listed_as"] = "another name" if page.shown else "its address"
                     fact("rows", lambda: sorted({i.role for i in page.naming(items, address)}))
                     fact("line", lambda: line_facts(page, items, address))
+                    # What the skill reads on a NEW event's form before it presses Save (``guests.form_read``): with
+                    # the made-up address as the one approved guest, would this page's guest list pass? In counts and
+                    # yes or no, never an address; nothing is pressed for it.
+                    fact("form_before_save", lambda: form_facts(page, items, address))
                     before = page.keys(items)
                     facts["removed"] = page.remove_guest(address)
                 except ch.Stuck as exc:

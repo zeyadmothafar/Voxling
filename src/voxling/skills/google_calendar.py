@@ -1624,7 +1624,8 @@ def clock_ways(shown: str, now: datetime) -> list[str]:
 @dataclass
 class Made:
     """What came of a new event. ``state``: saved (seen on the calendar) | other_time (it shows it at another time) |
-    unconfirmed (saved, not seen there) | unsaved (right, but Save did not work) | wrong (it reads differently) | unread."""
+    unconfirmed (saved, not seen there) | unsaved (right, but Save did not work) | wrong (it reads differently) | unread
+    | guests (its guest list is not the one the user approved: Save was not pressed)."""
 
     state: str
     seen: str = ""
@@ -1649,9 +1650,12 @@ async def open_pages() -> frozenset[tuple[int, str]]:
         return frozenset()
 
 
-async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = frozenset(), invite: bool = False) -> Made:
+async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = frozenset(), invite: bool = False,
+               approved: Any = (), shown_as: dict[str, str] | None = None) -> Made:
     """Read the page of the new event that was just opened, press its Save once, and look for the event on the calendar.
-    ``invite``: it has guests, and the user said yes to the email they get; without it no email is ever sent."""
+    ``invite``: it has guests, and the user said yes to the email they get; without it no email is ever sent.
+    ``approved``: the addresses the user approved on the guest card. The form's guest list is read before Save, and Save
+    is pressed only when it holds these and no other (``guests.form_guests``; state "guests" when it does not)."""
 
     def work(hands: Any, stop: threading.Event) -> Made:
         day, at = start.date(), f"{start:%H:%M}"
@@ -1664,6 +1668,12 @@ async def make(title: str, start: datetime, was: frozenset[tuple[int, str]] = fr
         hands.front(page.hwnd)
         page.end = time.monotonic() + ACT_S
         t1 = time.monotonic()
+        if approved:
+            from . import guests
+
+            strange = guests.form_guests(page, approved, shown_as)
+            if strange:
+                return Made("guests", strange)
         why = page.save_new()
         if why:
             return Made("unsaved", why, page.emailed, page.asked)

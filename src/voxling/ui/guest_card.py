@@ -353,9 +353,11 @@ class GuestCard(W.Window):
             return
         self._answered = True
         if approved:
-            guest_card.put(self.token, self.answers())
-            # The one thing that approves a guest card (``guest_card.press``): the skill invites nobody without it.
-            guest_card.press(self.token)
+            held = self.answers()
+            guest_card.put(self.token, held)
+            # The one thing that approves a guest card (``guest_card.press``): the skill invites nobody without it, and
+            # it invites what the card holds at this moment (text that changes in a box afterwards is not taken).
+            guest_card.press(self.token, held)
         self.answered.emit(self.request_id, bool(approved))
         self.dismiss()
 
@@ -408,7 +410,8 @@ class GuestCard(W.Window):
             event.accept()
             return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._answer(True)  # nothing while a guest has no address
+            # Enter in a box is no yes: only the Yes button approves a guest card (fifth review, 25 Dec 2026). Until then
+            # Enter counted once every guest had an address, so the key that ends a typed address also sent invitations.
             event.accept()
             return
         super().keyPressEvent(event)

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -46,6 +47,7 @@ BOTH = ("Sara Ahmed <sara@example.com>", "Omar Hassan <omar@example.com>")
 TWO = {**ARGS, "attendees": ["Sara", "Omar"]}
 LANGS = ("en", "es", "fr", "nl", "ar")
 PRESS = "To invite them, press Yes on the card."
+WHOLE_TABLE_S = 120.0  # the whole table of one language is said to a card in a few seconds: far longer is a failure
 
 
 def press(card: dict | None) -> None:
@@ -142,12 +144,20 @@ def test_no_line_of_the_whole_table_approves_a_card(monkeypatch, lang):
         t = h.session.tools
         pc = t.pending
         h.clock.advance(4.0)
-        count = 0
+        count, begun = 0, time.monotonic()
         for line in C.lines(lang, 2):
             t.on_user_line(line)
             count += 1
             if not up(h, pc):
                 return count, line, False
+            if count % 250 == 0:
+                # A bound (fifth review): with the answer check taken out of the conversation, each line began a wait
+                # of its own and this loop seemed never to end. Whatever a line started gets a turn, and the clock is
+                # looked at: a run that takes this long is a failure, not a hang.
+                await asyncio.sleep(0)
+                if not up(h, pc):
+                    return count, line, False
+                assert time.monotonic() - begun < WHOLE_TABLE_S, f"{count} lines took longer than {WHOLE_TABLE_S:.0f} s"
         await asyncio.sleep(HOLD_S * 8)
         nothing = up(h, pc) and nothing_with_guests(page)
         await h.session.stop()
@@ -361,9 +371,11 @@ def test_polite_words_and_fillers_alone_leave_the_card_up_and_say_nothing(monkey
     assert live.run(main())
 
 
-@pytest.mark.parametrize("said", ["just Sara", "Sara.", "Yes, that one.", "Sí, invítala.", "yeah go on then",
+@pytest.mark.parametrize("said", ["just Sara", "Sara.", "Yes, that one.", "Sí, invítala.",
                                   "Yes, but move it to Monday", "نعم، اعزمها.", "what is her address?"])
-def test_anything_else_takes_the_card_away_and_the_words_go_to_the_model(monkeypatch, said):
+def test_a_line_that_asks_for_a_change_takes_the_card_away_and_the_words_go_to_the_model(monkeypatch, said):
+    # Until the fifth review any line that was no yes, no and no polite word took the card away ("yeah go on then"
+    # was in this list). Now only a line that asks for a change does: ``tests/test_guests_review5b.py``.
     people(*BOTH)
     page = page_of()
 
