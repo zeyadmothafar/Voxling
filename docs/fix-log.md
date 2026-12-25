@@ -913,6 +913,32 @@ branch as it was)
     second). *Measured on the stand-in:* with a link that is waited 5 s for, a button that takes Toggle is opened in
     under 3 s with no link handed (before: more than 5 s). On the real Teams the look from another view should take
     about a second instead of 3.5; not run there yet. The keyboard stays off; it was not needed.
+  - *A deletion reads the question before it answers (review of `2b792bb..50246c1`, findings A to C; on the branch,
+    not merged; stand-ins only).* What was wrong, and not new: the other people in an event were looked for on its
+    card and by a few words in the app's question, and any new pair of a yes and a no was answered yes. So after
+    a yes to "It comes off your calendar", Voxling pressed yes for "A cancellation will be sent to 3 people",
+    "Everyone will be notified of this" (five languages), "Let people know that it was cancelled?", and for a
+    plain "Delete event?" on an event whose guests show only on its own page; it deleted a whole series for "This
+    will delete all events in the series"; and it answered "Discard changes?", "Leave the meeting?", a second
+    question a moment later, and one that named another event. Now (`skills/calendar_change.py`): (A) the event's
+    own page is read for other people before its Delete is pressed (a filled attendees field, a person who can
+    be removed, a guest's answer, a count of people); if there are any and the user's yes did not name them, the
+    page is shut again with its own Close and the user is asked Voxling's question that says people are told. The
+    question's words are read for notify, let know, cancellation, people, everyone, the others, will be sent,
+    email, in the five languages: then the answer that tells nobody is pressed (the keep button, or "Don't send")
+    and the user is asked. Where that answer is a "No" or "Don't send", it may be the app's "delete and tell
+    nobody": Voxling looks at the calendar, and says "deleted, nobody was told" only when the event is gone, and
+    asks the user when it is still there. It no longer says "Nothing was changed" for it without that look. (B)
+    A question that speaks of all events, all occurrences or the whole series is kept: the user is asked "this
+    one or all" where they had not said, and Voxling stops where they said "this one". (C) A bare Yes, OK or
+    Continue is given only to a question whose words speak of deleting; a question that names another event (a
+    name in quotation marks that is not this event's) is not answered; and one question is answered for one
+    deletion. Checked: 48 new tests in `tests/test_calendar_change_question.py`, made from the review's probes
+    (36 of the first 46 failed on the code before); 20 parts taken out one at a time, 18 noticed (the two
+    others are second guards behind one that is noticed); the neighbours (1,776 tests) passed; delete and move
+    in a hidden Chrome passed. Not tried on the real Teams, and it can not be by the check, which may not make an
+    event with guests: what the real Teams' question says for a meeting with attendees, and what its event page
+    shows of them, is not known; the words are a guess from the review's cases.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
