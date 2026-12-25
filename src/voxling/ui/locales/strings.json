@@ -4542,7 +4542,7 @@
   },
   {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:1242, src/voxling/skills/calendar_change.py:2095",
+    "where": "src/voxling/skills/calendar_change.py:1242, src/voxling/skills/calendar_change.py:2099",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4612,12 +4612,12 @@
   },
   {
     "text": "Delete \"{title}\"?",
-    "where": "src/voxling/skills/calendar_change.py:2097",
+    "where": "src/voxling/skills/calendar_change.py:2101",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:2098",
+    "where": "src/voxling/skills/calendar_change.py:2102",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5038,7 +5038,7 @@
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:602, src/voxling/skills/google_calendar.py:1750, src/voxling/skills/guests.py:681"
+    "where": "src/voxling/skills/events.py:602, src/voxling/skills/google_calendar.py:1750, src/voxling/skills/guests.py:690"
   },
   {
     "text": "Could not open {what}: {detail}",
@@ -5563,57 +5563,57 @@
   },
   {
     "text": "{address} (you typed this on the card before)",
-    "where": "src/voxling/skills/guests.py:785",
+    "where": "src/voxling/skills/guests.py:794",
     "note": "in a question, a guest's email address that the user typed on the guest card a moment ago, before that card was replaced by this question Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "{name} ({address})",
-    "where": "src/voxling/skills/guests.py:787",
+    "where": "src/voxling/skills/guests.py:796",
     "note": "Placeholders {address}, {name} are filled in by Voxling: keep them, you may move them. {address} is a web address. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{address} (you did not say this address)",
-    "where": "src/voxling/skills/guests.py:789",
+    "where": "src/voxling/skills/guests.py:798",
     "note": "in a question, a guest's email address that came with the request and that the user did not say or type Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "{name} (which one?)",
-    "where": "src/voxling/skills/guests.py:791",
+    "where": "src/voxling/skills/guests.py:800",
     "note": "in a question, a guest's name that fits more than one person Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} (no address yet)",
-    "where": "src/voxling/skills/guests.py:792",
+    "where": "src/voxling/skills/guests.py:801",
     "note": "in a question, a guest whose email address Voxling does not have Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling has no email address for {names}: type it on the card, or say it.",
-    "where": "src/voxling/skills/guests.py:806",
+    "where": "src/voxling/skills/guests.py:815",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You did not say the address {address}: choose it on the card, or say the right one.",
-    "where": "src/voxling/skills/guests.py:809",
+    "where": "src/voxling/skills/guests.py:818",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "Which {name}: {options}? Choose on the card, or say which.",
-    "where": "src/voxling/skills/guests.py:813",
+    "where": "src/voxling/skills/guests.py:822",
     "note": "Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "What is the email address of {names}?",
-    "where": "src/voxling/skills/guests.py:945",
+    "where": "src/voxling/skills/guests.py:954",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Which {name} do you mean?",
-    "where": "src/voxling/skills/guests.py:946",
+    "where": "src/voxling/skills/guests.py:955",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "What is that guest's email address?",
-    "where": "src/voxling/skills/guests.py:947"
+    "where": "src/voxling/skills/guests.py:956"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",

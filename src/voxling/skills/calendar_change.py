@@ -1868,7 +1868,11 @@ def _people(addresses: list[str]) -> str:
 
 def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     """Deleting asks, once, and says who would be told. Changing an event that has only the user in it does not ask:
-    it is what they asked for, and nothing is sent. A new guest is asked about once, with every address in the question,
+    it is what they asked for, and nothing is sent. Taking a guest out does not ask either and shows no card, under
+    any setting: no invitation goes. The rule that goes with it (fifth review, 25 Dec 2026): the result says exactly
+    who was taken out, by the whole address; Google Calendar's question about an email is answered with no; and where
+    the guests would be emailed about it (the user wants them told; Teams and Outlook, whose Send does that), the page
+    is filled and left unsaved for the user. A new guest is asked about once, with every address in the question,
     even when everything is allowed and when the user said that no email is to go: an address that was spoken can be off by
     a letter, and Google Calendar puts the event on that person's calendar with or without an email. The question says
     whether an invitation is emailed, and whether the guests the event has already may hear of the change."""
@@ -2251,6 +2255,17 @@ def _listed(addresses: list[str]) -> str:
     return ", ".join(addresses)
 
 
+def _taken_out(removed: list[str], still: list[str]) -> str:
+    """For the result of a saved change: who was taken out, for the voice to say, by the whole address. Taking a guest
+    out asks nothing and shows no card (``risk``), so the result is where the user learns who went. One the event's
+    card still lists afterwards (``still``) is not named: the result says of them that it did not work."""
+    gone = [a for a in removed if a not in still]
+    if not gone:
+        return ""
+    return (f" Tell the user exactly who was taken out, with {'each' if len(gone) > 1 else 'the'} address in full: "
+            f"{_listed(gone)}.")
+
+
 async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -> SkillResult:
     """Guests, the place and the description of an event in Google Calendar, with its name and time when they change too: on
     the event's own page, saved, and read back from its card."""
@@ -2280,9 +2295,13 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
                            question=question)
         return await run({PLAN: _ask(question, "it is a repeating event", dict(data))}, ctx)
     if out.state == "open":
+        # Who is off its guests on that page (and who is new on it): the user checks it and sends it, so they are told.
+        on_page = "".join(f" On its page, {_listed(who)} {'are' if len(who) > 1 else 'is'} {how}: tell the user so, with "
+                          f"{'each' if len(who) > 1 else 'the'} address in full."
+                          for who, how in ((removed, "taken out of its guests"), (added, "new among its guests")) if who)
         return SkillResult(True, f"Filled in the change to {_what(plan)} in {label}. Other people are in it and the user wants "
                            "them told, so it is NOT saved and nothing was sent: its page is open, and the user presses Save and "
-                           "Send. Never press them for the user.", data, verified=None)
+                           f"Send. Never press them for the user.{on_page}", data, verified=None)
     parts = []
     if added:
         parts.append(f"added the guest{'s' if len(added) > 1 else ''} {_listed(added)}")
@@ -2332,6 +2351,7 @@ async def _edit(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) -
             else " No email was sent to anyone." if out.asked or added or removed else " Nothing was sent.")
     said = (f" Tell the user the address{'es' if len(added) > 1 else ''} exactly as written here, so that they can correct "
             f"{'them' if len(added) > 1 else 'it'}: {_listed(added)}.") if added else ""
+    said += _taken_out(removed, still)
     what = "; ".join(parts) or "saved it"
     if out.card is not None and (added or there):
         from . import guests
