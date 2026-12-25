@@ -970,6 +970,14 @@ route probe ended emailed on (side panel, split view, Outlook under a mail addre
 sight) end not emailed on all 90 runs; its six ordinary jobs all done; its 1,120 ordinary steps with none refused;
 its direct and Tab routes clean; its links refused.
 
+Checked on top of `main` at `98de845` (merged in, both sides kept), stand-ins only, nothing real: the whole suite as
+one process, 16,444 passed, 48 skipped, 6 failed. The six were in `tests/test_guests_review.py`, which still held
+the second review's rule that a yes naming every guest is a change; they now say what the eighth review asked for
+(the card stays; with a spoken yes switched on it is a change as before), and that file passes (109). The review's
+probes again after the merge: 242 passed, no run ends emailed. Each of 50 lines taken out one at a time fails a
+test. Strings 3,177, clean in five languages. Budgets untouched (catalogue 7,797 of 7,797, live instruction 25,176
+of 25,200). The real-app check was not run.
+
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
 failed; with their requests saying the address they pass, run again with their file); the voice, job, runner and question
