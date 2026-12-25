@@ -332,6 +332,7 @@ class _Window:
     form_before: set | None = None  # the window before the event's form was opened for a change; None when it was not
     edit_on_page: bool = False  # an event's page that opens without its form: its own Edit is pressed, once (``teams_guests``)
     behind: tuple[Any, Any] = (None, None)  # the form's title and its button for the times, as read before the box over them opened
+    over_form: bool = False  # the button opened a box over the form, which has to be shut before the form can be judged
     times: list[Any] = field(default_factory=list)  # the entries of the list of times that was opened last
     chose: bool = False  # the app asked "this event or all of them", and that was answered as the user said
     page_guests: str = ""  # what on the event's own page says that other people are in it (a kind), "" when nothing
@@ -938,10 +939,10 @@ class _Window:
 
     def put_in(self, fields: dict[str, Any], start: datetime, title: str) -> None:
         """What changes, put in the form's ``fields`` and read back: by their own value first, and by keys when the form
-        did not take that; where a box hides the form, in each way of ``WAYS``. Raises ``Stuck``."""
+        did not take that; where a box stands over the form, in each way of ``WAYS``. Raises ``Stuck``."""
         want = self._wanted(fields, start, title)
         typing = hasattr(self.hands, "write_in")
-        tries = [(way, keys) for way in (WAYS if "title" not in fields else ("+escape",))
+        tries = [(way, keys) for way in (WAYS if self.over_form else ("+escape",))
                  for keys in ((False, True) if typing and not way.startswith("list") else (False,))]
         for n, (way, keys) in enumerate(tries):
             if n and any(key != "title" for key, _now, _text in want):
@@ -989,12 +990,23 @@ class _Window:
         self.behind = (_form_fields(read).get("title"), button)
         self.open_up(button, "the button with its day and times")
         self.until(lambda _now: "start time" in _form_fields(self.hands.fields(self.hwnd)), OPEN_S)
+        # The fields come first: in the third real run (26 Dec 2026) the form's title could still be read beside them for a moment.
+        self.over_form = bool("start time" in _form_fields(self.hands.fields(self.hwnd)) and self.until(lambda _now: self.boxed(), OPEN_S))
         read = self.hands.fields(self.hwnd)
         if "start time" not in _form_fields(read):
             raise Stuck("its day and times stand on one button, and no field to change them in showed when that was opened; "
                         "nothing was changed")
         self._order(read)
         return read
+
+    def boxed(self) -> bool:
+        """Do the fields for the day and the times stand in a box over the form? It hides the form's title, or the window says that a
+        dialog is open."""
+        fields = _form_fields(self.hands.fields(self.hwnd))
+        if "start time" not in fields:
+            return False
+        tell = getattr(self.hands, "dialogs", None)
+        return "title" not in fields or bool(callable(tell) and tell(self.hwnd, self.page_only))
 
     def fold(self, way: str = "+escape") -> bool:
         """The box with the day and the times shut, where it hides the rest of the form: can the form be read again? In the real
@@ -1005,7 +1017,7 @@ class _Window:
         keys = ("start date", "start time", "end date", "end time")
 
         def back(_now: Any = None) -> bool:
-            return "title" in _form_fields(self.hands.fields(self.hwnd))
+            return "title" in _form_fields(self.hands.fields(self.hwnd)) and not self.boxed()
 
         end, (title, button) = way.partition("+")[2], self.behind
         if end != "escape" and not back():
@@ -1020,7 +1032,7 @@ class _Window:
         for _ in range(3):  # a list that a field has open takes the first one
             fields = _form_fields(self.hands.fields(self.hwnd))
             its = [fields[k] for k in keys if k in fields]
-            if "title" in fields:
+            if back():
                 return True
             if its:
                 if not hasattr(self.hands, "escape_in"):

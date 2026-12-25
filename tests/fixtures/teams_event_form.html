@@ -2,7 +2,7 @@
 <!-- A stand-in for an event's page in the new Teams, as it was read on 25 Dec 2026: the day and the times on one button that
      opens, the attendees in a box the page made itself (an editable part with a name, no edit box), Send only after a change.
      Opening that button shows a dialog with the fields for the day and the times, and nothing else can be read then (the real
-     run of 25 Dec 2026, 23:55); dates have the day first. A field is read when it is left; Escape shuts the dialog and throws all
+     run of 25 Dec 2026, 23:55), a moment after the fields show (26 Dec, 01:21); dates have the day first. A field is read when it is left; Escape shuts the dialog and throws all
      of it away (the real run of 26 Dec 2026). What makes the real one keep it is not known: ?keeps=enter | tab | list, a guess each: that key in
      a field, or a pick in the list of half hours that a time field opens.
      ?box=.. &beside=1 : the fields stand beside the button instead, with one for the end's day, and the month is first.
@@ -55,7 +55,7 @@ const keep = how => { if (q.get("keeps") === how) kept = [from, to] }
 const beside = q.get("beside") === "1"
 const day = d => beside ? `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}` : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
 const when = (d, t) => { const p = d.split("/"); return new Date(beside ? `${d} ${t}` : `${p[1]}/${p[0]}/${p[2]} ${t}`) }
-if (!beside) { el("ed").hidden = true; el("fields").setAttribute("aria-modal", "true") }
+if (!beside) { el("ed").hidden = true; el("fields").setAttribute("aria-modal", "true") } else el("fields").removeAttribute("role")
 const time = d => `${(d.getHours() + 11) % 12 + 1}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`
 function draw() {
   const wd = d => d.toLocaleDateString("en-US", { weekday: "short" })
@@ -64,7 +64,7 @@ function draw() {
 }
 el("when").onclick = () => { const open = el("when").getAttribute("aria-expanded") === "true"
   el("when").setAttribute("aria-expanded", String(!open)); el("fields").hidden = open
-  if (!beside) { [...document.body.children].forEach(n => { if (n !== el("fields")) n.inert = !open }); (open ? el("when") : el("sd")).focus()
+  if (!beside) { [...document.body.children].forEach(n => { if (n !== el("fields")) open ? n.inert = false : setTimeout(() => { n.inert = !el("fields").hidden }, 300) }); (open ? el("when") : el("sd")).focus()
     if (!open) kept = [from, to] } }
 document.addEventListener("keydown", e => { if (e.key !== "Escape" || beside) return
   if (el("fields").hidden) { document.title = "ESCAPED"; return }

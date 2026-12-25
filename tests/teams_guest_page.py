@@ -52,6 +52,8 @@ class GuestWindow(TeamsWindow):
     times, or a day of its small month), or the end of the dialog by the focus on the form's title ("title") or on the app's Calendar
     button ("away"), or by the button that opened it ("button"). ``list_by``: what opens those lists: the field's own "expand", the "button"
     beside it, or "nothing". ``shuts_itself``: the dialog shuts when it has kept something. ``steps``: the minutes between two entries.
+    ``hides``: when that dialog hides the form behind it: "at once"; "late", a moment after its fields show (the third real run, 26 Dec
+    2026); or "never": then only ``dialogs`` tells that it is open.
     ``dmy``: English dates with the day first ("8/1/2027"), as a Windows set that way has them. ``sticks``: Escape does not shut the
     dialog with the times; "keys": but it shuts when the focus goes to the app's own Calendar button beside it. ``lists_first``: so many lists are open in it, and each takes an Escape. ``unfolds``: what opening the button with
     the day and the times shows: "dialog" (as above), "beside" (its fields, under it), "instead" (its fields
@@ -63,7 +65,7 @@ class GuestWindow(TeamsWindow):
     MADE = False  # what ``made`` is when it is not said: the tests run with both
 
     def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, unfolds="dialog", lags=False, shown_only="",
-                 dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30,
+                 dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30, hides="at once",
                  strays=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
                  repeats="", echo=False, when_after=0.0, **kw):
@@ -79,6 +81,7 @@ class GuestWindow(TeamsWindow):
         self.dmy, self.sticks, self.lists_first = dmy, sticks, lists_first
         self.strays_to = None  # the day that the page takes for whatever is put in
         self.keeps, self.list_by, self.shuts_itself, self.steps = tuple(keeps), list_by, shuts_itself, steps
+        self.hides, self.over_at = hides, 0.0  # when the dialog opened
         self.list_of, self.kept = "", {}  # the field whose list is open; the form as the dialog found it, or was told to keep it
         self.when_left = False  # those fields are heard only once the focus goes to another one of them; Escape is no such thing
         self.redraws = False  # leaving one of those fields writes all of them anew: text put in the next one before that is lost
@@ -125,29 +128,36 @@ class GuestWindow(TeamsWindow):
         return [*self.offers, *out]
 
     def covered(self) -> bool:
-        """The dialog with the day and the times is open, and hides everything behind it."""
+        """The dialog with the day and the times is open."""
         return self.new is not None and self.unfolded and self.unfolds == "dialog"
+
+    def covers(self) -> bool:
+        """... and hides everything behind it."""
+        return self.covered() and (self.hides == "at once" or self.hides == "late" and time.monotonic() - self.over_at >= 0.12)
 
     def dialogs(self, hwnd=0, page_only=False):
         asks = self.new is not None and (self.throwing or self.questioned)
         return [(300, 260, 500, 300)] if asks or self.covered() else []
 
     def _behind(self):
-        return [] if self.covered() or self.throwing and self.unfolds == "dialog" and self.made else super()._behind()
+        return [] if self.covers() or self.throwing and self.unfolds == "dialog" and self.made else super()._behind()
 
     def _day(self, d, quick=False):
         form = LABELS[self.lang][7] if quick else FIELD_DAY[self.lang]
         return day_text(d, form.replace("M/d", "d/M") if self.dmy else form, self.lang)
 
     def _form(self):
+        over = []
         if self.covered():
-            rows = [*self._when_rows(), ("button", "Calendar", "", (4, 200, 60, 56), "shell"),
+            rows = [*(self._when_rows() if self.covers() else []), ("button", "Calendar", "", (4, 200, 60, 56), "shell"),
                     ("radio", "Friday 8:00 PM - 9:00 PM 1 hour", "", (300, 600, 300, 40), "suggested"),
                     ("checkbox", "All day", "", (300, 560, 80, 20), "all day")]
             if self.list_of in ("a", "b"):
                 rows += [("row", clock(m, self.lang) + (" (30 mins)" if self.list_of == "b" and m == 1170 else ""), "",
                           (300, 700 + i * 30, 160, 28), ("time", m)) for i, m in enumerate(range(0, 1440, self.steps))]
-            return rows
+            if self.covers():
+                return rows
+            over = rows
         if self.throwing and self.made and self.unfolds == "dialog":
             return [("text", "Discard your changes?", "", (600, 300, 300, 30), "ask"),
                     ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
@@ -205,7 +215,7 @@ class GuestWindow(TeamsWindow):
         if self.throwing:
             rows += [("text", "Discard your changes?", "", (600, 300, 300, 30), "ask"),
                      ("button", "Discard", "", (600, 340, 80, 30), "discard"), ("button", "Keep editing", "", (700, 340, 100, 30), "keep")]
-        return rows
+        return rows + over
 
     def _when_rows(self):
         """The one button for the day and the times, and what opening it shows."""
@@ -216,8 +226,9 @@ class GuestWindow(TeamsWindow):
                     + clock(f["b"] % 1440, self.lang))
 
         f, (_t, sd, st, ed, et, *_rest) = self.new, LABELS[self.lang]
-        out = [] if self.unfolded and self.unfolds in ("instead", "dialog") else [
-            ("button", says(self.was[1] if self.lags and self.unfolded else f), "expanded" if self.unfolded else "collapsed",
+        seen = self.covered() and not self.covers()  # the form's own button, beside the dialog
+        out = [] if self.unfolded and self.unfolds in ("instead", "dialog") and not seen else [
+            ("button", says(self.kept if seen else self.was[1] if self.lags and self.unfolded else f), "expanded" if self.unfolded else "collapsed",
              (300, 260, 400, 32), "when")]
         if self.unfolded and self.unfolds != "nothing":
             day = self._day
@@ -271,7 +282,7 @@ class GuestWindow(TeamsWindow):
         assert item.ref[1] == "when", f"{item.ref[1]} is not to be opened"
         self.done.append("open when")
         self.unfolded = not self.unfolded
-        self.kept, self.list_of = dict(self.new), ""
+        self.kept, self.list_of, self.over_at = dict(self.new), "", time.monotonic()
         return True
 
     def _list(self, ref):
@@ -375,6 +386,7 @@ class GuestWindow(TeamsWindow):
             self.chips.remove(ref[7:])
         elif ref == "Save":
             assert not self.throwing, "nothing is sent from behind a question"
+            assert not self.covered(), "nor while the dialog with the times is open: what is in it is not the form's yet"
             title = self.new["title"]
             if self.stays or self.question:
                 self.questioned = bool(self.question)
