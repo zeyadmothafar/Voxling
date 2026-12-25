@@ -130,7 +130,7 @@ def test_nothing_is_made_when_the_calendar_view_can_not_be_shown(monkeypatch, tm
     assert result["left_behind"] == [] and result["blocked"] == {"app": [mod.NO_CALENDAR]}
     step = result["steps"][2]
     # the facts the real run is for: the way the button was pressed, and what the window did
-    assert step["facts"]["calendar_ways"] == "press:same" and step["facts"]["changed_after_press"] is False
+    assert step["facts"]["calendar_ways"] == "press:same+toggle:refused+select:refused+open:refused" and step["facts"]["changed_after_press"] is False
     # the Calendar's own link first (this stand-in does nothing for it), then the button's own action; no click
     assert step["acts"] == {"calendar_link": 1, "press": 1} and step["facts"]["calendar_link"] == "same"
     assert "click_sent" not in step["hands"] and "could not be opened without clicking" in step["facts"]["why"]
@@ -157,7 +157,7 @@ def test_a_calendar_button_that_only_a_click_would_work_on_stops_the_part_with_n
     got = states(result)
     assert got == {"app_start": "ok", "app_controls": "ok", "app_calendar": "failed"}, got
     facts = result["steps"][2]["facts"]
-    assert facts["calendar_ways"] == "press:same" and "could not be opened without clicking" in facts["why"]
+    assert facts["calendar_ways"] == "press:same+toggle:refused+select:refused+open:refused" and "could not be opened without clicking" in facts["why"]
     assert desktop.entries == [THEIRS] and desktop.clicked == [] and result["left_behind"] == [] and not result["refused"]
 
 
@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 10
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 14
 
 
 # =========================================================================== after the second run against the real Teams
@@ -917,12 +917,15 @@ def test_a_more_that_hides_nothing_of_the_day_does_not_keep_the_check_from_seein
 
     desktop._more = more
     wire(Both(desktop), monkeypatch)
+    # with no page from before Delete to go by (as for a question that is asked later): the fold is over the hours
+    monkeypatch.setattr(cc, "spot_on", lambda *a, **k: None)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY)
     result = asyncio.run(mod.run(check))
     got = states(result)
     assert all(v == "ok" for v in got.values()) and got["app_gone"] == "ok", (got, result["steps"][-1])
     assert result["left_behind"] == [] and desktop.entries == [THEIRS]
     assert any("more all 1 above 1" in line for line in result["steps"][-1]["log"]), result["steps"][-1]["log"]
+    assert result["steps"][-1]["facts"]["place_from_before"] is False and result["steps"][-1]["facts"]["by"] != "place"
 
 
 # =========================================================================== after the fourth run against the real Teams
@@ -1282,6 +1285,105 @@ def test_probe_new_presses_new_event_once_in_its_own_tab_says_what_showed_and_sh
     assert "Budget" not in text and "Compose" not in text and "Close" not in text  # kinds and counts, no names
 
 
+class Home(Pc):
+    """Teams in a browser as the real one opens: its own address shows another view than the calendar, and its
+    Calendar button takes a press and does nothing (25 Dec 2026: the view opened by the one click that was sent
+    then). ``takes``: this Teams shows its calendar for the Calendar's own address."""
+
+    def __init__(self, desktop, tab, takes=True):
+        super().__init__(desktop, tab)
+        self.takes = takes
+        tab.showing, tab.dead_calendar = False, True
+
+    def launch(self, browser, url):
+        if url == load().calendar_address():
+            self.homes.append(url)
+            self.teams_tab, self.tab.showing = True, self.takes
+            return True, "Opened"
+        return super().launch(browser, url)
+
+
+def home_pc(monkeypatch, tab, **kw):
+    app = Home(Window([THEIRS], hwnd=5, kind="fields"), tab, **kw)
+    wire(app, monkeypatch)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", app.start_teams)
+    return app
+
+
+def test_with_no_click_a_teams_tab_that_opens_on_another_view_never_gets_to_new_event(monkeypatch, tmp_path):
+    """What --probe-new meets now: the tab opens on Teams' home, the Calendar button does nothing for a press, no
+    click is sent, so the Calendar view is not shown and New event is never pressed."""
+    mod = load()
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path)
+    assert states(result)["web_calendar"] == "failed" and "web_probe_new" not in steps, states(result)
+    assert "without clicking" in steps["web_calendar"]["facts"]["why"] and tab.pressed == ["Calendar"] and tab.clicked == []
+    assert app.homes == [events.TEAMS_WEB.split("#")[0]] and steps["web_start"]["facts"]["address"] == "home"
+
+
+def test_the_probe_opens_its_own_tab_at_the_calendars_address_and_says_whether_that_showed_it(monkeypatch, tmp_path):
+    mod = load()
+    address = mod.calendar_address()
+    assert address == "https://teams.microsoft.com/v2/#/l/entity/ef56c0de-36fc-4ef8-b417-3d82ba9d073c/calendar"
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab)
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    assert states(result) == {"web_start": "ok", "web_controls": "ok", "web_calendar": "ok", "web_probe": "ok",
+                              "web_probe_new": "ok"}, states(result)
+    assert app.homes == [address] and steps["web_start"]["facts"]["address"] == "calendar"
+    shown = steps["web_calendar"]
+    assert shown["facts"]["by_address"] is True and shown["facts"]["state"] == "shown" and not shown.get("acts"), shown
+    assert tab.pressed == ["new event", "Close"] and tab.clicked == [] and not result["refused"], tab.pressed
+    assert result["version"] == 14 and result["left_behind"] == []
+    # a Teams that shows its home for that address too: said, and nothing more than the Calendar button is pressed
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab, takes=False)
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    shown = steps["web_calendar"]
+    assert shown["state"] == "failed" and shown["facts"]["by_address"] is False and "web_probe_new" not in steps, shown
+    assert tab.pressed == ["Calendar"] and tab.clicked == []
+    # ... and one whose Calendar button does open the view for a press: shown, and not by the address
+    tab = Shuts([THEIRS], hwnd=9, kind="fields")
+    app = home_pc(monkeypatch, tab, takes=False)
+    tab.dead_calendar = False
+    result, steps = probe_new(mod, tmp_path, calendar_address=True)
+    shown = steps["web_calendar"]
+    assert shown["state"] == "ok" and shown["facts"]["by_address"] is False and shown["acts"] == {"press": 1}, shown
+
+
+def test_the_calendars_address_is_opened_only_by_a_probe_in_a_tab_of_its_own(monkeypatch, tmp_path, capsys):
+    mod = load()
+    opened: list = []
+    monkeypatch.setattr(ch, "HANDS", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(cc, "READER", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(events.browsers, "LAUNCH", lambda b, url: (opened.append(url), (True, ""))[1])
+    address = mod.calendar_address()
+    for how, parts, lets in (({}, ("web",), False), ({"probe": True}, ("web",), False), ({"watch": True}, ("web",), False),
+                             ({"probe": True, "calendar_address": True}, ("web",), True)):
+        check = mod.Check(tmp_path / "r.json", parts, "chrome", today=TODAY, **how)
+        back = mod._guard_and_time(check)
+        try:
+            with check.open_step():
+                assert events.browsers.LAUNCH(None, address)[0] is lets, how
+                assert events.browsers.LAUNCH(None, address.replace("/calendar", "/chat"))[0] is False
+            assert events.browsers.LAUNCH(None, address)[0] is False  # after its step
+        finally:
+            back()
+    assert opened == [address]
+    for bad in ({"probe": False}, {"probe": True, "parts": ("app",)}, {"probe": True, "use_open_tab": True}):
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "x.json", bad.get("parts", ("web",)), today=TODAY, probe=bad["probe"], calendar_address=True,
+                      use_open_tab=bad.get("use_open_tab", False))
+    for argv in (["--calendar-address"], ["--probe", "--calendar-address", "--only", "app"],
+                 ["--probe", "--calendar-address", "--only", "web", "--use-open-tab"], ["--calendar-address", "--only", "web"]):
+        with pytest.raises(SystemExit):
+            mod.main(argv)
+    capsys.readouterr()
+    assert mod.main(["--probe", "--calendar-address", "--probe-new", "--only", "web"]) == 0  # without --real it only prints
+    assert "Its own tab is opened at the Calendar's address" in capsys.readouterr().out and opened == [address]
+
+
 def test_probe_new_answers_no_question_of_the_form_and_names_what_it_left(monkeypatch, tmp_path):
     mod = load()
     tab = Shuts([THEIRS], hwnd=9, kind="fields")
@@ -1343,6 +1445,262 @@ def test_probe_new_goes_only_with_probe_and_in_the_browser(monkeypatch, tmp_path
     capsys.readouterr()
     assert mod.main(["--probe", "--probe-new", "--only", "web"]) == 0  # without --real it only prints
     assert "New event once in the tab it opened itself" in capsys.readouterr().out
+
+
+# -- the check's own look after Delete, on a week that folds events away (the real Teams, every run of 24 and 25 Dec)
+
+
+FOLD = ("button", "+2 more", (100 + 1 * 142 + 20, 300, 60, 16))  # among the hours; this week has no Day view to go to
+
+
+def test_the_checks_own_look_after_delete_says_gone_on_a_week_that_folds_events_away(monkeypatch, tmp_path):
+    """25 Dec 2026, the real Teams, four runs: the delete's own look said "absent (step place)" and the check's own look
+    right after it "unknown" (more on_day 4, folded week, day_view none): it had no page from before Delete to compare
+    with. Now it has the one of its own look before Delete."""
+    mod = load()
+    desktop = Window([THEIRS], hwnd=5, kind="fields", extra=(FOLD,))
+    wire(Both(desktop), monkeypatch)
+    result = asyncio.run(mod.run(mod.Check(tmp_path / "result.json", ("app",), today=TODAY)))
+    got, by = states(result), {s["step"]: s for s in result["steps"]}
+    assert got["app_look"] == "ok" and got["app_delete"] == "ok", (got, by["app_delete"])
+    assert by["app_look"]["facts"]["place_kept"] is True
+    assert got["app_gone"] == "ok" and by["app_gone"]["facts"]["by"] == "place", by["app_gone"]
+    assert by["app_gone"]["facts"]["place_from_before"] is True and result["left_behind"] == []
+    assert desktop.entries == [THEIRS] and THEIRS[0] not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
+def test_the_checks_look_after_delete_stays_not_known_when_the_page_from_before_proves_nothing(monkeypatch, tmp_path):
+    """No guess that a fold does not hold it: when one more event is folded away after Delete than before (the check's
+    own event may be the one), or another event left the page, the look says "not known" as before."""
+    mod = load()
+    for what in ("one more is folded", "another event left"):
+        desktop = Window([THEIRS], hwnd=5, kind="fields", extra=(FOLD,))
+        wire(Both(desktop), monkeypatch)
+        check = mod.Check(tmp_path / f"{what[:3]}.json", ("app",), today=TODAY)
+        step = check.step
+
+        async def stepped(name, *a, _step=step, _what=what, _desktop=desktop, **kw):
+            if name == "app_gone":  # between the delete and the check's own look
+                if _what == "one more is folded":
+                    _desktop.extra = (("button", "+3 more", FOLD[2]),)
+                else:
+                    _desktop.entries[:] = []
+            return await _step(name, *a, **kw)
+
+        check.step = stepped
+        result = asyncio.run(mod.run(check))
+        by = {s["step"]: s for s in result["steps"]}
+        assert by["app_look"]["facts"]["place_kept"] is True and by["app_gone"]["state"] == "unknown", (what, by["app_gone"])
+        assert by["app_gone"]["facts"]["place_from_before"] is True and by["app_gone"]["facts"]["by"] != "place"
+        assert len(result["left_behind"]) == 1, result["left_behind"]  # named: it may still be there
+
+
+def test_the_page_from_before_is_only_kept_for_one_event_in_view_on_a_page_that_can_prove_something():
+    title = "Voxling test 7A9B3C"
+
+    def kept(*entries, twice=False, **kw):
+        window = Window([*entries], hwnd=5, kind="fields", at=DAY, **kw)
+        window.top = top[0]
+        app = App(window)
+        page = app.page(5)
+        if twice:  # one more of that title and start, drawn beside the first as a calendar draws two at one time
+            first = next(i for i in page.items if title in i.name)
+            x, y, w, h = first.screen_rect
+            page.items.append(Element(9000, first.role, first.name, rect=(x + w + 4, y, w, h), screen_rect=(x + w + 4, y, w, h)))
+        return cc.spot_on(app, page, TODAY, title, DAY, "19:00")
+
+    top = [1500]  # the evening is in view
+    spot = kept(THEIRS, own(), extra=(FOLD,))
+    assert spot is not None and spot.title == title and sum(spot.others.values()) == 1 and spot.hidden == 2
+    top[0] = 800
+    assert kept(THEIRS, own(), extra=(FOLD,)) is None  # the event is not in view: its place is not known
+    top[0] = 1500
+    assert kept(THEIRS) is None  # not on the page
+    assert kept(THEIRS, own(), twice=True) is None  # two of that title and start: which one would be gone?
+    assert kept(own()) is None  # no other event: an empty calendar and one that is loading look the same
+    assert kept(THEIRS, own(), showing=False) is None  # no calendar
+    assert kept(THEIRS, own(start="18:00", end="19:00")) is None  # another start than the one that was made
+
+
+# -- --from-another-view: the Calendar's own link, tried from a view that is not the calendar (25 Dec 2026: the real
+#    Teams came up on its Calendar view again after its window was shut, so the link had nothing to show)
+
+
+def away_run(mod, window, monkeypatch, tmp_path, name="r.json"):
+    monkeypatch.setattr(mod, "AWAY_S", 0.1)
+    wire(Told(window), monkeypatch)
+    check = mod.Check(tmp_path / name, ("app",), today=TODAY, probe=True, from_another_view=True)
+    result = asyncio.run(mod.run(check))
+    assert window.pressed == [] or window.pressed == ["Calendar"], window.pressed  # at most the Calendar button's own action
+    assert window.clicked == [] and window.new is None and window.entries == [THEIRS] and not result["refused"]
+    return result, {s["step"]: s for s in result["steps"]}
+
+
+def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_calendar_link_is_tried_from_there(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_view_links=("calls",), takes_calendar_link=True)
+    result, steps = away_run(mod, window, monkeypatch, tmp_path)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_away": "ok", "app_calendar": "ok",
+                              "app_probe": "ok"}, states(result)
+    left, shown = steps["app_away"], steps["app_calendar"]
+    assert left["acts"] == {"view_link": 1} and left["facts"]["was"] == "calendar" and left["facts"]["by"] == "calls"
+    assert left["facts"]["left_the_calendar"] is True and left["facts"]["calendar_button"] is True
+    assert [(one["view"], one["sent"], one["calendar_gone"]) for one in left["facts"]["links"]] == [("calls", True, True)]
+    # ... and then what --calendar-link does: the Calendar's own link, and how the view came to show, after how long
+    assert shown["acts"] == {"calendar_link": 1} and shown["facts"]["calendar_link"] == "view"
+    assert shown["facts"]["calendar_way"] == "link" and shown["facts"]["state"] == "shown" and shown["facts"]["show_s"] >= 0
+    assert window.view_links == [dict(mod.OTHER_VIEWS)["calls"]] and window.calendar_links == [cc.CALENDAR_LINK]
+    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 14
+
+
+def test_from_another_view_takes_the_second_link_when_teams_does_nothing_for_the_first(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_view_links=("files",), takes_calendar_link=True)
+    result, steps = away_run(mod, window, monkeypatch, tmp_path)
+    left = steps["app_away"]["facts"]
+    assert [(one["view"], one["calendar_gone"]) for one in left["links"]] == [("calls", False), ("files", True)], left
+    assert left["by"] == "files" and steps["app_away"]["acts"] == {"view_link": 2} and steps["app_calendar"]["state"] == "ok"
+
+
+def test_from_another_view_ends_when_teams_stays_on_its_calendar_and_hands_no_calendar_link(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_calendar_link=True)
+    result, steps = away_run(mod, window, monkeypatch, tmp_path)
+    assert states(result) == {"app_start": "ok", "app_controls": "ok", "app_away": "failed"}, states(result)
+    left = steps["app_away"]["facts"]
+    assert left["left_the_calendar"] is False and "stayed on its Calendar view" in left["why"], left
+    assert len(window.view_links) == 2 and window.calendar_links == [] and window.pressed == []
+
+
+def test_from_another_view_one_reading_without_a_calendar_is_not_believed(monkeypatch, tmp_path):
+    """A page that is drawn anew has no calendar for a moment: Teams did nothing for the link, and the Calendar's own
+    link would be "tried" on a calendar that never left."""
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_calendar_link=True)
+    link, page = window.link, window.page
+    blank = {"reads": 0}
+
+    def blinks(uri):
+        link(uri)
+        window.showing, blank["reads"] = False, 1
+
+    def read(hwnd=0, page_only=False):
+        out = page(hwnd, page_only)
+        if blank["reads"]:
+            blank["reads"] -= 1
+            if not blank["reads"]:
+                window.showing = True
+        return out
+
+    window.link, window.page = blinks, read
+    result, steps = away_run(mod, window, monkeypatch, tmp_path)
+    left = steps["app_away"]["facts"]
+    assert steps["app_away"]["state"] == "failed" and [one["calendar_gone"] for one in left["links"]] == [False, False], left
+    assert "app_calendar" not in steps and window.calendar_links == []
+
+
+def test_from_another_view_a_message_of_teams_for_the_link_is_told_and_nothing_more_is_handed(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True)
+    link = window.link
+
+    def with_a_message(uri):
+        link(uri)
+        window.extra = [("window", "Private words of an error", (300, 200, 500, 300))]
+
+    window.link = with_a_message
+    monkeypatch.setattr(mod, "AWAY_S", 0.1)
+    app = Told(window)
+    app.dialogs = lambda hwnd, page_only=False: [(300, 200, 500, 300)] if window.extra else []
+    wire(app, monkeypatch)
+    result = asyncio.run(mod.run(mod.Check(tmp_path / "r.json", ("app",), today=TODAY, probe=True, from_another_view=True)))
+    assert states(result)["app_away"] == "failed" and "app_calendar" not in states(result)
+    left = {s["step"]: s for s in result["steps"]}["app_away"]["facts"]
+    assert left["links"] == [{"view": "calls", "sent": True, "s": left["links"][0]["s"], "message": "dialog"}], left
+    assert len(window.view_links) == 1 and window.calendar_links == [] and window.pressed == [] and window.clicked == []
+    assert result["left_open"] == ["a message of Teams, shown after its link for the calls view: it is still open, and "
+                                   "nothing was pressed in it"]
+    assert "Private words" not in (tmp_path / "r.json").read_text(encoding="utf-8")
+
+
+def test_from_another_view_says_so_when_the_calendar_does_not_come_back(monkeypatch, tmp_path):
+    """Teams takes the link for its Calls and does nothing for the Calendar's, and its button does nothing either."""
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_view_links=("calls",), dead_calendar=True)
+    result, steps = away_run(mod, window, monkeypatch, tmp_path)
+    shown = steps["app_calendar"]
+    assert shown["state"] == "failed" and shown["facts"]["calendar_link"] == "same" and shown["facts"]["state"] == "not shown"
+    assert shown["facts"]["calendar_ways"] == "press:same+toggle:refused+select:refused+open:refused" and "without clicking" in shown["facts"]["why"], shown["facts"]
+    assert result["left_as"] == ["the Teams app shows another view than the Calendar it showed before"]
+    assert "app_probe" not in steps and window.pressed == ["Calendar"]
+
+
+def test_from_another_view_hands_no_link_when_another_view_shows_already_or_something_is_open(monkeypatch, tmp_path):
+    mod = load()
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, showing=False, takes_calendar_link=True)
+    result, steps = away_run(mod, window, monkeypatch, tmp_path, "a.json")
+    assert steps["app_away"]["facts"]["was"] == "another view already" and window.view_links == []
+    assert steps["app_calendar"]["facts"]["calendar_link"] == "view" and not steps["app_away"].get("acts")
+    # another window of Teams (a meeting, a call): no link at all
+    window = Window([THEIRS], hwnd=5, kind="fields", heads=True, takes_view_links=("calls",))
+    monkeypatch.setattr(cc, "APP_WINDOWS", lambda hwnd: frozenset({(7, True)}))
+    result, steps = away_run(mod, window, monkeypatch, tmp_path, "b.json")
+    assert steps["app_away"]["state"] == "failed" and steps["app_away"]["facts"]["held"] == "window"
+    assert window.view_links == [] and window.calendar_links == []
+
+
+def test_a_link_for_another_view_is_refused_in_every_other_run_and_outside_its_own_step(monkeypatch, tmp_path, capsys):
+    mod = load()
+    from voxling.skills import web
+    sent: list = []
+    monkeypatch.setattr(ch, "HANDS", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(cc, "READER", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(events.browsers, "LAUNCH", lambda b, url: (sent.append(url), (True, ""))[1])
+    monkeypatch.setattr(web, "OPENER", lambda uri: (sent.append(uri), (True, ""))[1])
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda uri, progid: (sent.append(uri), (True, ""))[1])
+    calls, files = (uri for _name, uri in mod.OTHER_VIEWS)
+    runs = ({}, {"probe": True}, {"probe": True, "calendar_link": True}, {"watch": True},
+            {"clean": {"title": "Voxling test 0A1B2C", "day": "2027-01-08", "at": ""}})
+    for n, how in enumerate(runs):
+        check = mod.Check(tmp_path / f"r{n}.json", ("app",), today=TODAY, **how)
+        back = mod._guard_and_time(check)
+        try:
+            with check.open_step():
+                check.away_open = True  # even so: the run was not asked to
+                assert events.OPEN_IN_TEAMS(calls, "AppX")[0] is False and web.OPENER(files)[0] is False
+                assert events.browsers.LAUNCH(None, calls)[0] is False
+            assert check.refused[mod.OTHER_VIEW] == 3 and "view_link" not in check.acts, (how, check.refused)
+        finally:
+            back()
+    # the run that was asked to: only in its own step, only to the new Teams itself, and each link once
+    check = mod.Check(tmp_path / "r.json", ("app",), today=TODAY, probe=True, from_another_view=True)
+    back = mod._guard_and_time(check)
+    try:
+        with check.open_step():
+            assert events.OPEN_IN_TEAMS(calls, "AppX")[0] is False  # not the step for it
+            check.away_open = True
+            assert events.OPEN_IN_TEAMS(calls, "AppX")[0] is True and events.OPEN_IN_TEAMS(calls, "AppX")[0] is False
+            assert web.OPENER(files)[0] is False and events.browsers.LAUNCH(None, files)[0] is False
+            # no other link of Teams' own, to the app or to Windows: a chat, a call, another app's view
+            for other in (calls.replace("calls", "chat"), "msteams:/l/chat/0/0", "msteams:/l/call/0/0"):
+                assert events.OPEN_IN_TEAMS(other, "AppX")[0] is False and web.OPENER(other)[0] is False, other
+        assert events.OPEN_IN_TEAMS(files, "AppX")[0] is False  # after its step
+        assert sent == [calls] and check.acts == {"view_link": 1} and check.refused[mod.OTHER_VIEW] == 11, (sent, check.refused)
+    finally:
+        back()
+    # no link of a conversation's view is among them: a chat that is opened can tell its sender that it was read
+    assert [name for name, _uri in mod.OTHER_VIEWS] == ["calls", "files"]
+    assert all(uri.startswith("msteams:/l/entity/") and "chat" not in uri and "?" not in uri for uri in mod.VIEW_LINKS)
+    # the flag: with --probe and the app only; without --real it only prints
+    for bad in ({"probe": False}, {"probe": True, "parts": ("web",)}, {"probe": True, "parts": ("app", "web")}):
+        with pytest.raises(ValueError):
+            mod.Check(tmp_path / "x.json", bad.get("parts", ("app",)), today=TODAY, probe=bad["probe"], from_another_view=True)
+    for argv in (["--from-another-view"], ["--probe", "--from-another-view", "--only", "web"], ["--probe", "--from-another-view"]):
+        with pytest.raises(SystemExit):
+            mod.main(argv)
+    capsys.readouterr()
+    assert mod.main(["--probe", "--from-another-view", "--only", "app"]) == 0
+    assert "its own link for another view (Calls, then Files)" in capsys.readouterr().out and sent == [calls]
 
 
 def test_every_step_in_a_browser_says_which_tab_was_in_front_and_the_look_where_its_own_title_is(monkeypatch, tmp_path):

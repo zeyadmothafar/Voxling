@@ -140,13 +140,36 @@ PARTS = ("pick", "app", "web")
 START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
-          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0}
+          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0, "away": 14.0,
+          "ways": 125.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
 OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
 WATCH_S = 12.0  # --watch: so long the first look after Save only reads
 STOPS = 4  # --probe: places in the day's hours that are read, at most, besides the one found
+# --from-another-view: the Teams app is first asked, by a link of its own, for a view that is not its Calendar, so that
+# the Calendar's own link can be tried from there. Only views that show no conversation: a chat that is opened can
+# tell the person who wrote it that it was read, and the Activity view opens the newest message. The ids are those of
+# Teams' own Calls and Files (OneDrive) apps; the last part of each link is a guess, and so is whether Teams takes
+# them: the probe believes only a reading that shows no calendar.
+OTHER_VIEWS = (("calls", "msteams:/l/entity/20c3440d-c67e-4420-9f80-0e50c39693df/calls"),
+               ("files", "msteams:/l/entity/5af6a76b-40fc-4ba1-af29-8f49b08e44fd/files"))
+VIEW_LINKS = frozenset(uri for _name, uri in OTHER_VIEWS)
+AWAY_S = 4.0  # so long a view link is given to take the calendar off the window
+# --calendar-ways: every way there is to open the Calendar view from another view with no click, each tried once from
+# that other view and believed only when the readings after it show a calendar. After the Calendar's own link the page
+# is read at these seconds (the app's first drawing of its calendar took about ten on 24 Dec 2026); after one of the
+# button's own actions, or a key, at the shorter ones.
+LINK_MARKS = (1.0, 2.0, 4.0, 8.0, 12.0)
+FORM_MARKS = (1.0, 2.0, 4.0, 8.0)
+OWN_MARKS = (1.0, 2.0, 4.0)
+VIEW_LINKS_MOST = 24  # so often at most a view link is handed in one run of --calendar-ways (once before each way)
+NO_KEYS = "the keyboard (the focus put on a control, a key), outside the probe's own trial of it (--keys)"
+NOT_THE_BUTTON = "what wraps a control, or the keyboard, for anything but the app's own Calendar button"
+_PATTERN_WAYS = (("toggle", "Toggle"), ("select", "SelectionItem"), ("open", "ExpandCollapse"))
 PROBE_ONLY = "anything but a press on the Calendar button, in a run that only reads"
+OTHER_VIEW = ("a link of Teams' own for anything but its start, a new event's form and its Calendar (or, in the "
+              "probe's own step for it, another view)")
 NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
                "nothing was made")
 NOT_CALENDAR = "a click on a control that is not the Calendar button, next, previous or one of the calendar's views"
@@ -200,6 +223,25 @@ it did not make. After a make that did not end saved it writes what the window s
   --probe-new   with --probe --only web: also presses New event once, in a Teams tab the check opened itself in this
          run, writes what showed (kinds and counts), and presses the one button that shuts it (Close, Cancel or
          Discard). Nothing is typed, saved or answered; a form that does not shut is left open and named.
+  --calendar-address   with --probe --only web: the check's own tab is opened at the Calendar's address, not at
+         Teams' home (no click is sent, and the Calendar button does nothing for a press: a tab that opens on another
+         view never shows its calendar otherwise). Writes whether the address alone showed it. Never with a tab that
+         was open before, and never in a run that makes an event.
+  --from-another-view   with --probe --only app: the Teams app is first handed its own link for a view that is not the
+         Calendar (its Calls, then its Files: views that open no conversation), then the Calendar's own link, as
+         --calendar-link does. Writes whether each took, after how long, and whether Teams showed a message.
+  --calendar-ways   with --probe --only app --from-another-view: instead of the one look, every way to open the
+         Calendar view with no click, each tried once and each from the other view (Teams is handed its Calls link
+         before each): the Calendar's own link, with the page read 1, 2, 4, 8 and 12 s after it; each own action the
+         Calendar button lists (Invoke or its default action, Toggle, Select, Expand), and each that what wraps it at
+         its place lists; the other forms of the link that Microsoft documents. Writes for each whether a calendar
+         showed and after how long, and what the button is made of. Ends at the first thing Teams opens.
+  --keys   with --calendar-ways: the keyboard too, once: the focus put on the Calendar button by UI Automation, and
+         Space posted to its window when two readings say the focus is on that very button and nothing is open.
+         Never Enter (in a chat's box it sends what is written), never a shortcut (a posted key can carry no Ctrl).
+         What can not be ruled out: Teams moving its focus between that reading and the key.
+  --calendar-back   with --calendar-ways: when the Calendar view does not show at the end, it is opened once more
+         by the first way that worked.
   --watch   a part as above, but the first look after Save only reads for {WATCH_S:.0f} s (nothing pressed once the
          event's week shows), and the step's log says each second whether the event was on the page.
 """
@@ -218,7 +260,8 @@ LOOK_KEYS = ("step", "reads", "read_s", "items", "out_of_view", "view", "dated",
              "calendar_ways", "calendar_way", "click_to", "changed_after_press", "nav_like", "nav", "date_names", "typed",
              "moves", "moves_lost", "moves_refused", "moves_way", "out_of_time", "reloads", "more", "folded", "day_view",
              "collapsed", "scrollers", "stops", "click_held", "view_held", "view_back", "view_kept", "put_back",
-             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held", "box")
+             "list_left_open", "drifted", "steps_away", "calendar_link", "clicks", "held", "press_held", "box",
+             "calendar_lists", "calendar_kin", "calendar_late_wait", "calendar_late_s", "key_held", "keys")
 KEEP = ("calendar look:", "calendar view:", "calendar watch:", "after Save", "before Save", "before the form", "the form reads", "teams in the browser",
         "the window's controls", "the form was put right", "not on its day", "its own day once more",
         "office.calendar_event", "office.calendar_check", "skill office.calendar")
@@ -874,6 +917,7 @@ class Guard:
         self._check, self._inner = check, inner
         self._window: dict[int, int] = {}  # the window each control was read from, by the control's id
         self._read: list[Any] = []  # the readings themselves, so that those ids stay theirs
+        self._kin: set[int] = set()  # what wraps the Calendar button, and what it wraps: by id, as the guard gave them
 
     def _from(self, hwnd: Any, things: Any) -> None:
         try:
@@ -965,6 +1009,81 @@ class Guard:
         and let through for what a press is let through for, no more."""
         return self._press(item, "expand")
 
+    def toggle(self, item: Any) -> Any:
+        """A control's own Toggle: a press by another of its own actions, let through for what a press is."""
+        return self._press(item, "toggle")
+
+    def select(self, item: Any) -> Any:
+        """A control's own Select: likewise."""
+        return self._press(item, "select")
+
+    def kin(self, item: Any) -> list[Any]:
+        """What wraps the app's own Calendar button at its place, and what it wraps there (reads only). Of no other
+        control: what comes back may be pressed as that button may."""
+        tell = getattr(self._inner, "kin", None)
+        if not callable(tell):
+            return []
+        if not is_calendar_button(item):
+            self._check.refused[NOT_THE_BUTTON] += 1
+            return []
+        out = list(self._timed("kin", lambda: tell(item)) or [])
+        self._read.append(out)
+        hwnd = self._window.get(id(item))
+        for one in out:
+            self._kin.add(id(one))
+            if hwnd is not None:
+                self._window[id(one)] = hwnd
+        return out
+
+    def patterns(self, item: Any) -> list[str]:
+        """Which of its own actions a control lists (reads only)."""
+        tell = getattr(self._inner, "patterns", None)
+        return list(self._timed("patterns", lambda: tell(item)) or []) if callable(tell) else []
+
+    def key_names(self, item: Any) -> dict[str, str]:
+        """The keys a control says it takes (reads only)."""
+        tell = getattr(self._inner, "key_names", None)
+        return dict(self._timed("key_names", lambda: tell(item)) or {}) if callable(tell) else {}
+
+    def focused(self, item: Any) -> Any:
+        """Is the keyboard focus on this very control (reads only)?"""
+        tell = getattr(self._inner, "focused", None)
+        return self._timed("focused", lambda: tell(item)) if callable(tell) else None
+
+    def _keyboard(self, item: Any) -> bool:
+        """The keyboard is for the probe's one trial of it (``--keys``), for the app's own Calendar button, in the
+        step that is open, and never in a tab that was open before."""
+        check = self._check
+        if self._late() or self._old_tab(item):
+            return False
+        if not (check.keys and check.keys_open):
+            check.refused[NO_KEYS] += 1
+            return False
+        if not is_calendar_button(item):
+            check.refused[NOT_THE_BUTTON] += 1
+            return False
+        return True
+
+    def focus(self, item: Any) -> Any:
+        """The keyboard focus put on the Calendar button by UI Automation: no click, no key."""
+        act = getattr(self._inner, "focus", None)
+        if not callable(act) or not self._keyboard(item):
+            return False
+        self._check.acts["focus"] = self._check.acts.get("focus", 0) + 1
+        return self._timed("focus", lambda: act(item))
+
+    def key(self, item: Any, key: str = "space") -> Any:
+        """Space, to the window of the Calendar button that has the focus. No other key."""
+        act = getattr(self._inner, "key", None)
+        if not callable(act) or not self._keyboard(item):
+            return False
+        if key != "space":
+            self._check.refused[NO_KEYS] += 1
+            return False
+        out = bool(self._timed("key", lambda: act(item, key)))
+        self._check.acts["key" if out else "key_not_sent"] = self._check.acts.get("key" if out else "key_not_sent", 0) + 1
+        return out
+
     def _press(self, item: Any, how: str) -> Any:
         from voxling.skills import calendar_check as cc
         from voxling.skills import events
@@ -973,7 +1092,7 @@ class Guard:
         if self._late() or self._old_tab(item):
             return False
         why = allowed_press(item, check.titles(), cc.is_entry)
-        if not why and check.probe and not is_calendar_button(item):
+        if not why and check.probe and not is_calendar_button(item) and id(item) not in self._kin:
             why = PROBE_ONLY
             if any(item is one for one in check.probe_pass) and not events.save_like(getattr(item, "name", "")):
                 check.probe_pass[:] = [one for one in check.probe_pass if one is not item]  # once
@@ -981,14 +1100,18 @@ class Guard:
         if why:
             check.refused[why] += 1
             return False
+        act = getattr(self._inner, how, None)
+        if not callable(act):
+            return False  # hands that do not know this action: nothing was done, and nothing is counted
         check.acts["press"] = check.acts.get("press", 0) + 1  # counted before it is made: one that raises was made too
-        if how == "expand":
-            check.acts["press_by_open"] = check.acts.get("press_by_open", 0) + 1
+        if how != "press":  # by another of the control's own actions: "press_by_open", "press_by_toggle", "press_by_select"
+            key = "press_by_" + ("open" if how == "expand" else how)
+            check.acts[key] = check.acts.get(key, 0) + 1
         if events.save_like(getattr(item, "name", "")):
             check.acts["save"] = check.acts.get("save", 0) + 1
         at, out = time.perf_counter(), False
         try:
-            out = self._timed("press", lambda: getattr(self._inner, how)(item))
+            out = self._timed("press", lambda: act(item))
             return out
         finally:
             self._trail("press", item, at, out)
@@ -1086,9 +1209,19 @@ class Check:
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
                  use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
                  clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
-                 calendar_link: bool = False, probe_new: bool = False) -> None:
+                 calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False,
+                 calendar_address: bool = False, calendar_ways: bool = False, keys: bool = False,
+                 calendar_back: bool = False) -> None:
         if probe_new and not (probe and tuple(parts) == ("web",)):
             raise ValueError("probe_new: with probe, and in the browser only")
+        if from_another_view and not (probe and tuple(parts) == ("app",)):
+            raise ValueError("from_another_view: with probe, and in the Teams app only")
+        if calendar_address and not (probe and tuple(parts) == ("web",) and not use_open_tab):
+            raise ValueError("calendar_address: with probe, in the browser only, and in a tab the check opens itself")
+        if calendar_ways and not from_another_view:
+            raise ValueError("calendar_ways: with from_another_view")
+        if (keys or calendar_back) and not calendar_ways:
+            raise ValueError("keys, calendar_back: with calendar_ways")
         if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
                                   or len([p for p in parts if p in ("app", "web")]) != 1):
             raise ValueError("clean: a title of the check's own, and one of app and web")
@@ -1099,7 +1232,21 @@ class Check:
         self.clean = clean  # {"title", "day", "at"}: delete that one event of an earlier run, and make nothing
         self.probe = probe  # read the Calendar view and write what is there: nothing is made, nothing pressed but its button
         self.watch = watch  # the first look after Save only reads, for ``WATCH_S``
-        self.calendar_link = calendar_link  # a run that only reads may hand Teams the Calendar's own link as well
+        # a run that only reads may hand Teams the Calendar's own link as well
+        self.calendar_link = calendar_link or from_another_view
+        self.from_another_view = from_another_view  # ... after a link for a view that is not the Calendar (``OTHER_VIEWS``)
+        # ... and, in a browser, open its own tab at the Calendar's address instead of Teams' home (``calendar_address``):
+        # no click is sent, and the real Teams' Calendar button does nothing for a press, so a tab that opens on
+        # another view never shows its calendar otherwise. Never a tab that was open before, and never a run that makes.
+        self.calendar_address = calendar_address
+        self.calendar_ways = calendar_ways  # ... and then every way to open the Calendar view, each once (``ways``)
+        self.keys = keys  # ... the keyboard among them: the focus put on the Calendar button, and Space
+        self.calendar_back = calendar_back  # ... and at the end the Calendar view once more, by the way that worked
+        self.ways_open = False  # only while that step is at it
+        self.keys_open = False  # only while its one trial of the keyboard is at it
+        self.form_links: Counter = Counter()  # the other forms of the Calendar's link that were handed, by form
+        self.away_open = False  # only while the step that hands those links is at it
+        self.view_links: set[str] = set()  # those handed in this run: each once at most
         self.probe_new = probe_new  # ... and press New event once in a tab it opened itself, and shut what opens
         self.probe_pass: list[Any] = []  # the controls ``--probe-new`` may press, once each: New event, and what shuts its form
         self.tab_now: Callable[[], Any] | None = None  # in a browser: which tab is in front, written after every step
@@ -1124,7 +1271,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 10, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 14, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -1196,7 +1343,8 @@ class Check:
         from voxling.skills import events
 
         home = events.TEAMS_WEB.split("#")[0]
-        return bool(STEP.get()) and STEP.get() == self.step_open and (url == home or url.startswith(events.TEAMS_WEB))
+        return bool(STEP.get()) and STEP.get() == self.step_open and (
+            url == home or url.startswith(events.TEAMS_WEB) or (self.calendar_address and url == calendar_address()))
 
     # -- one step
 
@@ -1254,7 +1402,7 @@ class Check:
             entry["presses"] = [list(row) for row in self.trail]
         lines = [(at, text) for at, text in self.tap.lines[mark:]]
         entry["looks"] = sum(text.startswith("calendar look:") for _at, text in lines)
-        entry["log"] = [f"{at - started:6.1f} s  {self.scrub(text, 420)}" for at, text in lines]
+        entry["log"] = [f"{at - started:6.1f} s  {self.scrub(text, 700)}" for at, text in lines]  # a look's line is that long
         self.write()
         return entry
 
@@ -1270,6 +1418,53 @@ class Check:
         self.asked.append({"kind": self.scrub(request.get("kind") or "", 20), "plain": plain, "own_event": bool(
             self.may_delete) and self.may_delete in title, "answered": "yes" if yes else "no"})
         return yes
+
+
+def calendar_forms() -> tuple[tuple[str, str], ...]:
+    """The other forms of the Calendar's own link that ``--calendar-ways`` tries, each once, after the one the look
+    hands (``calendar_check.CALENDAR_LINK``, "msteams:/l/entity/<the Calendar app's id>/calendar"). Only what
+    Microsoft's documentation of Teams deep links gives: the entity link, of which it says that one without the last
+    part "still goes to the tab", in the two forms it names for the app itself ("msteams:/l/..." and
+    "msteams://teams.microsoft.com/l/..."). The documentation has no "l/calendar" link, and none that is said to open
+    the Calendar view, so none is made up here; and never its "l/app/<id>" form, which opens an app's install dialog."""
+    from voxling.skills import calendar_check as cc
+
+    base = cc.CALENDAR_LINK
+    path = base.split(":", 1)[1]
+    host = "msteams://teams.microsoft.com" + path
+    return (("entity, no last part", base.rsplit("/", 1)[0]), ("host", host), ("host, no last part", host.rsplit("/", 1)[0]))
+
+
+def acts_of(patterns: Any) -> list[str]:
+    """The look's ways for a control that lists these actions of UI Automation: "press" for Invoke or the default
+    action, and one for each of Toggle, SelectionItem and ExpandCollapse."""
+    listed = [str(name) for name in (patterns or ())]
+    out = ["press"] if "Invoke" in listed or "LegacyIAccessible" in listed else []
+    return out + [way for way, name in _PATTERN_WAYS if name in listed]
+
+
+def bar_place(page: Any, button: Any) -> dict[str, int]:
+    """Where the Calendar button stands in the app's bar: its place among the buttons of its own column and size, from
+    the top, and how many there are. Teams' own shortcut for an app is Ctrl and that number; it is written, never sent
+    (a key that is posted to a window can carry no Ctrl: the window reads Ctrl from the keyboard itself)."""
+    try:
+        x, y, w, h = button.screen_rect
+        column = sorted((i.screen_rect[1] for i in page.items if i.role == button.role and i.n not in page.offscreen
+                         and abs(i.screen_rect[0] - x) <= 6 and abs(i.screen_rect[2] - w) <= 8
+                         and abs(i.screen_rect[3] - h) <= 8))
+        return {"bar_place": column.index(y) + 1, "bar_count": len(column)} if y in column else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def calendar_address() -> str:
+    """Teams' Calendar as an address of its page in a browser: its own link (the one the app is handed) behind the
+    page's "#", as the link of a new event's form is, which the real Teams in Chrome took on 25 Dec 2026. Whether it
+    takes this one is not known: the probe says."""
+    from voxling.skills import calendar_check as cc
+    from voxling.skills import events
+
+    return events.TEAMS_WEB.split("#")[0] + "#" + cc.CALENDAR_LINK.split(":", 1)[1]
 
 
 def _guard_and_time(check: Check) -> Callable[[], None]:
@@ -1303,8 +1498,44 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
         check.acts["calendar_link"] = check.acts.get("calendar_link", 0) + 1
         return True
 
+    FORMS = frozenset(uri for _name, uri in calendar_forms())
+
+    def other_view(uri: Any) -> bool | None:
+        """A link for a view that is not the Calendar (``OTHER_VIEWS``): True when the check lets it through, False when
+        it refuses it, None for another link. Only a probe that was asked to (``--from-another-view``), only in its
+        own step, and each link once."""
+        uri = str(uri)
+        if uri in FORMS:
+            # Another form of the Calendar's own link: only in the step of ``--calendar-ways``, each once, and once
+            # more for putting the Calendar view back at that step's end.
+            if not (check.ways_open and STEP.get() and STEP.get() == check.step_open) or check.form_links[uri] >= 2:
+                check.refused[OTHER_VIEW] += 1
+                return False
+            check.form_links[uri] += 1
+            check.acts["calendar_form_link"] = check.acts.get("calendar_form_link", 0) + 1
+            return True
+        if uri not in VIEW_LINKS:
+            # Of Teams' own links the skills hand three: the bare one that starts it, a new event's form and the
+            # Calendar. Any other (a chat, a call, a channel, another app's view) is never let through.
+            known = uri == "msteams:" or "/l/meeting/new" in uri or uri == cc.CALENDAR_LINK
+            if uri.startswith("msteams:") and not known:
+                check.refused[OTHER_VIEW] += 1
+                return False
+            return None
+        again = check.ways_open and check.acts.get("view_link", 0) < VIEW_LINKS_MOST  # once before each way it tries
+        if not (check.from_another_view and check.away_open and STEP.get() and STEP.get() == check.step_open) \
+                or (uri in check.view_links and not again):
+            check.refused[OTHER_VIEW] += 1
+            return False
+        check.view_links.add(uri)
+        check.acts["view_link"] = check.acts.get("view_link", 0) + 1
+        return True
+
     def guarded_launch(browser: Any, url: str) -> tuple[bool, str]:
         if no_form(url):
+            return False, "refused by the check"
+        if str(url) in VIEW_LINKS or str(url) in FORMS:  # never in a browser
+            check.refused[OTHER_VIEW] += 1
             return False, "refused by the check"
         if not check.may_open(url):
             check.refused[NOT_TEAMS if STEP.get() == check.step_open and STEP.get() else AFTER] += 1
@@ -1316,6 +1547,11 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
 
     def guarded_opener(uri: str) -> tuple[bool, str]:
         if no_form(uri):
+            return False, "refused by the check"
+        if str(uri) in VIEW_LINKS or str(uri) in FORMS:  # only ever handed to the new Teams itself (``guarded_in_teams``)
+            check.refused[OTHER_VIEW] += 1
+            return False, "refused by the check"
+        if other_view(uri) is False:
             return False, "refused by the check"
         if str(uri).startswith("msteams:") and STEP.get() and STEP.get() == check.step_open:
             return opener(uri)  # the Teams app's own link
@@ -1330,7 +1566,9 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     def guarded_in_teams(uri: str, progid: str) -> tuple[bool, str]:
         if no_form(uri):
             return False, "refused by the check"
-        ours = calendar_link(uri)
+        ours = other_view(uri)
+        if ours is None:
+            ours = calendar_link(uri)
         if ours is not None:
             return in_teams(uri, progid) if ours else (False, "refused by the check")
         if not (STEP.get() and STEP.get() == check.step_open):
@@ -1666,12 +1904,14 @@ async def run(check: Check) -> dict[str, Any]:
                 running = {str(getattr(w, "app", "")).lower() for w in ef._browsers()}
                 wanted = check.browser or next((b.key for b in found if b.key in running), "") or events.browsers.default_key()
                 browser = next((b for b in found if b.key == wanted), None)
-                facts: dict[str, Any] = {"was_open": False, "opened": True, "browser_running": wanted in running}
+                facts: dict[str, Any] = {"was_open": False, "opened": True, "browser_running": wanted in running,
+                                         "address": "calendar" if check.calendar_address else "home"}
                 if browser is None:
                     return "failed", {**facts, "opened": False, "why": "the browser to open Teams in is not installed (--browser)"}
                 more["browser"] = browser.key  # Teams' link, should the skill use it, goes to the same browser
                 began = time.monotonic()
-                ok, _detail = events.browsers.LAUNCH(browser, events.TEAMS_WEB.split("#")[0])
+                ok, _detail = events.browsers.LAUNCH(
+                    browser, calendar_address() if check.calendar_address else events.TEAMS_WEB.split("#")[0])
                 if not ok:
                     return "failed", {**facts, "opened": False, "why": "the browser did not open Teams' address"}
 
@@ -1733,11 +1973,18 @@ async def run(check: Check) -> dict[str, Any]:
                 reader = cc.READER()
                 try:
                     if check.probe:  # the Calendar view as it is: its button when another view shows, and no other day
-                        page, why = cc.show_calendar(reader, window.hwnd, page_only=page_only,
+                        seen: dict[str, Any] = {}
+                        began = time.monotonic()
+                        page, why = cc.show_calendar(reader, window.hwnd, page_only=page_only, facts=seen,
                                                      seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
+                        # how it came to show (by Teams' own link, by its button's own action), and after how long
+                        how = {"fronted": fronted, "show_s": round(time.monotonic() - began, 2),
+                               **{k: seen[k] for k in LOOK_KEYS if k in seen}}
+                        if check.calendar_address:  # did the address alone show it, with nothing pressed?
+                            how["by_address"] = page is not None and "calendar_button" not in seen
                         if page is None:
-                            return "failed", {"fronted": fronted, "state": "not shown", "why": check.scrub(why, 200)}
-                        return "ok", {"fronted": fronted, "state": "shown"}
+                            return "failed", {**how, "state": "not shown", "why": check.scrub(why, 200)}
+                        return "ok", {**how, "state": "shown"}
                     got = cc.look(reader, window.hwnd, "", check.today, page_only=page_only, show_only=True,
                                   seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
                 finally:
@@ -1749,6 +1996,320 @@ async def run(check: Check) -> dict[str, Any]:
 
             try:
                 return await asyncio.to_thread(show)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def away() -> tuple[str, dict[str, Any]]:
+            """``--from-another-view``: the Teams app is asked, by a link of its own, for a view that is not its Calendar
+            (``OTHER_VIEWS``), so that the Calendar's own link can be tried from there. Nothing is pressed, clicked or
+            made. A view is believed only when two readings in a row show no calendar; a message that Teams shows for
+            a link is told and left as it is, and nothing more is handed."""
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                facts: dict[str, Any] = {"fronted": to_front(window), "links": [], "left_the_calendar": False}
+                reader = cc.READER()
+                check.away_open = True
+                try:
+                    looker = cc._Looker(reader, window.hwnd, "", check.today, "", page_only=False,
+                                        seconds=LIMITS["away"] - 3.0, fresh=False, today=check.today, stop=stop,
+                                        show_only=True)
+                    if not looker.read():
+                        return "failed", {**facts, "why": "the window could not be read"}
+                    held = looker.modal()  # a dialog, a question, a form, a box; or another window of Teams (a meeting, a call)
+                    if held:
+                        return "failed", {**facts, "held": held, "why": "something is open over the window, or Teams has "
+                                          "another window open: no link was handed"}
+                    if looker.view is None:
+                        return "ok", {**facts, "left_the_calendar": True, "was": "another view already",
+                                      "calendar_button": bool(cc.calendar_buttons(looker.page))}
+                    facts["was"] = "calendar"
+                    progid = str(events.TEAMS_APPS().new_progid or "")
+                    if not progid:
+                        return "failed", {**facts, "why": "no new Teams that takes a link"}
+                    for name, uri in OTHER_VIEWS:
+                        began = time.monotonic()
+                        try:
+                            sent = bool(events.OPEN_IN_TEAMS(uri, progid)[0])
+                        except Exception:  # noqa: BLE001
+                            sent = False
+                        one: dict[str, Any] = {"view": name, "sent": sent}
+                        facts["links"].append(one)
+                        if not sent:
+                            continue
+                        looker.until(lambda: looker.view is None or bool(looker.modal()), AWAY_S)
+                        one["s"] = round(time.monotonic() - began, 2)
+                        held = looker.modal()
+                        if held:
+                            one["message"] = held
+                            return "failed", {**facts, "held": held, "left": f"a message of Teams, shown after its link for "
+                                              f"the {name} view: it is still open, and nothing was pressed in it",
+                                              "why": "Teams showed a message for the link: nothing more was handed"}
+                        gone = looker.view is None and not looker.page.error
+                        if gone:  # once more: a page that is being drawn anew has no calendar for a moment
+                            looker.wait(0.3)
+                            gone = looker.read() and looker.view is None and not looker.page.error
+                        one["calendar_gone"] = gone
+                        if gone:
+                            page = looker.page
+                            return "ok", {**facts, "left_the_calendar": True, "by": name,
+                                          "calendar_button": bool(cc.calendar_buttons(page)),
+                                          "items": len(page.items), **cc.page_kinds(page, check.today)}
+                    return "failed", {**facts, "why": "the Teams app stayed on its Calendar view for every link: the "
+                                      "Calendar's own link can not be tried from another view"}
+                except (cc._Stopped, cc._Late):
+                    return "failed", {**facts, "why": "there was no time left"}
+                finally:
+                    check.away_open = False
+                    reader.close()
+
+            try:
+                return await asyncio.to_thread(go)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def ways() -> tuple[str, dict[str, Any]]:
+            """``--calendar-ways``: every way there is to open the Teams app's Calendar view from another view with no
+            click, each tried once and each from that other view (Teams is handed the link of its Calls view before
+            each): the Calendar's own link, with the page read at 1, 2, 4, 8 and 12 s after it; each own action that
+            the Calendar button lists, and each that what wraps it at its place lists (``calendar_check.WindowReader.
+            kin``); with ``--keys`` the keyboard (the focus put on the button, and Space when two readings say it is
+            there); then the other documented forms of the link (``calendar_forms``). A way is believed only when a
+            reading after it shows a calendar, and the next one too. Everything goes through the look's own gate
+            (``_Looker.hit``): nothing is pressed while a dialog, a form, a question or a box is open, and the step
+            ends at the first thing Teams opens. Nothing is clicked, typed or made. With ``--calendar-back`` the
+            Calendar view is opened once more at the end, by the first way that worked."""
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                facts: dict[str, Any] = {"fronted": to_front(window), "trials": [], "worked": [], "not_tried": [],
+                                         "ends_on": "?"}
+                reader = cc.READER()
+                check.away_open = check.ways_open = True
+                end = time.monotonic() + LIMITS["ways"] - 10.0
+                keys_were = cc.SENT_KEYS
+                state = {"stopped": ""}
+                try:
+                    looker = cc._Looker(reader, window.hwnd, "", check.today, "", page_only=False,
+                                        seconds=LIMITS["ways"] - 6.0, fresh=False, today=check.today, stop=stop,
+                                        show_only=True)
+                    if not looker.read():
+                        return "failed", {**facts, "why": "the window could not be read"}
+                    progid = str(events.TEAMS_APPS().new_progid or "")
+                    if not progid:
+                        return "failed", {**facts, "why": "no new Teams that takes a link"}
+
+                    def hand(uri: str) -> bool:
+                        try:
+                            return bool(events.OPEN_IN_TEAMS(uri, progid)[0])
+                        except Exception:  # noqa: BLE001
+                            return False
+
+                    def unit() -> str:
+                        return (looker.view.unit or "?") if looker.view is not None else "none"
+
+                    def off() -> str:
+                        """The Teams app on a view that is not its Calendar: "" when it is on one, else why not."""
+                        looker.read()
+                        kind = looker.modal()
+                        if kind:
+                            return "held: " + kind
+                        if looker.view is None:
+                            return ""
+                        for _name, uri in OTHER_VIEWS:
+                            if not hand(uri):
+                                continue
+                            facts["away_links"] = facts.get("away_links", 0) + 1
+                            looker.until(lambda: looker.view is None or bool(looker.modal()), AWAY_S)
+                            kind = looker.modal()
+                            if kind:
+                                return "held: " + kind
+                            if looker.view is None:  # once more: a page that is drawn anew has no calendar for a moment
+                                looker.wait(0.3)
+                                if looker.read() and looker.view is None and not looker.page.error:
+                                    return ""
+                        return "the calendar stayed for every view link"
+
+                    def settle(seconds: float = 3.0) -> None:
+                        """The other view drawn to its end: a way's "the window changed" must be the way's doing."""
+                        until, was = time.monotonic() + seconds, cc._shape(looker.page)
+                        while time.monotonic() < until:
+                            looker.wait(0.5)
+                            looker.read()
+                            now = cc._shape(looker.page)
+                            if not cc._changed(was, now):
+                                return
+                            was = now
+
+                    def watch(marks: tuple[float, ...], began: float, was: Any) -> tuple[list[dict[str, Any]], Any, str]:
+                        """The page at each of ``marks`` seconds after a way, until a calendar shows or something
+                        opens: (the readings, the seconds after which a calendar showed, what opened)."""
+                        readings: list[dict[str, Any]] = []
+                        for mark in marks:
+                            looker.until(lambda: looker.view is not None or bool(looker.modal()),
+                                         max(0.0, began + mark - time.monotonic()))
+                            page = looker.page
+                            one: dict[str, Any] = {"s": round(time.monotonic() - began, 1), "items": len(page.items),
+                                                   "view": unit(), "changed": cc._changed(was, cc._shape(page))}
+                            readings.append(one)
+                            kind = looker.modal()
+                            if kind:
+                                one["held"] = kind
+                                return readings, None, kind
+                            if looker.view is not None:
+                                looker.wait(0.3)
+                                if looker.read() and looker.view is not None:  # believed by the next reading too
+                                    return readings, one["s"], ""
+                                one["view"] = "none, a moment later"
+                        if readings:
+                            readings[-1].update(cc.page_kinds(looker.page, check.today))
+                        return readings, None, ""
+
+                    def link(uri: str) -> Callable[[], str]:
+                        return lambda: "ok" if hand(uri) else "not sent"
+
+                    def button_now() -> Any:
+                        found = cc.calendar_buttons(looker.page)
+                        return found[0][0] if found else None
+
+                    def own(way: str, nth: int | None = None) -> Callable[[], str]:
+                        """One of the Calendar button's own actions, or of the ``nth`` thing that wraps it."""
+                        def act() -> str:
+                            button = button_now()
+                            if button is None:
+                                return "no button"
+                            target = None
+                            if nth is not None:
+                                kin = list(reader.kin(button))
+                                if nth >= len(kin):
+                                    return "refused"
+                                target = kin[nth]
+                            return {True: "ok", None: "raised", False: "refused"}[looker.hit(button, way, target)]
+                        return act
+
+                    def keyed() -> str:
+                        button = button_now()
+                        if button is None:
+                            return "no button"
+                        check.keys_open, cc.SENT_KEYS = True, True
+                        try:
+                            return {True: "ok", None: "raised", False: "refused"}[looker.hit(button, "key")]
+                        finally:
+                            check.keys_open, cc.SENT_KEYS = False, keys_were
+
+                    acts: dict[str, tuple[Callable[[], str], tuple[float, ...]]] = {}
+
+                    def trial(name: str, act: Callable[[], str], marks: tuple[float, ...], back: bool = False) -> dict[str, Any]:
+                        one: dict[str, Any] = {"way": name}
+                        acts.setdefault(name, (act, marks))
+                        if state["stopped"] or time.monotonic() + marks[-1] + AWAY_S + 5.0 > end:
+                            facts["not_tried"].append(name)
+                            return one
+                        why = "" if back else off()
+                        if why:
+                            state["stopped"] = why
+                            facts["not_tried"].append(name)
+                            return one
+                        if not back:
+                            settle()
+                            facts["trials"].append(one)
+                        for key in ("press_held", "key_held", "held"):
+                            looker.facts.pop(key, None)
+                        was, began = cc._shape(looker.page), time.monotonic()
+                        one["items_before"] = len(looker.page.items)
+                        try:
+                            one["sent"] = act()
+                        except cc._Held as held:
+                            one.update(sent="held", held=held.kind)
+                            state["stopped"] = "held: " + held.kind
+                            return one
+                        one.update({k: looker.facts[k] for k in ("press_held", "key_held", "keys") if k in looker.facts})
+                        if one["sent"] not in ("ok", "raised"):
+                            return one
+                        one["readings"], seen, kind = watch(marks, began, was)
+                        if seen is not None:
+                            one["calendar_s"] = seen
+                            if not back:
+                                facts["worked"].append(name)
+                        if kind:
+                            one["held"] = kind
+                            state["stopped"] = "held: " + kind
+                        return one
+
+                    # What the Calendar button is, read on the other view: which actions it lists, what wraps it.
+                    why = off()
+                    if why:
+                        return "failed", {**facts, "stopped": why, "why": "the Teams app could not be put on another "
+                                          "view first: no way was tried"}
+                    settle()
+                    button = button_now()
+                    if button is None:
+                        return "failed", {**facts, "ends_on": "another view", "why": "no Calendar button was found on "
+                                          "the other view: no way was tried"}
+                    listed = list(reader.patterns(button))
+                    kin = list(reader.kin(button))
+                    kin_listed = [list(reader.patterns(k)) for k in kin]
+                    names = reader.key_names(button)
+                    facts["button"] = {"role": str(button.role), "patterns": listed, "in_view": button.n not in looker.page.offscreen,
+                                       "w": int(button.screen_rect[2]), "h": int(button.screen_rect[3]),
+                                       "says_keys": sorted(names), **bar_place(looker.page, button)}
+                    facts["kin"] = [{"role": str(k.role), "named": bool(k.name), "patterns": kin_listed[n]}
+                                    for n, k in enumerate(kin)]
+                    # The shortcut is written and never sent: a key posted to a window can carry no Ctrl.
+                    facts["shortcut_sent"] = False
+
+                    trial("link", link(cc.CALENDAR_LINK), LINK_MARKS)
+                    for way in acts_of(listed) or ["press"]:
+                        trial(way, own(way), OWN_MARKS)
+                    for n in range(len(kin)):
+                        for way in acts_of(kin_listed[n]):
+                            trial(f"kin{n} {way}", own(f"kin{n} {way}", n), OWN_MARKS)
+                    if check.keys:
+                        trial("key", keyed, OWN_MARKS)
+                    for name, uri in calendar_forms():
+                        trial("link: " + name, link(uri), FORM_MARKS)
+
+                    looker.read()
+                    shows = looker.view is not None and not looker.modal()
+                    if check.calendar_back and not shows and not state["stopped"]:
+                        first = next(iter(facts["worked"]), "")
+                        back: dict[str, Any] = {"way": first, "ok": False}
+                        if first:
+                            end = max(end, time.monotonic() + LINK_MARKS[-1] + AWAY_S + 6.0)  # its time is kept for it
+                            got = trial(first, acts[first][0], LINK_MARKS, back=True)
+                            back.update(sent=got.get("sent", "not tried"), ok="calendar_s" in got)
+                            if "calendar_s" in got:
+                                back["s"] = got["calendar_s"]
+                        facts["back"] = back
+                        looker.read()
+                        shows = looker.view is not None and not looker.modal()
+                    facts["ends_on"] = "calendar" if shows else "another view"
+                    if state["stopped"]:
+                        facts["stopped"] = state["stopped"]
+                        if state["stopped"].startswith("held") and facts["trials"]:
+                            facts["left"] = ("something that Teams opened while the ways to its Calendar view were tried "
+                                             "(a message, a question, a form or a box): it is still open, and nothing "
+                                             "was pressed in it")
+                    if facts["worked"]:
+                        return "ok", facts
+                    return "failed", {**facts, "why": "no way opened the Calendar view from the other view"}
+                except (cc._Stopped, cc._Late):
+                    return "failed", {**facts, "why": "there was no time left"}
+                finally:
+                    check.away_open = check.ways_open = check.keys_open = False
+                    cc.SENT_KEYS = keys_were
+                    reader.close()
+
+            try:
+                return await asyncio.to_thread(go)
             except asyncio.CancelledError:
                 stop.set()
                 raise
@@ -1897,9 +2458,14 @@ async def run(check: Check) -> dict[str, Any]:
 
             return work
 
+        before_delete: dict[str, Any] = {}  # the page around the check's own event as its look before Delete found it; never written
+
         def look(fresh: bool, want: str) -> Callable[[], Any]:
             """Look for the event on its day. The step is "ok" when the calendar says ``want`` (found, or absent after
-            Delete), else it has the look's own state; ``facts["state"]`` always has it."""
+            Delete), else it has the look's own state; ``facts["state"]`` always has it. A look that finds the event
+            keeps the page around it (``calendar_check.Spot``), and the look after Delete is handed it, as the delete
+            skill's own look is: on a week that folds events away ("+2 more") nothing else can say "not there" (the
+            real Teams, 24 and 25 Dec 2026: the skill's look said "absent", the check's own "unknown")."""
             async def work() -> tuple[str, dict[str, Any]]:
                 stop = threading.Event()
 
@@ -1910,11 +2476,14 @@ async def run(check: Check) -> dict[str, Any]:
                     day = date.fromisoformat(ev["day"])
                     reader = cc.READER()
                     try:
-                        got = cc.look(reader, window.hwnd, title, day, ev["at"], page_only=page_only,
+                        was = before_delete.pop("was", None) if want == "absent" else None
+                        got = cc.look(reader, window.hwnd, title, day, ev["at"], page_only=page_only, was=was,
                                       seconds=LIMITS["look"] - 4.0, fresh=fresh, today=check.today, stop=stop)
                         facts: dict[str, Any] = {"state": got.state, "why": check.scrub(got.why, 200), "in_view": got.in_view,
-                                                 "entries": got.entries,
+                                                 "entries": got.entries, "by": str(got.facts.get("step") or ""),
                                                  "copies": got.match.copies if got.match is not None else 0}
+                        if want == "absent":
+                            facts["place_from_before"] = was is not None
                         if got.match is not None and re.fullmatch(r"\d\d:\d\d", str(got.match.time or "")):
                             facts["at"] = got.match.time  # the check's own event: when the calendar shows it
                         if got.state in ("found", "absent", "other_time"):
@@ -1926,6 +2495,11 @@ async def run(check: Check) -> dict[str, Any]:
                                 facts["own_at"] = [[one["day"] or "?", one["at"], one["by"], one["heads"], one["role"]]
                                                    for one in cc.titled(page, view, title)[:6]]
                                 facts["on_page"] = sum(1 for i in page.items if cc.is_entry(i))
+                            if want == "found":
+                                before_delete.pop("was", None)
+                                if view is not None:  # None unless it is the one event of that title and start
+                                    before_delete["was"] = cc.spot_on(reader, page, check.today, title, day, ev["at"])
+                                facts["place_kept"] = before_delete.get("was") is not None
                         return ("ok" if got.state == want else got.state), facts
                     finally:
                         reader.close()
@@ -2000,8 +2574,26 @@ async def run(check: Check) -> dict[str, Any]:
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
         if shown["state"] != "ok":
             return
+        if check.from_another_view and place == "app":
+            left = await check.step(f"{place}_away", LIMITS["away"], away)
+            if left["facts"].get("left"):
+                check.result.setdefault("left_open", []).append(left["facts"]["left"])
+            if left["state"] != "ok":
+                return  # the calendar still shows, or a message does: the Calendar's link has nothing to show from there
+        if check.calendar_ways and place == "app":
+            tried = await check.step(f"{place}_ways", LIMITS["ways"], ways)
+            if tried["facts"].get("left"):
+                check.result.setdefault("left_open", []).append(tried["facts"]["left"])
+            if tried["facts"].get("ends_on") != "calendar":
+                check.result.setdefault("left_as", []).append("the Teams app shows another view than its Calendar")
+            return  # nothing is made, and nothing else is read
         opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar,
                                   keep=0.0 if clean or check.probe else CLEANUP_S)
+        if check.probe and opened["facts"].get("calendar_link") == "a message":
+            check.result.setdefault("left_open", []).append(
+                "a message of Teams, shown after its Calendar link: it is still open, and nothing was pressed in it")
+        if check.from_another_view and opened["state"] != "ok":
+            check.result.setdefault("left_as", []).append("the Teams app shows another view than the Calendar it showed before")
         if check.probe:
             if opened["state"] == "ok":
                 await check.step(f"{place}_probe", LIMITS["probe"], probe)
@@ -2134,6 +2726,25 @@ def main(argv: list[str] | None = None) -> int:
                         "the step's log says each second whether the event was on the page")
     parser.add_argument("--calendar-link", action="store_true", help="with --probe: the Teams app is also handed the "
                         "Calendar's own link (it opens that view; nothing is made, pressed or clicked for it)")
+    parser.add_argument("--from-another-view", action="store_true", help="with --probe --only app: first hand the Teams "
+                        "app its own link for a view that is not the Calendar (Calls, then Files: views that open no "
+                        "conversation), believe it only when a reading shows no calendar, then do what --calendar-link "
+                        "does and write whether the calendar showed, after how long, and whether a message came up; "
+                        "nothing is pressed, clicked or made")
+    parser.add_argument("--calendar-ways", action="store_true", help="with --probe --only app --from-another-view: "
+                        "instead of the one look, try every way to open the Calendar view with no click, each once "
+                        "and each from the other view: its own link (the page read 1, 2, 4, 8 and 12 s after it), "
+                        "each own action the Calendar button lists and each that what wraps it lists, and the other "
+                        "documented forms of the link; nothing is clicked, typed or made")
+    parser.add_argument("--keys", action="store_true", help="with --calendar-ways: the keyboard too, once: the focus "
+                        "put on the Calendar button by UI Automation, and Space to its window when two readings say "
+                        "the focus is on that very button and nothing is open; never Enter, never a shortcut")
+    parser.add_argument("--calendar-back", action="store_true", help="with --calendar-ways: at the end, when the "
+                        "Calendar view does not show, open it once more by the first way that worked")
+    parser.add_argument("--calendar-address", action="store_true", help="with --probe --only web: the check opens its "
+                        "own tab at the Calendar's address instead of Teams' home, and writes whether the calendar "
+                        "showed with nothing pressed (no click is sent, and the Calendar button does nothing for a "
+                        "press); never with --use-open-tab")
     parser.add_argument("--probe-new", action="store_true", help="with --probe --only web: also press the calendar's "
                         "New event button once, in a tab the check opened itself, write what showed (kinds and counts), "
                         "and shut it again with its one Close, Cancel or Discard button; nothing is typed or saved, and "
@@ -2168,12 +2779,28 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--probe reads the Calendar view of the app or of the browser: --only app or web")
     if opts.probe_new and not (opts.probe and parts == ("web",)):
         parser.error("--probe-new goes with --probe --only web")
+    if opts.from_another_view and not (opts.probe and parts == ("app",)):
+        parser.error("--from-another-view goes with --probe --only app")
+    if opts.calendar_address and not (opts.probe and parts == ("web",) and not opts.use_open_tab):
+        parser.error("--calendar-address goes with --probe --only web, and not with --use-open-tab")
+    if opts.calendar_ways and not opts.from_another_view:
+        parser.error("--calendar-ways goes with --probe --only app --from-another-view")
+    if (opts.keys or opts.calendar_back) and not opts.calendar_ways:
+        parser.error("--keys and --calendar-back go with --calendar-ways")
     if not opts.real:
         print(PLAN)
         if opts.probe:
             print("This run: read the Calendar view (" + ", ".join(parts) + "), make nothing, press nothing but the "
                   "Calendar button" + (", and then New event once in the tab it opened itself and the one button that "
                                        "shuts what opened (nothing typed, nothing saved)" if opts.probe_new else "")
+                  + (". Before that the Teams app is handed its own link for another view (Calls, then Files), and then "
+                     "the Calendar's own link" if opts.from_another_view else "")
+                  + (". Then, instead of one look: every way to open the Calendar view with no click, each once and "
+                     "each from the other view (the link, the button's own actions and those of what wraps it, the "
+                     "other documented forms of the link)" if opts.calendar_ways else "")
+                  + (", and the keyboard once (the focus put on the Calendar button, and Space)" if opts.keys else "")
+                  + (", and at the end the Calendar view once more by the first way that worked" if opts.calendar_back else "")
+                  + (". Its own tab is opened at the Calendar's address, not at Teams' home" if opts.calendar_address else "")
                   + ". Add --real to run it.")
         elif clean:
             print(f'This run: delete the one event "{clean["title"]}" on {clean["day"]} in Teams ({parts[0]}), and make '
@@ -2190,7 +2817,9 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
                   via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
-                  calendar_link=opts.calendar_link, probe_new=opts.probe_new)
+                  calendar_link=opts.calendar_link, probe_new=opts.probe_new, from_another_view=opts.from_another_view,
+                  calendar_address=opts.calendar_address, calendar_ways=opts.calendar_ways, keys=opts.keys,
+                  calendar_back=opts.calendar_back)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

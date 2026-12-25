@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Voxling Ways</title>
+<style>
+ body{margin:0;font:14px sans-serif}
+ nav{position:fixed;left:0;top:0;width:68px;bottom:0;background:#eee}
+ nav .b{display:block;width:60px;height:50px;margin:8px 4px;box-sizing:border-box;border:1px solid #777;background:#ddd}
+ main{position:absolute;left:80px;top:60px;right:0}
+ input{width:300px;height:30px}
+</style></head>
+<body>
+<nav id="bar"></nav>
+<main><p>Calls, and nothing of a calendar.</p><input id="box" aria-label="Type a message"><p id="last">The last line of the page.</p></main>
+<script>
+// A stand-in page of the test's own: an app's bar whose Calendar button is drawn one of several ways (k=...), and a
+// text box. The window's title says what reached the page: "GOT <the events, in order>", and "TYPED" for anything
+// that came into the text box.
+const kind = new URLSearchParams(location.search).get("k") || "plain";
+const got = [];
+function said() { document.title = "Voxling Ways " + kind + (got.length ? " GOT " + got.join(",") : ""); }
+function note(what) { if (!got.includes(what)) { got.push(what); said(); } }
+const bar = document.getElementById("bar");
+function el(tag, attrs, text) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text) e.textContent = text;
+  e.classList.add("b");
+  return e;
+}
+bar.appendChild(el("button", {id: "chat"}, "Chat"));
+let cal;
+if (kind === "plain") {
+  cal = el("button", {id: "cal"}, "Calendar");
+} else if (kind === "pressed") {              // a button that stays pressed: Toggle, and no Invoke
+  cal = el("button", {id: "cal", "aria-pressed": "false"}, "Calendar");
+} else if (kind === "tab") {                  // a tab of a tab list: SelectionItem
+  bar.setAttribute("role", "tablist");
+  cal = el("div", {id: "cal", role: "tab", "aria-selected": "false", tabindex: "0"}, "Calendar");
+} else if (kind === "expand") {               // a button that opens something: ExpandCollapse, and no Invoke
+  cal = el("button", {id: "cal", "aria-expanded": "false", "aria-haspopup": "menu"}, "Calendar");
+} else if (kind === "pointer") {              // takes the pointer's own events only, never a click
+  cal = el("button", {id: "cal"}, "Calendar");
+} else if (kind === "keys" || kind === "box" || kind === "sticky") {
+  // takes the keyboard only ("box": the text box has the focus first; "sticky": and takes it back at once)
+  cal = el("button", {id: "cal"}, "Calendar");
+} else if (kind === "wrapped") {              // a named box that takes nothing, around the thing that does
+  cal = el("div", {id: "cal", role: "button", "aria-label": "Calendar", tabindex: "0"});
+  const inner = document.createElement("div");
+  inner.setAttribute("role", "button");
+  inner.setAttribute("aria-label", "Open");
+  inner.style.cssText = "width:100%;height:100%";
+  inner.addEventListener("click", (e) => { e.stopPropagation(); note("click"); });
+  cal.appendChild(inner);
+}
+bar.appendChild(cal);
+bar.appendChild(el("button", {id: "files"}, "Files"));
+if (kind === "pointer") {
+  cal.addEventListener("pointerdown", () => note("pointerdown"));
+} else if (kind === "keys" || kind === "box" || kind === "sticky") {
+  cal.addEventListener("keyup", (e) => { if (e.key === " ") note("space"); else note("key:" + e.key); });
+} else if (kind !== "wrapped") {
+  cal.addEventListener("click", () => note("click"));
+}
+const box = document.getElementById("box");
+box.addEventListener("input", () => { got.push("TYPED"); said(); });
+document.getElementById("chat").addEventListener("click", () => note("CHAT"));
+document.getElementById("files").addEventListener("click", () => note("FILES"));
+box.addEventListener("keyup", () => { got.push("TYPED"); said(); });
+if (kind === "box" || kind === "sticky") box.focus();
+if (kind === "sticky") box.addEventListener("blur", () => setTimeout(() => box.focus(), 0));
+said();
+</script>
+</body></html>

@@ -39,7 +39,7 @@ class TeamsWindow(EventWindow):
     nothing known; ``replaces``: a link takes the place of a form that is open (else it is ignored)."""
 
     def __init__(self, entries=(), *, hwnd=5, kind="button", opens_on=None, lands=None, picks=True, unread=False, saves=True,
-                 replaces=True, dead_fields=False, takes_calendar_link=False, **kw):
+                 replaces=True, dead_fields=False, takes_calendar_link=False, takes_view_links=(), **kw):
         kw = {"view": "week", "at": date(2026, 12, 23), **kw}
         super().__init__(entries, **kw)
         self.hwnd, self.kind, self.opens_on, self.lands, self.picks = hwnd, kind, opens_on, lands, picks
@@ -49,6 +49,8 @@ class TeamsWindow(EventWindow):
         self.links: list[str] = []
         self.calendar_links: list[str] = []  # the Calendar's own link, handed to this window
         self.takes_calendar_link = takes_calendar_link  # False: as a Teams that does nothing for it
+        self.view_links: list[str] = []  # links for another view of the app (its Calls, its Files)
+        self.takes_view_links = tuple(takes_view_links)  # the views this Teams shows for their link: ("calls",)
         self.guests_in = False
 
     # -- the form
@@ -58,6 +60,11 @@ class TeamsWindow(EventWindow):
         return self
 
     def link(self, uri: str) -> None:
+        if "/l/entity/" in uri and not uri.endswith("/calendar"):  # another view's link: shown, or nothing is done
+            self.view_links.append(uri)
+            if uri.rsplit("/", 1)[-1] in self.takes_view_links:
+                self.showing = False
+            return
         if "/l/entity/" in uri:  # the Calendar's own link: this Teams shows its calendar for it, or does nothing
             self.calendar_links.append(uri)
             if self.takes_calendar_link:
