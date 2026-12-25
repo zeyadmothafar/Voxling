@@ -35,7 +35,7 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
     root = Path(__file__).resolve().parents[1]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]), "VOXLING_HOME": str(tmp_path / "home")}
     with HiddenDesktop(f"VoxlingGuestForm{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), exe], env=env, timeout_s=110)
+        code = desk.run([sys.executable, __file__, str(out), exe], env=env, timeout_s=170)
     result = json.loads(out.read_text(encoding="utf-8"))
     print(f"\n[{key}] {json.dumps(result, indent=1)}")
     assert code == 0, result
@@ -58,6 +58,8 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
 MOVES = {"move": ("box=self", datetime(2027, 1, 8, 20, 0), 0, False), "another day": ("box=self", datetime(2027, 1, 11, 15, 0), 60, False),
          "over midnight": ("box=self", datetime(2027, 1, 8, 23, 45), 0, False),
          "keys": ("box=self&heard=keys", datetime(2027, 1, 9, 9, 0), 45, False),
+         "beside": ("box=self&beside=1", datetime(2027, 1, 11, 15, 0), 60, False),
+         "next day": ("box=self", datetime(2027, 1, 9, 15, 30), 45, False),
          "with others": (f"box=self&guest={OLD}", datetime(2027, 1, 8, 20, 0), 0, True)}
 
 

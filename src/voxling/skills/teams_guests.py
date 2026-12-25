@@ -108,6 +108,14 @@ class Hands(gc.Hands):
         """``item`` and what is in it, unnamed things too (``UIAElements.inside``): reads only."""
         return list(self.uia.inside(item))
 
+    def escape_in(self, item: Any) -> bool:
+        """Escape, for the box with the day and the times (``calendar_change._Window.fold``)."""
+        from . import webmail
+
+        target, vk = self._target(item), 0x1B
+        return bool(target) and bool(webmail._post_keys_windows(target, [
+            (msg, vk, webmail._key_lparam(vk, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)], ()))
+
     def write_in(self, item: Any, text: str, over: bool) -> bool:
         target = self._target(item)
         return bool(target) and self.write(target, text, over)
@@ -252,8 +260,13 @@ class Event(ch._Window):
         return [i for i in self.own(items) if (i.role, i.name) not in self.offers and gc.names_guest(i.name, address, also)]
 
     def open_form(self) -> bool:
-        """Is the event's form still there?"""
-        return "title" in ch._form_fields(self.hands.fields(self.hwnd)) or self.box() is not None
+        """Is the event's form still there? Also when all that shows of it is the box with its times."""
+        return bool({"title", "start time"} & set(ch._form_fields(self.hands.fields(self.hwnd)))) or self.box() is not None
+
+    def dialog_open(self) -> bool:
+        """Does the window say that a dialog is open in it? False also when it can't be asked."""
+        tell = getattr(self.hands, "dialogs", None)
+        return bool(tell(self.hwnd, self.page_only)) if callable(tell) else False
 
     def addresses(self, items: list[Any]) -> set[str]:
         return {a for i in self.own(items) for a in gc.addresses_in(i.name)}
@@ -502,10 +515,11 @@ class Event(ch._Window):
             return ""
 
         def there() -> bool:  # its form, or its page as one to read (which has no fields): the calendar is not back yet
-            return self.open_form() or cc.view_of(self.page, events.NOW().date()) is None
+            return self.open_form() or cc.view_of(self.page, events.NOW().date()) is None or self.dialog_open()
 
         seen: Counter = Counter()
         try:
+            self.fold()  # the box with the times hides the form's own Close
             for names in (_SHUT, _DISCARD, _DISCARD):
                 now = self.read()
                 if not there():
@@ -519,7 +533,10 @@ class Event(ch._Window):
                 if self.until(lambda _now: not there(), ch.OPEN_S / 2):
                     return ""
             if not self.open_form():
-                return ""
+                if not self.dialog_open():
+                    return ""
+                log.info("teams guests: a dialog stands over the form, which was left open, unsaved")
+                return "a dialog of Teams is still open there, and nothing was saved: the user closes it without saving"
             # It stays: the new guests come out again, so that nobody sends it to them by a later Save.
             out = [self.take_out(a) for a in self.form.added]
             box = self.box()

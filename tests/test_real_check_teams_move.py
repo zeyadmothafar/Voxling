@@ -37,7 +37,7 @@ def quick_moves(monkeypatch):
 def tried(monkeypatch, tmp_path, window, **kw):
     mod = load()
     app = Both(window)
-    for name in ("focused", "write_in", "enter_in", "inside", "patterns", "expand"):
+    for name in ("focused", "write_in", "enter_in", "inside", "patterns", "expand", "escape_in", "dialogs"):
         setattr(app, name, getattr(window, name))
     wire(app, monkeypatch)
     monkeypatch.setattr(tg, "HANDS", lambda: app)
@@ -86,7 +86,8 @@ def test_its_own_event_is_moved_twice_seen_and_deleted(monkeypatch, tmp_path, ho
     assert all(not guests for _t, guests in window.sent) and len(window.sent) == 3 and not result["refused"]
     facts = steps["app_move"]["facts"]
     assert steps["app_move"]["acts"]["save"] == 1 and facts["button"] == "save" and facts["others"]["seen"] is False
-    assert [f["is"] for f in facts["fields"]] == ["start date", "start time", "end date", "end time"]
+    assert [f["is"] for f in facts["fields"]] == (["start date", "start time", "end time"] if how.get("unfolds", "dialog") == "dialog" else
+                                                  ["start date", "start time", "end date", "end time"])
     assert facts["fields"][0]["holds"] in ("99/9/9999", "9/9/9999", "9/99/9999", "99/99/9999") and facts["fields"][1]["holds"] == "9:99 aa"
     assert any(r.get("name_reads") == ["day", "time"] for r in facts["page"]["controls"]) and facts["opened"]["controls"]
     assert [f["why"] for f in facts["filled"]][-1] == "", facts["filled"]
@@ -235,10 +236,147 @@ def test_a_change_is_asked_for_only_by_the_checks_own_title(monkeypatch, tmp_pat
     assert steps["app_move"]["state"] == "failed" and not result["refused"] and window.entries == [THEIRS]
 
 
+# =========================================================================== a dialog that is open before anything was done
+
+LEFT = "Voxling test B4D42F"
+
+
+def open_already(title=LEFT, asks=False, **how):
+    """What the run of 25 Dec 2026, 23:55 left: the event on the calendar, its form with another time, and the box with the times
+    over it (``asks``: the question about the changes). The window's own title bar has a Close too."""
+    mine = at(DAY, "19:00", "20:00", title) if title != "Budget" else THEIRS
+    window = Page([THEIRS, mine] if mine is not THEIRS else [THEIRS], hwnd=5, dmy=True, **how)
+    window.put(mine[0], *mine[1:], editing=mine)
+    window.new.update(a=window.new["a"] + 60, b=window.new["b"] + 60)
+    window.unfolded, window.throwing = not asks, asks
+    form, press = window._form, window.press
+
+    def rows():
+        here = window.new is not None and window.new["title"] == title
+        return form() + ([("button", "Close", "", (1200, 0, 40, 30), "caption")] if here else [])
+
+    def pressed(item):
+        assert item.ref[1] != "caption", "the window's own Close"
+        return press(item)
+
+    window._form, window.press = rows, pressed
+    return window, mine
+
+
+def test_the_form_an_earlier_run_left_is_shut_and_its_event_stays(monkeypatch, tmp_path):
+    window, mine = open_already()
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert list(steps)[:5] == ["app_start", "app_controls", "app_dialog", "app_controls_again", "app_calendar"]
+    assert steps["app_dialog"]["facts"]["did"] == ["escape", "close", "discard"] and steps["app_dialog"]["state"] == "ok"
+    assert all(s["state"] == "ok" for n, s in steps.items() if n != "app_controls"), {n: s["state"] for n, s in steps.items()}
+    assert window.entries == [THEIRS, mine] and result["left_behind"] == [] and not result["refused"]
+    names = [c["name"] for c in steps["app_dialog"]["facts"]["found"]["controls"]]
+    assert "start time" in names and "Budget" not in (tmp_path / "result.json").read_text(encoding="utf-8")
+
+
+def test_the_question_about_the_checks_own_form_is_answered_with_discard(monkeypatch, tmp_path):
+    window, mine = open_already(asks=True)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+    assert steps["app_dialog"]["facts"]["did"] == ["keep editing", "close", "discard"] and steps["app_gone"]["state"] == "ok"
+    assert window.entries == [THEIRS, mine] and result["left_behind"] == []
+
+
+@pytest.mark.parametrize("asks, did", [(True, ["keep editing"]), (False, ["escape"])])
+def test_a_form_of_the_users_is_left_open_with_what_is_in_it(monkeypatch, tmp_path, asks, did):
+    window, _mine = open_already("Budget", asks=asks)
+    was = dict(window.new)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["facts"]["did"] == did and steps["app_dialog"]["state"] == "blocked" and list(steps)[-1] == "app_dialog"
+    assert window.new == was and window.entries == [THEIRS] and not window.sent and result["left_behind"] == []
+
+
+def test_the_box_with_the_times_is_left_alone_without_the_flag(monkeypatch, tmp_path):
+    window, mine = open_already()
+    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+    assert steps["app_dialog"]["state"] == "blocked" and "--shut-left-form" in steps["app_dialog"]["facts"]["why"]
+    assert not window.done and window.covered() and list(steps)[-1] == "app_dialog" and "app" in result["blocked"]
+
+
+def test_a_dialog_nobody_knows_is_left_alone(monkeypatch, tmp_path):
+    window = Page([THEIRS], hwnd=5)
+    window.dialogs = lambda hwnd=0, page_only=False: [(10, 10, 300, 200)]
+    _mod, _result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["state"] == "blocked" and "does not know" in steps["app_dialog"]["facts"]["why"]
+    assert not window.pressed and not window.done and list(steps)[-1] == "app_dialog"
+
+
+def test_a_box_that_does_not_shut_ends_the_run(monkeypatch, tmp_path):
+    window, mine = open_already(sticks=True)
+    _mod, _result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    facts = steps["app_dialog"]["facts"]
+    assert steps["app_dialog"]["state"] == "failed" and facts["left_showing"]["controls"] and window.entries == [THEIRS, mine]
+    assert "close" not in window.done and list(steps)[-1] == "app_dialog"
+
+
+def test_what_that_step_may_press():
+    mod = load()
+
+    def why(name, role="button", **left):
+        return mod.left_press(SimpleNamespace(role=role, name=name), SimpleNamespace(left_form={"on": True, **left}))
+
+    assert not why("Keep editing", asks=True) and not why("Close", own=True) and not why("Discard", own=True)
+    for name in ("Discard", "Close", "Save", "Send", "Delete", "Cancel event"):
+        assert why(name, asks=True), name
+    for name in ("Save", "Send", "Delete", "Back", "Cancel", "Keep editing"):
+        assert why(name, own=True), name
+    assert why("Keep editing") and why("Discard", role="link", own=True)
+
+
+def test_escape_goes_to_the_fields_of_that_box_only(monkeypatch, tmp_path):
+    window, tries = Page([THEIRS], hwnd=5, dmy=True), []
+    fold = tm.Move.fold
+
+    def tries_more(self):
+        for i in self.hands.fields(self.hwnd):
+            if i.name in ("Add title", "Calendar") or i.role == "button":
+                tries.append(self.hands.escape_in(i))
+        return fold(self)
+
+    monkeypatch.setattr(tm.Move, "fold", tries_more)
+    mod, result, steps = tried(monkeypatch, tmp_path, window)
+    assert tries and not any(tries) and result["refused"][mod.LEFT_KEYS] == len(tries) and steps["app_move_day"]["state"] == "ok"
+
+
+def test_no_escape_outside_a_move_and_that_step():
+    from collections import Counter
+
+    mod, sent = load(), []
+    check = SimpleNamespace(step_open="s", refused=Counter(), move_open={}, left_form={}, tabs_before={}, acts={}, spent={})
+    guard = mod.Guard(check, SimpleNamespace(escape_in=lambda item: sent.append(item) or True))
+    field = SimpleNamespace(role="combobox", name="Start time", value="7:00 PM")
+    token = mod.STEP.set("s")
+    try:
+        assert not guard.escape_in(field) and not sent
+        check.left_form = {"own": True}
+        assert not guard.escape_in(field) and not sent
+        check.left_form = {"times": True}
+        assert guard.escape_in(field) and len(sent) == 1
+    finally:
+        mod.STEP.reset(token)
+
+
+def test_the_box_that_was_shut_is_written_down(monkeypatch, tmp_path):
+    _mod, _result, steps = tried(monkeypatch, tmp_path, Page([THEIRS], hwnd=5, dmy=True))
+    (shut,) = steps["app_move_day"]["facts"]["shut"]
+    assert shut["shut"] is True and shut["escapes"] == 1 and shut["button"] == "aaa 9/9/9999 9:99 aa - 9:99 aa"
+    assert shut["reads"] == {"title": True, "start": True, "days": [1], "day": True}
+
+
+def test_a_form_that_stays_open_is_said_so_with_what_stands_there(monkeypatch, tmp_path):
+    _mod, result, steps = tried(monkeypatch, tmp_path, Page([THEIRS], hwnd=5, sticks=True))
+    facts = steps["app_move"]["facts"]
+    assert facts["form"] == "left open, not saved" and facts["left_showing"]["controls"] and result["left_open"] and result["left_behind"]
+
+
 def test_the_flag_goes_only_where_it_belongs(capsys):
     mod = load()
     for args in (["--move"], ["--move", "--only", "web"], ["--move", "--only", "app", "--probe"], ["--move", "--only", "app", "--guest"],
-                 ["--move", "--only", "app", "--watch"]):
+                 ["--move", "--only", "app", "--watch"], ["--shut-left-form"], ["--shut-left-form", "--only", "app", "--probe"]):
         with pytest.raises(SystemExit):
             mod.main(args)
     capsys.readouterr()

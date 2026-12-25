@@ -19,8 +19,8 @@ draft releases.
   "Changed" is said only when the calendar shows the new day and time. When
   other people are in the event, Voxling asks before Teams tells them, on the screen and
   aloud, also when everything is allowed. Events that end after midnight work
-  too. Tried on practice pages; the first check in the real Teams is still to
-  come.
+  too. Tried on practice pages; the first check in the real Teams stopped before
+  it saved anything, and what stopped it is fixed.
 
 ## [0.6.0] - draft release
 

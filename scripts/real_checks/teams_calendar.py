@@ -72,6 +72,14 @@ in it: as found, with the address typed, with the guest in it, and emptied again
 refuses every Save and Send, whatever they are called, every key but the ones for that very address in that very field,
 and every press but the few the step is made of. A form that does not shut is named in ``left_open``.
 
+A dialog that is open in the Teams app before anything was done is written down in kinds and known words (``app_dialog``,
+``found``). Only the app's question about unsaved changes, a dialog with a button that discards and one that goes on editing, is
+answered: first with the one that goes on, to read whose form it is about, and then, only when the form's title is one of the
+check's own, by its Close and the question's Discard. The run then goes on. Anything else ends the run with nothing pressed, and so
+does a form of the user's. ``--shut-left-form`` (26 Dec 2026) also takes what the run of 25 Dec at 23:55 left: the box with the day
+and the times of an event's form, which hides whose form it is. It gets Escape in one of its own fields, and the form behind it is
+shut in the same way, only when its title is one of the check's own. No event is looked for, saved or deleted in that step.
+
 ``--move`` (25 Dec 2026, for ``skills.teams_move``) puts two moves between seeing the check's own event and deleting it, each
 by the skill itself, asked as a user asks it: ``app_move`` (another time on its day), and, when that was seen on the calendar,
 ``app_move_day`` (the next day, another time and another length). After each the check looks for the event itself
@@ -176,7 +184,7 @@ START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
           "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0, "away": 14.0,
-          "ways": 125.0, "holds": 12.0, "guest": 52.0, "move": 48.0, "event_page": 25.0}
+          "ways": 125.0, "holds": 12.0, "guest": 52.0, "move": 48.0, "event_page": 25.0, "dialog": 25.0}
 HOLDS_GAP_S = 0.7  # --probe: so long between the two readings of what holds a look
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
@@ -279,6 +287,11 @@ MOVE_AT = ("8 pm", "20:00"), ("15:30", "16:15")  # --move: the new time on its d
 MOVE_PRESS = "a press that is no part of moving the check's own event (--move)"
 MOVE_SAVE = "a Send, or a Save of a form that does not read as the check's own event at its new time (--move)"
 MOVE_TEXT = "text for anything but the new day and times of the check's own event (--move)"
+LEFT_PRESS = "a press that is no part of shutting the check's own form (the dialog that was open)"
+LEFT_KEYS = "a key outside the box with the day and the times of the check's own form"
+A_DIALOG = "a dialog is open in the window"
+CLOSE_FORM = frozenset({"close", "\u0625\u063a\u0644\u0627\u0642", "\u0627\u063a\u0644\u0627\u0642", "cerrar", "fermer", "sluiten"})  # never "Back": the app has one of its own
+KEEP_FORM = frozenset({"keep editing", "continue editing", "go back", "cancel", "no", "don't discard", "don\u2019t discard", "keep"})
 MOVE_LEFT = ("the form of the check's own event, open and NOT saved, with another time in it: shut it without saving (it has no "
              "guests: nobody was told anything)")
 PLAN = f"""Without --real nothing is touched. With --real, against the Teams that is open, within three minutes:
@@ -959,6 +972,18 @@ def guest_press(item: Any, check: "Check") -> str:
     return GUEST_PRESS
 
 
+def left_press(item: Any, check: "Check") -> str:
+    """"" when the first step, for a dialog that was open already, may press this: the button that goes on editing, while the
+    question is there and it is not known whose form it is about; and Close and Discard once its title is the check's own."""
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import teams_guests as tg
+
+    flat, left = ch._flat(str(getattr(item, "name", "") or "")), check.left_form
+    if getattr(item, "role", "") != "button":
+        return LEFT_PRESS
+    return "" if (flat in CLOSE_FORM | tg._DISCARD if left.get("own") else left.get("asks") and flat in KEEP_FORM) else LEFT_PRESS
+
+
 def move_press(item: Any, check: "Check") -> str:
     """"" when a move (``--move``) may press this, else why not: the check's own event, its Open or Edit, the button with its
     day and times (as they are, or as they are to be), the new day in a small month and what turns that, what shuts the form
@@ -1136,6 +1161,7 @@ def page_words() -> frozenset[str]:
     register registration lobby bypass record options suggested times timezone scheduling assistant tracking chat join copy
     link invitation invite invited accept decline accepted declined follow propose attach attachment file files format bold
     italic underline paragraph text editor search suggestions suggestion result results available unknown outside external
+    discard keep editing continue unsaved changes leave lose want your are you sure cancel yes no not
     organization guest guests email address name enter type duration minutes start end starts ends"""
     return frozenset(t for n in [*names, *extra.split()] for t in _tokens(n)) | WORDS
 
@@ -1390,6 +1416,19 @@ class Guard:
         self._check.acts["key" if out else "key_not_sent"] = self._check.acts.get("key" if out else "key_not_sent", 0) + 1
         return out
 
+    def escape_in(self, item: Any) -> bool:
+        """Escape in a field for the day or a time (the box that hides an event's form): in a move, or for the form that an
+        earlier run left. Never anywhere else."""
+        from voxling.skills import calendar_change as ch
+
+        check = self._check
+        its = getattr(item, "role", "") in ("field", "combobox") and ch.field_key(item) in ("start date", "start time", "end date", "end time")
+        if self._late() or self._old_tab(item) or not its or not (check.move_open or check.left_form.get("times")):
+            check.refused[LEFT_KEYS] += 1
+            return False
+        check.acts["escape"] = check.acts.get("escape", 0) + 1
+        return bool(self._timed("escape_in", lambda: self._inner.escape_in(item)))
+
     def _reads_moved(self) -> bool:
         """The form that is open, read by the check itself before Save is let through: its own title, and the new start."""
         from voxling.skills import event_form as ef
@@ -1454,7 +1493,7 @@ class Guard:
         check = self._check
         if self._late() or self._old_tab(item):
             return False
-        why = guest_press(item, check) if check.guest_open else move_press(item, check) if check.move_open else \
+        why = left_press(item, check) if check.left_form else guest_press(item, check) if check.guest_open else move_press(item, check) if check.move_open else \
             allowed_press(item, check.titles(), cc.is_entry)
         if not why and check.move_open and events.save_like(getattr(item, "name", "")):
             check.move_save = False  # once
@@ -1590,7 +1629,9 @@ class Check:
                  clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
                  calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False,
                  calendar_address: bool = False, calendar_ways: bool = False, keys: bool = False,
-                 calendar_back: bool = False, guest: bool = False, probe_event: bool = False, move: bool = False) -> None:
+                 calendar_back: bool = False, guest: bool = False, probe_event: bool = False, move: bool = False, shut_left: bool = False) -> None:
+        if shut_left and (tuple(parts) != ("app",) or probe or clean is not None):
+            raise ValueError("shut_left: in the Teams app only, in a run that makes its own event")
         if move and (tuple(parts) != ("app",) or probe or watch or guest or clean is not None):
             raise ValueError("move: in the Teams app only, in a run that makes its own event, and without a guest")
         if guest and (tuple(parts) != ("app",) or probe or watch or clean is not None):
@@ -1634,6 +1675,8 @@ class Check:
         self.view_links: set[str] = set()  # those handed in this run: each once at most
         self.guest = guest  # a made-up guest is tried in the form of the check's own event, which is never saved with it
         self.guest_open = ""  # that address, only while its step is at it: the check then lets only that step's acts through
+        self.shut_left = shut_left  # the box with the times of a form that an earlier run left open is shut too
+        self.left_form: dict[str, Any] = {}  # the step for a dialog that was open already is on (``left_press``)
         self.move = move  # the check's own event is moved twice before it is deleted
         self.move_open: dict[str, Any] = {}  # the move that is on: then only what it is made of is let through (``move_press``)
         self.move_save = False  # its one Save may be pressed now: the skill read the form as asked and saw nobody else in it
@@ -1662,7 +1705,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 19, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 20, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2369,6 +2412,8 @@ async def run(check: Check) -> dict[str, Any]:
                             else:
                                 fields = paged[0]
                         signs += draft_signs(page, fields, check.today)
+                        tell = getattr(hands, "dialogs", None)
+                        signs += [A_DIALOG] if not check.probe and callable(tell) and tell(w.hwnd, page_only) else []
                 finally:
                     hands.close()
                 facts = {"fronted": fronted, "windows_read": len(windows), "draft_open": bool(signs),
@@ -2382,6 +2427,88 @@ async def run(check: Check) -> dict[str, Any]:
                 return "ok", facts
 
             return await asyncio.to_thread(read)
+
+        async def dialog() -> tuple[str, dict[str, Any]]:
+            """What is open in the Teams app already, written down; and shut, when it is the check's own form and nothing else."""
+            from voxling.skills import teams_guests as tg
+
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "skipped", {"why": "no window of it is open"}
+                hands = tg.HANDS()
+                event = tg.Event(hands, window.hwnd, {"title": "", "day": check.today.isoformat(), "at": "00:00"}, page_only, stop,
+                                 seconds=LIMITS["dialog"] - 5.0)
+                facts: dict[str, Any] = {"found": event_page_facts(hands, window.hwnd, page_only, page_words()), "did": []}
+                left = check.left_form = {"on": True}
+                kept, first = False, event.keys(event.read())  # what is there with the dialog open: not the form's, which it hides
+
+                def shows() -> tuple:
+                    return tuple(sorted((i.role, i.name) for i in event.read()))
+
+                def act(what: str, item: Any) -> bool:
+                    was = shows()
+                    facts["did"].append(what)
+                    return hands.press(item) is not False and bool(event.until(lambda _now: shows() != was, 3.0))
+
+                try:
+                    for _ in range(8):
+                        items = event.read()
+                        fields, asks = ch._form_fields(hands.fields(window.hwnd)), event.dialog_open()
+                        buttons = [i for i in items if i.role == "button" and i.enabled]
+                        drop = [i for i in buttons if ch._flat(i.name) in tg._DISCARD]
+                        keep = [i for i in buttons if ch._flat(i.name) in KEEP_FORM]
+                        left["asks"] = bool(asks and len(drop) == 1 and keep)
+                        if left["asks"]:
+                            if left.get("own"):
+                                done = act("discard", drop[0])
+                            elif not kept:
+                                kept = done = act("keep editing", keep[0])
+                            else:
+                                done = False
+                            if not done:
+                                return "failed", {**facts, "why": "the question about unsaved changes stays"}
+                        elif "title" in fields:
+                            if not (kept or check.shut_left):
+                                return "blocked", {**facts, "why": "an event's form is open: nothing was pressed"}
+                            if not OWN_TITLE.fullmatch(" ".join(str(fields["title"].value or "").split())):
+                                left.pop("own", None)
+                                return "blocked", {**facts, "why": "the form that is open is not one of the check's own: it is left as it is"}
+                            left["own"] = True
+                            # The window has a Close too, in its title bar: the form's own came when the dialog went.
+                            close = [i for i in event.new(buttons, first) if ch._flat(i.name) in CLOSE_FORM]
+                            if len(close) != 1 or "close" in facts["did"] or not act("close", close[0]):
+                                return "failed", {**facts, "why": "the check's own form does not shut"}
+                        elif "start time" in fields:
+                            if not check.shut_left:
+                                return "blocked", {**facts, "why": "the box with the day and the times of an event's form is open "
+                                                   "(--shut-left-form shuts it when the form is the check's own): nothing was pressed"}
+                            left["times"] = True
+                            facts["did"].append("escape")
+                            if not event.fold():
+                                return "failed", {**facts, "why": "the box with the day and the times does not shut",
+                                                  "left_showing": event_page_facts(hands, window.hwnd, page_only, page_words())}
+                            left.pop("times")
+                        elif asks:
+                            return "blocked", {**facts, "why": "a dialog is open that the check does not know: nothing was pressed in it"}
+                        elif facts["did"] or not cc.form_open(event.page):
+                            return "ok", facts
+                        else:
+                            return "blocked", {**facts, "why": "something is open that the check does not know: nothing was pressed"}
+                    return "failed", {**facts, "why": "it does not come to an end"}
+                except ch.Stuck as exc:
+                    return "failed", {**facts, "why": check.scrub(exc, 200)}
+                finally:
+                    check.left_form = {}
+                    hands.close()
+
+            try:
+                return await asyncio.to_thread(go)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
 
         async def calendar() -> tuple[str, dict[str, Any]]:
             """Before anything is made: can the Calendar view be shown? On 24 Dec 2026 an event was made in the real
@@ -3092,6 +3219,20 @@ async def run(check: Check) -> dict[str, Any]:
                                  "acts": list(self.hands.patterns(e))[:8] if hasattr(self.hands, "patterns") else []}
                                 for key, e in ch._form_fields(self.hands.fields(self.hwnd)).items() if key != "title"]
 
+                    def fold(self) -> bool:
+                        """What came of the box with the times when it was shut, and what the form's button says then."""
+                        was, hidden = check.acts.get("escape", 0), "title" not in ch._form_fields(self.hands.fields(self.hwnd))
+                        out = super().fold()
+                        if hidden:
+                            read = self.hands.fields(self.hwnd)
+                            form = ef.read(read, start.date())
+                            facts.setdefault("shut", []).append({
+                                "shut": out, "escapes": check.acts.get("escape", 0) - was,
+                                "button": pattern_of(getattr(ef.when_button(read, start.date()), "name", "")),
+                                "reads": None if form is None else {"title": form.title_right(title), "start": form.start_right(f"{start:%H:%M}"),
+                                                                    "days": [len(d) for d in form.days], "day": form.day_right(start.date())}})
+                        return out
+
                     def _put(self, want: Any, at: Any, keys: bool) -> str:
                         why = super()._put(want, at, keys)
                         facts.setdefault("filled", []).append({"by": "keys" if keys else "their own value", "why": check.scrub(why, 120),
@@ -3120,6 +3261,8 @@ async def run(check: Check) -> dict[str, Any]:
                         out = super().leave()
                         if was_open:
                             facts["form"] = "left open, not saved" if out else "shut, not saved"
+                        if out:  # what stands in the way
+                            facts["left_showing"] = event_page_facts(self.hands, self.hwnd, page_only, known, most=70)
                         return out
 
                 real, tm.Move = tm.Move, Watched
@@ -3242,6 +3385,9 @@ async def run(check: Check) -> dict[str, Any]:
             await check.step(f"{place}_event_page", LIMITS["event_page"], event_page)
             return  # nothing else is read, and nothing is pressed
         shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
+        if place == "app" and shown["state"] == "blocked" and (check.shut_left or A_DIALOG in shown["facts"].get("signs", [])):
+            if (await check.step(f"{place}_dialog", LIMITS["dialog"], dialog))["state"] == "ok":
+                shown = await check.step(f"{place}_controls_again", LIMITS["controls"], controls)
         if shown["state"] in ("blocked", "sign_in"):
             check.result.setdefault("blocked", {})[place] = shown["facts"].get("signs", [])
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
@@ -3443,6 +3589,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--move", action="store_true", help="with --only app: before the check's own event is deleted, the "
                         "skill moves it to 8 pm, and then to another time and length on the next day; each is saved (it has no "
                         "guests) and looked up, and what the form's day and time controls are made of is written in kinds")
+    parser.add_argument("--shut-left-form", action="store_true", help="with --only app: when the box with the day and the times "
+                        "of an event's form is open in Teams from an earlier run, shut it (Escape), and then the form, without saving, "
+                        "only when its title is one of the check's own; no event is looked for or deleted for it")
     parser.add_argument("--probe-event", action="store_true", help="with --probe --only app or web: list the controls of the "
                         "event page that is open now (kinds, known words of their names, actions); presses, types, opens and "
                         "shuts nothing")
@@ -3486,6 +3635,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--keys and --calendar-back go with --calendar-ways")
     if opts.guest and (parts != ("app",) or opts.probe or clean or opts.watch):
         parser.error("--guest goes with --only app, in a run that makes its own event")
+    if opts.shut_left_form and (parts != ("app",) or opts.probe or clean):
+        parser.error("--shut-left-form goes with --only app, in a run that makes its own event")
     if opts.move and (parts != ("app",) or opts.probe or clean or opts.watch or opts.guest):
         parser.error("--move goes with --only app, in a run that makes its own event, and not with --guest")
     if opts.probe_event and not (opts.probe and len(parts) == 1 and not (opts.probe_new or opts.from_another_view or opts.calendar_address)):
@@ -3495,6 +3646,9 @@ def main(argv: list[str] | None = None) -> int:
         if opts.guest:
             print("This run also tries one made-up guest in the form of the event it made itself, takes it out again, and "
                   "shuts the form without saving: nothing is sent to anyone.")
+        if opts.shut_left_form:
+            print("This run first shuts, without saving, a form that an earlier run of the check left open in Teams: only one whose "
+                  "title is the check's own.")
         if opts.move:
             print("This run also moves the event it made itself, twice, and saves that: it has no guests, so nobody is told "
                   "anything. Then it is deleted.")
@@ -3531,7 +3685,8 @@ def main(argv: list[str] | None = None) -> int:
                   via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
                   calendar_link=opts.calendar_link, probe_new=opts.probe_new, from_another_view=opts.from_another_view,
                   calendar_address=opts.calendar_address, calendar_ways=opts.calendar_ways, keys=opts.keys,
-                  calendar_back=opts.calendar_back, guest=opts.guest, probe_event=opts.probe_event, move=opts.move)
+                  calendar_back=opts.calendar_back, guest=opts.guest, probe_event=opts.probe_event, move=opts.move,
+                  shut_left=opts.shut_left_form)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

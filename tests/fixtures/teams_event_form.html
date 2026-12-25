@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!-- A stand-in for an event's page in the new Teams, as it was read on 25 Dec 2026: the day and the times on one button that
      opens, the attendees in a box the page made itself (an editable part with a name, no edit box), Send only after a change.
-     Opening that button shows the fields for the day and the times (a guess); the page takes what is in them when they are left.
+     Opening that button shows a dialog with the fields for the day and the times, and nothing else can be read then (the real
+     run of 25 Dec 2026, 23:55); dates have the day first. Escape shuts it (a guess), and the page takes what is in a field when it is left.
+     ?box=.. &beside=1 : the fields stand beside the button instead, with one for the end's day, and the month is first.
      ?heard=keys : only what was typed with keys. ?box=self | inner : the named part is what takes the text, or an unnamed one in it. ?guest=<address> : in it already. -->
 <html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
 <style>body{font:14px sans-serif;margin:20px}.well{border:1px solid #888;width:500px;min-height:30px;padding:4px}
@@ -11,7 +13,7 @@
 <input id="title" aria-label="Add title" value="dummy event" style="width:400px"><br><br>
 <div id="place"></div><div id="list" role="listbox" aria-label="Suggestions" hidden></div><br>
 <button id="when" aria-expanded="false" aria-haspopup="dialog">Fri 1/8/2027 7:00 PM - 7:30 PM</button>
-<div id="fields" hidden><input id="sd" role="combobox" aria-expanded="false" aria-label="Start date"> <input id="st" role="combobox" aria-expanded="false" aria-label="Start time"><br>
+<div id="fields" role="dialog" aria-label="Time" hidden><input id="sd" role="combobox" aria-expanded="false" aria-label="Start date"> <input id="st" role="combobox" aria-expanded="false" aria-label="Start time"><br>
 <input id="ed" role="combobox" aria-expanded="false" aria-label="End date"> <input id="et" role="combobox" aria-expanded="false" aria-label="End time"></div><br><br>
 <div role="textbox" contenteditable="true" aria-label="Event body" style="border:1px solid #888;height:60px">notes</div>
 <p id="said">keys 0</p>
@@ -46,7 +48,10 @@ document.addEventListener("keydown", e => { said.textContent = "keys " + (++keys
 // The day and the times: one button, and the fields it opens. The end moves with the start.
 const el = id => document.getElementById(id), HOUR = 3600e3
 let from = new Date(2027, 0, 8, 19, 0), to = new Date(2027, 0, 8, 19, 30), typedIn = null
-const day = d => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`
+const beside = q.get("beside") === "1"
+const day = d => beside ? `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}` : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
+const when = (d, t) => { const p = d.split("/"); return new Date(beside ? `${d} ${t}` : `${p[1]}/${p[0]}/${p[2]} ${t}`) }
+if (!beside) { el("ed").hidden = true; el("fields").setAttribute("aria-modal", "true") }
 const time = d => `${(d.getHours() + 11) % 12 + 1}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`
 function draw() {
   const wd = d => d.toLocaleDateString("en-US", { weekday: "short" })
@@ -54,13 +59,16 @@ function draw() {
   el("sd").value = day(from); el("st").value = time(from); el("ed").value = day(to); el("et").value = time(to)
 }
 el("when").onclick = () => { const open = el("when").getAttribute("aria-expanded") === "true"
-  el("when").setAttribute("aria-expanded", String(!open)); el("fields").hidden = open }
+  el("when").setAttribute("aria-expanded", String(!open)); el("fields").hidden = open
+  if (!beside) { [...document.body.children].forEach(n => { if (n !== el("fields")) n.inert = !open }); (open ? el("when") : el("sd")).focus() } }
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !beside) { if (el("fields").hidden) document.title = "ESCAPED"; else el("when").onclick() } })
 for (const [d, t, start] of [["sd", "st", true], ["ed", "et", false]]) for (const id of [d, t]) {
   el(id).addEventListener("keypress", () => { typedIn = id })
   el(id).addEventListener("blur", () => {
     if (q.get("heard") === "keys" && typedIn !== id) return
     typedIn = null
-    const got = new Date(`${el(d).value} ${el(t).value}`)
+    const got = when(start || beside ? el(d).value : day(from), el(t).value)
+    if (!start && !beside && got <= from) got.setDate(got.getDate() + 1)
     if (isNaN(got) || +got === +(start ? from : to)) return draw()
     if (start) { to = new Date(+got + (to - from)); from = got } else to = got
     draw(); send(q.get("guest") ? "Send" : "Save") }) }

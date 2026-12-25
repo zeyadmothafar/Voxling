@@ -14,7 +14,9 @@ updated.
 ---
 
 ## 2026-12-25: An event that is already in Teams could not be moved
-Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not tried in the real Teams yet.
+Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`. Its first real check (25 Dec, 23:55, at `5cae482`) moved
+nothing and saved nothing; what stood in the way is fixed below, and has not been tried in the real Teams yet. After that fix, the same groups of tests:
+61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `5cae482`:
 The Teams, guest, calendar and translation tests on the branch, 61 files: 4,774 passed, 16 skipped, none failed; and 3 of 3 on practice pages in a real
 Chrome, Edge and Brave. The whole suite was not run on the branch.
 
@@ -51,13 +53,35 @@ that was filled was written over when the field before it was left; it is now fi
 them the real check's) were each switched off in a copy of the code. A test failed for 51; the other two both look for people in the form,
 and a test fails when both are off.
 
-**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 19) makes its own event with no guests,
+**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 20) makes its own event with no guests,
 moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
 the opened day and time controls are. It can press Save once for each move, only after it has itself read its own title and the new start in the
 form. A Send, any other event and any other text are refused (`tests/test_real_check_teams_move.py`).
 
-**What only the real Teams can show.** What opening that button shows, whether its fields take text that is put in them or only keys,
-whether the button is called Save when nobody else is in the event, and what Teams asks after it. Changing an event with other people in it can't be checked that way:
+**The first real check** (25 Dec 2026, 23:55, `--move`). The event was made, found and opened, and its button opened. What that shows is a
+dialog with fields for the start's day, the start and the end, and no button that shuts it. While it is open, nothing of the form behind it can be
+read: no title, no Save, no Close. That one thing was behind all that went wrong:
+- The start read 20:00, as asked, but the title could not be read, so the skill stopped, as it should.
+- Leaving the form, it found no title and no Close, took that for "shut", and said so. The dialog was still there.
+- The check's next look was held by that dialog, so its own event was not deleted. (The window had 65 controls with the dialog just opened and
+  65 at that look: it was the box with the times, not a question about unsaved changes.)
+
+Changed for it:
+- The dialog is shut before the form is read: the last field is left, then Escape goes to a field of that dialog that is read to have the focus, three
+  times at most. Where it stays, the focus goes to the app's Calendar button, which is not pressed. The form is then judged by its title and by
+  what its button says, with the weekday.
+- "8/1/2027": which number is the day is told by how the form writes the day that the event is known to be on, else (5/5) by Windows. A new
+  day that is written only so, and can't be told, is not saved.
+- Leaving a form shuts that dialog first, answers the app's question about unsaved changes with its Discard, and says "still open" as long as a part of
+  the form, or any dialog, is there.
+- The check (version 20) writes down what the form's button says after the dialog was shut, and what stands there when it does not shut. A dialog that is open
+  before the check did anything is written down (`app_dialog`). Only the question about unsaved changes is answered, with Discard when the
+  form is the check's own, by its title; a form of the user's is left open. `--shut-left-form` also shuts the box with the times that the first run left, under the same condition.
+- The practice pages, the one in a real browser too, now have that dialog, the three fields, and dates with the day first.
+Twenty-six more rules were each switched off in a copy; a test failed for every one.
+
+**What only the real Teams can show.** Whether Escape shuts that dialog and keeps what was put in its fields, whether the button is called Save when nobody
+else is in the event, what Teams asks before it throws changes away, and what it asks after Save. Changing an event with other people in it can't be checked that way:
 it would tell somebody.
 
 ---
