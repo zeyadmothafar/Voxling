@@ -162,7 +162,12 @@ def test_the_whole_request_said_while_the_first_job_ended_is_done(monkeypatch):
         out = await _hand(h, "Create the event dummy event on Friday 25 December at 7 PM in Google Calendar", "d2")
         assert out["started"] is not True or out.get("added") is not True
         await _ended(h)
-        said = json.dumps(h.backend.texts + [str(x) for x in h.backend.tool_results], ensure_ascii=False)
+
+        def told() -> str:
+            return json.dumps(h.backend.texts + [str(x) for x in h.backend.tool_results], ensure_ascii=False)
+
+        await live.until(lambda: "on Friday at 7 PM" in told())  # the report comes a moment after the job's end
+        said = told()
         await h.session.stop()
         return said
 
@@ -477,6 +482,11 @@ def test_a_line_heard_before_the_job_ends_is_done_by_that_job(monkeypatch, first
         await _say(h, whole)
         gate.set()
         await _ended(h)
+        # The job's report is sent in a task of its own (``LiveSession.note``), a moment after the job's task ends:
+        # wait for the report, not only for the job. Read right at the job's end, the texts were empty once (a full
+        # run of the suite at midnight on 25 Dec 2026); one more turn of the loop in the sender is enough for that.
+        # Nothing here reads the day or the time of day: "Friday the 25th" is only words for the stand-in skill.
+        await live.until(lambda: any("It is in your calendar" in t for t in h.backend.texts))
         told = "\n".join(h.backend.texts)
         await h.session.stop()
         return told

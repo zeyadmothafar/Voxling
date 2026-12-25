@@ -151,6 +151,9 @@ SAVED_FILE_NOTICES: dict[tuple[str, str], tuple[str, str]] = {
                                 "list of workflows is empty."), _KEPT_HINT),
     ("workflows", "restored"): (N_("The file with your workflows was damaged. Voxling restored them from its copy."),
                                 ""),
+    ("people", "reset"): (N_("The file with your people list was damaged and there was no copy to restore, so the "
+                             "list is empty."), _KEPT_HINT),
+    ("people", "restored"): (N_("The file with your people list was damaged. Voxling restored it from its copy."), ""),
     ("memory", "reset"): (N_("The file with your saved preferences was damaged and there was no copy to restore, so "
                              "Voxling's memory is empty."), _KEPT_HINT),
     ("memory", "restored"): (N_("The file with your saved preferences was damaged. Voxling restored them from its "
@@ -168,9 +171,11 @@ def _check_saved_files() -> None:
     file is repaired and told about now, not in the middle of a request."""
     try:
         from .brain import memory, workflows
+        from .core import people
 
         workflows.WorkflowStore().all()
         memory.check_file()
+        people.PeopleStore().all()
     except Exception:
         log.warning("could not check the saved files", exc_info=True)
 

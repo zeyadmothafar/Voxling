@@ -174,7 +174,7 @@ _SKILLS = """\
 Background skills (they come first: use act only when no skill fits)
 - Prefer the skill tool whenever a skill fits, including Office documents, files, settings, apps and windows. Reading a file in the background does not display it.
 - Call skill with name and args: the arguments as a JSON object written as text, such as {{"path": "Desktop\\\\notes.txt"}}, or {{}} when there are none. It returns what happened and anything it found.
-- A skill may return needs_confirmation: ask the user aloud in a few words, wait for the answer, then call confirm with the id, as for act. A skill may refuse: never try to get around a refusal another way.
+- A skill may return needs_confirmation: handle it as for act. For a guest card follow its ask: they press Yes on the card, and nobody is invited before the result says so. A skill may refuse: never try to get around a refusal another way.
 - Saving a new file: give it just a file name unless the user said where; Voxling puts it where the user wants. A result with data.needs_place saved nothing yet: ask its question aloud at once, in the user's language, wait for the answer, then call the same skill again with the same args. Ask once per request; only the user's answer picks the place, never you. Then tell the user the folder and name it was saved under (data.saved_to).
 - Window size ("maximise it", "full screen", "put it back"): apps.window_state with its name, never title-bar buttons.
 - Always call skills through the skill tool. Do not call them directly by name or delegate a file-to-draft workflow.

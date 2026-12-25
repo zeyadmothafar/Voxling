@@ -507,7 +507,8 @@ def test_the_guests_field_is_tried_only_with_its_flag_and_nothing_is_saved(check
     assert code == 0 and step["state"] == "done", data
     assert step["facts"]["added"] and step["facts"]["removed"] and step["facts"]["page_closed"] and "save_tried" not in step["facts"]
     typed = [value for ref, value in filled if ref == "guests"]
-    assert len(typed) == 1 and typed[0].endswith("@example.com") and typed[0] not in text  # a made-up address, never a real one
+    assert typed[0].endswith("@example.com") and typed[0] not in text  # a made-up address, never a real one
+    assert sum("@" in t for t in typed) == 1  # and no other: what comes after it is a made-up name, and the field emptied
     assert saved and not any(saved)  # no page was ever saved with a guest on it
     assert page.emails == [] and page.invited == [] and page.events == before
 
@@ -526,7 +527,8 @@ def guest_step(check, monkeypatch, tmp_path, cls=GooglePage, **kw):
     code, data, text, filled = run(check, page, monkeypatch, tmp_path, guest_field=True)
     step = next(s for s in data["steps"] if s["step"] == "guest field")
     typed = [value for ref, value in filled if ref == "guests"]
-    assert len(typed) == 1 and typed[0].endswith("@example.com") and typed[0] not in text and "example.com" not in text
+    assert typed[0].endswith("@example.com") and typed[0] not in text and "example.com" not in text
+    assert sum("@" in t for t in typed) == 1  # no other address: after it come a made-up name, and the field emptied
     assert saved and not any(saved) and page.emails == [] and page.invited == [] and page.events == before
     assert not [p for p in page.pressed if "kim@example.com" in p]  # nothing of the user's own event's guest
     return page, code, data, step

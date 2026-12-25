@@ -424,6 +424,13 @@ class Desk:
     def call(self, name, words, **args):
         async def confirm(request):
             self.asked.append(request)
+            # A question with a guest card: the user presses Yes on the card, the one thing that approves guests since
+            # the guests-by-name work (``core.guest_card``); the answer alone invites nobody and opens no form.
+            from voxling.core import guest_card
+
+            card = guest_card.of(request)
+            if card is not None:
+                guest_card.press(str(card["token"]))
             return True
 
         self.runner.drafts = DraftTracker(words)

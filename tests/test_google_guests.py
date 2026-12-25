@@ -21,6 +21,7 @@ from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import events
 from voxling.skills import google_calendar as gc
+from voxling.skills import guests
 from voxling.skills.base import SkillContext
 from voxling.skills.spoken_address import ASK
 
@@ -43,6 +44,8 @@ def fast(monkeypatch):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(events, "NOW", lambda: NOW)
+    for name, value in (("LIST_S", 0.03), ("LIST_STEADY_S", 0.02), ("LIST_MAX_S", 0.2)):
+        monkeypatch.setattr(guests, name, value)
     consent.drop()
     yield
     consent.drop()
@@ -145,20 +148,17 @@ def test_a_guest_who_is_there_already_saves_and_sends_nothing(monkeypatch):
 # =========================================================================== when the page does not do it
 
 
-def test_an_address_that_stays_text_is_not_saved_and_the_job_goes_on_from_the_open_page(monkeypatch):
+def test_an_address_that_stays_text_is_not_saved_and_is_taken_out_again(monkeypatch):
     page = page_of(guest_way="none")
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and out["error"] == ch.NOT_CHANGED and the_event(page).people == () and not page.emails, out
     assert "save" not in page.pressed and page.form is not None  # its page is open, not saved
     text = out["summary"]
     assert "did not become a guest" in text and "Nothing was saved, and no email was sent" in text
-    # The fallback gets the event, where its page stands and each step. Google's question about the email is never its to
-    # answer, and the user's yes does not go with it: that was a yes to this skill's own question.
-    for part in ("screen_job", "the event dummy event on Friday 1 January 2027 at 19:00",
-                 "its own page is open and NOT saved, with the address typed in the guests field and not added",
-                 "do not open the event a second time", "add the guest sam@example.com", "type the address ONCE",
-                 "press Enter once only when no list is open under the field", "click Save once", "do NOT answer it"):
-        assert part in text, part
+    # Until the fifth review of 25 Dec 2026 a screen job went on from this page and typed the address a second time. No
+    # job adds a guest now (the gate refuses it): what was typed is taken out again, and the guest is said as not added.
+    assert "took it out of the guests field again" in text and f"NOT added: {SAM}" in text
+    assert "screen_job" not in text and "add the guest" not in text and "type the address" not in text
     assert "click Send" not in text and "The user has said yes already" not in text
     assert consent.take("In Google Calendar, the event dummy event on Friday") is None
 
@@ -169,14 +169,15 @@ def test_enter_is_never_pressed_when_the_focus_is_not_in_the_guests_field(monkey
     monkeypatch.setattr(page, "leave", lambda item: None)  # the focus does not come when it is asked for
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and not [p for p in page.pressed if p.startswith("enter")] and "save" not in page.pressed
-    assert the_event(page).people == () and "screen_job" in out["summary"]
+    assert the_event(page).people == () and "screen_job" not in out["summary"] and f"NOT added: {SAM}" in out["summary"]
 
 
 def test_a_page_without_a_guests_field_is_left_as_it_is(monkeypatch):
     page = page_of(names={"guest_field": "Who is coming"})
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and "shows no guests field that Voxling knows" in out["summary"] and "save" not in page.pressed
-    assert "its own page is open, with nothing changed on it" in out["summary"] and "Add guests" in out["summary"]
+    assert "its own page is open, with nothing changed on it" in out["summary"] and f"NOT added: {SAM}" in out["summary"]
+    assert "screen_job" not in out["summary"]
 
 
 def test_googles_question_in_unknown_words_sends_nothing(monkeypatch):
@@ -197,15 +198,16 @@ def test_a_calendar_that_does_not_ask_about_an_email_is_said_so(monkeypatch):
 
 
 def test_an_address_that_can_not_be_read_is_asked_for_once(monkeypatch):
-    page = page_of()
-    desk, out = change(page, monkeypatch, "Add my brother to the dummy event", attendees=["my brother"])
+    """Of a guest to take out. A name to ADD is looked up and asked about on the guest card (``test_guests``)."""
+    page = page_of(SAM)
+    desk, out = change(page, monkeypatch, "Take my brother out of the dummy event", remove_guests=["my brother"])
     assert not out["ok"] and out["data"]["ask_user"] is True and out["data"]["question"] == ASK and out["error"] == ASK, out
     assert "spell or type" in out["summary"] and "Never guess" in out["summary"] and not desk.asked and page.reads == 0
-    again = desk.say("Add my brother to the dummy event bro at home", action="change", when=WHEN, attendees=["bro at home"])
+    again = desk.say("Take my brother out of the dummy event bro at home", action="change", when=WHEN, remove_guests=["bro at home"])
     assert not again["ok"] and not again["data"].get("ask_user") and "Do not ask again" in again["summary"]
     assert "type it in Voxling's window" in again["summary"]
-    spelled = desk.say("s a m at example dot com", action="change", when=WHEN, attendees=["s a m at example dot com"])
-    assert spelled["verified"] is True and the_event(page).people == (SAM,)
+    spelled = desk.say("s a m at example dot com", action="change", when=WHEN, remove_guests=["s a m at example dot com"])
+    assert spelled["verified"] is True and the_event(page).people == ()
 
 
 def test_a_new_event_takes_its_guests_as_they_were_said(monkeypatch):
@@ -219,7 +221,9 @@ def test_a_new_event_takes_its_guests_as_they_were_said(monkeypatch):
     assert out["verified"] is True and the_event(page).people == (SAM,) and page.invited == [SAM], out
     unclear = desk.say("Create an event on 2 January 2027 at 7 pm called Lunch and invite my brother", action="make", title="Lunch",
                        when="2 January 2027 at 7 pm", attendees=["my brother"])
-    assert not unclear["ok"] and unclear["data"]["question"] == ASK and len(page.opened) == 1
+    # A name nobody knows: asked for, and no event is opened for it (``test_guests`` has the card and the people list).
+    assert not unclear["ok"] and unclear["data"]["reason"] == "guest_address" and unclear["data"]["ask_user"] is True
+    assert sum("action=TEMPLATE" in url for url in page.opened) == 1 and [e.title for e in page.events].count("Lunch") == 0
 
 
 def test_a_guest_for_the_event_made_a_moment_ago_makes_no_second_event(monkeypatch):
@@ -337,22 +341,27 @@ def test_in_teams_the_job_goes_to_the_screen_worker_with_every_step():
             "new_start": "2027-01-01T19:00:00", "add": [SAM], "email": True, "remove": [KIM], "new_place": "Room 4"}
     text = ch._by_screen(plan, "Microsoft Teams")
     for part in ("screen_job", "In Microsoft Teams, the event dummy event on Friday 1 January 2027 at 19:00", "Open the event",
-                 "set its location field to 'Room 4'", "take kim@example.com out of its attendees", "add the guest sam@example.com",
-                 "click its attendees field", "Do NOT press Save, Send or Send update", "send it themselves"):
+                 "set its location field to 'Room 4'", "take kim@example.com out of its attendees",
+                 "Do NOT press Save, Send or Send update", "send it themselves", f"NOT added: {SAM}"):
         assert part in text, part
+    assert "add the guest" not in text and "attendees field" not in text  # no job types a guest in (the fifth review)
     # Sending is the user's: no job is told to click Send, and none to click Save on a form whose Save sends.
     assert "click Send" not in text and "click Save" not in text and "Don't send" not in text
 
 
 def test_the_log_has_counts_and_times_and_never_an_address_or_a_name(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG, logger="voxling"):
-        change(page_of(contacts={KIM: "Kim Park"}), monkeypatch, attendees=[SAM, KIM], location="Room 4")
+        change(page_of(contacts={KIM: "Kim Park"}), monkeypatch, f"{SAID} and kim@example.com", attendees=[SAM, KIM],
+               location="Room 4")  # both addresses in the user's own words: only those count as given
         change(page_of(guest_way="none"), monkeypatch, attendees=[SAM])
-        change(page_of(), monkeypatch, attendees=["my brother"])
+        change(page_of(), monkeypatch, attendees=["my brother"])  # a name nobody knows: looked up, then asked for
+        change(page_of(SAM), monkeypatch, remove_guests=["my brother"])
         Desk(page_of(SAM), monkeypatch).say("Open the dummy event", action="open", when=WHEN)
     text = caplog.text
     for part in ("google calendar: change: saved in", "guests +2 -0, email sent", "google calendar: change: stuck after",
-                 "1 address(es) could not be read: asking", "google calendar: the event's card is open"):
+                 "1 address(es) could not be read: asking", "google calendar: the event's card is open",
+                 "guests: a change: 2 guest(s): 2 given", "guests: looked up 1 name(s) in the calendar: 0 taken",
+                 "1 guest(s) without an address after the question"):
         assert part in text, part
     for private in ("example.com", "sam@", "Kim", "Room 4", "dummy", "brother", "Budget"):
         assert private not in text, private
@@ -388,7 +397,7 @@ def test_a_guest_the_page_lists_and_drops_again_is_not_saved(monkeypatch):
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and the_event(page).people == () and not page.emails and "save" not in page.pressed, out
     text = out["summary"]
-    assert "dropped it again" in text and "the new guest is not listed on it" in text and "add the guest sam@example.com" in text
+    assert "dropped it again" in text and f"NOT added: {SAM}" in text and "add the guest" not in text and "screen_job" not in text
 
 
 def test_a_guest_whose_row_reads_as_a_name_and_an_answer(monkeypatch):

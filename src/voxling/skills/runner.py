@@ -95,6 +95,7 @@ GUIDE_ERROR = N_("In “Show me how”, Voxling explains and points; it does not
 DECLINED_ERROR = N_("You did not allow this step.")  # tr: why a step did not work
 NO_ANSWER_ERROR = N_("Nobody answered in time, so Voxling did not do it.")  # tr: why a step did not work
 NO_WAY_TO_ASK = N_("This step needs your yes, and Voxling had no way to ask.")  # tr: why a step did not work
+NO_GUEST_CARD = N_("Voxling could not show the guest list to ask you, so nothing was saved.")  # tr: why a calendar step with guests did not work: the card that lists the guests could not be made
 INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
 TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
@@ -846,6 +847,14 @@ class DraftTracker:
         if time_said and self.requested_time != time_said:
             self.requested_time = ""  # two events in one job: neither time is the only right one
         self.save.go_on(line, rest=rest_of_sentence(line))
+
+    def said(self, line: str) -> None:
+        """Something the user said for this request that starts no work of its own: their answer to a guest card that
+        was no plain yes ("not Sara, invite bob at example dot com"). It is among their words from now on (``lines``),
+        so an address said in it is one they gave; nothing else about the request changes."""
+        text = " ".join(str(line or "").casefold().replace("’", "'").split())[:1500]
+        if text and self.lines[-1:] != [text]:
+            self.lines = [*self.lines, text][-12:]
 
     @staticmethod
     def fingerprint(args: dict) -> bytes:
@@ -1835,7 +1844,7 @@ class SkillRunner:
 
                     risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
                                 risk.kind)
-                answer = await self._ask(skill, name, what, risk, confirm)
+                answer = await self._ask(skill, name, what, risk, confirm, args)
                 if answer is not True:
                     return answer
             elif self._allow_all():
@@ -2414,7 +2423,8 @@ class SkillRunner:
             log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
             return "unclear"
 
-    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
+    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None,
+                   args: dict | None = None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""
         if confirm is None:
             return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
@@ -2423,19 +2433,46 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        from ..core import guest_card
+
+        card = getattr(skill, "card", None)
+        if card is not None and args is not None:
+            # A calendar event's guests: the question comes as a card that lists every one of them (``skills.guests``).
+            try:
+                shown = card(args)
+            except Exception as exc:
+                # Never asked as a plain question instead: a plain question takes "yes, just Sara" for a yes, and the
+                # step would then invite everyone (review of 24 Dec 2026). Nothing with guests is saved without the card.
+                log.warning("skill %s: its card could not be made: %s", name, type(exc).__name__)
+                return self._refuse(name, "confirm", FAILED, "Not done: the card that lists the guests could not be "
+                                    "made, so the user could not be asked and nothing was saved. Tell the user; never "
+                                    "say that anyone was invited.", NO_GUEST_CARD)
+            if shown:
+                request["card"] = shown
+                # Its question names every guest, and the user's yes covers each of them: never cut at the 200
+                # characters of an ordinary question's title (``describe``), which took the last guests off it.
+                try:
+                    request["title"] = " ".join(str(skill.describe(args)).split())[:4000] or what
+                except Exception:  # noqa: BLE001 - the short title, as before
+                    pass
         limit = self.confirm_timeout_s
         if limit is None:
-            limit = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+            usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))
+            limit = guest_card.seconds(request, usual) + 5.0  # a card with a box to type in waits longer
+        token = str((request.get("card") or {}).get("token") or "")  # what was typed on a card nobody said yes to is dropped
         try:
             approved = await asyncio.wait_for(confirm(request), limit)
         except asyncio.TimeoutError:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: nobody answered in time.", NO_ANSWER_ERROR)
         except asyncio.CancelledError:
+            guest_card.drop(token)
             raise
         except Exception as exc:
             log.warning("skill %s: asking the user failed: %s", skill.name, type(exc).__name__)
             approved = False
         if approved is not True:
+            guest_card.drop(token)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
         return True
 
