@@ -13,6 +13,55 @@ updated.
 
 ---
 
+## 2026-12-25: An event that is already in Teams could not be moved
+Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not tried in the real Teams yet.
+The Teams, guest, calendar and translation tests on the branch, 61 files: 4,774 passed, 16 skipped, none failed; and 3 of 3 on practice pages in a real
+Chrome, Edge and Brave. The whole suite was not run on the branch.
+
+**Seen.** 25 Dec 2026, in the real checks of the guest fix, which wrote down what an event's page in the new Teams app is made of: Voxling
+found nothing there to change a day or a time in. Asked to move such an event, it says that it cannot, and changes nothing.
+
+**Why.** An event's page in the real Teams has no fields for its day and times. All three stand on one button ("Fri 1/8/2027 7:00 PM -
+7:30 PM"), which has to be opened first, by an action that a normal press does not use. The practice pages had the fields in plain
+view, so the tests passed. The page also has no Save until it has heard of a change, and an event that ends after midnight names two
+days on that button, which nothing could read.
+
+**What changed** (`skills/teams_move.py`, new; the filling of the form in `skills/calendar_change.py`):
+1. The button is opened by its own action. Where no fields show after that, it is said, the form is shut and nothing is changed.
+2. The new day, start and end are put in the form's fields, written as the form writes them, and read back, on the button too. Where the
+   form did not take them, or offers no Save, they are typed once more, with keys that go only to the field that has the focus.
+3. **Other people in it: Voxling asks first**, naming them where it can read them, also under Allow everything, on the screen and aloud.
+   That holds too when the form's button says anything else than Save, and when who is in it can't be read. One yes covers one change. No way
+   to ask counts as a no, and a no shuts the form with nothing saved.
+4. The form is read again from the start right before its Save or Send is pressed. What Teams asks after that is told, never answered.
+5. "Changed" is said only when the calendar shows the event on the new day, at the new time and, where the length changed, with the new
+   length. Else the user hears what the calendar shows, or that it could not be confirmed.
+6. The form must show the day and the start of the event that was opened, before anything is changed. It repeats, or two of that name fit:
+   asked first. A place or a description asked for in the same breath is not done and said so; with other people in it, no screen job goes on
+   to do it, since Teams would tell them of that too. Someone else's meeting, or two of one name at one time: said, and nothing is opened.
+7. "Make it an hour long" changes the length only. "30 minutes longer" is not understood yet: nothing is changed, and that is said.
+8. An event that ends after midnight is read (its day is the one it starts on), and can be moved.
+
+**Where it holds.** The new Teams app first. Teams in a browser runs the same code and was tried on practice pages only. Classic Outlook and
+Google Calendar change events their own way, as before; they share the reading of "an hour long" and of Arabic times.
+
+**Tested.** `tests/test_teams_move.py` (both shapes of the form, five languages), `tests/test_event_form.py`, and
+`tests/test_teams_guest_form_real.py`, which moves an event on a practice page in a real Chrome, Edge and Brave on a hidden desktop. There a field
+that was filled was written over when the field before it was left; it is now filled once more. Fifty-three of the rules (eight of
+them the real check's) were each switched off in a copy of the code. A test failed for 51; the other two both look for people in the form,
+and a test fails when both are off.
+
+**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 19) makes its own event with no guests,
+moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
+the opened day and time controls are. It can press Save once for each move, only after it has itself read its own title and the new start in the
+form. A Send, any other event and any other text are refused (`tests/test_real_check_teams_move.py`).
+
+**What only the real Teams can show.** What opening that button shows, whether its fields take text that is put in them or only keys,
+whether the button is called Save when nobody else is in the event, and what Teams asks after it. Changing an event with other people in it can't be checked that way:
+it would tell somebody.
+
+---
+
 ## 2026-12-25: One number that is none could end a conversation (fifth review)
 Status: Fixed; merged into `main` on 25 Dec (`e20e506`). On its branch, whole suite, in eight parts at the same time:
 16,795 passed, 43 skipped, 7 failed. Two were the new test itself, whose imports were wrong then: it passes now. Four open the real Office
@@ -139,9 +188,8 @@ something after Send (Voxling answers nothing there, and tells what it asks).
 `scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
 takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
 
-**Known limits.** "All of the series" is done only when Teams itself offers that choice. An event can not be moved to another
-time in this form (its times are on the one button, which nothing opens yet): said, and nothing is changed; with a guest in the same breath
-neither is done. An event that ends after midnight names two days on that button and is not read. Place, description and taking a guest out are
+**Known limits.** "All of the series" is done only when Teams itself offers that choice. Moving an event, and one that ends after
+midnight, did not work here at first: see the entry above of the same day. Place, description and taking a guest out are
 still only in Google Calendar. Guests for an event in classic Outlook are still not added.
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)

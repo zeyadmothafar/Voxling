@@ -75,9 +75,19 @@ def test_a_no_to_the_card_leaves_the_name_as_it_is_too(monkeypatch):
     assert out["status"] == "declined" and cal.entries == [LATE] and len(desk.asked) == 1, out
 
 
-def test_a_meeting_with_guests_that_also_gets_a_place_stays_open_and_nothing_more_goes_on(monkeypatch):
+def test_a_meeting_with_guests_that_also_gets_a_place_is_moved_after_a_yes_and_nothing_more_goes_on(monkeypatch):
     cal = EventWindow([LATE], guests="mine")
     desk = Desk(cal, monkeypatch)
+    out = desk.say("Move it to 11 pm and put it in Room 4", when="today at 10 pm", action="change", new_when="11 pm",
+                   location="Room 4")
+    assert out["verified"] is True and len(desk.asked) == 1 and cal.entries == [at(TODAY, "23:00", "23:30")], out
+    assert "NOT done: its place" in out["summary"] and "Do NOT go on with a screen job" in out["summary"]
+    assert "screen_job" not in out["summary"]
+
+
+def test_a_meeting_with_guests_in_outlook_that_also_gets_a_place_stays_open_and_nothing_more_goes_on(monkeypatch):
+    cal = EventWindow([LATE], guests="mine")
+    desk = Desk(cal, monkeypatch, app="chrome", title="Calendar - Outlook - Google Chrome")
     out = desk.say("Move it to 11 pm and put it in Room 4", when="today at 10 pm", action="change", new_when="11 pm",
                    location="Room 4")
     assert out["ok"] and "NOT saved" in out["summary"] and "Save" not in cal.pressed and not cal.told, out
