@@ -14,12 +14,15 @@ updated.
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `2b792bb`; merged
-into main in `cfbdb26` and pushed; full suite on merged main: 14,276 passed, 1 failed under load that passes alone).
-Tried in the real Teams app on 25 Dec 2026 with no click sent: the event was made and found on its day in 7.9 s, and
-deleted and seen gone in 8.7 s. Still open: the check's own later look after Delete says "not known"; opening the
-Calendar view from another view of Teams has not been tried on the real Teams (it showed the calendar each time);
-Teams in a browser does not make an event yet. How it got there: the main session ran the check against the real Teams
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `50246c1`; merged
+into main in `cfbdb26` and `90a3b81` and pushed; full suite on merged main: 14,337 passed, none failed). Tried in the
+real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps: from the Calls view the Calendar view
+opened in 3.5 s by the Calendar button's own Toggle (Teams' own links for the Calendar opened nothing there); the event
+was made and found on its day in 8.9 s, deleted with one answer to the app's question and seen gone in 7.4 s, and the
+check's later look said "not there". Still open, from a review of `2b792bb..50246c1` (stand-ins only, and not new in
+that range): a deletion does not read the app's question before it answers, so a meeting with attendees can have its
+cancellation sent, or a whole series deleted, on a yes that was for one plain event; and Teams in a browser does not
+make an event yet. How it got there: the main session ran the check against the real Teams
 three times: which Teams is used was right; in the third run (the Teams app) the Calendar view opened by the click, and
 the event was made, found on its day and deleted. Two of its answers were still wrong there, "could not be confirmed"
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
