@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from tests import mac_window
 from voxling.connections import manager as mcp
 from voxling.connections import oauth
 from voxling.connections.oauth import Loopback, SignInFailed
@@ -103,8 +104,7 @@ def test_connection_dialog_signs_in_tests_searches_reviews_and_signs_out(monkeyp
         assert opens[-1] == ("github", False)
         assert store["mcp/github/token"] == "fake-local-key"
     finally:
-        dialog.shutdown()
-        dialog.close()
+        mac_window.away(dialog)
 
 
 def test_dispatch_rejects_changed_tool_facts_without_sending():

@@ -432,14 +432,14 @@ def test_language_and_limits_are_kept(monkeypatch):
         kept = config.load_settings()
         assert kept.ui_language == "fr" and kept.spend_limit_day == 2.5
     finally:
-        w.close()
+        away(w)
     again = window.Window(config.load_settings())
     try:
         assert again.language.currentData() == "French" and again.options.daily.value() == 2.5
         assert again.keys.text() == i18n.tr("API key") != "API key"
     finally:
         i18n.set_language("en")
-        again.close()
+        away(again)
 
 
 def test_a_damaged_settings_file_comes_back_and_is_told(panel):
