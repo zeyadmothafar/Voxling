@@ -42,7 +42,9 @@ draft releases.
   what the card held when you pressed it. While an address is missing,
   Voxling tells you to type it first. A new event's form is read before it
   is saved: when the calendar has put another address in a guest's place, it
-  is not saved and nobody is invited. The event that is saved is the one the
+  is not saved and nobody is invited. Taking a guest out still needs no
+  card, since no invitation goes: Voxling now tells you exactly who was
+  taken out, by the whole address. The event that is saved is the one the
   card showed: its day and time are worked out once, when you ask, and not
   again when you press Yes (a card left up for a minute, or over midnight,
   used to save a later minute or day). No guest gets on an event any other

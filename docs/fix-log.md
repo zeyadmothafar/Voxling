@@ -452,10 +452,10 @@ the safety gate on a calendar page this module knows, puts a guest on an event o
 pressed card named. What stays outside it, by decision or because it can't be seen:
 
 - a connected app (MCP) that has its own tool for making events: it is asked about as any tool of a connection is,
-  with no guest card, and under Allow everything not at all (the review's finding 9, for a later commit or a session
-  of its own);
+  with no guest card, and under Allow everything not at all (the review's finding 9: a session of its own, and what
+  it needs is written with the third commit below);
 - a command line that invites (Outlook by PowerShell): judged as a command, not as an invitation (finding 10);
-- taking a guest out: no card, since no invitation goes (finding 8, for a later commit);
+- taking a guest out: no card, since no invitation goes (finding 8: the rule is written with the third commit below);
 - the look-up of a name nobody knows (`guests.lookup`): the skill types the name, never an address, into the guests
   field of a blank form before the card, reads the suggestions, empties the field and closes the form. Nothing of it
   is saved; it is the skill's own hands before `settle`, on purpose, and the real check covers it;
@@ -572,6 +572,59 @@ nothing), how many lines the page's guest list has, and how many of them hold no
 run with `--real` here: until the main session runs it, how the real form lists its guests before Save is known only
 from the stand-in page. Should the real form read differently (two addresses nobody approved, or a guest under no
 name and no address), an event with guests would be left unsaved with the reason told, never saved wrongly.
+
+**The fifth review, third commit (findings 8 to 10).**
+
+- **Taking a guest out: the rule** (8). It is saved with no card and no question, under every setting, and that
+  stays: no invitation goes to anyone, and the user named who is to go. What goes with it, now written in the code
+  (`calendar_change.risk`) and held by tests:
+  - the result says exactly who was taken out, by the whole address, and tells the voice to say it ("Take Sara out"
+    names no address, and no card showed which Sara it was). Someone who was not among the guests is not named as
+    taken out, and neither is one the event's card still lists afterwards;
+  - Google Calendar's own question about an email is answered with no, as before;
+  - where the guests would be emailed about it, the page is left unsaved, as before: when the user wants the guests
+    told, the event's page is filled and left open for them to save and send, and the result now names who is off its
+    guests on that page; in Teams and Outlook, whose Send emails the attendees, the screen job takes the guest out and
+    stops with the form open.
+- **A connected app's own tool that invites** (9): not changed here; it needs a session of its own. With a made-up
+  `create_event` of a connected calendar app and seven guests, the review got a plain question whose text was cut at
+  160 characters, and under Allow everything no question at all. The rule to build: a connection's call whose
+  arguments carry addresses of people (under `attendees`, `guests`, `invitees`, `to`, `cc`, `bcc`, `recipients`,
+  `participants`, at any depth, and any string that is an address under such a key) is asked about under every
+  setting, with every address in full on a card with a button, and nothing spoken approves it. It is more than a
+  small change, because each of these is its own piece of work:
+  1. `connections/policy.py` looks only at the tool's name ("does not look at the arguments"); the addresses have to
+     be found in the arguments of both ways in (`McpToolSkill` and `McpCallSkill` in `connections/skills.py`), after
+     `check_args`, without the plan the card needs being rejected as an argument the tool does not have.
+  2. The card. The guest card is built from an event's plan (title, time, calendar, "invite") and its wording and
+     layout say so in five languages. A mail tool's `to` and `cc` are no guests: the card needs a second wording
+     ("recipients", "send"), or a card of its own kind, and then every place that knows a guest card by its kind has
+     to know the new one (`guest_card.of`, the conversation's answer taking, `tools.card_step`, the job worker's
+     notes, the history's masking).
+  3. The proof of the press. The connection's `run` has to refuse without `guest_card.approval`, as `guests.settle`
+     does, so that every route that reaches the skill (the voice, `act`, the job worker, a workflow, an unattended
+     run, a replayed approval) is closed in one place; and the runner has to ask under Allow everything and with
+     questions off (today `allow_all.skill_category` decides that from the tool's facts, not from its arguments).
+  4. Which addresses are the user's own to give. The calendar skill takes an address only when the user said it in
+     this request or it is in their people list; whether a connection's call is held to the same is a decision.
+  5. Tests through each of those routes on a made-up connection, each failing first; strings in five languages.
+  Until then: a connected app's tool that changes something is asked about as any such tool is, with a question that
+  does not show every address, and under Allow everything it is not asked about.
+- **A command line that invites** (10): outside the card, and not changed now. A command that makes Outlook send a
+  meeting request (by PowerShell and Outlook's own automation, for one) is judged as a command, by what kind of
+  command it is, and not as an invitation: it is asked about where commands are asked about, with the command's text
+  and no list of who is invited, and under Allow everything by that mode's own rules for commands.
+
+Tests: `tests/test_guests_review5c.py`, 12 tests. On a copy of `44cd95b`, 6 fail (what the result says of who was
+taken out, and this entry) and 6 pass, which pin what was so already (no card and no question under each setting;
+the screen job's steps in Teams and Outlook; someone who was no guest). Five parts of it were each taken out of a
+copy: each fails a test (one only after the sentence got a function of its own). The calendar change, Google and
+guest test files together: 1,983 passed, 5 skipped. No new string for the interface; budgets untouched.
+
+The whole suite as one run on the fixed first commit (`2384148`): 15,042 passed, 33 skipped, 1 failed. The one is
+`tests/test_win_uia.py::test_a_hung_app_gives_a_clear_error_and_recovers`, a test of a made-up hung window whose wait
+ran out while other sessions' test runs were going on this PC; alone on the same copy it passed three times in a row.
+The four DXGI tests passed in this run. The whole suite on the last commit of this review runs as this is committed: its counts come in a commit of this entry alone.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
