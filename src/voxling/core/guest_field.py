@@ -704,6 +704,30 @@ def yes(words: Any) -> bool:
         return True
 
 
+def covered(key: tuple, guests: Iterable[str]) -> bool:
+    """For the calendar skill's own Send (``skills.teams_guests``), which does not pass the gate: did a yes to the
+    question that named these guests, for this event (``key``), come within ``COVER_S``?"""
+    moment = time.monotonic()
+    with _lock:
+        got = _yes.get(key)
+        return got is not None and moment - got[1] <= COVER_S and frozenset(guests) <= got[0]
+
+
+def cover(key: tuple, guests: Iterable[str]) -> None:
+    """The user said yes to that question: this event and these guests are covered for ``COVER_S``."""
+    with _lock:
+        _yes[key] = (frozenset(guests), time.monotonic())
+
+
+def named(guests: Iterable[str]) -> Any:
+    """Guests as a question names them: up to ``NAMED_MAX``, then how many more there are."""
+    from .text import fmt
+
+    guests = list(guests)
+    listed = ", ".join(guests[:NAMED_MAX])
+    return fmt(AND_MORE, guests=listed, n=len(guests) - NAMED_MAX) if len(guests) > NAMED_MAX else listed
+
+
 def _only_addresses(text: str) -> bool:
     """Is this text nothing but one address or a list of them?"""
     return bool(addresses_in(text)) and not re.sub(r"[\s,;<>]+", "", ADDRESS.sub("", text.translate(_INVISIBLE)))
