@@ -15,6 +15,7 @@ from voxling.core.text import N_, fmt, marked
 from voxling.skills.when import WHICH_TIME, WhenAsk, parse_when, question, shown
 
 from .actions import MacActionError
+from .people import find_people, shown as shown_person
 
 _REQUEST = re.compile(
     r"^(?:(?:okay|ok|sure),?\s+)?(?:(?:please|can you|could you|i want you to)\s+)?"
@@ -65,8 +66,14 @@ _LINK_TARGETS = {
     "outlook_personal": ("https", "outlook.live.com", "/calendar/0/deeplink/compose"),
     "outlook_web": ("https", "outlook.office.com", "/calendar/deeplink/compose"),
     "teams": ("msteams", "teams.microsoft.com", "/l/meeting/new"),
-    "teams_web": ("https", "teams.microsoft.com", "/l/meeting/new"),
+    "teams_web": ("https", "teams.microsoft.com", "/v2/"),  # the page itself comes after the #
 }
+_TEAMS_PAGE = "/l/meeting/new?"
+# "with Sara and omar@example.com", up to the next word that is about the time. Never "with the title".
+_GUESTS = re.compile(
+    r"(?:^|[\s,]+)(?:(?:and|then)\s+)?(?:with|invite|inviting|add)\s+(?!(?:the\s+)?title\b)(?P<names>\S.*?)"
+    r"(?=[\s,]+(?:to(?:day|night|morrow)|on|from|next|this|in|for|between|until|at\s+(?:\d|noon|midnight|half)|"
+    r"mon|tues|wednes|thurs|fri|satur|sun)|\s+\d|[\s,]*$)", re.I)
 _NEW_TEAMS = "com.microsoft.teams2"
 
 
@@ -83,6 +90,7 @@ class EventPlan:
     schedule: tuple[str, ...]  # the exact day and times, then what to check about them
     times_utc: tuple[str, str]
     compose_url: str = ""
+    guests: tuple[tuple[str, str], ...] = ()  # (name, address)
 
     @property
     def title(self) -> str:
@@ -102,7 +110,9 @@ def _zone():
     return QTimeZone.systemTimeZone()
 
 
-def _extract(text: str) -> tuple[str, str, str]:
+def _extract(text: str) -> tuple[str, str, str, str]:
+    """(title, the words about the time, where, the words about the guests)."""
+    names = ""
     marker = _NAME.search(text)
     body = text[marker.end():] if marker else text
     lead = text[:marker.start()] if marker else ""
@@ -121,6 +131,9 @@ def _extract(text: str) -> tuple[str, str, str]:
             subject, timing = body[:last.start()], f"{lead} {body[last.start():]}"
         else:
             subject, timing = body.rstrip(".!? "), lead
+        invited = re.search(r"[\s,]+(?:and|then)\s+invite\s+(?P<names>\S.*)$", subject, re.I)
+        if invited:
+            subject, names = subject[:invited.start()], invited["names"]
         if re.search(r"\b(?:and|then)\s+(?:invite|send|add|set|open|repeat)\b", subject, re.I):
             raise MacActionError(N_("Use a quoted title and add guests or other details in the calendar draft."))
     else:
@@ -132,16 +145,22 @@ def _extract(text: str) -> tuple[str, str, str]:
 
     found = {match.lastgroup for match in _DESTINATION.finditer(timing.rstrip(".!? "))}
     timing = _DESTINATION.sub(" ", timing.rstrip(".!? "))
+    said = list(_GUESTS.finditer(timing))
+    if len(said) + bool(names) > 1:
+        raise MacActionError(N_("Name all the guests in one place."))
+    if said:
+        names, timing = said[0]["names"], f"{timing[:said[0].start()]} {timing[said[0].end():]}"
     if len(found) > 1 or _UNKNOWN_DESTINATION.search(timing):
         raise MacActionError(N_("Choose one calendar by name, such as Apple Calendar or Google Calendar."))
     destination = next(iter(found), "apple")
     if destination == "outlook":
         raise MacActionError(N_("Name Outlook on the web for a work or school account, or Outlook.com for a personal account."))
-    return subject, timing, destination
+    return subject, timing, destination, names.strip(" ,.!?")
 
 
-def match_event(text: str) -> EventPlan | None:
-    """Parse a calendar command without opening a calendar or writing a file."""
+def match_event(text: str, said: str = "") -> EventPlan | None:
+    """Parse a calendar command without opening a calendar or writing a file. ``said``: the user's own words, when
+    ``text`` was written by a planning model."""
     request = _REQUEST.match(text.strip())
     if request is None:
         return None
@@ -152,7 +171,7 @@ def match_event(text: str) -> EventPlan | None:
     ):
         raise MacActionError(N_("Enter one calendar request on a single line."))
 
-    subject, timing, destination = _extract(text.strip()[request.end():])
+    subject, timing, destination, names = _extract(text.strip()[request.end():])
     clocks = list(_CLOCK.finditer(timing))
     if len(clocks) > 2 or (
         len(clocks) == 2 and not _RANGE_JOIN.fullmatch(timing[clocks[0].end():clocks[1].start()])
@@ -160,6 +179,11 @@ def match_event(text: str) -> EventPlan | None:
         raise MacActionError(N_("Give one start time or one time range."))
     if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
         raise MacActionError(N_("Give a single event in Mac local time. Add guests or other details in the calendar draft."))
+    if names and destination == "apple":
+        raise MacActionError(N_("Voxling can add guests in Google Calendar, Outlook or Teams. For Apple Calendar, add them "
+                                "in the event yourself."))
+    guests = find_people(names, said or text) if names else ()
+    invited = [address for _name, address in guests] or None
 
     # Reuse the Windows skill's pure date/offset and link builders. Its launch, save and UI paths stay unused.
     from voxling.skills.events import _Zoned, google_link, outlook_web_link, teams_link
@@ -184,17 +208,21 @@ def match_event(text: str) -> EventPlan | None:
         schedule.append(N_("You did not say morning or afternoon. Check the time."))
     if when.interpreted:
         schedule.append(N_("Voxling worked the day out from your words. Check it."))
+    if guests:
+        schedule.append(fmt("Guests: {people}", people=", ".join(shown_person(*guest) for guest in guests)))
+        schedule.append(N_("Voxling invites nobody. The draft opens with these guests, and they are invited when you save or "
+                           "send it."))
     if destination == "google":
-        link = google_link(subject, zoned)
+        link = google_link(subject, zoned, attendees=invited)
     elif destination in {"outlook_web", "outlook_personal"}:
-        link = outlook_web_link(subject, zoned, personal=destination == "outlook_personal")
+        link = outlook_web_link(subject, zoned, attendees=invited, personal=destination == "outlook_personal")
     elif destination in {"teams", "teams_web"}:
-        link = teams_link(subject, zoned, app=False)
+        link = teams_link(subject, zoned, attendees=invited, app=destination == "teams")
         if destination == "teams":
-            link = "msteams" + link.removeprefix("https")
+            link = link.replace("msteams:/l/", "msteams://teams.microsoft.com/l/", 1)
     else:
         link = ""
-    return EventPlan(subject, destination, tuple(schedule), times_utc, link)
+    return EventPlan(subject, destination, tuple(schedule), times_utc, link, guests)
 
 
 def _fold(line: str) -> bytes:
@@ -272,7 +300,10 @@ def perform_event(plan: EventPlan) -> str:
                    "pick a calendar.", path=path)
 
     link = urlsplit(plan.compose_url)
-    if (link.scheme, link.netloc, link.path) != _LINK_TARGETS[plan.destination] or not link.query or link.fragment:
+    web_teams = plan.destination == "teams_web"
+    if ((link.scheme, link.netloc, link.path) != _LINK_TARGETS[plan.destination]
+            or not (link.fragment.startswith(_TEAMS_PAGE) and not link.query if web_teams
+                    else link.query and not link.fragment)):
         raise MacActionError(N_("The calendar link is invalid."))
     try:
         opened = _open_compose(plan)

@@ -24,7 +24,9 @@ from ..ui.first_run import GOOGLE_KEY_HINT, KEY_HELP
 from .actions import MacAction, MacActionError, is_open, match_action, perform_action
 from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
 from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
+from .mail import MailDraft, match_mail, perform_mail
 from .stories import Stories, match_links
+from .summaries import Summaries, match_summaries
 
 MAX_STEPS = 8
 MAX_TABS = 20
@@ -34,7 +36,7 @@ _SEPARATOR = re.compile(r"\s*(?:[;；\n]|[,،]?\s+(?:and then|then|ثم|بعده
                         r"\s+(?:and|et|y|en)\s+(?=open |new |ouvre |abre |nouveau |nuevo |nieuw )|"
                         r"\s+و(?=افتح|أفتح))\s*", re.I)
 
-Step = MacAction | BrowserRequest | EventPlan
+Step = MacAction | BrowserRequest | EventPlan | MailDraft
 
 
 @dataclass(frozen=True)
@@ -50,12 +52,13 @@ class Plan:
         """One entry for each step, with every address it opens."""
         lines = []
         for step in self.steps:
-            targets = [t for t in step.targets if t] if isinstance(step, BrowserRequest) else []
+            targets = ([t for t in step.targets if t] if isinstance(step, BrowserRequest)
+                       else step.details if isinstance(step, MailDraft) else [])
             lines.append("\n    ".join([str(step.title), *targets]))
         return lines
 
 
-Request = MacAction | BrowserRequest | EventPlan | Stories | Plan
+Request = Step | Stories | Summaries | Plan
 
 
 @dataclass(frozen=True)
@@ -66,9 +69,10 @@ class StepResult:
     tabs: BrowserResult | None = None
 
 
-def match_step(text: str) -> Step | None:
-    """One command that can stand in a job. Raises the message for one that is nearly right."""
-    step = match_action(text) or match_event(text)
+def match_step(text: str, said: str = "") -> Step | None:
+    """One command that can stand in a job. Raises the message for one that is nearly right. ``said``: the user's own
+    words, when a planning model wrote ``text``: people, subjects and texts must stand in them."""
+    step = match_action(text) or match_event(text, said) or match_mail(text, said)
     if step is not None:
         return step
     try:
@@ -80,7 +84,7 @@ def match_step(text: str) -> Step | None:
 
 def match_local(text: str, *, can_resume: bool = False) -> Request | None:
     """The Mac request in ``text``, or None: then it is a question for the assistant."""
-    found = match_action(text) or match_event(text) or match_links(text)
+    found = match_action(text) or match_event(text) or match_mail(text) or match_summaries(text) or match_links(text)
     if found is not None:
         return found
     try:
@@ -125,6 +129,8 @@ def run_step(step: Step) -> StepResult:
             return StepResult(result.summary, result.verified, result.verified, result)
         if isinstance(step, EventPlan):
             return StepResult(perform_event(step), True, False)  # a draft: the user still has to save it
+        if isinstance(step, MailDraft):
+            return StepResult(perform_mail(step), True, False)  # a draft: the user still has to send it
         text = perform_action(step)
         if step.uses_automation:
             return StepResult(text, True, True)  # the app itself answered that it made it
@@ -152,8 +158,12 @@ spreadsheet, Keynote presentation, note (each is created empty)
 - open https://... (addresses copied exactly from the request, several separated by spaces)
 - schedule an event WHEN in CALENDAR called "TITLE", where WHEN is the user's own words for the day and time, copied \
 in their language and never worked out by you, and CALENDAR is one of: Apple Calendar, Google Calendar, Outlook.com, \
-Outlook on the web, Teams (Apple Calendar when the user named none)
-If any part of the request cannot be written in these forms (writing, sending, changing or reading content, for \
+Outlook on the web, Teams (Apple Calendar when the user named none). When the user named guests, add \
+and invite NAMES at the end, with the names or addresses copied from the request
+- email NAMES about "SUBJECT" saying "TEXT" in APP, where NAMES, SUBJECT and TEXT are copied word for word from the \
+request and APP is one of: Gmail, Outlook on the web, mail app (mail app when the user named none). It opens a draft \
+that the user sends. Leave out about or saying when the user gave no subject or text. Never write the text yourself
+If any part of the request cannot be written in these forms (writing or changing content, or reading it, for \
 example), do not leave it out silently: call finish with ok false. Never add a step, an address, a title or a time \
 the user did not give. If propose answers with an error, correct that step once."""
 
@@ -191,7 +201,7 @@ def _checked(names: object, request: str) -> Plan:
     said = request.casefold()
     for name in names:
         try:
-            step = match_step(name)
+            step = match_step(name, request)
         except EventQuestion:
             raise
         except MacActionError as exc:
@@ -267,7 +277,7 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
         raise MacActionError(N_("Stopped. Nothing ran."))
     if not plans or outcome.state != "done":
         raise MacActionError(N_("Voxling cannot do every part of this job on a Mac, so nothing ran. It can open apps, "
-                                "folders and web addresses, create empty documents and prepare calendar events."))
+                                "folders and web addresses, create empty documents, and prepare calendar events and email drafts."))
     return plans[0]
 
 

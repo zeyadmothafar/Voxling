@@ -41,12 +41,15 @@ GOOGLE_MONEY = N_("A free key costs nothing. If you turn on billing for it, you 
                   "and Google no longer uses what Voxling sends to improve its products.")
 OPENAI_MONEY = N_("OpenAI has no free key: you pay OpenAI for every conversation, question and image.")
 
-# What happened to a damaged settings file (core.safe_file). The Mac app keeps no other file of the user's.
+# What happened to a damaged settings file or people list (core.safe_file).
 FILE_NOTICES = {
     ("settings", "reset"): N_("Your settings file was damaged, so Voxling reset it."),
     ("settings", "restored"): N_("Your settings file was damaged. Voxling restored your settings from its copy."),
     ("settings", "locked"): N_("Another program is using your settings file, so Voxling started with new settings "
                                "for now."),
+    ("people", "reset"): N_("The file with your people list was damaged and there was no copy to restore, so the list "
+                            "is empty."),
+    ("people", "restored"): N_("The file with your people list was damaged. Voxling restored it from its copy."),
 }
 FILE_HINTS = {
     "reset": N_("Check your spending limits in Settings."),
@@ -302,7 +305,7 @@ class Window(QWidget, Features):
         happened = safe_file.take_events()
         for event, message in FILE_NOTICES.items():
             if event in happened:
-                hint = FILE_HINTS.get(event[1])
+                hint = FILE_HINTS.get(event[1]) if event[0] == "settings" else None
                 self._say(N_("Settings"), join(message, hint) if hint else message)
                 return
 

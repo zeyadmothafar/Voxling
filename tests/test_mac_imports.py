@@ -48,6 +48,20 @@ file.write_bytes(pages._document("Title", "https://example.com/", "One line"))
 assert "One line" in documents.read_document(file).text
 assert documents.export_word(documents.read_document(file), file.with_name("copy.docx"), "Another").exists()
 assert len(jobs.match_local("open Notes then open Safari").steps) == 2
+# Guests by name, email drafts, and summaries written into a Word file.
+from voxling.core import people
+from voxling.mac import summaries
+from voxling.skills import summarize
+people.PeopleStore().add(people.Person("Sara Ahmed", "sara@example.com"))
+event = "schedule a meeting with Sara tomorrow at 4pm in Google Calendar called Review"
+assert jobs.match_local(event).compose_url.endswith("add=sara@example.com")
+assert "view=cm" in jobs.match_local("email Sara about lunch in Gmail").url
+assert jobs.match_local("summarize the top 3 news stories into Word").count == 3
+summaries.fetch_pages(())
+ctx = summaries.context(config.Settings(), "gemini", "fake")
+assert summarize.provider_for(ctx) and summarize.fast_provider_for(ctx)
+summary = summarize.Summary("Title", [{"style": "Normal", "text": "One line"}])
+assert summaries._save(file.parent, "Summary", [(summary, "https://example.com/")]).exists()
 assert first_run.looks_like_key("AIza" + "a" * 35, "gemini")
 config.save_settings(config.Settings(ui_language="fr"))
 assert config.load_settings().ui_language == "fr"
@@ -58,4 +72,4 @@ def test_mac_modules_load_without_any_windows_module(tmp_path):
     env = {**os.environ, "PYTHONPATH": str(SRC), "QT_QPA_PLATFORM": "offscreen", "VOXLING_HOME": str(tmp_path)}
     done = subprocess.run([sys.executable, "-c", _CHECK, str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-3000:]
-    assert int(done.stdout.split()[0]) >= 28
+    assert int(done.stdout.split()[0]) >= 32
