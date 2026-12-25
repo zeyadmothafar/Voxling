@@ -92,7 +92,7 @@ POSTED: Counter = Counter()  # the mouse messages that were posted, by kind: non
 SENT_KEYS = False
 KEYS_POSTED: Counter = Counter()  # the keys that were posted, by name: none while ``SENT_KEYS`` is False
 GAP_KEY_S = 0.12  # between the focus put on a button and the reading that has to find it there
-OWN_WAY_S = 0.9  # one more of a control's own actions (after the first): the window changes within this when it worked
+OWN_WAY_S = 1.5  # one more of a control's own actions (after the first): the window changes within this when it worked
 OWN_TRIES = 12  # so many of them at most for one Calendar button, its wrappers included
 LATE_S = 8.0  # after Teams was handed its Calendar link and nothing else opened the view: so long more for it to show
 CLICKS_AT = 3  # clicks sent to one place in one look, at most
@@ -437,7 +437,9 @@ def _shape(page: Any) -> Counter:
 
 def _changed(was: Counter, now: Counter) -> bool:
     apart = sum((was - now).values()) + sum((now - was).values())
-    return apart > max(3, (sum(was.values()) + sum(now.values())) // 40)
+    # A few things come and go on any page (a clock, a badge), more of them on a large one; but a dozen new things
+    # are a menu or another view on a page of any size.
+    return apart > max(3, min(8, (sum(was.values()) + sum(now.values())) // 40))
 
 
 def unit_controls(page: Any, unit: str) -> list[Any]:
@@ -561,7 +563,8 @@ def _asks(item: Any) -> tuple[bool, bool]:
 
 
 def question_open(page: Any) -> bool:
-    """A question of the app is open on the page, or a form with its own Save and Cancel: a button that says no,
+    """Two buttons on the page have the names of a question's answers (which alone holds no look: ``question_found``).
+    A question of the app is open on the page, or a form with its own Save and Cancel: a button that says no,
     cancel, keep or "don't" close to another one that says yes, delete, send, leave or save, both in view ("Cancel"
     and "Delete event", "Don't cancel" and "Cancel meeting", "Keep editing" and "Discard changes", "Stay" and
     "Leave", "Close" and "Join now"). What a dialog is is asked of the app itself first (``_Looker.modal``); this is
@@ -573,6 +576,102 @@ def question_open(page: Any) -> bool:
     no, yes = [i for i, n, _y in said if n], [i for i, _n, y in said if y]
     return any(a is not b and abs(a.screen_rect[0] - b.screen_rect[0]) <= 640 and abs(a.screen_rect[1] - b.screen_rect[1]) <= 220
                for a in no for b in yes)
+
+
+# What a page's own list, tree or message is, among the parents of a control: what is inside one is part of the page.
+_PAGE_PARTS = ("row", "list", "tree")
+QUESTION_PAIRS = 60  # so many pairs of answers are weighed on one page
+QUESTION_ASKED = 3   # of so many of them the app is asked what they are inside of
+
+
+def question_found(page: Any, inside: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """The question that is open OVER the page, if one is: kinds, sizes and counts only, for the log and the check's
+    probe; ``held`` says whether it holds a look. {} when no two buttons in view have the names of a question's
+    answers (``question_open``).
+
+    The names alone hold nothing. On 25 Dec 2026 they did: the real Teams, left on a chat (81 buttons, 76 rows), was
+    held as "question" for every look, and its Calendar view was never opened. A chat is full of such pairs: a poll's
+    "Yes" and "No", a meeting's "Join" beside "Close", "Send" beside "Discard". A pair holds a look only when
+
+    * its two buttons stand beside each other: in one row, or one right above the other;
+    * it lies over the page: the rectangle around its two buttons, with the text listed right before them and drawn
+      above them, covers by 6 px or more each way something a person reads or presses that the page listed BEFORE
+      it (a page lists what it draws over itself after its own content, and lays its own parts beside each other).
+      What the pair lies wholly inside holds it and is not covered by it (a message's row, the compose box);
+    * and the app does not say that it is inside a row, a list or a tree of the page (``inside``: the parents of a
+      control, ``WindowReader.parents``; asked of ``QUESTION_ASKED`` pairs at most, the last listed first). Where
+      the app tells nothing, the place alone decides.
+
+    Not held, on purpose: a question that covers nothing the page listed before it (one over bare ground). A dialog
+    that says it is one, a form and another window are told without this (``_Looker.modal``)."""
+    seen = [i for i in page.items if i.n not in page.offscreen and i.screen_rect[2] > 0 and i.screen_rect[3] > 0]
+    said = [(n, i, *_asks(i)) for n, i in enumerate(seen) if i.role in ("button", "menuitem") and i.enabled and not is_entry(i)]
+    def beside(a: Any, b: Any) -> bool:
+        """The two answers of one question stand in one row, or one right above the other."""
+        ax, ay, aw, ah = a.screen_rect
+        bx, by, bw, bh = b.screen_rect
+        if ay <= by + bh / 2 <= ay + ah or by <= ay + ah / 2 <= by + bh:
+            return max(bx - (ax + aw), ax - (bx + bw), 0) <= 3 * (aw + bw)
+        if ax <= bx + bw / 2 <= ax + aw or bx <= ax + aw / 2 <= bx + bw:
+            return max(by - (ay + ah), ay - (by + bh), 0) <= 2 * max(ah, bh)
+        return False
+
+    pairs = [(max(na, nb), min(na, nb), a, b) for na, a, no, _y in said if no for nb, b, _n, yes in said if yes
+             and a is not b and beside(a, b)]
+    if not pairs:
+        return {}
+    out: dict[str, Any] = {"held": False, "pairs": len(pairs), "over": 0, "in_rows": 0, "asked": 0, "weighed": []}
+    bounds = _around_all(seen)
+    for _last, first, a, b in sorted(pairs, key=lambda p: (-p[0], -p[1]))[:QUESTION_PAIRS]:  # the last listed first
+        top = min(a.screen_rect[1], b.screen_rect[1])
+        left, right = min(a.screen_rect[0], b.screen_rect[0]), max(a.screen_rect[0] + a.screen_rect[2], b.screen_rect[0] + b.screen_rect[2])
+        at, texts = first, []
+        while at and len(texts) < 4:  # the text right before them and above them: what they answer
+            t = seen[at - 1]
+            x, y, w, h = t.screen_rect
+            if not (t.role == "text" and y + h <= top + 6 and top - (y + h) <= 300 and x < right + 300 and left - 300 < x + w):
+                break
+            at -= 1
+            texts.append(t)
+        rect = _around_all([a, b, *texts])
+        covers: Counter = Counter()
+        for i in seen[:at]:
+            if i.role not in _BOX_LEAVES and not is_entry(i):
+                continue
+            x, y, w, h = i.screen_rect
+            if min(x + w, rect[0] + rect[2]) - max(x, rect[0]) < 6 or min(y + h, rect[1] + rect[3]) - max(y, rect[1]) < 6:
+                continue
+            if x <= rect[0] and y <= rect[1] and x + w >= rect[0] + rect[2] and y + h >= rect[1] + rect[3]:
+                continue  # what it lies wholly inside holds it, and is not covered by it
+            covers[i.role] += 1
+        if not covers:
+            continue
+        out["over"] += 1
+        # One that lies over something, for the log and the probe: its size, where in the page it is (in hundredths
+        # of the page's width and height), what it covers, how far from the page's end it is listed. No names.
+        one: dict[str, Any] = {
+            "w": int(rect[2]), "h": int(rect[3]), "roles": f"{a.role}+{b.role}", "texts": len(texts),
+            "at": [round(100 * (rect[0] - bounds[0]) / max(1, bounds[2])), round(100 * (rect[1] - bounds[1]) / max(1, bounds[3]))],
+            "covers": sum(covers.values()), "covered": dict(covers), "listed_from_end": len(seen) - 1 - _last}
+        if len(out["weighed"]) < 6:
+            out["weighed"].append(one)
+        if callable(inside) and out["asked"] < QUESTION_ASKED:
+            out["asked"] += 1
+            try:
+                told = [[str(role) for role, *_rest in inside(item, 12)] for item in (a, b)]
+            except Exception:  # noqa: BLE001 - "the app does not tell"
+                told = [[], []]
+            one["inside"] = told[0]  # the roles of what its first button is inside of, the nearest first
+            if {role for roles in told for role in roles} & set(_PAGE_PARTS):
+                one["part_of_page"] = True
+                out["in_rows"] += 1
+                continue
+        elif callable(inside):
+            continue  # more of them than the app is asked about: a page full of pairs, not a question over it
+        one["held"] = True
+        out.update(held=True, w=one["w"], h=one["h"], texts=one["texts"], covers=one["covers"])
+        break
+    return out
 
 
 # What a box can lie over: the things of a page that a person reads or presses. Not a picture (a page's background is
@@ -1289,6 +1388,14 @@ class WindowReader:
         """The control's own Select (SelectionItem), where it lists one. Answers as ``press`` does."""
         return self._own(item, "select")
 
+    def state(self, item: Any) -> str:
+        """"on" / "off" where the control says whether it is switched on or selected (``UIAElements.switched``), else
+        "": reads only."""
+        try:
+            return str(self.uia.switched(item) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def kin(self, item: Any) -> list[Any]:
         """What wraps the control at its own place and what it wraps there (``UIAElements.kin``): reads only."""
         try:
@@ -1852,7 +1959,13 @@ class _Looker:
         """What the page that was read shows open over the calendar: "form", "question", or "" when nothing."""
         if self.page is None:
             return ""
-        return "form" if form_open(self.page) else "question" if question_open(self.page) else ""
+        if form_open(self.page):
+            return "form"
+        found = question_found(self.page, getattr(self.r, "parents", None))
+        if found:  # what was weighed, in counts: for the log, and for the check
+            self.facts["question"] = "pairs {pairs} over {over} in_rows {in_rows} asked {asked}".format(**found) + (
+                " held {w}x{h} covers {covers}".format(**found) if found["held"] else "")
+        return "question" if found.get("held") else ""
 
     def modal(self) -> str:
         """What is open over the calendar, told by what it is and not by what its buttons are called: "dialog" (an
@@ -2310,17 +2423,30 @@ class _Looker:
             self.steady()
             if self.view is not None:
                 return ""
-        if self.by_link():
-            return ""
         tried: list[str] = []
         done: list[str] = []  # the ways that went through to the app
         changed = False
         own = 0  # the control's other own actions that were tried, its wrappers' included
+        on = ""  # the way after which the control said that it is on (taken, with no calendar showing yet)
+        state = getattr(self.r, "state", None)
+
+        def says(item: Any) -> str:
+            """"on" / "off" where the control says whether it is switched on or selected, else ""."""
+            try:
+                return str(state(item) or "") if callable(state) else ""
+            except Exception:  # noqa: BLE001 - "can not tell"
+                return ""
 
         def one(button: Any, way: str, target: Any = None) -> bool:
             """One way on one button: True when a calendar shows after it."""
-            nonlocal changed, own
+            nonlocal changed, own, on
             was = _shape(self.page)
+            switch = way.split(" ")[-1] in ("toggle", "select")
+            subject = button if target is None else target
+            if switch and says(subject) == "on":
+                # It is on already, and no calendar shows (it may still be drawing): a Toggle would switch it off.
+                tried.append(f"{way}:is on")
+                return False
             got = self.hit(button, way, target)
             if way == "press":
                 f["calendar_press"] = {True: "ok", None: "raised", False: "refused"}[got]
@@ -2334,12 +2460,20 @@ class _Looker:
             first = min(WAY_S, OPEN_S) if way in ("press", "click") else OWN_WAY_S
             if self.until(lambda: self.view is not None or _changed(was, _shape(self.page)), first) and self.view is None:
                 self.until(lambda: self.view is not None, OPEN_S)
+            if self.view is None and switch and not _changed(was, _shape(self.page)) and says(subject) == "on":
+                # The control took it and says it is on now; its view has not shown yet (the real Teams' calendar
+                # showed 1.2 s after Toggle). It is given its time, and nothing more is pressed: a second Toggle
+                # would switch it off again, and a press somewhere else could take the view away.
+                on = way
+                tried.append(f"{way}:on")
+                self.until(lambda: self.view is not None or bool(self.modal()), min(OPEN_S + LATE_S, max(0.0, self.left() - 1.0)))
             if self.view is not None:
                 f.update(calendar_ways="+".join([*tried, f"{way}:view"]), calendar_way=way)
                 self.worked("calendar", way)
                 return True
-            changed = _changed(was, _shape(self.page))
-            tried.append(f"{way}:{'changed' if changed else 'same'}")
+            changed = bool(on) or _changed(was, _shape(self.page))
+            if not on:
+                tried.append(f"{way}:{'changed' if changed else 'same'}")
             return False
 
         remembered = _WORKED.get((self.app or "", "calendar")) or ""  # the way that opened it last in this app
@@ -2352,7 +2486,10 @@ class _Looker:
             if not found or changed or not callable(getattr(self.r, "kin", None)) or self.left() < 1.0:
                 return False
             button = found[0][0]
-            kin = list(self.r.kin(button))[:3]
+            # Another button or link that lies on the button is not the button ("Unpin" on a pinned app's button got
+            # a press in a review's probe): one of them is asked only with the button's own name, or with none.
+            kin = [k for k in list(self.r.kin(button))[:3]
+                   if not (k.role in ("button", "link", "menuitem", "tab") and _flat(k.name) and _flat(k.name) != _flat(button.name))]
             f["calendar_kin"] = len(kin)
             plans = [(n, act) for n in range(len(kin)) for act in ("press", "toggle", "select", "open")]
             plans.sort(key=lambda plan: f"kin{plan[0]} {plan[1]}" != remembered)  # the one that worked last comes first
@@ -2366,19 +2503,37 @@ class _Looker:
         if remembered.startswith("kin") and wrappers():
             return ""
         order = self.ways("calendar")
-        if found and callable(getattr(self.r, "patterns", None)):
-            # A button that lists no Invoke answers "done" to a press and the page gets nothing (a button that stays
-            # pressed lists Toggle alone: Chrome, Edge and Brave, 25 Dec 2026). The actions it does list come first.
-            listed = set(self.r.patterns(found[0][0]))
-            f["calendar_lists"] = "+".join(sorted(listed)) or "none"
-            if listed and "Invoke" not in listed:
-                first = [way for way, name in _OWN_PATTERNS if name in listed]
-                order.sort(key=lambda way: (way != remembered, way not in first))  # the one that worked last stays first
+        # What the button itself lists comes before everything else, the link too. The real Teams app's Calendar
+        # button lists Toggle and no Invoke: Toggle showed the calendar after about a second, the press was answered
+        # "ok" and did nothing, and the link showed no calendar in 12 s in any of its forms (25 Dec 2026,
+        # real-teams-14-ways.json). A press is among these only where the button lists Invoke: a button that lists
+        # none answers "done" to it and the page gets nothing (Chrome, Edge and Brave, the same day).
+        listed = set(self.r.patterns(found[0][0])) if callable(getattr(self.r, "patterns", None)) else set()
+        if listed:
+            f["calendar_lists"] = "+".join(sorted(listed))
+        first = [way for way, name in (("press", "Invoke"), *_OWN_PATTERNS) if name in listed and way in order]
+        first.sort(key=lambda way: way != remembered)  # the one that worked last in this app before the others
+        order.sort(key=lambda way: (way != remembered, way not in first))
+        asked: set[str] = set()  # the ways the first button was asked for before the link
+        for way in first:
+            found = calendar_buttons(self.page)
+            if not found or self.left() < 1.0 or changed:
+                break
+            button, how = found[0]
+            f.update(calendar_tries=len(tried) + 1, calendar_by=how, calendar_role=button.role,
+                     calendar_in_view=button.n not in self.page.offscreen)
+            asked.add(way)
+            if one(button, way):
+                return ""
+        if not changed and self.by_link():
+            return ""
         for way in order:
             for index in (0, 1):
                 found = calendar_buttons(self.page)  # as the window has them now: what was read before may be gone
                 if index >= len(found) or self.left() < 1.0 or changed:
                     break
+                if index == 0 and way in asked:
+                    continue  # asked for before the link, and it did nothing
                 button, how = found[index]
                 if way not in ("press", "click") and own >= OWN_TRIES:
                     break
@@ -2404,7 +2559,10 @@ class _Looker:
             if self.view is not None:
                 f.update(calendar_ways="+".join([*tried, "late:view"]), calendar_way="late",
                          calendar_late_s=round(time.monotonic() - began, 1))
-                _WORKED[(self.app or "", "link")] = "late"
+                if not own:
+                    _WORKED[(self.app or "", "link")] = "late"
+                else:  # an own action was taken before it: which of the two showed it is not known, so neither
+                    _WORKED.pop((self.app or "", "link"), None)  # "late" nor "it takes no link" is remembered
                 return ""
         f.update(calendar_ways="+".join(tried), changed_after_press=changed)
         f.update(page_kinds(self.page, self.today))  # what the page has instead of a calendar Voxling knows
@@ -2420,6 +2578,9 @@ class _Looker:
             return "its Calendar view could not be opened: the Calendar button could not be pressed" + held + (
                 "." + no_click if no_click else "")
         how = " and ".join(dict.fromkeys("clicked" if way == "click" else "pressed" for way in done))
+        if on:
+            return ("its Calendar view did not show: its Calendar button took the press and says that it is on, but the "
+                    "window shows no calendar that Voxling can read")
         if not changed:
             return (f"its Calendar view did not open: its Calendar button was {how}, and the window stayed as it was" + held
                     + ("." + no_click if no_click else ""))
