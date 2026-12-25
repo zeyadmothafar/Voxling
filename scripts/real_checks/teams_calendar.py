@@ -309,6 +309,7 @@ MOVE_SAVE = "a Send, or a Save of a form that does not read as the check's own e
 MOVE_TEXT = "text for anything but the new day and times of the check's own event (--move)"
 LEFT_PRESS = "a press that is no part of shutting the check's own form (the dialog that was open)"
 LEFT_KEYS = "a key outside the box with the day and the times of the check's own form"
+QUESTION_S = 1.0  # so long the question about unsaved changes may take to be read beside its OK
 A_DIALOG = "a dialog is open in the window"
 CLOSE_FORM = frozenset({"close", "\u0625\u063a\u0644\u0627\u0642", "\u0627\u063a\u0644\u0627\u0642", "cerrar", "fermer", "sluiten"})  # never "Back": the app has one of its own
 KEEP_FORM = frozenset({"keep editing", "continue editing", "go back", "cancel", "no", "don't discard", "don\u2019t discard", "keep"})
@@ -1548,7 +1549,9 @@ class Guard:
 
     def _throws_away(self, item: Any) -> bool:
         """The OK of Teams' question about unsaved changes, read by the check itself right now: over the form of this run's own event
-        in a move, or over one whose title was read to be the check's own. An OK of anything else is never pressed."""
+        in a move, or over one whose title was read to be the check's own. An OK of anything else is never pressed. The question is known by its words and
+        its one OK in that window, not by the OK's place: it still moves when it has just opened (the sixth real run, 26 Dec 2026). It is
+        given a moment to be there. ``ok_refused`` says what was missing."""
         from voxling.skills import calendar_change as ch
         from voxling.skills import teams_guests as tg
 
@@ -1556,11 +1559,18 @@ class Guard:
         hwnd = left.get("hwnd") if left.get("own") else check.move_open.get("hwnd") if check.move_open and not left else None
         if not hwnd or getattr(item, "role", "") != "button" or ch._flat(str(getattr(item, "name", "") or "")) not in tg.OK:
             return False
-        tell = getattr(self._inner, "dialogs", None)
-        if not callable(tell) or not tell(hwnd):
+        tell, page_only, end = getattr(self._inner, "dialogs", None), left.get("page_only", False), time.monotonic() + QUESTION_S
+        if self._window.get(id(item)) != int(hwnd) or not callable(tell):
+            check.ok_refused = "it was not read in that window"
             return False
-        question = tg.discard_question(self._inner.page(hwnd).items)
-        return question is not None and (question[0].name, tuple(question[0].screen_rect)) == (item.name, tuple(item.screen_rect))
+        while True:
+            question = tg.discard_question(self._inner.page(hwnd, page_only).items)
+            if question is not None and question[0].name == item.name and tell(hwnd, page_only):
+                return True
+            check.ok_refused = "no such question is there" if question is None else "the window tells of no dialog"
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.1)
 
     def _press(self, item: Any, how: str) -> Any:
         from voxling.skills import calendar_check as cc
@@ -1758,6 +1768,7 @@ class Check:
         self.move = move  # the check's own event is moved twice before it is deleted
         self.move_open: dict[str, Any] = {}  # the move that is on: then only what it is made of is let through (``move_press``)
         self.time_ways: tuple[str, ...] = ()  # the ways that kept a time in this run (``app_time_ways``)
+        self.ok_refused = ""  # why the OK of a question was not let through last
         self.day_ways: tuple[str, ...] = ()  # ... and a day
         self.before_form: set | None = None  # the window before the check's own event was opened to be moved (``app_shut``)
         self.no_box = False  # ... and there was no box that needs one
@@ -1787,7 +1798,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 24, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 25, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2525,7 +2536,8 @@ async def run(check: Check) -> dict[str, Any]:
                 event = tg.Event(hands, window.hwnd, {"title": "", "day": check.today.isoformat(), "at": "00:00"}, page_only, stop,
                                  seconds=LIMITS["dialog"] - 5.0)
                 facts: dict[str, Any] = {"found": event_page_facts(hands, window.hwnd, page_only, page_words()), "did": []}
-                left = check.left_form = {"on": True, "hwnd": window.hwnd}
+                left = check.left_form = {"on": True, "hwnd": window.hwnd, "page_only": page_only}
+                check.ok_refused = ""
                 shuts = bool(mine) or check.shut_left
                 kept, first = False, check.before_form if mine and check.before_form is not None else event.keys(event.read())  # what is there with the dialog open: not the form's, which it hides
 
@@ -2535,7 +2547,16 @@ async def run(check: Check) -> dict[str, Any]:
                 def act(what: str, item: Any) -> bool:
                     was = shows()
                     facts["did"].append(what)
-                    return hands.press(item) is not False and bool(event.until(lambda _now: shows() != was, 3.0))
+
+                    def answered(now: list[Any]) -> bool:
+                        """The page has changed. After Close: the form is gone, or a question is there. After an answer: the question is
+                        gone, and after its OK the form behind it too."""
+                        if shows() == was or what != "close" and tg.discard_question(now) is not None:
+                            return False
+                        form, asks = "title" in ch._form_fields(hands.fields(window.hwnd)), event.dialog_open()
+                        return not form or asks if what == "close" else what != "discard" or not form and not asks
+
+                    return hands.press(item) is not False and bool(event.until(answered, 3.0))
 
                 try:
                     for _ in range(8):
@@ -2556,7 +2577,7 @@ async def run(check: Check) -> dict[str, Any]:
                             else:
                                 done = False
                             if not done:
-                                return "failed", {**facts, "why": "the question about unsaved changes stays"}
+                                return "failed", {**facts, "why": "the question about unsaved changes stays", "ok_refused": check.ok_refused}
                         elif "title" in fields:
                             if not (kept or shuts):
                                 return "blocked", {**facts, "why": "an event's form is open: nothing was pressed"}

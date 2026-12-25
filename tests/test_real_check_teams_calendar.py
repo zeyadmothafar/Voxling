@@ -627,7 +627,7 @@ def test_a_teams_that_has_just_started_is_given_time_to_settle(monkeypatch, tmp_
     result = asyncio.run(mod.run(check))
     facts = result["steps"][0]["facts"]
     assert states(result)["app_start"] == "ok" and facts["started"] is True and facts["settled"] is True, facts
-    assert "settled_s" in facts and "page_s" in facts and result["version"] == 24
+    assert "settled_s" in facts and "page_s" in facts and result["version"] == 25
 
 
 # =========================================================================== after the second run against the real Teams
@@ -1339,7 +1339,7 @@ def test_the_probe_opens_its_own_tab_at_the_calendars_address_and_says_whether_t
     shown = steps["web_calendar"]
     assert shown["facts"]["by_address"] is True and shown["facts"]["state"] == "shown" and not shown.get("acts"), shown
     assert tab.pressed == ["new event", "Close"] and tab.clicked == [] and not result["refused"], tab.pressed
-    assert result["version"] == 24 and result["left_behind"] == []
+    assert result["version"] == 25 and result["left_behind"] == []
     # a Teams that shows its home for that address too: said, and nothing more than the Calendar button is pressed
     tab = Shuts([THEIRS], hwnd=9, kind="fields")
     app = home_pc(monkeypatch, tab, takes=False)
@@ -1554,7 +1554,7 @@ def test_from_another_view_the_app_is_taken_off_its_calendar_by_a_link_and_the_c
     assert shown["acts"] == {"calendar_link": 1} and shown["facts"]["calendar_link"] == "view"
     assert shown["facts"]["calendar_way"] == "link" and shown["facts"]["state"] == "shown" and shown["facts"]["show_s"] >= 0
     assert window.view_links == [dict(mod.OTHER_VIEWS)["calls"]] and window.calendar_links == [cc.CALENDAR_LINK]
-    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 24
+    assert window.pressed == [] and "left_open" not in result and "left_as" not in result and result["version"] == 25
 
 
 def test_from_another_view_takes_the_second_link_when_teams_does_nothing_for_the_first(monkeypatch, tmp_path):

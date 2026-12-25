@@ -307,6 +307,12 @@ def test_an_ok_beside_other_words_is_never_pressed(monkeypatch, asks_by):
     assert "discard" not in cal.done and "keep" not in cal.done and "still open" in out["summary"] and cal.entries == [EIGHTH], (cal.done, out)
 
 
+def test_the_question_is_answered_while_it_still_moves(monkeypatch):
+    monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))
+    cal, _desk, out = real(monkeypatch, "8 pm", slides=30)
+    assert untouched(cal, out, EIGHTH) and cal.done[-2:] == ["close", "discard"], (cal.done, out)
+
+
 def test_the_words_alone_are_no_question_when_no_dialog_is_told(monkeypatch):
     monkeypatch.setattr(ch._Window, "reads_right", lambda self, *_a: (False, "other"))
     cal, _desk, out = real(monkeypatch, "8 pm", meddle=lambda c: setattr(c, "dialogs", lambda *_a: []))
