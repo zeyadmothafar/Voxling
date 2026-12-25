@@ -72,6 +72,8 @@ DOUBT_S = 1.5  # an answer whose press raised: its question gets this long to cl
 CARD_S = 0.6  # an event's card that has just opened: read until two readings show the same, for so long at most
 CARD_DRIFT = 12  # pixels a card's control may be from where it was read, against its event, and still be that control
 FORM_S = 6.0
+EDIT_S = 1.0  # an event's page that shows no field for its name after so long is one to read: its own Edit is pressed
+WHEN_S, DAY_S = 3.0, 1.0  # a form whose name shows: so long for its start time to show too, and for its day after that
 FILL_S = 1.5  # a field showing the text that was put in it
 
 GONE = N_("Voxling did not find that event on the calendar.")
@@ -327,6 +329,9 @@ class _Window:
     unsure: set[tuple] = field(default_factory=set)  # answers that raised, and were still asked for a moment later
     answer_at: float = 0.0  # when the app's own question was answered: no second one is, for one deletion
     page_before: set | None = None  # the window before the event's own page was opened; None when it was not
+    form_before: set | None = None  # the window before the event's form was opened for a change; None when it was not
+    edit_on_page: bool = False  # an event's page that opens without its form: its own Edit is pressed, once (``teams_guests``)
+    chose: bool = False  # the app asked "this event or all of them", and that was answered as the user said
     page_guests: str = ""  # what on the event's own page says that other people are in it (a kind), "" when nothing
     answers: int = 0  # how many answers were pressed
     began: float = 0.0  # when ``delete`` began, and when Delete was pressed: for the log's timings
@@ -832,27 +837,66 @@ class _Window:
     def change(self, start: datetime, title: str) -> str:
         """Fill the event's form with the new name and start: "saved" when its Save was pressed and it closed, "open"
         when it is filled and waits for the user (other people are in it). Raises ``Stuck``."""
+        found, read = self.filled(start, title)
+        if found is None:
+            return "series"
+        save = events.save_button(read)
+        if found.guests or save is None:
+            return "open"
+        self.commit(save, "Save")
+        gone = self.until(lambda _now: events.save_button(self.hands.fields(self.hwnd)) is None, FORM_S)
+        if not gone:
+            raise Stuck("its form is still open after Save was pressed")
+        return "saved"
+
+    def filled(self, start: datetime, title: str) -> tuple[Facts | None, list[Any]]:
+        """The event's form opened from its card, with the new name and start in it and read back: (what the card said of
+        the event, the form's controls as read last). (None, []): it repeats, and which of them was not said; nothing was
+        opened then. Nothing is saved here. Raises ``Stuck``."""
         from . import event_form
 
         card = self.open()
         found = self.facts(card)
         if found.series and not self.plan.get("which"):
-            return "series"
+            return None, []
         way = _pick(card, _EDIT) or _pick(card, _OPEN)
         if way is None:
             raise Stuck("the event shows no Edit that Voxling can press")
-        before = self.keys(self.read())
+        before = self.form_before = self.keys(self.read())
         self.press(way, "Edit")
+        asked = time.monotonic()
         end = min(self.end, time.monotonic() + FORM_S)
         fields: dict[str, Any] = {}
-        while time.monotonic() < end and "title" not in fields:
+        named = timed = 0.0  # when its name, and then its start time, first showed
+        while time.monotonic() < end:
             fresh = self.new(self.read(), before)
             choice = _pick(fresh, _ALL if self.plan.get("which") == "all" else _THIS)
             if choice is not None and _pick(fresh, _THIS) is not None and _pick(fresh, _ALL) is not None:
                 self.press(choice, "the choice between this event and its series")
+                self.chose = True
                 before = self.keys(self.page.items)
-            fields = _form_fields(self.hands.fields(self.hwnd))
+            read = self.hands.fields(self.hwnd)
+            fields, form, now_ = _form_fields(read), event_form.read(read, self.day), time.monotonic()
+            if "title" in fields:
+                # The form is drawn in parts. In the real Teams (25 Dec 2026) its name was there about a second after Open,
+                # and nothing could be read of its day and its time yet, if they were to come at all.
+                if not named:
+                    named, end = now_, min(self.end, max(end, now_ + WHEN_S))
+                if form is not None and form.starts:
+                    timed = timed or now_
+                    if form.days or now_ - timed >= DAY_S:
+                        break
+                elif now_ - named >= WHEN_S:
+                    break
+            if not timed and self.edit_on_page and now_ - asked >= EDIT_S:
+                edit = _pick(self.new(self.page.items, before), _EDIT)
+                if edit is not None:  # "Open" showed the event to be read: its own Edit opens the form, once
+                    self.edit_on_page, named = False, 0.0
+                    end = min(self.end, now_ + FORM_S)
+                    self.press(edit, "the page's own Edit")
             time.sleep(GAP_S)
+        log.info("%s: the event's form: its name after %s, its start time after %s", NAME,
+                 *(f"{t - asked:.1f} s" if t else "no time at all" for t in (named, timed)))
         if "title" not in fields or normalize(str(fields["title"].value or "")) != normalize(self.title):
             raise Stuck("its form did not open, or does not show the event's name")
         old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
@@ -894,14 +938,7 @@ class _Window:
         now = _form_fields(read)
         if right is not True or any(key in now and _plain(now[key].value) != _plain(text) for key, text in want):
             raise Stuck(f"its form is open and NOT saved: it does not read as asked ({seen})")
-        save = events.save_button(read)
-        if found.guests or save is None:
-            return "open"
-        self.commit(save, "Save")
-        gone = self.until(lambda _now: events.save_button(self.hands.fields(self.hwnd)) is None, FORM_S)
-        if not gone:
-            raise Stuck("its form is still open after Save was pressed")
-        return "saved"
+        return found, read
 
     # -- the day and the start time of an open form
 
@@ -1618,13 +1655,17 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
             guests.log_found(guests.of(plan), "a change")
             plan.update(guests.found(guests.of(plan), emails=bool(plan.get("email")) if google else None, notice=(*notice, *tab),
                                      scope=guests.scope(ctx, plan)))
+        if plan.get("invitees") and plan["app"] in TEAMS:
+            from . import teams_guests
+
+            return teams_guests.planned(plan, ctx)
         if _more_of(plan) and plan["app"] != "google":
-            # Teams and Outlook: its name and time are changed all the same, as before guests, place and description
+            # Teams (without a new guest) and Outlook: its name and time are changed all the same, as before guests, place and description
             # came to this skill (a move that also named a place was refused whole, 24 Dec 2026).
             label = events.LABELS.get(plan["app"], "the calendar")
             left = {k: plan.pop(k) for k in LEFT_KEYS if k in plan}
             if plan.get("invitees"):
-                # A new guest for an event in Teams or Outlook: this skill can't add one there, and a screen job never
+                # A new guest for an event in Outlook: this skill can't add one there, and a screen job never
                 # types a guest in (``core.guest_field``). So no card is shown for it: it is said as not done.
                 left["invitees"] = plan.pop("invitees")
             if _unchanged(plan) and not plan.get("show"):
@@ -1637,12 +1678,18 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
 
 def _only_left(plan: dict[str, Any], left: dict[str, Any], label: str) -> str:
     """Teams and Outlook, and nothing but guests, a place or a description to change: said, with how the job goes on."""
-    return (f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes {ONLY_GOOGLE}. "
+    return (f"Nothing was changed: {_what(plan)} is there in {label}, but Voxling's calendar skill changes {_only_google(plan)}. "
             f"{_by_screen({**plan, **left}, label)}")
 
 
 LEFT_KEYS = ("add", "email", "remove", "new_place", "new_details")
+TEAMS = ("teams", "teams_web")  # where a guest can be added to an event that is there (``teams_guests``)
 ONLY_GOOGLE = "guests, the place and the description only in Google Calendar so far"
+ONLY_GOOGLE_TEAMS = "the place and the description, and takes a guest out, only in Google Calendar so far"
+
+
+def _only_google(plan: dict[str, Any]) -> str:
+    return ONLY_GOOGLE_TEAMS if plan["app"] in TEAMS else ONLY_GOOGLE
 
 
 def _unchanged(plan: dict[str, Any]) -> bool:
@@ -1658,9 +1705,10 @@ def _with_left(out: SkillResult, plan: dict[str, Any]) -> SkillResult:
     if out.data.get("ask_user"):
         return out  # a question first: what is left is said with the answer to it
     left, label = plan["left"], events.LABELS.get(plan["app"], "the calendar")
-    names = [name for name, keys in (("guests", ("add", "remove", "invitees")), ("place", ("new_place",)), ("description", ("new_details",)))
+    added = "add" in plan  # Teams: the new guests were this skill's own part, and the result says what came of them
+    names = [name for name, keys in (("guests to take out" if added else "guests", ("add", "remove", "invitees")), ("place", ("new_place",)), ("description", ("new_details",)))
              if any(k in left for k in keys)]
-    more = f" NOT done: its {' and '.join(names)}. Voxling's calendar skill changes {ONLY_GOOGLE}: tell the user that this part is not done."
+    more = f" NOT done: its {' and '.join(names)}. Voxling's calendar skill changes {_only_google(plan)}: tell the user that this part is not done."
     now = None
     if out.ok and out.data.get("saved"):  # it is under its new name and time now
         start = datetime.fromisoformat(plan["new_start"])
@@ -1668,6 +1716,7 @@ def _with_left(out: SkillResult, plan: dict[str, Any]) -> SkillResult:
     elif out.ok and out.data.get("shown"):
         now = plan
     if now is not None:
+        now = {k: v for k, v in now.items() if k not in ("add", "invitees")}
         more += " " + _by_screen({**now, **left}, label)
     return replace(out, summary=out.summary + more, data={**out.data, "not_done": names})
 
@@ -2281,7 +2330,7 @@ async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if missing:
             return guests.unsettled(missing, NAME, "Nothing was changed")
         add = [g.address for g in people]
-        if "left" in plan:  # Teams and Outlook: they go on to the job that fills its form
+        if "left" in plan and plan["app"] not in TEAMS:  # Outlook: they go on to the job that fills its form
             plan["left"]["add"] = add
             plan.pop("invitees")
         else:
@@ -2482,6 +2531,10 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {"app": plan["app"], "title": title, "date": f"{start:%Y-%m-%d}", "start": f"{start:%H:%M}", "saved": False,
             "sent": False}
     longer = plan.get("new_minutes") and plan["new_minutes"] != plan["minutes"]
+    if _more_of(plan) and plan["app"] in TEAMS:
+        from . import teams_guests
+
+        return await teams_guests.add(plan, ctx, data)
     if _more_of(plan):
         return await _edit(plan, ctx, data)
     if start == _start(plan) and title == plan["title"] and not longer:

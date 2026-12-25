@@ -50,7 +50,7 @@ import time
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from ...core.redact import hide_voxling_keys
+from ...core.redact import json_for_model
 from ...core import service
 from ...core.text import N_, fmt
 from ...core.types import ProviderError
@@ -107,6 +107,7 @@ HINT_RESTART = N_("Start the conversation again.")  # tr: hint under an error in
 # Error kinds a reconnect can fix; anything else ends the conversation. "busy": Google still holds the
 # last connection on the session (1008 "already connected to an existing client").
 _RECONNECTABLE = frozenset({"network", "timeout", "server", "busy"})
+SCHEDULING = ("SILENT", "WHEN_IDLE", "INTERRUPT")
 HISTORY_LINES = 12  # lines of the conversation remembered for the note after a fresh session
 HISTORY_CHARS = 1500
 
@@ -252,7 +253,7 @@ def _duration(value: Any) -> float | None:
 
 
 def _dumps(obj: Any) -> str:
-    return hide_voxling_keys(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str))
+    return json_for_model(obj, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _clip(text: str, limit: int = 200) -> str:
@@ -690,7 +691,8 @@ class GeminiLiveBackend:
         if self._state == "closed" or self._closing:
             return
         response = dict(result) if isinstance(result, Mapping) else {"result": result}
-        asked = str(response.pop("scheduling", "") or "")
+        # A tool may say when its answer is spoken. Any other "scheduling" is a part of what it found.
+        asked = response.pop("scheduling") if response.get("scheduling") in SCHEDULING else ""
         sched = ""
         if self.interim_results(name):
             # Background results should not cut off a sentence in progress.

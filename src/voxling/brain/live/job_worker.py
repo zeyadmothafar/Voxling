@@ -29,7 +29,7 @@ from typing import Any, Awaitable, Callable, Sequence
 import httpx
 
 from ...core import service
-from ...core.redact import hide_voxling_keys
+from ...core.redact import json_for_model
 from ...core.types import Usage
 from ...skills import counted, end_state, one_each
 from .base import ToolSpec
@@ -385,7 +385,7 @@ class GeminiWorkerModel:
         client = self._http()
         request = client.build_request("POST", self._at(STREAM_URL),
                                        headers={"x-goog-api-key": self.key, "content-type": "application/json"},
-                                       content=hide_voxling_keys(json.dumps(body)))
+                                       content=json_for_model(body))
         return await client.send(request, stream=True)
 
     def hedge_after(self) -> float | None:
