@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Voxling click page</title>
+<style>
+body{margin:0;font:14px sans-serif}
+nav{position:fixed;left:0;top:0;width:68px;bottom:0;background:#eee}
+nav button{position:absolute;left:4px;width:60px;height:50px}
+#chat{top:60px}#cal{top:120px}
+main{margin-left:300px;padding:10px}
+</style></head><body>
+<nav><button id="chat">Chat</button><button id="cal">Calendar</button></nav>
+<main><h1>click page</h1><p id="clicks"></p></main>
+<script>
+// A stand-in for an app's bar with something that comes over its Calendar button (tests/test_teams_calendar_click_real.py).
+// ?cover=<kind>&at=<ms>&period=<ms>&hold=<ms>&busy=<ms>&load=<busy>,<idle>
+//   cover: what comes over the button. plain: a layer outside the accessibility tree; hidden: a backdrop hidden from
+//          assistive technology; dialog: a dialog with a Delete button right over the Calendar button; menu, tooltip,
+//          iframe; penone: a layer that takes no clicks (the button under it is still what is clicked)
+//   at: when it first comes; period: how often it comes again; hold: how long it stays; busy: the page is busy that
+//   long while it comes; load: the page is busy all the time, so long, then so long idle
+const q = new URLSearchParams(location.search), t0 = Date.now();
+const kind = q.get("cover") || "none", at = +(q.get("at") || 0), busy = +(q.get("busy") || 0);
+const period = +(q.get("period") || 0), hold = +(q.get("hold") || 0);
+const got = {};
+function note() {
+  // where each click landed: the button itself (cal), a control of what came over it, or the page behind both
+  document.getElementById("clicks").textContent = "clicks " + (Object.entries(got).map(([k, v]) => k + "=" + v).join(" ") || "none");
+}
+document.addEventListener("click", e => { const id = e.target.id || e.target.tagName; got[id] = (got[id] || 0) + 1; note(); }, true);
+window.addEventListener("message", e => { if (e.data === "iframe") { got.iframe = (got.iframe || 0) + 1; note(); } });
+function spin(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }
+const HTML = {
+  dialog: `<div id="cover" role="dialog" aria-label="Card" style="position:fixed;left:0;top:0;width:260px;height:420px;z-index:9;background:rgba(255,255,255,.7)"><button id="coverb" style="position:absolute;left:4px;top:120px;width:60px;height:50px">Delete</button></div>`,
+  plain: `<div id="cover" style="position:fixed;left:0;top:0;width:260px;height:420px;z-index:9"></div>`,
+  hidden: `<div id="cover" aria-hidden="true" style="position:fixed;left:0;top:0;width:260px;height:420px;z-index:9;background:rgba(0,0,0,.2)"></div>`,
+  penone: `<div id="cover" style="position:fixed;left:0;top:0;width:260px;height:420px;z-index:9;pointer-events:none;background:rgba(0,0,0,.1)"></div>`,
+  menu: `<div id="cover" role="menu" style="position:fixed;left:0;top:100px;width:220px;height:200px;z-index:9;background:#fff"><div role="menuitem" id="coveritem" tabindex="-1" style="position:absolute;left:0;top:15px;width:200px;height:60px">Delete chat</div></div>`,
+  tooltip: `<div id="cover" role="tooltip" style="position:fixed;left:20px;top:130px;width:140px;height:30px;z-index:9;background:#ffc">Calendar (Ctrl+Shift+3)</div>`,
+  iframe: `<iframe id="cover" title="app" srcdoc="<button style='position:fixed;left:0;top:0;width:100%;height:100%' onclick=&quot;parent.postMessage('iframe','*')&quot;>Join</button>" style="position:fixed;left:0;top:100px;width:200px;height:100px;z-index:9;border:0"></iframe>`,
+};
+function put() {
+  if (!HTML[kind] || document.getElementById("cover")) return;
+  document.body.insertAdjacentHTML("beforeend", HTML[kind]);
+  document.getElementById("cover").getBoundingClientRect();  // its layout is made now
+  if (busy) spin(busy);  // the page is busy while what covers the button comes up
+  if (hold) setTimeout(() => { const c = document.getElementById("cover"); if (c) c.remove(); }, hold);
+}
+note();
+if (kind !== "none") { setTimeout(put, at); if (period) setTimeout(() => setInterval(put, period), at); }
+if (q.get("load")) {
+  const [b, g] = q.get("load").split(",").map(Number);
+  (function tick() { spin(b); setTimeout(tick, g); })();
+}
+</script></body></html>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Voxling Boxes</title>
+<style>
+ body{margin:0;font:14px sans-serif}
+ nav{position:fixed;left:0;top:0;width:68px;bottom:0;background:#eee}
+ nav button{display:block;width:60px;height:50px;margin:8px 4px}
+ header{position:fixed;left:80px;top:8px;right:0;height:40px}
+ header button{height:32px;margin-right:6px}
+ main{position:absolute;left:80px;top:60px;right:0}
+ .ev{position:absolute;left:40px;width:260px;height:44px}
+ #low{position:absolute;left:40px;top:560px}
+ .box{position:fixed;left:300px;top:200px;width:420px;height:180px;background:#fff;border:1px solid #333;padding:16px;box-sizing:border-box}
+ .box button{margin:12px 8px 0 0;height:30px}
+ ul.box{list-style:none}
+ ul.box li{height:30px}
+</style></head>
+<body>
+<nav><button id="chat">Chat</button><button id="cal">Calendar</button><button id="files">Files</button></nav>
+<header><button>Today</button><button>Go to previous week December 14, 2026</button><button>Go to next week December 28, 2026</button><button>Week</button></header>
+<main>
+ <button class="ev" style="top:40px">Planning, 9:00 AM to 10:00 AM, Monday, December 21, 2026</button>
+ <button class="ev" style="top:170px">Review, 1:00 PM to 2:00 PM, Tuesday, December 22, 2026</button>
+ <button class="ev" style="top:440px">Standup, 5:00 PM to 5:30 PM, Wednesday, December 23, 2026</button>
+ <p id="low">The last line of the page.</p>
+</main>
+<script>
+// A stand-in page of the test's own: an app's bar, a calendar's toolbar and events, and one box drawn over them
+// (the second event lies under the box's text and buttons: a box holds a look only when it lies over something).
+// k=beside: the same message in a free corner, over nothing: it must hold nothing.
+const kind = new URLSearchParams(location.search).get("k") || "none";
+document.title = "Voxling Boxes " + kind;
+document.getElementById("cal").addEventListener("click", () => { document.title = "Voxling Boxes " + kind + " PRESSED"; });
+const T = "<p>Your changes will be lost.</p>";
+const b = (...names) => names.map(n => `<button>${n}</button>`).join("");
+const add = html => document.body.insertAdjacentHTML("beforeend", html);
+({
+  none: () => {},
+  plainok: () => add(`<div class="box">${T}${b("OK")}</div>`),
+  beside: () => add(`<div class="box" style="left:760px;top:420px;width:300px;height:120px">${T}${b("OK")}</div>`),
+  menubar: () => add(`<div role="menubar" style="position:fixed;right:8px;top:8px"><button role="menuitem">More</button></div>`),
+  ariamodal: () => add(`<div class="box" aria-modal="true" aria-label="Leave?">${T}${b("OK")}</div>`),
+  group: () => add(`<div class="box" role="group" aria-label="Reschedule">${T}${b("Cancel", "Reschedule")}</div>`),
+  form: () => add(`<form class="box" aria-label="Reschedule">${T}${b("Cancel", "Apply")}</form>`),
+  french: () => add(`<div class="box">${"<p>Vos modifications seront perdues.</p>"}${b("Rester", "Quitter")}</div>`),
+  popover: () => { add(`<div class="box" id="pop" popover="manual" style="inset:auto;left:300px;top:200px;margin:0">${T}${b("Skip", "Try it")}</div>`); document.getElementById("pop").showPopover(); },
+  listbox: () => add(`<ul class="box" role="listbox" aria-label="Actions"><li role="option">Delete</li><li role="option">Rename</li></ul>`),
+  status: () => add(`<div class="box" role="status">${"<p>The event was moved.</p>"}${b("Undo")}</div>`),
+  alert: () => add(`<div class="box" role="alert">${"<p>Something went wrong.</p>"}${b("Dismiss", "Retry")}</div>`),
+  dialog: () => add(`<div class="box" role="dialog" aria-label="Leave?">${T}${b("Stay", "Leave")}</div>`),
+  modal: () => { add(`<dialog id="dlg">${T}${b("OK")}</dialog>`); document.getElementById("dlg").showModal(); },
+}[kind] || (() => {}))();
+</script>
+</body></html>
