@@ -6,7 +6,7 @@ are listed here. The format follows
 [semantic versioning](https://semver.org/). Older sections keep the name the app
 had then.
 
-No version has been released on GitHub yet. Versions 0.4.0 and 0.5.0 to 0.5.4 have
+No version has been released on GitHub yet. Versions 0.4.0, 0.5.0 to 0.5.4 and 0.6.0 have
 draft releases.
 
 ## [Unreleased]
@@ -21,6 +21,19 @@ draft releases.
   less than the Windows version, and nobody has tried this version on a real Mac
   yet. `docs/macos-preview.md` lists what works.
 
+## [0.6.0] - draft release
+
+### Added
+
+- **Add a guest to an event that is already in Teams.** "Add Sara to the Budget
+  review event in my Teams calendar": Voxling finds the event, shows the same
+  guest card, puts each approved address in the event's own form, and asks once
+  more before it is sent, on the screen and aloud, naming the guests and saying
+  that people already in it may be told too. That question comes even when everything is allowed; one yes
+  covers that event and those guests for ten minutes. "Added" is said only when
+  the event was opened again and lists them. A no shuts the form with nothing
+  saved, a repeating event or two of one name are asked about first, and no
+  mouse click is ever sent. Seen to work in the real Teams up to the Send button, which no check may press: the first real Send will show what Teams asks after it.
 - **A Voxling key: one key for everything.** Subscribe, get a key by email,
   paste it, and Voxling works, with no Google or OpenAI account of your own.
   "Voxling key" is the first choice in Settings > Your key and in the first
@@ -90,7 +103,7 @@ draft releases.
   about the card itself ("it doesn't work", "not yet", "will it email
   them?", "I just pressed it") leaves it up, and "call it lunch" or "I
   changed my mind" takes it away as any change does. A new
-  guest for an event that is already in Teams or Outlook is not added for now:
+  guest for an event that is already in Outlook is not added for now:
   Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and
   without the press of its button nothing with a guest is saved. What you
@@ -142,8 +155,8 @@ draft releases.
   whole address, and only that address on the event's page counts as added. A
   description of several lines is typed line by line, and the typing ends when
   the focus has left its box. In Teams and Outlook the event is still moved or
-  renamed by Voxling, which says that guests, place and description are not
-  done there yet; no screen job is ever told to press Send.
+  renamed by Voxling, which says that place and description (and, in Outlook,
+  guests) are not done there yet; no screen job is ever told to press Send.
 
 - **The caption follows the voice.** Voxling's words now appear above the orb one
   by one as you hear them, instead of a sentence at a time. They stop when the
@@ -331,6 +344,9 @@ draft releases.
 
 ### Fixed
 
+- **An empty sum no longer breaks a conversation.** When a step found a number
+  that is none, such as the average of an empty column, the message about it
+  could not be read, and the conversation could end. It is now sent as empty.
 - **A job ends when its result is seen, also when the internet drops.** "Open
   a video and make it full screen" was done, and then Voxling looked frozen:
   the connection was gone for 20 seconds, and the last check of the job waited

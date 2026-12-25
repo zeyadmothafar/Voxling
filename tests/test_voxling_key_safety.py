@@ -335,6 +335,36 @@ def _sends(monkeypatch, key, what, answer):
     return asyncio.run(main()), len(sent)
 
 
+@pytest.mark.parametrize("what", ["job", "plan"])
+def test_a_request_is_json_that_every_service_can_read(what):
+    """A result may hold a number that is none. Python would write NaN, which is no JSON."""
+    import httpx
+
+    from voxling.brain.live import job_worker
+    from voxling.brain.providers.gemini_provider import GeminiProvider
+
+    sent = []
+
+    async def handler(request):
+        sent.append(request.content.decode("utf-8"))
+        return httpx.Response(400, json={})
+
+    async def main():
+        transport = httpx.MockTransport(handler)
+        with pytest.raises(Exception):  # noqa: B017 - only what was sent matters
+            if what == "job":
+                worker = job_worker.GeminiWorkerModel(KEY, "gemini-4-hydrogen")
+                worker._cache_failed, worker._client = True, httpx.AsyncClient(transport=transport)
+                await worker.next("Do it.", [], [{"role": "user", "parts": [{"functionResponse": {"name": "sum", "response": {"mean": float("nan")}}}]}])
+            else:
+                provider = GeminiProvider("gemini-4-hydrogen", key=KEY, transport=transport)
+                async with provider._open("https://example.com/", {"mean": float("nan")}):
+                    pass
+
+    asyncio.run(main())
+    assert sent and '"mean":null' in sent[0].replace(" ", "") and "NaN" not in sent[0]
+
+
 @pytest.mark.parametrize("what", ["job", "plan", "speech"])
 @pytest.mark.parametrize(("answer", "sends", "own"), [
     ("ReadError", 1, 2), ("RemoteProtocolError", 1, 2), ("ConnectError", 2, 2), ((503, BUSY), 1, 2), ((502, {}), 1, None), ((429, FAST), 2, 2)])
