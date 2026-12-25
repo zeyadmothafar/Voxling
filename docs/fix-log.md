@@ -846,6 +846,55 @@ branch as it was)
     another view. The three questions of the web run stand as answered on `1314bdf` (which tab a look read is
     written after every step; where an event of the check's own title was seen, by day and time; the browser's week
     had no "more" names).
+  - *From another view the Calendar view did not open (the real run of `f57109e`, 25 Dec 05:49; on the branch, not
+    merged, not tried on the real Teams).* From Teams' Calls view the Calendar's own link changed the window and no
+    calendar was read in the look's 2.5 s; the Calendar button answered "ok" to the press and the window stayed as
+    it was; the look ended after 4.7 s with "could not be opened without clicking". With Teams on its Calendar view
+    everything works; from any other view (the common case) the event is saved and not seen. *What a real browser
+    showed* (`tests/test_teams_calendar_ways_real.py`, a page of the test's own in Chrome, Edge and Brave on a hidden
+    desktop): a button that stays pressed (`aria-pressed`) lists Toggle and **no Invoke**; the press of UI Automation
+    is answered "ok" by its default action and the page gets nothing; its Toggle reaches the page. The same for a
+    button that opens something (Expand). That is exactly what the real button did, and the hands never asked for
+    Toggle after that "ok" (`UIAElements._act_invoke` stops at the first way that answers). *What the look does now,
+    with no click and no key:* (1) the link as before; (2) the Calendar button's own actions each asked for by itself:
+    press, Toggle, Select, Expand, the ones the button lists first where it lists no Invoke
+    (`WindowReader.patterns`), on a second button too; (3) the same on what wraps the button at its own place and
+    on what it wraps there (`UIAElements.kin`: a box in a box, of which one takes the action), at most `OWN_TRIES`
+    (12) actions that went through, each given 0.9 s to change the window (one the control does not list costs
+    nothing); (4) where Teams was handed its link and still shows no calendar, up to `LATE_S` (8 s, and never more
+    than the look has) more with nothing pressed, since the app's first drawing of its calendar took about ten
+    seconds on 24 Dec. The way that opened it is remembered for the app and comes first the next time; a link that
+    was seen to need longer gets that time at once. Every one of these goes through the look's one gate
+    (`_Looker.hit`): nothing while a dialog, a form, a question or a box is open, only the calendar's own button
+    by name and place, and the pressing ends where something opens or the window changes. *The keyboard* is built
+    and **off** (`SENT_KEYS = False`, pinned by a test): the focus put on the Calendar button by UI Automation, the
+    page read again, and Space posted to the button's own window only when two readings in a row say the focus is
+    on that very button (`WindowReader.key`, `_post_key`). Never Enter (in a chat's box it sends what is written
+    there). Never Teams' Ctrl+number shortcut: a key that is posted to a window can carry no Ctrl (the window reads
+    Ctrl from the keyboard itself), so it would arrive as a bare digit, and sending real key strokes to whatever is
+    in front is not something a look may do. In the three browsers a posted Space reached the focused button of a
+    window that was not in front, moved the focus there from a text box first, and was not posted at all where the
+    text box took the focus back; nothing was ever typed into the box. *What can not be ruled out for the key:* the
+    app moving its focus between the last reading and the key. *The probe* (result version 14):
+    `--probe --only app --from-another-view --calendar-ways [--keys] [--calendar-back]` tries each way once, each
+    from the other view (Teams is handed its Calls link before each, and the view is let settle): the link with the
+    page read 1, 2, 4, 8 and 12 s after it (`readings`: items, view, changed); each own action the button lists and
+    each that what wraps it lists; with `--keys` the keyboard once; then the other forms of the link, which are only
+    what Microsoft's documentation of Teams deep links gives (the entity link without its last part, and both with
+    `msteams://teams.microsoft.com/...`; the documentation has no `l/calendar` link and none that is said to open
+    the Calendar view; its `l/app/<id>` form opens an install dialog and is never handed). It writes what the
+    button is made of (`button.patterns`, `kin`, its place in the bar, whether it says a shortcut), which ways
+    opened the calendar and after how many seconds (`worked`, `calendar_s`), and it ends at the first thing Teams
+    opens (`left_open`). `--calendar-back` opens the Calendar once more at the end by the first way that worked;
+    otherwise `left_as` says where Teams is left. The check's guard has every new action in front of it (a test
+    pins that no method of the reader goes past by its name): wrappers and the keyboard for the app's own Calendar
+    button alone, the keyboard only in the probe's one trial and only with `--keys`, Space alone, each other form
+    of the link twice at most and only in that step. *Measured on stand-ins:* a calendar that comes 0.5 s after the
+    link is found (before: "not known" after the press); a button that takes Toggle alone is opened by it with no
+    press first. 25 tests of the look and 9 of the probe failed first on the code of that day (22 of the first 24
+    did; two say that nothing is done). *Not known:* what the real button lists, whether the link only needs longer
+    (and how long), and whether the real Teams' window takes a posted key at all (it is a WebView2 window, not a
+    browser's). If the keyboard turns out to be the only way, turning it on is one constant and its test.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
