@@ -185,6 +185,25 @@ def form_facts(page: Any, items: list[Any], address: str) -> dict[str, Any]:
             "organiser_known": bool(got.organiser), "one_may_be_the_users_own": bool(got.may_be_own)}
 
 
+def gate_facts(page: Any, address: str) -> dict[str, Any]:
+    """What the safety gate's own reading makes of this page (``core.guest_field``), in kinds and counts: is it sure that
+    this is Google Calendar's page (by the address its document reads as), does it find the guests field, does it take
+    an empty field for empty, and whom does it read in the event's own guest list? Nothing is pressed, and no address
+    is kept: the window is read once more, as a screen job's step reads it."""
+    from voxling.core import guest_field as gf
+    from voxling.core.types import WindowInfo
+
+    controls = list(page.hands.fields(page.hwnd))
+    here = gf.page_of(WindowInfo(hwnd=int(page.hwnd), app="browser"), controls)
+    docs = [c for c in controls if c.role == "document"]
+    boxes = here.fields
+    listed = gf.guest_list(here)
+    return {"page": here.kind or "not sure", "controls": len(controls), "documents": len(docs),
+            "documents_with_an_address": sum(1 for d in docs if gf._address(d.value)), "inside_the_page": len(here.inside),
+            "guests_fields": len(boxes), "fields_that_hold_text": sum(1 for b in boxes if gf.typed_in(b)),
+            "addresses_in_the_guest_list": len(listed), "the_test_guest_is_one": address.casefold() in listed}
+
+
 def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> list[str]:
     lines = [
         f'make one event called "Voxling test <code>" (a random code) on {when_words(day, START)}, with no guests',
@@ -896,6 +915,9 @@ class Check:
                     # Does the page say which account it is signed in to (yes or no, never the address)? After Save the
                     # skill holds an address on an event's card for the user's own only where the page or the card says so.
                     fact("account_named", lambda: bool(guests.account_of(first)))
+                    # The gate that keeps a screen job from typing a guest here (``core.guest_field``): does it know
+                    # this page by its address, find the guests field, and read the empty field as empty?
+                    fact("gate", lambda: gate_facts(page, address))
                     facts["added"] = page.add_guest(address)
                     items = page.read()
                     facts["listed_as"] = "another name" if page.shown else "its address"
@@ -905,6 +927,7 @@ class Check:
                     # the made-up address as the one approved guest, would this page's guest list pass? In counts and
                     # yes or no, never an address; nothing is pressed for it.
                     fact("form_before_save", lambda: form_facts(page, items, address))
+                    fact("gate_with_the_guest", lambda: gate_facts(page, address))  # and reads the guest in the list
                     before = page.keys(items)
                     facts["removed"] = page.remove_guest(address)
                 except ch.Stuck as exc:

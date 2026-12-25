@@ -47,10 +47,16 @@ draft releases.
   taken out, by the whole address. The event that is saved is the one the
   card showed: its day and time are worked out once, when you ask, and not
   again when you press Yes (a card left up for a minute, or over midnight,
-  used to save a later minute or day). No guest gets on an event any other
-  way: a job on the screen does not type or pick a guest on a calendar's
-  page, does not save a page that holds a guest no card named, and Voxling
-  does not open a calendar link that carries guests, under any setting. A new
+  used to save a later minute or day). On the pages of Google Calendar,
+  Outlook and Teams, which Voxling tells by the page's address or by the
+  event's form in the app, a job on the screen does not type, paste, drag or
+  pick a guest, does not type through several fields with one text, and does
+  not save a page whose guest list holds an address that came since Voxling
+  first read it and that no card named. An event that already had guests is
+  saved as before, and ordinary work on those pages (a start time, a repeat
+  rule, a description) is not held up. Voxling does not open a calendar link
+  or a calendar file that carries guests. All of this under any setting;
+  on a page Voxling cannot tell for sure, the rule does nothing. A new
   guest for an event that is already in Teams or Outlook is not added for now:
   Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and
