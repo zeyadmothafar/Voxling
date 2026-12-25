@@ -220,9 +220,6 @@ FORM_APPS = (OUTLOOK_MEETING, TEAMS, TEAMS_CALENDAR, TEAMS_WEB, OUTLOOK_WEB)  # 
 
 @pytest.fixture(autouse=True)
 def no_page_was_read_yet(monkeypatch):
-    # The lock at Save is switched off since the seventh review (``tests/test_guests_review7.py`` pins that). Its code
-    # is kept for the question that is to take its place, and these tests keep it right: here it is on.
-    monkeypatch.setattr(guest_field, "SECOND_LOCK", True, raising=False)
     forget = getattr(guest_field, "forget", lambda: None)
     forget()
     guest_card.forget()
@@ -369,58 +366,12 @@ def test_the_act_tool_takes_no_entry_of_the_list_under_the_guests_field(monkeypa
     assert not outs[0].get("ok") and CARD_WORDS in told(outs[0]), outs[0]
 
 
-@pytest.mark.parametrize("how", HOW)
-def test_text_that_got_into_the_guests_field_since_the_first_reading_is_not_saved(monkeypatch, how):
-    page = EventPage(arrives_typed=EVE)
-    outs, asked = live.run(acting(page, [TOUCH, 'click @"Save button"'], **setting(monkeypatch, how)))
-    assert outs[0].get("ok") and page.typed == EVE
-    assert not outs[1].get("ok") and "no guest card" in told(outs[1]) and not page.saved and not asked
-
-
-@pytest.mark.parametrize("how", HOW)
-@pytest.mark.parametrize("line", ['click @"Save button"', "press enter", "press ctrl s"])
-def test_the_act_tool_does_not_save_a_page_that_holds_a_guest_no_card_named(monkeypatch, how, line):
-    page = EventPage(arrives=[EVE])
-    outs, asked = live.run(acting(page, [TOUCH, line], **setting(monkeypatch, how)))
-    assert page.guests == [EVE], "the guest came on the page after Voxling first read it"
-    assert not page.saved and not page.dialog and not page.emailed and not asked, page.acts
-    assert not outs[1].get("ok") and "no guest card" in told(outs[1]), outs[1]
-
-
-@pytest.mark.parametrize("button", ["Send", "Don't send"])
-def test_the_act_tool_does_not_answer_the_calendars_question_for_such_a_guest(monkeypatch, button):
-    page = EventPage(arrives=[EVE], asks=True)
-    outs, asked = live.run(acting(page, [TOUCH, f'click @"{button} button"'], **setting(monkeypatch, "allow everything")))
-    assert page.dialog, "the calendar's own question is up, for a guest who came since the first reading"
-    assert not page.saved and not page.emailed and not asked and "no guest card" in told(outs[1])
-
-
 def approve(*addresses, title="dummy event"):
     """A guest card with these people for the event of this title (the made-up page's), its Yes button pressed, and the
     skill's own settling of it: the real way in."""
     plan = {**G.found([G.Guest(a.split("@")[0].title(), a, G.GIVEN) for a in addresses], emails=True), "title": title}
     guest_card.press(plan[G.TOKEN])
     return G.settle(plan)
-
-
-def test_a_page_with_the_guests_a_pressed_card_named_is_saved_and_one_more_guest_is_not(monkeypatch):
-    approve(SARA)
-    page = EventPage(arrives=[SARA])
-    outs, _ = live.run(acting(page, [TOUCH, 'click @"Save button"']))
-    assert outs[1].get("ok") and page.dialog, "the skill's own guest, after the Yes button: a job may go on from there"
-    from voxling.core import guest_field
-
-    guest_field.forget()
-    page = EventPage(arrives=[SARA, EVE])
-    outs, _ = live.run(acting(page, [TOUCH, 'click @"Save button"']))
-    assert not outs[1].get("ok") and not page.dialog and not page.saved
-
-
-def test_the_guest_can_be_taken_out_and_the_page_saved_then(monkeypatch):
-    page = EventPage(arrives=[EVE])
-    outs, asked = live.run(acting(page, [TOUCH, 'click @"Save button"', f'click @"Remove {EVE} button"', 'click @"Save button"']))
-    assert not outs[1].get("ok") and outs[3].get("ok") and page.saved and not page.guests and not page.emailed
-    assert len(asked) <= 1, "taking someone out may be asked about, as any Remove is; it is not refused"
 
 
 def test_a_page_without_guests_is_saved_as_ever(monkeypatch):
@@ -462,11 +413,6 @@ def test_a_screen_job_does_not_pick_a_guest_or_save_a_page_that_holds_one(monkey
     page = EventPage(typed=EVE)
     worker(page, [control(4, "invoke")], monkeypatch, how)
     assert not page.guests and ("eve@example.com", "invoke") not in page.acts, page.acts
-    guest_field.forget()  # another event's page
-    page = EventPage(arrives=[EVE])
-    out, ev, client = worker(page, [control(1, "set_value", "Lunch"), control(3, "invoke")], monkeypatch, how)
-    assert page.guests == [EVE] and not page.saved and not page.dialog and ("Save", "invoke") not in page.acts and not ev.confirms
-    assert out.state == "failed" and "no guest card" in out.summary
 
 
 # --------------------------------------------------------------------------- the gate itself: names, roles, pages
@@ -582,36 +528,17 @@ def test_an_entry_without_an_address_is_no_pick_either_while_the_field_holds_tex
     assert gate_says(TEAMS, time_, Command("click", raw="click", n=4), [*empty, time_], allow_all=True).decision == "allow"
 
 
-@pytest.mark.parametrize("kw", GATES)
-def test_the_gate_reads_who_is_on_the_page_before_a_save(kw):
-    from voxling.core import guest_field
-
-    first = EventPage()
-    assert gate_says(GOOGLE, first.named("Title"), Command("click", raw="click", n=1), first.elements, **kw).decision != "deny"
-    page = EventPage(guests=[EVE]).elements  # the same page a moment later: a guest came on it
-    save = next(e for e in page if e.name == "Save")
-    for cmd, element in ((Command("click", raw="click", n=3), save), (Command("press", raw="enter", keys=("enter",)), None),
-                         (Command("press", raw="ctrl s", keys=("ctrl", "s")), None), (Command("press", raw="space", keys=("space",)), save),
-                         (Command("click", raw="click 5 5", x=5, y=5), None)):
-        v = gate_says(GOOGLE, element, cmd, page, **kw)
-        assert (v.decision, v.reason) == ("deny", guest_field.UNAPPROVED), cmd.raw
-    remove = next(e for e in page if e.name.startswith("Remove"))
-    assert gate_says(GOOGLE, remove, Command("click", raw="click", n=11), page, **kw).decision != "deny"
-    approve(EVE)
-    assert gate_says(GOOGLE, save, Command("click", raw="click", n=3), page, **kw).decision == "allow"
-
-
 def test_the_organizers_own_line_and_the_accounts_button_are_no_guest():
     from voxling.core import guest_field as gf
 
     def read(*more, window=GOOGLE, **kw):
-        return gf.strangers(gf.page_of(window, [*EventPage(window=window, **kw).elements, *more]))
+        return gf.guest_list(gf.page_of(window, [*EventPage(window=window, **kw).elements, *more]))
 
     own = [el(20, "row", "Sara Ahmed sara@example.com Organizer", rect=(10, 100, 150, 20)),
            el(21, "button", "Google Account: Sara Ahmed (sara@example.com)", rect=(340, 40, 40, 20)),
            el(22, "field", "Add description", value=f"ask {EVE}", rect=(10, 220, 200, 40)),
            el(24, "text", f"Call {EVE} first", rect=(10, 265, 200, 20))]  # under the description: a note, not a guest
-    assert read() == set(), "the first reading"
+    assert read() == set()
     assert read(*own) == set()
     assert read(*own, typed=EVE) == {EVE}, "the address is text in the guests field now"
     assert read(*own, el(23, "row", f"Eve {EVE}", rect=(10, 120, 150, 20))) == {EVE}

@@ -56,16 +56,28 @@ SOME = ["yes, just Sara", "yes, invite Sara", "yes, Sara", "yes, send it to Sara
         "oui, Sara", "oui, invite Sara", "oui, seulement Omar",
         "ja, Sara", "ja, nodig Sara uit", "ja, alleen Omar",
         "نعم، سارة", "نعم ادع سارة", "نعم، عمر فقط"]
-# A yes that names every guest was a yes after the first review. Since the second one no name in a line is weighed, so it
-# is a change like any other line with a name in it: it costs one more question, and can invite nobody by mistake.
-EVERYONE = ["yes, invite Sara and Omar", "yes, Sara and Omar", "yes, sara@example.com and omar@example.com",
-            "sí, Sara y Omar", "oui, Sara et Omar", "ja, Sara en Omar", "نعم، سارة وعمر"]
+# A yes that names every guest was a yes after the first review, and a change after the second one. Since the eighth
+# review (nothing said approves a card any more, only its Yes button) a line that names every guest as the card has them,
+# and nothing else, leaves the card up: the user hears to press Yes on it. A name the card does not hold in those letters
+# (an address, another script) is still a change.
+EVERYONE = ["yes, sara@example.com and omar@example.com", "نعم، سارة وعمر"]
+EVERYONE_AS_SHOWN = ["yes, invite Sara and Omar", "yes, Sara and Omar", "sí, Sara y Omar", "oui, Sara et Omar", "ja, Sara en Omar"]
 NOBODY = ["yes", "yes, invite them", "yes, save it", "go ahead", "send it", "ok", "sí", "oui", "ja", "نعم"]
 
 
 @pytest.mark.parametrize("said", SOME + EVERYONE)
 def test_a_yes_with_a_guests_name_in_it_is_no_yes_to_the_card(said):
     """In all five languages: the question holds every guest's name, so "yes, Sara" read as a plain yes to it."""
+    assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.CHANGED
+
+
+@pytest.mark.parametrize("said", EVERYONE_AS_SHOWN)
+def test_a_yes_that_names_every_guest_leaves_the_card_up_and_invites_nobody(monkeypatch, said):
+    assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.YES
+    from voxling.core import card_answer
+
+    assert card_answer.SPOKEN_YES is False, "a yes here is no approval: only the card's Yes button invites"
+    monkeypatch.setattr(card_answer, "SPOKEN_YES", True)  # and where a spoken yes may approve, a name is never a yes
     assert A.answer_to_card(said, ASKED, CARD, fresh=True) == A.CHANGED
 
 
@@ -77,8 +89,9 @@ def test_a_plain_yes_to_the_card_is_still_a_yes(said):
 def test_an_ordinary_question_is_judged_as_before():
     assert A.answer_to_card("yes, send it to Sam", "Send an email to Sam", None, fresh=True) == A.YES
     assert A.answer_to_card("yes, Sara", ASKED, None, fresh=True) == A.answer_kind("yes, Sara", ASKED, fresh=True)
-    one = {"kind": "guests", "guests": CARD["guests"][:1]}  # also the only guest's name is not weighed
-    assert A.answer_to_card("yes, Sara", ASKED, one, fresh=True) == A.CHANGED
+    one = {"kind": "guests", "guests": CARD["guests"][:1]}  # the only guest, named: the card stays (eighth review)
+    assert A.answer_to_card("yes, Sara", ASKED, one, fresh=True) == A.YES
+    assert A.answer_to_card("yes, Omar", ASKED, one, fresh=True) == A.CHANGED
 
 
 @pytest.mark.parametrize("said", ["yes, just Sara", "yes, invite Sara", "yes, Sara", "yes, send it to Sara", "oui, Sara"])
