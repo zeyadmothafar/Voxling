@@ -102,7 +102,7 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
 
 
 _KEY_SHAPES = re.compile(r"(sk-[A-Za-z0-9_\-*.]{6,}|gsk_[A-Za-z0-9*.]{6,}|AIza[0-9A-Za-z_\-*.]{8,}"
-                         r"|\bAQ\.[0-9A-Za-z_\-*.]{8,}|Bearer\s+\S+)")
+                         r"|\bAQ\.[0-9A-Za-z_\-*.]{8,}|vox_[0-9A-Za-z]{34,}|Bearer\s+\S+)")
 
 
 def _scrub(text: str, *secrets: str | None) -> str:
@@ -217,7 +217,12 @@ def _error_detail(resp: httpx.Response) -> tuple[str, str]:
 
 
 def _http_error(label: str, model: str, resp: httpx.Response, key: str) -> ProviderError:
+    from ..core import service as voxling
+
     status = resp.status_code
+    ours = voxling.problem(resp.content, status)
+    if ours is not None:
+        return ours
     detail, _ = _error_detail(resp)
     detail = _scrub(" ".join(detail.split()), key)
     service = marked(label)
@@ -278,15 +283,19 @@ def _network_error(label: str, exc: Exception) -> ProviderError:
     )
 
 
-async def _post(client: httpx.AsyncClient, url: str, label: str, **kwargs: Any) -> httpx.Response:
-    """POST with one quick retry when the connection itself failed (not on timeouts)."""
+async def _post(client: httpx.AsyncClient, url: str, label: str, *, key: str = "", **kwargs: Any) -> httpx.Response:
+    """POST with one quick retry when the connection itself failed (not on timeouts). With a Voxling key only when it could
+    not be made: a recording that may have arrived would count twice."""
+    from ..core import service
+
+    again = httpx.ConnectError if service.is_voxling_key(key) else httpx.TransportError
     for attempt in (1, 2):
         try:
             return await client.post(url, **kwargs)
         except httpx.TimeoutException as exc:
             raise _network_error(label, exc) from None
         except httpx.TransportError as exc:
-            if attempt == 2:
+            if attempt == 2 or not isinstance(exc, again):
                 raise _network_error(label, exc) from None
         except httpx.HTTPError as exc:
             raise _network_error(label, exc) from None
@@ -409,8 +418,10 @@ class GeminiTranscription:
     vendor = "gemini"
 
     def __init__(self, model: str, key: str, base_url: str, *, client: httpx.AsyncClient | None = None) -> None:
+        from ..core import service as voxling
+
         self.model = (model or DEFAULT_MODELS["gemini"]).removeprefix("models/")
-        base = base_url.rstrip("/")
+        base = voxling.base(key, base_url).rstrip("/")
         self.base_url = base if re.search(r"/v\d+\w*$", base) else base + "/v1beta"
         self.label = LABELS["gemini"]
         self.last_ms = 0.0
@@ -458,16 +469,22 @@ class GeminiTranscription:
             pass
 
     async def transcribe(self, pcm: bytes, rate: int, language: str | None = None) -> str:
+        from ..core import service
+
+        with service.own_words(self._key):
+            return await self._transcribe(pcm, rate, language)
+
+    async def _transcribe(self, pcm: bytes, rate: int, language: str | None = None) -> str:
         if _too_short(pcm, rate):
             return ""
         wav = pcm_to_wav(pcm, rate)
         lang = _language(language)
         url = f"{self.base_url}/models/{self.model}:generateContent"
         t0 = time.perf_counter()
-        resp = await _post(self._http(), url, self.label, headers=self._headers(), json=self._payload(wav, lang))
+        resp = await _post(self._http(), url, self.label, key=self._key, headers=self._headers(), json=self._payload(wav, lang))
         if resp.status_code == 400 and self._thinking and "thinking" in resp.text.lower():
             self._thinking = False  # this model does not take a thinking level
-            resp = await _post(self._http(), url, self.label, headers=self._headers(), json=self._payload(wav, lang))
+            resp = await _post(self._http(), url, self.label, key=self._key, headers=self._headers(), json=self._payload(wav, lang))
         self.last_ms = (time.perf_counter() - t0) * 1000.0
         if resp.status_code >= 400:
             if resp.status_code == 400 and "api key" in resp.text.lower():
@@ -678,8 +695,8 @@ def _plan(spec: str, settings: Settings, secrets: SecretStore | None) -> tuple[s
     if vendor not in DEFAULT_MODELS:
         return vendor, model, "", "", fmt('The voice setting "{setting}" is not one Voxling knows.', setting=wanted)  # tr: a status line in Settings > Voice; {setting} is a setting value
     model = model or DEFAULT_MODELS[vendor]
-    base = _base_url(settings, vendor)
     key = _secret(secrets, vendor)
+    base = _base_url(settings, vendor)
     if vendor == "openai-compatible":
         if not base:
             return vendor, model, key, base, N_("Voice is set to your own speech server, but its address is not set.")  # tr: a status line in Settings > Voice

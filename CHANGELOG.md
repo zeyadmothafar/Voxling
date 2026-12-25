@@ -13,6 +13,21 @@ draft releases.
 
 ### Added
 
+- **A Voxling key: one key for everything.** Subscribe, get a key by email,
+  paste it, and Voxling works, with no Google or OpenAI account of your own.
+  "Voxling key" is the first choice in Settings > Your key and in the first
+  setup. Voxling checks the key before it saves it, and shows your plan, how
+  much of this month's allowance is used, the day it starts again, and a button
+  to manage the subscription (the link comes by email). When the allowance is used up, the plan is off or
+  the key is wrong, it says so in plain words. It never uses another key
+  instead. Your own key keeps working exactly as before. Voxling keeps the key
+  to itself: it sends it to no other service or address, hides it from what the
+  assistant reads, types it nowhere, and runs no command that reads your saved
+  passwords, also when everything is allowed. In a conversation with a Voxling
+  key it answers from what it knows and offers to open a web search for what
+  changes, such as news and prices; Settings says so. No request that may
+  have counted in your month is sent a second time by itself. Voxling's service is
+  not online yet, so there are no Voxling keys to buy so far.
 - **Invite people by name.** "Create an event called Budget review on Friday
   at 7 pm and invite Sara and omar at example dot com": Voxling takes an
   address you gave as it is, looks a name up in your own people list

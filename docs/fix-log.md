@@ -13,6 +13,169 @@ updated.
 
 ---
 
+## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; not merged. Whole suite, in
+eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card
+(`tests/test_gpu_capture.py`), which this branch does not touch; that file passes alone. The fifth is `test_skills_apps`
+(`apps.install`), which also fails on `main`.
+Nothing was tried against a real service: none is online.
+
+**What was wrong.**
+- With a Voxling key, planning a task, checking the screen and turning speech into text still sent a request again when its connection was
+  cut. It may have arrived, and both would count in the person's month. Steps of a job were already sent once.
+- An answer of "busy" was asked again, by the job worker too. It may also have counted.
+- The new waits for a screen job (the video that looked frozen, below) ask the screen model again after 30 seconds, and the last check
+  after 8. With a Voxling key both would count.
+- After an answer that took too long, a subscriber read "Voxling could not use your subscription key". The words "Settings > Your key" in
+  the hint were taken for the reason.
+- A key with its last few characters cut off, or broken over two lines, was not hidden from the assistant any more.
+
+**What changed.**
+- **One rule for every way to a model** (`service.may_send_again`): with a Voxling key a request goes out again only when it surely counted
+  nothing: the connection could not be made at all, or it was turned away for coming too fast. Otherwise the person reads what happened
+  and can ask again. Another model does not take over such a step either. With a key of your own nothing changes.
+- **A screen job with a Voxling key asks once.** The last check waits 16 seconds for its one answer instead of asking twice.
+- **What a subscriber reads** (`core/branding.py`) goes by what happened, and by the hint only when that says nothing: "Voxling's service did
+  not answer in time."
+- **The key filter** (`core/redact.py`) hides a key from 34 characters on, and a whole key that is broken over two or three lines. File names and
+  names in code stay as they are.
+
+**Tests:** `tests/test_voxling_key_safety.py`. Each fix was taken out again in a copy to see that a test fails without it.
+
+---
+
+## 2026-12-25: The Voxling key filter also hid ordinary file names (third review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. Whole suite, in eight parts at the
+same time: 16,690 passed, 41 skipped, 3 failed. Two of the three open real Word and Excel windows and pass alone. The third is
+`test_skills_apps` (`apps.install`), which also fails on `main`.
+Nothing was tried against a real service: none is online.
+
+**What was wrong.** To keep a Voxling key from the assistant and from the log, the app took out `vox_` and any twelve or more letters
+or digits after it. So `C:\audio\vox_transcription.wav` reached the assistant as `C:\audio\[redacted].wav`, and it could not open the
+file. That also happened to people with a key of their own.
+
+**What changed.**
+- **Only a whole key is hidden** (`core/redact.py`, and the same for messages about speech in `voice/stt.py`): `vox_` and exactly as many
+  letters and digits as a real key has. File names, names in code and a key that is cut off stay as they are. A whole key is still found
+  wherever it stands, as in the second review.
+- **With a Voxling key two more things are not sent twice.** A step of a job whose connection was cut on the way is not sent again: it may
+  have arrived, and both would count in the person's month. The job then stops and says so. A connection that could not be made at all
+  is still tried once more, since nothing was sent. And when a conversation comes back after a drop, the app no longer opens a new one
+  beside the old one: it waits up to 4 seconds for the old one, closes it, and only then starts a new one. With a key of your own
+  nothing changes.
+- **Settings > Your key says what a plan leaves out**: Voxling does not look facts up on the web by itself during a conversation. It said
+  "covers everything" before.
+
+**Corrected later:** this entry said that an answer of "busy" may be asked again because it counts nothing. It may have counted. And a key
+that is cut off is hidden again; see the entry above for both.
+
+**Tests:** `tests/test_voxling_key_safety.py`, `tests/test_subscriber_branding.py`. Each fix was taken out again in a copy to see that a test
+fails without it.
+
+---
+
+## 2026-12-25: A Voxling key on a line of its own was not hidden from the assistant (second review)
+Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. Whole suite, in eight parts: 16,664 passed, 63 skipped,
+2 failed (a real-Word test, because Word was open just then; it passes alone; and `test_skills_apps`, `apps.install`, which
+depends on the order of the files, as before). Nothing was tried against a real service: none is online.
+
+**What was wrong.** The app takes a Voxling key out of every text that goes to a model. It looked for the key at the start of a
+word. By then the text is inside JSON, where a new line is written as a backslash and the letter n, so a key at the start of a line,
+as in the email that brings it, looked like the middle of a word and stayed in. The rule for logs and saved errors had the same gap.
+
+**What changed.**
+- Both rules (`core/redact.py`) now find the key wherever it stands. Tried after an empty line, after a tab, in a file path, in a web
+  address, right after another letter, and in JSON inside JSON, in each of the ways to a model.
+- **With a Voxling key nothing is sent a second time beside the first.** For a slow answer the app asks again and takes whichever comes
+  first, and both could count in the person's month. So a slow step of a job, and a slow look at
+  the screen, are now waited for. With a key of your own nothing changes.
+- **A conversation with a Voxling key asks for no web search of its own and no longer thinking**, which the service does not have. The
+  assistant says that what it knows may be out of date and offers to open a web search. The switch for it is not shown in Settings.
+
+**Tests:** `tests/test_voxling_key_safety.py`, `tests/test_voxling_key_ui.py`. Each fix was taken out again in a copy to see that a
+test fails without it.
+
+---
+
+## 2026-12-25: The Voxling key after an independent review: where the key goes, and what a subscriber reads
+Status: Fixed in the code, on branch `claude/voxling-key-app`; not merged. The review also covered the service itself; those fixes
+are in its private repository. Whole suite, in eight parts: 16,645 passed, 62 skipped, 1 failed
+(`test_skills_apps`, `apps.install`, which depends on the order of the files, as before). Nothing was tried against a real
+service: none is online.
+
+**Asked.** "Make sure no one that's a technical expert can do a workaround and steal from our keys that we sell."
+
+**What was wrong in the app, and what changed.**
+- **The settings file could send the key anywhere.** `base_urls.voxling` took any https address, and any program can write that
+  file. Now only voxling.app and its parts over https, or this PC, count. Another address is not used, and Settings > Your key
+  says so.
+- **A Voxling key pasted in another service's field was sent there** to be checked. It is now neither sent nor saved, and the
+  field says where it belongs. One that was saved as another service's key earlier is not read.
+- **Messages named the company behind it** when no answer came in time, or when a page of something in between (HTML) came back.
+  Nine kinds of call were tried with seven such pages and with no answer; where a Voxling key was used, every message now has
+  Voxling's own words (`service.own_words`). A person with a key of their own still reads which service it was.
+- **"Manage subscription" opened the customer's page straight away**, so whoever had the key could see invoices and cancel the
+  plan. The service now emails the link to the address of the subscription, and the app says so. The app never gets the link.
+- **The app was told the allowance in money** to work out the share. It now gets the share only.
+- **Commands that read saved passwords** (the Windows functions, the password vault, the PowerShell modules and programs for it)
+  are refused in every mode, also with "Allow everything" and when typed into a terminal. `cmdkey /list` shows names only and
+  still asks, also with "Allow everything".
+- **The assistant could read a Voxling key aloud** when one was in a window, a file or the clipboard. Text on its way to a model now
+  has the key taken out, and Voxling types it nowhere. **Left open:** a key that shows in a *picture* of the screen cannot be found
+  this way. A command that hides its words (joined from pieces, or in a script file) gets past the list of refused ones: it asks
+  first, but **not with "Allow everything" on**, where it runs. A Voxling key it prints is still taken out before the model reads
+  it, unless the command hides that too. A program running as the same Windows user can read what Credential
+  Manager holds, for this app as for any other.
+
+**Not a fault:** "the live conversation follows redirects". It did not, and no other call did; there is now a test for all of them.
+
+**Tests:** `tests/test_voxling_key_safety.py` (new), `tests/test_voxling_key_ui.py`, `tests/test_voxling_service.py`. Each fix was
+taken out again in a copy to see that a test fails without it.
+
+---
+
+## 2026-12-25: A Voxling key: one key by subscription, for everything
+Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `e605e8a` merged in); not merged. **Voxling's service is not online yet**, so no key works
+today, and this has never been tried against the real one. Whole suite, in eight parts at the same
+time: 16,529 passed, 54 skipped, 2 failed. The two: a real-Word test, which passes alone, and `test_skills_apps`
+(`apps.install`), which fails when its file runs before the one that loads every skill, as before.
+
+**Asked.** "The installable versions should have an option to use a Voxling key, this is the way I will commercialize this
+product." Until now a Voxling key could be saved, but nothing answered to it: calls still needed the person's own key, and the
+plan was a placeholder.
+
+**What changed.**
+- **The key decides where a call goes** (`core/service.py`, new). `service.base(key, own)` gives Voxling's address for a key that
+  starts with `vox_` and the usual one for any other, so a Voxling key cannot reach another service, and a person's own key cannot
+  reach Voxling. All nine kinds of call go through it. The address is `https://api.voxling.app`; `base_urls.voxling` in
+  settings.json can replace it for tests (only by another part of voxling.app or this PC, see above).
+- **The engine sees a view of the settings and keys** (`engine_settings`, `engine_secrets`) while a Voxling key is saved: the
+  choices are the app's own defaults, the dollar limits are off (the plan has an allowance), and no other AI key is there to fall
+  back on. The user's own settings and keys stay as they are and count again when the Voxling key is removed. A skill that saves
+  the settings saves the user's own, not the view.
+- **"Voxling key" is first** in Settings > Your key and on the key step of setup. A pasted key is checked before it is saved; a
+  wrong one is not saved and the field says what to do. The page shows the plan, the share used, the day it starts again and
+  Manage subscription. The panel shows a strip with that button when the allowance is used up, the plan is off or the key is not
+  known.
+- **Every refusal has one plain sentence**, in five languages. A conversation that the service ends says why and is not started
+  again by itself; "busy" is tried again.
+- **The questions before a video summary and before a picture** named another company's key, also to a subscriber. They now say
+  Voxling and the allowance.
+- **For people with a key of their own** one label is different: the step of a video summary reads "Summarize the YouTube video".
+  Nothing else changes.
+
+**Found on the way.**
+- The strict translation check does not notice when Arabic's plural forms (`#few`, `#two` ...) are missing: a clean-up of unused
+  entries took them out and the check still passed. They were put back; the check itself is as it was. **Open.**
+- The log of the live connection's handshake, which would hold the key, was switched off in a way that a library setting up
+  Python's logging undoes. It now stays off. The app's own log never showed a key: every line is cleaned before it is written.
+- `test_skills_apps` (`apps.install`) still fails alone, as before this change.
+
+**Tests:** `tests/test_voxling_service.py` (every kind of call, against a stand-in on this PC) and `tests/test_voxling_key_ui.py`. No
+real key or network.
+
+---
+
 ## 2026-12-25: "Open a video and make it full screen" was done, and then Voxling looked frozen
 Status: Fixed, merged into main in `4018f31` and pushed (not tried by voice on a real full-screen video). Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Whole suite: 16,433 passed
 and 2 failed, both settled (under "Tests").
@@ -67,8 +230,6 @@ in a browser of our own, but it could not be confirmed that the page was full sc
 hold either way. Why the internet dropped just then is not
 known (a video that starts loading is a guess). Found on the way and left alone: `ScreenCapture.wait_change` calls
 `gpu_capture._qpc_frequency`, which is gone since `56371a9`, so a job always waits the full 0.35 s after a step.
-
----
 
 ---
 

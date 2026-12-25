@@ -23,7 +23,7 @@ from voxling.brain.providers.base import error_detail, new_client, read_key
 from voxling.brain.providers.catalog import split_spec
 from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from voxling.brain.providers.openai_provider import DEFAULT_BASE_URL as OPENAI_URL
-from voxling.core import private
+from voxling.core import branding, private, service
 from voxling.core.redact import scrub
 from voxling.core.text import N_, fmt
 
@@ -58,6 +58,7 @@ class _Generation:
     destinations: tuple[Path, ...]
     create_folder: bool
     prompts: tuple[str, ...]
+    label: str = ""  # who makes them, as the user reads it
 
     @property
     def destination(self) -> Path:
@@ -71,6 +72,8 @@ def _no_key(provider: str) -> str:
 
 
 def _provider(args: dict[str, Any], ctx: SkillContext) -> str:
+    if service.is_voxling_key(read_key(ctx.secrets, "gemini")):
+        return "gemini"  # a subscription has one image service, whatever was asked for
     requested = args.get("provider") or ""
     if requested:
         if requested not in _MODELS:
@@ -84,6 +87,11 @@ def _provider(args: dict[str, Any], ctx: SkillContext) -> str:
             if provider in _MODELS and read_key(ctx.secrets, provider):
                 return provider
     raise Refused(_no_key(requested))
+
+
+def _label(provider: str, key: str | None) -> str:
+    """The service's name; for a Voxling subscriber simply "Voxling" (core.branding)."""
+    return branding.PUBLIC_NAME if service.is_voxling_key(key) else _LABELS[provider]
 
 
 def _image_name(number: int = 0) -> str:
@@ -152,7 +160,8 @@ def _plan(args: dict[str, Any], ctx: SkillContext) -> _Generation:
     provider = _provider(args, ctx)
     if any(scrub(p) != p for p in prompts):
         raise Refused(_PRIVATE_PROMPT)
-    return _Generation(provider, destinations, create_folder, tuple(prompts))
+    return _Generation(provider, destinations, create_folder, tuple(prompts),
+                       _label(provider, read_key(ctx.secrets, provider)))
 
 
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
@@ -170,29 +179,38 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         plan = args.get("_generation") or _plan(args, ctx)
     except Refused as exc:
         return Risk("deny", exc.message, "network")
+    voxling = plan.label == branding.PUBLIC_NAME
     first = " ".join(plan.prompts[0].split())
     shown = first if len(first) <= 160 else first[:157] + "..."
+    if voxling and len(plan.prompts) > 1:
+        return Risk("confirm", fmt("Make {n} images with Voxling? They use some of this month's allowance. "
+                                   "The first: \"{prompt}\"", n=len(plan.prompts), prompt=shown), "network")
+    if voxling:
+        return Risk("confirm", fmt("Make this image with Voxling? It uses some of this month's allowance. "
+                                   "\"{prompt}\"", prompt=shown), "network")
     if len(plan.prompts) > 1:
         return Risk("confirm", fmt("Make {n} images with {provider}? Image generation may use paid API credit. "
-                                   "The first: \"{prompt}\"", n=len(plan.prompts), provider=_LABELS[plan.provider],
+                                   "The first: \"{prompt}\"", n=len(plan.prompts), provider=plan.label,
                                    prompt=shown), "network")
     return Risk("confirm", fmt("Send this image prompt to {provider}? Image generation may use paid API credit. "
-                               "\"{prompt}\"", provider=_LABELS[plan.provider], prompt=shown), "network")
+                               "\"{prompt}\"", provider=plan.label, prompt=shown), "network")
 
 
 def _describe(args: dict[str, Any]) -> str:
     plan = args.get("_generation")
     if plan and len(plan.prompts) > 1:
-        return f"Generate {len(plan.prompts)} images with {_LABELS[plan.provider]} and save them in {plan.destination.parent}."
+        return f"Generate {len(plan.prompts)} images with {plan.label} and save them in {plan.destination.parent}."
     if plan:
-        return f"Generate one image with {_LABELS[plan.provider]} and save it as {plan.destination}."
+        return f"Generate one image with {plan.label} and save it as {plan.destination}."
     return "Generate images and save them as PNG files."
 
 
-def _error(status: int, content: bytes, provider: str) -> Refused:
+def _error(status: int, content: bytes, label: str) -> Refused:
+    ours = service.problem(content, status)
+    if ours is not None:
+        return Refused(service.sentence(ours))
     detail, code = error_detail(content)
     reason = f"{code} {detail}".casefold()
-    label = _LABELS[provider]
     if status in (401, 403) or "api_key_invalid" in reason or "api key not valid" in reason:
         return Refused(fmt("{provider} denied image access. Check your API key and project permissions.", provider=label))
     if status in (402, 429) or code == "insufficient_quota":
@@ -234,7 +252,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
         body = {"model": model, "prompt": prompt, "n": 1, "output_format": "png", "size": _SIZES[ratio],
                 "quality": "medium"}
     else:
-        url = f"{GEMINI_URL}/interactions"
+        url = f"{service.base(key, GEMINI_URL)}/interactions"  # a Voxling key: Voxling's service
         headers = {"x-goog-api-key": key, "Api-Revision": "2026-05-20"}
         body = {"model": model, "input": prompt, "store": False,
                 "response_format": {"type": "image", "mime_type": "image/png", "aspect_ratio": ratio,
@@ -254,7 +272,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
     except httpx.HTTPError:
         raise Refused(N_("Voxling lost its connection to the image service. Check before requesting another image.")) from None
     if not 200 <= status < 300:
-        raise _error(status, bytes(content), provider)
+        raise _error(status, bytes(content), _label(provider, key))
     _book(provider, model)
     try:
         payload = json.loads(content)
@@ -371,9 +389,11 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             sizes.append(result)
     if not saved:
         return _fail(problems[0] if problems else _NO_IMAGE)
-    label = _LABELS[plan.provider]
+    label = plan.label
     data = {"path": saved[0], "paths": saved, "provider": plan.provider, "model": _MODELS[plan.provider],
             "width": sizes[0][0], "height": sizes[0][1]}
+    if label == branding.PUBLIC_NAME:
+        del data["provider"], data["model"]
     if args.get("open_in") == "paint":
         from .draw import _launch_paint
 

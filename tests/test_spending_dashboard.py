@@ -212,33 +212,30 @@ def test_the_csv_never_starts_a_cell_like_a_formula():
 
 
 def status(**kw) -> S.SubscriptionStatus:
-    base = dict(plan="Everyday", used_usd=36.58, allowance_usd=59.0, resets_on=date(2027, 1, 1),
-                manage_url="https://billing.example.test/portal")
+    base = dict(plan="Everyday", used_share=0.62, resets_on=date(2027, 1, 1), can_manage=True)
     base.update(kw)
     return S.SubscriptionStatus(**base)
 
 
 def test_a_status_says_the_share_used_and_what_is_left():
     st = status()
-    assert st.used_percent == 62 and st.left_usd == pytest.approx(22.42)
-    assert status(used_usd=0.001).used_percent == 1 and status(used_usd=0).used_percent == 0
-    assert status(used_usd=58.99).used_percent == 99 and status(used_usd=80).used_percent == 100
-    assert S.hours_left(st, 2.0) == pytest.approx(11.21) and S.hours_left(st, None) is None
-    assert st.portal == "https://billing.example.test/portal"
-    assert status(manage_url="http://billing.example.test/").portal == ""
-    assert status(manage_url="javascript:alert(1)").portal == ""
+    assert st.used_percent == 62
+    assert status(used_share=0.001).used_percent == 1 and status(used_share=0).used_percent == 0
+    assert status(used_share=0.999).used_percent == 99 and status(used_share=1).used_percent == 100
+    assert S.hours_left(st, 0.02) == pytest.approx(19) and S.hours_left(st, None) is None and S.hours_left(st, 0) is None
+    assert not [f for f in vars(st) if "usd" in f or "url" in f], "no dollars and no link to the account"
 
 
 def test_the_backends_reply_is_read_defensively():
-    st = S.SubscriptionStatus.from_json({"plan": "Light", "used_usd": "4.5", "allowance_usd": 19, "resets_on": "2027-01-15",
-                                         "active": True, "manage_url": "https://x.example.test/p",
+    st = S.SubscriptionStatus.from_json({"plan": "Light", "used_percent": "24", "resets_on": "2027-01-15",
+                                         "active": True, "can_manage": True,
                                          "by_kind": {"conversation": 0.2, "image": "bad"}})
-    assert st is not None and st.plan == "Light" and st.used_usd == 4.5 and st.resets_on == date(2027, 1, 15)
+    assert st is not None and st.plan == "Light" and st.used_percent == 24 and st.can_manage and st.resets_on == date(2027, 1, 15)
     assert dict(st.by_kind) == {"conversation": 0.2}
     assert S.SubscriptionStatus.from_json({"plan": ""}) is None
     assert S.SubscriptionStatus.from_json(["nope"]) is None
-    odd = S.SubscriptionStatus.from_json({"plan": "Heavy", "used_usd": float("nan"), "resets_on": "soon", "active": False})
-    assert odd.used_usd == 0 and odd.resets_on is None and not odd.active
+    odd = S.SubscriptionStatus.from_json({"plan": "Heavy", "used_percent": float("nan"), "resets_on": "soon", "active": False})
+    assert odd.used_share == 0 and not odd.can_manage and odd.resets_on is None and not odd.active
 
 
 def test_who_is_a_subscriber_comes_from_the_saved_voxling_key():
@@ -464,7 +461,7 @@ def test_private_mode_says_amounts_are_still_counted(ui, sample):
 
 
 def test_a_subscriber_sees_the_allowance_and_no_dollars(ui, sample):
-    st = status(used_usd=5.9)
+    st = status(used_share=0.1)
     ctx, sub = ui.make(subscriber=True, st=st, theme="dark",
                        limits=(("spend_limit_day", 1.0),))
     win = ui.window(ctx, sub)
@@ -475,16 +472,6 @@ def test_a_subscriber_sees_the_allowance_and_no_dollars(ui, sample):
     assert "Resets on 1 January 2027." in win.left_words.text()
     assert re.search(r"About 6 hours of conversation left at your usual pace\.", win.left_words.text())
     assert win._manage_holder.isVisibleTo(win)
-    opened: list[str] = []
-    from voxling.ui import widgets as W
-
-    W_open = W.open_url
-    W.open_url = opened.append  # type: ignore[assignment]
-    try:
-        win.manage.click()
-    finally:
-        W.open_url = W_open  # type: ignore[assignment]
-    assert opened == ["https://billing.example.test/portal"]
     shares = {r[0]: r[2] for r in win.kinds.rows}
     assert shares["Conversations"] == "9%" and all(v.endswith("%") for v in shares.values())
     assert not win.limits_box.isVisibleTo(win)
