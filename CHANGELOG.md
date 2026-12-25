@@ -323,6 +323,9 @@ draft releases.
 
 ### Fixed
 
+- **An empty sum no longer breaks a conversation.** When a step found a number
+  that is none, such as the average of an empty column, the message about it
+  could not be read, and the conversation could end. It is now sent as empty.
 - **A job ends when its result is seen, also when the internet drops.** "Open
   a video and make it full screen" was done, and then Voxling looked frozen:
   the connection was gone for 20 seconds, and the last check of the job waited

@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import logging
+import math
 import re
 import threading
+from collections.abc import Mapping
+from typing import Any
 
 MARK = "[redacted]"
 MIN_SECRET_LEN = 8  # shorter values are not keys and would scrub ordinary words
@@ -80,6 +84,26 @@ def hide_voxling_keys(text: str) -> str:
     """Text on its way to a model (JSON too), without any Voxling key in it: one that was in a window, a file or the clipboard
     must not be said aloud or typed somewhere. A key in a picture of the screen can't be found this way."""
     return _WRAPPED_KEY.sub(_wrapped, _VOXLING_KEY.sub(MARK, text)) if "vox_" in text else text
+
+
+def _finite(node: Any) -> Any:
+    if isinstance(node, float) and not math.isfinite(node):
+        return None
+    if isinstance(node, Mapping):
+        return {("null" if isinstance(k, float) and not math.isfinite(k) else k): _finite(v) for k, v in node.items()}
+    return [_finite(v) for v in node] if isinstance(node, (list, tuple)) else node
+
+
+def json_for_model(obj: Any, **how: Any) -> str:
+    """A request to a model, without any Voxling key in it, that every service can read: Python writes NaN and Infinity for a
+    number that is none (an empty sum in a sheet), and that is no JSON. It becomes null, as it does in a browser."""
+    try:
+        text = json.dumps(obj, allow_nan=False, **how)
+    except ValueError as exc:
+        if "circular" in str(exc).lower():
+            raise
+        text = json.dumps(_finite(obj), allow_nan=False, **how)
+    return hide_voxling_keys(text)
 
 
 # Payment card numbers: 13 to 19 digits, optionally grouped by single spaces or

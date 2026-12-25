@@ -50,7 +50,7 @@ import time
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from ...core.redact import hide_voxling_keys
+from ...core.redact import json_for_model
 from ...core import service
 from ...core.text import N_, fmt
 from ...core.types import ProviderError
@@ -253,7 +253,7 @@ def _duration(value: Any) -> float | None:
 
 
 def _dumps(obj: Any) -> str:
-    return hide_voxling_keys(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str))
+    return json_for_model(obj, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _clip(text: str, limit: int = 200) -> str:
