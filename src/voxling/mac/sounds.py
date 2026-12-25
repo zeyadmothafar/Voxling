@@ -42,7 +42,8 @@ class Sounds:
         self._dropping = False
         self._clean = False  # ... and over: what comes next goes on with the answer
         self._asked_at: float | None = None  # asked to finish the answer it cut
-        self._late_until = 0.0
+        self._late_until = 0.0  # the service may still notice a sound that is over here
+        self._words_until = 0.0  # ... or still say what it heard in it
 
     # -------------------------------------------------------------- the microphone
 
@@ -63,6 +64,7 @@ class Sounds:
         if asked is not None:  # another sneeze: what was to be finished still is
             self._cut, self._heard, self._unheard = True, heard, unheard
         self.waits, self._began, self._loud_at = True, now, now
+        self._noticed = g.service_hears  # somebody was speaking already when the voice began
         self._was_open = g.answering and asked is None
         return True
 
@@ -86,18 +88,27 @@ class Sounds:
             if self.waits:
                 self._noticed = self._noticed or bool(ev.active)
                 self._ended_at = None if ev.active else now
-            elif ev.active and now < self._late_until and self.guide.voice_queued() and self.guide.hold_voice():
-                # It hears the sound after all, while the voice already goes on: the same sound once more.
-                self.clear()
-                self.waits = self._noticed = True
-                self._began = self._loud_at = now
-                self._was_open = self.guide.answering
+            elif ev.active:
+                self._again(now)
             return None
         if kind in ("usage", "ready"):
             return None
-        if self.waits:
+        if kind == "transcript_in" and not ev.text.strip() and not self._text.strip():
+            return None  # the end of the line before the sound
+        if self.waits or (kind == "interrupted" and self._again(now)):
             return self._while_waiting(ev, now)
         return self._after(ev, now)
+
+    def _again(self, now: float) -> bool:
+        """The service notices the sound after all, while the voice already goes on: the same sound once more."""
+        g = self.guide
+        if now >= self._late_until or not g.voice_queued() or not g.hold_voice():
+            return False
+        self.clear()
+        self.waits = self._noticed = True
+        self._began = self._loud_at = now
+        self._was_open = g.answering
+        return True
 
     def _while_waiting(self, ev: LiveEvent, now: float) -> list[LiveEvent] | None:
         kind = ev.kind
@@ -138,9 +149,8 @@ class Sounds:
 
     def _after(self, ev: LiveEvent, now: float) -> list[LiveEvent] | None:
         kind = ev.kind
-        if kind == "transcript_in" and ev.text.strip():
-            self._drop_until, self._dropping, self._asked_at = 0.0, False, None  # the user goes on
-            return None
+        if kind == "transcript_in":
+            return self._late_words(ev, now)
         if kind in _OUTPUT:
             if self._dropping or (now - self._asked_at < TOO_SOON_S and not self._clean if self._asked_at is not None
                                   else now < self._drop_until):
@@ -151,6 +161,27 @@ class Sounds:
         if kind in ("interrupted", "turn_complete") and (self._dropping or now < self._drop_until):
             self._dropping, self._clean, self._drop_until = False, True, 0.0
             return []
+        return None
+
+    def _late_words(self, ev: LiveEvent, now: float) -> list[LiveEvent] | None:
+        """What the user said, after a sound was taken for no words. It may still be that sound, written down."""
+        if now < self._words_until or self._text:
+            self._text += ev.text
+            line = " ".join(self._text.split())
+            if only_a_sound(line, question=self.guide.asked_something(), over=True, language=self.guide.reply_code()):
+                if ev.final:
+                    self._text = ""
+                return []
+            if not ev.final and may_become_a_sound(line):
+                return []
+            ev = LiveEvent("transcript_in", text=self._text, final=ev.final)
+            cut = self._asked_at is not None  # the answer it was asked to finish is over
+            self.clear()
+            if cut:
+                return [LiveEvent("interrupted"), ev]
+            self.guide.stop_voice()
+            return [ev]
+        self._drop_until, self._dropping, self._asked_at = 0.0, False, None  # the user goes on
         return None
 
     # -------------------------------------------------------------- deciding
@@ -175,9 +206,10 @@ class Sounds:
     def _only_a_sound(self, now: float) -> list[LiveEvent]:
         """No words in it: go on as if it had not been there."""
         noticed, cut, later = self._noticed, self._cut, self._later
-        heard, unheard = self._heard, self._unheard
+        heard, unheard, owed = self._heard, self._unheard, self._was_open
         self.clear()
         self.guide.forget_sound()
+        self._words_until = now + LATE_S
         if not noticed:
             self._late_until = now + LATE_S
             if not cut:
@@ -188,7 +220,7 @@ class Sounds:
         if cut:
             self._asked_at, self._heard, self._unheard = now, heard, unheard
             self.guide.ask(go_on_note(heard, self.guide.question, unheard))
-        elif noticed and not replied:
+        elif noticed and not replied and not owed:
             self._drop_until = now + REPLY_S  # "Bless you!" may still come
         return []
 

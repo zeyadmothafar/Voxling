@@ -524,6 +524,11 @@ class LiveGuide:
         return self._turn_open or self._reply_at is not None
 
     @property
+    def service_hears(self) -> bool:
+        """The service says that somebody is speaking."""
+        return self._remote_speech
+
+    @property
     def question(self) -> str:
         return self._question
 

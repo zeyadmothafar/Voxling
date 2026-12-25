@@ -128,19 +128,13 @@ class Features:
         self.options.clear_once()
         self._update_label()
 
-    def _is_local(self, text):
-        """Whether these words stay on the Mac: a command, or one that is nearly right and gets an explanation."""
+    def _local_kind(self, text):
+        """(a command of the Mac's own, or one that is nearly right and gets an explanation; it is for summaries)."""
         try:
-            return match_local(text, can_resume=self._browser_result is not None) is not None
+            found = match_local(text, can_resume=self._browser_result is not None)
         except (BrowserError, MacActionError):
-            return True
-
-    @staticmethod
-    def _summarizes(text):
-        try:
-            return isinstance(match_local(text), Summaries)
-        except (BrowserError, MacActionError):
-            return False
+            return True, False
+        return found is not None, isinstance(found, Summaries)
 
     def _update_label(self, *_):
         mode = self.mode.currentData()
@@ -149,13 +143,12 @@ class Features:
         hint, _, title, note = MODES[mode]
         title = tr(title) if title else ""
         if assistant:
-            words = self.input.text().strip()
-            local = self._is_local(words)
+            local, summarizes = self._local_kind(self.input.text().strip())
             title = tr("Review") if local else tr("Ask {p}", p=provider)
             note = N_("Typed questions go to {p}. Voice uses {p}. API charges may apply.")
             if local:
                 note = (N_("Voxling reads the pages and sends their text to {p}, after your yes. API charges may apply.")
-                        if self._summarizes(words) else
+                        if summarizes else
                         N_("This typed command stays on your Mac. No photo or screen is sent."))
             elif self.share.isChecked():
                 note = N_("One screenshot goes to {p} with text. Voice shares repeated frames with {p}.")

@@ -69,7 +69,8 @@ def is_windows() -> bool:
     return sys.platform == "win32"
 
 
-_WINEVENTPROC = ctypes.WINFUNCTYPE(
+# A Mac has no WINFUNCTYPE: there this module only has to load, nothing in it is called.
+_WINEVENTPROC = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
     None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD,
 )
 

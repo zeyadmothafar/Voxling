@@ -124,6 +124,101 @@ def test_a_sneeze_that_cut_the_answer_gets_the_rest_of_it_and_no_bless_you(talk)
     talk(steps)
 
 
+def test_a_sneeze_written_down_late_is_still_no_request(talk):
+    async def steps(h, guide):
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("activity", active=False))
+        await until(lambda: "resume" in h.speaker.log)
+        h.backend.push(said("Achoo!"))
+        await asyncio.sleep(.05)
+        assert h.speaker.flushes == 0 and ("final_input", "Achoo!") not in h.events
+
+    talk(steps)
+
+
+def test_words_that_come_late_end_the_old_answer(talk):
+    async def steps(h, guide):
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("interrupted"))
+        h.backend.push(LiveEvent("activity", active=False))
+        await until(lambda: h.backend.texts)  # taken for a sound: asked to go on
+        h.backend.push(said("No, open Notes"))
+        await until(lambda: ("final_input", "No, open Notes") in h.events)
+        assert h.speaker.flushes >= 1 and not guide._turn_open and guide._reply_at is not None
+        h.speaker.is_playing = False
+        h.backend.push(reply("It is five."))
+        h.backend.push(LiveEvent("audio", audio=b"new"))
+        await until(lambda: b"new" in h.speaker.played)
+        assert ("reply", "It is five.") in h.events
+
+    talk(steps)
+
+
+def test_a_service_that_notices_the_cough_late_does_not_end_the_answer(talk):
+    async def steps(h, guide):
+        await until(lambda: "resume" in h.speaker.log)
+        h.backend.push(LiveEvent("interrupted"))  # OpenAI says this before that it hears somebody
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("activity", active=False))
+        await until(lambda: h.backend.texts)
+        assert h.speaker.flushes == 0 and "only a sound" in h.backend.texts[0]
+
+    talk(steps)
+
+
+def quiet(monkeypatch):
+    """A conversation in which nothing is being said yet."""
+    h = Harness(monkeypatch, backend=Backend())
+    h.judge = Judge()
+    monkeypatch.setattr(live, "make_judge", lambda: h.judge)
+    monkeypatch.setattr(live, "SmartDetector", Detector)
+    h.speaker.log = []
+    h.speaker.hold = lambda: h.speaker.log.append("hold") or True
+    h.speaker.resume = lambda: h.speaker.log.append("resume")
+    return h
+
+
+@pytest.mark.parametrize("final", [True, False])
+def test_a_cough_while_the_answer_is_due_costs_neither_the_question_nor_the_answer(monkeypatch, final):
+    for name, value in (("UNNOTICED_S", .12), ("WORDS_S", .2), ("AFTER_S", .05), ("STILL_S", .03)):
+        monkeypatch.setattr(sounds, name, value)
+    h = quiet(monkeypatch)
+
+    async def main():
+        guide = h.guide(language="English")
+        task = asyncio.create_task(guide.run())
+        await h.listening()
+        h.backend.push(LiveEvent("activity", active=False))
+        h.backend.push(LiveEvent("transcript_in", text="Open Notes", final=final))
+        await until(lambda: ("heard", "Open Notes") in h.events)
+        guide._reply_at = guide._reply_at or asyncio.get_running_loop().time()  # an answer is due
+        h.judge.next = ["speech"]
+        h.mic.feed(PCM)
+        await until(lambda: guide._sounds.waits)
+        if not final:
+            h.backend.push(LiveEvent("transcript_in", text="", final=True))  # Gemini ends the line just before it answers
+            await until(lambda: ("final_input", "Open Notes") in h.events)
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("activity", active=False))
+        await until(lambda: not guide._sounds.waits)
+        h.backend.push(reply("You can open it from the Dock."))
+        h.backend.push(LiveEvent("audio", audio=b"answer"))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: h.speaker.played == [b"answer"])
+        guide.stop()
+        await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(main())
+
+
+def test_a_sound_that_began_before_the_voice_is_waited_for_longer(monkeypatch):
+    h = quiet(monkeypatch)
+    guide = h.guide(language="English")
+    guide._speaker, guide._remote_speech = h.speaker, True
+    h.speaker.is_playing = True
+    assert guide._sounds.begin(1.0) and guide._sounds._noticed
+
+
 def test_a_sound_judged_not_to_be_speech_only_pauses(talk):
     async def steps(h, guide):
         await until(lambda: "resume" in h.speaker.log)
