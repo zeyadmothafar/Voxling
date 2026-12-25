@@ -49,6 +49,7 @@ _lock = threading.Lock()
 _answers: dict[str, tuple[float, dict[int, str]]] = {}
 _sealed: dict[str, float] = {}  # cards that a spoken yes approved as their question named them: nothing typed later counts
 _pressed: dict[str, float] = {}  # cards whose own Yes button was pressed, until the skill takes the press (once)
+_approved: dict[str, float] = {}  # the addresses a pressed card named (``approve``), for the gate's look at an event's page
 _cards: dict[str, tuple[float, str, str]] = {}  # a card's token -> (when, the event it is for, the request it is for)
 # What a card that was taken away leaves for the next card of the same event: (when, the request, who was on it, what
 # was typed on it by the words that were said for the guest).
@@ -101,6 +102,26 @@ def pressed(token: str) -> bool:
         spoken = _sealed.get(str(token or "")) if card_answer.SPOKEN_YES else None
     now = time.monotonic()
     return any(when is not None and now - when <= KEEP_S for when in (got, spoken))
+
+
+def approve(addresses: Any) -> None:
+    """The skill, at ``guests.settle``: these addresses were on a card whose Yes button was pressed. For the gate's second
+    lock (``guest_field.strangers``): an event's page that holds such an address may be saved by a job that goes on from
+    where the skill stopped. Kept as long as a press is (``KEEP_S``), for this run of the app only."""
+    now = time.monotonic()
+    with _lock:
+        _old(_approved, now)
+        for address in addresses or ():
+            if str(address or "").strip():
+                _approved[str(address).strip().casefold()] = now
+
+
+def approved() -> set[str]:
+    """The addresses that a pressed guest card named, a short while ago."""
+    now = time.monotonic()
+    with _lock:
+        _old(_approved, now)
+        return set(_approved)
 
 
 def take(token: str) -> dict[int, str]:
@@ -203,6 +224,7 @@ def forget() -> None:
         _cards.clear()
         _sealed.clear()
         _pressed.clear()
+        _approved.clear()
         _known.clear()
 
 
@@ -343,6 +365,6 @@ def seconds(request: Any, usual: float) -> float:
     return max(float(usual), TIMEOUT_S) if of(request) is not None else float(usual)
 
 
-__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "belongs", "carried", "drop", "for_history", "forget",
+__all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "approve", "approved", "belongs", "carried", "drop", "for_history", "forget",
            "kept_out", "mask", "new_token", "of", "peek", "press", "pressed", "put", "remember", "seal", "seconds", "take",
            "withdraw"]

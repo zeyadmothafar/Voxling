@@ -1898,9 +1898,13 @@ async def edit(plan_: dict[str, Any], start: datetime, title: str) -> Edited:
                      "sent" if page.emailed else "not sent" if page.asked else "not asked", page.hands.told())
             return out
         except ch.Stuck as exc:
+            from . import guests
+
+            # What was typed in the guests field and never became a guest is taken out: no half-added guest stays.
+            taken = guests.leave_nothing_typed(page)
             log.info("google calendar: change: stuck after %.1f s, the page %s; %s", time.monotonic() - t0,
                      "was left open" if "page is open" in page.stands else "was not changed", page.hands.told())
-            return Edited("stuck", str(exc), page.done, page.emailed, page.asked, page.stands, final=page.final)
+            return Edited("stuck", str(exc) + taken, page.done, page.emailed, page.asked, page.stands, final=page.final)
 
     return await _with_hands(work)
 

@@ -148,20 +148,17 @@ def test_a_guest_who_is_there_already_saves_and_sends_nothing(monkeypatch):
 # =========================================================================== when the page does not do it
 
 
-def test_an_address_that_stays_text_is_not_saved_and_the_job_goes_on_from_the_open_page(monkeypatch):
+def test_an_address_that_stays_text_is_not_saved_and_is_taken_out_again(monkeypatch):
     page = page_of(guest_way="none")
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and out["error"] == ch.NOT_CHANGED and the_event(page).people == () and not page.emails, out
     assert "save" not in page.pressed and page.form is not None  # its page is open, not saved
     text = out["summary"]
     assert "did not become a guest" in text and "Nothing was saved, and no email was sent" in text
-    # The fallback gets the event, where its page stands and each step. Google's question about the email is never its to
-    # answer, and the user's yes does not go with it: that was a yes to this skill's own question.
-    for part in ("screen_job", "the event dummy event on Friday 1 January 2027 at 19:00",
-                 "its own page is open and NOT saved, with the address typed in the guests field and not added",
-                 "do not open the event a second time", "add the guest sam@example.com", "type the address ONCE",
-                 "press Enter once only when no list is open under the field", "click Save once", "do NOT answer it"):
-        assert part in text, part
+    # Until the fifth review of 25 Dec 2026 a screen job went on from this page and typed the address a second time. No
+    # job adds a guest now (the gate refuses it): what was typed is taken out again, and the guest is said as not added.
+    assert "took it out of the guests field again" in text and f"NOT added: {SAM}" in text
+    assert "screen_job" not in text and "add the guest" not in text and "type the address" not in text
     assert "click Send" not in text and "The user has said yes already" not in text
     assert consent.take("In Google Calendar, the event dummy event on Friday") is None
 
@@ -172,14 +169,15 @@ def test_enter_is_never_pressed_when_the_focus_is_not_in_the_guests_field(monkey
     monkeypatch.setattr(page, "leave", lambda item: None)  # the focus does not come when it is asked for
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and not [p for p in page.pressed if p.startswith("enter")] and "save" not in page.pressed
-    assert the_event(page).people == () and "screen_job" in out["summary"]
+    assert the_event(page).people == () and "screen_job" not in out["summary"] and f"NOT added: {SAM}" in out["summary"]
 
 
 def test_a_page_without_a_guests_field_is_left_as_it_is(monkeypatch):
     page = page_of(names={"guest_field": "Who is coming"})
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and "shows no guests field that Voxling knows" in out["summary"] and "save" not in page.pressed
-    assert "its own page is open, with nothing changed on it" in out["summary"] and "Add guests" in out["summary"]
+    assert "its own page is open, with nothing changed on it" in out["summary"] and f"NOT added: {SAM}" in out["summary"]
+    assert "screen_job" not in out["summary"]
 
 
 def test_googles_question_in_unknown_words_sends_nothing(monkeypatch):
@@ -343,9 +341,10 @@ def test_in_teams_the_job_goes_to_the_screen_worker_with_every_step():
             "new_start": "2027-01-01T19:00:00", "add": [SAM], "email": True, "remove": [KIM], "new_place": "Room 4"}
     text = ch._by_screen(plan, "Microsoft Teams")
     for part in ("screen_job", "In Microsoft Teams, the event dummy event on Friday 1 January 2027 at 19:00", "Open the event",
-                 "set its location field to 'Room 4'", "take kim@example.com out of its attendees", "add the guest sam@example.com",
-                 "click its attendees field", "Do NOT press Save, Send or Send update", "send it themselves"):
+                 "set its location field to 'Room 4'", "take kim@example.com out of its attendees",
+                 "Do NOT press Save, Send or Send update", "send it themselves", f"NOT added: {SAM}"):
         assert part in text, part
+    assert "add the guest" not in text and "attendees field" not in text  # no job types a guest in (the fifth review)
     # Sending is the user's: no job is told to click Send, and none to click Save on a form whose Save sends.
     assert "click Send" not in text and "click Save" not in text and "Don't send" not in text
 
@@ -398,7 +397,7 @@ def test_a_guest_the_page_lists_and_drops_again_is_not_saved(monkeypatch):
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     assert not out["ok"] and the_event(page).people == () and not page.emails and "save" not in page.pressed, out
     text = out["summary"]
-    assert "dropped it again" in text and "the new guest is not listed on it" in text and "add the guest sam@example.com" in text
+    assert "dropped it again" in text and f"NOT added: {SAM}" in text and "add the guest" not in text and "screen_job" not in text
 
 
 def test_a_guest_whose_row_reads_as_a_name_and_an_answer(monkeypatch):

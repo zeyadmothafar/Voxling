@@ -15,7 +15,7 @@ updated.
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
-which holds that branch and the Gmail draft fixes; reviewed four times; since the fourth review a guest card is approved
+which holds that branch and the Gmail draft fixes; reviewed five times; since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -297,7 +297,8 @@ changed, and **spoken approval of guests is off, by decision, after four reviews
   (`guest_card.press`, called by `ui.guest_card` at the press of Yes and by nothing else), and the one place that turns
   a card into guests (`skills.guests.settle`) takes that mark, once, or raises `NotPressed`: nothing is opened or
   changed, and the result says why ("guests are invited only when the user presses the Yes button on the guest card").
-  So no route around the card reaches a guest, the ones listed below and any that nobody has thought of yet.
+  So no call of the calendar skill reaches a guest without it, whoever makes the call. (This entry said more until the
+  fifth review: "no route around the card reaches a guest". A screen job never called the skill; see below.)
 - **A plain yes, said or typed, keeps the card up.** Nothing is saved, and Voxling says once, in the user's language:
   "To invite them, press Yes on the card." A second yes gets no second sentence. The model's own `confirm` for a card
   is answered at once with the same, and waits for no spoken yes. A plain no takes the card away; polite words and
@@ -361,7 +362,8 @@ ends in `SkillRunner.call` (nothing else runs the calendar skill), which asks th
 13. A change that adds a guest to an event that is there: `skills/calendar_change.py` 1907.
     `test_a_change_that_adds_a_guest_needs_the_button_too`.
 
-Not a route: `connections/skills.py` 600 runs a connected app's own tool, never a skill of the registry; and
+Not a route to the calendar skill: `connections/skills.py` 600 runs a connected app's own tool, never a skill of the
+registry (a connected calendar app is a way to a guest of its own, outside the card: see the fifth review below); and
 `SkillRunner.read_only` (`runner.py` 1053) runs only skills that read.
 
 Found sound by the review and unchanged: rule E in the skill (a press invites exactly what the card shows and its
@@ -396,6 +398,92 @@ this ran in a real app, and nothing with `--real`. The older tests of the spoken
 `test_guests_review3.py`) run with the switch turned on by a fixture, so the code that is kept stays as it was; the
 stand-ins that answer a guest card with yes (`LiveEventsRecorder`, the desks of `test_google_calendar.py`,
 `test_calendar_change.py` and `test_event_form.py`, `Asked`, `Asking`) press the card's button, as the card does.
+
+**The fifth review of 25 Dec** (of `44cd95b`) found the button decision sound inside the skill (184,752 lines checked,
+none approved; `confirm`, a replay, a forged plan, Allow everything: nothing saved without the press), and found one
+blocker and the routes around the skill. Its first three findings, fixed as one commit:
+
+- **The event that is saved is the event on the card** (the blocker). The step that makes a new event read the user's
+  words for the time a second time, after the press, against the clock of that later moment. With a card up for one
+  minute, "in 30 minutes" was shown as 09:31 and saved as 09:32; "tomorrow at 4pm" and "Friday at 7 pm", pressed after
+  midnight, were saved a day and a week later than the card said; the invitation was emailed each time. Now the words
+  are read once, before the question (`events._prepare`), and the start and the end go into the plan; the step that
+  makes the event takes them from there (`events._planned_when`), with the title the question named, and never asks
+  the clock again. The same for an event without guests: there is no question, but one reading. A change already took
+  its new start from its plan; a test now moves the clock over midnight between its card and the press, too.
+- **No guest gets on an event by clicks and keys** (`core/guest_field.py`, asked by the safety gate before it looks
+  at any setting). By run, a screen job and the live `act` tool could type an address into "Add guests", click the
+  suggestion, press Save and answer the calendar's own question: with default settings the one question was
+  `Click "Send"`, naming nobody, and a spoken yes answered it; with Allow everything, or "Ask before risky actions"
+  off, there was no question at all. Now the gate refuses, for every step that goes through it (a screen job, `act`,
+  the job worker's steps, a typed command) and under every setting:
+  - typing, pasting, and every key that puts text in or takes an entry, in the guests / attendees / invitees field of
+    a calendar's event page or form, and a pick from the list under that field. The field is told by its name and role
+    and by its page, from lists written out in the module: Google Calendar, Outlook on the web and classic (a meeting's
+    own window, where the field is called To), Teams; in the five languages. Looking at the field, and emptying it,
+    are allowed. An address typed on an event's page into a control nobody can name is refused too.
+  - Save, Send, Enter, Ctrl+S, and the answers to the calendar's own question, on an event's page whose guests field or
+    guest list holds an address that no pressed guest card named (`guest_card.approve`, written by `guests.settle`
+    and by nothing else; kept as long as a press is, 10 minutes). A second lock, for a guest who got on the page some
+    other way. Taking the guest out is allowed, and the page is saved then.
+  - opening, or typing into a browser, a calendar link that carries guests: Google Calendar's `add=`, Outlook's
+    compose link with `to=` or `cc=`, Teams' new-meeting link with `attendees=` (also as `msteams:`), or such a link
+    inside another one. My choice of the two the review offered: **refused**, not opened without the guests, in the
+    open skill (`web.open`, also as a step of a whole-job skill) and at the gate. A link that is rewritten in silence
+    opens a form the model may then describe as having the guest in it; a refusal says why, once, in one place.
+  The event skill's own hands do not pass the gate, and they add a guest only after `settle`.
+- **The skill hands no guest to a screen job.** It did: "add the guest ...: click the guests field, type the address
+  ONCE ..." was a step of the job that goes on when the skill can't, also for a guest no card had been pressed for
+  (`google_calendar.py`, where the event could not be read or opened), with "Do NOT press Save" as the only barrier.
+  `calendar_change._steps` has no such step any more, and `_by_screen` says who was not added, outside the job's own
+  text. A change that got stuck takes out what it typed in the guests field and that never became a guest
+  (`guests.leave_nothing_typed`, as the real check does); when it can't, no job goes on from that page. And the step
+  that makes a new event opens no form with a guest for whom no card was pressed (a call that came with no plan).
+- **Teams and Outlook: a new guest for an event that is there is not added, and no card is shown for it.** That part
+  was only ever done by a screen job typing into the form, after a card. A screen job types no guest now, so the card
+  would ask for a yes to nothing: the result says "NOT added", and the rest of the change (name, time, place, taking
+  someone out) goes on as before. A new meeting with guests in Teams or Outlook is unchanged (its own card, then the
+  form the user sends). This is a step back that the rule asks for; the other way to keep it is named below.
+
+**What the fix log claimed, and what is true.** The fourth review's entry said "no route around the card reaches a
+guest", and the message of commit `44cd95b` said "not a screen job". Both were wrong: they were true of a call of the
+calendar skill, and a screen job never called it. What holds now: no call of the calendar skill, and no step through
+the safety gate on a calendar page this module knows, puts a guest on an event or saves one that holds a guest no
+pressed card named. What stays outside it, by decision or because it can't be seen:
+
+- a connected app (MCP) that has its own tool for making events: it is asked about as any tool of a connection is,
+  with no guest card, and under Allow everything not at all (the review's finding 9, for a later commit or a session
+  of its own);
+- a command line that invites (Outlook by PowerShell): judged as a command, not as an invitation (finding 10);
+- taking a guest out: no card, since no invitation goes (finding 8, for a later commit);
+- the look-up of a name nobody knows (`guests.lookup`): the skill types the name, never an address, into the guests
+  field of a blank form before the card, reads the suggestions, empties the field and closes the form. Nothing of it
+  is saved; it is the skill's own hands before `settle`, on purpose, and the real check covers it;
+- what the gate can't see: a page whose controls have no names, a guest the page shows by name only (no address to
+  read: the second lock is then blind, the first is not), a calendar that is none of the four, a calendar in a
+  language whose field names are not in the lists, and a click by coordinates on a control that was not read (refused
+  only on a page that visibly holds such a guest). The page is read as the turn read it: several steps sent as one
+  batch are judged on the page as it was before the first of them;
+- the strict side of the second lock: an event that had guests before, shown by address, is not saved by a screen job
+  or `act` either (they are not "named by a pressed card of this request"). The skill itself changes such events with
+  its own hands; when it has to hand over, the job fills the page and the user presses Save.
+
+Open for a decision: a screen job could be let to type exactly an address that a pressed card named (the registry is
+there), which would bring back the new guest for an event in Teams and Outlook. The review's rule (a) says no, so it
+is not done.
+
+Tests: `tests/test_guests_review5.py`, 337 tests, through the real screen worker, the live `act` tool, the real gate
+and the real skill on made-up pages. On a copy of `44cd95b`, 328 fail and 9 pass. The nine are controls (an event
+without guests, a change, a page without guests, a link without guests); and about thirty of the 328 are controls too,
+which fail there only because the gate had no `page` argument and the module did not exist (the fields that are left
+alone, the links without guests). 46 parts of the new code were each taken out of a copy: 44 fail a test (four of them
+only after a test was added), and two change nothing that can be seen (the executor passes the turn's own reading of
+the window where it would otherwise read it again; a card is not made for Teams where it would be dropped anyway).
+The older tests that pinned a guest handed to a screen job, in six files of other sessions and of this one, now pin
+the opposite. Every guest, calendar, gate and screen test file together: 2,914 passed, 5 skipped. Strings 3,169 in the
+five languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of
+25,200, both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run: with the next commit's
+entry, since it runs on a copy of this commit while the work goes on.
 
 After the second review's fixes, on `main` at `fa5c771` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above

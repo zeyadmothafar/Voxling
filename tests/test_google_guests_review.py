@@ -329,11 +329,12 @@ def test_a_job_that_goes_on_is_never_told_to_send_and_takes_no_yes_with_it(monke
     page = page_of(guest_way="none")
     _desk, out = change(page, monkeypatch, attendees=[SAM])
     text = out["summary"]
-    assert not out["ok"] and "screen_job, op start" in text and "do NOT answer it" in text, text
+    # Since the fifth review of 25 Dec 2026 no job goes on with a guest at all: it is said as not added.
+    assert not out["ok"] and "screen_job, op start" not in text and f"NOT added: {SAM}" in text, text
     assert "click Send" not in text and "The user has said yes already" not in text
     assert consent.take("In Google Calendar, the event dummy event on Friday 1 January 2027 at 19:00") is None
     quiet = change(page_of(guest_way="none"), monkeypatch, QUIET, attendees=[SAM])[1]["summary"]
-    assert "click Don't send" in quiet and "click Send" not in quiet
+    assert "click Don't send" not in quiet and "click Send" not in quiet and "screen_job" not in quiet
 
 
 @pytest.mark.parametrize("app", ["google", "teams", "outlook", "teams_web", "outlook_web"])
@@ -347,7 +348,9 @@ def test_no_job_is_ever_told_to_send(app, more):
     for never in ("click Send", "press Send", "Send it", "then Send"):
         assert never not in text.replace("do NOT press Save, Send", "").replace("Do NOT press Save, Send", ""), text
     assert "The user has said yes already" not in text and SAM.split("@")[1] not in text.replace(SAM, "").replace(KIM, "")
-    if app != "google" and ("add" in more or "remove" in more):
+    if "add" in more:  # no job is told to add a guest: the gate refuses that typing (the fifth review of 25 Dec 2026)
+        assert f"NOT added: {SAM}" in text and "add the guest" not in text and "type the address" not in text
+    if app != "google" and "remove" in more:
         assert "Do NOT press Save, Send or Send update" in text and "click Save once" not in text
     if app != "google" and "add" not in more and "remove" not in more:
         assert "do NOT press it" in text

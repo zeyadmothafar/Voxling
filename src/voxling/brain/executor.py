@@ -130,6 +130,12 @@ def _ok(via: str, detail: str = "") -> ActionResult:
     return ActionResult(ok=True, via=via, detail=detail)
 
 
+def _page(ctx: Any) -> list | None:
+    """The controls of the window as this turn read them, for the gate's rules about a calendar's guests."""
+    table = getattr(ctx, "table", None)
+    return list(table.elements) if table is not None else None
+
+
 def _fail(error: str, detail: str) -> ActionResult:
     return ActionResult(ok=False, error=error, detail=detail)
 
@@ -377,6 +383,7 @@ class Executor:
         verdict = self.gate.check(
             cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), resolved=resolved, link=link, point=lands, target=target, terminal=terminal,
+            page=await self._calendar_page(ctx) if acting else _page(ctx),
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
@@ -590,6 +597,7 @@ class Executor:
         verdict = self.gate.check(
             cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), point=lands, target=target, terminal=terminal,
+            page=await self._calendar_page(ctx) if acting else _page(ctx),
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
@@ -720,6 +728,23 @@ class Executor:
         if cmd.verb == "type":
             return await self._focused(ctx)
         return None
+
+    async def _calendar_page(self, ctx: TurnContext) -> list | None:
+        """The controls of the window for the gate's rules about a calendar's guests (``core.guest_field``): as this
+        turn read them, and read now for a step that came without them (a key press names no control) when the window
+        is a calendar's. Any other window is not read for this."""
+        page = _page(ctx)
+        if page is not None or ctx.frame is None or ctx.window is None or self.elements is None:
+            return page
+        from ..core import guest_field
+
+        if not guest_field.calendar(ctx.window):
+            return None
+        try:
+            table = await asyncio.to_thread(self.elements.snapshot, ctx.frame, ctx.window.hwnd)
+        except Exception:  # noqa: BLE001 - a window that can't be read is judged by what is known
+            return None
+        return list(table.elements) if table is not None else None
 
     async def _focused(self, ctx: TurnContext) -> Element | None:
         """The focused element, when it is inside the target window."""
@@ -1139,7 +1164,8 @@ class Executor:
         if self._copy_only_refuses(cmd, ctx, focused, bool(terminal)):
             return _fail("denied", COPY_ONLY_REFUSAL)
         verdict = self.gate.check(cmd, mode=ctx.mode, element=focused, window=ctx.window,
-                                  recent_text=ctx.recent_text, held=self._held(), terminal=terminal)
+                                  recent_text=ctx.recent_text, held=self._held(), terminal=terminal,
+                                  page=await self._calendar_page(ctx))
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if verdict.decision != "confirm":
