@@ -23,7 +23,8 @@ from .stories import _ARABIC_MARKS, _COUNT, _NUMBERS, _public_web_page, read_fro
 MAX_PAGES = 10
 TEXT_CHARS = 12_000
 ALL_S = 240.0
-_WORD = r" (?:in|into|to|as) (?P<files>(?:(?:a|an|one|new|separate|single|different)\s)*word(?: (?:file|document)s?)?" \
+# "in a word" and "in one word" ask for something short, not for Word: those need "file" or "document" after them.
+_WORD = r" (?:in|into|to|as) (?P<files>word|(?:(?:a|an|one|new|separate|single|different)\s)*word (?:file|document)s?" \
         r"(?: (?:for )?each)?)"
 _WORD_AR = r" (?:في|إلى|الى) (?P<files>(?:ملف |ملفات |مستند |مستندات )?(?:وورد|word)(?: (?:منفصلة|منفصل|لكل \S+))?)"
 _START = r"(?:please )?(?:summari[sz]e|sum up) "

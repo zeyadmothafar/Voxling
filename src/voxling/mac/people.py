@@ -23,15 +23,21 @@ def shown(name: str, address: str) -> str:
     return f"{name} {LRI}<{address}>{PDI}" if name and name != address else f"{LRI}{address}{PDI}"
 
 
+def _stands_in(name: str, said: str) -> bool:
+    """The name was said just like this, its words one after the other. Arabic writes "and" onto the next word."""
+    wanted, words = P.words(name), P.words(said)
+    return any(all(w in (n, "و" + n) for w, n in zip(words[at:at + len(wanted)], wanted))
+               for at in range(len(words) - len(wanted) + 1))
+
+
 def find_people(names: str, said: str) -> tuple[tuple[str, str], ...]:
     """(name, address) of everyone in ``names``. ``said``: the user's own words, which every name and address must
     stand in. Raises what the user has to settle first."""
     from ..skills import guests
 
     found = guests.resolve(names, lines=(said,))
-    words = set(P.words(said))
     for guest in found:
-        if guest.state == guests.OK and set(P.words(guest.said)) <= words:
+        if guest.state == guests.OK and (guest.source == guests.GIVEN or _stands_in(guest.said, said)):
             continue
         name = guest.said
         if guest.options and all(option["source"] != guests.PASSED for option in guest.options):

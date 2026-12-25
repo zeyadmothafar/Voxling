@@ -67,9 +67,40 @@ def test_nobody_is_guessed(name, reason):
         jobs.match_local(f"schedule a meeting with {name} tomorrow at 4pm in Google Calendar called Review")
 
 
-def test_apple_calendar_takes_no_guests():
-    with pytest.raises(MacActionError, match="Apple Calendar"):
-        jobs.match_local("schedule a meeting with Sara tomorrow at 4pm called Review")
+def test_an_apple_calendar_draft_says_that_it_holds_no_guests():
+    plan = jobs.match_local("schedule a meeting with the team tomorrow at 4pm called Review")
+    assert plan.guests == () and "Add them in the event yourself: the team" in plan.schedule[-1]
+
+
+@pytest.mark.parametrize("name", ["Forbes", "Sunderland", "Monroe", "Thistlewood", "Nextel", "Ingram", "Friedman", "Ong"])
+def test_a_surname_that_begins_like_a_time_word_is_never_cut_off(name, listed):
+    listed.add(P.Person("Tom Baker", "tom@example.com"))
+    asked = f"schedule a meeting with Tom {name} tomorrow at 4pm in Google Calendar called Review"
+    with pytest.raises(MacActionError, match=f"Tom {name}"):
+        jobs.match_local(asked)
+    listed.add(P.Person(f"Tom {name}", "other@example.com"))
+    assert jobs.match_local(asked).guests == ((f"Tom {name}", "other@example.com"),)
+
+
+def test_every_guest_of_a_list_is_there(listed):
+    listed.add(P.Person("Ingrid", "ingrid@example.com"))
+    for asked in ("schedule a meeting with Sara, Ingrid and Omar Ali tomorrow at 4pm in Google Calendar called Review",
+                  'schedule an event tomorrow at 4pm in Google Calendar called "Review" and invite Sara, Ingrid and Omar Ali'):
+        assert [a for _n, a in jobs.match_local(asked).guests] == ["sara@example.com", "ingrid@example.com",
+                                                                   "omar@example.com"]
+
+
+def test_arabic_and_written_onto_a_name(listed):
+    listed.add_many([P.Person("ليلى", "leila@example.com"), P.Person("خالد", "khaled@example.com")])
+    draft = jobs.match_local("email ليلى وخالد about lunch")
+    assert [a for _n, a in draft.people] == ["leila@example.com", "khaled@example.com"]
+
+
+def test_words_inside_quotation_marks_never_divide_an_email():
+    draft = jobs.match_local('email Sara about "What he says about us in Gmail" saying "Hi, saying hello"')
+    assert (draft.subject, draft.body, draft.service) == ("What he says about us in Gmail", "Hi, saying hello", "app")
+    draft = jobs.match_local("email Sara about what the report says on page two")
+    assert (draft.subject, draft.body) == ("what the report says on page two", "")
 
 
 # --------------------------------------------------------------------------- email drafts
@@ -127,6 +158,19 @@ def test_a_planning_model_cannot_add_a_person_or_a_text():
             jobs._checked([step], asked)
 
 
+def test_a_planning_model_cannot_settle_a_name_or_change_a_title_or_a_time():
+    with pytest.raises(MacActionError):
+        jobs._checked(["email Omar Hassan about lunch"], "email Omar about lunch and tell me when Mr Hassan replies")
+    asked = "book a meeting with Sara tomorrow at 4 pm called Review in Google Calendar"
+    good = 'schedule an event tomorrow at 4pm in Google Calendar called "Review" and invite Sara'
+    assert jobs._checked([good], asked)
+    for step in (good.replace("Review", "Salary cut"), good.replace("4pm", "9am"), good.replace("tomorrow", "on Friday")):
+        with pytest.raises(MacActionError):
+            jobs._checked([step], asked)
+    spoken = "email sam two three at example dot com about lunch"
+    assert jobs._checked(["email sam23@example.com about lunch"], spoken).steps[0].people[0][1] == "sam23@example.com"
+
+
 def test_the_mac_offers_a_planning_model_its_own_forms_and_no_windows_skill():
     from voxling.skills.base import load_all
 
@@ -149,7 +193,9 @@ def test_summary_requests(text, count, separate):
 
 
 def test_what_is_no_summary_request():
-    assert jobs.match_local("summarize this page") is None  # a question about what is shown
+    for text in ("summarize this page", "summarize this page in one word", "summarize this article in a word",
+                 "summarize the top 3 news in one word each"):
+        assert jobs.match_local(text) is None  # a question about what is shown
     for text in ("summarize the top 40 news stories into Word", "summarize https://mail.google.com/mail/ into Word",
                  "summarize https://192.168.1.1/ into Word"):
         with pytest.raises(MacActionError):

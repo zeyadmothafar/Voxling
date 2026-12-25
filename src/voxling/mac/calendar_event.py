@@ -72,8 +72,10 @@ _TEAMS_PAGE = "/l/meeting/new?"
 # "with Sara and omar@example.com", up to the next word that is about the time. Never "with the title".
 _GUESTS = re.compile(
     r"(?:^|[\s,]+)(?:(?:and|then)\s+)?(?:with|invite|inviting|add)\s+(?!(?:the\s+)?title\b)(?P<names>\S.*?)"
-    r"(?=[\s,]+(?:to(?:day|night|morrow)|on|from|next|this|in|for|between|until|at\s+(?:\d|noon|midnight|half)|"
-    r"mon|tues|wednes|thurs|fri|satur|sun)|\s+\d|[\s,]*$)", re.I)
+    r"(?=[\s,]+(?:(?:today|tonight|tomorrow|on|from|next|this|in|for|between|until|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|at\s+(?:\d|(?:noon|midnight|half)\b))|\s+\d|[\s,]*$)", re.I)
+_WORDS = re.compile(r"\d+|[^\W\d_]+")
+_SMALL_WORDS = frozenset("a an the at on in from to until for of and by a.m p.m am pm".split())
 _NEW_TEAMS = "com.microsoft.teams2"
 
 
@@ -179,10 +181,14 @@ def match_event(text: str, said: str = "") -> EventPlan | None:
         raise MacActionError(N_("Give one start time or one time range."))
     if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
         raise MacActionError(N_("Give a single event in Mac local time. Add guests or other details in the calendar draft."))
-    if names and destination == "apple":
-        raise MacActionError(N_("Voxling can add guests in Google Calendar, Outlook or Teams. For Apple Calendar, add them "
-                                "in the event yourself."))
-    guests = find_people(names, said or text) if names else ()
+    if said:
+        words = " ".join(said.casefold().split())
+        spoken = set(_WORDS.findall(words))
+        if " ".join(subject.casefold().split()) not in words:
+            raise MacActionError("The title must be the user's own words.")
+        if any(w not in spoken and w not in _SMALL_WORDS for w in _WORDS.findall(timing.casefold())):
+            raise MacActionError("The day and the time must be the user's own words, copied.")
+    guests = find_people(names, said or text) if names and destination != "apple" else ()
     invited = [address for _name, address in guests] or None
 
     # Reuse the Windows skill's pure date/offset and link builders. Its launch, save and UI paths stay unused.
@@ -208,6 +214,8 @@ def match_event(text: str, said: str = "") -> EventPlan | None:
         schedule.append(N_("You did not say morning or afternoon. Check the time."))
     if when.interpreted:
         schedule.append(N_("Voxling worked the day out from your words. Check it."))
+    if names and destination == "apple":
+        schedule.append(fmt("An Apple Calendar draft holds no guests. Add them in the event yourself: {people}.", people=names))
     if guests:
         schedule.append(fmt("Guests: {people}", people=", ".join(shown_person(*guest) for guest in guests)))
         schedule.append(N_("Voxling invites nobody. The draft opens with these guests, and they are invited when you save or "

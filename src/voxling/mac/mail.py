@@ -22,7 +22,7 @@ _REQUEST = re.compile(
 _APP = re.compile(r"[\s,]+(?:in|on|with|using)\s+(?:(?:my|the)\s+)?(?:(?P<gmail>gmail|google mail)|"
                   r"(?P<outlook>(?:microsoft )?outlook on the web)|(?P<app>apple mail|mail app|default mail app))$", re.I)
 _SUBJECT = re.compile(r"\s+(?:about|with (?:the )?subject|subject)\s+", re.I)
-_BODY = re.compile(r"[\s,]+(?:(?:and|that)\s+)?(?:saying|says?|with (?:the )?(?:text|body|message))\s+", re.I)
+_BODY = re.compile(r"[\s,]+(?:and\s+)?(?:saying|that says|with (?:the )?(?:text|body|message))\s+", re.I)
 _LABELS = {"app": N_("your mail app"), "gmail": "Gmail", "outlook": N_("Outlook on the web (work or school)")}
 _TARGETS = {"gmail": ("https", "mail.google.com", "/mail/"),
             "outlook": ("https", "outlook.office.com", "/mail/deeplink/compose")}
@@ -50,6 +50,11 @@ class MailDraft:
         return (*lines, N_("Voxling sends nothing. You check the draft and press Send."))
 
 
+def _quiet(text: str) -> str:
+    """The same text with nothing readable between quotation marks, so no word in them divides the request."""
+    return re.sub(r'"[^"]*"|“[^”]*”|«[^»]*»', lambda m: m[0][0] + "\x01" * (len(m[0]) - 2) + m[0][-1], text)
+
+
 def _plain(text: str) -> str:
     text = text.strip().strip(",").strip()
     if len(text) > 1 and (text[0], text[-1]) in {('"', '"'), ("“", "”"), ("«", "»"), ("'", "'")}:
@@ -63,13 +68,13 @@ def match_mail(text: str, said: str = "") -> MailDraft | None:
     if request is None:
         return None
     rest = request["rest"].rstrip()
-    app = _APP.search(rest.rstrip(".!? "))
+    app = _APP.search(_quiet(rest.rstrip(".!? ")))
     service = app.lastgroup if app else "app"
     if app:
         rest = rest[:app.start()]
-    body = _BODY.search(rest)
+    body = _BODY.search(_quiet(rest))
     words, rest = (_plain(rest[body.end():]), rest[:body.start()]) if body else ("", rest)
-    about = _SUBJECT.search(rest)
+    about = _SUBJECT.search(_quiet(rest))
     subject, names = (_plain(rest[about.end():]), rest[:about.start()]) if about else ("", rest)
     named = app is not None or bool(re.search(r"@|\bat\b.+\bdot\b", names))
     try:
