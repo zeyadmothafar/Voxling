@@ -643,6 +643,19 @@ def _screen_question(pc: "Pending") -> str:
               "and call no tool for it.")
 
 
+# A skill's own question in the middle of its run (``runner.ASK``: before a Teams event is sent to its guests). No call of
+# the model's waits for it, so without a note only the pill on the screen would show it.
+ASK_WHOLE = "Name every address in it, whole, and leave out nothing about who may be told."
+ASK_ALOUD_WAIT_S = 5.0  # so long at most the voice finishes what it is saying before it reads such a question out
+
+
+def _skill_question(pc: "Pending") -> str:
+    what, how = question_for_voice(pc)
+    return (f"[Voxling] The step stopped before its last part and is waiting for the user's yes or no. Ask them now, aloud, "
+            f"once, in the user's language: \"{what}\" {how} Then stop and stay silent: Voxling hears the answer itself and "
+            "the step goes on or stops by itself. Never ask it again, never answer it for them, and call no tool for it.")
+
+
 # The user's request already gave permission ("you have my permission to run it"): the exact step is still shown
 # once (the security rule), but as a quick check, and a yes, "go ahead" or the like goes on at once.
 ASK_QUICK = ("The user already gave permission in their request. Still say the exact step once, as a quick check, in "
@@ -817,6 +830,9 @@ def question_for_voice(pc: "Pending", limit: int = 200) -> tuple[str, str]:
 
     what = " ".join(str(pc.what or "").split()).replace('"', "'")
     card = guest_card.of(pc.request)
+    if card is None and pc.aloud:  # whom it reaches stands in its detail: never only its title
+        why = " ".join(str(pc.why or "").split()).replace('"', "'")
+        return f"{what}: {why}"[:4000], ASK_WHOLE
     if card is None:
         return what[:limit], ""
     return what[:4000], guests_ask(sum(1 for g in card.get("guests") or () if isinstance(g, dict)), card)
@@ -880,6 +896,8 @@ class Pending:
     skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
     nested: bool = False  # raised by a step that was already resuming: answered in place, never parked
     screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
+    aloud: bool = False  # a skill's own question in the middle of its run: read out from a note (``_say_question``)
+    unasked: bool = False  # ... which has not gone out yet: a spoken yes is about something else until then
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
     work: Any = None  # the piece of work it belongs to (``asked.Work``)
@@ -3336,6 +3354,7 @@ class LiveTools:
             pc.work, pc.worker, pc.own = self._job_work, self._job_worker, self.own_job
         elif not screen:
             pc.work = next((w for w in reversed(self.asked.works) if w.drafts is self.skills.drafts), None)
+        pc.aloud = request.get("aloud") is True
         if screen or self._raised is None:
             # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
             # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
@@ -3372,12 +3391,17 @@ class LiveTools:
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
+        if pc.aloud and not pc.screen:
+            pc.unasked = True
+            pc.narration = asyncio.ensure_future(self._say_question(pc))
         try:
             approved = bool(await pc.decision)
             self._decided(pc, approved)
             if outer is not None and not approved:
                 outer.refused = True
         finally:
+            if pc.narration is not None and not pc.narration.done():
+                pc.narration.cancel()
             self._drop_pill(pc)
             if self.pending is pc:
                 self.pending = None
@@ -3385,6 +3409,21 @@ class LiveTools:
             while len(self.finished) > 20:
                 self.finished.pop(next(iter(self.finished)))
         return approved
+
+    async def _say_question(self, pc: Pending) -> None:
+        """Have the voice read out a question that only the pill shows (``Pending.aloud``), once nobody is speaking, or
+        after ``ASK_ALOUD_WAIT_S`` all the same: a user who does not look at the screen would let it run out. From then on
+        a spoken yes counts for it; one that was begun before is about something else (``_said_since``)."""
+        clock = self.h.clock
+        end = clock() + ASK_ALOUD_WAIT_S
+        while not pc.decision.done():
+            quiet = getattr(self.h, "quiet_now", None)
+            if quiet is None or quiet() or clock() >= end:
+                pc.raised_at, pc.unasked = clock(), False
+                pc.line_before = " ".join(str(getattr(self.h, "_in_line", "") or "").split())
+                self.h.note(_skill_question(pc))
+                return
+            await asyncio.sleep(min(self.progress_tick_s, 0.1))
 
     async def _pill(self, pc: Pending) -> None:
         try:
@@ -3829,7 +3868,9 @@ class LiveTools:
             self._card_line(pc, card, words, typed)
             return
         answer = answer_to_card(words, f"{pc.what} {pc.why}", None, fresh=when == "after")
-        if answer == YES:
+        if answer == YES and pc.unasked and not typed:
+            self._old_line = self.last_user_line  # nobody has asked them yet: a yes to something else
+        elif answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:
             pc.said = words

@@ -180,6 +180,21 @@ def test_enter_is_never_pressed_over_a_list_that_offers_someone_else(monkeypatch
     assert not out["ok"] and "enter" not in cal.keys and untouched(cal) and "screen job" in out["summary"], out
 
 
+@pytest.mark.parametrize("lists", [False, True])
+def test_plain_text_with_the_address_is_no_entry_of_the_list(monkeypatch, lists):
+    """What was typed stands under the field as text too: it is never pressed, and never taken for the guest."""
+    cal = GuestWindow([LATE], lists=lists, echo=True)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert out["verified"] is True and cal.sent == [(TITLE, (SAM,))] and "echo" not in cal.done, out
+    assert ("enter" in cal.keys) is not lists  # with no entry to pick, Enter in the field
+
+
+def test_plain_text_with_the_address_does_not_make_a_guest(monkeypatch):
+    cal = GuestWindow([LATE], lists=False, enters=False, echo=True)
+    out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
+    assert not out["ok"] and "did not become a guest" in out["summary"] and untouched(cal), out
+
+
 def test_the_exact_address_is_picked_among_people_who_are_alike(monkeypatch):
     cal = GuestWindow([LATE], offers=("Sam Other, sam.other@example.com", "xsam@example.com"))
     out = Teams(cal, monkeypatch).say(SAY, attendees=[SAM], **WHEN)
@@ -427,9 +442,9 @@ def test_keys_go_only_to_the_control_that_has_the_focus(monkeypatch):
     assert hands.enter_in("the field") is False
 
 
-@pytest.mark.parametrize("answer", ["yes", "no"])
-def test_in_a_conversation_the_card_takes_a_press_and_the_question_after_it_an_answer(monkeypatch, tmp_path, answer):
-    """Through the voice's own tools: the second question comes up by itself, in the middle of the step, and is a plain one."""
+def talk(monkeypatch, tmp_path, after):
+    """The request in a conversation, the card's own Yes pressed, and the question that comes next: ``after(h, live)`` goes on
+    from there, with the voice still speaking (``h.quiet``)."""
     import json
 
     from tests import test_live_session as live
@@ -441,21 +456,83 @@ def test_in_a_conversation_the_card_takes_a_press_and_the_question_after_it_an_a
 
     async def main():
         h = live.make(skills={events.NAME: events._SKILL})
+        h.cal, h.quiet, h.tools = cal, False, h.session.tools
+        h.session.quiet_now = lambda: h.quiet
         await h.session.start()
         await live.say_line(h, SAY)
-        out = await call_skill(h, name=events.NAME, args=json.dumps({"title": TITLE, "app": "teams", "attendees": [SAM], **WHEN}))
+        h.card = await call_skill(h, name=events.NAME, args=json.dumps({"title": TITLE, "app": "teams", "attendees": [SAM], **WHEN}))
         await live.until(lambda: h.ev.pill is not None and not h.ev.pill.done(), 8.0)
+        assert not aloud(h)  # the card's question goes with the call's own result, as for every card
         h.ev.click(True)  # the card's own Yes
         await live.until(lambda: len(h.ev.confirms) == 2 and not h.ev.pill.done(), 8.0)
-        before = list(cal.sent)
+        await after(h, live)
+        await h.session.stop()
+        return h
+
+    return live.run(main())
+
+
+def aloud(h) -> list[str]:
+    return [t for t in h.backend.texts if "Ask them now, aloud" in t]
+
+
+def ended(h) -> bool:
+    return any("Added" in t or "Not changed" in t or "Not done" in t for t in h.backend.texts)
+
+
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_in_a_conversation_the_card_takes_a_press_and_the_question_after_it_an_answer(monkeypatch, tmp_path, answer):
+    """Through the voice's own tools: the second question comes up in the middle of the step, the voice reads it out, and
+    it takes a spoken yes."""
+    async def after(h, live):
+        h.quiet = True
+        await live.until(lambda: aloud(h), 8.0)
+        assert not h.cal.sent
         h.clock.advance(4.0)
         await live.say_line(h, answer)
-        await live.until(lambda: any("Added" in t or "Not changed" in t or "Not done" in t for t in h.backend.texts), 8.0)
-        await h.session.stop()
-        return h, out, before
+        await live.until(lambda: ended(h), 8.0)
 
-    h, out, before = live.run(main())
+    h = talk(monkeypatch, tmp_path, after)
     first, second = h.ev.confirms
-    assert guest_card.of(first) is not None and guest_card.of(second) is None and not before and SAM in out["needs_confirmation"]["what"]
+    assert guest_card.of(first) is not None and guest_card.of(second) is None and SAM in h.card["needs_confirmation"]["what"]
     assert SAM in str(second["detail"]) and str(second["title"]) == guest_field.ASK_SEND
-    assert (cal.sent == [(TITLE, (SAM,))]) if answer == "yes" else untouched(cal), h.backend.texts
+    assert len(aloud(h)) == 1 and all(w in aloud(h)[0] for w in (TITLE, SAM, str(tg.IF_OTHERS), "Never ask it again")), aloud(h)
+    assert (h.cal.sent == [(TITLE, (SAM,))]) if answer == "yes" else untouched(h.cal), h.backend.texts
+
+
+def test_a_yes_said_before_the_question_was_read_out_sends_nothing(monkeypatch, tmp_path):
+    """The user does not look at the screen: their yes, while the voice still speaks, is about something else."""
+    async def after(h, live):
+        await live.say_line(h, "yes")
+        await asyncio.sleep(0.1)
+        assert not h.tools.pending.decision.done() and not h.cal.sent and not aloud(h)
+        h.quiet = True
+        await live.until(lambda: aloud(h), 8.0)
+        await asyncio.sleep(0.1)
+        assert not h.tools.pending.decision.done() and not h.cal.sent
+        h.clock.advance(4.0)
+        await live.say_line(h, "no")
+        await live.until(lambda: ended(h), 8.0)
+
+    assert untouched(talk(monkeypatch, tmp_path, after).cal)
+
+
+def test_the_question_can_be_pressed_before_it_is_read_out_and_is_then_not_read(monkeypatch, tmp_path):
+    async def after(h, live):
+        h.ev.click(True)
+        await live.until(lambda: ended(h), 8.0)
+
+    h = talk(monkeypatch, tmp_path, after)
+    assert h.cal.sent == [(TITLE, (SAM,))] and not aloud(h)
+
+
+def test_a_voice_that_never_falls_quiet_does_not_keep_the_question_from_being_read(monkeypatch, tmp_path):
+    async def after(h, live):
+        await asyncio.sleep(0.1)
+        assert not aloud(h)
+        h.clock.advance(5.5)
+        await live.until(lambda: aloud(h), 8.0)
+        h.ev.click(False)
+        await live.until(lambda: ended(h), 8.0)
+
+    assert untouched(talk(monkeypatch, tmp_path, after).cal)

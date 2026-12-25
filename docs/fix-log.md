@@ -35,6 +35,8 @@ failed. A new Teams event with a guest had worked.
 4. **Before it is sent, Voxling asks once more**, also under Allow everything: which event, which guests, and that the people
    already in it may be told too ("if other people are in it", where none could be seen). In Teams a Save of an event with guests
    sends too, so the button counts as a Send whatever it is called. One yes covers that event and those guests for ten minutes.
+   In a conversation the voice reads this question out, once, as soon as nobody is speaking (after 5 s in any case). A spoken yes
+   counts for it only from then on; a press of its button, or a no, counts at once. The guest card still takes no spoken yes.
 5. The form is read again from the start. Another title, start, address or person, or a question of Teams over it: not sent.
 6. Afterwards the event is found on the calendar, and its guests are read from its card, else from its page. "Added" is said only
    then; else the user hears that it was sent and could not be confirmed.
@@ -43,13 +45,14 @@ A no, or anything unexpected before the press, shuts the form by its own Close o
 out again and the user is told that the form is open. No screen job goes on from there. A new name or time asked for in the same
 breath goes with it, all or nothing: until now the name was changed and the guest left out.
 
-Shared code touched: `runner.ASK` (a skill's own question in the middle of its run), `guest_field.covered`, `cover` and `named` (the
+Shared code touched: `runner.ASK` (a skill's own question in the middle of its run), `LiveTools._say_question` (the voice reads such a
+question out; other questions are as they were), `guest_field.covered`, `cover` and `named` (the
 ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
 
 **Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers
-each case above in five languages where words matter, and one conversation through the voice's own tools. Twenty-six of the rules
-(two of them the real check's) were each switched off in a copy of the code; a test failed for every one. (One more change,
-letting a bare text count as an entry of the list, failed none: no page here shows one.)
+each case above in five languages where words matter, and one conversation through the voice's own tools. Thirty-two of the rules
+(two of them the real check's) were each switched off in a copy of the code; a test failed for every one, plain text taken for an
+entry of the list among them.
 
 **What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
 whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
@@ -58,9 +61,8 @@ question are called; whether Teams asks something after Send (Voxling answers no
 takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page. Neither has been
 run. The Send itself can't be checked that way: it would email somebody.
 
-**Known limits.** The question before sending shows on the screen; the voice does not read it out, but a spoken yes or no counts. "All
-of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are still only in Google
-Calendar. Guests for an event in classic Outlook are still not added.
+**Known limits.** "All of the series" is done only when Teams itself offers that choice. Place, description and taking a guest out are
+still only in Google Calendar. Guests for an event in classic Outlook are still not added.
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
 Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
