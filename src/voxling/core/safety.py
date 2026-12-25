@@ -1103,9 +1103,16 @@ class SafetyGate:
             verdict = Verdict("allow", verdict.reason, verdict.risk)  # Practice: nothing really happens
         elif verdict.decision == "confirm" and not self.confirmations:
             verdict = self._confirmations_off(cmd, verdict, seen, target)
+        if mode in ("background", "drive") and cmd.acts and cmd.verb != "do":
+            # Saving or sending an event to guests that no guest card covered: asked under every setting, Allow
+            # everything and "Ask before risky actions" off too. Never refused, never silent (``guest_field.question``).
+            guests = _guest_field.question(cmd, seen.element, window, seen.page, seen.held)
+            if guests is not None:
+                reason = join(guests[1], verdict.reason) if verdict.decision == "confirm" else guests[1]
+                verdict = Verdict("confirm", reason, "", ask=guests[0])
         if limit is not None and limit.decision == "confirm" and mode != "dry-run":
             if verdict.decision == "confirm":
-                return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk)
+                return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk, ask=verdict.ask)
             return limit
         return verdict
 

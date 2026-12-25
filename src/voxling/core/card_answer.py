@@ -574,7 +574,8 @@ _CHANGE = {
           "different, another, other, else, actually, but, rather, reschedule, postpone, later, earlier, sooner, shorter, "
           "longer, him, her, hers, his, alone, neither, nobody, someone, somebody, the first, first one, the second, "
           "second one, the third, third one, the last, last one, that one, this one, one of them, use, make it, set it, "
-          "skip, leave out, take out, take off, address, spelling, spelled, spelt, misspelled, typo",
+          "skip, leave out, take out, take off, address, spelling, spelled, spelt, misspelled, typo, call it, name it, "
+          "put it, changed, changed my mind, change my mind, scrap, scrap that, scrap it",
     "es": "solo, solamente, únicamente, nada más, sin, excepto, salvo, menos, en vez, en lugar, quita, quitar, quítala, "
           "quítalo, elimina, eliminar, borra, borrar, añade, añadir, agrega, agregar, incluye, también, además, cambia, "
           "cambiar, cámbialo, mueve, mover, renombra, cancela, reemplaza, corrige, corregir, edita, mal, equivocado, "
@@ -618,6 +619,39 @@ _SPOKEN_ADDRESS = "dot com, dot org, dot net, arroba, punto com, arobase, point 
 _AND = "and, y, e, et, en, و"
 
 
+# Said about the card or its button, with a word in it that elsewhere asks for a change ("just", "wrong") or says no
+# ("not", "doesn't", "nothing"): the user reports, asks or is not there yet. The card stays. Whatever else the line
+# holds is still judged ("not yet, make it 5 pm" asks for a change).
+_STAY = {
+    "en": "i just pressed it, i just pressed yes, i just clicked it, i just clicked yes, i just did, just pressed it, "
+          "just clicked it, just did, it doesn't work, it does not work, it isn't working, it is not working, "
+          "doesn't work, does not work, not working, the button doesn't work, nothing happens, nothing happened, "
+          "nothing is happening, i can't click it, i cannot click it, i can't press it, i cannot press it, "
+          "can't you press it for me, can you press it for me, just press it for me, press it for me, click it for me, "
+          "will it email them, will it email, will they get an email, will they get an invitation, does it send an email, "
+          "does it email them, does it send emails, i am not at the computer, i'm not at the computer, "
+          "not at my computer, not at the computer, no problem, no worries, not yet, i pressed the wrong button, "
+          "the wrong button, wrong button",
+    "es": "todavía no, aún no, no funciona, no pasa nada, no hay problema, sin problema, lo acabo de pulsar",
+    "fr": "pas encore, ça ne marche pas, ca ne marche pas, il ne se passe rien, pas de problème, pas de souci, "
+          "je viens de cliquer",
+    "nl": "nog niet, het werkt niet, er gebeurt niets, er gebeurt niks, geen probleem, ik heb net geklikt",
+    "ar": "لسه, ليس بعد, مش شغال, لا يعمل, مفيش مشكلة, لا مشكلة, ما في مشكلة",
+}
+# Of those, the ones that say the card or its button can't be used: the user is told where the card is.
+_TROUBLE = ("it doesn't work, it does not work, it isn't working, it is not working, doesn't work, does not work, "
+            "not working, the button doesn't work, nothing happens, nothing happened, nothing is happening, "
+            "i can't click it, i cannot click it, i can't press it, i cannot press it, no funciona, no pasa nada, "
+            "ça ne marche pas, ca ne marche pas, il ne se passe rien, het werkt niet, er gebeurt niets, er gebeurt niks, "
+            "مش شغال, لا يعمل")
+# A guest's name that is also an everyday word: "ok I will" names nobody on a card with Will on it. Such a word names
+# the guest where it is written with a capital inside the line, or stands where a name stands ("only will", "not may").
+_ALSO_WORDS = frozenset("will may mark bill rose grace hope joy faith sue pat art don rob jack frank miles april june "
+                        "august dawn summer max ray rich christian victor guy dean earl gene bob".split())
+_BEFORE_A_VERB = frozenset("i we you they it he she that this who ok okay yes sure and".split())
+_AFTER_A_VERB = frozenset("do it they i you we he she be the this that press click try look check not".split())
+
+
 def _all(table: dict[str, str]) -> frozenset[str]:
     return frozenset(p for text in table.values() for p in _phrases(text))
 
@@ -628,6 +662,8 @@ def _all(table: dict[str, str]) -> frozenset[str]:
 _NO_CHANGE = ("one, first, second, third, last, la, le, il, elle, primero, primera, segundo, último, premier, première, "
               "dernier, dit, deze, hem, hij, zij, eerste, tweede, laatste, esto, uno, una, ده, دي, هذا, هذه, هو, هي")
 WAIT, WHERE_ASKED, NEGATION, TIME = _all(_WAIT), _all(_WHERE), _all(_NEGATION), _all(_TIME)
+STAY, TROUBLE = _all(_STAY), frozenset(_phrases(_TROUBLE))
+_NUMBER_WORDS = frozenset("one two three four five six seven eight nine ten eleven twelve".split())
 # ... and every word that no line of the table may hold is a word of change too ("invítala": invite her, one guest).
 # A word that only says no is its own kind (``changes``): it takes a card away too, but not in a question where the card is.
 CHANGE = (_all(_CHANGE) | _all(NEVER)) - frozenset(_phrases(_NO_CHANGE)) - NEGATION
@@ -665,7 +701,8 @@ def names_guest(words: list[str], card: Any) -> bool:
     """A word of the line names someone on the card: the very word (``guest_words``), or, in the other script, a word
     that sounds like it ("سارة" for Sara, ``called_like``). Within one script only the very word counts here: the looser
     match is for a yes that approves, and it would take a card with Okan on it away for every "ok I will"."""
-    if set(words) & guest_words(card):
+    named = set(words) & guest_words(card)
+    if named - _ALSO_WORDS:
         return True
     names = [fold(m) for m in marks(card)]
     return any(_arabic(w) != _arabic(m) and called_like(w, m) for w in words if len(w) > 2 for m in names if m)
@@ -697,6 +734,34 @@ def names_someone(raw: str, card: Any = None) -> bool:
     return False
 
 
+def _everyday(raw: str, word: str) -> bool:
+    """Is this word of the line, which is also a guest's name, used as the everyday word it is ("ok I will", "will it
+    email them", "may I")? Not where it is written with a capital inside the line, and not where a name stands."""
+    first = True
+    tokens: list[tuple[str, bool]] = []  # (the word folded, written with a capital inside a sentence)
+    for m in _WORD_OR_STOP.finditer(str(raw or "")):
+        text = m.group(0)
+        if len(text) == 1 and not text.isalpha():
+            first = True
+            continue
+        tokens.append((fold(text), not first and text[0].isupper() and not text.isupper()))
+        first = False
+    used = False
+    for at, (flat, capital) in enumerate(tokens):
+        if flat != word:
+            continue
+        before = tokens[at - 1][0] if at else ""
+        after = tokens[at + 1][0] if at + 1 < len(tokens) else ""
+        if capital or not (before in _BEFORE_A_VERB or after in _AFTER_A_VERB):
+            return False
+        used = True
+    return used
+
+
+def _names_an_also_word(raw: str, words: list[str], card: Any) -> bool:
+    return any(not _everyday(raw, w) for w in set(words) & guest_words(card) & _ALSO_WORDS)
+
+
 def changes(said: Any, card: Any) -> set[str]:
     """Why a line asks for a change, as a set of kinds: "guest" (it names someone on the card), "person" (it names
     someone else, by a word with a capital inside the line), "address", "time", "word"
@@ -705,13 +770,16 @@ def changes(said: Any, card: Any) -> set[str]:
     line = fold(raw)
     words = line.split()
     out: set[str] = set()
-    if names_guest(words, card):
+    if names_guest(words, card) or _names_an_also_word(raw, words, card):
         out.add("guest")
     if names_someone(raw, card):
         out.add("person")
     if "@" in raw or _has(line, SPOKEN_ADDRESS) or (" at " in f" {line} " and " dot " in f" {line} "):
         out.add("address")
-    if any(ch.isdigit() for ch in line) or _has(line, TIME):
+    times = _has(line, TIME)
+    if "am" in times and not any(a.isdigit() or a in _NUMBER_WORDS for a, b in zip(words, words[1:]) if b == "am"):
+        times.discard("am")  # "I am not at the computer": no time of day
+    if any(ch.isdigit() for ch in line) or times:
         out.add("time")
     if _has(line, CHANGE):
         out.add("word")
@@ -720,6 +788,19 @@ def changes(said: Any, card: Any) -> set[str]:
     if _has(line, NEGATION):
         out.add("no")
     return out
+
+
+def _names_everyone(words: list[str], card: Any) -> bool:
+    """Does the line name every guest of the card, and nobody and nothing else but a yes and the words between?"""
+    said, everyone = set(words), True
+    for g in (card.get("guests") if isinstance(card, dict) else None) or ():
+        if not isinstance(g, dict):
+            continue
+        own = {w for text in (g.get("said"), g.get("name"), str(g.get("address") or "").partition("@")[0])
+               for w in fold(text).split() if len(w) > 1}
+        everyone = everyone and bool(own & said)
+    rest = said - guest_words(card) - YES_WORDS - AND - frozenset("invite to both of them all please".split())
+    return everyone and not rest
 
 
 def reply(said: Any, card: Any) -> str | None:
@@ -745,6 +826,16 @@ def reply(said: Any, card: Any) -> str | None:
     why = changes(raw, card)
     if _has(line, WHERE_ASKED) and why <= {"no", "and"}:
         return WHERE
+    held = _has(line, STAY)
+    if why and held:
+        # What the line says about the card or its button is no change; what is left of it is judged by itself.
+        rest = f" {line} "
+        for phrase in sorted(held, key=len, reverse=True):
+            rest = rest.replace(f" {phrase} ", " ")
+        if not rest.split() or not (changes(rest, card) - {"and"}):
+            return WHERE if held & TROUBLE else YES if set(rest.split()) & YES_WORDS else None
+    if why == {"guest"} and set(words) & YES_WORDS and _names_everyone(words, card):
+        return YES  # "yes, Sara and Will" with Sara and Will on the card: everyone, and no change
     if why:
         return CHANGED
     if set(words) & YES_WORDS:

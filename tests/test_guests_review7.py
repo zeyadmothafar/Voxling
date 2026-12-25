@@ -185,22 +185,6 @@ def test_the_act_tool_types_a_description_of_three_lines(monkeypatch, window, fi
     assert gf.ONE_FIELD not in told(outs[0]) and gf.FIELD not in told(outs[0])
 
 
-# =========================================================================== blocker 4: the lock at Save is off
-
-def test_the_lock_at_save_is_switched_off_and_its_code_is_still_there(monkeypatch):
-    """One constant. Off: a guest who came since the first reading does not keep a page from being saved (commit two
-    asks a question there). On: the code that is kept for that question still tells who came."""
-    assert gf.SECOND_LOCK is False
-    first, then = page(), page(*event(guests=[EVE]))
-    save = named(then, "Save")
-    assert says(CHROME, named(first, "Title"), CLICK(2), first)[0] == "allow"
-    for cmd, element in ((CLICK(1), save), (CTRL_S, None), (ENTER, named(then, "Title"))):
-        assert says(CHROME, element, cmd, then, allow_all=True)[0] == "allow"
-    assert gf.strangers(gf.page_of(CHROME, first)) == set() and gf.strangers(gf.page_of(CHROME, then)) == {EVE}
-    monkeypatch.setattr(gf, "SECOND_LOCK", True)
-    assert says(CHROME, save, CLICK(1), then, allow_all=True) == ("deny", gf.UNAPPROVED)
-
-
 # =========================================================================== blocker 5: keys in the guests box
 
 PLAIN_KEYS = [("ctrl", "s"), ("ctrl", "c"), ("ctrl", "a"), ("ctrl", "z"), ("ctrl", "l"), ("ctrl", "t"), ("ctrl", "w"), ("ctrl", "tab"),
@@ -284,7 +268,8 @@ def test_only_the_pages_largest_document_is_put_first_by_the_reader():
     frames = [cand("document", uia.TIER_CONTEXT, 500 + i, (0, 0, 100, 50)) for i in range(20)]
     doc = cand("document", uia.TIER_CONTEXT, 7, (0, 80, 1200, 800))
     everything = [*buttons, *frames, doc]
-    kept = sorted(everything, key=uia._page_first(everything))[:160]
+    kept = uia._cut(everything, 160)
+    assert len(kept) == 160 and uia._value_order(everything)[0] is doc and len(uia._value_order(everything)) == len(everything)
     assert kept[0] is doc
     assert sum(c.role == "document" for c in kept) == 1, "the frames wait their turn, as every text does"
     assert [c.order for c in kept[1:4]] == [0, 1, 2] and sum(c.role == "button" for c in kept) == 159
@@ -336,19 +321,6 @@ def test_a_pressed_cards_approval_is_for_the_event_that_card_named():
     assert guest_card.approved("") == set(), "a card with no title approves nothing"
     guest_card.forget()
     assert guest_card.approved("Budget review") == set()
-
-
-def test_on_another_events_page_the_same_address_was_approved_by_nobody(monkeypatch):
-    """Read by the lock's code, which is off (and kept for the question at Save)."""
-    monkeypatch.setattr(gf, "SECOND_LOCK", True)
-    guest_card.approve([EVE], "Budget review")  # the made-up page's title
-    first, then = page(), page(*event(guests=[EVE]))
-    assert says(CHROME, named(first, "Title"), CLICK(2), first)[0] == "allow"
-    assert says(CHROME, named(then, "Save"), CLICK(1), then, allow_all=True)[0] == "allow"
-    gf.forget()
-    other = [e if e.name != "Title" else el(2, "field", "Title", value="Lunch", rect=e.rect) for e in then]
-    assert says(CHROME, named(first, "Title"), CLICK(2), first)[0] == "allow"
-    assert says(CHROME, named(other, "Save"), CLICK(1), other, allow_all=True) == ("deny", gf.UNAPPROVED)
 
 
 # =========================================================================== the fix log says it plainly

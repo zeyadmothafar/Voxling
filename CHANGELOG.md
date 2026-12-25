@@ -53,11 +53,20 @@ draft releases.
   pick a guest in the guests field, and does not type through several fields
   with one text that holds a Tab: it is sent to the calendar step and its
   card instead. Voxling does not open a calendar link that carries guests.
-  This holds under any setting, and it is the direct route only: a guest who
-  gets onto a page some other way is not yet stopped when the page is saved.
-  Ordinary work on those pages (a description of several lines, a start
-  time, any key, saving an event that already has guests) is not held up,
-  and on a page Voxling cannot tell for sure the rule does nothing. A new
+  This holds under any setting, and it is the direct route only. For every
+  other way a guest may have got onto such a page, Voxling asks before it
+  saves or sends: when the page shows a guest that no card of yours covered,
+  or the button is a Send, you get a question that names the guests and says
+  that saving can email them. It is asked even when everything is allowed,
+  and one yes covers that page and those guests, the calendar's own "Send?"
+  after it too. Google Calendar in Gmail's side panel and an event's form of
+  Outlook on the web under a mail address count as such pages now. Ordinary
+  work on those pages (a description of several lines, a start time, any
+  key, saving an event without guests) is not held up, and on a page Voxling
+  cannot tell for sure the rule does nothing. While a card is up, a line
+  about the card itself ("it doesn't work", "not yet", "will it email
+  them?", "I just pressed it") leaves it up, and "call it lunch" or "I
+  changed my mind" takes it away as any change does. A new
   guest for an event that is already in Teams or Outlook is not added for now:
   Voxling says so. Whatever starts the step (a request by voice, a job in
   the background, a workflow, Allow everything), the same card comes, and

@@ -15,7 +15,9 @@ module is SURE, and where it is not sure it does nothing at all, as before this 
 
 * Which page (``page_of``). In a browser: by the ADDRESS of the page, which the window's reading gives as the value of
   its document: Google Calendar's own hosts (any account, Workspace too), Outlook on the web's hosts with a calendar
-  path, Teams on the web's hosts with an event's form. In an app: the program (Teams, Outlook) together with a form
+  path or with an event's form at any path, Teams on the web's hosts with an event's form. The page of a step is the
+  innermost such document that holds the control it lands on (Google Calendar in Gmail's side panel, a split view);
+  for a step that names no control, the one that holds the focus, else the largest. In an app: the program (Teams, Outlook) together with a form
   that ``event_form.read`` reads as an event's (a title and a day or a start time). Never by a window's title.
 * Which controls: the ones inside the page's document (by place), never the browser's own bars or its tab strip.
 * Which field (``is_guest_field``): by the whole names written out below, on such a page only. No word inside a name
@@ -34,10 +36,13 @@ Since the seventh review the gate refuses only the direct route, and nothing els
   line break in typed text is not refused: a description has several lines.
 * ``LINK``: opening, or typing into a browser, a calendar link that carries guests (``link_guests``).
 
-It keeps the direct route to the skill and its card. It is not a guarantee against every route: a guest who reaches
-a page some other way is not stopped at Save. That lock (``UNAPPROVED``, ``strangers``) is switched off
-(``SECOND_LOCK``): the reader lists only what is in sight, so a guest who scrolled into view counted as new, and an
-event that already had guests was not saved. Its code stays for the question that is to take its place.
+It keeps the direct route to the skill and its card. For every other route there is no refusal but a QUESTION
+(``question``), at the moment that counts: a step that saves or sends the event of such a page is asked about, under
+every setting and under Allow everything too, when the reading shows a guest that no pressed guest card for this
+event covers, or when the step presses a Send. The question names the guests it sees; one yes (``yes``) covers that
+page and those guests. An event that already had guests is therefore saved after one question, never refused. (The
+lock that refused here, by who was on the page at its first reading, is gone: the reader lists only what is in sight,
+so a guest who scrolled into view counted as new.)
 
 The event skill's own hands do not pass the gate, and they add a guest only after ``settle``.
 
@@ -62,17 +67,11 @@ from .text import N_
 
 FIELD = N_("Guests are invited only by Voxling's calendar step, which shows them on a card with a Yes button, so Voxling "
            "does not type or pick a guest on a calendar's page.")
-UNAPPROVED = N_("This event's page holds a guest that no guest card of Voxling named, so Voxling does not save or send "
-                "it. Take the guest out, or save it yourself.")
 LINK = N_("This calendar link would put guests on an event. Guests are invited only by Voxling's calendar step and the "
           "Yes button of its card, so Voxling does not open it.")
 ONE_FIELD = N_("On a calendar's event page Voxling types one field at a time: a Tab inside the text would move on to "
                "the next field. Type each field's text by itself, without a Tab.")
-REFUSALS = (FIELD, UNAPPROVED, LINK, ONE_FIELD)
-# The second lock (no Save while the page's guest list holds an address that came since the first reading): OFF. It
-# refused ordinary work (the seventh review: 14 guests, 6 in sight, one taken out, Save denied). A question at the
-# moment of saving is to take its place; until then ``strangers`` is read by nobody.
-SECOND_LOCK = False
+REFUSALS = (FIELD, LINK, ONE_FIELD)
 
 ADDRESS = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad\u202a\u202b\u202c\u2066\u2067\u2068\u2069"))
@@ -221,6 +220,20 @@ def _event_form(controls: Iterable[Any], whole: bool = True) -> bool:
     return form is not None and bool(form.titles) and (not whole or bool(form.starts or form.days))
 
 
+def _scrolled_form(controls: list[Any]) -> bool:
+    """An event's form of the Teams or Outlook app whose title is out of sight: a field with a guests field's own
+    name (``NAMES``) together with a day or a time of the event. A chat's "Add people" is none."""
+    if not any(_role(e) in TEXT_ROLES and flat(getattr(e, "name", "")) in NAMES for e in controls):
+        return False
+    try:
+        from ..skills import calendar_change
+
+        keys = {calendar_change.field_key(e) for e in controls if _role(e) in ("field", "combobox")}
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(keys & {"start time", "end time", "start date", "end date"})
+
+
 def _title(page: Any) -> str:
     """The title the event's form on this page holds, "" when it can't be read."""
     try:
@@ -244,14 +257,28 @@ def _address(value: Any) -> bool:
     return parts is not None and parts.scheme.casefold() in ("http", "https", "file") and " " not in str(value).strip()
 
 
-def page_of(window: Any, controls: Iterable[Any] | None) -> Page:
-    """The calendar's page or form these controls show, when that is sure; else ``NOT_SURE``."""
+def _calendars(doc: Any, controls: list[Any]) -> tuple[str, tuple[Any, ...]]:
+    """(which calendar this document is, "" for none; the controls inside it)."""
+    area = _rect(doc)
+    inside = tuple(e for e in controls if e is not doc and _within(_rect(e), area))
+    kind = site(getattr(doc, "value", ""))
+    if not kind:
+        parts = _parts(getattr(doc, "value", ""))
+        if parts is not None and parts.scheme.casefold() in ("http", "https") and _is(_host(parts), OUTLOOK_HOSTS) \
+                and _event_form(inside):
+            kind = OUTLOOK  # an event's form under a mail address: "reply with a meeting"
+    return kind, inside
+
+
+def page_of(window: Any, controls: Iterable[Any] | None, element: Any = None) -> Page:
+    """The calendar's page or form these controls show, when that is sure; else ``NOT_SURE``. ``element``: the control
+    a step lands on; its page is the innermost calendar's document that holds it."""
     if window is None or controls is None:
         return NOT_SURE
     controls = [e for e in controls if e is not None]
     hwnd, app = int(getattr(window, "hwnd", 0) or 0), _app(window)
     if app in TEAMS_APPS or app in OUTLOOK_APPS:
-        if not _event_form(controls):
+        if not _event_form(controls) and not _scrolled_form(controls):
             return NOT_SURE
         kind = TEAMS if app in TEAMS_APPS else OUTLOOK_FORM if app == CLASSIC_OUTLOOK else OUTLOOK
         return Page(kind, tuple(controls), None, True, (hwnd, kind, ""))
@@ -259,12 +286,22 @@ def page_of(window: Any, controls: Iterable[Any] | None) -> Page:
             and _rect(e)[2] > 0 and _rect(e)[3] > 0]
     if not docs:
         return NOT_SURE
-    # The page itself is the largest document that has an address; a frame inside it is smaller.
-    doc, kind = max(docs, key=lambda d: _rect(d[0])[2] * _rect(d[0])[3])
+    size = lambda d: _rect(d)[2] * _rect(d)[3]  # noqa: E731
+    on = element if element is not None else next((e for e in controls if getattr(e, "focused", False)), None)
+    holding = [d for d, _k in docs if on is not None and on is not d and _rect(on)[2] > 0 and _within(_rect(on), _rect(d))]
+    doc, kind, inside = None, "", ()
+    for d in sorted(holding, key=size):  # the innermost calendar's document that holds the control
+        kind, inside = _calendars(d, controls)
+        if kind:
+            doc = d
+            break
+    if doc is None:
+        # The page itself is the largest document that has an address; a frame inside it is smaller.
+        doc = max((d for d, _k in docs), key=size)
+        kind, inside = _calendars(doc, controls)
     if not kind:
         return NOT_SURE
     area = _rect(doc)
-    inside = tuple(e for e in controls if e is not doc and _within(_rect(e), area))
     form = _event_form(inside) if kind != GOOGLE else True
     if kind == TEAMS and not form:
         return NOT_SURE  # a chat, a channel: Teams' own "Add people" there is no guests field
@@ -440,22 +477,27 @@ def _point_in_list(x: Any, y: Any, page: Page) -> bool:
 
 # --------------------------------------------------------------------------- who is on the page
 
-KEEP_S = 600.0  # a page's first reading is kept this long after Voxling last read that page
 ASKING_S = 120.0  # the calendar's own question after Save hides the form: who was on it counts this long
+COVER_S = 600.0  # a yes to the question about a page's guests covers that page and those guests this long
 _lock = threading.Lock()
-_first: dict[tuple, dict[str, Any]] = {}  # per page: the guests it had at its first reading, and who came since
+_seen: dict[tuple, tuple[frozenset[str], frozenset[str], float]] = {}  # per page: (the guests read, the ones no card covers, when)
+_asked: dict[str, tuple[tuple, frozenset[str], float]] = {}  # the question's words -> (the page, the guests it named, when)
+_yes: dict[tuple, tuple[frozenset[str], float]] = {}  # per page: the guests a yes covered, and when
 
 
 def forget() -> None:
-    """Tests: no page was read yet."""
+    """Tests: no page was read and nothing was asked yet."""
     with _lock:
-        _first.clear()
+        _seen.clear()
+        _asked.clear()
+        _yes.clear()
 
 
 def _own(page: Page) -> set[str]:
     """The user's own addresses as the page shows them: the account's button, the organizer's line, and an address
     that stands in one row with the word (``Sara Ahmed`` / ``sara@example.com`` / ``Organizer``)."""
-    marks = [e for e in page.inside if _OWN.search(flat(getattr(e, "name", "")))]
+    # (The word is looked for beside the addresses, not inside one: "organizer@..." is somebody's address.)
+    marks = [e for e in page.inside if _OWN.search(flat(ADDRESS.sub(" ", str(getattr(e, "name", "") or ""))))]
     out: set[str] = set()
     for mark in marks:
         out |= addresses_in(getattr(mark, "name", ""))
@@ -509,52 +551,6 @@ def guest_list(page: Page) -> set[str]:
     return found - _own(page)
 
 
-def strangers(page: Page) -> set[str]:
-    """The addresses in the event's own guest list that were NOT there when Voxling first read this page, and that no
-    pressed guest card named. The first reading of a page is kept while Voxling goes on reading it (``KEEP_S`` after
-    the last reading); a guest who is on the page then was there before, and is nobody's business here. An address that
-    came since, by any way a step of Voxling's or anybody's hand brought it, is one: the two can't be told apart."""
-    from . import guest_card
-
-    if not page:
-        return set()
-    now, moment = guest_list(page), time.monotonic()
-    approved = {a.casefold() for a in guest_card.approved(_title(page))}
-    with _lock:
-        for key in [k for k, v in _first.items() if moment - v["at"] > KEEP_S]:
-            del _first[key]
-        entry = _first.get(page.key)
-        if not has_guest_list(page):
-            if entry is None:
-                return set()
-            if entry["strange"] and moment - entry["strange_at"] <= ASKING_S:
-                # The page asks its own question about the email, and the form is hidden behind it: the guest who
-                # was on the form a moment ago is still what would be sent.
-                return set(entry["strange"]) - approved
-            entry["known"], entry["at"] = None, moment  # the form is closed: the next one is read anew
-            return set()
-        if entry is None:
-            entry = _first[page.key] = {"known": None, "came": set(), "at": moment, "strange": set(), "strange_at": 0.0}
-        if entry["known"] is None:
-            entry["known"] = now - entry["came"]
-        entry["at"] = moment
-        entry["known"] |= now & approved  # a guest a pressed card named is on the page for good
-        entry["came"] -= entry["known"]
-        entry["came"] |= now - entry["known"]
-        entry["strange"], entry["strange_at"] = set(now & entry["came"]) - approved, moment
-        return set(entry["strange"])
-
-
-def closed(window: Any) -> None:
-    """A window that shows no calendar's form now: the form an app's window showed before is over, and the next one
-    is read anew (a browser's page is told apart by its address instead)."""
-    hwnd, moment = int(getattr(window, "hwnd", 0) or 0), time.monotonic()
-    with _lock:
-        for key, entry in _first.items():
-            if key[0] == hwnd and not key[2]:
-                entry["known"], entry["at"] = None, moment
-
-
 # --------------------------------------------------------------------------- what saves
 
 # Save and Send on an event's page, and the answers to the calendar's own questions after them ("Send", "Don't send",
@@ -586,22 +582,126 @@ def _names_save(element: Any) -> bool:
     return _role(element) in LOOSE_ROLES and len(name.split()) <= 3 and bool(SAVES.search(name))
 
 
-def saves(cmd: Any, element: Any, keys: frozenset[str], page: Page) -> bool:
-    """Would this step save or send the event's page (or may it, where nobody can tell what it lands on)?"""
+SENDS = re.compile(r"\b(?:send|invite|enviar|invitar|envoyer|inviter|verzenden|versturen|sturen|uitnodigen)\b"
+                   r"|(?<![\u0621-\u064a])(?:ال)?(?:إرسال|ارسال|دعوة)(?![\u0621-\u064a])")
+_NOT = re.compile(r"\b(?:don t|dont|do not|not|no|without|sin|sans|ne pas|pas|niet|zonder|geen)\b|(?<![\u0621-\u064a])(?:لا|عدم|بدون)(?![\u0621-\u064a])")
+
+
+def _title_field(element: Any) -> bool:
+    """Is this the text box of an event's title? Enter there saves the event; in a description it is a new line."""
+    return element is not None and _role(element) in TEXT_ROLES - {"document"} and _event_form([element], whole=False)
+
+
+def saves(cmd: Any, element: Any, keys: frozenset[str], page: Page) -> str:
+    """Does this step save or send the event of this page: "send" (it presses a Send, or the app's own key for it),
+    "save" (a Save, an answer to the calendar's own question, Ctrl+S, Enter in the title or where nobody can tell
+    what has the focus), or "" (anything else: a click on what nobody can name, Enter in a description)."""
     verb = getattr(cmd, "verb", "")
     pointer = verb in ("click", "double") or (verb in ("hold", "release") and keys == {MOUSE})
-    if verb in ("press", "hold", "type") and not pointer:
-        if "enter" in keys or {"ctrl", "s"} <= keys:
-            return True
+    name = flat(getattr(element, "name", "")) if element is not None else ""
+    named = element is not None and _names_save(element)
+    how = ("send" if SENDS.search(name) and not _NOT.search(name) else "save") if named else ""
+    if pointer:
+        return how
+    if verb in ("press", "hold", "type"):
         if {"alt", "s"} <= keys and page.kind == OUTLOOK_FORM:
-            return True  # classic Outlook's own key for Send
-        return "space" in keys and element is not None and _names_save(element)
-    if pointer or verb == "focus":
-        if element is None:
-            # A click at a place nobody can name, on a page that holds such a guest.
-            return pointer and (not getattr(cmd, "has_point", False) or page.point(getattr(cmd, "x", None), getattr(cmd, "y", None)))
-        return _names_save(element)  # (a button of the browser's own never gets here: ``refusal`` leaves it alone)
-    return False
+            return "send"  # classic Outlook's own key for Send
+        if {"ctrl", "enter"} <= keys and page.kind in (OUTLOOK, OUTLOOK_FORM, TEAMS):
+            return "send"  # theirs for sending what is open
+        if {"ctrl", "s"} <= keys:
+            return "save"
+        if keys & {"enter", "space"} and not keys & {"ctrl", "alt", "win"}:
+            if named:
+                return how
+            if "enter" in keys and (element is None or _title_field(element)):
+                return "save"
+    return ""
+
+
+ASK_SAVE = N_("Save an event that has guests")  # tr: the title of a question; a calendar event
+ASK_SEND = N_("Send an event to its guests")  # tr: the title of a question; a calendar event
+SAVE_GUESTS = N_("This event has guests: {guests}. Saving it can send them an email, and no guest card of Voxling "
+                 "covered them.")
+SEND_GUESTS = N_("This sends the event to its guests: {guests}.")
+SEND_UNSEEN = N_("This sends the event to its guests. Voxling cannot read here who they are.")
+NAMED_MAX = 6  # guests a question names; a longer list ends with how many more there are
+AND_MORE = N_("{guests} and {n} more")  # tr: the end of a list of email addresses
+
+
+def _guests_now(page: Page) -> tuple[frozenset[str], frozenset[str]]:
+    """(the guests this reading of the page shows, the ones among them that no pressed card for this event covers).
+    While the calendar's own question hides the form, the guests of a moment ago count (``ASKING_S``)."""
+    from . import guest_card
+
+    moment = time.monotonic()
+    with _lock:
+        for key in [k for k, v in _seen.items() if moment - v[2] > COVER_S]:
+            del _seen[key]
+        if not has_guest_list(page):
+            before = _seen.get(page.key)
+            return (before[0], before[1]) if before is not None and moment - before[2] <= ASKING_S else (frozenset(), frozenset())
+    seen = frozenset(guest_list(page))
+    open_ = seen - {a.casefold() for a in guest_card.approved(_title(page))}
+    with _lock:
+        _seen[page.key] = (seen, frozenset(open_), moment)
+    return seen, frozenset(open_)
+
+
+def question(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = None,
+             held: Iterable[str] = ()) -> tuple[str, Any] | None:
+    """The question Voxling asks before a step that saves or sends an event to guests, as (its title, its words); None
+    when there is nothing to ask. Asked under every setting, Allow everything too: sending to people is asked even
+    then. Never a refusal. On a page this module is sure of, when the reading shows a guest that no pressed guest card
+    for this event covers, or the step presses a Send. One yes (``yes``) covers that page and those guests."""
+    from . import guest_card
+    from .text import fmt
+
+    here = page_of(window, page, element)
+    if not here or (element is not None and not here.holds(element)):
+        return None
+    keys = _keys(cmd, held)
+    if getattr(cmd, "verb", "") == "type" and str(getattr(cmd, "text", "") or "")[-1:] in ("\r", "\n"):
+        keys = keys | {"enter"}  # the keyboard presses Enter for it
+    pointer = getattr(cmd, "verb", "") in ("click", "double") or keys == {MOUSE}
+    focused = next((e for e in here.inside if getattr(e, "focused", False)), None)
+    seen, open_ = _guests_now(here)  # read at every step on the page: the calendar's own question hides the form
+    how = saves(cmd, element if pointer or element is not None else focused, keys, here)
+    if not how:
+        return None
+    if how == "save" and not open_:
+        return None
+    if how == "send" and not seen and not _event_form(here.inside, whole=False):
+        return None  # a Send on a page that shows no event (the calendar's "Send feedback")
+    moment = time.monotonic()
+    with _lock:
+        covered = _yes.get(here.key)
+        if covered is not None and moment - covered[1] <= COVER_S and (seen if how == "send" else open_) <= covered[0]:
+            return None
+    named = sorted(seen if how == "send" else open_)
+    listed = ", ".join(named[:NAMED_MAX])
+    if len(named) > NAMED_MAX:
+        listed = fmt(AND_MORE, guests=listed, n=len(named) - NAMED_MAX)
+    words = fmt(SAVE_GUESTS, guests=listed) if how == "save" else fmt(SEND_GUESTS, guests=listed) if named else SEND_UNSEEN
+    guest_card.remember(named)  # shown in a question: kept out of the history of jobs, as a card's guests are
+    with _lock:
+        for key in [k for k, v in _asked.items() if moment - v[2] > COVER_S]:
+            del _asked[key]
+        _asked[str(words)] = (here.key, frozenset(seen | open_), moment)
+    return (ASK_SEND if how == "send" else ASK_SAVE), words
+
+
+def yes(words: Any) -> bool:
+    """The user said yes to this question (the executor, with the verdict's own words): that page and the guests it
+    named are covered for ``COVER_S``. A guest who comes after it is asked about anew."""
+    moment, said = time.monotonic(), str(words or "")
+    with _lock:
+        key = next((k for k in _asked if k and k in said), None)  # (the gate may have put another reason beside it)
+        asked = _asked.pop(key, None) if key is not None else None
+        if asked is None or moment - asked[2] > COVER_S:
+            return False
+        before = _yes.get(asked[0])
+        _yes[asked[0]] = ((before[0] if before is not None and moment - before[1] <= COVER_S else frozenset()) | asked[1], moment)
+        return True
 
 
 def _only_addresses(text: str) -> bool:
@@ -617,14 +717,11 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
     text = str(getattr(cmd, "text", "") or "")
     if verb in ("type", "open") and link_guests(text):
         return LINK
-    here = page_of(window, page)
+    here = page_of(window, page, element)
     if not here:
-        if page is not None and window is not None:
-            closed(window)
         return ""
     keys = _keys(cmd, held)
     boxes = here.fields
-    came = strangers(here) if SECOND_LOCK else set()
     focused = next((e for e in here.inside if getattr(e, "focused", False)), None)
     if element is not None and not here.holds(element):
         return ""  # the browser's own address bar, a tab, a button of its bars: not the page's, and nobody's business here
@@ -666,8 +763,6 @@ def refusal(cmd: Any, element: Any, window: Any, page: Iterable[Any] | None = No
         end = (getattr(cmd, "x2", None), getattr(cmd, "y2", None))
         if verb == "drag" and None not in end and any(_within((int(end[0]), int(end[1]), 1, 1), _rect(b)) for b in boxes):
             return FIELD  # what is dragged is dropped into the guests field
-    if SECOND_LOCK and came and saves(cmd, target if not pointer else element, keys, here):
-        return UNAPPROVED
     return ""
 
 
@@ -740,6 +835,6 @@ def link_guests(text: Any, _depth: int = 0) -> bool:
     return False
 
 
-__all__ = ["ADDRESS", "FIELD", "LINK", "NOT_SURE", "ONE_FIELD", "Page", "REFUSALS", "SECOND_LOCK", "UNAPPROVED", "addresses_in",
+__all__ = ["ADDRESS", "ASK_SAVE", "ASK_SEND", "FIELD", "LINK", "NOT_SURE", "ONE_FIELD", "Page", "REFUSALS", "addresses_in",
            "entries", "flat", "forget", "guest_list", "is_entry", "is_guest_field", "link_guests", "may_hold",
-           "page_of", "refusal", "saves", "site", "strangers", "typed_in"]
+           "page_of", "question", "refusal", "saves", "site", "typed_in", "yes"]

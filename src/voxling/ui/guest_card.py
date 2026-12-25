@@ -285,7 +285,6 @@ class GuestCard(W.Window):
         nothing of an old row reaches the card any more: the rows themselves go when Qt is back in its event loop."""
         for row in self.rows:
             row.box.clearFocus()
-            row.box.removeEventFilter(self)
             row.changed.disconnect(self._changed)
         self.rows = []
         while self.list_lay.count():
