@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   pytest:
-    name: ${{ matrix.mac.name }} (${{ matrix.part }})
+    name: ${{ matrix.mac.name }}
     runs-on: ${{ matrix.mac.runner }}
     timeout-minutes: 60
     strategy:
@@ -28,7 +28,6 @@ jobs:
         mac:
           - {name: Apple Silicon, runner: macos-15, architecture: arm64, machine: arm64}
           - {name: Intel, runner: macos-15-intel, architecture: x64, machine: x86_64}
-        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,13 +45,13 @@ jobs:
           python -m pip check
 
       - name: Run the tests
-        run: python packaging/macos/run_tests.py --part ${{ matrix.part }}
+        run: python packaging/macos/run_tests.py
 
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mac-tests-${{ matrix.mac.machine }}-${{ strategy.job-index }}
+          name: mac-tests-${{ matrix.mac.machine }}
           path: build/mac-tests
           if-no-files-found: ignore
           retention-days: 7
