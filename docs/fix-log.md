@@ -14,7 +14,8 @@ updated.
 ---
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
-Status: Fixed on stand-ins, never tried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed).
+Status: Fixed on stand-ins, never tried in the real Teams (branch `claude/teams-add-guest-28dbba`, not merged, not pushed;
+whole suite at `1656273`, in four parts at once: 16,527 passed, 38 skipped, none failed).
 
 **Seen.** 25 Dec 2026, about 15:19: a guest was asked for on an event in the Teams calendar. `office.calendar_event` ran 4.5 s and
 failed. A new Teams event with a guest had worked.
@@ -45,10 +46,10 @@ breath goes with it, all or nothing: until now the name was changed and the gues
 Shared code touched: `runner.ASK` (a skill's own question in the middle of its run), `guest_field.covered`, `cover` and `named` (the
 ten minutes), and `_Window.change` split so that filling the form and saving it are two steps. The gate is unchanged.
 
-**Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers each
-case above in five languages where words matter, and one conversation through the voice's own tools. Twenty-six of the rules
-(two of them the real check's) were each switched off in a copy of the code; a test failed for every one. (One more change, letting a bare text count as an entry of the
-list, failed none: no page here shows one.)
+**Tested**, on practice pages only: `tests/test_teams_add_guest.py`, with a stand-in form (`tests/teams_guest_page.py`), covers
+each case above in five languages where words matter, and one conversation through the voice's own tools. Twenty-six of the rules
+(two of them the real check's) were each switched off in a copy of the code; a test failed for every one. (One more change,
+letting a bare text count as an entry of the list, failed none: no page here shows one.)
 
 **What only the real Teams can show.** What its attendees field is called; whether text put in it by UI Automation opens the list, and
 whether posted keys reach it; how a guest and an outside address read on the form and on the card; what the button and the discard
