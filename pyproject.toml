@@ -59,6 +59,9 @@ dependencies = [
   "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
   "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
   "pyobjc-framework-Vision>=10.0; sys_platform == 'darwin'",
+  # On Intel, CoreMedia 13.1 cannot be loaded (its link to libswiftCoreMedia.dylib has no path; 25 Dec 2026), and
+  # with it AVFoundation, which asks for the microphone.
+  "pyobjc-framework-CoreMedia<12.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
   # Connections: apps' own MCP servers (Settings > Connections). The official SDK; 2.x speaks both the
   # 2026-07-28 protocol and the older handshake. On Windows it brings pywin32.
   "mcp>=2.3,<3",

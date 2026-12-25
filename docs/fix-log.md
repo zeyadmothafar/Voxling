@@ -13,6 +13,38 @@ updated.
 
 ---
 
+## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `dcd1357`
+merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
+
+**Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.
+
+**What works on the Mac now.**
+- *Voice.* The three rules of the Windows conversation: an answer in the wrong language is never played (a note, then the
+  session once more with the language pinned, then a line that says so); a cough, a sneeze or a laugh pauses the voice and
+  only words end the answer (`mac/sounds.py`, with the judge of `voice/judge.py`); the caption shows each word as it is heard.
+- *Guests by name* in Google Calendar, Outlook and Teams drafts, from the people list (Settings > Your people) or an address
+  the user gave. The review shows every address. The user saves or sends.
+- *Email drafts* in the mail app, Gmail or Outlook on the web, with the user's own words. Nothing is sent.
+- *Summaries of news and web pages in Word*, written without Word, one file or one for each page, after one yes.
+
+**What stays off.** Everything that needs Windows UI Automation or COM: editing and translating open emails, changing or
+deleting events, the screen worker and fast clicks, Office itself, the Teams app, Paint. None of it is in the Mac app, and a
+planning model there knows only the Mac's own forms.
+
+**Found on the way, and fixed.**
+- Both Teams drafts ended in "The calendar link is invalid" on the Mac, since the web address of Teams changed on 24 Dec. No
+  test opened that link; now every calendar's link is tested.
+- A review of the new code found twelve faults before anybody used it, all fixed with tests. The worst: "a meeting with Tom
+  Forbes" would have invited Tom Baker, because "For" was read as the beginning of the time.
+- On an Intel Mac the newest PyObjC package for CoreMedia (13.1) cannot be loaded, and with it the part that asks for the
+  microphone. Intel Macs keep an older one (`pyproject.toml`).
+
+**Tests.** The whole suite runs on GitHub's Macs, Apple Silicon and Intel (`macos-tests.yml`). Tests that only Windows can
+pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.
+
+---
+
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
 Status: Fixed for Google Calendar, with open points (merged into main in `1b2ad75` at `d2adf33` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google

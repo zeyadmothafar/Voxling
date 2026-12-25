@@ -13,10 +13,11 @@ draft releases.
 
 ### Added
 
-- **A Mac preview, for developers.** Voxling opens on Apple Silicon Macs with its
-  own window: voice and typed questions, opening apps, jobs of several steps
-  with a yes for each one, calendar drafts, Safari tabs and pages to Word, in
-  five languages. It does less than the Windows version, and nobody has tried
+- **A Mac preview, for developers.** Voxling opens on Macs with its own window:
+  voice and typed questions, opening apps, jobs of several steps with a yes for
+  each one, calendar drafts with guests by name, email drafts, summaries of web
+  pages in Word, Safari tabs and pages to Word, in five languages. A cough does
+  not end an answer there either. It does less than the Windows version, and nobody has tried
   this version on a real Mac yet. `docs/macos-preview.md` lists what works.
 
 - **Invite people by name.** "Create an event called Budget review on Friday
