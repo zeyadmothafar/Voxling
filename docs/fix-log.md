@@ -50,7 +50,7 @@ as such, and only a tool that the model does not wait for answers silently.
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
 Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and what stood in the way
-is fixed; the third and fourth passed (the fourth, at `6dd072c`, found the plain Send and pressed nothing), and only the Send is untried in the real Teams. Merged into `main` on 25 Dec (`f22b5da`) (branch `claude/teams-add-guest-28dbba`;
+is fixed; the third and fourth passed (the fourth, at `6dd072c`, found the plain Send and pressed nothing), and only the Send is untried in the real Teams. Merged into `main` on 25 Dec (`f22b5da`) and pushed with version 0.6.0 (`95043b2`). Whole suite on `main` at `95043b2`: 17,003 passed, 39 skipped, 1 failed (`test_the_watchdog_watches_the_interface_thread_too`, a timing test that passes alone) (branch `claude/teams-add-guest-28dbba`;
 with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
 without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
 `test_skills_apps` (`apps.install`), which also fails on `main`).
