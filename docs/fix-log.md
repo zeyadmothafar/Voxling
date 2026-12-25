@@ -819,6 +819,28 @@ branch as it was)
     says: "beside its keep button", and whether a second answer is asked for at all), what the real More menu
     shows, and whether the real question's Cancel stands beside its Delete (if not, the old choice is made, with
     the hold).
+  - *The web run's findings, now that no click is sent.* The one real run in a browser (`real-teams-8-web.json`, on
+    `a2f92d6`) opened the Calendar view of its own tab by the one sent click, made the event through Teams' link in a
+    second tab, and then saw it on no look. Since `5533ea3` no click is sent, and the real Teams' Calendar button
+    takes a press and does nothing, in a browser too. So today: the web part of the check stops at `web_calendar`
+    ("could not be opened without clicking") before anything is made, which is safe; `--probe-new` never gets to
+    press New event, because the probe's calendar step fails first (a stand-in that opens on Teams' home with a
+    dead Calendar button shows it); and a make in a browser ends "saved, not seen there" unless the tab already
+    shows the calendar (the hidden-browser cases `tab_click_calendar` and `show_by_clicks` say so). **`--probe --only
+    web --calendar-address`** (result version 13): the check opens its own tab at the Calendar's address (Teams'
+    own Calendar link behind the page's "#", as the link of a new event's form is, which the real Teams in Chrome
+    took) instead of Teams' home, and its calendar step writes `by_address` (shown with nothing pressed), `show_s`
+    and the ways it tried. With `--probe-new` in the same run, New event is then pressed once and shut again as
+    before. Only a probe may open that address, only in a tab of its own (never with `--use-open-tab`), never a run
+    that makes: a full web run with it would show the calendar in the first tab, save through the link in a second
+    one, and then have no way to look in the tab in front, so its event would be left behind. *Not known:* whether
+    the real Teams shows its calendar for that address (it may show its home, or a page that asks to open the app).
+    *What follows from the answer, and is not built:* if it does, a look in a browser can open the Calendar in a tab
+    of Voxling's own (a new tab, since an address can not be typed into a tab without keys) where today it can only
+    say "saved, not seen there"; if it does not, Teams in a browser stays at that answer whenever its tab is on
+    another view. The three questions of the web run stand as answered on `1314bdf` (which tab a look read is
+    written after every step; where an event of the check's own title was seen, by day and time; the browser's week
+    had no "more" names).
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
