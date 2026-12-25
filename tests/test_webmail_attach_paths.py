@@ -90,9 +90,9 @@ def test_a_press_while_the_page_still_loads_is_tried_again(monkeypatch, fast, de
     asked = Asked()
     result = attach(monkeypatch, tmp_path, deck, fake, asked)
     assert result.ok and result.verified is True
-    assert [a for a in fake.acted if a[0] == "Attach files"] == [("Attach files", "invoke")] * 2
+    assert [how for name, how in fake.acted if name == "Attach files"] == ["post_click", "invoke"]
     assert not asked.requests  # the mouse was never needed
-    assert "attach: invoke_again on the attach button opened it" in caplog.text
+    assert "attach: invoke on the attach button opened it" in caplog.text
 
 
 def test_a_posted_click_opens_what_invoke_did_not(monkeypatch, fast, deck, tmp_path, caplog):  # noqa: F811
@@ -113,7 +113,7 @@ def test_a_real_click_comes_last_and_only_with_the_users_yes(monkeypatch, fast, 
     result = attach(monkeypatch, tmp_path, deck, fake, asked)
     assert result.ok and result.verified is True and fake.attached == [deck.name]
     presses = [how for name, how in fake.acted if name == "Attach files"]
-    assert presses == ["invoke", "invoke", "post_click", "mouse_click"]
+    assert presses == ["post_click", "invoke", "invoke", "post_click", "mouse_click"]
     assert len(asked.requests) == 1 and asked.requests[0]["kind"] == "drive"
     assert "mouse" in asked.requests[0]["detail"]
     assert no_session_mouse.mouse_ok  # "session" (the default): not asked again until Voxling closes
@@ -194,7 +194,7 @@ def test_the_log_says_what_was_pressed_and_what_appeared_but_nothing_personal(mo
     text = caplog.text
     assert "attach: 1 attach control(s); chosen role=button id=:r7 actions=focus,invoke size=24x24" in text
     assert "attach: invoke on the attach button was done, nothing opened" in text
-    assert "attach: nothing opened after invoke, invoke_again, post_click, mouse_click" in text
+    assert "attach: nothing opened after post_click, invoke, invoke_again, post_click_again, mouse_click" in text
     assert "attach: windows that appeared: none" in text and "reason=no_dialog" in text
     assert deck.name not in text and deck.stem not in text and "Gmail" not in text and "Attach files" not in text
 
