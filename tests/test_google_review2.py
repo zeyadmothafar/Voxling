@@ -281,16 +281,17 @@ def test_a_place_that_is_a_word_for_the_boxs_state_is_not_told_as_set(monkeypatc
 # =========================================================================== 6. a job that goes on says what to do
 
 
-def test_a_new_guest_for_an_event_that_does_not_open_is_handed_over_whole(monkeypatch):
+def test_a_new_guest_for_an_event_that_does_not_open_is_handed_to_no_job(monkeypatch):
     """The card did not open for the look, so the skill's own question about the guest was never put. The job that went on
-    said: "Change the event ... in the calendar in Google Calendar: ." Now it names the guest, and it saves nothing."""
+    said: "Change the event ... in the calendar in Google Calendar: ."; then it named the guest and was told to type the
+    address in and not to save. Since the fifth review of 25 Dec 2026 no job gets a guest: nobody had pressed a card for
+    this one, and "do not press Save" was the only thing between the address and an invitation."""
     page = page_of(names={"edit": "Xyz", "delete": "Abc"})
     desk, out = change(page, monkeypatch, "Add sam@example.com to the dummy event", attendees=[SAM])
     text = out["summary"]
     assert not out["ok"] and desk.asked == [] and the_event(page).people == (), out
-    job = re.search(r'this text: "(.*)"', text)[1]
-    assert "add the guest sam@example.com" in job and "Do NOT press Save" in job and "do not answer any question" in job
-    assert "Save once" not in job and not job.rstrip().endswith(": .")
+    assert "screen_job" not in text and "Do not go on with a screen job for this" in text
+    assert f"NOT added: {SAM}" in text and "add the guest" not in text and "type the address" not in text
 
 
 @pytest.mark.parametrize("args, said, wants", [
@@ -311,8 +312,12 @@ def test_a_job_with_nothing_in_it_is_never_handed_over():
     assert "screen_job" not in ch._by_screen(plan, "Google Calendar") and "Do not go on with a screen job" in ch._by_screen(plan, "Google Calendar")
     shown = ch._by_screen({**plan, "show": True}, "Google Calendar")
     assert "Open the event dummy event" in shown and "change nothing" in shown
-    asked = ch._by_screen({**plan, "add": [SAM], "email": True}, "Google Calendar")
-    assert "Save once" in asked and "do NOT answer it" in asked  # after the skill's own question the job may save
+    only = ch._by_screen({**plan, "add": [SAM], "email": True}, "Google Calendar")
+    assert "screen_job" not in only and f"NOT added: {SAM}" in only  # a guest alone is no job: no job adds one
+    asked = ch._by_screen({**plan, "add": [SAM], "email": True}, "Google Calendar", done={"added": [SAM]},
+                          stands="its own page is open and NOT saved, with the guest added")
+    # The skill put the guest on the page itself, after the Yes button of their card: the job may save from there.
+    assert "Save once" in asked and "do NOT answer it" in asked and "NOT added" not in asked
 
 
 # =========================================================================== the third real run (24 Dec 2026, on 58aba26)

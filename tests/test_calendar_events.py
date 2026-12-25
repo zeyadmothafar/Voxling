@@ -195,6 +195,19 @@ def _run(args, ctx=None):
     return asyncio.run(REGISTRY[events.NAME].run(checked, ctx or SkillContext(settings=settings())))
 
 
+def _run_with_card(args, ctx):
+    """As the runner does it for an event with guests: they are looked up, their card comes up, and its own Yes button is
+    pressed. A call with guests and no pressed card opens nothing (the fifth review of 25 Dec 2026)."""
+    from voxling.core import guest_card
+    from voxling.skills import guests
+
+    checked, error = check_args(REGISTRY[events.NAME].params, args)
+    assert not error, error
+    prepared = asyncio.run(events._prepare(checked, ctx))
+    guest_card.press(prepared[events.PLAN][guests.TOKEN])
+    return asyncio.run(REGISTRY[events.NAME].run(prepared, ctx))
+
+
 def test_with_the_teams_calendar_in_front_one_call_opens_the_filled_teams_form(monkeypatch, clock, launched):
     monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
     read = []
@@ -276,9 +289,11 @@ def test_words_without_a_time_open_nothing(monkeypatch, clock, launched):
     assert not r.ok and not launched and "No start time" in r.summary and r.error == events.NO_WHEN
 
 
-def test_attendees_must_be_email_addresses(monkeypatch, clock, launched):
+def test_a_guest_without_an_address_opens_nothing(monkeypatch, clock, launched):
+    """A name that is in nobody's list: asked for, never guessed (``test_guests`` has the people list and the card)."""
     r = _run({"title": "Plan", "when": "tomorrow at 4pm", "attendees": ["Sam"]})
-    assert not r.ok and not launched and "not an email address" in r.summary
+    assert not r.ok and not launched and "no email address for \"Sam\"" in r.summary and "Never guess" in r.summary
+    assert r.data["reason"] == "guest_address" and r.data["ask_user"] is True
 
 
 def test_the_skill_never_needs_a_yes_and_describes_itself():
@@ -370,7 +385,12 @@ def test_classic_outlook_saves_an_event_without_attendees_and_reads_it_back(outl
 
 
 def test_classic_outlook_meeting_with_attendees_is_shown_unsent_for_the_user(outlook, launched):
-    r = _run({"title": "Review", "when": "next Monday 10 to 11", "attendees": ["sam@example.com"]})
+    # The request says the address: one that only came with the call is not the user's (``skills.guests.resolve``).
+    said = SkillContext(settings=settings(), request="Set up a review next Monday 10 to 11 with sam@example.com")
+    args = {"title": "Review", "when": "next Monday 10 to 11", "attendees": ["sam@example.com"]}
+    refused = _run(args, said)  # with no card pressed for the guest, nothing is opened
+    assert not refused.ok and refused.data["reason"] == "card" and not outlook.items
+    r = _run_with_card(args, said)
     item, = outlook.items
     assert item.MeetingStatus == 1 and item.RequiredAttendees == "sam@example.com"
     assert not item.saved and item.shown and not item.sent
@@ -554,7 +574,11 @@ def test_teams_that_does_not_open_the_link_asks_and_never_falls_back(monkeypatch
 
 def test_a_meeting_with_attendees_is_checked_and_left_for_the_user_to_send(monkeypatch, clock, launched):
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (True, "the form's title reads 'Review', its start time 10:00"))
-    r = _run({"title": "Review", "when": "next Monday 10am", "app": "teams", "attendees": ["sam@example.com"]})
+    said = SkillContext(settings=settings(), request="Schedule a review in Teams next Monday at 10 with sam@example.com")
+    args = {"title": "Review", "when": "next Monday 10am", "app": "teams", "attendees": ["sam@example.com"]}
+    refused = _run(args, said)  # with no card pressed for the guest, no form is opened
+    assert not refused.ok and refused.data["reason"] == "card" and not clock and not launched
+    r = _run_with_card(args, said)
     assert r.ok and r.verified is True and r.data["saved"] is False and "NOT sent" in r.summary  # TEAMS_SAVE untouched
     assert "attendees=sam@example.com" in clock[0][1]
 

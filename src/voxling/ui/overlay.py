@@ -43,6 +43,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter, QPaintEvent, QScreen
 from PySide6.QtWidgets import QWidget
 
+from ..core import guest_card
 from . import glass, i18n, theme
 from . import overlay_win32 as win32
 from .bridge import AppContext
@@ -237,6 +238,7 @@ class Overlay(QObject):
         self._watched: list[QScreen] = []
         self._windows_hidden = True  # every overlay window is hidden from capture
         self._pill: ConfirmPill | None = None
+        self._guest_card = None  # ui.guest_card.GuestCard, made for the first question about an event's guests
         self._hit = None  # the orb's click spot (OrbHitSpot), real windows only
         self.cost = ""  # the conversation's cost so far, the orb's quiet detail ("" when none)
         self._hit_rect: tuple[int, int, int, int] | None = None
@@ -484,6 +486,11 @@ class Overlay(QObject):
             self._pill.close()
             self._pill.deleteLater()
             self._pill = None
+        if self._guest_card is not None:
+            self._guest_card.hide()
+            self._guest_card.close()  # a question still open on it is answered no
+            self._guest_card.deleteLater()
+            self._guest_card = None
         if self._hit is not None:
             self._hit.hide()
             self._hit.close()
@@ -1153,6 +1160,9 @@ class Overlay(QObject):
         if not isinstance(request, dict) or not request.get("id"):
             log.warning("ignored a confirmation request without an id")
             return
+        if guest_card.of(request) is not None:
+            self._ask_guests(request)  # who is invited: a card with every guest and a box for an address, not the pill
+            return
         self._refresh_environment()
         if self._pill is None:
             self._pill = ConfirmPill(self._pal)
@@ -1172,7 +1182,20 @@ class Overlay(QObject):
         self._place_pill()
         self._wake()
 
+    def _ask_guests(self, request: dict) -> None:
+        if self._guest_card is None:
+            from .guest_card import GuestCard
+
+            self._guest_card = GuestCard(self._ctx)
+            self._guest_card.answered.connect(self._on_guests_answered)
+        self._guest_card.ask(request)
+
+    def _on_guests_answered(self, confirm_id: str, approved: bool) -> None:
+        self._ctx.bridge.confirmAnswered.emit(confirm_id, bool(approved))
+
     def _on_confirm_resolved(self, confirm_id: str) -> None:
+        if self._guest_card is not None:
+            self._guest_card.resolved(str(confirm_id))
         if self._pill is not None and self._pill.request_id == str(confirm_id):
             self._pill.dismiss(self._clock())
             self._wake()

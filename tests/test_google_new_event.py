@@ -27,6 +27,9 @@ TITLE = "dummy event"
 SAID = "Create an event in my Google calendar for Friday 25 December at 7 pm called dummy event"
 WHEN = "Friday 25 December at 7 pm"
 GUESTS = ["sam@example.com", "kim@example.com"]
+# The request as the user says it with guests: an address counts as theirs only when it stands in their own words
+# (``guests.resolve``; one that only the call carries is offered on the card and never taken).
+WITH_GUESTS = f"{SAID} and invite sam@example.com and kim@example.com"
 
 
 @pytest.fixture(autouse=True)
@@ -151,7 +154,7 @@ def test_the_same_request_twice_saves_one_event(monkeypatch):
 @pytest.mark.parametrize("lang", LANGUAGES)
 def test_guests_are_invited_after_one_yes(monkeypatch, lang):
     page = page_of(lang=lang)
-    desk, out = make(page, monkeypatch, attendees=GUESTS)
+    desk, out = make(page, monkeypatch, words=WITH_GUESTS, attendees=GUESTS)
     assert desk.asked == [('Save "dummy event", Friday 25 December 2026, 19:00, and invite sam@example.com, kim@example.com',
                            "Google Calendar emails them the invitation when it is saved.", "send")]
     assert out["verified"] is True and page.emails == ["save"] and spots(page) == MADE, out
@@ -160,27 +163,27 @@ def test_guests_are_invited_after_one_yes(monkeypatch, lang):
 
 def test_a_no_opens_saves_and_sends_nothing(monkeypatch):
     page = page_of()
-    desk, out = make(page, monkeypatch, answer=False, attendees=GUESTS)
+    desk, out = make(page, monkeypatch, answer=False, words=WITH_GUESTS, attendees=GUESTS)
     assert len(desk.asked) == 1 and not out["ok"] and not page.opened and not spots(page) and not page.emails
 
 
 def test_invitations_are_asked_about_even_when_everything_is_allowed(monkeypatch):
     monkeypatch.setattr(allow_all, "active", lambda _settings: True)
     page = page_of()
-    desk, out = make(page, monkeypatch, answer=False, attendees=GUESTS)
+    desk, out = make(page, monkeypatch, answer=False, words=WITH_GUESTS, attendees=GUESTS)
     assert len(desk.asked) == 1 and not page.emails and not spots(page), out
 
 
 def test_a_question_nobody_knows_sends_nothing(monkeypatch):
     page = page_of(names={"dont_send": "Rather not", "send": "Off they go"})
-    _desk, out = make(page, monkeypatch, attendees=GUESTS)
+    _desk, out = make(page, monkeypatch, words=WITH_GUESTS, attendees=GUESTS)
     assert unsure(out) and not page.emails and not spots(page) and out["data"]["saved"] is False
     assert "could not save it" in out["summary"]
 
 
 def test_a_wrong_page_with_guests_is_not_saved_either(monkeypatch):
     page = page_of(new_day=TODAY)
-    _desk, out = make(page, monkeypatch, attendees=GUESTS)
+    _desk, out = make(page, monkeypatch, words=WITH_GUESTS, attendees=GUESTS)
     assert out["verified"] is False and not page.emails and not spots(page)
 
 
@@ -268,7 +271,7 @@ def test_next_friday_is_still_asked_about(monkeypatch):
 
 def test_the_log_has_the_day_and_time_and_never_a_title_or_a_guest(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG, logger="voxling"):
-        make(page_of(), monkeypatch, attendees=GUESTS)
+        make(page_of(), monkeypatch, words=WITH_GUESTS, attendees=GUESTS)
         same(monkeypatch, "Create the same event on my Gmail calendar")
     text = caplog.text
     for part in ("google calendar: the form reads: title right, day 2026-12-25, start 19:00",

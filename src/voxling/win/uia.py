@@ -238,6 +238,17 @@ F_TRANSFORM = 4096  # the Transform pattern: the element can be moved or resized
 # Priorities when the table is over its limit (lower is kept first).
 TIER_FOCUS, TIER_ACTIVE, TIER_UNNAMED, TIER_DISABLED, TIER_TEXT, TIER_CONTEXT = 0, 1, 2, 3, 4, 5
 
+
+def _page_first(cands: Any) -> Any:
+    """The order of what is kept when a window has more than the limit, and of whose value is read first: the page's
+    document, then by tier. A browser's document reads as its page's address, and that address is how the gate tells
+    a calendar's page (``core.guest_field``): on a page with hundreds of controls it must not be the one left out.
+    Only the page's own document, the largest one: the frames inside a page are documents too, and twenty of them
+    put first would take the places and the value readings of twenty buttons and fields."""
+    docs = [c for c in cands if c.role == "document"]
+    page = max(docs, key=lambda c: (c.vis[2] * c.vis[3], -c.order)) if docs else None
+    return lambda cand: (cand is not page, cand.tier, cand.order)
+
 # --------------------------------------------------------------------------- pure helpers
 
 _WS = re.compile(r"\s+")
@@ -2761,7 +2772,7 @@ class UIAElements:
         limit = max(1, int(limit))
         truncated = bool(state.partial)
         if len(kept) > limit:
-            kept.sort(key=lambda c: (c.tier, c.order))
+            kept.sort(key=_page_first(kept))
             kept = kept[:limit]
             truncated = True
 
@@ -2776,7 +2787,7 @@ class UIAElements:
 
         # 6. Values, only for what is listed and never for password fields.
         reads = 0
-        for cand in sorted(ordered, key=lambda c: (c.tier, c.order)):
+        for cand in sorted(ordered, key=_page_first(ordered)):
             if cand.secure or not cand.flags & (F_VALUE | F_RANGE | F_TEXT):
                 continue
             if reads >= VALUE_CAP or time.perf_counter() > value_deadline:

@@ -249,7 +249,12 @@ class Desk:
 
     def say(self, words, answer=True, **args):
         async def confirm(request):
+            from voxling.core import guest_card
+
             self.asked.append((str(request["title"]), str(request["detail"]), request["kind"]))
+            card = guest_card.of(request)
+            if card is not None and answer is True:
+                guest_card.press(card["token"])  # a yes to a guest card is the press of its own Yes button
             if self.cal is not None:
                 self.cal.lose_focus()
             return answer
