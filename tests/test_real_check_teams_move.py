@@ -35,11 +35,11 @@ def quick_moves(monkeypatch):
     monkeypatch.setattr(ch, "OPEN_S", 0.2)
 
 
-def tried(monkeypatch, tmp_path, window, *, ways=("enter+escape",), more=(), **kw):
-    """The check on ``window``. ``ways``: the ones its step before the moves tries; None: all of them, as it is run."""
+def tried(monkeypatch, tmp_path, window, *, ways=("enter+escape",), more=(), days=("tab",), **kw):
+    """The check on ``window``. ``ways``, ``days``: the ones its step before the moves tries; None: all of them, as it is run."""
     mod = load()
     if ways is not None:
-        mod.TIME_WAYS, mod.MORE_WAYS = ways, more
+        mod.TIME_WAYS, mod.MORE_WAYS, mod.DAY_TRIES = ways, more, days
     app = Both(window)
     for name in ("focused", "write_in", "enter_in", "inside", "patterns", "expand", "escape_in", "tab_in", "select", "dialogs"):
         setattr(app, name, getattr(window, name))
@@ -95,7 +95,7 @@ def test_its_own_event_is_moved_twice_seen_and_deleted(monkeypatch, tmp_path, ho
     assert facts["fields"][0]["holds"] in ("99/9/9999", "9/9/9999", "9/99/9999", "99/99/9999") and facts["fields"][1]["holds"] == "9:99 aa"
     assert any(r.get("name_reads") == ["day", "time"] for r in facts["page"]["controls"]) and facts["opened"]["controls"]
     assert [f["why"] for f in facts["filled"]][-1] == "", facts["filled"]
-    assert [f["by"] for f in facts["filled"]] == (["their own value", "keys"] if "shown_only" in how else ["their own value"])
+    assert [f["by"] for f in facts["filled"]] == (["their own value"] if how == {"unfolds": "instead"} else ["their own value", "keys"] if "shown_only" in how else ["keys"])
     text = (tmp_path / "result.json").read_text(encoding="utf-8")
     assert "Budget" not in text and "real@" not in text
 
@@ -284,17 +284,20 @@ def rows_of(steps):
 
 @pytest.mark.parametrize("keeps", ["enter", "tab", "list", "title", "away", "button"])
 def test_each_way_is_tried_on_its_own_event_and_the_one_that_keeps_a_time_moves_it(monkeypatch, tmp_path, keeps):
-    window = Page([THEIRS], hwnd=5, dmy=True, keeps=(keeps,))
+    window = Page([THEIRS], hwnd=5, dmy=True, keeps=(keeps,), keeps_day=("list",))
     where = saved(window)
     mod, result, steps = tried(monkeypatch, tmp_path, window, ways=None)
     facts, rows = steps["app_time_ways"]["facts"], rows_of(steps)
-    want = next(w for w in mod.TIME_WAYS if keeps in w)
-    assert facts["keeps"] == [want] and [w for w, what in rows if what == "a half hour"] == list(mod.TIME_WAYS), facts
+    want = next(w for w in (*mod.TIME_WAYS, *mod.MORE_WAYS) if keeps in w)
+    assert facts["keeps"] == [want] and [w for w, what in rows if what == "a half hour"] == [
+        *mod.TIME_WAYS, *mod.MORE_WAYS[:mod.MORE_WAYS.index(want) + 1 if want in mod.MORE_WAYS else 0]], facts
     assert all((r["kept"], r["start"]) == ((True, "new") if w == want else (False, "old")) and r["shut"] and r["title"] is True and
-               r["length_kept"] for (w, _what), r in rows.items()), rows
-    assert facts["keeps_days"] == want and facts.get("keeps_odd_times", None) is (None if keeps == "list" else True)
+               r["length_kept"] for (w, what), r in rows.items() if what != "the next day"), rows
+    days = [(r["way"], r["kept"], r["day"], r["month_shut"]) for (_w, what), r in rows.items() if what == "the next day"]
+    assert days == [("tab+escape", False, 0, ""), ("list+escape", True, 1, ""), ("enter+escape", False, 0, "escape")], days
+    assert facts["keeps_days"] == ["list"] and facts.get("keeps_odd_times", None) is (None if keeps == "list" else True)
     assert facts["form"] == "shut, not saved" and steps["app_time_ways"]["acts"].get("save", 0) == 0 and facts["question"]["controls"]
-    assert ch.WAYS == ("+escape",)  # as the skill has it, again
+    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ()  # as the skill has it, again
     listed = rows["list+escape", "a half hour"]["list"]
     assert listed["entries"] == 48 and listed["roles"] == {"row": 48} and listed["minutes_between"] == [30]
     assert where[1:] == [at(DAY, "20:00", "21:00")[1:], at(DAY + timedelta(days=1), "15:30", "16:00" if keeps == "list" else "16:15")[1:]], where
@@ -312,7 +315,8 @@ def test_every_way_is_tried_whenever_the_box_hides_the_form(monkeypatch, tmp_pat
     tries = [r["way"] for r in facts["ways"] if r["what"] == "a half hour"]
     assert tries == [*mod.TIME_WAYS, *(() if keeps else mod.MORE_WAYS)] and facts["box"]["over_the_form"] is True, facts
     assert facts["keeps"] == [r["way"] for r in facts["ways"] if r["kept"] and r["what"] == "a half hour"] == (["list+escape"] if keeps else [])
-    assert all(r["start"] == ("new" if r["kept"] else "old") and r["shut"] for r in facts["ways"]), facts["ways"]
+    assert facts["keeps_days"] == ["tab", "list"] and all(r["shut"] for r in facts["ways"])
+    assert all(r["start"] == ("new" if r["kept"] else "old") for r in facts["ways"] if r["what"] != "the next day"), facts["ways"]
     assert ("app_move" in steps) is bool(keeps) and (not keeps or steps["app_move"]["state"] == steps["app_move_day"]["state"] == "ok")
     assert not result["refused"] and window.entries == [THEIRS] and result["left_behind"] == [] and "left_open" not in result
 
@@ -333,9 +337,51 @@ def test_when_no_way_keeps_a_time_more_are_tried_and_the_event_stays_where_it_wa
     window = Page([THEIRS], hwnd=5, dmy=True, keeps=())
     where = saved(window)
     mod, result, steps = tried(monkeypatch, tmp_path, window, ways=None)
-    assert [w for w, _what in rows_of(steps)] == [*mod.TIME_WAYS, *mod.MORE_WAYS] and steps["app_time_ways"]["state"] == "failed"
+    assert [w for w, what in rows_of(steps) if what == "a half hour"] == [*mod.TIME_WAYS, *mod.MORE_WAYS] and steps["app_time_ways"]["state"] == "failed"
     assert "app_move" not in steps and len(where) == 1 and steps["app_gone"]["state"] == "ok" and window.entries == [THEIRS]
     assert not result["refused"] and result["left_behind"] == []
+
+
+def test_no_way_for_the_day_moves_the_time_alone(monkeypatch, tmp_path):
+    window = Page([THEIRS], hwnd=5, dmy=True, keeps_day=())
+    where = saved(window)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, ways=None)
+    assert steps["app_time_ways"]["facts"]["keeps_days"] == [] and steps["app_move"]["state"] == "ok" and "app_move_day" not in steps
+    assert where[1:] == [at(DAY, "20:00", "21:00")[1:]] and window.entries == [THEIRS] and result["left_behind"] == []
+
+
+def left_by_the_step(monkeypatch, window, then=lambda window: None):
+    """The step before the moves leaves its form as it is, with the small month and the box open (the fourth real run)."""
+    real = tm.Move.leave
+
+    def leave(self):
+        if not type(self).__name__ == "Trying":
+            return real(self)
+        window.unfolded, window.month, window.focus = True, DAY.replace(day=1), DAY
+        then(window)
+        window.kept = dict(window.new)
+        return "its form is still open"
+
+    monkeypatch.setattr(tm.Move, "leave", leave)
+
+
+def test_what_a_step_leaves_open_is_shut_before_the_event_is_deleted(monkeypatch, tmp_path):
+    window = Page([THEIRS], hwnd=5, dmy=True)
+    left_by_the_step(monkeypatch, window)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+    assert steps["app_time_ways"]["facts"]["form"].startswith("left open") and steps["app_shut"]["state"] == "ok", steps["app_shut"]
+    assert steps["app_shut"]["facts"]["did"][:2] == ["escape", "close"] and steps["app_shut"]["facts"]["month_shut"] == "escape"
+    assert steps["app_move"]["state"] == "ok" and "left_open" not in result and result["left_behind"] == [] and window.entries == [THEIRS]
+    assert not result["refused"]
+
+
+def test_the_form_of_another_event_is_not_shut_by_that_step(monkeypatch, tmp_path):
+    """An earlier run's title is no more this run's than one of the user's."""
+    window = Page([THEIRS], hwnd=5, dmy=True)
+    left_by_the_step(monkeypatch, window, lambda w: w.new.update(title=LEFT))
+    mod, result, steps = tried(monkeypatch, tmp_path, window)
+    assert steps["app_shut"]["state"] == "blocked" and "close" not in window.done and window.new["title"] == LEFT
+    assert result["left_open"] == [mod.MOVE_LEFT] and "app_move" not in steps
 
 
 def test_a_list_of_something_else_is_written_down(monkeypatch, tmp_path):
@@ -360,7 +406,8 @@ def test_what_was_written_down_is_told_when_the_clock_ends_the_step(monkeypatch,
     window = Page([THEIRS], hwnd=5)
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
     step = steps["app_time_ways"]
-    assert step["state"] == "stopped" and step["facts"]["why"].startswith("took longer") and result["left_open"] == [mod.MOVE_LEFT]
+    assert step["state"] == "stopped" and step["facts"]["why"].startswith("took longer")
+    assert steps["app_shut"]["state"] == "ok" and "left_open" not in result and result["left_behind"] == []
     assert "app_move" not in steps and step["acts"].get("save", 0) == 0 and step["facts"]["ways"][0]["way"] == "enter+escape"
 
 
@@ -415,6 +462,15 @@ def test_the_form_an_earlier_run_left_is_shut_and_its_event_stays(monkeypatch, t
     assert "start time" in names and "Budget" not in (tmp_path / "result.json").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("shuts", ["escape", "field", "button"])
+def test_a_small_month_over_the_box_an_earlier_run_left_is_shut_first(monkeypatch, tmp_path, shuts):
+    window, mine = open_already(month_shuts=(shuts,))
+    window.month, window.focus = DAY.replace(day=1), DAY
+    _mod, result, steps = tried(monkeypatch, tmp_path, window, move=True, shut_left=True)
+    assert steps["app_dialog"]["state"] == "ok" and steps["app_dialog"]["facts"]["month_shut"] == shuts, steps["app_dialog"]["facts"]
+    assert steps["app_gone"]["state"] == "ok" and window.entries == [THEIRS, mine] and not result["refused"]
+
+
 def test_the_question_about_the_checks_own_form_is_answered_with_discard(monkeypatch, tmp_path):
     window, mine = open_already(asks=True)
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
@@ -466,6 +522,8 @@ def test_what_that_step_may_press():
     for name in ("Save", "Send", "Delete", "Back", "Cancel", "Keep editing"):
         assert why(name, own=True), name
     assert why("Keep editing") and why("Discard", role="link", own=True)
+    assert not why("Start date", times=True) and not why("Start date", role="combobox", times=True)
+    assert why("Start date") and why("Start date", own=True) and why("Start time", times=True) and why("Close", times=True)
 
 
 def test_escape_goes_to_the_fields_of_that_box_only(monkeypatch, tmp_path):
@@ -487,7 +545,7 @@ def test_no_escape_outside_a_move_and_that_step():
     from collections import Counter
 
     mod, sent = load(), []
-    check = SimpleNamespace(step_open="s", refused=Counter(), move_open={}, left_form={}, tabs_before={}, acts={}, spent={})
+    check = SimpleNamespace(step_open="s", refused=Counter(), move_open={}, left_form={}, tabs_before={}, acts={}, spent={}, today=TODAY)
     guard = mod.Guard(check, SimpleNamespace(escape_in=lambda item: sent.append(item) or True))
     field = SimpleNamespace(role="combobox", name="Start time", value="7:00 PM")
     token = mod.STEP.set("s")
@@ -497,6 +555,9 @@ def test_no_escape_outside_a_move_and_that_step():
         assert not guard.escape_in(field) and not sent
         check.left_form = {"times": True}
         assert guard.escape_in(field) and len(sent) == 1
+        assert guard.escape_in(SimpleNamespace(role="button", name="9, January, 2027")) and len(sent) == 2  # a day of the small month
+        for name in ("Close", "Send", "Budget, 9:00 AM to 10:00 AM, Friday, January 8, 2027"):
+            assert not guard.escape_in(SimpleNamespace(role="button", name=name)) and len(sent) == 2, name
     finally:
         mod.STEP.reset(token)
 

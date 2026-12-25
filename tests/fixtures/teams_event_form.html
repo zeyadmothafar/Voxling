@@ -3,8 +3,9 @@
      opens, the attendees in a box the page made itself (an editable part with a name, no edit box), Send only after a change.
      Opening that button shows a dialog with the fields for the day and the times, and nothing else can be read then (the real
      run of 25 Dec 2026, 23:55), a moment after the fields show (26 Dec, 01:21); dates have the day first. A field is read when it is left; Escape shuts the dialog and throws all
-     of it away (the real run of 26 Dec 2026). What makes the real one keep it is not known: ?keeps=enter | tab | list, a guess each: that key in
-     a field, or a pick in the list of half hours that a time field opens.
+     of it away (the real run of 26 Dec 2026). ?keeps=enter | tab | list: what makes it keep a time: that key in a field, or a pick in the list of
+     half hours that a time field opens (each did in the real one). ?day=tab | enter | list: the same for the day, a guess each. Enter in the day's field
+     also opens a small month over the dialog, which holds the focus until Escape or a day shuts it (the real run of 26 Dec, 01:49).
      ?box=.. &beside=1 : the fields stand beside the button instead, with one for the end's day, and the month is first.
      ?heard=keys : only what was typed with keys. ?box=self | inner : the named part is what takes the text, or an unnamed one in it. ?guest=<address> : in it already. -->
 <html lang="en"><head><meta charset="utf-8"><title>Calendar | Microsoft Teams</title>
@@ -17,6 +18,7 @@
 <button id="when" aria-expanded="false" aria-haspopup="dialog">Fri 1/8/2027 7:00 PM - 7:30 PM</button>
 <div id="fields" role="dialog" aria-label="Time" hidden><input id="sd" role="combobox" aria-expanded="false" aria-label="Start date"> <input id="st" role="combobox" aria-expanded="false" aria-label="Start time"><br>
 <input id="ed" role="combobox" aria-expanded="false" aria-label="End date"> <input id="et" role="combobox" aria-expanded="false" aria-label="End time"></div><br><br>
+<div id="month" role="dialog" aria-label="Calendar" hidden></div>
 <div id="times" role="listbox" aria-label="Times" hidden style="height:120px;overflow:auto"></div>
 <div role="textbox" contenteditable="true" aria-label="Event body" style="border:1px solid #888;height:60px">notes</div>
 <p id="said">keys 0</p>
@@ -51,7 +53,7 @@ document.addEventListener("keydown", e => { said.textContent = "keys " + (++keys
 // The day and the times: one button, and the fields it opens. The end moves with the start.
 const el = id => document.getElementById(id), HOUR = 3600e3
 let from = new Date(2027, 0, 8, 19, 0), to = new Date(2027, 0, 8, 19, 30), typedIn = null, kept = [from, to], picks = ""
-const keep = how => { if (q.get("keeps") === how) kept = [from, to] }
+const keep = (how, id) => { if (q.get(id === "sd" ? "day" : "keeps") === how) kept = [from, to] }
 const beside = q.get("beside") === "1"
 const day = d => beside ? `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}` : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
 const when = (d, t) => { const p = d.split("/"); return new Date(beside ? `${d} ${t}` : `${p[1]}/${p[0]}/${p[2]} ${t}`) }
@@ -69,13 +71,21 @@ el("when").onclick = () => { const open = el("when").getAttribute("aria-expanded
 document.addEventListener("keydown", e => { if (e.key !== "Escape" || beside) return
   if (el("fields").hidden) { document.title = "ESCAPED"; return }
   if (picks) return pick("")
+  if (!el("month").hidden) return month(false)
   el("when").onclick(); [from, to] = kept; draw() })
-if (!beside) el("fields").append(el("times"))
+if (!beside) el("fields").append(el("times"), el("month"))
+function month(open) { const m = el("month"); m.hidden = !open; m.textContent = ""; el("sd").setAttribute("aria-expanded", String(open))
+  if (!open) return el("sd").focus()
+  for (let i = 1; i <= 31; i++) { const b = document.createElement("button"); b.textContent = `${i}, January, 2027`; m.append(b)
+    b.onclick = () => { el("sd").value = `${i}/1/2027`; hear("sd"); keep("list", "sd"); month(false) } }
+  m.children[from.getDate() - 1].focus() }
+document.addEventListener("focusin", e => { const m = el("month"); if (!m.hidden && !m.contains(e.target)) m.children[0].focus() })
+if (!beside) el("sd").onclick = () => month(el("month").hidden)
 function pick(id) { picks = id; el("times").hidden = !id; el("times").textContent = ""
   for (const t of ["st", "et"]) el(t).setAttribute("aria-expanded", String(t === id))
   if (id) for (let m = 0; m < 1440; m += 30) { const o = document.createElement("div"); o.setAttribute("role", "option"); o.tabIndex = -1
     o.textContent = time(new Date(2027, 0, 1, 0, m)); el("times").append(o)
-    o.onclick = () => { el(id).value = o.textContent; pick(""); hear(id); keep("list") } } }
+    o.onclick = () => { el(id).value = o.textContent; pick(""); hear(id); keep("list", id) } } }
 if (!beside) for (const t of ["st", "et"]) el(t).onclick = () => pick(picks === t ? "" : t)
 function hear(id) { const start = id[0] === "s", d = start ? "sd" : "ed", t = start ? "st" : "et"
     typedIn = null
@@ -87,7 +97,7 @@ function hear(id) { const start = id[0] === "s", d = start ? "sd" : "ed", t = st
 for (const id of ["sd", "st", "ed", "et"]) { const heard = () => q.get("heard") !== "keys" || typedIn === id
   el(id).addEventListener("keypress", e => { if (e.key !== "Enter") typedIn = id })
   el(id).addEventListener("blur", () => { if (heard()) hear(id) })
-  el(id).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === "Tab") && heard()) { hear(id); keep(e.key.toLowerCase()) } }) }
+  el(id).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === "Tab") && heard()) { hear(id); keep(e.key.toLowerCase(), id); if (e.key === "Enter" && id === "sd" && !beside) { e.preventDefault(); month(true) } } }) }
 draw()
 if (q.get("guest")) pill(q.get("guest"))
 document.getElementById("close").onclick = () => { document.body.innerHTML = "<p>closed</p>" }

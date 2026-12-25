@@ -48,27 +48,27 @@ def test_a_guest_goes_in_and_out_of_a_box_the_page_made_itself(tmp_path, key, ex
         # With somebody else in the box and no Remove it is never emptied: the form is left without saving instead.
         assert got["taken out"] is (not others) and got["people after"] == ([OLD, SAM] if others else []), (name, got)
     lost = result["thrown away"]
-    assert "19:00" in lost.get("stuck", "") and lost["ways"] == [False, True] and "SENT" not in lost["title"], lost
+    assert "19:00" in lost.get("stuck", "") and lost["ways"] == [True, False] and "SENT" not in lost["title"], lost
     for name, (_query, _start, _length, others) in MOVES.items():
         got = result[name]
         if name == "thrown away":
             continue
         assert got.get("state") == "ready" and got["reads"] is True and got["button"] == ("Send" if others else "Save"), (name, got)
-        assert got["ways"] == ([False, True] if name == "keys" else [False]), (name, got)
+        assert got["ways"] == ([False] if name == "beside" else [True]), (name, got)
         assert got["others"] is others and "SENT" not in got["title"] and got["left"] == "", (name, got)
 
 
 # The day and the times on their one button, opened, changed in its fields and read back; Save shows and is not pressed.
 # ``keeps``: what makes the dialog keep them, which is the way the skill is told to use.
 MOVES = {"move": ("box=self&keeps=enter", datetime(2027, 1, 8, 20, 0), 0, False),
-         "another day": ("box=self&keeps=enter", datetime(2027, 1, 11, 15, 0), 60, False),
+         "another day": ("box=self&keeps=enter&day=tab", datetime(2027, 1, 11, 15, 0), 60, False),
          "over midnight": ("box=self&keeps=enter", datetime(2027, 1, 8, 23, 45), 0, False),
          "by tab": ("box=self&keeps=tab", datetime(2027, 1, 8, 20, 10), 60, False),
          "from the list": ("box=self&keeps=list", datetime(2027, 1, 8, 20, 0), 60, False),
          "thrown away": ("box=self", datetime(2027, 1, 8, 20, 0), 0, False),
-         "keys": ("box=self&heard=keys&keeps=enter", datetime(2027, 1, 9, 9, 0), 45, False),
+         "keys": ("box=self&heard=keys&keeps=enter&day=enter", datetime(2027, 1, 9, 9, 0), 45, False),
          "beside": ("box=self&beside=1", datetime(2027, 1, 11, 15, 0), 60, False),
-         "next day": ("box=self&keeps=enter", datetime(2027, 1, 9, 15, 30), 45, False),
+         "next day": ("box=self&keeps=enter&day=list", datetime(2027, 1, 9, 15, 30), 45, False),
          "with others": (f"box=self&keeps=enter&guest={OLD}", datetime(2027, 1, 8, 20, 0), 0, True)}
 
 
@@ -80,11 +80,12 @@ def _moved(hands, hwnd, query, start, length) -> dict:
     event = tm.Move(hands, hwnd, {"title": "dummy event", "day": "2027-01-08", "at": "19:00", "minutes": 30, "new_minutes": length,
                                   "new_title": "dummy event"}, False, None, seconds=60.0)  # (the focus takes 2 s for each field on a hidden desktop)
     event.form_before, got = set(), {}
+    tg.ch.DAY_WAYS = (query.partition("day=")[2] or "tab",)
     tg.ch.WAYS = (query.partition("keeps=")[2].partition("&")[0] + "+escape",)
     try:
         fields = tg.ch._form_fields(event.unfold())
         t, put, got["ways"] = time.monotonic(), event._put, []
-        event._put = lambda want, at, keys, way="+escape": got["ways"].append(keys) or put(want, at, keys, way)
+        event._put = lambda want, at, keys, way="+escape", day="": got["ways"].append(keys) or put(want, at, keys, way, day)
         event.put_in(fields, start, "dummy event")
         got["reads"], got["seen"] = event.reads_right(start, "dummy event")
         got["seconds"] = round(time.monotonic() - t, 2)

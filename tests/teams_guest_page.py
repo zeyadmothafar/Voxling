@@ -52,6 +52,9 @@ class GuestWindow(TeamsWindow):
     times, or a day of its small month), or the end of the dialog by the focus on the form's title ("title") or on the app's Calendar
     button ("away"), or by the button that opened it ("button"). ``list_by``: what opens those lists: the field's own "expand", the "button"
     beside it, or "nothing". ``shuts_itself``: the dialog shuts when it has kept something. ``steps``: the minutes between two entries.
+    ``keeps_day``: what makes it keep the day: "tab" and "enter" in its field, or "list" (a day of the small month). Enter there opens that
+    small month too, which keeps the focus until it is shut (the fourth real run, 26 Dec 2026); ``month_shuts``: by what: "escape" in it, its
+    "field" or its "button".
     ``hides``: when that dialog hides the form behind it: "at once"; "late", a moment after its fields show (the third real run, 26 Dec
     2026); or "never": then only ``dialogs`` tells that it is open.
     ``dmy``: English dates with the day first ("8/1/2027"), as a Windows set that way has them. ``sticks``: Escape does not shut the
@@ -66,6 +69,7 @@ class GuestWindow(TeamsWindow):
 
     def __init__(self, entries=(), *, made=None, question=(), veils=False, sends=1, unfolds="dialog", lags=False, shown_only="",
                  dmy=False, sticks=False, lists_first=0, keeps=("enter",), list_by="expand", shuts_itself=False, steps=30, hides="at once",
+                 keeps_day=("tab", "list"), month_shuts=("escape", "field", "button"),
                  strays=None, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
                  repeats="", echo=False, when_after=0.0, **kw):
@@ -81,6 +85,7 @@ class GuestWindow(TeamsWindow):
         self.dmy, self.sticks, self.lists_first = dmy, sticks, lists_first
         self.strays_to = None  # the day that the page takes for whatever is put in
         self.keeps, self.list_by, self.shuts_itself, self.steps = tuple(keeps), list_by, shuts_itself, steps
+        self.keeps_day, self.month_shuts = tuple(keeps_day), tuple(month_shuts)
         self.hides, self.over_at = hides, 0.0  # when the dialog opened
         self.list_of, self.kept = "", {}  # the field whose list is open; the form as the dialog found it, or was told to keep it
         self.when_left = False  # those fields are heard only once the focus goes to another one of them; Escape is no such thing
@@ -270,6 +275,15 @@ class GuestWindow(TeamsWindow):
 
     def expand(self, item):
         """The one own action that this page hears from a button that opens something."""
+        if self.covered() and item.ref[1] in ("day", "day opens") and self.month:
+            self.done.append(f"month by {item.ref[1]}")
+            if {"day": "field", "day opens": "button"}[item.ref[1]] in self.month_shuts:
+                self.month, self.focus = None, "day"
+            return True
+        if self.covered() and item.ref[1] == "day opens":
+            if self.list_by == "button":
+                self._list("day")
+            return True
         if self.covered() and item.ref[1] in ("a", "b", "day", "when"):
             if item.ref[1] == "when":  # the button behind the dialog
                 self.done.append("button behind")
@@ -288,13 +302,18 @@ class GuestWindow(TeamsWindow):
     def _list(self, ref):
         self.done.append(f"list {ref}")
         if ref == "day":
-            self.month = self.new["day"].replace(day=1)
+            self.month, self.focus = self.new["day"].replace(day=1), self.new["day"]
         else:
             self.list_of = ref
 
-    def _keep(self):
+    def _keep(self, what=""):
+        """``what``: "day" or "time" alone; all of it when the dialog itself is left."""
         self._left("")
-        self.kept = dict(self.new)
+        old, self.kept = self.kept, dict(self.new)
+        if what == "day":
+            self.kept.update(a=old["a"], b=old["b"])
+        elif what == "time":
+            self.kept.update(day=old["day"])
 
     def _end(self):
         """The dialog is shut: the form is as it was told to keep it."""
@@ -304,10 +323,12 @@ class GuestWindow(TeamsWindow):
     def _key(self, item, key):
         assert self.focused(item) and item.ref[1] in ("day", "a", "end", "b"), f"{key} goes to a field of that dialog only"
         self.done.append(key)
-        if key in self.keeps:
-            self._keep()
+        if key in (self.keeps_day if item.ref[1] == "day" else self.keeps):
+            self._keep("day" if item.ref[1] == "day" else "time")
             if self.shuts_itself:
                 self._end()
+        if key == "enter" and item.ref[1] == "day" and self.covered():
+            self._list("day")
         return True
 
     def tab_in(self, item):
@@ -316,8 +337,13 @@ class GuestWindow(TeamsWindow):
     def escape_in(self, item):
         """Escape in a field that has the focus: a list that is open takes it, then the dialog. On the form itself it would ask
         whether the changes are to be thrown away."""
-        assert self.focused(item) and item.ref[1] in ("day", "a", "end", "b"), "Escape goes to a field of that dialog only"
+        assert self.focused(item) and (item.ref[1] in ("day", "a", "end", "b") or self.month and isinstance(item.ref[1], date)), \
+            "Escape goes to a field of that dialog only, or to its small month"
         self.done.append("escape")
+        if isinstance(item.ref[1], date):
+            if "escape" in self.month_shuts:
+                self.month, self.focus = None, "day"
+            return True
         if self.lists_first or self.list_of or self.month:
             self.lists_first, self.list_of, self.month = max(0, self.lists_first - 1), "", None
         elif not self.sticks and self.unfolds == "dialog":
@@ -359,7 +385,7 @@ class GuestWindow(TeamsWindow):
             self._hears(self.list_of, clock(ref[1], self.lang))
             self.list_of = ""
             if "list" in self.keeps:
-                self._keep()
+                self._keep("time")
                 if self.shuts_itself:
                     self._end()
             return True
@@ -396,8 +422,11 @@ class GuestWindow(TeamsWindow):
             self._store()
         else:
             done = super().press(item)
-            if isinstance(ref, date) and self.covered() and "list" in self.keeps:
-                self._keep()
+            if isinstance(ref, date) and self.covered():
+                self.focus = "day"
+                self.when_shown.pop("day", None)
+                if "list" in self.keeps_day:
+                    self._keep("day")
             return done
         return True
 
@@ -463,6 +492,8 @@ class GuestWindow(TeamsWindow):
             self._hears(ref, self.when_shown[ref])
 
     def leave(self, item):
+        if self.covered() and isinstance(self.focus, date) and self.month:
+            return None  # the small month keeps the focus
         if self.new is not None:
             self._left(item.ref[1])
             self.focus = item.ref[1]
