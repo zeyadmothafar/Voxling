@@ -14,10 +14,15 @@ updated.
 ---
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Open (branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
+Status: Fixed for Google Calendar, with open points (merged into main in `1b2ad75` at `d2adf33` and pushed; whole suite on
+that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google
+Calendar on 25 Dec 2026 with a made-up guest added and removed and nothing saved). Open: the gate refuses only the
+direct route, so a guest who reaches an event's page some other way is not stopped or asked about at Save yet; a
+name's suggestion for a real contact, and Teams and Outlook, have not been tried in the real apps. Before the merge:
+(branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `d12209a` merged in,
 which holds that branch and the Gmail draft fixes, and `main` at `4fc89bd` (the Teams events work) merged in after the
 fifth review's fixes, and `main` at `03e3738` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route and the lock at Save is off; since the fourth review a guest card is approved
-only by its own Yes button, and spoken approval of guests is off by decision; not merged into `main`; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
+only by its own Yes button, and spoken approval of guests is off by decision; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
 **Asked.** "How this app can add attendees to Gmail or Teams events in a reliable way. Maybe the user can put attendees' names or
