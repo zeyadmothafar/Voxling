@@ -140,13 +140,24 @@ PARTS = ("pick", "app", "web")
 START_S = 45.0  # Teams starting, or its page loading in a new tab
 SETTLE_S = 15.0  # a Teams that has just opened is still loading: so long is waited for its page to stay as it is
 LIMITS = {"pick": 8.0, "start": START_S + 5.0, "controls": 14.0, "calendar": 13.0, "make": 45.0, "facts": 14.0,
-          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0}
+          "check_again": 13.0, "show": 9.0, "look": 13.0, "delete": 40.0, "gone": 13.0, "probe": 30.0, "away": 14.0}
 CLEANUP_S = LIMITS["look"] + LIMITS["delete"] + LIMITS["gone"]  # kept for deleting what a part made
 FORM = "a new event's form that may be open, not saved"
 OWN_TITLE = re.compile(r"Voxling test [0-9A-F]{6}")  # a title the check makes: the only kind --clean-title takes
 WATCH_S = 12.0  # --watch: so long the first look after Save only reads
 STOPS = 4  # --probe: places in the day's hours that are read, at most, besides the one found
+# --from-another-view: the Teams app is first asked, by a link of its own, for a view that is not its Calendar, so that
+# the Calendar's own link can be tried from there. Only views that show no conversation: a chat that is opened can
+# tell the person who wrote it that it was read, and the Activity view opens the newest message. The ids are those of
+# Teams' own Calls and Files (OneDrive) apps; the last part of each link is a guess, and so is whether Teams takes
+# them: the probe believes only a reading that shows no calendar.
+OTHER_VIEWS = (("calls", "msteams:/l/entity/20c3440d-c67e-4420-9f80-0e50c39693df/calls"),
+               ("files", "msteams:/l/entity/5af6a76b-40fc-4ba1-af29-8f49b08e44fd/files"))
+VIEW_LINKS = frozenset(uri for _name, uri in OTHER_VIEWS)
+AWAY_S = 4.0  # so long a view link is given to take the calendar off the window
 PROBE_ONLY = "anything but a press on the Calendar button, in a run that only reads"
+OTHER_VIEW = ("a link of Teams' own for anything but its start, a new event's form and its Calendar (or, in the "
+              "probe's own step for it, another view)")
 NO_CALENDAR = ("the Calendar view could not be shown, so an event made now could not be looked up or deleted: "
                "nothing was made")
 NOT_CALENDAR = "a click on a control that is not the Calendar button, next, previous or one of the calendar's views"
@@ -1086,9 +1097,11 @@ class Check:
     def __init__(self, out: Path, parts: tuple[str, ...], browser: str = "", today: date | None = None, *,
                  use_open_tab: bool = False, via_link: bool = False, no_start: bool = False,
                  clean: dict[str, str] | None = None, probe: bool = False, watch: bool = False,
-                 calendar_link: bool = False, probe_new: bool = False) -> None:
+                 calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False) -> None:
         if probe_new and not (probe and tuple(parts) == ("web",)):
             raise ValueError("probe_new: with probe, and in the browser only")
+        if from_another_view and not (probe and tuple(parts) == ("app",)):
+            raise ValueError("from_another_view: with probe, and in the Teams app only")
         if clean is not None and (not OWN_TITLE.fullmatch(str(clean.get("title") or ""))
                                   or len([p for p in parts if p in ("app", "web")]) != 1):
             raise ValueError("clean: a title of the check's own, and one of app and web")
@@ -1099,7 +1112,11 @@ class Check:
         self.clean = clean  # {"title", "day", "at"}: delete that one event of an earlier run, and make nothing
         self.probe = probe  # read the Calendar view and write what is there: nothing is made, nothing pressed but its button
         self.watch = watch  # the first look after Save only reads, for ``WATCH_S``
-        self.calendar_link = calendar_link  # a run that only reads may hand Teams the Calendar's own link as well
+        # a run that only reads may hand Teams the Calendar's own link as well
+        self.calendar_link = calendar_link or from_another_view
+        self.from_another_view = from_another_view  # ... after a link for a view that is not the Calendar (``OTHER_VIEWS``)
+        self.away_open = False  # only while the step that hands those links is at it
+        self.view_links: set[str] = set()  # those handed in this run: each once at most
         self.probe_new = probe_new  # ... and press New event once in a tab it opened itself, and shut what opens
         self.probe_pass: list[Any] = []  # the controls ``--probe-new`` may press, once each: New event, and what shuts its form
         self.tab_now: Callable[[], Any] | None = None  # in a browser: which tab is in front, written after every step
@@ -1124,7 +1141,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 10, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 11, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -1303,8 +1320,32 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
         check.acts["calendar_link"] = check.acts.get("calendar_link", 0) + 1
         return True
 
+    def other_view(uri: Any) -> bool | None:
+        """A link for a view that is not the Calendar (``OTHER_VIEWS``): True when the check lets it through, False when
+        it refuses it, None for another link. Only a probe that was asked to (``--from-another-view``), only in its
+        own step, and each link once."""
+        uri = str(uri)
+        if uri not in VIEW_LINKS:
+            # Of Teams' own links the skills hand three: the bare one that starts it, a new event's form and the
+            # Calendar. Any other (a chat, a call, a channel, another app's view) is never let through.
+            known = uri == "msteams:" or "/l/meeting/new" in uri or uri == cc.CALENDAR_LINK
+            if uri.startswith("msteams:") and not known:
+                check.refused[OTHER_VIEW] += 1
+                return False
+            return None
+        if not (check.from_another_view and check.away_open and STEP.get() and STEP.get() == check.step_open) \
+                or uri in check.view_links:
+            check.refused[OTHER_VIEW] += 1
+            return False
+        check.view_links.add(uri)
+        check.acts["view_link"] = check.acts.get("view_link", 0) + 1
+        return True
+
     def guarded_launch(browser: Any, url: str) -> tuple[bool, str]:
         if no_form(url):
+            return False, "refused by the check"
+        if str(url) in VIEW_LINKS:  # never in a browser
+            check.refused[OTHER_VIEW] += 1
             return False, "refused by the check"
         if not check.may_open(url):
             check.refused[NOT_TEAMS if STEP.get() == check.step_open and STEP.get() else AFTER] += 1
@@ -1316,6 +1357,11 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
 
     def guarded_opener(uri: str) -> tuple[bool, str]:
         if no_form(uri):
+            return False, "refused by the check"
+        if str(uri) in VIEW_LINKS:  # only ever handed to the new Teams itself (``guarded_in_teams``)
+            check.refused[OTHER_VIEW] += 1
+            return False, "refused by the check"
+        if other_view(uri) is False:
             return False, "refused by the check"
         if str(uri).startswith("msteams:") and STEP.get() and STEP.get() == check.step_open:
             return opener(uri)  # the Teams app's own link
@@ -1330,7 +1376,9 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
     def guarded_in_teams(uri: str, progid: str) -> tuple[bool, str]:
         if no_form(uri):
             return False, "refused by the check"
-        ours = calendar_link(uri)
+        ours = other_view(uri)
+        if ours is None:
+            ours = calendar_link(uri)
         if ours is not None:
             return in_teams(uri, progid) if ours else (False, "refused by the check")
         if not (STEP.get() and STEP.get() == check.step_open):
@@ -1733,11 +1781,16 @@ async def run(check: Check) -> dict[str, Any]:
                 reader = cc.READER()
                 try:
                     if check.probe:  # the Calendar view as it is: its button when another view shows, and no other day
-                        page, why = cc.show_calendar(reader, window.hwnd, page_only=page_only,
+                        seen: dict[str, Any] = {}
+                        began = time.monotonic()
+                        page, why = cc.show_calendar(reader, window.hwnd, page_only=page_only, facts=seen,
                                                      seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
+                        # how it came to show (by Teams' own link, by its button's own action), and after how long
+                        how = {"fronted": fronted, "show_s": round(time.monotonic() - began, 2),
+                               **{k: seen[k] for k in LOOK_KEYS if k in seen}}
                         if page is None:
-                            return "failed", {"fronted": fronted, "state": "not shown", "why": check.scrub(why, 200)}
-                        return "ok", {"fronted": fronted, "state": "shown"}
+                            return "failed", {**how, "state": "not shown", "why": check.scrub(why, 200)}
+                        return "ok", {**how, "state": "shown"}
                     got = cc.look(reader, window.hwnd, "", check.today, page_only=page_only, show_only=True,
                                   seconds=LIMITS["calendar"] - 3.0, today=check.today, stop=stop)
                 finally:
@@ -1749,6 +1802,79 @@ async def run(check: Check) -> dict[str, Any]:
 
             try:
                 return await asyncio.to_thread(show)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def away() -> tuple[str, dict[str, Any]]:
+            """``--from-another-view``: the Teams app is asked, by a link of its own, for a view that is not its Calendar
+            (``OTHER_VIEWS``), so that the Calendar's own link can be tried from there. Nothing is pressed, clicked or
+            made. A view is believed only when two readings in a row show no calendar; a message that Teams shows for
+            a link is told and left as it is, and nothing more is handed."""
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                facts: dict[str, Any] = {"fronted": to_front(window), "links": [], "left_the_calendar": False}
+                reader = cc.READER()
+                check.away_open = True
+                try:
+                    looker = cc._Looker(reader, window.hwnd, "", check.today, "", page_only=False,
+                                        seconds=LIMITS["away"] - 3.0, fresh=False, today=check.today, stop=stop,
+                                        show_only=True)
+                    if not looker.read():
+                        return "failed", {**facts, "why": "the window could not be read"}
+                    held = looker.modal()  # a dialog, a question, a form, a box; or another window of Teams (a meeting, a call)
+                    if held:
+                        return "failed", {**facts, "held": held, "why": "something is open over the window, or Teams has "
+                                          "another window open: no link was handed"}
+                    if looker.view is None:
+                        return "ok", {**facts, "left_the_calendar": True, "was": "another view already",
+                                      "calendar_button": bool(cc.calendar_buttons(looker.page))}
+                    facts["was"] = "calendar"
+                    progid = str(events.TEAMS_APPS().new_progid or "")
+                    if not progid:
+                        return "failed", {**facts, "why": "no new Teams that takes a link"}
+                    for name, uri in OTHER_VIEWS:
+                        began = time.monotonic()
+                        try:
+                            sent = bool(events.OPEN_IN_TEAMS(uri, progid)[0])
+                        except Exception:  # noqa: BLE001
+                            sent = False
+                        one: dict[str, Any] = {"view": name, "sent": sent}
+                        facts["links"].append(one)
+                        if not sent:
+                            continue
+                        looker.until(lambda: looker.view is None or bool(looker.modal()), AWAY_S)
+                        one["s"] = round(time.monotonic() - began, 2)
+                        held = looker.modal()
+                        if held:
+                            one["message"] = held
+                            return "failed", {**facts, "held": held, "left": f"a message of Teams, shown after its link for "
+                                              f"the {name} view: it is still open, and nothing was pressed in it",
+                                              "why": "Teams showed a message for the link: nothing more was handed"}
+                        gone = looker.view is None and not looker.page.error
+                        if gone:  # once more: a page that is being drawn anew has no calendar for a moment
+                            looker.wait(0.3)
+                            gone = looker.read() and looker.view is None and not looker.page.error
+                        one["calendar_gone"] = gone
+                        if gone:
+                            page = looker.page
+                            return "ok", {**facts, "left_the_calendar": True, "by": name,
+                                          "calendar_button": bool(cc.calendar_buttons(page)),
+                                          "items": len(page.items), **cc.page_kinds(page, check.today)}
+                    return "failed", {**facts, "why": "the Teams app stayed on its Calendar view for every link: the "
+                                      "Calendar's own link can not be tried from another view"}
+                except (cc._Stopped, cc._Late):
+                    return "failed", {**facts, "why": "there was no time left"}
+                finally:
+                    check.away_open = False
+                    reader.close()
+
+            try:
+                return await asyncio.to_thread(go)
             except asyncio.CancelledError:
                 stop.set()
                 raise
@@ -2000,8 +2126,19 @@ async def run(check: Check) -> dict[str, Any]:
             return  # something of the user's is open and not saved, or Teams asks for a sign-in: it is not touched
         if shown["state"] != "ok":
             return
+        if check.from_another_view and place == "app":
+            left = await check.step(f"{place}_away", LIMITS["away"], away)
+            if left["facts"].get("left"):
+                check.result.setdefault("left_open", []).append(left["facts"]["left"])
+            if left["state"] != "ok":
+                return  # the calendar still shows, or a message does: the Calendar's link has nothing to show from there
         opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar,
                                   keep=0.0 if clean or check.probe else CLEANUP_S)
+        if check.probe and opened["facts"].get("calendar_link") == "a message":
+            check.result.setdefault("left_open", []).append(
+                "a message of Teams, shown after its Calendar link: it is still open, and nothing was pressed in it")
+        if check.from_another_view and opened["state"] != "ok":
+            check.result.setdefault("left_as", []).append("the Teams app shows another view than the Calendar it showed before")
         if check.probe:
             if opened["state"] == "ok":
                 await check.step(f"{place}_probe", LIMITS["probe"], probe)
@@ -2134,6 +2271,11 @@ def main(argv: list[str] | None = None) -> int:
                         "the step's log says each second whether the event was on the page")
     parser.add_argument("--calendar-link", action="store_true", help="with --probe: the Teams app is also handed the "
                         "Calendar's own link (it opens that view; nothing is made, pressed or clicked for it)")
+    parser.add_argument("--from-another-view", action="store_true", help="with --probe --only app: first hand the Teams "
+                        "app its own link for a view that is not the Calendar (Calls, then Files: views that open no "
+                        "conversation), believe it only when a reading shows no calendar, then do what --calendar-link "
+                        "does and write whether the calendar showed, after how long, and whether a message came up; "
+                        "nothing is pressed, clicked or made")
     parser.add_argument("--probe-new", action="store_true", help="with --probe --only web: also press the calendar's "
                         "New event button once, in a tab the check opened itself, write what showed (kinds and counts), "
                         "and shut it again with its one Close, Cancel or Discard button; nothing is typed or saved, and "
@@ -2168,12 +2310,16 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--probe reads the Calendar view of the app or of the browser: --only app or web")
     if opts.probe_new and not (opts.probe and parts == ("web",)):
         parser.error("--probe-new goes with --probe --only web")
+    if opts.from_another_view and not (opts.probe and parts == ("app",)):
+        parser.error("--from-another-view goes with --probe --only app")
     if not opts.real:
         print(PLAN)
         if opts.probe:
             print("This run: read the Calendar view (" + ", ".join(parts) + "), make nothing, press nothing but the "
                   "Calendar button" + (", and then New event once in the tab it opened itself and the one button that "
                                        "shuts what opened (nothing typed, nothing saved)" if opts.probe_new else "")
+                  + (". Before that the Teams app is handed its own link for another view (Calls, then Files), and then "
+                     "the Calendar's own link" if opts.from_another_view else "")
                   + ". Add --real to run it.")
         elif clean:
             print(f'This run: delete the one event "{clean["title"]}" on {clean["day"]} in Teams ({parts[0]}), and make '
@@ -2190,7 +2336,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(ROOT / "src"))
     check = Check(out.resolve(), parts, opts.browser.strip().lower(), use_open_tab=opts.use_open_tab,
                   via_link=opts.via_link, no_start=opts.no_start, clean=clean, probe=opts.probe, watch=opts.watch,
-                  calendar_link=opts.calendar_link, probe_new=opts.probe_new)
+                  calendar_link=opts.calendar_link, probe_new=opts.probe_new, from_another_view=opts.from_another_view)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing

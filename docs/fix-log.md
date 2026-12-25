@@ -756,6 +756,21 @@ branch as it was)
     not list last hold nothing unless they say that they are a dialog or have a question's answers by name.
     *Not known:* what on the real page has the shape (the next probe says), and whether anything that is always on
     the real page covers an event or the toolbar; if it did, `box.held` would be true again in the probe.
+  - *The real run of `2b792bb` (25 Dec 05:25): the false hold is gone; the Calendar's link could not be tried.* The
+    probe said `box` held false, a list of one item, 28 x 28 (a menu and its one menu item above the hours), and the
+    whole app part made, showed and deleted its event with no click. The Teams app came up on its Calendar view again
+    after its window was shut, so the Calendar's own link had nothing to show. **`--probe --only app
+    --from-another-view`** (result version 11): a step `app_away` first hands the new Teams its own link for a view
+    that is not the Calendar (its Calls, then its Files), believes it only when two readings in a row show no
+    calendar, and only then does what `--calendar-link` does. Not the Chat or the Activity view: a chat that is
+    opened can tell the person who wrote in it that it was read. The calendar step of a probe now writes how the view
+    came to show (`calendar_link`, `calendar_way`, `calendar_ways`) and after how long (`show_s`). A message that
+    Teams shows for a link is told (`held`, `left_open`), nothing is pressed in it and nothing more is handed; when the
+    calendar does not come back the result says so (`left_as`). The guard lets a view link through only in that step
+    of that run, to the new Teams itself, each once; and of Teams' own links it now lets through only the bare one
+    that starts it, a new event's form and the Calendar (a chat's, a call's or another app's link is refused in every
+    run). *Not known:* whether Teams takes either view link (the ids are those of its Calls and Files apps; the last
+    part of each link is a guess), and what it shows for one it does not take.
   - *The place of a control (finding 7).* The Calendar control is a button, a tab or a radio button, never a link, a
     row or a menu item; Teams' id must be the control's id, with at most a prefix of letters and dashes
     (`_own_id`); and with the id or by its name it must be in the app's own bar: narrow, at the left or right edge of
