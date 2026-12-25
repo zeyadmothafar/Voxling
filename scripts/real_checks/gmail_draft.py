@@ -656,6 +656,8 @@ class Guard:
         if action == "focus" and self.phase == "steps":
             if not webmail._starts(name, webmail.BODY_NAMES):
                 raise self.stop("focus_elsewhere", role=role)
+        elif action == "scroll" and self.phase == "steps" and self._pressable(name) == "attach":
+            pass  # an attach button cut off by the page's edge is brought into view: nothing is pressed
         elif action == "invoke":
             what = self._pressable(name)
             if not what or role not in ("button", "menuitem", "tab"):
