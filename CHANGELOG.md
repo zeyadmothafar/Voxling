@@ -21,7 +21,7 @@ draft releases.
   covers that event and those guests for ten minutes. "Added" is said only when
   the event was opened again and lists them. A no shuts the form with nothing
   saved, a repeating event or two of one name are asked about first, and no
-  mouse click is ever sent. Not yet tried in the real Teams.
+  mouse click is ever sent. Not yet seen to work in the real Teams.
 - **A Voxling key: one key for everything.** Subscribe, get a key by email,
   paste it, and Voxling works, with no Google or OpenAI account of your own.
   "Voxling key" is the first choice in Settings > Your key and in the first

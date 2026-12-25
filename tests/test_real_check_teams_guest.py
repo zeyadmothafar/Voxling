@@ -94,6 +94,59 @@ def test_a_form_without_the_field_is_listed_and_shut(monkeypatch, tmp_path):
     assert facts["form"] == "shut, not saved" and window.entries == [THEIRS] and result["left_behind"] == []
 
 
+def test_a_form_whose_time_can_not_be_read_is_listed_and_the_guest_is_tried_by_the_runs_code(monkeypatch, tmp_path):
+    """25 Dec 2026, the first run on the real Teams: the form's day and time could not be read, the step stopped before
+    anything was listed, and nobody knew why."""
+    window = Page([THEIRS], hwnd=5, when_after=1e9)
+    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+    facts = steps["app_guest"]["facts"]
+    assert steps["app_guest"]["state"] == "failed" and "start time could not be read" in facts["skill_said"]
+    assert "this run's code" in facts["proof"] and facts["added"] is True and facts["taken_out"] is True
+    rows = facts["page"]["controls"]
+    assert [r["is"] for r in rows if "is" in r] == ["title"] and facts["census"]["controls"]["form"]["starts"] == 0
+    assert [p["for"] for p in facts["opened"]] == ["the event", "Edit"] and facts["opened"][0]["pressed"] == "own event"
+    assert facts["opened"][-1]["new"] > 5 and len(facts["opened"]) == 2  # what it led to, not what was left once it was shut
+    assert "title (field)" in facts["opened"][-1]["first"] and not any("start" in k for k in facts["opened"][-1]["first"])
+    assert facts["form"] == "shut, not saved" and window.entries == [THEIRS] and result["left_behind"] == []
+    assert all(not guests for _t, guests in window.sent) and steps["app_guest"]["acts"].get("save", 0) == 0
+    text = json.dumps(result["steps"])
+    assert "Budget" not in text and "voxling-test-" not in text
+
+
+def test_a_form_that_shows_another_time_gets_nothing_typed_and_is_listed(monkeypatch, tmp_path):
+    """The run's code is no proof against what the form itself says."""
+    window = Page([THEIRS], hwnd=5)
+    put = window.put
+
+    def other(*a, **kw):
+        out = put(*a, **kw)
+        window.new["a"], window.new["b"] = 600, 660
+        return out
+
+    window.put = other
+    monkeypatch.setattr(tg.Event, "add_guest", lambda self, address: pytest.fail("a guest in a form that is not proven"))
+    _mod, result, steps = tried(monkeypatch, tmp_path, window)
+    facts = steps["app_guest"]["facts"]
+    assert steps["app_guest"]["state"] == "failed" and "proof" not in facts and facts["added"] is False
+    assert any(r.get("is") == "start time" and "time" in r["holds_reads"] for r in facts["page"]["controls"])
+    assert facts["form"] == "shut, not saved" and not window.keys
+
+
+def test_the_runs_code_proves_only_its_own_title_with_nothing_that_speaks_against_it():
+    from datetime import date, datetime
+
+    from voxling.skills import event_form as ef
+
+    mod, start = load(), datetime(2027, 1, 8, 19, 0)
+    own, form = f"{mod.PREFIX} AB12CD", ef.Form
+    day = [frozenset({date(2027, 1, 9)})]
+    assert mod.by_run_code(form(titles=[own]), own, start)
+    assert not mod.by_run_code(None, own, start) and not mod.by_run_code(form(titles=["Budget"]), "Budget", start)
+    assert not mod.by_run_code(form(titles=[f"{mod.PREFIX} AB12CE"]), own, start)
+    assert not mod.by_run_code(form(titles=[own], starts=["18:00"]), own, start)
+    assert not mod.by_run_code(form(titles=[own], days=day), own, start)
+
+
 def test_the_probe_of_an_open_event_page_only_reads(monkeypatch, tmp_path):
     window = Page([THEIRS], hwnd=5, guests_of={"Budget": ["real@example.com"]})
     window.put("Budget", DAY, 540, 600)

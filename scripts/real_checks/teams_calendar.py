@@ -60,7 +60,12 @@ looks after it needed the calendar drawn anew.
 ``--guest`` (25 Dec 2026, for ``skills.teams_guests``) puts one step, ``app_guest``, between seeing the check's own event
 and deleting it: the event is opened, the controls of its page are listed (``page``), one made-up address at example.com
 that carries the run's own code is put in the attendees field by the skill's own code, what Teams shows for it is written
-in kinds (``shows``), the guest is taken out again, and the form is shut without saving. While that step runs the check
+in kinds (``shows``), the guest is taken out again, and the form is shut without saving. ``opened`` says which control was
+pressed on the way there (the event, Open, Edit) and what kinds of things showed after each, and when. A form that the skill
+does not accept (25 Dec 2026: its name showed, and no day and no time could be read) is listed too, before it is shut
+(``skill_said``, ``census``, ``page``). The guest is then tried only when its title is exactly the check's own, with the run's
+code, the calendar has shown one event of it, and nothing in the form reads as another day or time (``by_run_code``); such a
+step is never "ok", because the skill itself stops there. While that step runs the check
 refuses every Save and Send, whatever they are called, every key but the ones for that very address in that very field,
 and every press but the few the step is made of. A form that does not shut is named in ``left_open``.
 
@@ -928,12 +933,59 @@ def guest_press(item: Any, check: "Check") -> str:
     return GUEST_PRESS
 
 
+def by_run_code(form: Any, title: str, start: datetime) -> bool:
+    """The check's own proof that this is the form of its own event, for one whose day or time can't be read: its title is
+    exactly the check's own, with the code this run made up (the caller has seen exactly one event of that title). A form
+    that shows another day or another time is never it. The skill has no such proof: a user's event has no code."""
+    return (form is not None and bool(OWN_TITLE.fullmatch(title)) and form.title_right(title) is True
+            and form.day_right(start.date()) is not False and form.start_right(f"{start:%H:%M}") is not False)
+
+
+def press_trail(event: Any, titles: list[str], today: date) -> list[dict[str, Any]]:
+    """What each press of the skill in the event's card and page led to, in kinds: filled in while ``event`` works, from
+    the readings it makes anyway. ``first``: seconds after the press at which each kind of thing first showed."""
+    from voxling.skills import calendar_change as ch
+
+    trail: list[dict[str, Any]] = []
+    state: dict[str, Any] = {}
+    press, read = event.press, event.read
+
+    def pressed(item: Any, what: str) -> Any:
+        state.update(at=time.monotonic(), was=Counter((i.role, i.name) for i in (event.page.items if event.page else ())))
+        trail.append({"pressed": kind_of(item, titles, today), "for": what, "role": str(item.role), "first": {}})
+        return press(item, what)
+
+    def seen() -> Any:
+        items = read()
+        if trail:
+            row, was, fresh = trail[-1], Counter(state["was"]), []
+            for i in items:
+                if was[(i.role, i.name)] > 0:
+                    was[(i.role, i.name)] -= 1
+                else:
+                    fresh.append(i)
+            after = round(time.monotonic() - state["at"], 2)
+            for i in fresh:
+                key = ch.field_key(i)
+                kind = f"{key} ({i.role})" if key else kind_of(i, titles, today) if i.role in ("button", "menuitem", "link") else ""
+                if kind and kind != i.role:
+                    row["first"].setdefault(kind, after)
+            row.update(new=len(fresh), roles=dict(Counter(str(i.role) for i in fresh).most_common(8)), last_read=after)
+        return items
+
+    event.press, event.read = pressed, seen
+    return trail
+
+
 def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[str], before: Any = (), address: str = "",
                      most: int = 90) -> dict[str, Any]:
     """The controls of an event's page: kind, name in known words (``known``; any other word is "?", an address
-    "<address>", the made-up one "<guest>"), in view or not, whether a field holds something, and the actions each lists.
+    "<address>", the made-up one "<guest>"), in view or not, what part of an event's form it is for the skill (``is``), whether
+    its name or what it holds reads as a day or a time, whether a field holds something, and the actions each lists.
     ``before``: the ones that were there already are left out. Reads only."""
     from voxling.core import guest_field
+    from voxling.skills import calendar_change as ch
+    from voxling.skills import calendar_check as cc
 
     at = time.monotonic()
     page = hands.page(hwnd, page_only)
@@ -946,6 +998,8 @@ def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[st
             was[key] -= 1
             continue
         rows.append(item)
+    # The fields first: a long page is cut, and they are what the form is known by.
+    rows.sort(key=lambda i: i.role not in ("field", "combobox"))
     tell, value, out = getattr(hands, "patterns", None), getattr(hands, "value", None), []
     for item in rows[:most]:
         text = guest_field.ADDRESS.sub(lambda m: " <guest> " if address and m[0].casefold() == address.casefold() else " <address> ",
@@ -954,8 +1008,16 @@ def event_page_facts(hands: Any, hwnd: int, page_only: bool, known: frozenset[st
             "<n>" if t.isdigit() else t if t in known else "?" for t in _tokens(w)])][:12]
         row: dict[str, Any] = {"role": str(item.role), "name": " ".join(words), "in_view": item.n not in page.offscreen,
                                "enabled": bool(item.enabled)}
+        held = ""
         if item.role in ("field", "combobox") and not getattr(item, "secure", False) and value is not None:
-            row["holds"] = bool(guest_field.typed_in(SimpleNamespace(name=item.name, value=value(item))))
+            held = str(value(item) or "")
+            row["holds"] = bool(guest_field.typed_in(SimpleNamespace(name=item.name, value=held)))
+        if ch.field_key(item):
+            row["is"] = ch.field_key(item)
+        for text, key in ((str(item.name or ""), "name_reads"), (held, "holds_reads")):
+            kinds = [k for k, got in (("day", cc.dates_of(text, date.today())[0]), ("time", cc.clocks_of(text))) if got]
+            if kinds:
+                row[key] = kinds
         if tell is not None and item.role != "text":
             row["acts"] = list(tell(item))[:8]
         out.append(row)
@@ -1470,7 +1532,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 16, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 17, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2775,9 +2837,26 @@ async def run(check: Check) -> dict[str, Any]:
                 hands, words = tg.HANDS(), page_words()
                 event = tg.Event(hands, window.hwnd, plan, page_only, stop, seconds=26.0)
                 check.guest_open = address
+                facts["opened"] = press_trail(event, check.titles(), check.today)
+                before: Counter = Counter()
                 try:
                     before = Counter((i.role, i.name) for i in event.read())
-                    found, _fields = event.filled(begins, title)
+                    try:
+                        found, _fields = event.filled(begins, title)
+                        facts["proof"] = "it reads as the skill asks"
+                    except ch.Stuck as exc:
+                        if event.form_before is None:
+                            raise
+                        # What opened, as it is: before anything else is done, and before it is shut.
+                        facts["skill_said"] = check.scrub(exc, 200)
+                        facts["census"] = form_census(hands, window.hwnd, page_only, check.today)
+                        if not by_run_code(ef.read(event.hands.fields(window.hwnd), begins.date()), title, begins):
+                            raise
+                        facts["proof"] = "its title has this run's code, and the calendar shows one event of it"
+                        found = event
+                    finally:  # the form is open, or did not open: what is read from here on belongs to no press
+                        for name in ("press", "read"):
+                            vars(event).pop(name, None)
                     if found is None:
                         facts["why"] = "its card says that it repeats"
                         return "failed", facts
@@ -2796,11 +2875,17 @@ async def run(check: Check) -> dict[str, Any]:
                     facts["shows"] = event_page_facts(hands, window.hwnd, page_only, words, empty, address, 30)
                     facts["button_with_a_guest"] = (lambda b: ch._flat(b.name) if b is not None else "none")(event.button(event.read()))
                     facts["taken_out"] = event.take_out(address)
-                    return ("ok" if facts["taken_out"] else "failed"), facts
+                    # With the check's own proof only, the skill itself would have stopped before a guest: not "ok".
+                    return ("ok" if facts["taken_out"] and "skill_said" not in facts else "failed"), facts
                 except ch.Stuck as exc:
                     facts["why"] = check.scrub(exc, 200)
                     return "failed", facts
                 finally:
+                    try:
+                        if "page" not in facts and event.form_before is not None:
+                            facts["page"] = event_page_facts(hands, window.hwnd, page_only, words, before)
+                    except Exception as exc:  # noqa: BLE001 - told; the form is shut all the same
+                        facts["page"] = {"error": type(exc).__name__}
                     try:
                         event.end = time.monotonic() + tg.SHUT_S
                         if event.form_before is not None:

@@ -7,6 +7,7 @@ user's Teams is touched; every name and address is made up, at example.com.
 from __future__ import annotations
 
 import re
+import time
 from types import SimpleNamespace
 
 from tests.teams_page import TeamsWindow
@@ -29,17 +30,18 @@ class GuestWindow(TeamsWindow):
     "count" or "nothing". ``loses``: a guest who is sent and not kept. ``slips``: someone else gets in with a guest.
     ``asks``: the question before changes are thrown away; ``shuts``: the form can be shut. ``to_read``: "Open" shows a page
     with no fields, and its own Edit opens the form. ``echo``: what is typed also stands under the field as plain text, which
-    is no entry of a list and can't be pressed. ``field``: the form shows the attendees field."""
+    is no entry of a list and can't be pressed. ``to_read="field"``: that page shows the title in a field, and the time as text.
+    ``when_after``: the day and the times come so many seconds after the title. ``field``: the form shows the attendees field."""
 
     def __init__(self, entries=(), *, guests_of=None, known=None, offers=(), lists=True, enters=True, deaf=False,
                  card="address", loses=(), slips="", asks=True, shuts=True, to_read=False, field=True, button="", stays=False,
-                 repeats="", echo=False, **kw):
+                 repeats="", echo=False, when_after=0.0, **kw):
         super().__init__(entries, **kw)
         self.people = {t: list(p) for t, p in (guests_of or {}).items()}
         self.known, self.offers, self.lists, self.enters = dict(known or {}), tuple(offers), lists, enters
         self.deaf, self.card_says, self.loses, self.slips = deaf, card, tuple(loses), slips
         self.asks, self.shuts, self.to_read, self.has_field, self.stays = asks, shuts, to_read, field, stays
-        self.button, self.repeats, self.echo = button, repeats, echo
+        self.button, self.repeats, self.echo, self.when_after, self.opened_at = button, repeats, echo, when_after, 0.0
         self.text = ""  # what the attendees field shows
         self.heard = ""  # ... and what the page has heard of it
         self.chips: list[str] = []  # the guests on the open form
@@ -66,7 +68,7 @@ class GuestWindow(TeamsWindow):
         self.chips = list(self.people.get(self.new["title"], ()))
         self.text = self.heard = self.focus = ""
         self.was = (list(self.chips), dict(self.new))
-        self.reading = self.to_read
+        self.reading, self.opened_at = self.to_read, time.monotonic()
         return self
 
     def options(self) -> list[str]:
@@ -79,9 +81,11 @@ class GuestWindow(TeamsWindow):
         box, send, close = NAMES[self.lang]
         title = next(r for r in super()._form() if r[4] == "title")
         if self.reading:
-            return [("text", title[2], "", (300, 200, 500, 40), "read title"), ("button", self.w(2), "", (700, 140, 80, 32), "edit"),
+            shown = title if self.reading == "field" else ("text", title[2], "", (300, 200, 500, 40), "read title")
+            return [shown, ("button", self.w(2), "", (700, 140, 80, 32), "edit"),
                     ("button", close, "", (900, 140, 60, 32), "close")]
-        rows = [r for r in super()._form() if r[4] != "Save"]
+        drawn = not self.new["editing"] or time.monotonic() - self.opened_at >= self.when_after
+        rows = [r for r in super()._form() if r[4] != "Save" and (drawn or r[4] == "title")]
         save = self.button or (send if self.chips else super()._form()[-1][1])
         rows.append(("button", save, "", (700, 140, 80, 32), "Save"))
         if self.shuts:
