@@ -368,3 +368,44 @@ def test_a_job_gets_mcp_tools_and_call_but_no_connected_tools_schema():
                                        job_worker.FINISH]
     text = json.dumps([[s.description, s.parameters] for s in specs])
     assert "STEER" not in text and "IGNORE" not in text
+
+
+# --------------------------------------------------------------------------- 5. typed "do" lines and workflows
+
+@pytest.mark.parametrize("name", ["mcp.grok-build.ask", "mcp.codex.ask", "mcp.notion.search", "mcp.tools", "mcp.call",
+                                  "mcp.notion.notion-search", "mcp.atlassian.getJiraIssue", "mcp.my_app.a.b/c:d",
+                                  "files.write"])
+def test_do_lines_and_workflow_steps_take_connected_apps_skills(name):
+    from voxling.brain.workflows import step_from_dict
+    from voxling.core.commands import parse_line, skill_call, skill_command
+
+    cmd = parse_line(f'do {name} {{"question": "hi there"}}')
+    assert skill_call(cmd) == (name, {"question": "hi there"})
+    assert skill_call(skill_command(name, {})) == (name, {})
+    assert step_from_dict({"kind": "skill", "skill": name, "args": {"q": "x"}}, 1).skill == name
+
+
+@pytest.mark.parametrize("name", ["mcp.notion.", "mcp.Notion.search", "mcp..x", "mcp.notion.-x", "files", "Files.write",
+                                  "files.write.more", "mcp.notion.sea rch", "mcp.notion.é"])
+def test_other_names_are_still_refused(name):
+    from voxling.brain.workflows import WorkflowError, step_from_dict
+    from voxling.core.commands import CommandError, skill_command
+
+    with pytest.raises(CommandError):
+        skill_command(name, {})
+    with pytest.raises(WorkflowError):
+        step_from_dict({"kind": "skill", "skill": name, "args": {}}, 1)
+
+
+def test_a_step_may_wait_for_a_ready_made_assistant():
+    from voxling.brain import workflows
+
+    step = workflows.step_from_dict({"kind": "request", "text": "Ask Grok", "only_if": "connected:grok-build"}, 1)
+    assert step.only_if == "connected:grok-build"
+    states = {M.READY: True, M.CONNECTED: True, M.RECONNECTING: True, M.NEEDS_SIGN_IN: False, M.ERROR: False}
+    for state, on in states.items():
+        M.install(SimpleNamespace(status=lambda _id, s=state: M.Status(s), config=SimpleNamespace(is_on=lambda _id: True)))
+        try:
+            assert workflows.app_connected("grok-build") is on, state
+        finally:
+            M.install(None)
