@@ -478,7 +478,8 @@ def test_m7_a_planner_turn_that_cannot_check_the_window_says_so_and_sends_nothin
 
 def test_m7_a_live_look_that_cannot_check_the_window_tells_the_model_why():
     from voxling.brain.live import tools
-    from tests.test_live_session import call_tool, make, run
+    from voxling.brain.live.fake import FakeLiveBackend
+    from tests.test_live_session import make, run, until
 
     async def main():
         h = make()
@@ -489,8 +490,9 @@ def test_m7_a_live_look_that_cannot_check_the_window_tells_the_model_why():
         session = LiveSession(replace(h.deps, capture=cap, shell=shell, elements=els2))
         h.session = session
         await session.start()
-        out = await call_tool(h, "look")
-        assert out == {"ok": False, "error": tools.SECRETS_UNKNOWN}
+        h.backend.push(FakeLiveBackend.tool_call("t1", "look"))
+        await until(lambda: h.backend.result("t1") is not None, 20)  # the look itself tries again for almost 3 seconds
+        assert h.backend.result("t1") == {"ok": False, "error": tools.SECRETS_UNKNOWN}
         await session.stop()
 
     run(main())

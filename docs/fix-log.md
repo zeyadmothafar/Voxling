@@ -31,6 +31,9 @@ Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac ye
 anything, so no model can talk a spoken yes out of the user. The shared code finds no voice on a Mac and leaves the answer to the
 click, without an error. `win/what_opens.py` is not in the Mac app either.
 
+**A test that failed now and then on GitHub's Macs** (`test_m7_a_live_look...`) was given 3 seconds for an answer that the app
+itself takes almost 3 seconds to give. It now has 20.
+
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
