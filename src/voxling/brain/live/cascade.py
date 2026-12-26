@@ -274,6 +274,7 @@ class CascadeBackend:
         speak_cost: Callable[[str], float] | None = None,
         chat_cost: Callable[[str, Any], float] | None = None,
         stays_on_pc: bool = False,
+        costs: bool = True,
         vision: bool = True,
         detector: Any = None,
         end_ms: int = END_MS,
@@ -292,6 +293,7 @@ class CascadeBackend:
         self.speak_cost = speak_cost
         self.chat_cost = chat_cost
         self.stays_on_pc = bool(stays_on_pc)
+        self.costs = bool(costs) and not self.stays_on_pc  # False: no part of it is paid, so no spending limit applies
         self.vision = bool(vision)
         self.max_tokens = max_tokens
         self.effort = effort

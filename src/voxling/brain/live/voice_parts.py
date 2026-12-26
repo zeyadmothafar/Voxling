@@ -259,6 +259,14 @@ def stays_on_pc(settings: Any, secrets: Any) -> bool:
     return chat_on_pc(settings) and hear.on_pc and speak.on_pc and not hear.problem and not speak.problem
 
 
+def costs(settings: Any, secrets: Any) -> bool:
+    """Does any part of a conversation through the user's own model cost money (the model, hearing or speaking)?"""
+    from ..providers.catalog import self_hosted
+
+    return (not self_hosted((getattr(settings, "provider", "") or "").strip(), settings)
+            or hear_part(settings, secrets).paid or speak_part(settings, secrets).paid)
+
+
 def problem(settings: Any, secrets: Any) -> tuple[str, str]:
     """("", "") when a conversation can start, else (what is missing, what to do)."""
     for part in (hear_part(settings, secrets), speak_part(settings, secrets)):
@@ -517,6 +525,7 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
         speak_cost=speak_cost(speak.engine),
         chat_cost=chat_cost(settings),
         stays_on_pc=stays_on_pc(settings, secrets),
+        costs=costs(settings, secrets),
         detector=detector,
         end_ms=end_ms,
     )
