@@ -49,8 +49,8 @@ OFF, SESSION, ALWAYS = "off", "session", "always"
 CHOICES: tuple[str, ...] = (OFF, SESSION, ALWAYS)
 
 MONEY, CREDENTIALS, SENSITIVE, SECURITY, UNCLEAR = "money", "credentials", "sensitive", "security", "unclear"
-EVENTS = "events"
-PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, EVENTS, UNCLEAR)
+EVENTS, INSTALLS, POWER = "events", "installs", "power"
+PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, EVENTS, INSTALLS, POWER, UNCLEAR)
 
 # Added to the reason of a question Allow everything did not skip.
 NOTES: dict[str, str] = {
@@ -60,6 +60,8 @@ NOTES: dict[str, str] = {
     SENSITIVE: N_("Even with Allow everything on, Voxling asks before personal data or files leave this PC."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     SECURITY: N_("Even with Allow everything on, Voxling asks before changes to security, accounts or drives."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     EVENTS: N_("Even with Allow everything on, Voxling asks before it deletes an event from your calendar."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
+    INSTALLS: N_("Even with Allow everything on, Voxling asks before it installs, updates or removes a program."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
+    POWER: N_("Even with Allow everything on, Voxling asks before it shuts down or restarts the PC or signs you out."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     UNCLEAR: N_("Even with Allow everything on, Voxling asks when it cannot tell how risky a step is."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
 }
 # The same notes when "Ask before risky actions" is off (``Settings.confirmations``): that switch skips only
@@ -74,6 +76,10 @@ OFF_NOTES: dict[str, str] = {
                  "drives."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     EVENTS: N_("Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your "
                "calendar."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
+    INSTALLS: N_("Even with \"Ask before risky actions\" off, Voxling asks before it installs, updates or removes a "
+                 "program."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
+    POWER: N_("Even with \"Ask before risky actions\" off, Voxling asks before it shuts down or restarts the PC or "
+              "signs you out."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     UNCLEAR: N_("Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step "
                 "is."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
 }
@@ -442,6 +448,35 @@ def window_category(window: Any) -> str:
     return ""
 
 
+# A copy of one of these is never read back without a question (``copies_secret``). "Code" and "key" count on the
+# control ("Copy code", "Copy key"), not in a window's title: Visual Studio Code is not a secret.
+_SECRET_WINDOW = re.compile(
+    r"\b(?:passwords?|passphrases?|passkeys?|vaults?|authenticator|2fa|two.factor|recovery (?:codes?|key|phrase)|"
+    r"(?:verification|security|backup|one.time) codes?|(?:api|access|secret|private|ssh) keys?|api tokens?|credentials|"
+    r"secrets|seed phrase|"
+    r"contrasenas?|codigos? de (?:verificacion|seguridad|recuperacion)|claves? (?:api|privada|de acceso)|"
+    r"mots? de passe|coffre.fort|codes? de (?:verification|securite|recuperation)|cles? (?:api|privee|d.acces)|"
+    r"wachtwoord(?:en)?|kluis|(?:verificatie|beveiligings|herstel)codes?|(?:api|toegangs|prive).?sleutels?|"
+    r"passworter|passwort|kennwort(?:er)?)\b|كلم(?:ه|ة|ات) (?:ال)?(?:مرور|سر)|رمز (?:ال)?(?:تحقق|امان|استرداد)|خزن(?:ه|ة)")
+_SECRET_CONTROL = re.compile(
+    r"\b(?:passcodes?|pin|otp|codes?|keys?|tokens?|secrets?|cvv|cvc|seed|claves?|codigos?|cles?|jetons?|sleutels?|"
+    r"geheim)\b|رمز|مفتاح|الرقم السري|(?<!\w)سر(?!\w)")
+
+
+def copies_secret(window: Any, element: Any, label: str = "") -> bool:
+    """Does a Copy (a button, or Ctrl+C in a field) take a password, a code or a key: by the control's name, its
+    kind, or the window it is in?"""
+    if window is not None and (_app(window) in _password_and_banking()[0]
+                               or _SECRET_WINDOW.search(_fold(str(getattr(window, "title", "") or "")))):
+        return True
+    names = [str(label or "")]
+    if element is not None:
+        if element.secure:
+            return True
+        names.append(str(element.name or ""))
+    return any(_SECRET_WINDOW.search(n) or _SECRET_CONTROL.search(n) for n in map(_fold, names))
+
+
 def open_category(target: str) -> str:
     """The protected area an open target lands in (Windows Security, user accounts, a password manager...)."""
     t = _fold(target).strip("\"'")
@@ -478,20 +513,61 @@ _COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"(?:disk|partition)|format-volume|cipher|vssadmin|wbadmin|sc(?:\.exe)?\s+(?:stop|config|"
         r"delete)|uac|reagentc|systemreset)\b|-verb\s+runas")),
     # Deleting from a command never uses the Recycle Bin: it is for good.
-    (SECURITY, re.compile(r"(?:^|[\s;&|(])(?:del|erase|rd|rmdir|rm|remove-item|ri|clear-content|clc|"
-                          r"\[(?:system\.)?io\.(?:file|directory)\]::delete)(?=$|[\s;&|(])")),
+    (SECURITY, re.compile(r"(?:^|[\s;&|({])(?:del|erase|rd|rmdir|rm|remove-\w+|ri|rp|clear-content|clc|clear-item|cli|"
+                          r"clear-recyclebin|sdelete(?:64)?(?:\.exe)?|unlink|shred|"
+                          r"\[(?:system\.)?io\.(?:file|directory)\]::delete)(?=$|[\s;&|(])"
+                          # ... nor does a method, a mirror copy, or git.
+                          r"|\.delete\w*\s*\(|::delete\w*\s*\(|\brobocopy\b.*\s/(?:mir|purge|mov|move)\b|"
+                          r"\breg(?:\.exe)?\s+delete\b|\bgit\s+(?:clean|reset\s+--hard)\b|\bwsl\b.*--unregister|"
+                          r"\bfind\b.*\s-delete\b|\bforfiles\b")),
+    # Where keys, sign-ins and the settings that hold them are kept: only reading them is enough to give them away.
+    (CREDENTIALS, re.compile(
+        r"[\\/~.](?:ssh|aws|azure|gnupg|kube|docker|password-store)(?=$|[\\/\s;|)])|"
+        r"\bid_(?:rsa|dsa|ecdsa|ed25519)\b|(?:^|[\s\\/])\.(?:env|netrc|npmrc|pypirc|pgpass|git-credentials)\b|"
+        r"\.(?:kdbx?|pem|pfx|p12|ppk|jks|keystore|ovpn)\b|\bwallet\.dat\b|\b(?:key[34]\.db|logins\.json|cookies|"
+        r"login data|web data|user data)\b|\\(?:microsoft\\)?(?:protect|vault)(?=$|[\\\s])|"
+        r"\bsystem32\\config\b|\breg(?:\.exe)?\s+(?:save|export|query)\b|\bhk(?:lm|cu|ey_\w+):?\\(?:sam|security|"
+        r"environment)\b|\b(?:gci|dir|ls|get-childitem|gi|get-item)\s+env:|\$env:\w*(?:key|token|secret|pass)\w*|"
+        r"\bgetenvironmentvariables?\b|\bnetsh\s+wlan\b.*\bkey\b")),
     (CREDENTIALS, re.compile(r"\b(?:cmdkey|vaultcmd|get-credential|\w+-securestring|\w*password\w*|passwd|"
                              r"credential\w*|ssh-keygen|\w+-storedcredential|keymgr)\b")),
     (SENSITIVE, re.compile(r"\b(?:send-mailmessage|scp|sftp|ftp|rsync|pscp|net\s+use|bitsadmin|"
                            r"start-bitstransfer)\b|\bcurl\b.*\s(?:-t|--upload-file|-f|--form|-d|--data\S*)\s"
                            r"|\binvoke-(?:webrequest|restmethod)\b.*\s-(?:infile|body|method\s+(?:post|put|patch))\b"
                            r"|\b(?:iwr|irm)\b.*\s-(?:infile|body|method\s+(?:post|put|patch))\b")),
+    # More ways to send: .NET's clients, a socket, another computer's folder, a tool that copies online, and an address
+    # that is put together from what the command read.
+    (SENSITIVE, re.compile(
+        r"\bupload\w*\s*\(|\b(?:post|put|patch|send)async\b|\.(?:send|getrequeststream)\s*\(|\bnet\.(?:sockets|mail)\b|"
+        r"\b(?:tcp|udp|smtp)client\b|(?:^|[\s;&|(])(?:ncat|nc|netcat|telnet|plink|ssh|rclone|azcopy|gsutil|s3cmd|curl)\s+"
+        r"(?!.*https?://\S+\s*$)\S|\bgit\s+push\b|\bgh\s+(?:gist|release)\b|(?:^|[\s=(])\\\\[\w.$-]+\\|"
+        r"https?://\S*(?:\$|\{\d|%\w+%)|https?://\S*\s*\+|\b(?:nslookup|resolve-dnsname)\b.*[$%]")),
+    # Another language's program, or one that runs what it is given: the line does not say what happens.
+    (UNCLEAR, re.compile(
+        r"(?:^|[\s;&|({\\/])(?:python[\d.w]*|pyw?|pypy\d*|ipython|node|nodejs|deno|bun|npx|tsx|perl|ruby|php|lua|rscript|java|"
+        r"julia|dotnet|cscript|wscript|mshta|bash|sh|zsh|wsl|rundll32|regsvr32|regasm|regsvcs|installutil|msbuild|csc|"
+        r"cmstp|pcalua|wmic|schtasks|forfiles)(?:\.exe)?\s+(?!(?:-v|-V|--version|/\?|--help)\s*$)\S|"
+        r"\s-e(?:nc?|ncodedcommand|c)?\s+[a-z0-9+/=]{16,}|\b(?:iex|invoke-expression|add-type|invoke-cimmethod|"
+        r"invoke-wmimethod)\b|\[scriptblock\]::create|\bfrombase64string\b|\bcurl\b.*\s-o\S*\s.*[;&|]|\bgo\s+(?:run|generate|install)\b")),
+    (INSTALLS, re.compile(
+        r"\b(?:winget|choco|scoop)(?:\.exe)?\s+(?:install|upgrade|update|uninstall|import)\b|\bmsiexec\b|"
+        r"\b(?:pip[\d.]*|npm|pnpm|yarn|cargo|gem)(?:\.exe)?\s+(?:install|i|add|uninstall|remove|global)\b|"
+        r"\b(?:install|uninstall|update)-(?:package|module|script|psresource)\b|\badd-appx\w*|\bdism\b")),
+    (POWER, re.compile(r"\b(?:shutdown|logoff|restart-computer|stop-computer)\b")),
 )
+_INSTALLER = re.compile(r"\.(?:msi|msp|msu|msix(?:bundle)?|appx(?:bundle)?|appinstaller)\b|"
+                        r"\b(?:\w*setup|\w*install(?:er)?|unins\d*)[^\\/]*\.exe\b")
+
+
+def installs(target: str) -> bool:
+    """Does opening this file install a program (a Windows installer package, "setup.exe")?"""
+    return _INSTALLER.search(_fold(target)) is not None
 
 
 def command_category(command: str) -> str:
     """The protected area a command line touches: security and accounts (erasing included, since a command
-    deletes for good), passwords and keys, or files and data sent off the PC. "" for an ordinary command."""
+    deletes for good), passwords and keys, files and data sent off the PC, installs, or a program that runs what
+    it is given ("unclear"). "" for an ordinary command."""
     if not command or not str(command).strip():
         return ""
     from .installs import install_script
@@ -589,7 +665,11 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
         if isinstance(args, dict) and any(args.get(k) for k in ("permanent", "permanently", "skip_recycle_bin")):
             return SECURITY
         return EVENTS if name == "office.calendar_event" else ""  # a calendar has no Recycle Bin the user can count on
-    if kind in ("files", "system", "install", "power", "quit"):
+    if kind == "install":
+        return INSTALLS
+    if kind == "power":
+        return POWER
+    if kind in ("files", "system", "quit"):
         return ""
     return UNCLEAR  # "app" (Settings > Apps), "", or a kind Voxling does not know
 

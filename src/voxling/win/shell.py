@@ -1027,17 +1027,36 @@ class WindowsShell:
 
     def shortcut_target(self, lnk: str) -> str:
         """The program a .lnk shortcut starts ("" when there is none, such as a Store app's)."""
+        return self.shortcut_parts(lnk)[0]
+
+    def shortcut_parts(self, lnk: str) -> tuple[str, str]:
+        """(the program a .lnk shortcut starts, the arguments it gives it)."""
         if sys.platform != "win32" or not str(lnk).lower().endswith(".lnk"):
-            return ""
+            return "", ""
         try:
             import comtypes.client
 
             with _Com():
                 link = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(lnk))
-                return str(link.TargetPath or "")
+                return str(link.TargetPath or ""), str(link.Arguments or "")
         except Exception:
             log.debug("could not read a shortcut's target", exc_info=True)
-            return ""
+            return "", ""
+
+    def _started_by_name(self, name: str) -> tuple[str, str] | None:
+        """(the program, its arguments) that ``open`` with this app's name starts, from what is known already."""
+        entry = self._index.find(name, 1.0)
+        if entry is not None:
+            return self.shortcut_parts(entry.value) if entry.kind == "shortcut" else None
+        exe = self._app_path(name + ".exe") if re.fullmatch(r"[\w+\-. ]+", name) else None
+        return (exe, "") if exe else None
+
+    def what_opens(self, window: Any, how: str, texts: tuple[str, ...]) -> str | None:
+        """Whether a double-click or Enter in ``window`` starts a program (``win.what_opens``)."""
+        from .what_opens import kind_of_link, what_opens
+
+        return what_opens(window, how, texts,
+                          lambda name, lnk: kind_of_link(name, lnk, self.shortcut_parts, self._started_by_name))
 
     def warm_index(self) -> None:
         """Start scanning installed apps in the background (also done by the constructor)."""

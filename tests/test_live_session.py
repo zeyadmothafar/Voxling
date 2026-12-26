@@ -188,6 +188,14 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
+class QuietAppVoice:
+    """The app's own voice for a guarded question (``app_voice.AppVoice``): it is said, in no time."""
+
+    async def render(self, variants):
+        _lang, facts, tail = variants[0]
+        return b"", b"", f"{facts} {tail}"
+
+
 def make(*, mode="background", checker_turns=None, coordinate_space="pixels", echo=True, detector=True,
          elements=None, skills=None, **settings):
     s = Settings()
@@ -213,7 +221,7 @@ def make(*, mode="background", checker_turns=None, coordinate_space="pixels", ec
         brain=brain, make_provider=lambda spec: checker, fast_spec=lambda spec: "fast",
         skills=skills if skills is not None else {},  # no real skill module is imported here
         echo=FakeEcho() if echo else None, detector=FakeDetector() if detector else None,
-        clock=clock, sleep=_no_sleep, run_ticker=False,
+        clock=clock, sleep=_no_sleep, run_ticker=False, app_voice=QuietAppVoice(),
     )
     session = LiveSession(deps)
     session.tools.confirm_grace_s = 0.05
@@ -242,8 +250,18 @@ async def call_tool(h, name, call_id="t1", **args):
     return h.backend.result(call_id)
 
 
-async def say_line(h, text):
-    """The user says a whole line (a final input transcript)."""
+async def say_line(h, text, *, at_once=False):
+    """The user says a whole line (a final input transcript), once they have heard what is asked of them (``at_once``:
+    whenever). The speech detector hears them begin and stop, unless the test itself says when they spoke."""
+    s = h.session
+    if not at_once:
+        def asked():
+            pc = s.tools.pending
+            return (not getattr(pc, "guarded", "") or pc.decision.done() or pc.click_only or pc.said_at is not None)
+
+        await until(asked)
+        if s._speech_at in (0.0, getattr(h, "began", None)):
+            h.began = s._speech_at = s._quiet_at = h.clock()
     h.backend.push(LiveEvent("transcript_in", text=text, final=True))
     await until(lambda: any(c == ("you", text, True) for c in h.ev.captions))
 
