@@ -783,6 +783,20 @@ class Controller(QObject):
 
         return not self_hosted((provider_spec or self.settings.provider or "").strip(), self.settings)
 
+    def _conversation_paid(self) -> bool:
+        """Whether a conversation costs money: always with Google's or OpenAI's live models, also when a model on this
+        PC does the typed work; through the user's own model, when that, its ears or its voice are paid."""
+        if self.settings.vendor() in OFFLINE_VENDORS:
+            return False
+        try:
+            from .brain.live.engines import conversation_engine
+            from .brain.live.voice_parts import costs
+
+            return conversation_engine(self.settings, self.secrets) != "own" or costs(self.settings, self.secrets)
+        except Exception:  # noqa: BLE001 - cannot tell: the limits count
+            log.warning("could not tell whether a conversation costs money", exc_info=True)
+            return True
+
     def _spending_blocked(self) -> bool:
         """The day or month spending limit is used up: say so and return True (nothing paid starts).
 
@@ -1311,7 +1325,7 @@ class Controller(QObject):
             )
             self.bridge.showOnboardingRequested.emit()
             return
-        if s.vendor() not in OFFLINE_VENDORS and self._spending_blocked():
+        if self._conversation_paid() and self._spending_blocked():
             self.bridge.liveState.emit("off", "")
             return
         if self.busy():

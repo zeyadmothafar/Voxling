@@ -866,7 +866,8 @@ class LiveSession:
             # the screen worker, typed jobs and pictures mark their own.
             spending.set_kind("check")
             spending.set_conversation(time.time())  # the spending window adds up each conversation
-            self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
+            if getattr(d.backend, "stays_on_pc", False) is not True and getattr(d.backend, "costs", True) is not False:
+                self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9
         self._running = True

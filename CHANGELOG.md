@@ -60,6 +60,11 @@ draft releases only.
   follows Outlook's own setting. If another app comes to the front while Voxling is
   asking you, nothing is done in it. The list of open windows leaves hidden apps
   out and gives only the name of blocked ones.
+- **A spending limit no longer stops a conversation that costs nothing.** With
+  today's or this month's limit used up, a conversation with Ollama or LM Studio
+  was refused, though typed requests to the same model went on and the notice said
+  that models on this PC still work. It now starts, and is not ended at the limit.
+  A conversation that hears you or answers through a paid service still counts.
 - **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
   you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
   password managers now are too.
