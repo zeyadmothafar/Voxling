@@ -1208,16 +1208,50 @@ def test_about_and_privacy_content(app, ctx, keep, home, tmp_path):
     keep(win)
     texts = " ".join(lab.text() for lab in win.findChildren(type(win.version)))
     assert "Version 0.1.0" in texts and "MIT" in texts
-    assert "Built on ideas from Freefall (MIT)." in texts
+    assert "Open-source notices" in texts and "Licences for the open-source work Voxling includes." in texts
+    assert "Freefall" not in texts, "other projects are named in the notices, not on the page"
     assert W.DISCLOSURE_TEXT in texts
-    win.freefall_link.click()
     win.project_link.click()
-    assert W.FREEFALL_URL in home["calls"] and W.PROJECT_URL in home["calls"]
+    assert W.PROJECT_URL in home["calls"]
     guide = Spy(ctx.bridge.showOnboardingRequested)
     win.welcome_again.click()
     assert len(guide) == 1
     win.open_data.click()
     assert str(tmp_path / "data") in home["calls"]
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_the_open_source_notices_open_inside_voxling(app, ctx, keep, language):
+    from voxling.core.frozen import licence_text
+    from voxling.ui import i18n
+
+    i18n.set_language(language)
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.notices_button.click()
+    notices = win.notices_window
+    keep(notices)
+    assert notices.isVisible() and notices.windowTitle() == i18n.tr("Open-source notices")
+    assert notices.isRightToLeft() == (language == "ar")
+    shown = notices.text.toPlainText()
+    for name in ("NOTICE", "LICENSE"):
+        assert licence_text(name).strip() in shown, "the whole text, as it is"
+    assert notices.text.isReadOnly()
+    assert theme.font(mono=True).family() in notices.text.styleSheet(), "columns line up; setFont loses to the app's style"
+    assert notices.text.layoutDirection() == Qt.LayoutDirection.LeftToRight, "the texts are English in any language"
+    QTest.keyClick(notices.text, Qt.Key.Key_Escape)  # the text has the keyboard; Escape still closes the window
+    assert not notices.isVisible()
+    win.notices_button.click()
+    assert win.notices_window is notices and notices.isVisible(), "the same window opens again"
+
+
+def test_missing_licence_files_are_said(app, ctx, keep, monkeypatch):
+    from voxling.ui import notices_window
+
+    monkeypatch.setattr(notices_window, "licence_text", lambda name: "")
+    win = notices_window.NoticesWindow(ctx)
+    keep(win)
+    assert "missing from this copy of Voxling" in win.text.toPlainText()
 
 
 def test_clear_history_from_settings_asks_first(app, ctx, keep):

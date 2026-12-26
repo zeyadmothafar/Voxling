@@ -182,6 +182,75 @@ def test_packaging_files_agree():
     assert "packaging/build.ps1" in workflow and "tags:" in workflow
 
 
+def test_every_copy_carries_the_licence_and_the_notices():
+    """MIT asks that its text travels with every copy: the wheel (pyproject.toml), the frozen app (voxling.spec)
+    and Setup, which installs that whole folder (voxling.iss)."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["license-files"] == list(frozen.LICENCE_FILES) == ["LICENSE", "NOTICE"]
+    spec = (ROOT / "packaging" / "voxling.spec").read_text(encoding="utf-8")
+    line = next(x for x in spec.splitlines() if x.startswith("datas +=") and "NOTICE" in x)
+    scope = {"ROOT": ROOT, "datas": []}
+    exec(line, scope)  # noqa: S102 - the build file's own line, to see which files go where
+    assert scope["datas"] == [(str(ROOT / name), "voxling") for name in frozen.LICENCE_FILES]
+    assert all(Path(source).is_file() for source, _folder in scope["datas"])
+    iss = (ROOT / "packaging" / "voxling.iss").read_text(encoding="utf-8-sig")
+    assert re.search(r'^Source: "\{#SourceDir\}\\\*"; DestDir: "\{app\}"; Flags:.*\brecursesubdirs\b', iss, re.M)
+    assert not re.search(r"^LicenseFile=", iss, re.M), "no licence page in the setup wizard"
+    smoke = (ROOT / "packaging" / "smoke_test.ps1").read_text(encoding="utf-8")
+    for name in frozen.LICENCE_FILES:
+        assert f'"_internal\\voxling\\{name}"' in smoke, "the smoke test looks for it in the installed app"
+
+
+def _words(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["LICENSE", "NOTICE"])
+def test_licence_text_wherever_voxling_runs(name, tmp_path, monkeypatch):
+    import importlib.metadata
+
+    want = _words(ROOT / name)
+    assert "Permission is hereby granted" in want
+    assert frozen.licence_text(name) == want, "from source: the repository root"
+
+    def no_metadata(_name):
+        raise importlib.metadata.PackageNotFoundError(_name)
+
+    # Installed: PyInstaller's _internal\\voxling, where the spec puts them, and no pip metadata.
+    package = tmp_path / "Voxling" / "_internal" / "voxling"
+    package.mkdir(parents=True)
+    (package / name).write_text(want, encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(frozen, "__file__", str(package / "core" / "frozen.pyc"))
+        m.setattr(importlib.metadata, "distribution", no_metadata)
+        assert frozen.licence_text(name) == want
+        (package / name).unlink()
+        assert frozen.licence_text(name) == "", "a copy that lost it says so, and does not crash"
+
+    # Installed with pip: the wheel's metadata. A stray file two folders up is not Voxling's.
+    site = tmp_path / "Lib" / "site-packages"
+    info = site / "voxling-9.9.9.dist-info"
+    (info / "licenses").mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.4\nName: voxling\nVersion: 9.9.9\n", encoding="utf-8")
+    (info / "licenses" / name).write_text(want, encoding="utf-8")
+    (tmp_path / "Lib" / name).write_text("another program's", encoding="utf-8")
+    monkeypatch.setattr(frozen, "__file__", str(site / "voxling" / "core" / "frozen.py"))
+    monkeypatch.syspath_prepend(str(site))
+    assert frozen.licence_text(name) == want
+
+
+def test_doctor_says_when_a_licence_file_is_missing(capsys, monkeypatch):
+    from voxling import doctor
+
+    r = doctor._Report()
+    doctor._install(r)
+    assert r.failed == 0 and "[ ok ] App files: translations, icons and licence files present" in capsys.readouterr().out
+    monkeypatch.setattr(frozen, "licence_text", lambda name: "" if name == "NOTICE" else "MIT")
+    r = doctor._Report()
+    doctor._install(r)
+    assert r.failed == 1 and "missing: NOTICE" in capsys.readouterr().out
+
+
 def _pins(name: str) -> dict[str, tuple[str, int]]:
     """A lock file's pins: name -> (version, how many hashes), following ``-r``."""
     from packaging.utils import canonicalize_name
@@ -608,3 +677,5 @@ def test_readme_routes():
     assert "Download for Windows" in readme and "Run from source" in readme
     assert "py -3.11 -m venv .venv" in readme and "pip install -e ." in readme
     assert re.search(r"voxling --doctor", readme)
+    licence = readme[readme.index("## Licence\n"):]
+    assert "(LICENSE)" in licence and "(NOTICE)" in licence
