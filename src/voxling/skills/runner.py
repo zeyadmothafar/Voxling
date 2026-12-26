@@ -2430,7 +2430,9 @@ class SkillRunner:
         from ..core.allow_all import skill_category
 
         try:
-            return skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
+            called = getattr(skill, "called", None)  # mcp.call: the tool it runs, judged as a direct call to it is
+            facts, args = called(args) if callable(called) else (getattr(skill, "facts", None), args)
+            return skill_category(name, args, risk.kind, facts=facts)
         except Exception as exc:  # a check that fails asks
             log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
             return "unclear"
