@@ -2127,6 +2127,8 @@
   "This file is not a Voxling workflow.": "Ce fichier n’est pas une routine Voxling.",
   "This file is too big to be a workflow.": "Ce fichier est trop volumineux pour être une routine.",
   "This file was changed after it was exported, so Voxling did not load it.": "Ce fichier a été modifié après son export, donc Voxling ne l’a pas chargé.",
+  "This gives a card or bank account number to {app}.": "Ceci donne un numéro de carte ou de compte bancaire à {app}.",
+  "This gives a file on this PC to {app}.": "Ceci donne un fichier de ce PC à {app}.",
   "This is Voxling. It waits at the bottom of your screen, just above the taskbar.": "Voici Voxling. Il attend en bas de votre écran, juste au-dessus de la barre des tâches.",
   "This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.": "Ceci est une clé Voxling. Choisissez « Clé Voxling » sous Service, puis collez-la là.",
   "This is a Voxling key. Voxling never types it anywhere.": "Ceci est une clé Voxling. Voxling ne la saisit jamais nulle part.",
