@@ -26,7 +26,7 @@ from typing import Any, Callable, Protocol
 from ..core.commands import MOUSE, is_paste
 from ..core.config import Settings
 from ..core.keys import base_modifier
-from ..core.safety import (COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opens_remote, pastes,
+from ..core.safety import (COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opening, opens_remote, pastes,
                            unsent_after_enter)
 from ..core.types import (
     INK_VERBS,
@@ -394,6 +394,7 @@ class Executor:
             cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), resolved=resolved, link=link, point=lands, target=target, terminal=terminal,
             page=await self._calendar_page(ctx) if acting else _page(ctx),
+            opens=await self._what_opens(cmd, ctx, seen, bool(terminal)) if acting else None,
         )
         verdict = await self._drag_end(cmd, ctx, verdict, lands, target)
         if verdict.decision == "deny":
@@ -610,6 +611,7 @@ class Executor:
             cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), point=lands, target=target, terminal=terminal,
             page=await self._calendar_page(ctx) if acting else _page(ctx),
+            opens=await self._what_opens(cmd, ctx, element, bool(terminal)) if acting else None,
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
@@ -705,6 +707,19 @@ class Executor:
                     verdict = Verdict("confirm", reason, verdict.risk or limit.risk, ask=verdict.ask)
         ctx.judged_apps = frozenset(apps)
         return verdict
+
+    async def _what_opens(self, cmd: Command, ctx: TurnContext, element: Element | None,
+                          terminal: bool) -> str | None:
+        """For the gate: whether a double-click, Enter or "Open" here starts a program, by the files themselves."""
+        found = opening(cmd, element, ctx.window, ctx.recent_text, self._held(), terminal)
+        look = getattr(self.shell, "what_opens", None)
+        if found is None or look is None:
+            return None
+        try:
+            return await asyncio.to_thread(look, ctx.window, found.how, found.texts)
+        except Exception:  # noqa: BLE001 - cannot tell: the gate asks
+            log.warning("looking up what a step opens failed", exc_info=True)
+            return None
 
     async def _look_up(self, target: str) -> tuple[tuple | None, str, bool]:
         """(what the shell resolves ``target`` to, the program a shortcut starts, whether it was looked up)."""
@@ -1205,7 +1220,8 @@ class Executor:
             return _fail("denied", COPY_ONLY_REFUSAL)
         verdict = self.gate.check(cmd, mode=ctx.mode, element=focused, window=ctx.window,
                                   recent_text=ctx.recent_text, held=self._held(), terminal=terminal,
-                                  page=await self._calendar_page(ctx))
+                                  page=await self._calendar_page(ctx),
+                                  opens=await self._what_opens(cmd, ctx, focused, bool(terminal)))
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if verdict.decision != "confirm":

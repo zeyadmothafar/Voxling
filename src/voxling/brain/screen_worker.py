@@ -815,6 +815,11 @@ class ScreenWorker:
         # break in ``value`` stays in ``text``. If judging fails, the step is refused.
         verb = "click" if action in ("invoke", "select", "toggle", "expand", "collapse") else \
             "type" if action == "set_value" else "move"
+        if action == "invoke":
+            # "open" makes it a double-click, and so does pressing a file's name cell: judged as one.
+            value = "open" if value.strip().lower() in ("open", "activate", "double") else ""
+            if value or element.role in ("field", "cell"):
+                verb = "double"
         probe = Command(verb, raw=f"{verb} #{element.n}", n=element.n, text=value if verb == "type" else "")
         ctx = self._ctx(shot)
         guard = getattr(self.executor, "guard", None)
