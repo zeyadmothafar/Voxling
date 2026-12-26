@@ -2739,12 +2739,14 @@ class SettingsWindow(W.Window):
         head.addLayout(words, 1)
         page.addLayout(head)
         card = self._card(page)
-        self.freefall_link = W.LinkButton(tr("Freefall on GitHub"), W.FREEFALL_URL)
+        self.notices_button = W.button(tr("View"))  # tr: button; opens a window with the licence texts
+        self.notices_window = None
         self.project_link = W.LinkButton(tr("Project page"), W.PROJECT_URL)
         self._rows(
             card,
             W.setting_row(tr("Licence"), tr("Free and open source."), W.label("MIT")),  # tr: the software licence
-            W.setting_row(tr("Credit"), tr("Built on ideas from Freefall (MIT)."), self.freefall_link),
+            W.setting_row(tr("Open-source notices"), tr("Licences for the open-source work Voxling includes."),  # tr: the texts of the licences of others' work in Voxling
+                          self.notices_button),
             W.setting_row(tr("Source code"), tr("Read it, report a problem, or help out."), self.project_link),
             self._telemetry_row(),
         )
@@ -2759,8 +2761,16 @@ class SettingsWindow(W.Window):
         row.addStretch(1)
         page.addLayout(row)
         page.addStretch(1)
+        self.notices_button.clicked.connect(self._open_notices)
         self.welcome_again.clicked.connect(self.bridge.showOnboardingRequested)
         self.open_logs.clicked.connect(lambda: W.open_folder(log_path().parent))
+
+    def _open_notices(self) -> None:
+        from .notices_window import NoticesWindow
+
+        if self.notices_window is None or not shiboken6.isValid(self.notices_window):
+            self.notices_window = NoticesWindow(self.ctx)
+        self.notices_window.present()
 
     def _telemetry_row(self) -> QWidget:
         self.telemetry_row = W.setting_row(tr("No telemetry"), tr("Voxling sends nothing to its makers. Your screen and voice go only "

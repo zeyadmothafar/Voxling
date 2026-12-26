@@ -12,6 +12,7 @@ from pathlib import Path
 
 PACKAGING = Path(__file__).resolve().parent
 ROOT = PACKAGING.parent.parent
+LICENCE_FILES = ("LICENSE", "NOTICE")
 OFFLINE_SANDBOX = "(version 1) (allow default) (deny network*)"
 
 
@@ -31,7 +32,7 @@ def check_bundle(bundle: Path) -> Path:
             raise ValueError(f"{key} must be {value!r} in the built Info.plist")
 
     resources = contents / "Resources"
-    packaged_files = [Path(info["CFBundleIconFile"]), Path("LICENSE"), Path("NOTICE"),
+    packaged_files = [Path(info["CFBundleIconFile"]), *(Path("voxling") / name for name in LICENCE_FILES),
                       *(p.relative_to(ROOT / "src") for p in (ROOT / "src/voxling/voice/models").iterdir() if p.is_file())]
     ui = ROOT / "src" / "voxling" / "ui"
     packaged_files.extend(
@@ -43,6 +44,9 @@ def check_bundle(bundle: Path) -> Path:
     for relative_path in packaged_files:
         if not (resources / relative_path).is_file():
             raise FileNotFoundError(f"Missing bundle resource {relative_path}")
+    for name in LICENCE_FILES:
+        if (resources / "voxling" / name).read_bytes() != (ROOT / name).read_bytes():
+            raise ValueError(f"{name} in the bundle is not the repository's")
 
     return contents / "MacOS" / "Voxling"
 

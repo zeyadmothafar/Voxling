@@ -115,7 +115,7 @@ $r = Invoke-Captured $Cli @("--doctor") @{ VOXLING_HOME = $home1 } 180
 $sw.Stop()
 Set-Content -Path (Join-Path $Work "doctor.txt") -Value $r.Out -Encoding UTF8
 Write-Host ($r.Out -split "`n" | ForEach-Object { "      $_" } | Out-String)
-$needed = @("Required parts: all present", "App files: translations and icons present",
+$needed = @("Required parts: all present", "App files: translations, icons and licence files present",
             "Accessibility (UI Automation):", "Sound library:", "Safety gate:", "Service and key: trying Voxling without a key",
             "Windows app code: generated in", "App connections: available (MCP ", "Camera:",
             "Echo cancellation: WebRTC audio processing loads", "Smart voice detection: speech model present")
@@ -229,8 +229,13 @@ if (-not $SkipInstaller) {
     Check ($p.ExitCode -eq 0) "silent install finished (exit $($p.ExitCode), $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s)"
     foreach ($f in @("Voxling.exe", "voxling-cli.exe", "unins000.exe", "_internal\voxling\ui\locales\ar.json", "_internal\voxling\ui\assets\voxling-app.ico",
                      "_internal\voxling\ui\assets\fonts\Tajawal-Regular.ttf", "_internal\voxling\ui\assets\fonts\Tajawal-Medium.ttf",
-                     "_internal\voxling\ui\assets\fonts\Tajawal-Bold.ttf", "_internal\voxling\ui\assets\fonts\OFL.txt")) {
+                     "_internal\voxling\ui\assets\fonts\Tajawal-Bold.ttf", "_internal\voxling\ui\assets\fonts\OFL.txt",
+                     "_internal\voxling\LICENSE", "_internal\voxling\NOTICE")) {
         Check (Test-Path (Join-Path $dir $f)) "installed: $f"
+    }
+    foreach ($f in @("LICENSE", "NOTICE")) {
+        $copy = Join-Path $dir "_internal\voxling\$f"
+        Check ((Test-Path $copy) -and (Get-FileHash $copy).Hash -eq (Get-FileHash (Join-Path $Root $f)).Hash) "installed: $f is the repository's, unchanged"
     }
     $entry = Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue
     Check ($null -ne $entry -and $entry.DisplayVersion -eq $Version) "uninstall entry for Voxling $Version"

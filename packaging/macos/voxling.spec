@@ -42,7 +42,8 @@ if not any(name.startswith("mcp.client.") for name in mcp_clients):
     raise SystemExit('The MCP SDK is missing. Install the project with "python -m pip install ." first.')
 hiddenimports += mcp_clients + collect_submodules("mcp.shared") + collect_submodules("mcp_types")
 datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json", "voice/models/*"])
-datas += [(str(ROOT / name), ".") for name in ("LICENSE", "NOTICE")]
+# Beside the package's own files, where voxling.core.frozen.licence_text() reads them, as in the Windows build.
+datas += [(str(ROOT / name), "voxling") for name in ("LICENSE", "NOTICE")]
 datas += copy_metadata("mcp")
 
 a = Analysis(

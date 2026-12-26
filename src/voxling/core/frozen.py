@@ -6,7 +6,7 @@ same program with a console, for ``--doctor`` and ``--version``. Both sit in the
 install folder (``%LOCALAPPDATA%\\Programs\\Voxling``) with the Python runtime in
 ``_internal``.
 
-Three things differ from a source checkout:
+Four things differ from a source checkout:
 
 * ``sys.executable`` is Voxling itself, not Python, so shortcuts and "start with
   Windows" point at ``Voxling.exe``, and the icon is the one inside it.
@@ -14,10 +14,13 @@ Three things differ from a source checkout:
   comtypes generates for COM interfaces goes to ``%LOCALAPPDATA%\\Voxling\\comtypes_gen``.
 * Modules sit in an archive, so nothing may find modules by listing a folder
   (``voxling.skills.base.SKILL_MODULES`` is a fixed list for that reason).
+* ``LICENSE`` and ``NOTICE`` sit in the ``voxling`` folder inside ``_internal``, not in a
+  repository root (``licence_text``).
 """
 from __future__ import annotations
 
 import functools
+import importlib.metadata
 import logging
 import re
 import sys
@@ -29,6 +32,7 @@ log = logging.getLogger("voxling.frozen")
 
 APP_EXE = "Voxling.exe"  # no console window: shortcuts, start with Windows
 CLI_EXE = "voxling-cli.exe"  # with a console: --doctor, --version
+LICENCE_FILES = ("LICENSE", "NOTICE")  # every copy of Voxling carries both
 
 _comtypes_lock = threading.Lock()
 _comtypes_dir: Path | None = None
@@ -95,6 +99,28 @@ def app_icon() -> Path:
     if is_frozen():
         return app_executable()
     return Path(__file__).resolve().parent.parent / "ui" / "assets" / "voxling-app.ico"
+
+
+def licence_text(name: str) -> str:
+    """The text of ``LICENSE`` or ``NOTICE``, "" when this copy lost it.
+
+    Installed: beside the package's own files, where ``packaging/voxling.spec`` puts both. From
+    source: the repository root. Installed with pip: the package's metadata, where
+    pyproject.toml's ``license-files`` puts them."""
+    package = Path(__file__).resolve().parent.parent
+    places = [package / name]
+    root = package.parent.parent
+    if (root / "pyproject.toml").is_file():  # a checkout, not whatever folder holds site-packages
+        places.append(root / name)
+    for path in places:
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+    try:
+        return importlib.metadata.distribution("voxling").read_text(f"licenses/{name}") or ""
+    except (importlib.metadata.PackageNotFoundError, OSError, UnicodeDecodeError):
+        return ""
 
 
 def comtypes_cache_dir() -> Path:

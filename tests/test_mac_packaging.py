@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from voxling.core import frozen
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging" / "macos"
 check_bundle = runpy.run_path(str(PACKAGING / "smoke_test.py"))["check_bundle"]
@@ -35,11 +37,12 @@ def bundle(tmp_path):
         CFBundleVersion=version,
     )
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    for name in ("Voxling.icns", "LICENSE", "NOTICE"):
-        (resources / name).touch()
+    (resources / "Voxling.icns").touch()
     shutil.copytree(ROOT / "src" / "voxling" / "ui" / "assets", resources / "voxling" / "ui" / "assets")
     shutil.copytree(ROOT / "src" / "voxling" / "ui" / "locales", resources / "voxling" / "ui" / "locales")
     shutil.copytree(ROOT / "src/voxling/voice/models", resources / "voxling/voice/models")
+    for name in frozen.LICENCE_FILES:
+        shutil.copy(ROOT / name, resources / "voxling" / name)
     return app
 
 
@@ -63,12 +66,27 @@ def test_mac_hardened_runtime_entitlements():
     }
 
 
-@pytest.mark.parametrize("resource", ["NOTICE", "voxling/ui/assets/fonts/Tajawal-Regular.ttf",
+@pytest.mark.parametrize("resource", ["voxling/LICENSE", "voxling/NOTICE", "voxling/ui/assets/fonts/Tajawal-Regular.ttf",
                                       "voxling/voice/models/silero_vad_16k.safetensors"])
 def test_mac_bundle_keeps_its_build_version_and_resources(bundle, resource):
     assert check_bundle(bundle) == bundle / "Contents" / "MacOS" / "Voxling"
     (bundle / "Contents" / "Resources" / resource).unlink()
     with pytest.raises(FileNotFoundError, match=Path(resource).name):
+        check_bundle(bundle)
+
+
+def test_the_licence_files_are_where_the_app_reads_them(bundle, monkeypatch):
+    spec = (PACKAGING / "voxling.spec").read_text(encoding="utf-8")
+    line = next(x for x in spec.splitlines() if x.startswith("datas +=") and "NOTICE" in x)
+    scope = {"ROOT": ROOT, "datas": []}
+    exec(line, scope)  # noqa: S102 - the build file's own line, to see which files go where
+    assert scope["datas"] == [(str(ROOT / name), "voxling") for name in frozen.LICENCE_FILES]
+    package = bundle / "Contents" / "Resources" / "voxling"
+    monkeypatch.setattr(frozen, "__file__", str(package / "core" / "frozen.pyc"))
+    for name in frozen.LICENCE_FILES:
+        assert frozen.licence_text(name) == (ROOT / name).read_text(encoding="utf-8")
+    (package / "NOTICE").write_text("another text", encoding="utf-8")
+    with pytest.raises(ValueError, match="NOTICE"):
         check_bundle(bundle)
 
 

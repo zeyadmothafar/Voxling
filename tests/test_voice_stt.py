@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import math
 import struct
 import sys
@@ -77,7 +78,7 @@ def form_fields(request: httpx.Request) -> dict[str, list[bytes]]:
 
 
 def transcribe(spec: str, rec: Recorder, *, settings: Settings | None = None, secrets=None, language=None, pcm=PCM):
-    engine = make_stt(spec, settings or Settings(), secrets or Secrets(openai=KEY, groq=KEY, gemini=KEY),
+    engine = make_stt(spec, settings or Settings(), secrets or Secrets(openai=KEY, groq=KEY, gemini=KEY, openrouter=KEY),
                       transport=rec.transport)
     assert engine is not None
     return asyncio.run(engine.transcribe(pcm, 16000, language)), engine
@@ -136,6 +137,41 @@ def test_groq_request_shape():
     assert req.headers["authorization"] == f"Bearer {KEY}"
     assert form_fields(req)["model"] == [b"whisper-large-v3-turbo"]
     assert form_fields(req)["language"] == [b"en"]
+
+
+def test_openrouter_request_shape():
+    """OpenRouter takes OpenAI's upload form; its model names keep their maker in front."""
+    rec = Recorder(httpx.Response(200, json={"text": "hello world", "usage": {"seconds": 1, "cost": 0.0000075}}))
+    text, engine = transcribe("openrouter:", rec, language="ar-EG")
+    assert text == "hello world"
+    assert engine.name == "openrouter:openai/whisper-large-v3" and isinstance(engine, STT)
+    req = rec.requests[0]
+    assert str(req.url) == "https://openrouter.ai/api/v1/audio/transcriptions"
+    assert req.headers["authorization"] == f"Bearer {KEY}" and KEY not in str(req.url)
+    fields = form_fields(req)
+    assert fields["model"] == [b"openai/whisper-large-v3"] and fields["language"] == [b"ar"]
+    assert fields["response_format"] == [b"json"]
+    assert fields["file"][0][:4] == b"RIFF" and fields["file"][0].endswith(PCM)
+
+
+def test_openrouter_model_and_address_can_be_changed():
+    settings = Settings(base_urls={"openrouter": "https://proxy.example/v1/"})
+    rec = Recorder()
+    _, engine = transcribe("openrouter:openai/gpt-transcribe", rec, settings=settings)
+    assert engine.name == "openrouter:openai/gpt-transcribe"
+    assert str(rec.requests[0].url) == "https://proxy.example/v1/audio/transcriptions"
+    assert form_fields(rec.requests[0])["model"] == [b"openai/gpt-transcribe"]
+
+
+def test_openrouter_hears_the_same_way_in_a_conversation():
+    """One default model and one address for hold-to-talk and for conversations."""
+    from voxling.brain.live import voice_parts
+
+    settings, secrets = Settings(provider="openrouter:anthropic/claude-opus-5.5"), Secrets(openrouter=KEY)
+    talk = make_stt("auto", settings, secrets)
+    live = voice_parts.make_hearing(voice_parts.hear_part(settings, secrets), settings, secrets)
+    assert type(talk) is type(live)
+    assert (talk.name, talk.base_url, talk.label) == (live.name, live.base_url, live.label)
 
 
 def test_model_can_be_overridden():
@@ -282,7 +318,8 @@ def test_gemini_bad_key_and_blocked_prompt():
 # --------------------------------------------------------------------------- errors
 
 
-@pytest.mark.parametrize("spec,label", [("openai:", "OpenAI"), ("groq:", "Groq"), ("gemini:", "Gemini")])
+@pytest.mark.parametrize("spec,label", [("openai:", "OpenAI"), ("groq:", "Groq"), ("gemini:", "Gemini"),
+                                        ("openrouter:", "OpenRouter")])
 def test_401_means_the_key_was_rejected(spec, label):
     body = {"error": {"message": f"Incorrect API key provided: {KEY}", "code": "invalid_api_key"}}
     with pytest.raises(ProviderError) as err:
@@ -297,6 +334,14 @@ def test_429_is_retryable_with_a_hint():
         transcribe("openai:", Recorder(httpx.Response(429, json={"error": {"message": "Rate limit reached"}})))
     assert err.value.status == 429 and err.value.retryable
     assert "rate limiting" in str(err.value) and err.value.hint
+
+
+def test_used_up_credit_says_so():
+    body = {"error": {"message": "Insufficient credits", "code": 402}}
+    with pytest.raises(ProviderError) as err:
+        transcribe("openrouter:", Recorder(httpx.Response(402, json=body)))
+    assert "out of credit" in str(err.value) and "OpenRouter" in str(err.value) and "billing" in err.value.hint
+    assert err.value.status == 402 and not err.value.retryable
 
 
 def test_server_errors_are_retryable():
@@ -334,14 +379,30 @@ def test_unknown_model_error():
     assert '"nope"' in str(err.value) and err.value.status == 404
 
 
-@pytest.mark.parametrize("spec", ["openai:whisper-9", "groq:", "gemini:"])
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422, 429, 500])
+@pytest.mark.parametrize("spec", ["openai:whisper-9", "groq:", "gemini:", "openrouter:"])
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 413, 422, 429, 500])
 def test_the_key_never_appears_in_an_error(spec, status):
     echo = {"error": {"message": f"Bad request made with key {KEY} (Bearer {KEY})", "code": "bad"}}
     with pytest.raises(ProviderError) as err:
         transcribe(spec, Recorder(httpx.Response(status, json=echo)))
     shown = f"{err.value} {err.value.hint} {err.value.args}"
     assert KEY not in shown and "SECRET" not in shown
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(200, json={"text": "ok"}),
+    httpx.Response(401, json={"error": {"message": f"No such key: {KEY}", "code": 401}}),
+    httpx.ConnectError(f"proxy refused Bearer {KEY}"),
+])
+def test_the_openrouter_key_is_never_logged(answer, caplog):
+    caplog.set_level(logging.DEBUG)
+    settings, secrets = Settings(stt="openrouter:"), Secrets(openrouter=KEY)
+    try:
+        transcribe("openrouter:", Recorder(answer), settings=settings, secrets=secrets)
+    except ProviderError:
+        pass
+    assert KEY not in caplog.text and "SECRET" not in caplog.text
+    assert KEY not in stt_status(settings, secrets)[1]
 
 
 def test_the_key_is_not_in_the_exception_chain_text():
@@ -374,6 +435,15 @@ AUTO_TABLE = [
     ("anthropic:claude-opus-5-5", {"anthropic", "gemini"}, "gemini:gemini-3.5-flash-lite"),
     ("openai:gpt-5", {"gemini"}, "gemini:gemini-3.5-flash-lite"),  # planner key missing: any saved key
     ("openai:gpt-5", {"groq", "gemini"}, "groq:whisper-large-v3-turbo"),
+    # OpenRouter: first when it is the planner's own service, else after every other saved key
+    ("openrouter:anthropic/claude-opus-5.5", {"openrouter"}, "openrouter:openai/whisper-large-v3"),
+    ("openrouter:anthropic/claude-opus-5.5", {"openrouter", "openai", "groq", "gemini"},
+     "openrouter:openai/whisper-large-v3"),
+    ("openrouter:anthropic/claude-opus-5.5", {"gemini"}, "gemini:gemini-3.5-flash-lite"),
+    ("anthropic:claude-opus-5-5", {"anthropic", "openrouter"}, "openrouter:openai/whisper-large-v3"),
+    ("anthropic:claude-opus-5-5", {"openrouter", "gemini"}, "gemini:gemini-3.5-flash-lite"),
+    ("anthropic:claude-opus-5-5", {"openrouter", "groq", "gemini"}, "groq:whisper-large-v3-turbo"),
+    ("anthropic:claude-opus-5-5", {"openrouter", "openai", "groq", "gemini"}, "openai:gpt-4o-mini-transcribe"),
     ("ollama:llava", {"openai-compatible"}, None),
     ("anthropic:claude-opus-5-5", {"anthropic"}, None),
     ("openai:gpt-5", set(), None),
@@ -399,6 +469,7 @@ def test_auto_falls_back_to_the_local_model(with_local):
 
 def test_auto_prefers_a_key_over_the_local_model(with_local):
     assert make_stt("auto", Settings(), Secrets(groq=KEY)).name == "groq:whisper-large-v3-turbo"
+    assert make_stt("auto", Settings(), Secrets(openrouter=KEY)).name == "openrouter:openai/whisper-large-v3"
 
 
 def test_empty_spec_means_auto(no_local):
@@ -420,8 +491,12 @@ def test_status_sentences(no_local):
     ok, message = stt_status(Settings(), Secrets())
     assert not ok
     assert message == (
-        "To talk to Voxling, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one."
+        "To talk to Voxling, add an OpenAI, Gemini, Groq or OpenRouter key in Settings > Your key. "
+        "Typing works without one."
     )
+    assert stt_status(Settings(), Secrets(openrouter=KEY)) == (True, "Voice uses your OpenRouter key.")
+    ok, message = stt_status(Settings(stt="openrouter:"), Secrets(openai=KEY))
+    assert not ok and message == "Voice is set to OpenRouter, but no OpenRouter key is saved."
     ok, message = stt_status(Settings(stt="groq:"), Secrets(openai=KEY))
     assert not ok and message == "Voice is set to Groq, but no Groq key is saved."
     ok, message = stt_status(Settings(stt="local:small"), Secrets())
