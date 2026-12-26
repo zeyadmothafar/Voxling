@@ -77,8 +77,9 @@ _BESIDE = (r"to|from|at|and|until|date|time|edit|change|start|starts|end|ends|wh
 
 
 def _tuesday(text: str) -> str:
-    """"mar 22/12/2026", "mar. 22/12/2026": Tuesday in Spanish and French, which reads as the 22nd of March."""
-    return re.sub(r"\bmar\.?,?\s+(?=\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", "martes ", text, flags=re.I)
+    """"mar 22/12/2026", "mar. 22 déc. 2026": Tuesday in Spanish and French, which reads as the 22nd of March."""
+    return re.sub(r"\bmar\.?,?\s+(?=\d{1,2}(?:[/.-]\d{1,2}[/.-]\d{4}|\s+(?:de\s+)?(?:jan|ene|f[eé][bv]|mar|a[bv]r|ma[iy]|jui?n|jui?l|"
+                  r"ao[uû]|ago|sep|oct|nov|d[eé]c|dic)))", "martes ", text, flags=re.I)
 
 
 def days_meant(text: str, near: date) -> frozenset[date]:
@@ -133,7 +134,32 @@ def _only_when(text: str, near: date) -> tuple[frozenset[date], list[str]]:
     rest = cc._cut(_BESIDE, cc._cut(cc._PART, re.sub(r"\d+", " ", rest))[0])[0]
     if re.sub(r"[\W_]+", "", rest):
         return frozenset(), []
-    return days_meant(text, near), clocks
+    return days_meant(text, near) or _over_midnight(text, near), clocks
+
+
+def _over_midnight(text: str, near: date) -> frozenset[date]:
+    """The start day of "Fri 1/8/2027 11:30 PM - Sat 1/9/2027 12:30 AM": a day and a time, then the very next day and a
+    time. Empty for anything else, and where the numbers can mean more than one such pair."""
+    found = set()
+    for m in re.finditer(r"\s[-–—]\s|\s(?:to|a|al|hasta|au|à|tot|t/m|إلى|الى)\s", text):
+        first, second = text[:m.start()], text[m.end():]
+        if len(cc.clocks_of(first)) != 1 or len(cc.clocks_of(second)) != 1:
+            continue
+        ends = days_meant(second, near)
+        found |= {d for d in days_meant(first, near) if d + timedelta(days=1) in ends}
+    return frozenset(found) if len(found) == 1 else frozenset()
+
+
+def when_button(elements: Iterable[Any], near: date) -> Any:
+    """The form's one button that says the day and both times, or None. It opens the fields they are changed in."""
+    items = list(elements)
+    titles = [e for e in items if e.role in ("field", "combobox") and ch.field_key(e) == "title"]
+    for e in items:
+        if e.role in ("button", "link") and _under(e, titles):
+            days, times = _only_when(_text(e), near)
+            if days and len(times) == 2:
+                return e
+    return None
 
 
 @dataclass

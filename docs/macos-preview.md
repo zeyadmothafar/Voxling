@@ -1,6 +1,6 @@
 # Voxling for Mac
 
-**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.0 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.1 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
 **What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
