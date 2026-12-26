@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-26
+
 ### Fixed
 
 - **Move an event that is already in Teams.** "Move my Budget review to 8 pm",
