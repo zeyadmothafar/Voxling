@@ -13,6 +13,19 @@ updated.
 
 ---
 
+## 2026-12-27: A cancelled plan still said "Resets on ..."
+Status: Fixed, on the branch `claude/plan-ends`. Not tried with a real plan.
+
+**Seen.** After cancelling a plan on the customer page, Settings > Your key still said "0% of this month's allowance used · Resets on
+26 January 2027". Nothing showed that cancelling had worked.
+
+**Why.** The app was never told that a plan is set to end, only whether it works now.
+
+**Changed.** The plan's state can now carry the moment it ends, and the app says it in place of the reset date: Settings > Your key, the
+Spending page and the spending window. A plan with paid months left says both. When the allowance of the last month is used up, the panel
+and the conversation no longer promise a new month. A plan that is off names no reset date any more. An app from before this ignores the
+new value, and this app works as before when it is not there. Tests: `tests/test_voxling_key_ui.py`, `tests/test_voxling_service.py`.
+
 ## 2026-12-26: Connected apps: protected steps, tool names, and staying connected
 Status: Fixed. Merged into `main` on 26 Dec; same suite run as the entry below. No real app, assistant or sign-in was tried.
 
