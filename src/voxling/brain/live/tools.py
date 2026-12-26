@@ -44,7 +44,7 @@ from ..executor import Executor, TurnContext
 from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, look, run_blocking, within
 from .base import ToolSpec, close_stream
-from . import hand_over, job_worker, silent, topics
+from . import app_voice, hand_over, job_worker, silent, topics
 from .user_asks import asks_for_camera, asks_for_mode
 from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
@@ -532,6 +532,14 @@ def _fold_arabic(text: str) -> str:
 
 # What a parked step's result tells the model to do now: a question nobody says aloud leaves the user in silence
 # (the presentation request: the model talked about something else first and asked 14 s later).
+# A risky step that the app itself asks about, in its own voice and words (``app_voice``).
+ASKED_BY_APP = ("Voxling itself is asking the user now, in its own voice, and hears the answer itself. Say nothing at all: do "
+                "not ask, repeat or explain the question, and call no tool for it. If the user asks something about it, answer "
+                "that shortly and truthfully; Voxling then asks again by itself. The step goes on by itself after a yes.")
+APP_NOT_HEARD = ("Waiting for the user: Voxling asks them this itself and has not heard a yes to it yet, so nothing ran. Say "
+                 "nothing and do not call confirm again: the step runs by itself after a yes, and you are told how it went.")
+YES_UNSURE = ("[Voxling] A yes was heard that may have been said before the question, so it does not count and nothing ran: "
+              "{what}. Ask the user once more, in one short sentence, and wait for their answer.")
 ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
            "their answer. Ask once: never say the question again while you wait.")
 
@@ -763,7 +771,8 @@ def step_words(pc: "Pending", limit: int = 160) -> str:
 def _asking(pc: "Pending", quick: bool = False) -> dict:
     from voxling.core import guest_card
 
-    out = {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
+    out = {"id": pc.id, "what": pc.what, "why": pc.why,
+           "ask": ASKED_BY_APP if pc.guarded else ASK_QUICK if quick else ASK_NOW}
     card = guest_card.of(pc.request)
     if card is not None:  # never the quick check: every guest is said, or counted, whatever the request allowed
         out["guests"] = sum(1 for g in card.get("guests") or () if isinstance(g, dict))
@@ -811,6 +820,14 @@ class Pending:
     screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
     aloud: bool = False  # a skill's own question in the middle of its run: read out from a note (``_say_question``)
     unasked: bool = False  # ... which has not gone out yet: a spoken yes is about something else until then
+    guarded: str = ""  # the kind of risk (``app_voice.GUARDED``): a spoken yes counts only after the app said what will happen
+    mute: bool = False  # ... the model is not heard: the app asks, or has asked and waits for the answer
+    told: int = 0  # ... how often the app has said it
+    saying: bool = False  # ... it is saying it now, or is about to
+    said_at: float | None = None  # ... since when what will happen has been heard whole: a yes begun after that counts
+    click_only: bool = False  # ... no voice here can say it, or not whole: only Allow on the card counts
+    say_again: asyncio.Event | None = None  # ... it was cut off, answered too early, or the model spoke since
+    teller: asyncio.Future | None = None  # ... the task that says it
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
     work: Any = None  # the piece of work it belongs to (``asked.Work``)
@@ -3258,8 +3275,14 @@ class LiveTools:
             label = str(request.get("title") or "this step")
         else:
             label = self._cur_label or str(request.get("title") or "this step")
-        label = _scrub(label)
-        request["title"] = label  # the words the model used, never a position
+        guarded = "" if guest_card.of(request) is not None else app_voice.guarded_kind(request, self._skill_facts(request))
+        if guarded:
+            # The card says what will happen in the app's own words, never in the model's: text it read can choose those.
+            label = request.get("title") or "this step"
+            request["spoken"] = guarded  # it is said aloud first, so it waits longer (``guest_card.seconds``)
+        shown = _scrub(str(label))
+        label = label if shown == str(label) else shown  # (as it was: a sentence that can still be translated)
+        request["title"] = label  # never a position
         if screen and request.get("kind") == "drive":
             what, why = label, "This job needs the real mouse and keyboard."  # the title is the question already
         elif request.get("kind") == "drive":
@@ -3276,6 +3299,9 @@ class LiveTools:
         elif not screen:
             pc.work = next((w for w in reversed(self.asked.works) if w.drafts is self.skills.drafts), None)
         pc.aloud = request.get("aloud") is True
+        if guarded:
+            pc.guarded, pc.mute, pc.aloud, pc.say_again = guarded, True, False, asyncio.Event()
+            pc.teller = asyncio.ensure_future(self._say_itself(pc))
         if screen or self._raised is None:
             # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
             # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
@@ -3283,7 +3309,8 @@ class LiveTools:
             pc.screen = screen
             if screen:
                 self._screen_asked = pc
-                self.h.note(_screen_question(pc))
+                if not guarded:
+                    self.h.note(_screen_question(pc))
             return await self._ask_in_place(pc, None if screen else self._resuming)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
@@ -3346,6 +3373,73 @@ class LiveTools:
                 return
             await asyncio.sleep(min(self.progress_tick_s, 0.1))
 
+    def _skill_facts(self, request: dict) -> Any:
+        name = str(request.get("skill") or "")
+        return getattr(self.skills.registry.get(name), "facts", None) if name else None
+
+    async def _say_itself(self, pc: Pending) -> None:
+        """Say what a guarded step does, in the app's own voice and words, and say it again when it was cut off, was
+        answered too early, or the model spoke after it (``SAY_MAX`` times in all). After that, or when no voice here
+        can say it, only a click on the card counts."""
+        say = getattr(self.h, "say_question", None)
+        heard = "none"
+        try:
+            while callable(say) and not pc.decision.done() and pc.told < app_voice.SAY_MAX:
+                pc.said_at, pc.saying = None, True
+                pc.told += 1
+                try:
+                    heard = await say(pc)
+                finally:
+                    pc.saying = False
+                if heard in ("none", "part"):
+                    break
+                if heard == "cut":
+                    continue
+                pc.say_again.clear()
+                await pc.say_again.wait()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - then only a click counts
+            log.warning("live: Voxling could not say a question itself", exc_info=True)
+            heard = "none"
+        if pc.decision.done():
+            return
+        pc.said_at, pc.click_only, pc.mute = None, True, False
+        log.info("live: only a click answers this question now (%s)", heard)
+        if heard != "part":  # ("part": the app itself said to read the card and press Allow)
+            self._press_allow(pc)
+
+    def _press_allow(self, pc: Pending) -> None:
+        """The user hears once that only Allow on the card counts for this question."""
+        if app_voice.PRESS_ALLOW in pc.told_lines:
+            return
+        pc.told_lines.add(app_voice.PRESS_ALLOW)
+        self.h.note(f"[Voxling] Say only this now, once, in the language you speak with them: \"{app_voice.PRESS_ALLOW}\" "
+                    "Do not ask the question yourself, and call no tool for it.")
+
+    def model_spoke(self) -> None:
+        """The model's voice is played while a guarded question is open: what the app said is no longer the last thing the
+        user heard, so a yes would be to the model's words. The app says it again before one counts."""
+        pc = self.pending
+        if pc is not None and pc.guarded and not pc.click_only and not pc.decision.done():
+            pc.said_at = None
+            if pc.say_again is not None:
+                pc.say_again.set()
+
+    def _guarded_yes(self, pc: Pending, typed: bool) -> None:
+        """A yes to a guarded question: it counts when it was begun after the app had said what will happen."""
+        if pc.click_only:
+            log.info("live: a yes was said to a question that only a click answers; it stays")
+            self._press_allow(pc)
+        elif pc.said_at is not None and self._begun_after(pc.said_at, pc.said_at, typed):
+            self._decide(pc, True, "voice")
+        else:
+            log.info("live: a yes came before Voxling had said what it is for; it is said again")
+            self._old_line = self.last_user_line
+            if not pc.saying:  # (else it is said to its end, and ends with the question)
+                pc.said_at = None
+                pc.say_again.set()
+
     async def _pill(self, pc: Pending) -> None:
         try:
             approved = await self.h.deps.events.confirm(pc.request)
@@ -3360,7 +3454,12 @@ class LiveTools:
         from voxling.core import guest_card
 
         # A guest card (``skills.guests``) has a box to type an address in: it waits longer.
-        await asyncio.sleep(guest_card.seconds(pc.request, max(0.0, float(self.settings.confirm_timeout_s))))
+        usual = guest_card.seconds({**pc.request, "spoken": ""}, max(0.0, float(self.settings.confirm_timeout_s)))
+        await asyncio.sleep(usual)
+        if pc.guarded and not pc.decision.done():
+            # The usual time counts from when they had heard the question, and never more than the card stays.
+            since = pc.said_at if pc.said_at is not None else self.h.clock()
+            await asyncio.sleep(min(app_voice.SPOKEN_EXTRA_S, max(0.0, usual - (self.h.clock() - since))))
         self._decide(pc, False, "timeout")
 
     @staticmethod
@@ -3371,6 +3470,9 @@ class LiveTools:
             if guest_card.of(pc.request) is not None and not card_answer.SPOKEN_YES:
                 # Whatever led here: a guest card is approved by its own Yes button and by nothing else.
                 log.warning("live: a yes that is not the card's button (%s) was not taken for a guest card", how)
+                return
+            if pc.guarded and pc.said_at is None:
+                log.warning("live: a yes (%s) to a question Voxling had not said itself was not taken", how)
                 return
         if not pc.decision.done():
             pc.how = how
@@ -3645,7 +3747,7 @@ class LiveTools:
 
     @staticmethod
     def _drop_pill(pc: Pending) -> None:
-        for t in (pc.pill, pc.timer):
+        for t in (pc.pill, pc.timer, pc.teller):
             if t is not None and not t.done():
                 t.cancel()  # the controller hides the pill when its confirm() is cancelled
 
@@ -3789,8 +3891,12 @@ class LiveTools:
             self._card_line(pc, card, words, typed)
             return
         answer = answer_to_card(words, f"{pc.what} {pc.why}", None, fresh=when == "after")
-        if answer == YES and pc.unasked and not typed:
+        if answer == YES and pc.guarded:
+            self._guarded_yes(pc, typed)
+        elif answer == YES and pc.unasked and not typed:
             self._old_line = self.last_user_line  # nobody has asked them yet: a yes to something else
+        elif answer == YES and when != "after":
+            self._yes_unsure(pc)
         elif answer == YES:
             self._decide(pc, True, "voice")
         elif answer == NO:
@@ -3801,6 +3907,17 @@ class LiveTools:
             # 'Budget'?" "yes") would allow the step as it was.
             pc.said = words
             self._decide(pc, False, "changed")
+        elif pc.guarded and answer is None:
+            pc.mute = False  # they said something else ("what does it do?"): the model may answer, then it is said again
+
+    def _yes_unsure(self, pc: Pending) -> None:
+        """A yes that may have been begun before the question went up is no yes to it: the question stays, and the voice asks
+        once more (once: the next yes comes long enough after it to be sure)."""
+        log.info("live: a yes that may have begun before the question was not counted")
+        self._old_line = self.last_user_line
+        if not pc.again:
+            pc.again = True
+            self.h.note(YES_UNSURE.format(what=question_for_voice(pc)[0]))
 
     # ------------------------------------------------------------------ an answer to a guest card
 
@@ -3908,16 +4025,19 @@ class LiveTools:
         before the card can be (``LATE_LINE_S``)."""
         from voxling.core import guest_card
 
+        return self._begun_after(pc.raised_at, pc.raised_at + guest_card.SHOWN_S, typed)
+
+    def _begun_after(self, up: float, shown: float, typed: bool) -> bool:
+        """``_after_card`` for something that came up at ``up`` and was taken in by ``shown``."""
         h, now = self.h, self.h.clock()
-        shown = pc.raised_at + guest_card.SHOWN_S
         if typed:
             return now >= shown
         spoke, quiet = float(getattr(h, "_speech_at", 0.0) or 0.0), float(getattr(h, "_quiet_at", 0.0) or 0.0)
         if spoke >= shown:
             return True
-        if spoke >= pc.raised_at or quiet < spoke:
+        if spoke >= up or quiet < spoke:
             return False  # begun as the card came up, or before it with no stop heard: they were speaking across it
-        return now - pc.raised_at > LATE_LINE_S  # quiet as the card came up, and no start of speech heard since
+        return now - up > LATE_LINE_S  # quiet as the card came up, and no start of speech heard since
 
     def _yes_too_early(self, pc: Pending) -> None:
         """A yes that may have been said before the card came up does not count: the card stays, and the voice asks
@@ -4301,7 +4421,7 @@ class LiveTools:
         if not pc.decision.done():
             pc.model_waiting = False  # the outcome, once the user answers, goes to the model as a note
             _kind("waiting_for_yes")
-            return {"ok": False, "waiting": True, "error": NOT_HEARD_YES}
+            return {"ok": False, "waiting": True, "error": APP_NOT_HEARD if pc.guarded else NOT_HEARD_YES}
         return await self._await_continuation(pc)
 
     def _hearing_user(self, since: float) -> bool:

@@ -245,7 +245,7 @@ class _Gate:
         self.release = asyncio.Event()
 
 
-def _registry(gate: _Gate, *, wait: bool = False) -> dict:
+def _registry(gate: _Gate, *, wait: bool = False, kind: str = "privacy") -> dict:
     async def listing(args, ctx):
         if wait:
             await gate.release.wait()
@@ -256,7 +256,7 @@ def _registry(gate: _Gate, *, wait: bool = False) -> dict:
         "files.list", "List a folder.",
         {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
         listing, describe_fn=lambda a: "List the Downloads folder", read_only=True,
-        risk_fn=lambda a, ctx: Risk("confirm", "It is in another user's folder.", "privacy"))
+        risk_fn=lambda a, ctx: Risk("confirm", "It is in another user's folder.", kind))
     return {skill.name: skill}
 
 
@@ -417,7 +417,7 @@ def test_words_still_arriving_keep_the_reply_watch_waiting():
 def test_a_step_that_needs_a_yes_is_shown_on_the_orb_and_asked_aloud():
     async def main():
         gate = _Gate()
-        h = make(skills=_registry(gate), live_silence_end_s=60)
+        h = make(skills=_registry(gate, kind="files"), live_silence_end_s=60)  # (the app itself asks about "privacy")
         h.session.nudge_s = 0.05
         await h.session.start()
         await say_line(h, "Make five slides with a generated picture on every slide")
@@ -443,7 +443,7 @@ def test_no_extra_ask_when_the_model_asked_or_the_user_answered():
     async def main():
         for case in ("asked", "asked_ar", "answered"):
             gate = _Gate()
-            h = make(skills=_registry(gate), live_silence_end_s=60)
+            h = make(skills=_registry(gate, kind="files"), live_silence_end_s=60)
             h.session.nudge_s = 0.05
             await h.session.start()
             # In the user's own language: a question in another one is not played, so nobody was asked.

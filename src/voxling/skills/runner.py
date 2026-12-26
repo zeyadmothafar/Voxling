@@ -2476,6 +2476,10 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        try:
+            request["cut"] = len(" ".join(str(skill.describe(args or {})).split())) > len(what)  # not all of it is shown
+        except Exception:  # noqa: BLE001 - its sentence could not be made: it is not told whole
+            request["cut"] = True
         from ..core import guest_card
 
         card = getattr(skill, "card", None)
@@ -2502,6 +2506,8 @@ class SkillRunner:
         if limit is None:
             usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))
             limit = guest_card.seconds(request, usual) + 5.0  # a card with a box to type in waits longer
+            if not request.get("card"):
+                limit += guest_card.SPOKEN_S  # in a conversation it may be said aloud first (``brain.live.app_voice``)
         token = str((request.get("card") or {}).get("token") or "")  # what was typed on a card nobody said yes to is dropped
         try:
             approved = await asyncio.wait_for(confirm(request), limit)
