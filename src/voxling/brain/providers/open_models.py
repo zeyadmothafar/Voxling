@@ -260,8 +260,10 @@ LIMITS: tuple[Limit, ...] = (
                          "PCs the main model answers."), ("ollama",)),
     Limit("decision", N_("LM Studio has no decision model Voxling can use, so the main model answers."), ("lmstudio",)),
     Limit("decision", N_("Groq has no decision model, so the main model answers."), ("groq",)),
-    Limit("stt", N_("Speech to text runs on this PC with Whisper. Install the add-on once; the model downloads "
-                    "the first time you talk."), ("ollama", "lmstudio")),
+    Limit("stt", N_("Speech to text runs on this PC with Whisper, an add-on for running Voxling from its source code. "
+                    "The installed app does not include it."), ("ollama", "lmstudio")),
+    Limit("stt", N_("Without Whisper, a saved OpenAI, Gemini, Groq or OpenRouter key hears you, and your recording "
+                    "goes to that service."), ("ollama", "lmstudio")),
     Limit("stt", N_("Whisper on Groq sends your recording to Groq."), ("groq",)),
     Limit("tts", N_("Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.")),
     Limit("live", N_("Conversations work with open models too: Whisper hears you and a voice answers, one sentence "

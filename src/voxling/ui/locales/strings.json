@@ -79,7 +79,7 @@
   },
   {
     "text": "Try again in a moment.",
-    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:204, src/voxling/voice/stt.py:264, src/voxling/voice/stt.py:500",
+    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:204, src/voxling/voice/stt.py:269, src/voxling/voice/stt.py:505",
     "note": "Hint under a notice or an error: what the user can do about it. hint under an error in a conversation"
   },
   {
@@ -99,7 +99,7 @@
   },
   {
     "text": "Check your internet connection.",
-    "where": "src/voxling/brain/decide.py:276, src/voxling/voice/stt.py:282",
+    "where": "src/voxling/brain/decide.py:276, src/voxling/voice/stt.py:287",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -154,7 +154,7 @@
   },
   {
     "text": "Check the Gemini key in Settings > Your key.",
-    "where": "src/voxling/brain/decide.py:346, src/voxling/brain/live/gemini.py:99, src/voxling/voice/stt.py:492",
+    "where": "src/voxling/brain/decide.py:346, src/voxling/brain/live/gemini.py:99, src/voxling/voice/stt.py:497",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -530,7 +530,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:837, src/voxling/brain/live/session.py:833, src/voxling/controller.py:1382, src/voxling/core/branding.py:96, src/voxling/core/service.py:252, src/voxling/voice/stt.py:279",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:837, src/voxling/brain/live/session.py:833, src/voxling/controller.py:1382, src/voxling/core/branding.py:96, src/voxling/core/service.py:252, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -540,7 +540,7 @@
   },
   {
     "text": "The address for {service} is not a web address.",
-    "where": "src/voxling/brain/live/gemini.py:177, src/voxling/brain/live/openai_realtime.py:219, src/voxling/brain/providers/base.py:318, src/voxling/voice/stt.py:675",
+    "where": "src/voxling/brain/live/gemini.py:177, src/voxling/brain/live/openai_realtime.py:219, src/voxling/brain/providers/base.py:318, src/voxling/voice/stt.py:680",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
@@ -550,7 +550,7 @@
   },
   {
     "text": "Google did not accept the Gemini key.",
-    "where": "src/voxling/brain/live/gemini.py:326, src/voxling/brain/live/gemini.py:349, src/voxling/brain/live/gemini.py:371, src/voxling/voice/stt.py:492",
+    "where": "src/voxling/brain/live/gemini.py:326, src/voxling/brain/live/gemini.py:349, src/voxling/brain/live/gemini.py:371, src/voxling/voice/stt.py:497",
     "note": "Error message, shown to the user in a notice."
   },
   {
@@ -1245,7 +1245,7 @@
   },
   {
     "text": "your speech server",
-    "where": "src/voxling/brain/live/voice_parts.py:69, src/voxling/voice/stt.py:59",
+    "where": "src/voxling/brain/live/voice_parts.py:69, src/voxling/voice/stt.py:64",
     "note": "a speech program the user runs; inside a sentence stands in for the name of a speech service inside a sentence"
   },
   {
@@ -1463,12 +1463,12 @@
   },
   {
     "text": "{service} took too long to answer.",
-    "where": "src/voxling/brain/providers/anthropic_provider.py:430, src/voxling/brain/providers/anthropic_provider.py:508, src/voxling/brain/providers/base.py:249, src/voxling/voice/stt.py:277",
+    "where": "src/voxling/brain/providers/anthropic_provider.py:430, src/voxling/brain/providers/anthropic_provider.py:508, src/voxling/brain/providers/base.py:249, src/voxling/voice/stt.py:282",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Could not reach {service}.",
-    "where": "src/voxling/brain/providers/anthropic_provider.py:433, src/voxling/brain/providers/anthropic_provider.py:540, src/voxling/brain/providers/anthropic_provider.py:510, src/voxling/brain/providers/base.py:253, src/voxling/voice/stt.py:282",
+    "where": "src/voxling/brain/providers/anthropic_provider.py:433, src/voxling/brain/providers/anthropic_provider.py:540, src/voxling/brain/providers/anthropic_provider.py:510, src/voxling/brain/providers/base.py:253, src/voxling/voice/stt.py:287",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. A sentence shown on its own beside another one (a message and its hint)."
   },
   {
@@ -1573,7 +1573,7 @@
   },
   {
     "text": "{service} rejected the key.",
-    "where": "src/voxling/brain/providers/base.py:214, src/voxling/brain/providers/gemini_provider.py:139, src/voxling/voice/stt.py:231",
+    "where": "src/voxling/brain/providers/base.py:214, src/voxling/brain/providers/gemini_provider.py:139, src/voxling/voice/stt.py:236",
     "note": "an error from a model provider, shown in a notice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. Error message, shown to the user in a notice."
   },
   {
@@ -1703,52 +1703,52 @@
   },
   {
     "text": "One key for models from many companies.",
-    "where": "src/voxling/brain/providers/catalog.py:64",
+    "where": "src/voxling/brain/providers/catalog.py:65",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Very fast open models. Only some can see the screen. The same key can also turn your speech into text.",
-    "where": "src/voxling/brain/providers/catalog.py:75",
+    "where": "src/voxling/brain/providers/catalog.py:76",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Ollama (on this PC)",
-    "where": "src/voxling/brain/providers/catalog.py:79, src/voxling/ui/widgets.py:433",
+    "where": "src/voxling/brain/providers/catalog.py:80, src/voxling/ui/widgets.py:433",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service; keep the name Ollama"
   },
   {
     "text": "Runs on this PC with Ollama (ollama.com). No key, and nothing leaves your computer. Needs a model that can see images.",
-    "where": "src/voxling/brain/providers/catalog.py:85",
+    "where": "src/voxling/brain/providers/catalog.py:86",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "LM Studio (on this PC)",
-    "where": "src/voxling/brain/providers/catalog.py:89, src/voxling/ui/widgets.py:435",
+    "where": "src/voxling/brain/providers/catalog.py:90, src/voxling/ui/widgets.py:435",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service; keep the name LM Studio"
   },
   {
     "text": "Runs on this PC with LM Studio (lmstudio.ai). No key. Load a model that can see images and start the local server.",
-    "where": "src/voxling/brain/providers/catalog.py:95",
+    "where": "src/voxling/brain/providers/catalog.py:96",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "OpenAI-compatible server",
-    "where": "src/voxling/brain/providers/catalog.py:99, src/voxling/brain/providers/compatible.py:88",
+    "where": "src/voxling/brain/providers/catalog.py:100, src/voxling/brain/providers/compatible.py:88",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service: any server that works like OpenAI's Name of a service, used inside error messages. a service: any server that works like OpenAI's"
   },
   {
     "text": "Any server that speaks the OpenAI chat API. Enter its address; the key is optional.",
-    "where": "src/voxling/brain/providers/catalog.py:104",
+    "where": "src/voxling/brain/providers/catalog.py:105",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Demo (no key)",
-    "where": "src/voxling/brain/providers/catalog.py:108",
+    "where": "src/voxling/brain/providers/catalog.py:109",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service: a scripted practice run that needs no key"
   },
   {
     "text": "A scripted practice run. No key, no internet, and nothing is sent anywhere.",
-    "where": "src/voxling/brain/providers/catalog.py:114",
+    "where": "src/voxling/brain/providers/catalog.py:115",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
@@ -2071,80 +2071,84 @@
     "where": "src/voxling/brain/providers/open_models.py:262"
   },
   {
-    "text": "Speech to text runs on this PC with Whisper. Install the add-on once; the model downloads the first time you talk.",
+    "text": "Speech to text runs on this PC with Whisper, an add-on for running Voxling from its source code. The installed app does not include it.",
     "where": "src/voxling/brain/providers/open_models.py:263"
   },
   {
-    "text": "Whisper on Groq sends your recording to Groq.",
+    "text": "Without Whisper, a saved OpenAI, Gemini, Groq or OpenRouter key hears you, and your recording goes to that service.",
     "where": "src/voxling/brain/providers/open_models.py:265"
   },
   {
-    "text": "Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.",
-    "where": "src/voxling/brain/providers/open_models.py:266"
-  },
-  {
-    "text": "Conversations work with open models too: Whisper hears you and a voice answers, one sentence at a time. Answers come slower than with Gemini or OpenAI.",
+    "text": "Whisper on Groq sends your recording to Groq.",
     "where": "src/voxling/brain/providers/open_models.py:267"
   },
   {
-    "text": "With Whisper on this PC (or a speech server here) and Windows voices, a conversation never leaves your PC.",
+    "text": "Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.",
+    "where": "src/voxling/brain/providers/open_models.py:268"
+  },
+  {
+    "text": "Conversations work with open models too: Whisper hears you and a voice answers, one sentence at a time. Answers come slower than with Gemini or OpenAI.",
     "where": "src/voxling/brain/providers/open_models.py:269"
   },
   {
-    "text": "On Groq, Groq hears you and answers aloud in English or Arabic. Both cost a little.",
+    "text": "With Whisper on this PC (or a speech server here) and Windows voices, a conversation never leaves your PC.",
     "where": "src/voxling/brain/providers/open_models.py:271"
   },
   {
-    "text": "Image generation needs a Gemini or OpenAI key.",
-    "where": "src/voxling/brain/providers/open_models.py:272"
-  },
-  {
-    "text": "Ollama makes pictures only on Macs for now, not on Windows.",
+    "text": "On Groq, Groq hears you and answers aloud in English or Arabic. Both cost a little.",
     "where": "src/voxling/brain/providers/open_models.py:273"
   },
   {
-    "text": "Summaries of YouTube videos need a Gemini key too.",
+    "text": "Image generation needs a Gemini or OpenAI key.",
     "where": "src/voxling/brain/providers/open_models.py:274"
   },
   {
+    "text": "Ollama makes pictures only on Macs for now, not on Windows.",
+    "where": "src/voxling/brain/providers/open_models.py:275"
+  },
+  {
+    "text": "Summaries of YouTube videos need a Gemini key too.",
+    "where": "src/voxling/brain/providers/open_models.py:276"
+  },
+  {
     "text": "Ollama is not running on this PC.",
-    "where": "src/voxling/brain/providers/open_models.py:477"
-  },
-  {
-    "text": "Install it from ollama.com, start it, then check again.",
-    "where": "src/voxling/brain/providers/open_models.py:478"
-  },
-  {
-    "text": "LM Studio's server is not running.",
     "where": "src/voxling/brain/providers/open_models.py:479"
   },
   {
-    "text": "Open LM Studio, turn on its server in the Developer tab, then check again.",
+    "text": "Install it from ollama.com, start it, then check again.",
     "where": "src/voxling/brain/providers/open_models.py:480"
   },
   {
-    "text": "No Groq key is saved.",
+    "text": "LM Studio's server is not running.",
     "where": "src/voxling/brain/providers/open_models.py:481"
   },
   {
-    "text": "Pick Groq in Settings > Your key and paste your key.",
+    "text": "Open LM Studio, turn on its server in the Developer tab, then check again.",
     "where": "src/voxling/brain/providers/open_models.py:482"
   },
   {
-    "text": "Groq did not answer.",
+    "text": "No Groq key is saved.",
     "where": "src/voxling/brain/providers/open_models.py:483"
   },
   {
-    "text": "Check your key and your internet connection, then check again.",
+    "text": "Pick Groq in Settings > Your key and paste your key.",
     "where": "src/voxling/brain/providers/open_models.py:484"
   },
   {
+    "text": "Groq did not answer.",
+    "where": "src/voxling/brain/providers/open_models.py:485"
+  },
+  {
+    "text": "Check your key and your internet connection, then check again.",
+    "where": "src/voxling/brain/providers/open_models.py:486"
+  },
+  {
     "text": "The download did not finish.",
-    "where": "src/voxling/brain/providers/open_models.py:661"
+    "where": "src/voxling/brain/providers/open_models.py:663"
   },
   {
     "text": "That is not a model name Ollama knows.",
-    "where": "src/voxling/brain/providers/open_models.py:662"
+    "where": "src/voxling/brain/providers/open_models.py:664"
   },
   {
     "text": "{service} declined this request.",
@@ -14958,152 +14962,152 @@
   },
   {
     "text": "the local voice model",
-    "where": "src/voxling/voice/stt.py:60",
+    "where": "src/voxling/voice/stt.py:65",
     "note": "stands in for the name of a speech service inside a sentence"
   },
   {
-    "text": "To talk to Voxling, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one.",
-    "where": "src/voxling/voice/stt.py:76",
+    "text": "To talk to Voxling, add an OpenAI, Gemini, Groq or OpenRouter key in Settings > Your key. Typing works without one.",
+    "where": "src/voxling/voice/stt.py:81",
     "note": "a status line in Settings > Voice and setup"
   },
   {
     "text": "The local voice add-on is not installed.",
-    "where": "src/voxling/voice/stt.py:78",
+    "where": "src/voxling/voice/stt.py:83",
     "note": "an error, or a status line in Settings > Voice"
   },
   {
     "text": "Install it with: pip install voxling[local-voice]",
-    "where": "src/voxling/voice/stt.py:79",
+    "where": "src/voxling/voice/stt.py:84",
     "note": "keep the command \"pip install voxling[local-voice]\" as it is"
   },
   {
     "text": "Check the {service} key in Settings.",
-    "where": "src/voxling/voice/stt.py:232",
+    "where": "src/voxling/voice/stt.py:237",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} refused the request (HTTP 403).",
-    "where": "src/voxling/voice/stt.py:236",
+    "where": "src/voxling/voice/stt.py:241",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Check the {service} key in Settings, and that your account can use the speech model {model}.",
-    "where": "src/voxling/voice/stt.py:238",
+    "where": "src/voxling/voice/stt.py:243",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {model}, {service} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} does not have the speech model \"{model}\".",
-    "where": "src/voxling/voice/stt.py:243",
+    "where": "src/voxling/voice/stt.py:248",
     "note": "Error message, shown to the user in a notice. Placeholders {model}, {service} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Pick another speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:245",
-    "note": "Hint under a notice or an error: what the user can do about it."
-  },
-  {
-    "text": "The recording is too long for {service}.",
-    "where": "src/voxling/voice/stt.py:249",
-    "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
-  },
-  {
-    "text": "Say it in a shorter take.",
     "where": "src/voxling/voice/stt.py:250",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
-    "text": "{service} is rate limiting this key, or it is out of credit.",
+    "text": "The recording is too long for {service}.",
     "where": "src/voxling/voice/stt.py:254",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
+    "text": "Say it in a shorter take.",
+    "where": "src/voxling/voice/stt.py:255",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
+    "text": "{service} is rate limiting this key, or it is out of credit.",
+    "where": "src/voxling/voice/stt.py:259",
+    "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
+  },
+  {
     "text": "Wait a moment and try again, or check your {service} plan and billing.",
-    "where": "src/voxling/voice/stt.py:257",
+    "where": "src/voxling/voice/stt.py:262",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} is having trouble (HTTP {status}).",
-    "where": "src/voxling/voice/stt.py:261",
+    "where": "src/voxling/voice/stt.py:266",
     "note": "Error message, shown to the user in a notice. Placeholders {service}, {status} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "{service} could not transcribe that (HTTP {status}): {detail}",
-    "where": "src/voxling/voice/stt.py:267",
+    "where": "src/voxling/voice/stt.py:272",
     "note": "Error message, shown to the user in a notice. Placeholders {detail}, {service}, {status} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "{service} could not transcribe that (HTTP {status}).",
-    "where": "src/voxling/voice/stt.py:268",
+    "where": "src/voxling/voice/stt.py:273",
     "note": "Error message, shown to the user in a notice. Placeholders {service}, {status} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "Try again, or pick another speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:270, src/voxling/voice/stt.py:506",
+    "where": "src/voxling/voice/stt.py:275, src/voxling/voice/stt.py:511",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google sent an answer Voxling could not read.",
-    "where": "src/voxling/voice/stt.py:500",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "Gemini declined to transcribe that recording.",
     "where": "src/voxling/voice/stt.py:505",
     "note": "Error message, shown to the user in a notice."
   },
   {
+    "text": "Gemini declined to transcribe that recording.",
+    "where": "src/voxling/voice/stt.py:510",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "The local voice model \"{size}\" could not be loaded.",
-    "where": "src/voxling/voice/stt.py:579",
+    "where": "src/voxling/voice/stt.py:584",
     "note": "Error message, shown to the user in a notice. {size} is a model size such as small Placeholders {size} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The first use downloads it, so check your internet connection, or pick another size.",
-    "where": "src/voxling/voice/stt.py:580",
+    "where": "src/voxling/voice/stt.py:585",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The local voice model failed.",
-    "where": "src/voxling/voice/stt.py:602",
+    "where": "src/voxling/voice/stt.py:607",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Try again, or pick a cloud speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:602",
+    "where": "src/voxling/voice/stt.py:607",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice input is turned off.",
-    "where": "src/voxling/voice/stt.py:683",
+    "where": "src/voxling/voice/stt.py:688",
     "note": "a status line in Settings > Voice"
   },
   {
     "text": "The voice setting \"{setting}\" is not one Voxling knows.",
-    "where": "src/voxling/voice/stt.py:696",
+    "where": "src/voxling/voice/stt.py:701",
     "note": "a status line in Settings > Voice; {setting} is a setting value Placeholders {setting} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voice is set to your own speech server, but its address is not set.",
-    "where": "src/voxling/voice/stt.py:702",
+    "where": "src/voxling/voice/stt.py:707",
     "note": "a status line in Settings > Voice"
   },
   {
     "text": "Voice is set to {service}, but no {service} key is saved.",
-    "where": "src/voxling/voice/stt.py:705",
+    "where": "src/voxling/voice/stt.py:710",
     "note": "a status line in Settings > Voice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Voice runs on this PC with the local model ({model}); nothing is sent anywhere.",
-    "where": "src/voxling/voice/stt.py:745",
+    "where": "src/voxling/voice/stt.py:750",
     "note": "a status line in Settings > Voice Placeholders {model} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra."
   },
   {
     "text": "Voice uses your own speech server ({model}).",
-    "where": "src/voxling/voice/stt.py:747",
+    "where": "src/voxling/voice/stt.py:752",
     "note": "a status line in Settings > Voice Placeholders {model} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra."
   },
   {
     "text": "Voice uses your {service} key.",
-    "where": "src/voxling/voice/stt.py:748",
+    "where": "src/voxling/voice/stt.py:753",
     "note": "a status line in Settings > Voice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
