@@ -2932,68 +2932,78 @@
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "This gives a card or bank account number to {app}.",
+    "where": "src/voxling/connections/skills.py:115",
+    "note": "why Voxling asks first; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "This gives a file on this PC to {app}.",
+    "where": "src/voxling/connections/skills.py:118",
+    "note": "why Voxling asks first; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Use {app}: {action} ({details})",
-    "where": "src/voxling/connections/skills.py:112",
+    "where": "src/voxling/connections/skills.py:124",
     "note": "a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions, {details} the values it is given Placeholders {action}, {app}, {details} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use {app}: {action}",
-    "where": "src/voxling/connections/skills.py:114, src/voxling/connections/skills.py:602",
+    "where": "src/voxling/connections/skills.py:126, src/voxling/connections/skills.py:614",
     "note": "a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions Placeholders {action}, {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{app} could not do that.",
-    "where": "src/voxling/connections/skills.py:130, src/voxling/skills/office.py:1407",
+    "where": "src/voxling/connections/skills.py:142, src/voxling/skills/office.py:1407",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "See what {app} can do",
-    "where": "src/voxling/connections/skills.py:412",
+    "where": "src/voxling/connections/skills.py:424",
     "note": "a step: list a connected app's actions; {app} is an app id such as notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "That app is not connected.",
-    "where": "src/voxling/connections/skills.py:427, src/voxling/connections/skills.py:435",
+    "where": "src/voxling/connections/skills.py:439, src/voxling/connections/skills.py:447",
     "note": "why a step did not work"
   },
   {
     "text": "The step was not valid, so nothing was done.",
-    "where": "src/voxling/connections/skills.py:590",
+    "where": "src/voxling/connections/skills.py:602",
     "note": "why a step did not work"
   },
   {
     "text": "That app has no such action.",
-    "where": "src/voxling/connections/skills.py:596, src/voxling/connections/skills.py:482, src/voxling/connections/skills.py:585, src/voxling/connections/skills.py:609, src/voxling/connections/skills.py:490",
+    "where": "src/voxling/connections/skills.py:608, src/voxling/connections/skills.py:494, src/voxling/connections/skills.py:597, src/voxling/connections/skills.py:621, src/voxling/connections/skills.py:502",
     "note": "why a step did not work"
   },
   {
     "text": "{app} can read files on this PC and send what it reads to its own online service. This question names {path}.",
-    "where": "src/voxling/connections/skills.py:661",
+    "where": "src/voxling/connections/skills.py:673",
     "note": "the question before asking an AI app such as ChatGPT about a file; {path} is a file or folder Placeholders {app}, {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You did not ask for {app} by name. This question would go to its own online service.",
-    "where": "src/voxling/connections/skills.py:667",
+    "where": "src/voxling/connections/skills.py:679",
     "note": "the question before asking an AI app such as ChatGPT that the user did not name Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{app} runs with arguments or a folder you changed, so Voxling cannot tell what it may do.",
-    "where": "src/voxling/connections/skills.py:670",
+    "where": "src/voxling/connections/skills.py:682",
     "note": "the question before asking an AI app such as ChatGPT whose settings the user changed Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will run {app} on this PC with your question.",
-    "where": "src/voxling/connections/skills.py:673",
+    "where": "src/voxling/connections/skills.py:685",
     "note": "the question before asking a command-line app the user added; {app} is its name Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Ask {app}: {question}",
-    "where": "src/voxling/connections/skills.py:679",
+    "where": "src/voxling/connections/skills.py:691",
     "note": "a step: ask a command-line app such as Grok; {question} is what is asked Placeholders {app}, {question} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There is no question to ask.",
-    "where": "src/voxling/connections/skills.py:685",
+    "where": "src/voxling/connections/skills.py:697",
     "note": "why a step did not work"
   },
   {
