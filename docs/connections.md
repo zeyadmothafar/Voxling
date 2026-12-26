@@ -59,7 +59,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - `mcp.tools` finds the rest: `{"app", "query"}` searches, `{"app", "cursor"}` lists a page at a time (`next_cursor` says where the next page starts; whole entries only).
   - `mcp.call {"app", "tool", "args"}` calls any discovered tool, with that tool's own argument checks, risk rules and questions.
   - `mcp.tools {"app", "tool"}` gives a tool's arguments and description on demand. A long schema is shortened by structure, never cut mid-JSON: titles, nested descriptions, examples, long enums and defaults go first; required arguments and their types stay; `data.shortened` says what went, and `"argument": "changes.owner"` gives one argument in full.
-  - Servers' own descriptions never reach the system prompt.
+  - Servers' own descriptions never reach the system prompt, nor the functions a multi-step job is given: a job has `mcp.tools`, `mcp.call` and the assistants' `ask` skills, never each tool's schema.
 - **One path.**
   - Conversations (Gemini Live, OpenAI Realtime) and the typed planner use the same `SkillRunner`.
   - So MCP tools get the same argument checks, modes, questions, time limits and per-call log line as built-in skills.
