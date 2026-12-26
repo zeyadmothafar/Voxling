@@ -346,17 +346,20 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     action = _action(args)
     if action == "uninstall":
         return Risk("confirm", fmt("Voxling will uninstall {name} by {publisher} ({id}) with winget.",
-                                   name=name, publisher=publisher, id=pid), "install")  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it
+                                   name=name, publisher=publisher, id=pid), "install",
+                    fmt("Uninstall {name} by {publisher}.", name=name, publisher=publisher))  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it
     if action == "upgrade":
         reason = fmt("Voxling will update {name} by {publisher} ({id}, from {source}) to its newest version with "
                      "winget, the Windows Package Manager. Saying yes also accepts the package's licence terms.",
                      name=name, publisher=publisher, id=pid, source=source)  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore
+        spoken = fmt("Update {name} by {publisher}, and accept its licence.", name=name, publisher=publisher)  # tr: said aloud, and then "Shall I?"; {name} is a program, {publisher} the company that makes it
     else:
         reason = fmt("Voxling will install {name} by {publisher} ({id}, from {source}) with winget, the Windows "
                      "Package Manager. Saying yes also accepts the package's licence terms.",
                      name=name, publisher=publisher, id=pid, source=source)  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore
+        spoken = fmt("Install {name} by {publisher}, and accept its licence.", name=name, publisher=publisher)  # tr: said aloud, and then "Shall I?"; {name} is a program, {publisher} the company that makes it
     return Risk("confirm", join(reason, N_("Windows may ask for administrator permission; only you can give it.")),
-                "install")
+                "install", spoken)
 
 
 def _describe(args: dict[str, Any]) -> str:

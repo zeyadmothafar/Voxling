@@ -118,8 +118,10 @@ Rules that keep it safe and cheap:
 - For a command, an install, a payment, credentials or something private, the
   model's own question is not enough either, since text it read can word it. The
   app asks itself (`brain/live/app_voice.py`, `LiveTools._say_itself`,
-  `LiveSession.say_question`): fixed words around the card's title and reason,
-  read by a Windows voice on this PC through the conversation's own speaker, so
+  `LiveSession.say_question`): "Permission needed:", the skill's own short form
+  (`Risk.spoken`) or else the card's title and reason, and "Shall I?" (not "Allow?",
+  which a microphone would hear as a yes). It stops the model's voice, waits for
+  the user's, and is read by a Windows voice on this PC through the conversation's own speaker, so
   the echo canceller knows it. Meanwhile the model's audio is dropped, and
   `Pending.said_at` is when the facts were heard whole: only a yes begun after it
   counts. If the line is cut off, answered too early, or the model speaks after

@@ -889,8 +889,9 @@ def test_no_fixed_word_of_the_apps_question_reads_as_a_yes():
 
     for code in ("en", "ar", "es", "fr", "nl"):
         words = load_catalogue(code)
-        for text in (*av.LEADS.values(), av.TAIL):
+        for text in (av.LEAD, av.TAIL):
             said = words.get(text, text)
+            assert text != av.TAIL or answer_kind(said.strip("¿?؟ ")) != YES, code  # heard without its question mark
             assert code == "en" or said != text, (code, text)
             whole = re.sub(r"[?؟¿.]", "", said).split()
             for i in range(len(whole)):
@@ -1015,3 +1016,139 @@ def test_installs_and_shutting_down_ask_with_allow_everything_on_and_the_warning
 
 def test_opening_an_installer_asks_with_ask_before_risky_actions_off_too():
     assert _judge(r'open "C:\x\setup.exe"', None, None, gate={"confirmations": False}).decision == "confirm"
+
+
+# --------------------------------------------------------------------------- shortcuts are judged like open with the name
+
+APPS = ("C:\\Program Files", "C:\\Program Files (x86)")
+
+
+@pytest.mark.parametrize("target, arguments, by_name, opens", [
+    (r"C:\Program Files\Browser\browser.exe", "", None, "plain"),
+    (r"C:\Program Files\Browser\browser.exe", '--profile-directory="Profile 1"', None, "plain"),
+    (r"C:\Users\Public\AppData\Local\Chat\chat.exe", "--start x.exe", (r"C:\users\public\appdata\local\chat\chat.exe", "--start x.exe"), "plain"),
+    (r"D:\Work\report.docx", "", None, "plain"), (r"D:\Work", "", None, "plain"),
+    # and what still asks
+    (r"C:\Users\Public\AppData\Local\Chat\chat.exe", "", None, "runs"),  # nothing says that this one is installed
+    (r"C:\Users\Public\AppData\Local\Chat\chat.exe", "--load=x", (r"C:\Users\Public\AppData\Local\Chat\chat.exe", ""), "runs"),
+    (r"C:\Program Files\Browser\browser.exe", r"--load-extension=C:\x", None, "runs"),
+    (r"C:\Program Files\..\Users\Public\x.exe", "", None, "runs"), (r"C:\Program Files Extra\x.exe", "", None, "runs"),
+    (r"C:\Program Files\nodejs\node.exe", r"C:\x\a.js", None, "runs"),
+    (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "", (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", ""), "runs"),
+    (r"C:\x\a.bat", "", (r"C:\x\a.bat", ""), "runs"), (r"C:\x\a.py", "", None, "runs"),
+    (r"C:\Users\Public\Downloads\tool.exe", "", (r"C:\Users\Public\Downloads\tool.exe", ""), "runs"),
+    (r"C:\Users\Public\AppData\Local\Temp\tool.exe", "", (r"C:\Users\Public\AppData\Local\Temp\tool.exe", ""), "runs"),
+    (r"C:\Program Files\Tool\setup.exe", "", None, "installer"), (r"C:\Program Files\Tool\unins000.exe", "", None, "installer"),
+    (r"C:\x\tool.msi", "", None, "runs"),
+    ("", "", None, None), (r"\\server\share\a.exe", "", None, None), (r"\\server\share\a.docx", "", None, None)])
+def test_what_a_shortcut_opens(target, arguments, by_name, opens):
+    from voxling.core.safety import shortcut_opens
+
+    assert shortcut_opens("Thing", r"C:\d\Thing.lnk", target, arguments, by_name=by_name, programs=APPS) == opens
+
+
+@pytest.mark.parametrize("opens, decision", [("plain", "allow"), ("runs", "confirm"), ("installer", "confirm"), (None, "confirm")])
+def test_a_shortcut_on_the_desktop_is_asked_about_only_when_open_with_its_name_would(tmp_path, monkeypatch, opens, decision):
+    from voxling.win import what_opens as w
+
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+    monkeypatch.setattr("voxling.core.safety._LOOSE_FOLDER", __import__("re").compile("(?!)"))  # (pytest's folder is in Temp)
+    app = tmp_path / "Program Files" / "App" / "app.exe"
+    app.parent.mkdir(parents=True)
+    app.write_bytes(b"")
+    target = {"plain": str(app), "runs": str(tmp_path / "other" / "x.cmd"), "installer": str(app.with_name("setup.exe")), None: ""}[opens]
+    link = lambda name, path: w.kind_of_link(name, path, lambda _p: (target, ""), lambda _n: None)  # noqa: E731
+    desk = tmp_path / "desk"
+    desk.mkdir()
+    (desk / "App.lnk").write_bytes(b"")
+    found = {w.kind_in_folders([desk], "App", link), w.kind_among([("App", str(desk / "App.lnk"), False)], "App", link),
+             w.kind_of_path(str(desk / "App.lnk"), link)}
+    assert found == {opens}
+    from dataclasses import replace
+
+    row = replace(ROW, name="App")
+    assert _judge("double #2", row, opens=opens).decision == decision
+    if opens == "installer":  # also with Allow everything on, though the row shows only "App"
+        assert _judge("double #2", row, opens=opens, gate={"allow_all": True}).decision == "confirm"
+    (desk / "App.exe").write_bytes(b"")  # and a program of the same name beside it: either may be the one
+    assert w.kind_in_folders([desk], "App", link) in ("runs", "installer")
+
+
+def test_an_installed_app_that_is_gone_or_a_program_in_the_folder_itself_still_asks(tmp_path, monkeypatch):
+    from voxling.win import what_opens as w
+
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr("voxling.core.safety._LOOSE_FOLDER", __import__("re").compile("(?!)"))  # (pytest's folder is in Temp)
+    assert w.kind_of_link("App", "App.lnk", lambda _p: (str(tmp_path / "gone.exe"), ""), lambda _n: None) is None
+    (tmp_path / "app.exe").write_bytes(b"")
+    assert w.kind_of_path(str(tmp_path / "app.exe")) == "runs"  # as ``open`` with a full path does
+
+
+# --------------------------------------------------------------------------- the app's question is short
+
+
+def _spoken(kind="risk", **request):
+    from voxling.brain.live.app_voice import words
+
+    lines, whole = words({"kind": kind, **request}, "command")
+    return lines[-1][1] + " " + lines[-1][2], whole
+
+
+def test_a_command_and_an_install_are_said_in_a_few_words():
+    from voxling.skills import command, winget
+    from voxling.skills.base import SkillContext
+
+    ctx = SkillContext(settings=Settings())
+    risk = command._risk({"command": "Stop-Service Spooler"}, ctx)
+    said = _spoken("command", title=command._describe({"command": "Stop-Service Spooler"}), detail=risk.reason, say=risk.spoken)
+    assert said == ("Permission needed: Run Stop-Service Spooler. Shall I?", True)
+    p = {"name": "7-Zip", "id": "7zip.7zip", "publisher": "Igor Pavlov"}
+    for action, words in (("install", "Install 7-Zip by Igor Pavlov, and accept its licence."),
+                          ("uninstall", "Uninstall 7-Zip by Igor Pavlov.")):
+        risk = winget._risk({"action": action, "_package": p}, ctx)
+        assert str(risk.spoken) == words and "7zip.7zip" in str(risk.reason)  # the card says it all
+
+
+def test_a_recursive_delete_still_says_so_aloud():
+    from voxling.skills import command
+    from voxling.skills.base import SkillContext
+
+    risk = command._risk({"command": r"Remove-Item C:\x\old -Recurse"}, SkillContext(settings=Settings()))
+    assert risk.level == "confirm", risk
+    assert "Remove-Item" in risk.spoken and len(risk.spoken) > len(r"Run Remove-Item C:\x\old -Recurse.")
+
+
+def test_a_step_on_the_screen_is_said_once_and_without_the_note_about_a_setting():
+    from voxling.core import allow_all
+
+    why = '"invoice" is a program or script file, and opening it runs it.'
+    assert _spoken(risk="system", title='Double-click "invoice"', detail=allow_all.note("installs", why)) == (
+        "Permission needed: " + why + " Shall I?", True)
+    assert _spoken(risk="system", title='Click "Save"', detail='Excel is set to "Ask first" in Settings.')[0] == (
+        'Permission needed: Click "Save". Excel is set to "Ask first" in Settings. Shall I?')
+    assert _spoken(risk="system", title='Click "Save"', detail=allow_all.note("unclear"))[0] == 'Permission needed: Click "Save". Shall I?'
+    assert _spoken(title="Run a very long comm\u2026", detail="x", say="Run it.")[1] is False
+
+
+def test_the_app_cuts_in_on_the_model_but_never_on_the_user():
+    import asyncio
+
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        s = h.session
+        await _heard(h, voice)
+        pc = s.tools.pending
+        said, talking = len(voice.said), [True]
+        pc.told, s._model_turn_open, pc.mute = 1, True, False  # as for a first time, with the model in its sentence
+        s._talking = lambda **_k: talking[0]
+        again = asyncio.ensure_future(s.say_question(pc))
+        await asyncio.sleep(0.15)
+        _forward(h, 6)
+        await asyncio.sleep(0.15)
+        assert h.speaker.played.count(SOUND + SOUND[:24_000]) == said and not pc.mute  # the user speaks: it waits
+        talking[0] = False
+        await until(lambda: h.speaker.played.count(SOUND + SOUND[:24_000]) == said + 1)  # the model's turn is no reason to
+        again.cancel()
+
+    _talk(play)

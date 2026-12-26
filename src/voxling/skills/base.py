@@ -73,6 +73,9 @@ class Risk:
     # "Ask before risky actions" skips only "files" and "system" (runner.SKIPPABLE_KINDS): anything
     # that runs code, ends work unsaved or reaches private areas must use another kind.
     kind: str = ""
+    # The question in the fewest true words, for the voice that asks it (``brain.live.app_voice``): "Run ipconfig." The
+    # card shows ``reason``. "" where the title and the reason are read out.
+    spoken: str = ""
 
     @staticmethod
     def safe() -> "Risk":

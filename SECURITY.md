@@ -34,7 +34,10 @@ Things we especially want to hear about:
   or the menu in File Explorer or on the desktop, or by a path typed in Run,
   Start or an address bar. Voxling looks at the files in the folder, not at the
   name shown, and asks when it can't tell. Installed apps opened by their name
-  don't ask, except shells and system tools. Two ways are not recognised: a
+  don't ask, except shells and system tools, and neither does a shortcut that
+  starts such an app: one in Program Files, or the one its name in the Start menu
+  starts. A shortcut to a script, an installer, a program in Downloads or a
+  temporary folder, or anything Voxling can't work out does ask. Two ways are not recognised: a
   single click in a browser's list of downloads, and a single click in File
   Explorer when Windows is set to open items that way.
 - **A spoken yes answers only what you were told.** Before a command, a program
@@ -43,14 +46,16 @@ Things we especially want to hear about:
   does not choose. Only a yes begun after that counts. If the model speaks in
   between, Voxling says it again first. What can't be read out whole needs a
   click on the card. For every other question, a yes that may have begun before
-  the question doesn't count.
+  the question doesn't count. The question at your spending limit still takes an
+  ordinary spoken yes.
 - **What Voxling read doesn't leave in a web address without a question.**
   Before Voxling opens or fetches an address that you didn't give and that no
   search, list of links or page contained, it asks if the address carries much
   text, or text read in this conversation. Searches at well-known search engines
   ask only when they contain a code, a number or an email address that was read.
   An address clicked on a page, or typed into a browser on the screen, is not
-  checked this way.
+  checked this way. Text that Voxling saw only in a picture can't be matched
+  against an address.
 - **Password fields are never read.** Pictures of the screen paint over the
   password, PIN and code fields of the window in front. Password managers and
   banking apps visible behind it are painted over whole, and so are fields

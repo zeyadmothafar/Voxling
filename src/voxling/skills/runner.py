@@ -1876,7 +1876,7 @@ class SkillRunner:
                     from ..core.allow_all import note
 
                     risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
-                                risk.kind)
+                                risk.kind, risk.spoken)
                 answer = await self._ask(skill, name, what, risk, confirm, args)
                 if answer is not True:
                     return answer
@@ -2476,6 +2476,8 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        if risk.spoken:
+            request["say"] = risk.spoken
         try:
             request["cut"] = len(" ".join(str(skill.describe(args or {})).split())) > len(what)  # not all of it is shown
         except Exception:  # noqa: BLE001 - its sentence could not be made: it is not told whole

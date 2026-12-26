@@ -556,7 +556,7 @@ _COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (POWER, re.compile(r"\b(?:shutdown|logoff|restart-computer|stop-computer)\b")),
 )
 _INSTALLER = re.compile(r"\.(?:msi|msp|msu|msix(?:bundle)?|appx(?:bundle)?|appinstaller)\b|"
-                        r"\b(?:\w*setup|\w*install(?:er)?)[^\\/]*\.exe\b")
+                        r"\b(?:\w*setup|\w*install(?:er)?|unins\d*)[^\\/]*\.exe\b")
 
 
 def installs(target: str) -> bool:

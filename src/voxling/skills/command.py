@@ -586,7 +586,7 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
     ask = _ask(text, shell)
     if verdict is not None:  # a recursive delete: say so first
         ask = join(verdict.reason, ask)
-    return Risk("confirm", ask, "command")
+    return Risk("confirm", ask, "command", verdict.reason if verdict is not None else "")
 
 
 def _ask(text: str, shell: str) -> str:
@@ -665,7 +665,7 @@ def _with_check(risk: Risk, args: dict[str, Any], policy: str) -> Risk:
     if risk.level == "safe" and checked.level == "safe":
         return risk
     reason = risk.reason if risk.level != "safe" else _ask(str(args.get("command") or ""), _shell_of(args))
-    return Risk("confirm", join(reason, then), "command")
+    return Risk("confirm", join(reason, then), "command", risk.spoken)
 
 
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -673,8 +673,12 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if refused is not None:
         return refused
     risk = _with_check(command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx)), args, _policy(ctx))
-    if cwd is None or risk.level == "deny":
+    if risk.level == "deny":
         return risk
+    run = fmt("Run {command}.", command=_shown(str(args.get("command") or "")))  # tr: said aloud, and then "Shall I?"; {command} is the exact command
+    run = join(run, risk.spoken) if risk.spoken else run  # a recursive delete: that too is said
+    if cwd is None:
+        return Risk(risk.level, risk.reason, risk.kind, run) if risk.level == "confirm" else risk
     from .files import area
 
     if risk.level == "safe" and not area(cwd, ctx):
@@ -682,7 +686,8 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if risk.level == "safe":  # in a system or another app's folder even a quiet command asks
         risk = _with_check(Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command"),
                            args, "ask")
-    return Risk(risk.level, join(risk.reason, fmt("It runs in the folder {folder}.", folder=str(cwd))), risk.kind)
+    where = fmt("It runs in the folder {folder}.", folder=str(cwd))
+    return Risk(risk.level, join(risk.reason, where), risk.kind, join(run, where))
 
 
 def _describe(args: dict[str, Any]) -> str:
