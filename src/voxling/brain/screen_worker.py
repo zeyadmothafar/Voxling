@@ -779,9 +779,14 @@ class ScreenWorker:
         if at is not None:
             cmd, point = Command("click", raw=f"click {at[0]} {at[1]}", x=at[0], y=at[1]), shot.frame.to_screen(*at)
         label = a.intent or (describe(Command("click", raw="click", n=seen.n), seen) if seen is not None else a.name)
+        if kind in ("pay", "credentials"):
+            # Its yes covers the gate's own question for this step, so the card names the step itself, never the model's
+            # words for it ("Carry on?"): a page can choose those.
+            label = describe(Command("click", raw="click", n=seen.n), seen) if seen is not None else describe(cmd) \
+                if cmd is not None else a.name
         title = self.executor._risk_title(ctx, kind, label, seen)
-        yes, moved = await self.executor.ask({"kind": "risk", "title": title, "detail": a.confirm, "x": None,
-                                              "y": None}, cmd, ctx, seen, point)
+        yes, moved = await self.executor.ask({"kind": "risk", "risk": kind, "title": title, "detail": a.confirm,
+                                              "by_model": True, "x": None, "y": None}, cmd, ctx, seen, point)
         if yes:
             self.consent.give(kind, f"{title} {a.confirm}")
         return yes, moved

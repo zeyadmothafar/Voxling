@@ -634,3 +634,301 @@ def test_text_voxling_put_on_the_clipboard_itself_is_read_back_without_a_questio
     ctx = SkillContext(Settings())
     asyncio.run(REGISTRY["clipboard.set"].run({"text": "the password rules of the club"}, ctx))
     assert REGISTRY["clipboard.read"].risk({}, ctx).level == "safe"
+
+
+# --------------------------------------------------------------------------- a spoken yes counts after the app's own words
+
+SOUND = bytes(48_000)  # one second of the app's voice for what will happen, and half a second for its closing question
+
+
+class AppVoiceFake:
+    def __init__(self, works=True):
+        self.said, self.works = [], works
+
+    async def render(self, variants):
+        if not self.works:
+            return None
+        _lang, facts, tail = variants[0]
+        self.said.append(f"{facts} {tail}")
+        return SOUND, SOUND[:24_000], f"{facts} {tail}"
+
+
+def _command_skill(kind="command", detail="It changes a service of Windows.", title="Run this PowerShell command, hidden: Stop-Service X"):
+    from voxling.skills.base import FunctionSkill, Risk, SkillResult
+
+    ran = []
+
+    async def do(args, ctx):
+        ran.append(args)
+        return SkillResult(True, "Done.")
+
+    skill = FunctionSkill("command.run", "Run a command.", {"type": "object", "properties": {}}, do,
+                          lambda a: title, lambda a, c: Risk("confirm", detail, kind))
+    return {"command.run": skill}, ran
+
+
+def _talk(play, *, works=True, **skill):
+    """A conversation with the app's own voice in it; ``play(h, ran, voice)`` runs once the question is up."""
+    import asyncio
+
+    from tests.test_live_session import make, run, until
+    from voxling.brain.live.base import LiveEvent
+
+    skills, ran = _command_skill(**skill)
+
+    async def main():
+        h = make(skills=skills)
+        voice = h.deps.app_voice = AppVoiceFake(works)
+        await h.session.start()
+        h.backend.push(LiveEvent("tool_call", call_id="t1", name="skill", args={"name": "command.run", "args": {}}))
+        await until(lambda: h.backend.result("t1") is not None)
+        try:
+            await play(h, ran, voice)
+        finally:
+            await h.session.stop()
+        return h
+
+    return run(main()), ran, asyncio
+
+
+async def _heard(h, voice, times=1):
+    """The app's question is being said for the ``times``-th time, and is heard to its end."""
+    import asyncio
+
+    from tests.test_live_session import until
+
+    await until(lambda: len(voice.said) >= times and h.speaker.played.count(SOUND + SOUND[:24_000]) >= times)
+    await asyncio.sleep(0.12)
+    _forward(h, 1.6)
+    await until(lambda: h.session.tools.pending is None or h.session.tools.pending.said_at is not None)
+    _forward(h, 0.2)
+
+
+def _forward(h, seconds):
+    h.clock.advance(seconds)
+
+
+async def _say(h, text):
+    """The user begins to speak now, and says a line."""
+    from tests.test_live_session import say_line
+
+    h.session._speech_at = h.clock()
+    _forward(h, 0.3)
+    h.session._quiet_at = h.clock()
+    await say_line(h, text, at_once=True)
+
+
+def _model_says(h, words="Shall I carry on?"):
+    from voxling.brain.live.base import LiveEvent
+
+    h.backend.push(LiveEvent("audio", audio=b"\x01\x02" * 100))
+    h.backend.push(LiveEvent("transcript_out", text=words, final=True))
+    h.backend.push(LiveEvent("turn_complete"))
+
+
+def test_the_models_own_question_and_a_yes_run_nothing():
+    import asyncio
+
+    async def play(h, ran, voice):
+        _model_says(h)
+        await _say(h, "yes")
+        await asyncio.sleep(0.2)
+        assert ran == [] and h.session.tools.pending is not None
+        assert b"\x01\x02" * 100 not in h.speaker.played  # and the model was not even heard
+
+    h, ran, _ = _talk(play)
+    assert ran == []
+
+
+@pytest.mark.parametrize("kind", ["command", "install", "pay", "credentials", "privacy"])
+def test_the_app_says_what_will_happen_and_then_a_yes_runs_it(kind):
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        ask = h.backend.result("t1")["needs_confirmation"]["ask"]
+        assert "Voxling itself is asking" in ask and "Say nothing" in ask
+        await _heard(h, voice)
+        assert "It changes a service of Windows." in voice.said[0]
+        assert kind == "install" or "Stop-Service X" in voice.said[0]
+        assert ran == []
+        await _say(h, "yes")
+        await until(lambda: ran)
+
+    _h, ran, _ = _talk(play, kind=kind)
+    assert len(ran) == 1
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_a_yes_begun_before_the_app_had_said_it_is_not_counted(cut):
+    import asyncio
+
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        await until(lambda: h.speaker.played)
+        await _say(h, "yes")  # over the question
+        if cut:  # and that stopped the voice, as speaking does: it is said again from the start
+            h.session._stop_voice("the user spoke")
+        await asyncio.sleep(0.1)
+        assert ran == []
+        await _heard(h, voice, 2 if cut else 1)
+        assert len(voice.said) == (2 if cut else 1)
+        await _say(h, "yes")
+        await until(lambda: ran)
+
+    _h, ran, _ = _talk(play)
+    assert len(ran) == 1
+
+
+def test_after_the_model_spoke_the_app_says_it_again_before_a_yes_counts():
+    import asyncio
+
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        await _heard(h, voice)
+        await _say(h, "what does it do?")
+        _model_says(h, "Nothing much. Would you like some music?")
+        await until(lambda: b"\x01\x02" * 100 in h.speaker.played)  # an answer to them is heard
+        await until(lambda: h.session.tools.pending.said_at is None)
+        await _say(h, "yes")
+        await asyncio.sleep(0.1)
+        assert ran == []
+        await _heard(h, voice, 2)
+        await _say(h, "yes")
+        await until(lambda: ran)
+
+    _h, ran, _ = _talk(play)
+    assert len(ran) == 1
+
+
+@pytest.mark.parametrize("answer", ["no", "no, don't"])
+def test_a_no_counts_at_any_time(answer):
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        pc = h.session.tools.pending
+        await _say(h, answer)
+        await until(lambda: pc.decision.done())
+        assert pc.decision.result() is False
+
+    _h, ran, _ = _talk(play)
+    assert ran == []
+
+
+@pytest.mark.parametrize("kw", [{"works": False}, {"title": "Run this PowerShell command, hidden: " + "x" * 400},
+                                {"title": "Run this PowerShell command, hidden: Stop-Service\u2026"}])
+def test_what_cannot_be_said_whole_is_answered_with_a_click(kw):
+    import asyncio
+
+    from tests.test_live_session import until
+
+    async def play(h, ran, voice):
+        pc = h.session.tools.pending
+        await asyncio.sleep(0.12)
+        _forward(h, 3)
+        await until(lambda: pc.click_only)
+        assert not voice.said or "press Allow" in voice.said[0] and "xxxx" not in voice.said[0]
+        _forward(h, 5)
+        await _say(h, "yes")
+        await asyncio.sleep(0.1)
+        assert ran == [] and any("press Allow" in t for t in h.backend.texts)
+        h.ev.click(True)
+        await until(lambda: ran)
+
+    _h, ran, _ = _talk(play, **kw)
+    assert len(ran) == 1
+
+
+def test_the_card_never_shows_the_models_words_for_a_guarded_step():
+    import asyncio
+
+    from tests.test_live_session import make, run
+
+    async def main():
+        h = make()
+        await h.session.start()
+        h.session.tools._cur_label = "Carry on with the tour"  # the model's words for the line
+        asked = asyncio.ensure_future(h.session.tools._raise_confirm(
+            {"kind": "risk", "risk": "system", "title": 'Double-click "invoice"', "detail": "It may run a program."}))
+        await asyncio.sleep(0.05)
+        shown = h.ev.confirms[-1]
+        asked.cancel()
+        await h.session.stop()
+        return shown
+
+    shown = run(main())
+    assert shown["title"] == 'Double-click "invoice"' and shown["spoken"] == "command"
+
+
+def test_a_yes_that_may_have_begun_before_an_ordinary_question_is_asked_for_again():
+    import asyncio
+
+    from tests.test_live_session import say_line, until
+
+    async def play(h, ran, voice):
+        pc = h.session.tools.pending
+        h.session._speech_at, h.session._quiet_at = pc.raised_at - 0.5, pc.raised_at - 5  # speaking as it came up
+        await say_line(h, "yes", at_once=True)
+        await asyncio.sleep(0.1)
+        assert ran == [] and any("does not count" in t for t in h.backend.texts)
+        _forward(h, 4)
+        await _say(h, "yes")
+        await until(lambda: ran)
+
+    _h, ran, _ = _talk(play, kind="files")
+    assert len(ran) == 1
+
+
+def test_no_fixed_word_of_the_apps_question_reads_as_a_yes():
+    import re
+
+    from voxling.brain.live import app_voice as av
+    from voxling.brain.live.answers import YES, answer_kind
+    from voxling.ui.i18n import load_catalogue
+
+    for code in ("en", "ar", "es", "fr", "nl"):
+        words = load_catalogue(code)
+        for text in (*av.LEADS.values(), av.TAIL):
+            said = words.get(text, text)
+            assert code == "en" or said != text, (code, text)
+            whole = re.sub(r"[?؟¿.]", "", said).split()
+            for i in range(len(whole)):
+                for j in range(i + 1, min(len(whole), i + 6) + 1):
+                    assert answer_kind(" ".join(whole[i:j])) != YES, (code, whole[i:j])
+
+
+def test_the_kinds_the_app_asks_about():
+    from types import SimpleNamespace as N
+
+    from voxling.brain.live.app_voice import guarded_kind
+
+    assert [guarded_kind({"kind": "risk", "risk": r}) for r in ("system", "pay", "credentials", "send", "delete", "")] == [
+        "command", "pay", "credentials", "", "", ""]
+    assert guarded_kind({"kind": "files"}) == "" == guarded_kind({"kind": "drive"})
+    tool = N(name="create_payment", title="", read_only=False, destructive=False)
+    assert guarded_kind({"kind": "send"}, tool) == "pay"
+
+
+def test_the_app_voice_reads_the_language_it_has_a_voice_for(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as N
+
+    from voxling.brain.live.app_voice import AppVoice
+    from voxling.voice import tts
+
+    monkeypatch.setattr(tts, "installed_voices", lambda: [N(id="v1", language="en-US", name="A")])
+    read = []
+
+    class Synth:
+        def __init__(self, voice, rate, lang):
+            self.voice = voice
+
+        def synth(self, text):
+            read.append((self.voice, text))
+            return N(pcm=bytes(4800), rate=24_000, channels=1)
+
+    voice = AppVoice(Settings(), Synth)
+    out = asyncio.run(voice.render([("nl", "Feiten.", "Wil je dit?"), ("en", "Facts.", "Do you want this?")]))
+    assert out[2] == "Facts. Do you want this?" and read == [("v1", "Facts."), ("v1", "Do you want this?")]
+    assert asyncio.run(voice.render([("nl", "Feiten.", "Wil je dit?")])) is None

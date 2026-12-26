@@ -420,6 +420,7 @@ class Executor:
                 {
                     "kind": "risk",
                     "title": asked,
+                    "risk": verdict.risk,
                     "secure": bool(ctx.secure_target or (seen is not None and seen.secure)),
                     "detail": verdict.reason,
                     "x": point[0] if point else None,
@@ -624,7 +625,7 @@ class Executor:
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, element):
             asked = verdict.ask or self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
             approved = await self._yes({
-                "kind": "risk", "title": asked, "detail": verdict.reason,
+                "kind": "risk", "risk": verdict.risk, "title": asked, "detail": verdict.reason,
                 "secure": bool(element is not None and element.secure),
                 "x": point[0] if point else None, "y": point[1] if point else None,
             })
@@ -1256,7 +1257,8 @@ class Executor:
         if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
             return None  # the user was asked exactly this already
         approved = await self._yes(
-            {"kind": "risk", "title": verdict.ask or describe(cmd, focused), "detail": verdict.reason, "x": None,
+            {"kind": "risk", "risk": verdict.risk, "title": verdict.ask or describe(cmd, focused),
+             "detail": verdict.reason, "x": None,
              "y": None,
              "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:

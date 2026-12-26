@@ -249,7 +249,7 @@ def test_the_request_itself_written_out_late_allows_nothing():
                 h.clock.advance(0.2)
             cid = await raise_send(h)
             for late in ("Okay send the email to Sam",) + (("yes",) if known else ()):
-                await say_line(h, late)
+                await say_line(h, late, at_once=True)  # nobody was heard to begin after the question
                 await asyncio.sleep(0.02)
                 assert h.els.acts == [] and h.session.tools.pending is not None, (known, late)
             if known:  # the model repeating the step now does not drop the question either

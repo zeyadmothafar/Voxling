@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import threading
 import time
 from typing import Any
@@ -1268,6 +1269,14 @@ class Controller(QObject):
         self.bridge.notice.emit("warn", N_("The conversation stopped responding, so Voxling closed it."),
                                 N_("Start a new one. If this keeps happening, restart Voxling."))
 
+    def _app_voice(self) -> Any:
+        """The voice on this PC that asks before a risky step (``brain.live.app_voice``)."""
+        if sys.platform != "win32":
+            return None
+        from .brain.live.app_voice import AppVoice
+
+        return AppVoice(self.settings)
+
     def _live_parts(self) -> tuple[Any, Any, Any, Any, Any]:
         """(backend, microphone, speaker, echo guard, speech detector) for a new conversation."""
         s = self.settings
@@ -1350,6 +1359,7 @@ class Controller(QObject):
                     echo=echo,
                     detector=detector,
                     share=self.share,
+                    app_voice=self._app_voice(),
                 )
             )
             ending = self._ending
