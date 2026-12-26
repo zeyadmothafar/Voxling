@@ -13,6 +13,148 @@ updated.
 
 ---
 
+## 2026-12-25: An event that is already in Teams could not be moved
+Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
+the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
+asks first; saving it would tell somebody). On the branch `claude/teams-add-guest-28dbba`. After it, the files for the move, the calendar changes,
+Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. The whole suite was not run on the branch.
+Before that, six real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
+`f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`; 02:27, at `ace4c2c`; 02:42, at `2c97a70`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
+it keep a time was found by the fourth: Enter or Tab in the field, or a pick in its list. After it, the same groups of tests: 61 files,
+5,011 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; four more tests were added after that and pass. The whole suite was not run.
+After the third one, the same groups of tests: 61 files, 4,966 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
+At `fc61a79`, the same groups of tests:
+61 files, 4,934 passed, 18 skipped, 1 failed: `test_guests_review3.py::test_the_rest_of_the_sentence_is_heard_before_a_yes_acts`, a voice test with half a second to spare, while
+seven groups ran at once. Alone it passed 8 times of 8, and its file 354 of 354. 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
+At `f7867b4`, the same groups of tests: 61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `5cae482`:
+The Teams, guest, calendar and translation tests on the branch, 61 files: 4,774 passed, 16 skipped, none failed; and 3 of 3 on practice pages in a real
+Chrome, Edge and Brave. The whole suite was not run on the branch.
+
+**Seen.** 25 Dec 2026, in the real checks of the guest fix, which wrote down what an event's page in the new Teams app is made of: Voxling
+found nothing there to change a day or a time in. Asked to move such an event, it says that it cannot, and changes nothing.
+
+**Why.** An event's page in the real Teams has no fields for its day and times. All three stand on one button ("Fri 1/8/2027 7:00 PM -
+7:30 PM"), which has to be opened first, by an action that a normal press does not use. The practice pages had the fields in plain
+view, so the tests passed. The page also has no Save until it has heard of a change, and an event that ends after midnight names two
+days on that button, which nothing could read.
+
+**What changed** (`skills/teams_move.py`, new; the filling of the form in `skills/calendar_change.py`):
+1. The button is opened by its own action. Where no fields show after that, it is said, the form is shut and nothing is changed.
+2. The new day, start and end are put in the form's fields, written as the form writes them, and read back, on the button too. Where the
+   form did not take them, or offers no Save, they are typed once more, with keys that go only to the field that has the focus.
+3. **Other people in it: Voxling asks first**, naming them where it can read them, also under Allow everything, on the screen and aloud.
+   That holds too when the form's button says anything else than Save, and when who is in it can't be read. One yes covers one change. No way
+   to ask counts as a no, and a no shuts the form with nothing saved.
+4. The form is read again from the start right before its Save or Send is pressed. What Teams asks after that is told, never answered.
+5. "Changed" is said only when the calendar shows the event on the new day, at the new time and, where the length changed, with the new
+   length. Else the user hears what the calendar shows, or that it could not be confirmed.
+6. The form must show the day and the start of the event that was opened, before anything is changed. It repeats, or two of that name fit:
+   asked first. A place or a description asked for in the same breath is not done and said so; with other people in it, no screen job goes on
+   to do it, since Teams would tell them of that too. Someone else's meeting, or two of one name at one time: said, and nothing is opened.
+7. "Make it an hour long" changes the length only. "30 minutes longer" is not understood yet: nothing is changed, and that is said.
+8. An event that ends after midnight is read (its day is the one it starts on), and can be moved.
+
+**Where it holds.** The new Teams app first. Teams in a browser runs the same code and was tried on practice pages only. Classic Outlook and
+Google Calendar change events their own way, as before; they share the reading of "an hour long" and of Arabic times.
+
+**Tested.** `tests/test_teams_move.py` (both shapes of the form, five languages), `tests/test_event_form.py`, and
+`tests/test_teams_guest_form_real.py`, which moves an event on a practice page in a real Chrome, Edge and Brave on a hidden desktop. There a field
+that was filled was written over when the field before it was left; it is now filled once more. Fifty-three of the rules (eight of
+them the real check's) were each switched off in a copy of the code. A test failed for 51; the other two both look for people in the form,
+and a test fails when both are off.
+
+**The real check.** `python scripts/real_checks/teams_calendar.py --real --only app --move` (version 25) makes its own event with no guests,
+tries what makes the dialog keep a time (below), and when something does, moves it to 8 pm, then to another time and length on the next day, looks each up on the calendar, and deletes it. It writes down, in kinds and known words, what
+the opened day and time controls are. It can press Save once for each move, only after it has itself read its own title and the new start in the
+form. A Send, any other event and any other text are refused (`tests/test_real_check_teams_move.py`).
+
+**The first real check** (25 Dec 2026, 23:55, `--move`). The event was made, found and opened, and its button opened. What that shows is a
+dialog with fields for the start's day, the start and the end, and no button that shuts it. While it is open, nothing of the form behind it can be
+read: no title, no Save, no Close. That one thing was behind all that went wrong:
+- The start read 20:00, as asked, but the title could not be read, so the skill stopped, as it should.
+- Leaving the form, it found no title and no Close, took that for "shut", and said so. The dialog was still there.
+- The check's next look was held by that dialog, so its own event was not deleted. (The window had 65 controls with the dialog just opened and
+  65 at that look: it was the box with the times, not a question about unsaved changes.)
+
+Changed for it:
+- The dialog is shut before the form is read: the last field is left, then Escape goes to a field of that dialog that is read to have the focus, three
+  times at most. Where it stays, the focus goes to the app's Calendar button, which is not pressed. The form is then judged by its title and by
+  what its button says, with the weekday.
+- "8/1/2027": which number is the day is told by how the form writes the day that the event is known to be on, else (5/5) by Windows. A new
+  day that is written only so, and can't be told, is not saved.
+- Leaving a form shuts that dialog first, answers the app's question about unsaved changes with its Discard, and says "still open" as long as a part of
+  the form, or any dialog, is there.
+- The check (version 20) writes down what the form's button says after the dialog was shut, and what stands there when it does not shut. A dialog that is open
+  before the check did anything is written down (`app_dialog`). Only the question about unsaved changes is answered, with Discard when the
+  form is the check's own, by its title; a form of the user's is left open. `--shut-left-form` also shuts the box with the times that the first run left, under the same condition.
+- The practice pages, the one in a real browser too, now have that dialog, the three fields, and dates with the day first.
+Twenty-six more rules were each switched off in a copy; a test failed for every one.
+
+**The second real check** (26 Dec 2026, 00:28, `--move --shut-left-form`). The dialog that the first run left was shut by one Escape and its form by Close; the
+check's own event was made, found, and deleted, and nothing was left. The move was not saved: the text went into the fields, Escape shut the dialog, and
+the form's button showed the old start again, both when the fields were filled by value and when they were typed in. So Escape shuts that
+dialog and throws away what is in it. It has no button that applies it.
+
+Changed for it:
+- The skill has a list of ways to make the dialog keep a time (`calendar_change.WAYS`): Enter or Tab in the field, the time picked in the field's own
+  list, or the dialog shut by the focus on the form's title or the Calendar button, or by the button that opened it. Each is judged by the form once the dialog is
+  shut, so a way that does not work saves nothing. Only ways that kept a time in the real Teams stand in that list.
+- The check (version 21 and later) has a new step before the moves, `app_time_ways`: on its own event, never saved there, it tries each way once from a newly opened
+  dialog and writes down whether the dialog shut, what the button's pattern is, which start the form reads, and what the time list is made of. A way
+  that keeps a half hour is tried with 20:10 and with the next day too. The two moves then use the ways that worked, in that order; with none, nothing is moved.
+- Enter and Tab go only to a field that is read to have the focus and to hold the new text. On the practice page in Chrome the field was written over as the
+  focus came to it, and Enter kept the old time.
+- A list has fixed times. One that is not in it, such as 20:10, needs a way that takes typed text; without one, nothing is saved and the user hears that the list has no such time.
+- The practice pages, the one in a real browser too, throw the time away on Escape as the real one does.
+Thirty-six more rules were each switched off in a copy; a test failed for every one, for four of them only after tests were added.
+
+**The third real check** (26 Dec 2026, 01:21). It tried no way at all, and said that Escape keeps a time. The fields of the dialog show first, and for a
+moment the form's title can still be read beside them. The step took that for a dialog that hides nothing, and stopped. The event was made and deleted, nothing was
+saved and nothing was left. The skill decided by the same reading, so it could have skipped the ways too. Changed:
+- The skill waits for the dialog: it counts as one when it hides the form's title or when the window says that a dialog is open. It counts as shut only when its fields are gone.
+- The step tries every way whenever there is such a dialog. `keeps` holds only ways whose row read the new time, judged with the dialog gone. Without a dialog it says that no way
+  was tried.
+- The practice pages can hide the form at once, a moment late, or never. With the old rules, the step's new tests fail.
+
+**The fourth real check** (26 Dec 2026, 01:49). A time stayed when the field was ended with Enter or with Tab, and when it was picked in its list; an odd time (20:10) stayed
+too, by Enter. The form then offered Save. Without a key or a pick the old time came back. The day was then typed and ended with Enter: that opened a small
+month over the dialog, which held the focus. No field of the dialog could get it, so no Escape was sent, the form stayed open, and the event of that run could not
+be deleted. It stands on 9 January 2027 at 19:00, for the owner to delete. Changed:
+- `WAYS` holds the three ways that kept a time, Enter first. In that dialog the text is typed first, as it was in that check, and put in by value only at the end.
+- A new day needs a way in `DAY_WAYS`, which is empty: Voxling says that it cannot change the day in this Teams yet and changes nothing, the time neither.
+- The small month is shut before the dialog: Escape to the day in it that has the focus, else by the own action of the field or the button that opens it.
+- The check (version 23) tries the day in three ways (Tab, a pick in the small month, Enter) and writes down what shut the month. The second move is made only with a way that kept a day.
+- A step that leaves the form open is followed by `app_shut`, which shuts it without saving, also without a flag, only when its title is that run's own. Then the event is deleted.
+- The button beside a time field opens its list in the real Teams, not the field itself: it is used first.
+Twenty-three more rules were each switched off in a copy; a test failed for 22. Not covered: a step of the check that its clock ended must not reset what the next step uses.
+
+**The fifth real check** (26 Dec 2026, 02:27) stopped at its first step. The small month, the box and the form that the fourth run had left were shut in that order, and Close
+brought up Teams' own question, which nothing here knew: "Discard changes", "Are you sure you want to discard changes to this event?", with OK and Cancel. No event was made.
+Changed:
+- That question is known now, by its own words together with exactly one OK and one Cancel, in a window that says a dialog is open. OK throws the changes away, Cancel goes back
+  to the form. An OK beside any other words is never pressed. The words in the other four languages are a guess; where they are others, nothing is pressed.
+- The check (version 24) reads the question itself before it lets an OK through: over the form of its own event of that run, or after Cancel, once the form's title read as its own.
+- The practice page asks as the real one does. Before, it had a Discard button, which the real one has not.
+After it, the same groups of tests: 61 files, 5,054 passed, 18 skipped, none failed. Ten more rules were each switched off in a copy; a test failed for every
+one, for one of them after a test was added. The whole suite and the real browsers were not run again.
+
+**The sixth real check** (26 Dec 2026, 02:42) stopped at its first step too: Cancel, the title, Close, and then the check's own guard refused the OK. It knew the OK by its place
+in the window, and the question was still moving to its place when it was read. A test with the check's real guard and a question that moves failed in the same words. Now (version 25)
+the OK is known by the question's words and by being its one OK, in that window, in a dialog; a moment is given for that, and what is missing is written down (`ok_refused`). The
+skill's own way out does not look at the place, and answers a question that moves. The step also waits until the question, and after its OK the form behind it, are gone: a test
+showed that it would have called a question that goes a moment later one that stays. Only the seven test files of the check, the move, the guests and the translations were run: 756 passed,
+7 skipped, none failed.
+
+**The seventh real check** (26 Dec 2026, 02:52, at `4b0ddef`) passed from end to end in 88 seconds. The left-over question was answered with Cancel, Close and OK. All three ways kept a time, and
+all three kept a day: Tab in the field, a pick in the small month, and Enter, after which Escape shut the small month. The form then offered Save. Both moves were saved by the skill and seen on the
+calendar, one copy each, then the event was deleted; no other event changed. Changed for it: `DAY_WAYS` holds those three, in that order, so Voxling no longer says that it cannot change the day.
+A way that a page does not take is still followed by the next, and nothing is saved that does not read as asked.
+
+**What was not tried in the real Teams.** An event with other people in it: Voxling asks before it saves, and what Teams then shows, or asks after Save, is not known. Also not tried there: a day in another
+month, an event that ends after midnight, one that repeats, a new name, Teams in a browser, and Teams in another language than English.
+
+---
+
 ## 2026-12-25: One number that is none could end a conversation (fifth review)
 Status: Fixed; merged into `main` on 25 Dec (`e20e506`). On its branch, whole suite, in eight parts at the same time:
 16,795 passed, 43 skipped, 7 failed. Two were the new test itself, whose imports were wrong then: it passes now. Four open the real Office
@@ -139,9 +281,8 @@ something after Send (Voxling answers nothing there, and tells what it asks).
 `scripts/real_checks/teams_calendar.py --real --only app --guest` tries the field with a made-up address on an event of its own,
 takes it out and shuts the form without saving; `--probe --probe-event` lists the controls of an open event page (not run yet). The Send itself can't be checked that way: it would email somebody.
 
-**Known limits.** "All of the series" is done only when Teams itself offers that choice. An event can not be moved to another
-time in this form (its times are on the one button, which nothing opens yet): said, and nothing is changed; with a guest in the same breath
-neither is done. An event that ends after midnight names two days on that button and is not read. Place, description and taking a guest out are
+**Known limits.** "All of the series" is done only when Teams itself offers that choice. Moving an event, and one that ends after
+midnight, did not work here at first: see the entry above of the same day. Place, description and taking a guest out are
 still only in Google Calendar. Guests for an event in classic Outlook are still not added.
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
