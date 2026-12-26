@@ -1039,6 +1039,12 @@ class WindowsShell:
             log.debug("could not read a shortcut's target", exc_info=True)
             return ""
 
+    def what_opens(self, window: Any, how: str, texts: tuple[str, ...]) -> str | None:
+        """Whether a double-click or Enter in ``window`` starts a program (``win.what_opens``)."""
+        from .what_opens import what_opens
+
+        return what_opens(window, how, texts)
+
     def warm_index(self) -> None:
         """Start scanning installed apps in the background (also done by the constructor)."""
         self._index.warm()

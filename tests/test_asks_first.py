@@ -200,7 +200,7 @@ def _dragging(level, ends_in, *, yes=True):
             return ends_in(sx, sy) or self.window
 
     ex, _els, inp, ev = TA.executor_for(access, mode="drive", shell=Shell())
-    ev.answer = yes
+    ev.approve = yes
     res = TA.run(ex.run(parse_line("drag 100 300 700 300"), TA.ctx_for(ex, Shell().window, mode="drive")))
     return res, inp, ev
 
@@ -251,3 +251,180 @@ def test_reading_a_registry_value_still_counts_as_only_reading():
 
     assert cm.answers_only(r"Get-ItemProperty HKCU:\Software\Foo", "powershell")  # nothing to read back after it
     assert cm.command_risk("Get-Process | Sort-Object CPU", "powershell", "quiet").level == "safe"
+
+
+# --------------------------------------------------------------------------- a double-click or Enter that starts a program
+
+EXPLORER = WindowInfo(hwnd=77, app="explorer", title="Downloads", rect=(0, 0, 1280, 720))
+RUN_BOX = WindowInfo(hwnd=78, app="explorer", title="Run", rect=(0, 0, 400, 200))
+START = WindowInfo(hwnd=79, app="searchhost", title="Search", rect=(0, 0, 800, 700))
+ROW = Element(2, "row", "invoice", rect=(50, 200, 140, 24), actions=frozenset({"invoke", "select"}))
+
+
+def _judge(line, element=None, window=EXPLORER, opens=None, recent="", **kw):
+    from voxling.core.commands import parse_line
+    from voxling.core.safety import SafetyGate
+
+    return SafetyGate(**kw.pop("gate", {})).check(parse_line(line), mode="background", element=element, window=window,
+                                                  recent_text=recent, opens=opens, **kw)
+
+
+@pytest.mark.parametrize("opens, decision", [("runs", "confirm"), (None, "confirm"), ("plain", "allow")])
+def test_opening_a_row_in_explorer_asks_unless_the_file_is_known_to_be_harmless(opens, decision):
+    for line, kw in (("double #2", {"element": ROW}), ("press enter", {"element": ROW}),
+                     ("press ctrl+enter", {"element": ROW}), ("press enter", {}), ("double 100 200", {})):
+        v = _judge(line, opens=opens, **kw)
+        assert v.decision == decision, (line, v)
+        assert decision == "allow" or v.risk == "system"
+
+
+def test_a_row_named_like_a_document_is_not_believed_because_explorer_hides_extensions():
+    from dataclasses import replace
+
+    assert _judge("double #2", replace(ROW, name="invoice.pdf")).decision == "confirm"
+    # File managers that show the real extension are believed; a program there asks.
+    total = WindowInfo(hwnd=5, app="totalcmd64", title="x")
+    assert _judge("double #2", replace(ROW, name="invoice.pdf"), total).decision == "allow"
+    assert _judge("double #2", replace(ROW, name="invoice.pdf.exe"), total).decision == "confirm"
+
+
+def test_selecting_a_row_or_using_the_folder_window_does_not_ask():
+    assert _judge("click #2", ROW).decision == "allow"
+    assert _judge("press alt+enter", ROW).decision == "allow"  # its properties
+    assert _judge("double #3", Element(3, "button", "View")).decision == "allow"
+    search = Element(4, "field", "Search Downloads")
+    assert _judge("press enter", search, recent="setup.exe").decision == "allow"
+    assert _judge("double #2", ROW, WindowInfo(hwnd=9, app="outlook", title="Inbox")).decision == "allow"
+
+
+def test_a_row_that_can_only_be_opened_is_judged_as_opened():
+    from dataclasses import replace
+
+    assert _judge("click #2", replace(ROW, actions=frozenset({"invoke"}))).decision == "confirm"
+
+
+@pytest.mark.parametrize("caption, opens, decision", [
+    ("Open", "runs", "confirm"), ("Open", None, "confirm"), ("Open", "plain", "allow"), ("Abrir", "runs", "confirm"),
+    ("Run as administrator", "plain", "confirm"), ("Install", "plain", "confirm"), ("تشغيل كمسؤول", None, "confirm"),
+    ("Open file location", None, "allow"), ("Copy", None, "allow")])
+def test_the_menu_of_a_file(caption, opens, decision):
+    item = Element(6, "menuitem", caption, actions=frozenset({"invoke"}))
+    assert _judge("click #6", item, opens=opens).decision == decision
+    assert _judge("press enter", item, opens=opens).decision == decision
+
+
+@pytest.mark.parametrize("name", ["payload.exe", "invoice.pdf.js", "Setup.MSI"])
+def test_an_attachment_or_archive_row_that_names_a_program_asks_in_any_app(name):
+    from dataclasses import replace
+
+    mail = WindowInfo(hwnd=9, app="outlook", title="Inbox")
+    assert _judge("double #2", replace(ROW, name=name), mail).decision == "confirm"
+    assert _judge("press enter", replace(ROW, name=name), mail).decision == "confirm"
+
+
+@pytest.mark.parametrize("window", [EXPLORER, RUN_BOX, START])
+@pytest.mark.parametrize("path, opens", [
+    (r"C:\x\setup.exe", None), (r'"C:\x\setup.exe" /quiet', None), (r"C:\x\setup", "runs"), (r"C:\x\setup", None),
+    (r"%TEMP%\setup.exe", None), (r"C:\x\run.py", "plain")])
+def test_a_typed_path_to_a_program_and_enter_asks(window, path, opens):
+    box = Element(7, "field", "Address")
+    assert _judge("press enter", box, window, opens, recent=path).decision == "confirm"
+    from dataclasses import replace
+
+    pasted = replace(box, value=path)  # nothing typed: it was pasted, or was there already
+    assert _judge("press enter", pasted, window, opens).decision == "confirm"
+    from voxling.core.safety import SafetyGate
+    from voxling.core.types import Command
+
+    typed = Command("type", text=path + "\n")
+    assert SafetyGate().check(typed, mode="background", element=box, window=window, opens=opens).decision == "confirm"
+
+
+def test_typed_folders_and_names_go_on_as_before():
+    box = Element(7, "field", "Address")
+    assert _judge("press enter", box, EXPLORER, "plain", recent=r"C:\Users\Public").decision == "allow"
+    assert _judge("press enter", box, EXPLORER, None, recent="Downloads").decision == "allow"
+    assert _judge("press enter", box, EXPLORER, None, recent="payload.exe").decision == "confirm"  # one of this folder
+    assert _judge("press enter", box, START, None, recent="chrome").decision == "allow"
+    assert _judge("press enter", box, RUN_BOX, None, recent="notepad.exe").decision == "allow"
+    notes = WindowInfo(hwnd=9, app="notepad", title="Notes")
+    assert _judge("press enter", Element(1, "document", "Text"), notes, recent=r"C:\x\setup.exe").decision == "allow"
+
+
+def test_the_files_themselves_are_looked_at(tmp_path):
+    from voxling.win import what_opens as w
+
+    (tmp_path / "invoice.pdf.exe").write_bytes(b"")
+    (tmp_path / "report.pdf").write_bytes(b"")
+    (tmp_path / "both.txt").write_bytes(b"")
+    (tmp_path / "both.lnk").write_bytes(b"")
+    (tmp_path / "folder.exe").mkdir()
+    look = lambda name: w.kind_in_folders([tmp_path], name)  # noqa: E731
+    assert look("invoice.pdf") == look("invoice.pdf.exe") == look("both") == "runs"
+    assert look("report") == look("report.pdf") == look("folder.exe") == "plain"
+    assert look("other") is look("") is None and w.kind_in_folders([tmp_path / "gone"], "x") is None
+    assert w.kind_of_line(f'"{tmp_path / "invoice.pdf"}"') == "runs"  # Windows adds the .exe
+    assert w.kind_of_line("invoice.pdf", [tmp_path]) == "runs" and w.kind_of_line("invoice.pdf") is None
+    assert w.kind_of_line(str(tmp_path)) == "plain"
+    assert w.kind_of_line(r"\\server\share\x.exe") is None  # another computer is never contacted to find out
+    items = [("Disk (C:)", "C:\\", True), ("tool", r"C:\x\tool.exe", False)]
+    assert w.kind_among(items, "Disk (C:)") == "plain" and w.kind_among(items, "tool") == "runs"
+    assert w.kind_among(items, "else") is None
+
+
+def _open_row(answer, kind, via="executor"):
+    """Double-click an Explorer row through the executor, or "invoke ... open" through the screen worker's guard."""
+    from dataclasses import replace
+
+    from tests import test_access as TA
+    from voxling.core.commands import parse_line
+
+    asked = []
+
+    class Shell(TA.FakeShell):
+        def what_opens(self, window, how, texts):
+            asked.append((how, texts))
+            return kind
+
+    access, _ = TA.make_access([], Settings())
+    ex, els, _inp, ev = TA.executor_for(access, shell=Shell())
+    ev.approve = answer
+    ctx = TA.ctx_for(ex, EXPLORER)
+    row = replace(ctx.table.elements[1], role="row", name="invoice", value="", actions=ROW.actions)
+    ctx.table = ElementTable([ctx.table.elements[0], row], frame_seq=1)
+    ex.elements.is_current = lambda *_a, **_k: True
+    cmd = parse_line("double #2")
+    return TA.run(ex.run(cmd, ctx) if via == "executor" else ex.guard(cmd, ctx, row)), ev, asked, els
+
+
+def test_the_executor_looks_the_row_up_and_asks():
+    for via in ("executor", "guard"):
+        res, ev, asked, els = _open_row(False, "runs", via)
+        assert res.error == "cancelled" and asked == [("row", ("invoice",))] and not els.acts
+        assert "program or script" in ev.confirms[0]["detail"]
+        _res, ev, _asked, _els = _open_row(True, "plain", via)
+        assert ev.confirms == []
+
+
+@pytest.mark.parametrize("value, role, verb", [("open", "row", "double"), ("Activate", "row", "double"),
+                                               ("", "row", "click"), ("", "field", "double"), ("", "button", "click")])
+def test_the_screen_workers_invoke_is_judged_as_what_it_does(value, role, verb):
+    import asyncio
+    from types import SimpleNamespace as N
+
+    from voxling.brain.screen_worker import ScreenWorker
+
+    judged = []
+
+    async def guard(cmd, ctx, element):
+        judged.append(cmd.verb)
+        return N(ok=False, error="cancelled", detail="")
+
+    me = N(executor=N(guard=guard), _ctx=lambda shot: None)
+    row = Element(2, role, "invoice")
+    from voxling.brain import screen_worker as sw
+
+    action = N(name="control", args={"action": "invoke", "value": value, "id": "c2", "control_id": "c2"})
+    ids = {sw._control_id(action): row}
+    asyncio.run(ScreenWorker.control(me, N(), ids, action))
+    assert judged == [verb]
