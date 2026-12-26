@@ -72,6 +72,14 @@ draft releases only.
 - **Voxling no longer reads code aloud.** A model that forgot the marks around a
   tool call had the call read to you as "name, look, args". An answer that starts
   like that is held until it is clear what it is.
+- **Models that think before they answer have room to do so in LM Studio and on
+  compatible servers.** A short answer was limited to a few words, thoughts
+  included, so such a model could run out before it wrote anything. Thoughts whose
+  opening mark is missing are no longer taken for the answer either.
+- **Clicks land right with Qwen3-VL through OpenRouter**, which counts positions on
+  the screen its own way.
+- **The doctor accepts a server without a key**, and Claude with a key from the
+  environment.
 - **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
   you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
   password managers now are too.

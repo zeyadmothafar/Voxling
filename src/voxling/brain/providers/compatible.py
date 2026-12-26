@@ -52,6 +52,7 @@ class Profile:
     reasoning_levels: tuple[str, ...] = ("low", "medium", "high")
     usage_option: bool = True  # send stream_options.include_usage
     max_images: int | None = None
+    may_think: bool = False  # any model may run here, also one that thinks first and has no setting for it
 
 
 PROFILES: dict[str, Profile] = {
@@ -78,14 +79,16 @@ PROFILES: dict[str, Profile] = {
         local=True,
         temperature=0.2,
         reasoning="flat",
+        may_think=True,
     ),
     "lmstudio": Profile(
         label="LM Studio",
         base_url="http://localhost:1234/v1",
         local=True,
         temperature=0.2,
+        may_think=True,
     ),
-    "openai-compatible": Profile(label=N_("OpenAI-compatible server")),  # tr: a service: any server that works like OpenAI's
+    "openai-compatible": Profile(label=N_("OpenAI-compatible server"), may_think=True),  # tr: a service: any server that works like OpenAI's
 }
 
 # Groq documents reasoning_effort for these families only (with different values each).
@@ -99,14 +102,16 @@ _GROQ_REASONING = {
 def coordinate_space_for(vendor: str, model: str) -> str:
     """Which coordinates a model localises best in.
 
-    OpenRouter: Gemini models (``google/...``) work in 0..1000, everything else
-    in pixels. For the other servers the same holds for Gemini served through a
-    gateway, and for Qwen3-VL, which is trained on 0..1000 coordinates.
+    Qwen3-VL is trained on 0..1000 coordinates, wherever it runs. OpenRouter: Gemini
+    models (``google/...``) work in 0..1000, everything else in pixels. For the other
+    servers the same holds for Gemini served through a gateway.
     """
     m = model.lower()
+    if "qwen3-vl" in m:
+        return "norm1000"
     if vendor == "openrouter":
         return "norm1000" if m.startswith("google/") else "pixels"
-    if m.startswith("google/") or "gemini" in m or "qwen3-vl" in m:
+    if m.startswith("google/") or "gemini" in m:
         return "norm1000"
     return "pixels"
 
@@ -117,16 +122,28 @@ class ThinkStripper:
     Local reasoning models write their thoughts inline before the answer. Only
     a block at the very start is removed, so a command that happens to contain
     the tag later is left alone.
+
+    Some servers put the opening tag into the prompt, so the reply starts inside the
+    thoughts and only ``</think>`` is written. ``lone`` is how many characters are held
+    back at the start to see whether that tag comes; ``always`` holds everything until
+    it does (a model already seen to do this). ``found_lone`` says it happened.
     """
 
     OPEN, CLOSE = "<think>", "</think>"
+    LONE = 64
 
-    def __init__(self) -> None:
+    def __init__(self, lone: int = 0, always: bool = False) -> None:
         self._state = "start"  # start | inside | after | pass
         self._buf = ""
+        self._lone, self._always = lone, always
+        self._seen = ""  # the end of what was passed on, to notice a tag that came too late to be held
+        self.found_lone = False
 
     def feed(self, text: str) -> str:
         if self._state == "pass":
+            if self._lone and not self.found_lone:
+                self._seen = (self._seen + text)[-(len(text) + len(self.CLOSE)) :]
+                self.found_lone = "\n" + self.CLOSE in self._seen
             return text
         self._buf += text
         if self._state == "start":
@@ -135,8 +152,15 @@ class ThinkStripper:
                 self._state, self._buf = "inside", lead[len(self.OPEN) :]
             elif self.OPEN.startswith(lead):
                 return ""  # could still become the tag: wait for more
+            elif self._lone and (end := self._buf.find(self.CLOSE)) >= 0 and self._buf[:end][-1:] not in ('"', "'", "`"):
+                self.found_lone = True
+                self._state, self._buf = "after", self._buf[end + len(self.CLOSE) :]
+            elif self._always or len(self._buf) < self._lone:
+                return ""  # the thoughts may have begun before the reply did
             else:
                 self._state, out, self._buf = "pass", self._buf, ""
+                self._seen = out[-len(self.CLOSE) :]
+                self.found_lone = bool(self._lone) and "\n" + self.CLOSE in out
                 return out
         if self._state == "inside":
             end = self._buf.find(self.CLOSE)
@@ -222,6 +246,8 @@ class CompatibleProvider(HttpProvider):
             else:
                 body["reasoning_effort"] = level
             budget += thinking_headroom(level)
+        elif self.profile.may_think and not self.profile.reasoning:
+            budget += thinking_headroom(None)  # nothing says whether this model thinks first: leave it room
 
         field = self.profile.token_field
         if "swap_token_field" in self._quirks:
@@ -269,7 +295,7 @@ class CompatibleProvider(HttpProvider):
     async def _stream_once(self, prepared: Prepared, max_tokens: int, effort: str) -> AsyncIterator[str]:
         await self._resolve_model()
         body = self._body(prepared, max_tokens, effort)
-        strip = ThinkStripper()
+        strip = ThinkStripper(ThinkStripper.LONE if self.profile.may_think else 0, "lone_think" in self._quirks)
         wrote = False
         finish = ""
         done: list[bool] = []
@@ -293,6 +319,13 @@ class CompatibleProvider(HttpProvider):
                 if choice.get("finish_reason"):
                     finish = str(choice["finish_reason"])
         tail = strip.flush()
+        if strip.found_lone:
+            self._quirks.add("lone_think")  # from its next reply on, its thoughts are held back whole
+        elif "lone_think" in self._quirks and tail:
+            if norm_stop(finish) == "length":
+                tail = ""  # still in its thoughts when the room ran out: they are not the answer
+            else:
+                self._quirks.discard("lone_think")
         if tail:
             wrote = True
             yield tail
