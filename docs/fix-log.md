@@ -13,6 +13,33 @@ updated.
 
 ---
 
+## 2026-12-27: The Mac preview brought up to 0.6.4: a cancelled plan says when it ends there too
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `0f1e604`, version 0.6.4, merged in).
+Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
+
+**Seen.** The Mac has its own plan window (**API key**, with **Voxling** chosen). It would have gone on saying "Resets on ..." for a
+cancelled plan, and a refusal in the plan's last month would have named Settings > Your key, a page the Mac does not have.
+
+**Changed.** The Mac's window uses the same words as Windows for the end of a plan, and the refusal names the Mac's buttons. A plan that
+is off names no reset date there any more either. Tests: `tests/test_mac_plan.py`.
+
+---
+
+## 2026-12-27: A cancelled plan still said "Resets on ..."
+Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
+
+**Seen.** After cancelling a plan on the customer page, Settings > Your key still said "0% of this month's allowance used · Resets on
+26 January 2027". Nothing showed that cancelling had worked.
+
+**Why.** The app was never told that a plan is set to end, only whether it works now.
+
+**Changed.** The plan's state can now carry the moment it ends, and the app says it in place of the reset date: Settings > Your key, the
+Spending page and the spending window. A plan with paid months left says both. When the allowance of the last month is used up, the panel
+and the conversation no longer promise a new month. A plan that is off names no reset date any more. An app from before this ignores the
+new value, and this app works as before when it is not there. Tests: `tests/test_voxling_key_ui.py`, `tests/test_voxling_service.py`.
+
+---
+
 ## 2026-12-26: The Mac preview brought up to 0.6.3, and what it does not paint over
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `27da7cf`, version 0.6.3, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
@@ -37,7 +64,7 @@ itself takes almost 3 seconds to give. It now has 20.
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `27da7cf`, version 0.6.3,
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `0f1e604`, version 0.6.4,
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.

@@ -38,6 +38,8 @@ _HERE = {
         N_("Choose API key to see the day it starts again. Manage subscription there has bigger plans."),  # tr: "API key" and "Manage subscription" are buttons; use their translations
     service.PROBLEMS["voxling_first_days"][1]:
         N_("Choose API key to see when the rest opens."),  # tr: "API key" is a button; use its translation. The rest of the month's allowance, which can be used after the first days
+    "To keep it, open Settings > Your key and press Manage subscription.":  # after the end of a cancelled plan (``service.error``)
+        N_("To keep it, choose API key and press Manage subscription."),  # tr: "it" is the user's plan, which they cancelled; "API key" and "Manage subscription" are buttons; use their translations
     branding.KEY[1]: N_("Choose API key to check your Voxling key."),  # tr: "API key" is a button; use its translation
     branding.ALLOWANCE[1]: N_("Choose API key to see the day it starts again."),  # tr: "API key" is a button; use its translation
 }
@@ -71,8 +73,8 @@ def cost(provider: str) -> str:
 
 
 def plan_words(store) -> str:
-    """The plan, how much of this month is used and when it starts again; or what is wrong. Already translated."""
-    from ..ui.spending_window import first_days_text, long_date_text, percent_text
+    """The plan, how much of this month is used and when it starts again or the plan ends; or what is wrong. Already translated."""
+    from ..ui.spending_window import first_days_text, percent_text, renewal_text
 
     shared = subscription.subscription()
     status, problem = shared.cached(store), shared.problem(store)
@@ -84,11 +86,8 @@ def plan_words(store) -> str:
     if not status.active:
         lines.append(tr("Your plan is not active, so Voxling can't work with this key. Manage subscription shows why."))
     lines.append(tr("{percent} of this month's allowance used", percent=percent_text(status.used_share)))
-    if status.resets_on:
-        lines.append(tr("Resets on {date}.", date=long_date_text(status.resets_on)))
-    first = first_days_text(status)  # how much can be used in the first days of a new plan, and when the rest opens
-    if first:
-        lines.append(first)
+    # When the month starts again or a cancelled plan ends; how much can be used in the first days of a new plan.
+    lines += [line for line in (renewal_text(status), first_days_text(status)) if line]
     side = "\u200f" if i18n.is_rtl() else ""  # a plan's name in Latin letters does not turn the line around
     return "\n".join(side + line for line in lines)
 

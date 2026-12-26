@@ -313,6 +313,32 @@ def test_the_first_days_of_a_plan_are_read_defensively(opens):
         assert service.problem({"error": odd}, 402).hint == "Settings > Your key shows when the rest opens."
 
 
+def test_the_end_of_a_cancelled_plan_is_read_defensively():
+    plan = {"plan": "Plus", "used_percent": 0, "resets_on": "2027-01-26", "active": True}
+    at = datetime(2027, 1, 26, 22, 31, 5, tzinfo=timezone.utc)
+    st = S.SubscriptionStatus.from_json({**plan, "ends_at": "2027-01-26T22:31:05.000Z"})
+    assert st.ends_at == at and st.last_month
+    assert not S.SubscriptionStatus.from_json({**plan, "ends_at": "2027-06-26T22:31:05.000Z"}).last_month, "months are left"
+    assert not S.SubscriptionStatus.from_json({**plan, "active": False, "ends_at": iso(at)}).last_month
+    for odd in (None, 0, 1800000000, "", "soon", [], {}, "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59Z"):
+        assert S.SubscriptionStatus.from_json({**plan, "ends_at": odd}) == S.SubscriptionStatus.from_json(plan), odd
+
+
+def test_a_refusal_in_the_last_month_of_a_cancelled_plan_names_its_end():
+    at = datetime(2027, 1, 26, 22, 31, 5, tzinfo=timezone.utc)
+    sub, base = S.use_source(None), dict(plan="Plus", used_share=1.0, resets_on=at.date())
+    try:
+        usual = service.PROBLEMS["voxling_allowance_used"][1]
+        for held, hint in ((None, usual), (S.SubscriptionStatus(**base), usual), (S.SubscriptionStatus(**base, ends_at=at + timedelta(days=90)), usual),
+                           (S.SubscriptionStatus(**base, ends_at=at),
+                            f"{service.plan_ends(at)} To keep it, open Settings > Your key and press Manage subscription.")):
+            if held is not None:
+                sub.remember("vox_" + "Test0000" * 5, held)
+            assert service.problem({"error": {"code": "voxling_allowance_used"}}, 402).hint == hint
+    finally:
+        S.use_source(None)
+
+
 def test_without_first_days_a_status_is_what_it_was():
     plan = {"plan": "Plus", "used_percent": 25, "resets_on": "2027-01-25", "active": True, "can_manage": True}
     st = S.SubscriptionStatus.from_json(plan)

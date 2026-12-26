@@ -90,6 +90,12 @@ class SubscriptionStatus:
     # Optional, from the backend: the share of the allowance each kind took (kind -> 0..1).
     by_kind: Mapping[str, float] = field(default_factory=dict)
     first_days: FirstDays | None = None  # only in the first days of a new plan
+    ends_at: datetime | None = None  # the plan was cancelled: it works until then and does not renew (UTC)
+
+    @property
+    def last_month(self) -> bool:
+        """The plan was cancelled and ends before its allowance would start again. (A plan paid by the year may have months left.)"""
+        return self.active and self.ends_at is not None and (self.resets_on is None or self.ends_at.date() <= self.resets_on)
 
     def held_back(self, now: datetime | None = None) -> FirstDays | None:
         """The first days while they last: a status that is held may be older than the moment the rest opened."""
@@ -111,7 +117,8 @@ class SubscriptionStatus:
         """The backend's reply (a dict) as a status; None when it is not one.
 
         ``{"plan": "...", "used_percent": 21, "resets_on": "2027-01-01", "active": true, "can_manage": true,
-        "by_kind": {"conversation": 0.4}}``, and in the first days of a new plan ``first_days`` (``FirstDays.from_json``)."""
+        "by_kind": {"conversation": 0.4}}``, and in the first days of a new plan ``first_days`` (``FirstDays.from_json``).
+        Once the plan was cancelled for later: ``"ends_at": "2027-01-01T09:30:00.000Z"``."""
         if not isinstance(data, dict):
             return None
         plan = data.get("plan")
@@ -128,7 +135,7 @@ class SubscriptionStatus:
         shares = {str(k)[:40]: min(1.0, _number(v)) for k, v in by_kind.items() if _number(v) > 0}
         return cls(plan=plan.strip()[:60], used_share=min(1.0, _number(data.get("used_percent")) / 100), resets_on=resets,
                    active=data.get("active", True) is not False, can_manage=data.get("can_manage") is True, by_kind=shares,
-                   first_days=FirstDays.from_json(data.get("first_days")))
+                   first_days=FirstDays.from_json(data.get("first_days")), ends_at=moment(data.get("ends_at")))
 
 
 def hours_left(status: SubscriptionStatus, share_per_hour: float | None) -> float | None:

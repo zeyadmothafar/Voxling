@@ -249,7 +249,7 @@ class SpendingPage:
 
     def _show_plan(self) -> None:
         """A subscriber's "So far": the plan and its allowance, never dollars."""
-        from .spending_window import KIND_TITLES, first_days_text, isolate, long_date_text, percent_text, plan_left_text
+        from .spending_window import KIND_TITLES, first_days_text, isolate, percent_text, plan_left_text, renewal_text
 
         st = self.status
         self.note.setText(tr("Shares of your plan's allowance, worked out from the record on this PC. "
@@ -267,10 +267,9 @@ class SpendingPage:
         self.allowance.set_value(st.used_share)
         self.allowance_words.setText(tr("{percent} of this month's allowance used", percent=percent_text(st.used_share)))  # tr: {percent} is a percentage such as 62%
         left = plan_left_text(st)
-        resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
         inactive = "" if st.active else tr("Your subscription isn't active, so paid conversations and tasks don't start. "
                                            "Manage subscription to start it again.")
-        self.allowance_left.setText(" ".join(x for x in (inactive, left, resets, first_days_text(st)) if x))
+        self.allowance_left.setText(" ".join(x for x in (inactive, left, renewal_text(st), first_days_text(st)) if x))
         try:
             kinds = R.report(R.this_month()).by_kind
         except Exception:

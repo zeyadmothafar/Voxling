@@ -338,3 +338,60 @@ def test_the_first_days_of_a_plan_are_told_with_the_time_the_rest_opens(cloud, q
     cloud.plan["first_days"]["opens_at"] = "2026-01-01T00:00:00Z"  # over: as for any other month
     subscription.subscription().refresh(store, force=True, wait=True)
     assert i18n.tr(service.PROBLEMS["voxling_first_days"][0]) not in plan.plan_words(store)
+
+
+KEEP = "To keep it, choose API key and press Manage subscription."
+
+
+@pytest.mark.parametrize("language", ["en", "ar", "es", "fr", "nl"])
+def test_a_cancelled_plan_says_when_it_ends_instead_of_when_it_resets(cloud, qt, language):
+    usual = datetime.fromisoformat(cloud.plan["resets_on"]).replace(tzinfo=timezone.utc)
+    ends = usual.replace(hour=9, minute=30)
+    i18n.set_language(language)
+    resets = i18n.tr("Resets on {date}.", date="|").split("|")[0]
+    end, until = i18n.tr(service.plan_ends(ends)), i18n.tr("Your key works until then.")
+    store = Keys(voxling=KEY)
+    cloud.plan = {**cloud.plan, "ends_at": ends.isoformat()}
+    dialog = plan.VoxlingKey(None, store)
+    wait_for(lambda: dialog.plan.text())
+    told = dialog.plan.text()
+    assert end in told and until in told and resets not in told and "Settings" not in told, told
+    assert language == "en" or "ends on" not in told
+    away(dialog)
+
+    def words(**changed):
+        cloud.plan = {**cloud.plan, **changed}
+        subscription.subscription().refresh(store, force=True, wait=True)
+        return plan.plan_words(store)
+
+    told = words(used_percent=100)  # the last month is used up
+    assert end in told and until not in told and resets not in told, told
+    told = words(active=False)  # over
+    assert end not in told and resets not in told, told
+    told = words(active=True, ends_at=(ends + timedelta(days=200)).isoformat())  # paid by the year: months are left
+    assert resets in told and i18n.tr(service.plan_ends(ends + timedelta(days=200))) in told and until in told, told
+    told = words(ends_at=None)  # the cancellation was taken back
+    assert resets in told and until not in told, told
+
+
+def test_a_refusal_in_the_last_month_of_a_cancelled_plan_names_the_macs_buttons(cloud, monkeypatch, qt):
+    ends = datetime.fromisoformat(cloud.plan["resets_on"]).replace(hour=9, minute=30, tzinfo=timezone.utc)
+    cloud.plan = {**cloud.plan, "used_percent": 100, "ends_at": ends.isoformat()}
+    subscription.subscription().refresh(Keys(voxling=KEY), force=True, wait=True)
+    cloud.refuse = "voxling_allowance_used"
+    said = []
+    for ask in (lambda: asyncio.run(guide.ask(KEY, "Hello", provider="voxling")),
+                lambda: generate.generate_image(KEY, "a boat", provider="voxling"),
+                lambda: asyncio.run(jobs.prepare_plan("tidy my desktop", "voxling", KEY, no_limits(), lambda: False))):
+        with pytest.raises(Exception) as error:
+            ask()
+        said.append(str(error.value))
+    said.append(next(text for kind, text in talk(KEY, "voxling", monkeypatch) if kind == "error"))
+    for text in said:
+        assert service.plan_ends(ends) in text and KEEP in text, text
+        assert "Settings > Your key" not in text and "starts again" not in text, text
+        for language in ("ar", "es", "fr", "nl"):
+            i18n.set_language(language)
+            shown = i18n.tr(text)
+            assert i18n.tr(service.plan_ends(ends)) in shown and i18n.tr(KEEP) in shown and i18n.tr(KEEP) != KEEP, shown
+        i18n.set_language("en")

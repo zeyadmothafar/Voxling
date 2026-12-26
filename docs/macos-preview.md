@@ -1,6 +1,6 @@
 # Voxling for Mac
 
-**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.3 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.4 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
 **What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
@@ -34,7 +34,7 @@
 | Creating images | Works | Preview first, then save as PNG. |
 | App connections (Todoist, Notion, Jira and Confluence, Linear, GitHub) | Works differently | Reading only, one reviewed request at a time. No custom servers. |
 | Both kinds of Google key, free and paid keys explained | Works | Kept in macOS Keychain. |
-| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan, how much of the month is used and, in the first days of a new plan, how much can be used for now and when the rest opens. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
+| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan, how much of the month is used and, in the first days of a new plan, how much can be used for now and when the rest opens. For a cancelled plan it shows the day and time the plan ends. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
 | Damaged settings file restored from its copy | Works | Voxling says so when it starts. |
 | Daily and monthly spending limits | Works | Saved between starts. They count for keys of your own. A Voxling plan has its monthly allowance instead. |
 | Interface in English, Arabic, Spanish, French and Dutch | Works | The same catalogues as Windows. Commands are recognized in fewer forms than on Windows. |
