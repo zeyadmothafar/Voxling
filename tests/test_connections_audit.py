@@ -409,3 +409,21 @@ def test_a_step_may_wait_for_a_ready_made_assistant():
             assert workflows.app_connected("grok-build") is on, state
         finally:
             M.install(None)
+
+
+# --------------------------------------------------------------------------- 6. a read is not an unconfirmed change
+
+@pytest.mark.parametrize("call,args", [("mcp.shop.search_pages", {}),
+                                       (CALL_SKILL, {"app": "shop", "tool": "search_pages", "args": {}})])
+def test_reading_from_a_connected_app_leaves_nothing_to_confirm(call, args):
+    from voxling.brain.receipt import CURRENT
+
+    noted = []
+    ledger = SimpleNamespace(skill=lambda *a, read_only=False, **k: noted.append(read_only))
+    token = CURRENT.set(ledger)
+    try:
+        r = SkillRunner(Settings(), registry=make_skills(StandIn(tool("search_pages"))))
+        out = run(r.call(call, args, mode="background"))
+    finally:
+        CURRENT.reset(token)
+    assert out["ok"] and "unconfirmed" not in out["data"] and noted == [True]

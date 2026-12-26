@@ -128,7 +128,7 @@ class McpToolSkill:
         if outcome.get("is_error"):
             return SkillResult(False, summary, data, error=fmt("{app} could not do that.", app=f.app))  # tr: why a step did not work; {app} is an app such as Notion
         if policy.classify(f) == "read":
-            return SkillResult(True, summary, data)
+            return SkillResult(True, summary, data, read_only=True)  # it changed nothing: nothing to confirm
         # A change made in the app's own service: its reply, sent after the change was made, is the read-back.
         return SkillResult(True, summary, data, verified=True, seen=f"{f.app} confirmed it in its reply")
 
