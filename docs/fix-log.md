@@ -13,9 +13,28 @@ updated.
 
 ---
 
+## 2026-12-26: Connected apps: protected steps, tool names, and staying connected
+Status: Fixed. Merged into `main` on 26 Dec; same suite run as the entry below. No real app, assistant or sign-in was tried.
+
+**Seen.** An outside review, checked against the code, and a second look by a reviewer of our own:
+- With "Allow everything" on, a connected app's tool run through `mcp.call` skipped the questions that are promised for payments,
+  deleting and sending card numbers or files. The same tool called directly did ask.
+- A tool's name decides whether it may run without a question, and names such as `execute_query`, `update_status` or `fetch_password`
+  were taken for plain reading when a server gave no hints.
+- After a short spell offline a connected app stayed "not connected" until Settings was opened or Voxling restarted.
+- Every connected tool's description went into each longer job, which cost money and gave a server's text a way to steer the job.
+- A typed "do" line or a workflow could not name a connected app's skill, and every read from a connected app was marked "not confirmed".
+- A ready-made command-line assistant ran without a question even when asked about a file, or after its arguments were edited.
+
+**Changed.** `mcp.call` is judged by the tool it runs, at any depth of its arguments. Tool names are judged by their own first word, a
+secret word with a reading verb is refused, and a "destructive" mark always means delete. A dropped connection keeps its tool list,
+retries every 1 to 5 minutes and reconnects on the next call. A longer job gets only the two general tools and the assistants. Skill
+names of three parts are accepted in "do" lines and workflows. Asking an assistant about a named file asks first. Details are in
+`docs/connections.md`. Tests: `tests/test_connections_audit.py`.
+
 ## 2026-12-26: What Voxling says about where your data goes, app rules, and two wrong costs
-Status: Fixed on the branch of its session, not merged yet. Each part has tests that fail before and pass after. Not tried in the
-running app.
+Status: Fixed. Merged into `main` on 26 Dec together with the connected-apps fixes; the whole suite on the merged code: 17,913 passed,
+47 skipped, 1 failed under load (a settings-file timing test that passes alone). Not tried in the running app.
 
 **Seen.** An outside review ran Voxling's own functions with made-up inputs and found:
 - a request of several steps in a conversation went to a Google model whenever a Gemini key was saved, whichever service was chosen;
