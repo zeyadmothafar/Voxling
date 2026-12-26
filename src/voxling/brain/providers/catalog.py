@@ -61,6 +61,7 @@ CATALOG: tuple[ProviderInfo, ...] = (
             "openai/gpt-6.1-terra",
             "google/gemini-4-hydrogen",
         ),
+        supports_stt=True,
         note=N_("One key for models from many companies."),
     ),
     ProviderInfo(

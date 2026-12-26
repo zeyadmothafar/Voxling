@@ -6,6 +6,7 @@ Specs (``Settings.stt``):
                                saved key that can, else the local model, else nothing
   openai:<model>               OpenAI /audio/transcriptions      (default gpt-4o-mini-transcribe)
   groq:<model>                 Groq, same wire format             (default whisper-large-v3-turbo)
+  openrouter:<model>           OpenRouter, same wire format       (default openai/whisper-large-v3)
   openai-compatible:<model>    your own server, base URL from settings.base_urls
   gemini:<model>               Gemini generateContent with inline WAV (default gemini-3.5-flash-lite)
   local:<size>                 faster-whisper on this PC (optional add-on, default small)
@@ -34,6 +35,7 @@ from typing import Any
 
 import httpx
 
+from ..brain.live.voice_parts import HEAR_MODELS, OPENROUTER_BASE  # light: it loads this module only when used
 from ..core.config import Settings
 from ..core.text import N_, fmt, join, marked
 from ..core.types import STT, ProviderError, SecretStore
@@ -44,6 +46,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "openai": "gpt-4o-mini-transcribe",
     "groq": "whisper-large-v3-turbo",
     "gemini": "gemini-3.5-flash-lite",
+    "openrouter": HEAR_MODELS["openrouter"],  # the one a conversation hears with
     "openai-compatible": "whisper-1",
     "local": "small",
 }
@@ -51,17 +54,19 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
     "groq": "https://api.groq.com/openai/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    "openrouter": OPENROUTER_BASE,
 }
 LABELS: dict[str, str] = {
     "openai": "OpenAI",
     "groq": "Groq",
     "gemini": "Gemini",
+    "openrouter": "OpenRouter",
     "openai-compatible": N_("your speech server"),  # tr: stands in for the name of a speech service inside a sentence
     "local": N_("the local voice model"),  # tr: stands in for the name of a speech service inside a sentence
 }
 # Vendors whose planner key can also transcribe, and the order `auto` tries saved keys in.
-KEY_VENDORS: tuple[str, ...] = ("openai", "gemini", "groq")
-AUTO_ORDER: tuple[str, ...] = ("openai", "groq", "gemini")
+KEY_VENDORS: tuple[str, ...] = ("openai", "gemini", "groq", "openrouter")
+AUTO_ORDER: tuple[str, ...] = ("openai", "groq", "gemini", "openrouter")
 
 # OpenAI retires its older transcription models on 26 Feb 2027 and names
 # gpt-transcribe as the replacement. When the service says a model is gone we
@@ -73,7 +78,7 @@ OPENAI_SUCCESSORS: dict[str, str] = {
 }
 
 NEEDS_SOMETHING = N_(
-    "To talk to Voxling, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one."
+    "To talk to Voxling, add an OpenAI, Gemini, Groq or OpenRouter key in Settings > Your key. Typing works without one."
 )  # tr: a status line in Settings > Voice and setup
 LOCAL_MISSING = N_("The local voice add-on is not installed.")  # tr: an error, or a status line in Settings > Voice
 LOCAL_HINT = N_("Install it with: pip install voxling[local-voice]")  # tr: keep the command "pip install voxling[local-voice]" as it is
@@ -249,11 +254,11 @@ def _http_error(label: str, model: str, resp: httpx.Response, key: str) -> Provi
             fmt("The recording is too long for {service}.", service=service), status=status,
             hint=N_("Say it in a shorter take."),
         )
-    if status == 429:
+    if status in (402, 429):  # 402: OpenRouter's answer when the prepaid credit is used up
         return ProviderError(
             fmt("{service} is rate limiting this key, or it is out of credit.", service=service),
             status=status,
-            retryable=True,
+            retryable=status == 429,
             hint=fmt("Wait a moment and try again, or check your {service} plan and billing.", service=service),
         )
     if status >= 500:
@@ -306,7 +311,7 @@ async def _post(client: httpx.AsyncClient, url: str, label: str, *, key: str = "
 
 
 class OpenAITranscription:
-    """OpenAI, Groq and OpenAI-compatible servers: POST {base}/audio/transcriptions."""
+    """OpenAI, Groq, OpenRouter and OpenAI-compatible servers: POST {base}/audio/transcriptions."""
 
     def __init__(
         self,

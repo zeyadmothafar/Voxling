@@ -3010,6 +3010,27 @@ def test_the_voice_page_follows_the_provider_and_keys(app, ctx, keep, monkeypatc
     assert win.tts_engine.findData("openai") >= 0
 
 
+def test_the_voice_page_offers_a_saved_openrouter_key(app, ctx, keep, monkeypatch):
+    import voxling.voice.stt as stt
+
+    monkeypatch.setattr(stt, "local_available", lambda: False)
+    ctx.settings.provider = "anthropic:claude-opus-5-5"
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("voice")
+    assert win.stt.findData("openrouter:openai/whisper-large-v3") < 0, "no key is saved"
+    assert "OpenRouter key" in win.stt_status.text.text()  # one of the keys to add
+    ctx.secrets.set("openrouter", "sk-or-saved-openrouter-key")
+    win.refresh()
+    win.open_page("models")
+    win.open_page("voice")
+    assert "OpenRouter" in win.stt.itemText(0) and win.stt_status.text.text() == "Voice uses your OpenRouter key."
+    row = win.stt.findData("openrouter:openai/whisper-large-v3")
+    assert row > 0 and win.stt.itemText(row) == "OpenRouter (uses your OpenRouter key)"
+    win.stt.setCurrentIndex(row)
+    assert ctx.settings.stt == "openrouter:openai/whisper-large-v3"
+
+
 # --------------------------------------------------------------------------- reading answers aloud
 
 
