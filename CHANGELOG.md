@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-26
+
 ### Added
 
 - **Voxling says what you can use in the first days of a new plan.** In those

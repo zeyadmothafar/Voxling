@@ -45,9 +45,9 @@ def test_the_commit_is_read_from_a_worktree(tmp_path):
 
 
 @pytest.mark.parametrize("installed, commit, shown", [
-    (True, "", "Version 0.6.2"),
-    (False, "fce9377", "Version 0.6.2 · Test version (fce9377)"),
-    (False, "", "Version 0.6.2 · Test version"),  # the code without git, such as a download of the repository
+    (True, "", "Version 0.6.3"),
+    (False, "fce9377", "Version 0.6.3 · Test version (fce9377)"),
+    (False, "", "Version 0.6.3 · Test version"),  # the code without git, such as a download of the repository
 ])
 def test_settings_and_the_tray_say_which_voxling_runs(monkeypatch, installed, commit, shown):
     from voxling.ui import tray
@@ -55,7 +55,7 @@ def test_settings_and_the_tray_say_which_voxling_runs(monkeypatch, installed, co
 
     monkeypatch.setattr(frozen, "is_frozen", lambda: installed)
     monkeypatch.setattr(frozen, "source_revision", lambda: commit)
-    assert W.version_text("0.6.2") == shown
+    assert W.version_text("0.6.3") == shown
     icon = SimpleNamespace(_state_text=lambda: "Voxling: done.")
     tip = tray.Tray.tooltip(icon)
     assert tip == "Voxling: done." if installed else tip.endswith("\n" + W.test_version_text())
