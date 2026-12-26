@@ -1291,7 +1291,9 @@ class SafetyGate:
         if risk == "system":
             if cmd.verb == "open" and opens_remote(cmd.text):
                 return _allow_all.CREDENTIALS  # opening a share sends your Windows sign-in to that computer
-            return ""
+            found = opening(cmd, seen.element, seen.window, seen.recent_text, seen.held, seen.terminal)
+            targets = [cmd.text] if cmd.verb == "open" else list(found.texts) if found is not None else []
+            return _allow_all.INSTALLS if any(_allow_all.installs(t) for t in targets) else ""
         return _allow_all.UNCLEAR
 
     def _protected_area(self, cmd: Command, seen: _Seen, target: WindowInfo | None) -> str:
@@ -1301,6 +1303,8 @@ class SafetyGate:
         verb = cmd.verb
         if verb == "open":
             found = _allow_all.open_category(cmd.text)
+            if not found and not opens_remote(cmd.text) and re.search(r"[\\/%]|\s-|\.[a-z]", cmd.text, re.I) and _scheme(cmd.text) not in ("http", "https"):
+                found = _allow_all.command_category(cmd.text)  # a command line ("cmd /c del ..."), not an app's name
             if not found and seen.resolved:
                 kind, value, display = (tuple(str(p or "") for p in seen.resolved) + ("", "", ""))[:3]
                 found = (_allow_all.open_category(value) or _allow_all.open_category(display)
@@ -1308,6 +1312,9 @@ class SafetyGate:
             return found
         if verb not in _AREA_VERBS:
             return ""
+        found = self._run_line_category(cmd, seen)
+        if found:
+            return found
         for window in (seen.window, target):
             found = _allow_all.window_category(window)
             if found:
@@ -1341,6 +1348,21 @@ class SafetyGate:
                 return found if leaves else ""
             return found
         return ""
+
+    @staticmethod
+    def _run_line_category(cmd: Command, seen: _Seen) -> str:
+        """The protected area of the command line that this Enter (or a line break in typed text) submits in the Run
+        dialog, Start or a file manager's address bar: judged by the rules for a command."""
+        if not types_into_shell(seen.window, seen.element, seen.terminal) and _app(seen.window) not in FILE_MANAGERS:
+            return ""
+        lines: list[str] = []
+        if cmd.verb == "type":
+            lines = _submitted_lines(seen.recent_text, cmd.text)
+        elif cmd.verb in ("press", "hold") and "enter" in {base_modifier(k) or k for k in cmd.keys} | seen.held:
+            lines = [_current_line(seen.recent_text)]
+            if seen.element is not None and seen.element.role in ("field", "edit", "combobox"):
+                lines.append(str(seen.element.value or ""))
+        return next(filter(None, (_allow_all.command_category(line) for line in lines)), "")
 
     @staticmethod
     def _runs_in_terminal(cmd: Command, seen: _Seen) -> bool:
@@ -1621,7 +1643,7 @@ _ENTER_STARTS_TOOL = Verdict(
 _AREA_VERBS = frozenset({"click", "double", "drag", "focus", "type", "press", "hold", "release"})
 _FIELD_ROLES = frozenset({"field", "edit"})
 _RISK_OF = {"money": "pay", "credentials": "credentials", "sensitive": "send", "security": "system",
-            "unclear": "system"}
+            "installs": "install", "power": "system", "unclear": "system"}
 
 from . import allow_all as _allow_all  # noqa: E402  (at the end: allow_all reads this module lazily)
 from . import guest_field as _guest_field  # noqa: E402
