@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -39,7 +39,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import private, spending, spending_report as R, subscription as S
+from ..core import private, service, spending, spending_report as R, subscription as S
+from ..core.date_words import MONTHS, date_words
 from . import glass, theme
 from . import shell_glass as SG
 from . import widgets as W
@@ -48,8 +49,6 @@ from .i18n import N_, tr, tr_n
 log = logging.getLogger("voxling.ui.spending_window")
 
 TOP_CONVERSATIONS = 5
-_MONTHS_LONG = (N_("January"), N_("February"), N_("March"), N_("April"), N_("May"), N_("June"),  # tr: a month's full name, as in "December 2026"
-                N_("July"), N_("August"), N_("September"), N_("October"), N_("November"), N_("December"))  # tr: a month's full name
 _MONTHS_SHORT = (N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"),  # tr: short month name in a date
                  N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec"))  # tr: short month name in a date
 # What each kind is called on its own line (capitalised), as in "Conversations 70%".
@@ -103,13 +102,12 @@ def day_text(d: date) -> str:
 
 
 def long_date_text(d: date) -> str:
-    return tr("{day} {month} {year}", day=d.day, month=tr(_MONTHS_LONG[d.month - 1]),
-              year=d.year)  # tr: an older date such as "3 Jan 2025": order it as your language does
+    return tr(date_words(d))
 
 
 def month_text(month: str) -> str:
     year, mon = (int(x) for x in month.split("-"))
-    return tr("{month} {year}", month=tr(_MONTHS_LONG[mon - 1]), year=year)  # tr: a month and its year, such as "December 2026"
+    return tr("{month} {year}", month=tr(MONTHS[mon - 1]), year=year)  # tr: a month and its year, such as "December 2026"
 
 
 def length_text(seconds: float) -> str:
@@ -132,6 +130,24 @@ def hours_left_text(hours: float | None) -> str:
     n = int(math.floor(hours)) if hours < 10 else int(round(hours))
     return tr_n("About {n} hour of conversation left at your usual pace.",  # tr: a subscriber's allowance; {n} is a whole number of hours
                 "About {n} hours of conversation left at your usual pace.", n)
+
+
+def plan_left_text(status: S.SubscriptionStatus, folder: Path | None = None, now: float | None = None) -> str:
+    """How long the rest lasts; nothing while the part for the first days is used up, when none of the rest can be used."""
+    first = status.held_back(None if now is None else datetime.fromtimestamp(now, timezone.utc))
+    return "" if first is not None and first.used_up else hours_left_text(plan_hours_left(status, folder, now))
+
+
+def first_days_text(status: S.SubscriptionStatus, now: float | None = None) -> str:
+    """In the first days of a new plan: how much of the month can be used for now, and when the rest opens. Else ""."""
+    first = status.held_back(None if now is None else datetime.fromtimestamp(now, timezone.utc))
+    if first is None or status.used_share >= 1:  # the month itself is used up: nothing opens then
+        return ""
+    opens = tr(service.rest_opens(first.opens_at))
+    if first.used_up:
+        return " ".join((tr(service.PROBLEMS["voxling_first_days"][0]), opens))
+    return " ".join((tr("In the first days of your plan you can use up to {percent} of the month's allowance.",  # tr: a new subscription; {percent} is a percentage such as 30%
+                        percent=percent_text(first.share)), opens))
 
 
 def pace(folder: Path | None = None, now: float | None = None) -> float | None:
@@ -849,9 +865,10 @@ class SpendingWindow(W.Window):
                 self.meter.set_value(st.used_share)
                 self.meter.setAccessibleName(tr("This month's allowance used"))
                 self.meter_words.setText(tr("{percent} of this month's allowance used", percent=percent_text(st.used_share)))  # tr: {percent} is a percentage such as 62%
-                left = hours_left_text(plan_hours_left(st, self._folder(), now))
+                left = plan_left_text(st, self._folder(), now)
                 resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
-                self.left_words.setText(" ".join(x for x in (left, resets) if x))
+                first = first_days_text(st, now)
+                self.left_words.setText(" ".join(x for x in (left, resets, first) if x))
                 self._manage_holder.setVisible(st.can_manage)
                 if not st.active:
                     notices.insert(0, tr("Your subscription isn't active, so paid conversations and tasks don't start. "

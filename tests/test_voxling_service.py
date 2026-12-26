@@ -6,6 +6,7 @@ import json
 import logging
 import logging.config
 import re
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -38,7 +39,8 @@ def fake(running, monkeypatch):
     running.seen.clear()
     running.bodies.clear()
     running.refuse, running.close_with, running.page, running.emails = "", None, None, 0
-    running.plan = {**running.plan, "used_percent": 25, "active": True}
+    running.opens_at = ""
+    running.plan = {**{k: v for k, v in running.plan.items() if k != "first_days"}, "used_percent": 25, "active": True}
     real = socket.getaddrinfo
 
     def only_here(host, *args, **kw):
@@ -237,6 +239,95 @@ def test_an_answer_of_another_service_is_not_taken_for_the_services_own():
     assert service.closed(1011, "internal") is None and service.closed(None) is None
 
 
+# --------------------------------------------------------------------------- the first days of a new plan
+
+FIRST = service.PROBLEMS["voxling_first_days"][0]
+
+
+def iso(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def said_on(at: datetime) -> str:
+    """What this PC's clock shows then, worked out apart from the app's own words for it."""
+    here = at.astimezone()
+    return f"The rest opens on {here.day} {here.strftime('%B')} {here.year} at {here.hour:02}:{here.minute:02}."
+
+
+@pytest.fixture
+def opens():
+    return datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(days=2)
+
+
+@pytest.mark.parametrize("name", list(calls))
+def test_a_refusal_in_the_first_days_says_when_the_rest_opens(fake, opens, name):
+    fake.refuse, fake.opens_at = "voxling_first_days", iso(opens)
+    with pytest.raises(Exception) as caught:
+        run(calls[name](*views(fake.url)))
+    err = caught.value
+    said = f"{err} {getattr(err, 'hint', '')}"
+    first = "Voxling can't make more pictures in the first days of your plan." if name == "picture" else FIRST
+    assert first in said and said_on(opens) in said, said
+    assert not re.search(r"voxling_|Google|Gemini|quota|billing|credit|\b40[0-9]\b|\$", said), said
+    if name != "speaking":
+        paid = [p for m, p, _k in fake.seen if m in ("POST", "LIVE")]
+        assert len(paid) == 1, "it is not asked again"
+
+
+@pytest.mark.parametrize("held", ["in its first days", "nothing known", "opened since"])
+def test_a_conversation_that_ends_in_the_first_days_takes_the_date_from_the_plan(fake, opens, held):
+    settings, secrets = views(fake.url)
+    if held != "nothing known":
+        at = opens if held == "in its first days" else opens - timedelta(days=9)
+        fake.plan = {**fake.plan, "first_days": {"share_percent": 30, "used_percent": 90, "opens_at": iso(at)}}
+        S.subscription().refresh(secrets, wait=True)
+    fake.close_with = (4405, "voxling_first_days" if held != "nothing known" else "")  # the reason may get lost on the way
+
+    async def main():
+        from voxling.brain.live.engines import make_conversation_backend
+
+        backend = make_conversation_backend(settings, secrets)
+        await backend.connect("Be kind.", [])
+        await backend.send_text("Hello")
+        return [e async for e in backend.events()]
+
+    events = run(main())
+    errors = [e for e in events if e.kind == "error"]
+    assert len(errors) == 1 and not errors[0].retryable and errors[0].text == FIRST
+    assert errors[0].hint == (said_on(opens) if held == "in its first days" else "Settings > Your key shows when the rest opens.")
+    assert events[-1].kind == "closed" and [m for m, _p, _k in fake.seen].count("LIVE") == 1, "it does not come back"
+
+
+def test_the_first_days_of_a_plan_are_read_defensively(opens):
+    plan = {"plan": "Plus", "used_percent": 19, "active": True}
+    st = S.SubscriptionStatus.from_json({**plan, "first_days": {"share_percent": 30, "used_percent": 63, "opens_at": iso(opens)}})
+    first = st.held_back()
+    assert (first.share, first.used_share, first.opens_at, first.used_up) == (0.3, 0.63, opens, False)
+    assert st.held_back(opens - timedelta(seconds=1)) and st.held_back(opens) is None, "over the moment the rest opens"
+    whole = {"share_percent": 30, "used_percent": 63, "opens_at": iso(opens)}
+    for odd in (None, [], "soon", {}, {**whole, "opens_at": "soon"}, {**whole, "opens_at": 5}, {**whole, "opens_at": "0001-01-01T00:00:00+14:00"},
+                {**whole, "opens_at": "9999-12-31T23:59:59Z"}, {**whole, "share_percent": float("nan")}, {**whole, "share_percent": 0}):
+        st = S.SubscriptionStatus.from_json({**plan, "first_days": odd})
+        assert st.plan == "Plus" and st.first_days is None and st.held_back() is None, odd
+    for odd in ({"code": "voxling_first_days", "opens_at": x} for x in (None, 7, "", "9999-12-31T23:59:59Z")):
+        assert service.problem({"error": odd}, 402).hint == "Settings > Your key shows when the rest opens."
+
+
+def test_without_first_days_a_status_is_what_it_was():
+    plan = {"plan": "Plus", "used_percent": 25, "resets_on": "2027-01-25", "active": True, "can_manage": True}
+    st = S.SubscriptionStatus.from_json(plan)
+    assert st == S.SubscriptionStatus("Plus", 0.25, datetime(2027, 1, 25).date(), True, True) and st.held_back() is None
+
+
+def test_a_moment_is_told_on_the_users_clock_and_never_too_early():
+    from voxling.core.date_words import moment_words
+
+    at = datetime(2026, 12, 31, 22, 30, tzinfo=timezone.utc)
+    assert moment_words(at, timezone(timedelta(hours=2))) == "1 January 2027 at 00:30"
+    assert moment_words(at, timezone(timedelta(hours=-5))) == "31 December 2026 at 17:30"
+    assert moment_words(at.replace(second=1), timezone.utc) == "31 December 2026 at 22:31"
+
+
 # --------------------------------------------------------------------------- the plan
 
 
@@ -265,9 +356,11 @@ def test_a_refusal_makes_the_next_look_at_the_plan_a_fresh_one(fake):
     fake.plan = {**fake.plan, "used_percent": 100}
     plan.refresh(secrets, wait=True)
     assert plan.cached(secrets).used_percent == 25, "five minutes old at most"
-    service.error("voxling_allowance_used")
-    plan.refresh(secrets, wait=True)
-    assert plan.cached(secrets).used_percent == 100
+    for code, used in (("voxling_allowance_used", 100), ("voxling_first_days", 30)):
+        fake.plan = {**fake.plan, "used_percent": used}
+        service.error(code)
+        plan.refresh(secrets, wait=True)
+        assert plan.cached(secrets).used_percent == used
 
 
 def test_checking_a_key(fake):

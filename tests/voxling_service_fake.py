@@ -20,7 +20,7 @@ KEY = "vox_" + "Test0000" * 5  # the shape of a Voxling key; it opens nothing
 PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
 PCM = bytes([0, 16]) * 16000  # one second at 16 kHz, loud enough not to be trimmed as silence
 LIVE_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-STATUS = {"voxling_key_unknown": 401, "voxling_key_inactive": 403, "voxling_allowance_used": 402, "voxling_too_fast": 429,
+STATUS = {"voxling_key_unknown": 401, "voxling_key_inactive": 403, "voxling_allowance_used": 402, "voxling_first_days": 402, "voxling_too_fast": 429,
           "voxling_too_many_live": 429, "voxling_too_large": 413, "voxling_not_offered": 400, "voxling_not_found": 404,
           "voxling_video": 400, "voxling_video_long": 400, "voxling_busy": 503}
 
@@ -29,6 +29,7 @@ class FakeService:
     def __init__(self) -> None:
         self.seen: list[tuple[str, str, str]] = []  # (method, path, key)
         self.refuse = ""  # a code: every paid call is refused with it
+        self.opens_at = ""  # said with a refusal
         self.page: tuple[int, str, str] | None = None  # (status, body, where to): what something in between answers instead
         self.bodies: list[str] = []  # what was sent with each call, as text
         self.emails = 0  # how often the links were emailed
@@ -84,9 +85,9 @@ class FakeService:
         await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", kind.encode())]})
         await send({"type": "http.response.body", "body": b"" if scope["method"] == "HEAD" else data})
 
-    @staticmethod
-    def _refusal(code: str) -> tuple[int, Any, str]:
-        return STATUS[code], {"error": {"code": code, "status": code.upper(), "message": "No."}}, "application/json"
+    def _refusal(self, code: str) -> tuple[int, Any, str]:
+        when = {"opens_at": self.opens_at} if self.opens_at else {}
+        return STATUS[code], {"error": {"code": code, "status": code.upper(), "message": "No.", **when}}, "application/json"
 
     def _answer(self, method: str, path: str, key: str, body: dict) -> tuple[int, Any, str]:
         js = "application/json"
