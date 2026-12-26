@@ -43,7 +43,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ..core import save_place
+from ..core import addresses, save_place
 from ..core.text import N_, fmt, join
 from . import chart_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
@@ -594,6 +594,20 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
 # --------------------------------------------------------------------------- the runner
 
 
+def _addresses(args: dict) -> list[str]:
+    """The web addresses a call was given: its ``url`` and ``urls``, and any other argument that is one."""
+    found: list[str] = []
+    for key, value in args.items() if isinstance(args, dict) else ():
+        for item in value if isinstance(value, list) else [value]:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            if key in ("url", "urls"):
+                found += [u for u in re.split(r"[\s,]+(?=https?:)|\s+", item.strip()) if u]
+            elif key in ("name", "path", "app", "target") and item.strip().lower().startswith(("http:", "https:")):
+                found.append(item.strip())
+    return found
+
+
 def _where(exc: BaseException) -> str:
     """``file.py:123`` of the innermost frame: enough to find a bug, nothing about the call."""
     try:
@@ -928,6 +942,8 @@ class SkillRunner:
         self.charts: list[dict[str, Any]] = []
         # The pages and tabs web.open opened in this conversation (``SkillContext.opened_tabs``).
         self.opened_tabs: dict = {}
+        # What was read in this conversation and the addresses found in it (``address_question``).
+        self.trail = addresses.Trail()
         # The calls of the latest request that worked and read themselves back (``_repeat_done``).
         self._worked: dict[tuple[str, str], tuple[DraftTracker, dict, dict]] = {}
 
@@ -1149,6 +1165,7 @@ class SkillRunner:
             used = args if info["args"] is None else info["args"]
             self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
             self._note_did(str(out.get("skill") or name or ""), parse_args_text(used)[0], out)
+            self._note_read(str(out.get("skill") or name or ""), parse_args_text(used)[0], out)
             self._count_note(name, out, parse_args_text(used)[0])
             return out
         except asyncio.CancelledError:
@@ -1601,6 +1618,9 @@ class SkillRunner:
             return self._refuse(name, "-", OFF, "Background skills are turned off in Settings > Safety. "
                                 "Do it on the screen instead, or tell the user they can turn them on.", OFF_ERROR)
         skill = self._skill(name)
+        if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None \
+                and mode in ("background", "drive") and await _reach_app(name.split(".")[1]):
+            skill = self._skill(name)
         if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None:
             from ..connections.skills import NOT_CONNECTED
 
@@ -1818,6 +1838,10 @@ class SkillRunner:
 
         what = self.describe(name, args)
         risk = self._risk(skill, args, ctx)
+        if risk.level == "safe" and not _NESTED.get():  # (a whole job's own steps use the addresses it found)
+            why = next(filter(None, (self.address_question(u) for u in _addresses(args))), "")
+            if why:
+                risk = Risk("confirm", why, "privacy")
         # The user's own limits (one shared window, Settings > Apps) come before the skill's risk.
         limit = self._limits(name, args, mode)
         limit_asks = limit.decision == "confirm" and risk.level != "deny"
@@ -1855,7 +1879,7 @@ class SkillRunner:
                     from ..core.allow_all import note
 
                     risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
-                                risk.kind)
+                                risk.kind, risk.spoken)
                 answer = await self._ask(skill, name, what, risk, confirm, args)
                 if answer is not True:
                     return answer
@@ -2378,6 +2402,16 @@ class SkillRunner:
         asked = str(args.get("service") or "")
         return name != "web.mail_draft" or not asked or not service or asked == service
 
+    def _note_read(self, name: str, args: dict | None, out: dict) -> None:
+        """Keep what this call read, and the addresses it found, for ``address_question``."""
+        skill = self.registry.get(name)
+        finds = name.startswith("web.") or getattr(skill, "facts", None) is not None
+        self.trail.note_call(args, out, finds=finds)
+
+    def address_question(self, url: str) -> str:
+        """Why to ask before opening or fetching this address (``core.addresses``), or ""."""
+        return addresses.question(url, self.lines or (getattr(self.drafts, "request", "") or "",), self.trail)
+
     def _risk(self, skill: Skill, args: dict, ctx: SkillContext) -> Risk:
         """The skill's own verdict. A skill whose risk check fails is asked about, never run blind."""
         try:
@@ -2430,7 +2464,9 @@ class SkillRunner:
         from ..core.allow_all import skill_category
 
         try:
-            return skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
+            called = getattr(skill, "called", None)  # mcp.call: the tool it runs, judged as a direct call to it is
+            facts, args = called(args) if callable(called) else (getattr(skill, "facts", None), args)
+            return skill_category(name, args, risk.kind, facts=facts)
         except Exception as exc:  # a check that fails asks
             log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
             return "unclear"
@@ -2445,6 +2481,12 @@ class SkillRunner:
             "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
             "x": None, "y": None, "skill": name,
         }
+        if risk.spoken:
+            request["say"] = risk.spoken
+        try:
+            request["cut"] = len(" ".join(str(skill.describe(args or {})).split())) > len(what)  # not all of it is shown
+        except Exception:  # noqa: BLE001 - its sentence could not be made: it is not told whole
+            request["cut"] = True
         from ..core import guest_card
 
         card = getattr(skill, "card", None)
@@ -2471,6 +2513,8 @@ class SkillRunner:
         if limit is None:
             usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30))
             limit = guest_card.seconds(request, usual) + 5.0  # a card with a box to type in waits longer
+            if not request.get("card"):
+                limit += guest_card.SPOKEN_S  # in a conversation it may be said aloud first (``brain.live.app_voice``)
         token = str((request.get("card") or {}).get("token") or "")  # what was typed on a card nobody said yes to is dropped
         try:
             approved = await asyncio.wait_for(confirm(request), limit)
@@ -2769,6 +2813,18 @@ def _connected_skills() -> dict[str, Skill]:
     except Exception as exc:  # noqa: BLE001 - connections must never take the built-in skills down
         log.warning("connected apps' tools could not be listed: %s", type(exc).__name__)
         return {}
+
+
+async def _reach_app(app: str) -> bool:
+    """A connected app Voxling could not reach since it started, so its tools are not known: one try now."""
+    try:
+        from ..connections.manager import current
+
+        reach = getattr(current(), "reach", None)
+        return bool(await reach(app)) if callable(reach) else False
+    except Exception as exc:  # noqa: BLE001 - it stays "not connected"
+        log.warning("connecting an app for a call failed: %s", type(exc).__name__)
+        return False
 
 
 def short_result(out: dict, limit: int | None = None) -> str:

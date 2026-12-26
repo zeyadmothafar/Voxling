@@ -34,6 +34,7 @@ from typing import Any, AsyncIterator, Sequence
 import anthropic
 from anthropic import AsyncAnthropic
 
+from ...core import private
 from ...core.text import N_, fmt, join
 from ...core.types import ChatMessage, ProviderError, Usage
 from .base import (
@@ -188,10 +189,12 @@ def _fingerprint(key: str) -> str:
 class _NoRedirects(anthropic.DefaultAsyncHttpxClient):  # type: ignore[misc,valid-type]
     """The SDK's own HTTP client, minus redirects. A 307/308 to another host resends the
     whole request, screenshots included, and httpx only drops ``Authorization`` on the way
-    (an ``x-api-key`` header would go along). The API never redirects; one is an error."""
+    (an ``x-api-key`` header would go along). The API never redirects; one is an error.
+    In "On this PC only" nothing leaves through it, as with every other provider's client."""
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs["follow_redirects"] = False
+        kwargs.setdefault("event_hooks", {"request": [private.httpx_guard]})
         super().__init__(**kwargs)
 
     def __del__(self) -> None:  # as the SDK's default client: close when dropped
@@ -234,6 +237,13 @@ async def close_shared_clients() -> None:
             await client.close()
         except Exception:
             pass
+
+
+def _unreachable(exc: Any) -> ProviderError:
+    if isinstance(exc.__cause__, private.CloudBlocked):  # the guard of "On this PC only", as the SDK wraps it
+        return private.CloudBlocked()
+    return make_error(fmt("Could not reach {service}.", service=LABEL), retryable=True, hint=HINT_NETWORK,
+                      kind="connect")
 
 
 def _no_credentials() -> ProviderError:
@@ -429,9 +439,8 @@ class AnthropicProvider:
         except anthropic.APITimeoutError:
             raise make_error(fmt("{service} took too long to answer.", service=LABEL), retryable=True, hint=HINT_TIMEOUT,
                              kind="timeout") from None
-        except anthropic.APIConnectionError:
-            raise make_error(fmt("Could not reach {service}.", service=LABEL), retryable=True, hint=HINT_NETWORK,
-                             kind="connect") from None
+        except anthropic.APIConnectionError as exc:
+            raise _unreachable(exc) from None
         except anthropic.APIStatusError as exc:
             raise self._status_error(exc) from None
         except anthropic.AnthropicError as exc:  # credential resolution and other client-side failures
@@ -506,8 +515,8 @@ class AnthropicProvider:
             return False, describe(err)
         except anthropic.APITimeoutError:
             return False, join(fmt("{service} took too long to answer.", service=LABEL), HINT_TIMEOUT)
-        except anthropic.APIConnectionError:
-            return False, join(fmt("Could not reach {service}.", service=LABEL), HINT_NETWORK)
+        except anthropic.APIConnectionError as exc:
+            return False, describe(_unreachable(exc))
         except anthropic.APIStatusError as exc:
             return False, describe(self._status_error(exc))
         except Exception as exc:
@@ -536,9 +545,8 @@ class AnthropicProvider:
                     rows.append((str(getattr(m, "created_at", "") or ""), model_id))
         except anthropic.APIStatusError as exc:
             raise self._status_error(exc) from None
-        except anthropic.APIConnectionError:
-            raise make_error(fmt("Could not reach {service}.", service=LABEL), retryable=True, hint=HINT_NETWORK,
-                             kind="connect") from None
+        except anthropic.APIConnectionError as exc:
+            raise _unreachable(exc) from None
         rows.sort(reverse=True)  # newest first
         return [model_id for _, model_id in rows]
 

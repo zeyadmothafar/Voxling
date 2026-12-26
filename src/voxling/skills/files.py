@@ -46,6 +46,7 @@ from voxling.core.ziplimit import SUPPORTED as ZIP_SUPPORTED, ZipLimitError, ite
 
 from .base import (AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_voxling_data,
                    register, voxling_folders)
+from . import app_rules
 from .undo import stamp, step
 
 log = logging.getLogger("voxling.skills.files")
@@ -2699,3 +2700,17 @@ def sort_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if moved and isinstance(before, list) and before:
         result.undo = [step("undo.desktop_icons", positions=before, sort=list(state.get("sort_before") or []))]
     return result
+
+
+# --------------------------------------------------------------------------- the user's rules (Settings > Apps)
+
+
+def _program_for_file(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    path = _resolve(ctx, args.get("path"))
+    from voxling.win.shell import WindowsShell
+
+    return app_rules.programs_of(WindowsShell(warm_index=False), ("path", str(path), path.name))
+
+
+app_rules.judge_by("files.open", _program_for_file)
+app_rules.judge_by("files.reveal", lambda args, ctx: ["explorer"])

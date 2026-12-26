@@ -25,10 +25,12 @@ from .tasks import LocalTask
 
 
 def readable(tool):
+    """The app marks the tool read-only, its name says that it reads ("list_issues", "issue_read"), and without the app's
+    word for it the name would still raise nothing worse than "some change"."""
     return (curated(tool.server) is not None and policy.safe_name(tool.name)
             and tool.read_only is True and tool.destructive is not True
-            and policy.classify(tool) == "read"
-            and policy.classify(replace(tool, read_only=None)) == "read")
+            and policy.classify(tool) == "read" and policy._reads(tool)
+            and policy.classify(replace(tool, read_only=None)) in ("read", "change"))
 
 
 def parse_arguments(raw):

@@ -154,8 +154,7 @@ def test_shutdown_closes_a_sign_in_waiting_for_the_browser(monkeypatch):
     assert manager._thread is None
 
 
-def test_loopback_close_releases_waiting_executor(monkeypatch):
-    monkeypatch.setattr(oauth, "sys", SimpleNamespace(platform="darwin"))
+def test_loopback_close_releases_waiting_executor():
     loopback = Loopback.__new__(Loopback)
     loopback._got = threading.Event()
     loopback._result = None

@@ -135,8 +135,9 @@ def test_a_line_that_may_have_been_said_as_the_card_came_up_takes_it_away_too(mo
         await call_skill(h, name=events.NAME, args=json.dumps({**ARGS, "attendees": ["Sara", "Omar"]}))
         t = h.session.tools
         pc = t.pending
+        h.session._speech_at = h.session._quiet_at = 0.0
         assert t._said_since(pc, "Just Sara.")[1] == "unknown"  # nothing says when they spoke
-        await live.say_line(h, "Just Sara.")  # at once: the clock has not moved
+        await live.say_line(h, "Just Sara.", at_once=True)  # the clock has not moved
         await live.until(lambda: t.pending is None, 8.0)
         await answers(h, "Yes.")
         await asyncio.sleep(0.4)

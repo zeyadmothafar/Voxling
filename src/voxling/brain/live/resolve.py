@@ -38,7 +38,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ...core.types import Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
+from ...core.types import Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff, one_line
 from .base import close_stream
 
 log = logging.getLogger("voxling.live.resolve")
@@ -354,9 +354,9 @@ def option_text(e: Element, frame: Frame | None) -> str:
     """``button "Send" = "…", at the top right``: what one candidate is, for a choice question."""
     parts = [e.role or "control"]
     if e.name:
-        parts.append('"' + " ".join(e.name.split())[:80] + '"')
+        parts.append('"' + one_line(e.name)[:80] + '"')
     if e.value and not e.secure:
-        parts.append('showing "' + " ".join(e.value.split())[:60] + '"')
+        parts.append('showing "' + one_line(e.value)[:60] + '"')
     if e.secure:
         parts.append("(password field)")
     if not e.enabled:

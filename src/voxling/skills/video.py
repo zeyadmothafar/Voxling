@@ -35,11 +35,11 @@ import httpx
 from voxling.brain.providers.base import new_client, read_key, scrub
 from voxling.brain.providers.catalog import info, self_hosted, split_spec
 from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
-from voxling.core import branding, service
+from voxling.core import access, branding, service
 from voxling.core.commands import quote
 from voxling.core.text import N_, fmt, marked
 
-from . import browsers
+from . import app_rules, browsers
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import URL_MAX, Refused, _fail
 
@@ -357,7 +357,7 @@ def find_video(*, switch: bool = False) -> Tab:
     browser's tab strip, selected. Never opens or closes a tab."""
     window = FOREGROUND()
     app = str(getattr(window, "app", "") or "").lower()
-    front = int(window.hwnd) if window is not None and app in BROWSERS else 0
+    front = int(window.hwnd) if window is not None and app in BROWSERS and access.usable([window]) else 0
     problem = NO_BROWSER
     if front:
         elements = ELEMENTS(front)
@@ -367,7 +367,7 @@ def find_video(*, switch: bool = False) -> Tab:
         named = any(_ADDRESS_NAME.search(str(getattr(e, "name", "") or "")) for e in _address_fields(elements))
         problem = NOT_YOUTUBE if named else CANT_READ
     try:
-        others = [w for w in WINDOWS() if str(getattr(w, "app", "") or "").lower() in BROWSERS
+        others = [w for w in access.usable(WINDOWS()) if str(getattr(w, "app", "") or "").lower() in BROWSERS
                   and int(w.hwnd) != front and not getattr(w, "minimised", False)]
     except Exception:  # noqa: BLE001 - no window list: only the window in front counts
         log.debug("could not list the browser windows", exc_info=True)
@@ -924,3 +924,6 @@ _SUMMARY = FunctionSkill(
 _SUMMARY.timeout_s = SUMMARY_TIMEOUT_S  # type: ignore[attr-defined]
 _SUMMARY.normalize = _normalize_summary  # type: ignore[attr-defined]
 register(_SUMMARY)
+
+for _name in ("web.video_time", "web.video_summary"):  # the user's rules are for the browser that plays the video
+    app_rules.judge_by(_name, lambda args, ctx: [] if args.get("url") else app_rules.reads_in(front=True))

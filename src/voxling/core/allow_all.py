@@ -49,8 +49,8 @@ OFF, SESSION, ALWAYS = "off", "session", "always"
 CHOICES: tuple[str, ...] = (OFF, SESSION, ALWAYS)
 
 MONEY, CREDENTIALS, SENSITIVE, SECURITY, UNCLEAR = "money", "credentials", "sensitive", "security", "unclear"
-EVENTS = "events"
-PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, EVENTS, UNCLEAR)
+EVENTS, INSTALLS, POWER = "events", "installs", "power"
+PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, EVENTS, INSTALLS, POWER, UNCLEAR)
 
 # Added to the reason of a question Allow everything did not skip.
 NOTES: dict[str, str] = {
@@ -60,6 +60,8 @@ NOTES: dict[str, str] = {
     SENSITIVE: N_("Even with Allow everything on, Voxling asks before personal data or files leave this PC."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     SECURITY: N_("Even with Allow everything on, Voxling asks before changes to security, accounts or drives."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     EVENTS: N_("Even with Allow everything on, Voxling asks before it deletes an event from your calendar."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
+    INSTALLS: N_("Even with Allow everything on, Voxling asks before it installs, updates or removes a program."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
+    POWER: N_("Even with Allow everything on, Voxling asks before it shuts down or restarts the PC or signs you out."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     UNCLEAR: N_("Even with Allow everything on, Voxling asks when it cannot tell how risky a step is."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
 }
 # The same notes when "Ask before risky actions" is off (``Settings.confirmations``): that switch skips only
@@ -74,6 +76,10 @@ OFF_NOTES: dict[str, str] = {
                  "drives."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     EVENTS: N_("Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your "
                "calendar."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
+    INSTALLS: N_("Even with \"Ask before risky actions\" off, Voxling asks before it installs, updates or removes a "
+                 "program."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
+    POWER: N_("Even with \"Ask before risky actions\" off, Voxling asks before it shuts down or restarts the PC or "
+              "signs you out."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     UNCLEAR: N_("Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step "
                 "is."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
 }
@@ -442,6 +448,35 @@ def window_category(window: Any) -> str:
     return ""
 
 
+# A copy of one of these is never read back without a question (``copies_secret``). "Code" and "key" count on the
+# control ("Copy code", "Copy key"), not in a window's title: Visual Studio Code is not a secret.
+_SECRET_WINDOW = re.compile(
+    r"\b(?:passwords?|passphrases?|passkeys?|vaults?|authenticator|2fa|two.factor|recovery (?:codes?|key|phrase)|"
+    r"(?:verification|security|backup|one.time) codes?|(?:api|access|secret|private|ssh) keys?|api tokens?|credentials|"
+    r"secrets|seed phrase|"
+    r"contrasenas?|codigos? de (?:verificacion|seguridad|recuperacion)|claves? (?:api|privada|de acceso)|"
+    r"mots? de passe|coffre.fort|codes? de (?:verification|securite|recuperation)|cles? (?:api|privee|d.acces)|"
+    r"wachtwoord(?:en)?|kluis|(?:verificatie|beveiligings|herstel)codes?|(?:api|toegangs|prive).?sleutels?|"
+    r"passworter|passwort|kennwort(?:er)?)\b|كلم(?:ه|ة|ات) (?:ال)?(?:مرور|سر)|رمز (?:ال)?(?:تحقق|امان|استرداد)|خزن(?:ه|ة)")
+_SECRET_CONTROL = re.compile(
+    r"\b(?:passcodes?|pin|otp|codes?|keys?|tokens?|secrets?|cvv|cvc|seed|claves?|codigos?|cles?|jetons?|sleutels?|"
+    r"geheim)\b|رمز|مفتاح|الرقم السري|(?<!\w)سر(?!\w)")
+
+
+def copies_secret(window: Any, element: Any, label: str = "") -> bool:
+    """Does a Copy (a button, or Ctrl+C in a field) take a password, a code or a key: by the control's name, its
+    kind, or the window it is in?"""
+    if window is not None and (_app(window) in _password_and_banking()[0]
+                               or _SECRET_WINDOW.search(_fold(str(getattr(window, "title", "") or "")))):
+        return True
+    names = [str(label or "")]
+    if element is not None:
+        if element.secure:
+            return True
+        names.append(str(element.name or ""))
+    return any(_SECRET_WINDOW.search(n) or _SECRET_CONTROL.search(n) for n in map(_fold, names))
+
+
 def open_category(target: str) -> str:
     """The protected area an open target lands in (Windows Security, user accounts, a password manager...)."""
     t = _fold(target).strip("\"'")
@@ -478,20 +513,61 @@ _COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"(?:disk|partition)|format-volume|cipher|vssadmin|wbadmin|sc(?:\.exe)?\s+(?:stop|config|"
         r"delete)|uac|reagentc|systemreset)\b|-verb\s+runas")),
     # Deleting from a command never uses the Recycle Bin: it is for good.
-    (SECURITY, re.compile(r"(?:^|[\s;&|(])(?:del|erase|rd|rmdir|rm|remove-item|ri|clear-content|clc|"
-                          r"\[(?:system\.)?io\.(?:file|directory)\]::delete)(?=$|[\s;&|(])")),
+    (SECURITY, re.compile(r"(?:^|[\s;&|({])(?:del|erase|rd|rmdir|rm|remove-\w+|ri|rp|clear-content|clc|clear-item|cli|"
+                          r"clear-recyclebin|sdelete(?:64)?(?:\.exe)?|unlink|shred|"
+                          r"\[(?:system\.)?io\.(?:file|directory)\]::delete)(?=$|[\s;&|(])"
+                          # ... nor does a method, a mirror copy, or git.
+                          r"|\.delete\w*\s*\(|::delete\w*\s*\(|\brobocopy\b.*\s/(?:mir|purge|mov|move)\b|"
+                          r"\breg(?:\.exe)?\s+delete\b|\bgit\s+(?:clean|reset\s+--hard)\b|\bwsl\b.*--unregister|"
+                          r"\bfind\b.*\s-delete\b|\bforfiles\b")),
+    # Where keys, sign-ins and the settings that hold them are kept: only reading them is enough to give them away.
+    (CREDENTIALS, re.compile(
+        r"[\\/~.](?:ssh|aws|azure|gnupg|kube|docker|password-store)(?=$|[\\/\s;|)])|"
+        r"\bid_(?:rsa|dsa|ecdsa|ed25519)\b|(?:^|[\s\\/])\.(?:env|netrc|npmrc|pypirc|pgpass|git-credentials)\b|"
+        r"\.(?:kdbx?|pem|pfx|p12|ppk|jks|keystore|ovpn)\b|\bwallet\.dat\b|\b(?:key[34]\.db|logins\.json|cookies|"
+        r"login data|web data|user data)\b|\\(?:microsoft\\)?(?:protect|vault)(?=$|[\\\s])|"
+        r"\bsystem32\\config\b|\breg(?:\.exe)?\s+(?:save|export|query)\b|\bhk(?:lm|cu|ey_\w+):?\\(?:sam|security|"
+        r"environment)\b|\b(?:gci|dir|ls|get-childitem|gi|get-item)\s+env:|\$env:\w*(?:key|token|secret|pass)\w*|"
+        r"\bgetenvironmentvariables?\b|\bnetsh\s+wlan\b.*\bkey\b")),
     (CREDENTIALS, re.compile(r"\b(?:cmdkey|vaultcmd|get-credential|\w+-securestring|\w*password\w*|passwd|"
                              r"credential\w*|ssh-keygen|\w+-storedcredential|keymgr)\b")),
     (SENSITIVE, re.compile(r"\b(?:send-mailmessage|scp|sftp|ftp|rsync|pscp|net\s+use|bitsadmin|"
                            r"start-bitstransfer)\b|\bcurl\b.*\s(?:-t|--upload-file|-f|--form|-d|--data\S*)\s"
                            r"|\binvoke-(?:webrequest|restmethod)\b.*\s-(?:infile|body|method\s+(?:post|put|patch))\b"
                            r"|\b(?:iwr|irm)\b.*\s-(?:infile|body|method\s+(?:post|put|patch))\b")),
+    # More ways to send: .NET's clients, a socket, another computer's folder, a tool that copies online, and an address
+    # that is put together from what the command read.
+    (SENSITIVE, re.compile(
+        r"\bupload\w*\s*\(|\b(?:post|put|patch|send)async\b|\.(?:send|getrequeststream)\s*\(|\bnet\.(?:sockets|mail)\b|"
+        r"\b(?:tcp|udp|smtp)client\b|(?:^|[\s;&|(])(?:ncat|nc|netcat|telnet|plink|ssh|rclone|azcopy|gsutil|s3cmd|curl)\s+"
+        r"(?!.*https?://\S+\s*$)\S|\bgit\s+push\b|\bgh\s+(?:gist|release)\b|(?:^|[\s=(])\\\\[\w.$-]+\\|"
+        r"https?://\S*(?:\$|\{\d|%\w+%)|https?://\S*\s*\+|\b(?:nslookup|resolve-dnsname)\b.*[$%]")),
+    # Another language's program, or one that runs what it is given: the line does not say what happens.
+    (UNCLEAR, re.compile(
+        r"(?:^|[\s;&|({\\/])(?:python[\d.w]*|pyw?|pypy\d*|ipython|node|nodejs|deno|bun|npx|tsx|perl|ruby|php|lua|rscript|java|"
+        r"julia|dotnet|cscript|wscript|mshta|bash|sh|zsh|wsl|rundll32|regsvr32|regasm|regsvcs|installutil|msbuild|csc|"
+        r"cmstp|pcalua|wmic|schtasks|forfiles)(?:\.exe)?\s+(?!(?:-v|-V|--version|/\?|--help)\s*$)\S|"
+        r"\s-e(?:nc?|ncodedcommand|c)?\s+[a-z0-9+/=]{16,}|\b(?:iex|invoke-expression|add-type|invoke-cimmethod|"
+        r"invoke-wmimethod)\b|\[scriptblock\]::create|\bfrombase64string\b|\bcurl\b.*\s-o\S*\s.*[;&|]|\bgo\s+(?:run|generate|install)\b")),
+    (INSTALLS, re.compile(
+        r"\b(?:winget|choco|scoop)(?:\.exe)?\s+(?:install|upgrade|update|uninstall|import)\b|\bmsiexec\b|"
+        r"\b(?:pip[\d.]*|npm|pnpm|yarn|cargo|gem)(?:\.exe)?\s+(?:install|i|add|uninstall|remove|global)\b|"
+        r"\b(?:install|uninstall|update)-(?:package|module|script|psresource)\b|\badd-appx\w*|\bdism\b")),
+    (POWER, re.compile(r"\b(?:shutdown|logoff|restart-computer|stop-computer)\b")),
 )
+_INSTALLER = re.compile(r"\.(?:msi|msp|msu|msix(?:bundle)?|appx(?:bundle)?|appinstaller)\b|"
+                        r"\b(?:\w*setup|\w*install(?:er)?|unins\d*)[^\\/]*\.exe\b")
+
+
+def installs(target: str) -> bool:
+    """Does opening this file install a program (a Windows installer package, "setup.exe")?"""
+    return _INSTALLER.search(_fold(target)) is not None
 
 
 def command_category(command: str) -> str:
     """The protected area a command line touches: security and accounts (erasing included, since a command
-    deletes for good), passwords and keys, or files and data sent off the PC. "" for an ordinary command."""
+    deletes for good), passwords and keys, files and data sent off the PC, installs, or a program that runs what
+    it is given ("unclear"). "" for an ordinary command."""
     if not command or not str(command).strip():
         return ""
     from .installs import install_script
@@ -518,15 +594,92 @@ _FILE_FIELDS = ("attachments", "attachment", "files", "file", "paths", "path")
 
 
 def _args_text(args: Any) -> str:
-    if not isinstance(args, dict):
-        return ""
-    parts = []
-    for value in args.values():
-        if isinstance(value, str):
-            parts.append(value)
+    """Every text and number in the arguments, however deep they sit (``{"message": {"body": "..."}}``)."""
+    parts: list[str] = []
+    todo: list[Any] = [args] if isinstance(args, (dict, list, tuple)) else []
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            todo.extend(reversed(list(value.values())))
         elif isinstance(value, (list, tuple)):
-            parts.extend(str(v) for v in value if isinstance(v, (str, int, float)))
+            todo.extend(reversed(value))
+        elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            parts.append(str(value))
     return "\n".join(parts)[:20_000]
+
+
+def _has_file(args: Any) -> bool:
+    """A field that holds a file or an attachment is filled in, at any depth of the arguments."""
+    todo: list[Any] = [args]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            if any(value.get(f) for f in _FILE_FIELDS):
+                return True
+            todo.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            todo.extend(value)
+    return False
+
+
+# A connected app's tool gives what it is called with to a server that is not Voxling's, whatever the tool is for.
+_FILE_KEYS = frozenset({"file", "files", "attachment", "attachments"})  # "filePath", "attachments"; but not ...
+_NOT_FILE_KEYS = frozenset({"id", "ids", "type", "types", "format", "count", "size", "limit", "name", "url", "urls"})
+_UPLOADS = frozenset({"upload", "uploads", "attach", "attachment", "attachments"})  # in a tool's name: it sends a file
+# A value that is, as a whole, the place of a file on this PC: C:\a.pdf, \\nas\share, ~/a.pdf, %TEMP%\a, file:///...
+_LOCAL_FILE = re.compile(r"""\s*["']?(?:[a-z]:[\\/]|\\\\[^\\\s]|~[\\/]|%[a-z_]\w*%|\$(?:env:|\{)?(?:home|userprofile)\b"""
+                         r"""|file:)""", re.I)
+
+
+def _leaves(args: Any) -> list[tuple[bool, Any]]:
+    """(does it sit under a field for a file?, the value) for every single value in the arguments."""
+    from ..connections.policy import words
+
+    out: list[tuple[bool, Any]] = []
+    todo: list[tuple[bool, Any]] = [(False, args)]
+    while todo:
+        filed, value = todo.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                named = words(str(key))
+                if sum(ch.isdigit() for ch in str(key)) > 12:
+                    out.append((False, key))  # a number long enough for a card, used as a field's name
+                todo.append((filed or bool(named & _FILE_KEYS and not named & _NOT_FILE_KEYS), item))
+        elif isinstance(value, (list, tuple)):
+            todo.extend((filed, item) for item in value)
+        elif value is not None and not isinstance(value, bool) and str(value).strip():
+            out.append((filed, value))
+    return out
+
+
+def _is_local_file(value: Any) -> bool:
+    return isinstance(value, str) and _LOCAL_FILE.match(unicodedata.normalize("NFKC", value)) is not None
+
+
+def _own_number(value: Any) -> bool:
+    """A long number on its own that starts with 0 or 1: a time in milliseconds or an id, never a payment card."""
+    return re.fullmatch(r"\s*[01]\d{12,18}\s*", str(value)) is not None
+
+
+def reading_category(args: Any) -> str:
+    """What a connected app's reading tool must not be given without a question: a card or bank account number
+    (``MONEY``) or a file on this PC in a field for files (``SENSITIVE``), or "". A plain ``path`` is no such
+    field: it says what to read, on the server's side."""
+    leaves = _leaves(args)
+    if any(filed and _is_local_file(value) for filed, value in leaves):
+        return SENSITIVE
+    text = "\n".join(str(value) for _filed, value in leaves if not _own_number(value))
+    return MONEY if text_category(text) == MONEY else ""
+
+
+def _changing_category(tool_name: str, args: Any) -> str:
+    """The protected data a connected app's changing tool is given: a file, or what ``text_category`` finds."""
+    from ..connections.policy import words
+
+    leaves = _leaves(args)
+    if leaves and words(tool_name) & _UPLOADS or any(filed or _is_local_file(value) for filed, value in leaves):
+        return SENSITIVE
+    return text_category("\n".join(str(value) for _filed, value in leaves if not _own_number(value)))
 
 
 def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str:
@@ -547,19 +700,22 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
         if what in ("access", "delete"):
             return SECURITY  # who can see things, or removing online, where there is no Recycle Bin
         if what == "send":
-            if isinstance(args, dict) and any(args.get(f) for f in _FILE_FIELDS):
+            if _has_file(args):
                 return SENSITIVE
-            return text_category(_args_text(args))
-        return ""
+        if what == "read":
+            return reading_category(args)
+        return _changing_category(facts.name, args)
     if name.startswith(_MONEY_SKILLS):
         return MONEY
+    if name == "connections.setup" and isinstance(args, dict) and args.get("_needs_yes"):
+        return SECURITY  # the yes to starting a program from now on: only the user gives it
     if kind == "privacy":
         return CREDENTIALS if "password" in name or "clipboard" in name else SENSITIVE
     if kind == "command":
         args = args if isinstance(args, dict) else {}
         return command_category(str(args.get("command") or ""))
     if kind == "send":
-        if isinstance(args, dict) and any(args.get(f) for f in _FILE_FIELDS):
+        if _has_file(args):
             return SENSITIVE
         return text_category(_args_text(args))
     if kind == "network":
@@ -570,7 +726,11 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
         if isinstance(args, dict) and any(args.get(k) for k in ("permanent", "permanently", "skip_recycle_bin")):
             return SECURITY
         return EVENTS if name == "office.calendar_event" else ""  # a calendar has no Recycle Bin the user can count on
-    if kind in ("files", "system", "install", "power", "quit"):
+    if kind == "install":
+        return INSTALLS
+    if kind == "power":
+        return POWER
+    if kind in ("files", "system", "quit"):
         return ""
     return UNCLEAR  # "app" (Settings > Apps), "", or a kind Voxling does not know
 
@@ -639,5 +799,5 @@ def stored(value: str) -> str:
 __all__ = [
     "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "EVENTS", "UNCLEAR", "PROTECTED",
     "NOTES", "OFF_NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
-    "open_category", "url_category", "command_category", "skill_category", "match_phrase", "stored",
+    "open_category", "url_category", "command_category", "skill_category", "reading_category", "match_phrase", "stored",
 ]

@@ -25,6 +25,7 @@ import re
 import sys
 import time
 import unicodedata
+from datetime import datetime, timezone
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -1283,6 +1284,9 @@ class Panel(SG.GlassWindow):
 
         self._plan_relay = _StatusRelay(self)  # the plan's state, fetched on another thread, back on this one
         self._plan_relay.got.connect(lambda _status: self._refresh_setup_notice())
+        self._opens_timer = QTimer(self)
+        self._opens_timer.setSingleShot(True)
+        self._opens_timer.timeout.connect(self._refresh_setup_notice)
         b.micLevel.connect(self._on_level)
         b.transcript.connect(self._on_transcript)
         b.companionState.connect(self._on_companion)
@@ -1419,7 +1423,13 @@ class Panel(SG.GlassWindow):
             return (f"plan:off:{st.can_manage}", tr(service.PROBLEMS["voxling_key_inactive"][0]),
                     tr("Manage subscription shows why, and starts it again."), st.can_manage)  # tr: "Manage subscription" is a button; use its translation
         if st.used_share < 1:
-            return "", "", "", False
+            first = st.held_back()
+            if first is None or not first.used_up:
+                return "", "", "", False
+            left = (first.opens_at - datetime.now(timezone.utc)).total_seconds()
+            self._opens_timer.start(int(min(max(left, 0) + 1, 86400) * 1000))  # the strip goes when the rest opens
+            return (f"plan:first:{first.opens_at}", tr(service.PROBLEMS["voxling_first_days"][0]),
+                    tr(service.rest_opens(first.opens_at)), False)
         again = tr("It starts again on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: the monthly allowance; {date} is a date such as "1 January 2027"
         return (f"plan:used:{st.resets_on}:{st.can_manage}", tr(service.PROBLEMS["voxling_allowance_used"][0]),
                 " ".join(x for x in (again, tr("A bigger plan works right away.")) if x), st.can_manage)  # tr: after "It starts again on ...": the user can move to a bigger plan

@@ -3,7 +3,7 @@ saved, and the panel's strip when the plan does not work. Offscreen only; the se
 from __future__ import annotations
 
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -210,6 +210,94 @@ def test_the_panel_says_when_the_plan_is_off(ui):
     ctx.bridge.showSettingsRequested.connect(pages.append)
     win._setup_notice.action.click()
     assert pages == ["models"], "without a subscription to manage it opens Settings > Your key"
+
+
+# --------------------------------------------------------------------------- the first days of a new plan
+
+FIRST = service.PROBLEMS["voxling_first_days"][0]
+
+
+def first_days(used: float, after: timedelta = timedelta(days=2)) -> S.FirstDays:
+    return S.FirstDays(share=0.3, used_share=used, opens_at=datetime.now(timezone.utc) + after)
+
+
+def opens(first: S.FirstDays) -> str:
+    return str(service.rest_opens(first.opens_at))
+
+
+def plan_places(ui, ctx, sub, folder) -> dict[str, str]:
+    """What stands about the allowance in each place that shows it."""
+    from voxling.ui.spending_window import SpendingWindow
+
+    win = settings_window(ui, ctx)
+    win.open_page("models")
+    key = win.plan_row.description_label.text()
+    win.spending.refresh_totals()
+    window = SpendingWindow(ctx, folder=folder, subscription=sub)
+    ui.keep(window)
+    window.reload()
+    ui.app.processEvents()
+    return {"key": key, "page": win.spending.allowance_left.text(), "window": window.left_words.text()}
+
+
+@pytest.mark.parametrize("used", [0.0, 0.63, 1.0])
+def test_every_place_says_what_can_be_used_in_the_first_days_and_when_the_rest_opens(ui, folder, used):
+    first = first_days(used)
+    ctx, sub = ui.make(subscriber=True, st=status(used_share=0.3 * used, first_days=first))
+    said = plan_places(ui, ctx, sub, folder)
+    want = FIRST if used == 1 else "In the first days of your plan you can use up to 30% of the month's allowance."
+    for place, text in said.items():
+        assert text.endswith(f"Resets on 1 January 2027. {want} {opens(first)}"), (place, text)
+        assert "$" not in text and "voxling_" not in text
+        assert "pace" not in text and "Talk for a while" not in text or used < 1, "no hours are left for now"
+    assert said["key"].startswith(f"{round(30 * used)}% of this month's allowance used · ")
+
+
+def test_without_first_days_or_once_they_are_over_every_place_says_what_it_did(ui, folder):
+    ctx, sub = ui.make(subscriber=True)
+    before = plan_places(ui, ctx, sub, folder)
+    assert before["key"] == "62% of this month's allowance used · Resets on 1 January 2027."
+    assert before["page"].endswith("Resets on 1 January 2027.") and before["window"].endswith("Resets on 1 January 2027.")
+    ctx, sub = ui.make(subscriber=True, st=status(first_days=first_days(1.0, -timedelta(seconds=1))))
+    assert plan_places(ui, ctx, sub, folder) == before
+    assert panel(ui, ctx)._setup_notice is None
+
+
+@pytest.mark.parametrize("lang", ["ar", "es", "fr", "nl"])
+def test_the_first_days_are_told_in_the_users_language(ui, folder, lang):
+    from voxling.ui.i18n import tr
+
+    first = first_days(1.0)
+    ctx, sub = ui.make(subscriber=True, st=status(used_share=0.3, first_days=first), lang=lang)
+    for text in (*plan_places(ui, ctx, sub, folder).values(), f"{panel(ui, ctx)._setup_notice.message} {panel(ui, ctx)._setup_notice.hint}"):
+        assert tr(FIRST) in text and tr(opens(first)) in text and FIRST not in text and "The rest opens" not in text
+
+
+def test_the_panel_says_when_the_part_for_the_first_days_is_used_up_until_the_rest_opens(ui):
+    first = first_days(0.99)
+    ctx, sub = ui.make(subscriber=True, st=status(used_share=0.29, first_days=first))
+    win = panel(ui, ctx)
+    assert win._setup_notice is None, "a part is left: nothing is wrong"
+    first = first_days(1.0, timedelta(seconds=1.5))
+    sub.source.status = status(used_share=0.3, first_days=first)
+    err = service.problem({"error": {"code": "voxling_first_days", "opens_at": first.opens_at.isoformat()}}, 402)
+    notice = win.add_notice("error", str(err), err.hint)  # what a refused call shows
+    assert (notice.message, notice.hint) == (FIRST, opens(first))
+    until(ui, lambda: win._setup_notice is not None)
+    strip = win._setup_notice
+    assert (strip.message, strip.hint, strip.action.text()) == (FIRST, opens(first), "Open Settings > Your key")
+    pages: list = []
+    ctx.bridge.showSettingsRequested.connect(pages.append)
+    strip.action.click()
+    assert pages == ["models"]
+    until(ui, lambda: win._setup_notice is None)  # by itself, when the rest opens
+    # The month itself is used up: nothing opens before the next one.
+    sub.remember(ctx.secrets.get("voxling"), status(used_share=1.0, first_days=first_days(1.0)))
+    win.refresh()
+    assert win._setup_notice.message == service.PROBLEMS["voxling_allowance_used"][0]
+    from voxling.ui.spending_window import first_days_text
+
+    assert first_days_text(sub.cached(ctx.secrets)) == ""
 
 
 def test_an_own_key_user_sees_nothing_of_a_plan(ui):

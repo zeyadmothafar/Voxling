@@ -4,17 +4,18 @@ The app's sign-in page opens in the user's own default browser (never inside Vox
 so Voxling never sees the password). When the user approves, the browser is sent back
 to ``http://127.0.0.1:<port>/callback?code=...&state=...``; ``Loopback`` is a tiny
 listener on that address that takes exactly one such request, answers with a short
-"you can close this tab" page, and closes. It listens on 127.0.0.1 only, accepts only
-``/callback`` with a ``code`` (or an ``error``), and the SDK checks ``state`` and
-the PKCE verifier, so another program cannot slip in a sign-in of its own.
+"you can close this tab" page, and closes. It listens on 127.0.0.1 only and accepts only
+``/callback`` with the ``state`` of the sign-in it was opened for (``expect``): any web
+page can make the browser ask for that address, and must not end the sign-in. The SDK
+checks ``state`` again and the PKCE verifier.
 """
 from __future__ import annotations
 
 import asyncio
+import hmac
 import html
 import logging
 import socket
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
@@ -88,6 +89,7 @@ class Loopback:
         self.translate = translate or (lambda s: s)
         self._result: tuple[str, str | None, str | None] | None = None
         self._error = ""
+        self._state: str | None = None  # of the sign-in under way (``expect``); None: none yet
         self._got = threading.Event()
         handler = self._handler()
         server = None
@@ -104,6 +106,10 @@ class Loopback:
         self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2},
                                         name="voxling-sign-in", daemon=True)
         self._thread.start()
+
+    def expect(self, sign_in_url: str) -> None:
+        """The sign-in page about to open: only its own redirect, with the same ``state``, is taken."""
+        self._state = (parse_qs(urlparse(sign_in_url).query).get("state") or [""])[0]
 
     def _handler(self):
         outer = self
@@ -122,6 +128,10 @@ class Loopback:
                 code = (q.get("code") or [""])[0]
                 state = (q.get("state") or [None])[0]
                 iss = (q.get("iss") or [None])[0]  # RFC 9207: the SDK checks it against the server's issuer
+                if outer._state is None or not hmac.compare_digest((state or "").encode(), outer._state.encode()):
+                    self.send_response(400)  # not the answer to this sign-in: go on waiting for that one
+                    self.end_headers()
+                    return
                 ok = bool(code)
                 if ok:
                     outer._result = (code, state, iss)
@@ -152,9 +162,8 @@ class Loopback:
         return self._result
 
     def close(self) -> None:
-        """Stop listening (waits up to a fifth of a second for the listener thread)."""
-        if sys.platform == "darwin":
-            self._got.set()  # release an executor thread waiting for the redirect
+        """Stop listening (waits up to a fifth of a second for the listener thread), and end a ``wait``."""
+        self._got.set()
         server, self._server = getattr(self, "_server", None), None
         if server is not None:
             server.shutdown()

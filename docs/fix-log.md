@@ -13,8 +13,28 @@ updated.
 
 ---
 
+## 2026-12-26: The Mac preview brought up to 0.6.3, and what it does not paint over
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `27da7cf`, version 0.6.3, merged in).
+Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
+
+**Seen.**
+- `SECURITY.md` and the README said "Password fields are never read". On a Mac nothing in a picture of the screen is painted over
+  (an outside audit). Both now say so, and so does `docs/macos-preview.md`: close anything sensitive before sharing the screen.
+  Painting over itself is not done yet.
+- The Mac's plan window did not know the first days of a new plan. It now shows how much can be used for now and when the rest
+  opens, and a refusal names the Mac's button, not the Windows page.
+- The stricter names of connected apps' tools would have taken GitHub's `issue_read`, `actions_get` and `projects_list` away from the
+  Mac, which only offers tools that read. They stay, and `pull_request_read` is new there. Todoist's `user-info` is no longer offered:
+  its name does not say that it reads.
+
+**The voice that asks before a risky step** is not in the Mac app. There the question is only shown and only a click on Yes allows
+anything, so no model can talk a spoken yes out of the user. The shared code finds no voice on a Mac and leaves the answer to the
+click, without an error. `win/what_opens.py` is not in the Mac app either.
+
+---
+
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `8ab9e6b`, version 0.6.2,
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `27da7cf`, version 0.6.3,
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.
@@ -60,6 +80,114 @@ planning model there knows only the Mac's own forms.
 pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.
 
 ---
+
+## 2026-12-26: Connected apps: protected steps, tool names, and staying connected
+Status: Fixed. Merged into `main` on 26 Dec; same suite run as the entry below. No real app, assistant or sign-in was tried.
+
+**Seen.** An outside review, checked against the code, and a second look by a reviewer of our own:
+- With "Allow everything" on, a connected app's tool run through `mcp.call` skipped the questions that are promised for payments,
+  deleting and sending card numbers or files. The same tool called directly did ask.
+- A tool's name decides whether it may run without a question, and names such as `execute_query`, `update_status` or `fetch_password`
+  were taken for plain reading when a server gave no hints.
+- After a short spell offline a connected app stayed "not connected" until Settings was opened or Voxling restarted.
+- Every connected tool's description went into each longer job, which cost money and gave a server's text a way to steer the job.
+- A typed "do" line or a workflow could not name a connected app's skill, and every read from a connected app was marked "not confirmed".
+- A ready-made command-line assistant ran without a question even when asked about a file, or after its arguments were edited.
+
+**Changed.** `mcp.call` is judged by the tool it runs, at any depth of its arguments. Tool names are judged by their own first word, a
+secret word with a reading verb is refused, and a "destructive" mark always means delete. A dropped connection keeps its tool list,
+retries every 1 to 5 minutes and reconnects on the next call. A longer job gets only the two general tools and the assistants. Skill
+names of three parts are accepted in "do" lines and workflows. Asking an assistant about a named file asks first. Details are in
+`docs/connections.md`. Tests: `tests/test_connections_audit.py`.
+
+## 2026-12-26: What Voxling says about where your data goes, app rules, and two wrong costs
+Status: Fixed. Merged into `main` on 26 Dec together with the connected-apps fixes; the whole suite on the merged code: 17,913 passed,
+47 skipped, 1 failed under load (a settings-file timing test that passes alone). Not tried in the running app.
+
+**Seen.** An outside review ran Voxling's own functions with made-up inputs and found:
+- a request of several steps in a conversation went to a Google model whenever a Gemini key was saved, whichever service was chosen;
+- with one of Ollama's online models, or a model on another computer, Settings said the screen stays on this PC;
+- a conversation with a local model lost the user's own notes and history;
+- "On this PC only" stopped web search but not reading and opening pages, installs, online commands and connected apps;
+- an app set to Blocked was only refused when it was named: "close this window" went through;
+- a used-up spending limit stopped a conversation with a local model, which costs nothing;
+- answers that used a tool were recorded as free with Groq, OpenRouter and paid compatible servers;
+- short answers of a thinking model ran out of room in LM Studio and on compatible servers, and the doctor wanted a key where none is
+  needed.
+
+**Changed.** The second model for longer jobs is used only with Gemini or a Voxling key. The sentences in Settings and setup follow where
+the model, the hearing and the voice really run. App rules look up the window, file or browser first and judge its program
+(`skills/app_rules.py`), and check again as they act. A limit asks what the conversation's parts cost. A paid answer is read to its end, so
+that its cost is known; an answer that begins like code is held until it is clear whether it is a tool call. The rest is in
+`CHANGELOG.md`.
+
+**Still open.** `open https://...` typed as a quick command is not refused in "On this PC only". The order hold to talk uses on "Automatic"
+is unchanged: the owner decides that separately.
+
+---
+
+## 2026-12-26: Gaps in what Voxling asks before doing, named by an outside audit
+Status: Fixed. Merged into `main` on 26 Dec with the connected-tools follow-up (a connected tool given a card number or a file asks,
+whatever it is for); the whole suite on the merged code: 18,256 passed, 46 skipped, none failed. The question Voxling says in its own
+voice was tried with this PC's Windows voice (3.6 s for a short command); not tried in a real conversation with a microphone yet.
+
+**Seen.** An outside audit listed ways that text the AI model reads (a page, an email, a document) could steer it past a question.
+
+**What changed.** One part per finding; `tests/test_asks_first.py` has a section for each.
+1. **Programs started from Explorer.** The gate read only a row's name. It now asks the shell what the row, the selection or the typed
+   line really is (`win/what_opens.py`), and asks the user when that is a program or can't be told. A shortcut is judged by what it
+   points to (`core.safety.shortcut_opens`): one to an installed app doesn't ask, as `open` with the app's name doesn't.
+2. **The spoken yes.** The model could raise a command and ask "Shall I carry on?". For the riskiest kinds the app now says itself what
+   will happen, and only a yes begun after that counts (`brain/live/app_voice.py`): about 4 s for a short command, 6 to 7 s for an install. "Unknown" timing is no yes for any question.
+3. **Text leaving in a web address.** `core/addresses.py` compares an address with what was read, what was said and what was found.
+4. **A copied password read back.** Voxling's own copy is exempt only when Voxling set the text, or the control, window and text name no
+   secret.
+5. **Allow everything.** A line in Run or Start is judged as a command; key folders, uploads, scripts and more ways of erasing ask, and
+   so do installs and shutting down.
+6. **Small ones.** Line breaks in names, a click as the question card appears, switching mode or camera by a loose word, winget options,
+   a drag onto an "Ask first" app, and two reads in the quiet command setting.
+
+**Left open.** An address clicked on a page or typed into a browser on the screen is not checked. Clicking a downloaded program in a
+browser's download list is not recognised as starting it.
+
+## 2026-12-26: Three statements in the README and SECURITY file were out of date
+Status: Fixed. The tests that read these two files pass (167).
+
+**Seen.** An outside review of the project, checked line by line against the code, found three statements that were wrong or about to be:
+- "No telemetry. Voxling sends nothing to its makers." True with your own key or a model on your PC. With a Voxling key, requests pass
+  through Voxling's service, so the sentence would have been wrong from the first plan sold. The app's own Settings page already said it
+  correctly for both cases.
+- "No offline conversations." The same README explains further up how a conversation with a local model works.
+- "No version has been released yet." There have been releases since 0.6.0.
+
+**Changed.** `README.md` and `SECURITY.md` now say: nothing about how you use Voxling is collected; with your own key or a local model
+nothing goes to its makers; with a Voxling key, requests pass through Voxling's service to be answered, and only for that. The known limit
+now says that an offline conversation needs speech set up on the PC. The supported-versions line says only the latest release gets fixes.
+
+## 2026-12-26: The app did not know the first days of a new plan
+Status: Fixed. Merged into `main` on 26 Dec; the whole suite on the merged code: 17,528 passed, 56 skipped, none failed.
+Not tried in the running app with a real plan.
+
+**Seen.** In the first days of a new Voxling plan a part of the month's allowance can be used, and the rest opens after them. The app had no
+words for that. Someone who used that part up would have read that the account was out of credit, or, in a conversation, that the connection
+was lost.
+
+**Why.** The app has its own sentence for each answer of Voxling's service, and this one was new to it.
+
+**What changed.**
+1. A refused request and a conversation that ends say: "You have used as much of your Voxling plan as you can in its first days. The rest opens
+   on 29 December 2026 at 15:05." The time is this PC's own. Neither is tried again.
+2. A conversation that ends does not carry the time, so the app takes it from the plan's state it holds. When it holds none, the sentence points
+   to Settings > Your key.
+3. Settings > Your key, Settings > Spending and the plan's window say how much can be used for now and when the rest opens.
+4. The panel has a strip for it while that part is used up. It goes away by itself when the rest opens.
+5. A refused picture has a sentence of its own, because pictures stop a little before the rest does.
+6. All of it in the five languages.
+
+**Good to know.** For a plan without such days every sentence is the one it was; a test holds that.
+
+**Left open.** Near the end of a month's allowance a refused picture still says "You have used all of this month's Voxling allowance", also when
+a little of it is left.
 
 ## 2026-12-26: "Voice input: no" in the README, and hold-to-talk could not use an OpenRouter key
 Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request

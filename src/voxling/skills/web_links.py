@@ -42,11 +42,12 @@ from html.parser import HTMLParser
 from typing import Any, Iterable
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
+from voxling.core import access
 from voxling.core.text import N_
 
-from . import web_read
+from . import app_rules, web_read
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
-from .web import Refused, is_local_address, normalize_url
+from .web import Refused, is_local_address, normalize_url, stays_here
 
 log = logging.getLogger("voxling.skills.web_links")
 
@@ -577,7 +578,7 @@ def _browser_windows(only: str = "") -> list[Any]:
     """The browser windows, front first (``only``: that browser's, e.g. "chrome"). A window without a title is one
     of the browser's own helper windows (Chrome has two on a fresh desktop), never a page."""
     out = []
-    for w in web_read.WINDOWS():
+    for w in access.usable(web_read.WINDOWS()):
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
         if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip() and app == (only or app):
             out.append((w, app))
@@ -698,6 +699,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk.safe()
     try:
         url = normalize_url(raw)
+        stays_here([url])
     except Refused as exc:
         return Risk("deny", exc.message, "network")
     if is_local_address(urlsplit(url).hostname or ""):
@@ -777,7 +779,7 @@ def _links(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                error=NO_ARTICLES if kind == "articles" else NO_LINKS, read_only=True)
     if page.why and not page.links:
         return SkillResult(False, f"Not done: {page.why}", {"links": [], "page": short_address(page.url)},
-                           error=page.why if page.why in (NO_PAGE, NO_TAB) else NO_LINKS, read_only=True)
+                           error=page.why if page.why in (NO_PAGE, NO_TAB, web_read.private.BLOCKED) else NO_LINKS, read_only=True)
     listed = []
     for i, l in enumerate(chosen):
         item: dict[str, Any] = {"n": i + start, "text": l.text, "url": l.url,
@@ -832,3 +834,5 @@ _skill = FunctionSkill(
     _do, _describe, _risk, read_only=True)
 _skill.timeout_s = 45.0  # type: ignore[attr-defined]
 register(_skill)
+
+app_rules.judge_by("web.links", lambda args, ctx: [] if args.get("url") else app_rules.reads_in(front=not args.get("tab")))

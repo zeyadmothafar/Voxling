@@ -27,10 +27,12 @@ import contextlib
 import json
 import logging
 import re
+from datetime import datetime
 from typing import Any, Iterator, Mapping
 from urllib.parse import urlsplit
 
 from . import subscription
+from .date_words import moment_words
 from .subscription import KEY_NAME, SubscriptionStatus, voxling_key
 from .text import N_, fmt, join
 from .types import ProviderError
@@ -214,6 +216,9 @@ PROBLEMS: dict[str, tuple[str, str, str, bool]] = {
     "voxling_allowance_used": (
         N_("You have used all of this month's Voxling allowance."),  # tr: the plan's monthly allowance is used up
         N_("Settings > Your key shows the day it starts again. Manage subscription there has bigger plans."), "quota", False),  # tr: "Manage subscription" is a button; use its translation
+    "voxling_first_days": (
+        N_("You have used as much of your Voxling plan as you can in its first days."),  # tr: in the first days of a new subscription only a part of the month can be used
+        N_("Settings > Your key shows when the rest opens."), "quota", False),  # tr: the rest of the month's allowance, which can be used after the first days
     "voxling_too_fast": (
         N_("Voxling got too many requests at once."), _LATER, "server", True),  # tr: an error for a subscriber
     "voxling_too_many_live": (
@@ -250,30 +255,45 @@ PROBLEMS_LIVE: dict[str, tuple[str, str, str, bool]] = {
 MISPLACED = N_("This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.")  # tr: a Voxling key was pasted where another service's key goes; use the translations of "Voxling key" and "Service"
 UNREACHABLE = (N_("Voxling could not reach its service."),  # tr: an error for a subscriber: no connection
                N_("Check your internet connection and try again."))
-CLOSE_CODES = {4400: "voxling_not_offered", 4402: "voxling_allowance_used", 4403: "voxling_key_inactive"}
+CLOSE_CODES = {4400: "voxling_not_offered", 4402: "voxling_allowance_used", 4403: "voxling_key_inactive", 4405: "voxling_first_days"}
 # After one of these the plan's state is not what the app last read.
-_PLAN_CHANGED = frozenset({"voxling_key_unknown", "voxling_key_inactive", "voxling_allowance_used"})
+_PLAN_CHANGED = frozenset({"voxling_key_unknown", "voxling_key_inactive", "voxling_allowance_used", "voxling_first_days"})
 
 
-def code_in(body: Any) -> str:
-    """The service's code in an answer's body ("" when the answer is not the service's own)."""
+def _refusal(body: Any) -> Mapping[str, Any]:
+    """What the service says in the body of an answer that is its own refusal (empty when it is not)."""
     if isinstance(body, (bytes, bytearray)):
         body = bytes(body[:4000]).decode("utf-8", "replace")
     if isinstance(body, str):
         if "voxling_" not in body:
-            return ""
+            return {}
         try:
             body = json.loads(body)
         except ValueError:
-            return ""
+            return {}
     error = body.get("error") if isinstance(body, Mapping) else None
-    code = str(error.get("code") or "") if isinstance(error, Mapping) else ""
-    return code if code in PROBLEMS else ""
+    return error if isinstance(error, Mapping) and str(error.get("code") or "") in PROBLEMS else {}
 
 
-def error(code: str, *, status: int | None = None) -> ProviderError:
-    """The plain sentence for one of the service's codes."""
+def code_in(body: Any) -> str:
+    """The service's code in an answer's body ("" when the answer is not the service's own)."""
+    return str(_refusal(body).get("code") or "")
+
+
+def rest_opens(opens_at: datetime) -> str:
+    """When all of the month can be used, on this PC's clock."""
+    return fmt("The rest opens on {when}.", when=moment_words(opens_at))  # tr: the rest of the month's allowance, after the first days of a new plan; {when} is such as "29 December 2026 at 15:05"
+
+
+def error(code: str, *, status: int | None = None, opens_at: datetime | None = None) -> ProviderError:
+    """The plain sentence for one of the service's codes. ``opens_at``: when the rest of the month opens, if the service
+    said it with ``voxling_first_days``; else it is taken from the plan's state the app holds."""
     message, hint, kind, again = PROBLEMS.get(code) or PROBLEMS_LIVE[code]
+    if code == "voxling_first_days":
+        held = subscription.subscription().cached()
+        first = held.held_back() if held is not None else None
+        opens_at = opens_at or (first.opens_at if first is not None else None)
+        hint = rest_opens(opens_at) if opens_at is not None else hint
     if code in _PLAN_CHANGED:
         subscription.subscription().outdated()
     err = ProviderError(message, retryable=again, status=status, hint=hint)
@@ -284,8 +304,8 @@ def error(code: str, *, status: int | None = None) -> ProviderError:
 
 def problem(body: Any, status: int | None = None) -> ProviderError | None:
     """The error in an answer of the service; None when the answer is not the service's own refusal."""
-    code = code_in(body)
-    return error(code, status=status) if code else None
+    said = _refusal(body)
+    return error(str(said["code"]), status=status, opens_at=subscription.moment(said.get("opens_at"))) if said else None
 
 
 def may_send_again(key: Any, err: BaseException | None = None, code: str = "") -> bool:

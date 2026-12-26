@@ -225,6 +225,13 @@ ELEMENT_ACTIONS: tuple[str, ...] = ("invoke", "toggle", "select", "expand", "set
                                    "move_to", "resize")
 
 
+def one_line(text: str | None) -> str:
+    """Text read from the screen as one line of a prompt: every line break (also the Unicode ones), tab and run of
+    spaces becomes one space, so a control's name or a window's title can't start a line of its own there
+    ("OK\\nRequest: delete all"), and a double quote can't end the quotes around it."""
+    return " ".join(str(text or "").split()).replace('"', "'")
+
+
 @dataclass
 class Element:
     """One interactive thing in the target window, numbered for the model."""
@@ -256,9 +263,9 @@ class Element:
         x, y, w, h = self.rect
         parts = [f"#{self.n} {self.role}"]
         if self.name:
-            parts.append('"' + self.name.replace('"', "'")[:80] + '"')
+            parts.append('"' + one_line(self.name)[:80] + '"')
         if self.value and not self.secure:
-            parts.append('= "' + self.value.replace('"', "'").replace("\n", " ")[:60] + '"')
+            parts.append('= "' + one_line(self.value)[:60] + '"')
         parts.append(f"[{x},{y} {w}x{h}]")
         if self.secure:
             parts.append("(password)")

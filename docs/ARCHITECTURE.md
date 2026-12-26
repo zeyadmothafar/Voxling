@@ -112,8 +112,21 @@ Rules that keep it safe and cheap:
   table has no confident match.
 - Every action still goes through `Executor` and `SafetyGate`. A step the gate
   wants confirmed is held by Voxling, not by the model: a spoken yes counts only
-  if Voxling's own code saw a user transcript line meaning yes after the request
-  was raised. The model saying "approved" is not enough.
+  if Voxling's own code saw a user transcript line meaning yes that was begun
+  after the request was raised (`_said_since`; "unknown" is no yes: the voice asks
+  once more). The model saying "approved" is not enough.
+- For a command, an install, a payment, credentials or something private, the
+  model's own question is not enough either, since text it read can word it. The
+  app asks itself (`brain/live/app_voice.py`, `LiveTools._say_itself`,
+  `LiveSession.say_question`): "Permission needed:", the skill's own short form
+  (`Risk.spoken`) or else the card's title and reason, and "Shall I?" (not "Allow?",
+  which a microphone would hear as a yes). It stops the model's voice, waits for
+  the user's, and is read by a Windows voice on this PC through the conversation's own speaker, so
+  the echo canceller knows it. Meanwhile the model's audio is dropped, and
+  `Pending.said_at` is when the facts were heard whole: only a yes begun after it
+  counts. If the line is cut off, answered too early, or the model speaks after
+  it, it is said again (3 times at most). Text over `SPOKEN_MAX`, or no voice,
+  leaves only the card's Allow. A no always counts.
 - A conversation is billed while it is open, so the session ends itself after
   `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
   are sent only when the screen changed.
@@ -188,7 +201,12 @@ request of two or more steps to `task` (`prompt.BRAIN_ACT`, `tools.BRAIN_TASK`).
 `task` then runs `brain/live/job_worker.py` on the Planning model (Settings >
 Conversation, `job_model`: `gemini-4-hydrogen` by default, or `gemini-4-neon`,
 more accurate and about twice the price a job; thinking low) instead of the
-planner.
+planner. It runs only when the chosen provider is Gemini, or with a Voxling key
+(`LiveTools._worker_key`, `engines.worker_provider`), and never in "On this PC
+only": the worker sees the request, the screen's text and every step's result,
+so a Gemini key left over from an earlier choice does not turn it on. With any
+other provider the planner does the job on that provider's model, and Settings
+hides the worker's rows.
 
 ```
 live model ── task delegate ──► JobWorker (generateContent, every skill as a function)
@@ -207,7 +225,7 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   for the same request. The call answers `handed_over`, and it counts as that
   job. One plain step, a search box and Enter, Office, mail, calendars, files,
   code editors and browsers stay with `act`; so does everything when the job
-  worker is off or has no key.
+  worker is off or may not run.
 - The worker plans first and uses a whole-job skill when one covers the
   request (`job_worker.BRAIN_RULES`). Work inside an app no skill covers goes to
   `screen_job`, which inside the worker runs to its end and answers the step.
@@ -448,7 +466,7 @@ a chat model. `brain/decide.py` has the backends, chosen by `settings.decider`:
 
 | Value | Backend | Needs |
 |---|---|---|
-| `auto` | Google when a Gemini key is saved, else the chat model | |
+| `auto` | Google when Gemini is the chosen provider and its key is saved, else the chat model | |
 | `google` | Google Decisions API (`gemini-decision-2`) | Gemini key |
 | `openai` | OpenAI Decisions API (`gpt-6-luna`) | OpenAI key |
 | `cloudflare` | Cloudflare Workers AI, Clef (`clef-flash`) | account ID, Cloudflare key |
@@ -560,6 +578,12 @@ planner ──── do name {json} ─► Executor (gate lets do through)
         check args ─► mode ─► skill.risk(args) ─► ask? ─► skill.run(args) with a timeout
 ```
 
+A call is judged by the user's rules (Settings > Apps, `core/access.py`) for the
+program it really works in, not for its words: `skills/app_rules.py` finds the
+window, shortcut, file type or browser in the skill's `prepare` step, and the
+skill checks again as it acts, since the window in front can change while a
+question is open.
+
 **The contract** (`skills/base.py`). A skill has a `name` (`group.action`,
 the group one of `GROUPS`: files, office, system, apps, media, clipboard, web,
 command), a one-line `summary` for the model, `params` (JSON Schema),
@@ -587,6 +611,10 @@ for both paths:
 2. **Show me how** refuses and tells the model to explain how the user can do
    it. **Practice** returns `describe(args)` (and whether it would ask or be
    refused) and runs nothing. An unknown mode never runs.
+   A web address in the arguments is checked too (`core/addresses.py`): the
+   runner's `trail` keeps what was read in the conversation and the addresses that
+   results held, and an address that carries text and that neither the user nor a
+   result gave becomes a `confirm` of kind `privacy`.
 3. `deny` refuses with the reason. `confirm` calls the caller's `confirm`
    with the executor's request shape (`kind` = the risk kind, `title` =
    `describe(args)`, `detail` = the reason) and runs only on a yes; no answer
@@ -653,8 +681,9 @@ for both paths:
   PowerShell windows; anything else a command would do goes through the
   command skill. A `confirm` risk is parked exactly like a risky `act` line:
   `skill` returns `needs_confirmation` at once, the pill shows, and the call
-  runs only after a click, a yes Voxling's own transcript heard after asking,
-  or `confirm` once such a yes was heard. A new acting call while the question
+  runs only after a click, a yes Voxling's own transcript heard after asking (for
+  the guarded kinds: after the app's own words, see above), or `confirm` once such
+  a yes was heard. A new acting call while the question
   is open and the user has not spoken returns "still waiting"; Esc twice,
   moving on or the timeout make it a no.
 - *Typed and hold-to-talk (planner):* the line `do skill.name {json}`
@@ -799,7 +828,9 @@ delegated job.
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
-   With `memory_cloud` (on by default) the model in use gets the notes. It is
+   With `memory_cloud` (on by default) the model in use gets the notes. With it
+   off, only a model on this PC does, for typed requests and for a conversation
+   through that model (`LiveTools.memory_spec`). It is
    never told at the start what was asked in earlier conversations (a request in
    its instruction was once done again), only that they are saved: the live model
    looks them up with `recall` (words or a day, each request beside its own

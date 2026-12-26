@@ -210,9 +210,16 @@ Step = Callable[[str, dict], Awaitable[dict]]
 def worker_specs(specs: Sequence[ToolSpec], skills: Any = None) -> list[ToolSpec]:
     """The live tools the worker may use (no talking, mode, privacy, confirm or other jobs), every skill as a
     function of its own with its real arguments, and finish. (The live model's ``skill`` tool takes the arguments
-    as JSON written in a string; a text model cut that string short and looped, 21 Dec 2026.)"""
+    as JSON written in a string; a text model cut that string short and looped, 21 Dec 2026.)
+
+    A connected app's own tools are not declared: there may be thousands, and their schemas and descriptions are
+    the servers' words, sent with every job. The worker finds them with mcp.tools and runs them with mcp.call."""
+    from ...connections.skills import McpToolSkill
+
     out = [t for t in specs if t.name in WORKER_TOOLS]
     for name, skill in sorted((skills or {}).items()):
+        if isinstance(skill, McpToolSkill) or getattr(skill, "offered", True) is False:
+            continue
         params = _slim(getattr(skill, "params", None) or {"type": "object", "properties": {}})
         out.append(ToolSpec(name, str(getattr(skill, "summary", "") or name)[:400], params))
     return out + [FINISH_IF_OK_SPEC, FINISH_SPEC]

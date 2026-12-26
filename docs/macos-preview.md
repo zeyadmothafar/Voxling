@@ -1,8 +1,10 @@
 # Voxling for Mac
 
-**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.2 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.3 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
 **What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
+
+**Close sensitive content before you share the screen.** On Windows, pictures of the screen paint over password fields, password managers and banking apps. The Mac preview does not do that yet. The main display and a window you choose are sent as they look, with everything on them.
 
 ## What works, what differs, what is missing
 
@@ -10,6 +12,7 @@
 |---|---|---|
 | Typed questions, a photo, the camera, one window, the main display | Works | One request at a time. No conversation history is attached. |
 | Voice conversation (Gemini Live, OpenAI Realtime) | Works differently | You can talk, interrupt and share the display. The voice guide only explains: it has no tools and does nothing by itself. A command you say is offered for review. A plain "yes" right after that offer ends the voice and opens the review, and the review still asks before anything runs. |
+| A permission question said aloud by Voxling itself | Not on Mac | The question is only shown, never spoken, and only its Yes button allows anything. A spoken "yes" can open the review but cannot answer it, so no voice on the Mac is used. |
 | A cough, a sneeze or a laugh does not end an answer | Works | The same judge of sounds as on Windows. The voice pauses, and goes on when there were no words. |
 | Answers only in your language | Works | An answer that comes in another language is not played. Voxling asks for it again, starts the conversation again with the language fixed, and tells you if that fails too. |
 | Captions that follow the voice | Works | The words appear as they are spoken, in the window and beside the orb. |
@@ -27,10 +30,11 @@
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
 | Clicking and typing in other apps | Works differently | One reviewed click on a named button, or one navigation key, at a time. No typing. |
 | Finding something on the screen | Works | Main display only. |
+| Password fields, password managers and banking apps painted over in pictures of the screen | Not on Mac | Nothing is painted over yet. Close them before you share the screen or a window. |
 | Creating images | Works | Preview first, then save as PNG. |
 | App connections (Todoist, Notion, Jira and Confluence, Linear, GitHub) | Works differently | Reading only, one reviewed request at a time. No custom servers. |
 | Both kinds of Google key, free and paid keys explained | Works | Kept in macOS Keychain. |
-| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan and how much of the month is used. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
+| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan, how much of the month is used and, in the first days of a new plan, how much can be used for now and when the rest opens. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
 | Damaged settings file restored from its copy | Works | Voxling says so when it starts. |
 | Daily and monthly spending limits | Works | Saved between starts. They count for keys of your own. A Voxling plan has its monthly allowance instead. |
 | Interface in English, Arabic, Spanish, French and Dutch | Works | The same catalogues as Windows. Commands are recognized in fewer forms than on Windows. |
@@ -115,8 +119,8 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 | Choice | What happens |
 |---|---|
 | Typed question | The selected provider receives the question. No automatic conversation history is attached. Settings can save short preferences to Keychain. Load or type preferences and check **Include once** for one typed request. |
-| Main display | One screenshot accompanies a typed request. A live conversation can send changing frames up to once per second. Capture excludes Voxling or fails. Sharing resets after the request. Close sensitive content first. |
-| One window | Select a visible window for an isolated snapshot. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
+| Main display | One screenshot accompanies a typed request. A live conversation can send changing frames up to once per second. Capture excludes Voxling or fails. Sharing resets after the request. Nothing in the picture is painted over, not even password fields: close sensitive content first. |
+| One window | Select a visible window for an isolated snapshot. Nothing in it is painted over. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
 | Photo or camera | One re-encoded image accompanies a typed question. The camera runs during local preview. The camera, file and single-window options use one attachment slot and disable voice and full-display sharing while attached. |
 | Plan a job | The selected provider receives the words of the job. |
 | Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
