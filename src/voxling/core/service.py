@@ -285,6 +285,11 @@ def rest_opens(opens_at: datetime) -> str:
     return fmt("The rest opens on {when}.", when=moment_words(opens_at))  # tr: the rest of the month's allowance, after the first days of a new plan; {when} is such as "29 December 2026 at 15:05"
 
 
+def plan_ends(ends_at: datetime) -> str:
+    """When a cancelled plan is over, on this PC's clock (never later than it is)."""
+    return fmt("Your plan ends on {when} and won't renew.", when=moment_words(ends_at.replace(second=0, microsecond=0)))  # tr: the user cancelled their subscription; {when} is such as "29 December 2026 at 15:05"
+
+
 def error(code: str, *, status: int | None = None, opens_at: datetime | None = None) -> ProviderError:
     """The plain sentence for one of the service's codes. ``opens_at``: when the rest of the month opens, if the service
     said it with ``voxling_first_days``; else it is taken from the plan's state the app holds."""
@@ -294,6 +299,10 @@ def error(code: str, *, status: int | None = None, opens_at: datetime | None = N
         first = held.held_back() if held is not None else None
         opens_at = opens_at or (first.opens_at if first is not None else None)
         hint = rest_opens(opens_at) if opens_at is not None else hint
+    if code == "voxling_allowance_used":
+        held = subscription.subscription().cached()
+        if held is not None and held.last_month:  # there is no day on which it starts again
+            hint = join(plan_ends(held.ends_at), N_("To keep it, open Settings > Your key and press Manage subscription."))  # tr: "it" is the user's plan, which they cancelled; "Manage subscription" is a button; use its translation
     if code in _PLAN_CHANGED:
         subscription.subscription().outdated()
     err = ProviderError(message, retryable=again, status=status, hint=hint)

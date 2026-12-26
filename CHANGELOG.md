@@ -11,6 +11,14 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **A cancelled plan says when it ends.** Settings > Your key and your plan's
+  page now show the day and time a cancelled plan ends, that it won't renew, and
+  that your key works until then. Before, they still said when the allowance
+  resets, so you could not see that cancelling had worked. If you change your
+  mind and keep the plan, they show the reset date again.
+
 ## [0.6.3] - 2026-12-26
 
 ### Added

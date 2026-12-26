@@ -212,6 +212,68 @@ def test_the_panel_says_when_the_plan_is_off(ui):
     assert pages == ["models"], "without a subscription to manage it opens Settings > Your key"
 
 
+# --------------------------------------------------------------------------- a plan that was cancelled
+
+END = datetime(2027, 1, 1, 9, 30, 40, tzinfo=timezone.utc)
+
+
+def ends(at: datetime = END) -> str:
+    return str(service.plan_ends(at))
+
+
+def test_a_cancelled_plan_says_everywhere_when_it_ends_instead_of_when_it_resets(ui, folder):
+    from voxling.core.date_words import moment_words
+
+    assert ends() == f"Your plan ends on {moment_words(END.replace(second=0))} and won't renew."
+    ctx, sub = ui.make(subscriber=True, st=status(ends_at=END))
+    said = plan_places(ui, ctx, sub, folder)
+    assert said["key"] == f"62% of this month's allowance used · {ends()} Your key works until then."
+    for place, text in said.items():
+        assert text.endswith(f"{ends()} Your key works until then.") and "Resets" not in text, (place, text)
+    assert panel(ui, ctx)._setup_notice is None, "nothing is wrong"
+    # The customer takes the cancellation back: as before.
+    ctx, sub = ui.make(subscriber=True, st=status())
+    for place, text in plan_places(ui, ctx, sub, folder).items():
+        assert text.endswith("Resets on 1 January 2027.") and "ends" not in text, (place, text)
+
+
+def test_a_plan_with_months_left_says_both(ui, folder):
+    later = END + timedelta(days=200)  # paid by the year, and cancelled
+    for used in (0.62, 1.0):
+        ctx, sub = ui.make(subscriber=True, st=status(ends_at=later, used_share=used))
+        for place, text in plan_places(ui, ctx, sub, folder).items():
+            assert text.endswith(f"Resets on 1 January 2027. {ends(later)} Your key works until then."), (place, text)
+    assert panel(ui, ctx)._setup_notice.hint == "It starts again on 1 January 2027. A bigger plan works right away."
+
+
+def test_a_plan_that_is_over_names_no_day_on_which_it_starts_again(ui, folder):
+    ctx, sub = ui.make(subscriber=True, st=status(active=False, used_share=0.0, ends_at=END))
+    said = plan_places(ui, ctx, sub, folder)
+    assert said["key"] == ("Your plan is not active, so Voxling can't work with this key. Manage subscription shows why. "
+                           "0% of this month's allowance used")
+    for place, text in said.items():
+        assert "Resets" not in text and "ends on" not in text and "until then" not in text, (place, text)
+    assert panel(ui, ctx)._setup_notice.message == "Your Voxling plan is not active."
+
+
+def test_a_cancelled_plan_that_is_used_up_does_not_promise_a_new_month(ui, folder):
+    ctx, sub = ui.make(subscriber=True, st=status(ends_at=END, used_share=1.0))
+    for place, text in plan_places(ui, ctx, sub, folder).items():
+        assert text.endswith(ends()), (place, text)
+    strip = panel(ui, ctx)._setup_notice
+    assert strip.message == "You have used all of this month's Voxling allowance."
+    assert strip.hint == f"{ends()} To keep it, press Manage subscription." and strip.action.text() == "Manage subscription"
+
+
+@pytest.mark.parametrize("lang", ["ar", "es", "fr", "nl"])
+def test_the_end_is_told_in_the_users_language(ui, folder, lang):
+    from voxling.ui.i18n import tr
+
+    ctx, sub = ui.make(subscriber=True, st=status(ends_at=END), lang=lang)
+    for text in plan_places(ui, ctx, sub, folder).values():
+        assert text.endswith(f"{tr(ends())} {tr('Your key works until then.')}") and "ends" not in text and "until" not in text
+
+
 # --------------------------------------------------------------------------- the first days of a new plan
 
 FIRST = service.PROBLEMS["voxling_first_days"][0]
