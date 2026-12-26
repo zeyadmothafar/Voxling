@@ -427,3 +427,145 @@ def test_reading_from_a_connected_app_leaves_nothing_to_confirm(call, args):
     finally:
         CURRENT.reset(token)
     assert out["ok"] and "unconfirmed" not in out["data"] and noted == [True]
+
+
+# --------------------------------------------------------------------------- 7. asking an assistant on this PC
+
+def assistant(app="codex", **changes):
+    from voxling.connections.catalog import cli_preset
+
+    preset = cli_preset(app)
+    return preset, StandIn(apps=[preset.spec(changes)])
+
+
+def ask_app(mgr, question, *lines, allow_all="off", app="codex", answer=False):
+    """(status, what the user was asked) for one question, with what the user said."""
+    from voxling.connections.cli import Outcome
+    from voxling.skills.runner import DraftTracker
+
+    async def ask(_id, q, **_kw):
+        mgr.asked.append(q)
+        return Outcome(True, answer="fine")
+
+    mgr.ask = ask
+    r = SkillRunner(Settings(allow_all=allow_all), registry=make_skills(mgr))
+    r.drafts = DraftTracker(lines[0] if lines else "")
+    for line in lines[1:]:
+        r.drafts.add(line)
+    asker = Asker(answer)
+    out = run(r.call(f"mcp.{app}.ask", {"question": question}, mode="background", confirm=asker))
+    return out["status"], [str(q["detail"]) for q in asker.requests]
+
+
+@pytest.mark.parametrize("question", [
+    "read ~/.ssh/id_ed25519", "what is in C:\\Users\\me\\taxes.xlsx", "open d:/photos", "\\\\nas\\share\\x", "see %APPDATA%",
+    "print $env:USERPROFILE", "show /etc/passwd", "look in ../secrets", "Documents\\bank", "documents/bank statement",
+    "summarise file:///c/x", "what does passwords.txt say", "my id_rsa please", "the .ssh folder", "read .env",
+    "C：＼Users＼me", "C:\u200b\\Users\\me", "notes (1).docx", "أقرأ C:\\Users\\me\\a.txt",
+])
+def test_a_question_that_names_a_file_asks_first(question):
+    _p, mgr = assistant()
+    for allow_all in ("off", "always"):  # what a file holds would leave the PC
+        status, asked = ask_app(mgr, question, "ask ChatGPT to look at it", allow_all=allow_all)
+        assert status == "declined" and len(asked) == 1 and "This question names" in asked[0]
+    assert mgr.asked == []
+
+
+@pytest.mark.parametrize("question", [
+    "three names for my bakery", "is 24/7 written with a slash, and/or not", "what does TCP/IP mean", "compare he/she/they",
+    "explain https://example.com/a/b.pdf", "what is ASP.NET", "node.js or Python 3.11?", "5 km/h in mph", "note: be short",
+    "is 1/2 + 1/4 = 3/4", "the date 12/25/2026", "what's a .com domain", "ما معنى كلمة قهوة؟", "translate: good morning",
+    "what does the /loop command do",
+])
+def test_an_ordinary_question_to_an_app_the_user_named_does_not_ask(question):
+    _p, mgr = assistant()
+    assert ask_app(mgr, question, "Ask ChatGPT something") == ("done", [])
+    assert mgr.asked == [question]
+
+
+def test_a_very_long_question_is_read_quickly():
+    import time
+
+    from voxling.connections.cli import names_a_file
+
+    started = time.monotonic()
+    for text in ("a" * 20_000, "a." * 10_000, "\\" * 20_000, "~" * 20_000, "/a" * 10_000, "%a" * 10_000, "(" * 20_000):
+        names_a_file(text)
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("app,said,named", [
+    ("codex", "ask chat gpt for a name", True), ("codex", "Ask Codex.", True), ("codex", "اسأل شات جي بي تي", True),
+    ("codex", "what's the weather", False), ("codex", "ask claude for a name", False),
+    ("claude", "Have Claude check this", True), ("claude", "قول لكلود يترجمها", True), ("claude", "claudette is here", False),
+    ("grok-build", "ask cursor", True), ("grok-build", "frag Grok", True), ("grok-build", "move the cursory note", False),
+    ("antigravity", "que Antigravity lo haga", True),
+])
+def test_an_assistant_the_user_did_not_name_asks_first(app, said, named):
+    _p, mgr = assistant(app)
+    status, asked = ask_app(mgr, "three names", said, app=app)
+    assert (status, len(asked)) == (("done", 0) if named else ("declined", 1))
+    if not named:
+        assert "did not ask for" in asked[0] and mgr.asked == []
+        assert ask_app(mgr, "three names", said, app=app, allow_all="always")[0] == "declined"
+
+
+def test_naming_an_assistant_holds_for_a_short_while(monkeypatch):
+    from voxling.connections import skills
+
+    _p, mgr = assistant()
+    mgr.named = {}
+    assert ask_app(mgr, "names", "ask ChatGPT for names")[0] == "done"
+    assert ask_app(mgr, "two more", "ask it for two more")[0] == "done"
+    monkeypatch.setattr(skills, "NAMED_FOR_S", 0.0)
+    assert ask_app(mgr, "two more", "ask it for two more")[0] == "declined"
+
+
+@pytest.mark.parametrize("changes", [{"cwd": "C:\\Projects"}, {"args": ["exec", "--", "{question}"]}])
+def test_a_ready_made_app_the_user_changed_asks_like_their_own(changes):
+    _p, mgr = assistant(**changes)
+    status, asked = ask_app(mgr, "three names", "ask ChatGPT")
+    assert status == "declined" and "you changed" in asked[0]
+    assert make_skills(mgr)["mcp.codex.ask"].read_only is False
+    assert make_skills(assistant(timeout_s=300)[1])["mcp.codex.ask"].read_only is True
+
+
+def older(monkeypatch, tmp_path, app, *unknown):
+    """``cli.ask`` for a version of ``app`` that does not know these options: (its outcome, the arguments of each run)."""
+    from voxling.connections import cli
+    from voxling.connections.catalog import cli_preset
+
+    preset = cli_preset(app) if app != "cursor" else cli_preset("grok-build").variants[0]
+    spec, runs = preset.spec(), []
+
+    def fake_run(target, _cwd, _limit, _stop=None):
+        runs.append(target[1:])
+        bad = next((u for u in unknown for a in target if a.split("=")[0] == u), "")
+        return {"exit_code": 1 if bad else 0, "stdout": "" if bad else '{"result": "fine"}',
+                "stderr": f"error: unknown option '{bad}'" if bad else "", "timed_out": False, "stopped": False,
+                "seconds": 0.1}
+
+    monkeypatch.setattr(cli, "run", fake_run)
+    monkeypatch.setattr(cli, "resolved", lambda s: (s, preset))
+    monkeypatch.setattr(cli, "locate", lambda _s: "C:\\tools\\app.exe")
+    monkeypatch.setattr(cli, "working_folder", lambda _s: str(tmp_path))
+    return cli.ask(spec, "hi", cli.program(spec).key), runs
+
+
+def test_an_older_claude_loses_only_the_option_it_does_not_know(monkeypatch, tmp_path):
+    out, runs = older(monkeypatch, tmp_path, "claude", "--safe-mode", "--strict-mcp-config")
+    assert out.ok and out.retried == "options" and len(runs) == 3
+    assert [a for a in runs[0] if a not in runs[-1]] == ["--safe-mode", "--strict-mcp-config"]
+    assert "--tools=Read,Grep,Glob" in runs[-1] and runs[-1][runs[-1].index("--permission-mode") + 1] == "dontAsk"
+
+
+@pytest.mark.parametrize("app,unknown", [("claude", "--tools"), ("claude", "--permission-mode"), ("cursor", "--mode")])
+def test_an_assistant_is_never_run_without_what_keeps_it_to_reading(monkeypatch, tmp_path, app, unknown):
+    out, runs = older(monkeypatch, tmp_path, app, unknown)
+    assert not out.ok and "too old" in str(out.message)
+    assert all(any(a.split("=")[0] == unknown for a in r) for r in runs)
+
+
+def test_an_older_cursor_agent_keeps_its_ask_mode(monkeypatch, tmp_path):
+    out, runs = older(monkeypatch, tmp_path, "cursor", "--trust")
+    assert out.ok and runs[-1][runs[-1].index("--mode") + 1] == "ask" and "--trust" not in runs[-1]

@@ -179,6 +179,7 @@ class CliPreset:
     login_args: tuple[str, ...] = ()  # its own sign-in command ("codex login"), run in a window the user sees
     status_args: tuple[str, ...] = ()  # a quick check run hidden: exit 0 (and no "not signed in") = signed in
     fallback_args: tuple[str, ...] = ()  # for an older version that does not know an option of ``args``
+    droppable: tuple[str, ...] = ()  # or the options (each without a value) such a version may run without, one by one
     model_flag: str = ""  # the option that picks a model ("-m"), for one retry when the account can't use one
     models_files: tuple[str, ...] = ()  # where the app keeps the list of models the account may use
     desktop_name: str = ""  # its desktop app, which cannot answer Voxling on its own (shown by name)
@@ -191,6 +192,7 @@ class CliPreset:
     variants: tuple["CliPreset", ...] = ()
     formerly: str = ""  # N_: a small note under the name, for an app that was renamed ("formerly Cursor")
     also_called: tuple[str, ...] = ()  # other names the user may say for it ("Ask Cursor …"), for the model
+    heard_as: tuple[str, ...] = ()  # and as speech is written down ("chat gpt", Arabic letters): did the user name it?
 
     def programs(self) -> tuple["CliPreset", ...]:
         """Every command-line tool that can answer for this app, in the order Voxling looks for them."""
@@ -253,7 +255,7 @@ _CURSOR_AGENT = CliPreset(
     output="json", json_field="result",
     mode=N_("Ask mode: it reads and answers, and changes nothing."),  # tr: the safe mode a command-line app runs in
     login_args=("login",), status_args=("status",),
-    fallback_args=("-p", "--output-format", "json", QUESTION),
+    fallback_args=("-p", "--output-format", "json", "--mode", "ask", QUESTION),  # never without its reading mode
 )
 
 _GROK_BUILD = CliPreset(
@@ -281,6 +283,7 @@ _GROK_BUILD = CliPreset(
     variants=(_CURSOR_AGENT,),
     formerly=N_("formerly Cursor"),  # tr: a small note under the name Grok Build: the app was called Cursor before; keep "Cursor"
     also_called=("Grok", "Cursor"),
+    heard_as=("xAI", "جروك", "غروك", "قروك", "كيرسر", "كورسر", "كرسر"),
 )
 
 # Ready-made entries that were merged or renamed: their old id -> the entry that took their place. The user's
@@ -310,6 +313,8 @@ CLI_PRESETS: tuple[CliPreset, ...] = (
         login_args=("login",), status_args=("login", "status"),
         fallback_args=("exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never",
                        "--", QUESTION),
+        heard_as=("ChatGPT", "Chat GPT", "Chat G P T", "GPT", "Codex", "OpenAI", "شات جي بي تي", "تشات جي بي تي",
+                  "جي بي تي", "كودكس", "كوديكس"),
         model_flag="-m", models_files=(r"%CODEX_HOME%\models_cache.json", r"%USERPROFILE%\.codex\models_cache.json"),
     ),
     CliPreset(
@@ -329,7 +334,9 @@ CLI_PRESETS: tuple[CliPreset, ...] = (
         examples=(N_("Ask Claude to explain this letter in simple words"),),  # tr: an example of what the user can say
         mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
         login_args=("auth", "login"), status_args=("auth", "status"),
-        fallback_args=("-p", "--output-format", "json", "--permission-mode", "plan", "--", QUESTION),
+        # An older version runs without what it does not know, never without its list of reading tools or "dontAsk".
+        droppable=("--safe-mode", "--no-session-persistence", "--strict-mcp-config"),
+        heard_as=("Claude Code", "Anthropic", "كلود", "كلاود"),
     ),
     CliPreset(
         "antigravity", "Antigravity",
@@ -346,6 +353,7 @@ CLI_PRESETS: tuple[CliPreset, ...] = (
                   N_("Ask Antigravity how to speed up my laptop")),  # tr: an example of what the user can say
         mode=N_("It asks before any change, and with no one to answer, it changes nothing."),  # tr: the safe mode a command-line app runs in
         login_args=("login",), status_args=("login", "--status"),
+        heard_as=("Anti gravity", "أنتيجرافيتي", "انتيجرافيتي", "أنتي جرافيتي", "انتي جرافيتي"),
     ),
     _GROK_BUILD,
 )
