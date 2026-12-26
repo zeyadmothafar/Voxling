@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `65e40eb`, version 0.6.1,
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `8ab9e6b`, version 0.6.2,
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.
@@ -53,11 +53,62 @@ planning model there knows only the Mac's own forms.
   crash the build log now shows the report of macOS (`packaging/macos/crash_report.py`).
 - One build of a finished disk image failed because macOS refused to eject it ("resource busy"), and the error shown was one
   from the clean-up. The build now asks again four times, then forces the read-only image out. If that fails too, it says so.
+- The Mac app carried `LICENSE` and `NOTICE`, but not in the folder where `licence_text` (new in 0.6.2) looks. Both are now in its
+  `voxling` folder, as on Windows. The build compares them with the repository's, and `--doctor` reads them inside the app.
 
 **Tests.** The whole suite runs on GitHub's Macs, Apple Silicon and Intel (`macos-tests.yml`). Tests that only Windows can
 pass are named in `tests/windows_only.py`, each with its reason. The built app is started from its disk image there.
 
 ---
+
+## 2026-12-26: "Voice input: no" in the README, and hold-to-talk could not use an OpenRouter key
+Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request
+follows OpenRouter's own page on speech to text, read on 26 December, which takes OpenAI's upload form and names `openai/whisper-large-v3`.
+
+**Seen.** The README's services table had a column "Voice input" with "no" for Claude, OpenRouter, Ollama, LM Studio and a compatible server.
+The owner read it as "voice does not work with these". It meant that the service's own key cannot turn speech into text. And someone whose
+only key was OpenRouter could hold a conversation, but was told to add another key when they held the shortcut to talk.
+
+**Why.** Hold-to-talk (`voice/stt.py`) and conversations (`brain/live/voice_parts.py`) each have their own list of what can hear. OpenRouter was
+added to the second one only.
+
+**What changed.**
+1. `openrouter:<model>` is a speech setting. "Automatic" uses the OpenRouter key first when OpenRouter is the chosen service, else after a saved
+   OpenAI, Groq or Gemini key and before Whisper on this PC. The model and the address are the ones conversations use, from one place.
+2. The Voice page offers a saved OpenRouter key, and the line that says which key to add names it, in all five languages.
+3. A used-up credit (HTTP 402) is told as that, not as a recording that could not be transcribed.
+4. The README's column now says what hears you when you hold to talk, for each service. It also said that hold-to-talk always stays on the PC
+   with a local model: it does not on "Automatic" with a saved key, and the README says so now, there and under "What leaves your PC".
+5. The README and the open models guide say that the installed app does not include Whisper.
+
+**Good to know.** With a local model, Whisper on the PC and a saved OpenRouter key, "Automatic" used Whisper before and uses OpenRouter now, as it
+always did with the other three keys. "On this PC" in Settings > Voice keeps the recording on the PC.
+
+**Left open.** Settings has no speech server for hold-to-talk: the address on the Conversation page is for conversations only. And without Whisper,
+the "On this PC" choices tell users of the installed app to run `pip install`, which cannot help them.
+
+**Tests:** `tests/test_voice_stt.py`, `tests/test_providers_catalog.py`, `tests/test_ui_shell.py`.
+
+---
+
+---
+
+## 2026-12-26: The installed app did not carry the licence files
+Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. The installer was not built here: the release build's own check
+(`packaging/smoke_test.ps1`) now looks for both files, and has not run with this change yet.
+
+**Seen.** The owner asked why another project is named in the README and in the app. Looking into it showed that the Windows installer
+contains neither `LICENSE` nor `NOTICE`, while the MIT licence of the work Voxling adapts asks that its text goes with every copy. The
+wheel had both.
+
+**Why.** `packaging/voxling.spec` collected only the files of the `voxling` package, and the two files are in the repository root.
+
+**What changed.**
+1. The build puts both files in `_internal\voxling`, and Setup installs that folder as it is; the setup wizard has no new page.
+2. `frozen.licence_text()` reads them from source, in the installed app and in a pip install. `--doctor` fails "App files" when one is missing.
+3. Settings > About: "Open-source notices" with a View button, in place of the "Credit" row and its link. It opens both texts in a read-only
+   window, in English and left to right in every language. Escape closes it.
+4. The README's last section is "Licence" and points to the two files. `NOTICE` itself is unchanged.
 
 ## 2026-12-25: An event that is already in Teams could not be moved
 Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on

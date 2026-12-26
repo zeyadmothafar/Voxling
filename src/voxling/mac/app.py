@@ -43,6 +43,11 @@ def doctor() -> int:
             print(f"Unavailable    {module}    {type(exc).__name__}: {' '.join(str(exc).split())[:400]}")
         else:
             print(f"Available      {module}")
+    from ..core.frozen import LICENCE_FILES, licence_text
+
+    lost = [name for name in LICENCE_FILES if not licence_text(name)]
+    failed = failed or bool(lost)
+    print(f"Missing        licence files    {', '.join(lost)}" if lost else "Available      licence files")
     print("No permissions requested. Hardware and sign-in have not been tested.")
     return int(failed)
 

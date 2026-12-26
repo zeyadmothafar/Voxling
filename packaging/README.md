@@ -100,8 +100,8 @@ fixed and pinned by `tests/test_packaging.py`:
    before anything imports `comtypes.client`). They are generated on each PC,
    not shipped, because UIAutomationCore differs between Windows 10 and 11.
 
-Also checked in the frozen build: translations and icons are bundled and found
-(`--doctor` reports "App files"); PortAudio loads; Windows voices and OCR work
+Also checked in the frozen build: translations, icons, `LICENSE` and `NOTICE` are
+bundled and found (`--doctor` reports "App files"); PortAudio loads; Windows voices and OCR work
 through WinRT; the single-instance mutex works, and Setup uses the same mutex to
 ask the user to quit Voxling before an upgrade.
 

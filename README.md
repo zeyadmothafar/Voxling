@@ -302,16 +302,24 @@ Pick a service in **Settings > Your key**. A model is written `vendor:model`.
 > Voxling keys to buy so far. Using your own key, as described below, stays
 > free and works exactly as before.
 
-| Service | Example | Live conversation | Voice input |
+| Service | Example | Live conversation | What hears you when you hold to talk |
 |---|---|---|---|
-| Google Gemini (default) | `gemini:gemini-4-hydrogen` | yes, Gemini Live | yes |
-| OpenAI | `openai:gpt-6.1-terra` | yes, OpenAI Realtime | yes |
-| Anthropic (Claude) | `anthropic:claude-opus-5-5` | yes, slower: Whisper or a Groq key hears, Windows voices speak | no |
-| OpenRouter | `openrouter:<model>` | yes, slower: OpenRouter's Whisper hears, Windows voices speak | no |
-| Groq | `groq:<model>` | yes, slower: Groq's Whisper hears, Groq's voices speak (English, Arabic) | yes |
-| Ollama (on your PC) | `ollama:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | no |
-| LM Studio (on your PC) | `lmstudio:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | no |
-| OpenAI-compatible server | `openai-compatible:<model>` plus its address | yes, slower, as Claude | no |
+| Google Gemini (default) | `gemini:gemini-4-hydrogen` | yes, Gemini Live | your Gemini key |
+| OpenAI | `openai:gpt-6.1-terra` | yes, OpenAI Realtime | your OpenAI key |
+| Anthropic (Claude) | `anthropic:claude-opus-5-5` | yes, slower: Whisper or a Groq key hears, Windows voices speak | another saved key (OpenAI, Groq, Gemini or OpenRouter), or Whisper on your PC |
+| OpenRouter | `openrouter:<model>` | yes, slower: OpenRouter's Whisper hears, Windows voices speak | your OpenRouter key |
+| Groq | `groq:<model>` | yes, slower: Groq's Whisper hears, Groq's voices speak (English, Arabic) | your Groq key |
+| Ollama (on your PC) | `ollama:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | another saved key (OpenAI, Groq, Gemini or OpenRouter), or Whisper on your PC |
+| LM Studio (on your PC) | `lmstudio:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | another saved key (OpenAI, Groq, Gemini or OpenRouter), or Whisper on your PC |
+| OpenAI-compatible server | `openai-compatible:<model>` plus its address | yes, slower, as Claude | another saved key (OpenAI, Groq, Gemini or OpenRouter), or Whisper on your PC |
+
+Hold-to-talk works with every service: the last column says what turns your
+speech into text. The Windows installer does not include Whisper, so Whisper
+inside Voxling needs a run from source with the `local-voice` add-on. With the
+installed app, hold-to-talk needs an OpenAI, Groq, Gemini or OpenRouter key. A
+speech server on your PC can hear you in conversations; for hold-to-talk,
+Settings has no choice for one yet. Pick what hears you when you hold to talk in
+**Settings > Voice > Speech to text**.
 
 What each is for:
 
@@ -326,11 +334,15 @@ What each is for:
   step. Choose what hears you and what speaks in **Settings > Conversation >
   Who holds conversations**; with a saved Gemini or OpenAI key you can also
   pick Gemini Live or OpenAI Realtime there.
-- **Local models** (Ollama, LM Studio) keep typed, hold-to-talk and spoken
-  requests on your PC. A conversation hears you with Whisper on your PC or a
-  speech server on your PC (such as [Speaches](https://speaches.ai), which runs
-  Whisper and voices) and answers with Windows voices, so nothing leaves your
-  PC. For Whisper inside Voxling, install the local add-on:
+- **Local models** (Ollama, LM Studio) keep typed requests and conversations on
+  your PC. A conversation hears you with Whisper on your PC or a speech server
+  on your PC (such as [Speaches](https://speaches.ai), which runs Whisper and
+  voices) and answers with Windows voices, so nothing leaves your PC.
+  Hold-to-talk stays on your PC when you pick an **On this PC** choice in
+  **Settings > Voice > Speech to text**. **Automatic** uses a saved OpenAI,
+  Groq, Gemini or OpenRouter key first, and your recording then goes to that
+  service. For Whisper inside Voxling, run it from source and install the local
+  add-on:
 
   ```powershell
   .venv\Scripts\python -m pip install -e ".[local-voice]"
@@ -442,7 +454,9 @@ something that's labelled in an unusual way. Use it only while you watch.
   window, or the camera when you ask), and Voxling's tool results go to Google
   or OpenAI, whichever runs the conversation. Voxling does not save the audio.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
-  on your PC with a local model.
+  on your PC with a local model. The recording of a hold-to-talk request goes
+  to the service that turns it into text, or stays on your PC with Whisper
+  there (see [Models and keys](#models-and-keys)).
 - **Memory:** your preference notes and history stay on your PC. Setup asks
   once whether the AI may use them (yes to start). With **Settings > Privacy >
   Let the AI use my memory** on, the model in use gets your notes, and
@@ -526,12 +540,7 @@ setup, the tests and the safety rules. How the code fits together is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Credit and licence
+## Licence
 
-Voxling's design follows [Freefall](https://github.com/walidboulanouar/freefall)
-by the Freefall contributors: plain line commands that run as they stream, a
-numbered table of on-screen controls, the four modes and the safety rules.
-Parts of the code are adapted from it; they are listed in [NOTICE](NOTICE).
-Voxling is an independent project and is not affiliated with Freefall.
-
-MIT licence. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Notices for the open-source work Voxling builds on
+are in [NOTICE](NOTICE).

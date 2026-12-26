@@ -79,7 +79,7 @@
   },
   {
     "text": "Try again in a moment.",
-    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:204, src/voxling/voice/stt.py:264, src/voxling/voice/stt.py:500",
+    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:204, src/voxling/voice/stt.py:269, src/voxling/voice/stt.py:505",
     "note": "Hint under a notice or an error: what the user can do about it. hint under an error in a conversation"
   },
   {
@@ -99,7 +99,7 @@
   },
   {
     "text": "Check your internet connection.",
-    "where": "src/voxling/brain/decide.py:276, src/voxling/voice/stt.py:282",
+    "where": "src/voxling/brain/decide.py:276, src/voxling/voice/stt.py:287",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -154,7 +154,7 @@
   },
   {
     "text": "Check the Gemini key in Settings > Your key.",
-    "where": "src/voxling/brain/decide.py:346, src/voxling/brain/live/gemini.py:99, src/voxling/voice/stt.py:492",
+    "where": "src/voxling/brain/decide.py:346, src/voxling/brain/live/gemini.py:99, src/voxling/voice/stt.py:497",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -530,7 +530,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:837, src/voxling/brain/live/session.py:833, src/voxling/controller.py:1382, src/voxling/core/branding.py:96, src/voxling/core/service.py:252, src/voxling/mac/jobs.py:303, src/voxling/mac/live.py:305, src/voxling/voice/stt.py:279",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:837, src/voxling/brain/live/session.py:833, src/voxling/controller.py:1382, src/voxling/core/branding.py:96, src/voxling/core/service.py:252, src/voxling/mac/jobs.py:303, src/voxling/mac/live.py:305, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -540,7 +540,7 @@
   },
   {
     "text": "The address for {service} is not a web address.",
-    "where": "src/voxling/brain/live/gemini.py:177, src/voxling/brain/live/openai_realtime.py:219, src/voxling/brain/providers/base.py:318, src/voxling/voice/stt.py:675",
+    "where": "src/voxling/brain/live/gemini.py:177, src/voxling/brain/live/openai_realtime.py:219, src/voxling/brain/providers/base.py:318, src/voxling/voice/stt.py:680",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
@@ -550,7 +550,7 @@
   },
   {
     "text": "Google did not accept the Gemini key.",
-    "where": "src/voxling/brain/live/gemini.py:326, src/voxling/brain/live/gemini.py:349, src/voxling/brain/live/gemini.py:371, src/voxling/voice/stt.py:492",
+    "where": "src/voxling/brain/live/gemini.py:326, src/voxling/brain/live/gemini.py:349, src/voxling/brain/live/gemini.py:371, src/voxling/voice/stt.py:497",
     "note": "Error message, shown to the user in a notice."
   },
   {
@@ -925,7 +925,7 @@
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:3222, src/voxling/brain/live/session.py:3408, src/voxling/mac/live.py:48, src/voxling/ui/widgets.py:3707",
+    "where": "src/voxling/brain/live/session.py:3222, src/voxling/brain/live/session.py:3408, src/voxling/mac/live.py:48, src/voxling/ui/widgets.py:3706",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -1245,7 +1245,7 @@
   },
   {
     "text": "your speech server",
-    "where": "src/voxling/brain/live/voice_parts.py:69, src/voxling/voice/stt.py:59",
+    "where": "src/voxling/brain/live/voice_parts.py:69, src/voxling/voice/stt.py:64",
     "note": "a speech program the user runs; inside a sentence stands in for the name of a speech service inside a sentence"
   },
   {
@@ -1463,12 +1463,12 @@
   },
   {
     "text": "{service} took too long to answer.",
-    "where": "src/voxling/brain/providers/anthropic_provider.py:430, src/voxling/brain/providers/anthropic_provider.py:508, src/voxling/brain/providers/base.py:249, src/voxling/voice/stt.py:277",
+    "where": "src/voxling/brain/providers/anthropic_provider.py:430, src/voxling/brain/providers/anthropic_provider.py:508, src/voxling/brain/providers/base.py:249, src/voxling/voice/stt.py:282",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Could not reach {service}.",
-    "where": "src/voxling/brain/providers/anthropic_provider.py:433, src/voxling/brain/providers/anthropic_provider.py:540, src/voxling/brain/providers/anthropic_provider.py:510, src/voxling/brain/providers/base.py:253, src/voxling/voice/stt.py:282",
+    "where": "src/voxling/brain/providers/anthropic_provider.py:433, src/voxling/brain/providers/anthropic_provider.py:540, src/voxling/brain/providers/anthropic_provider.py:510, src/voxling/brain/providers/base.py:253, src/voxling/voice/stt.py:287",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. A sentence shown on its own beside another one (a message and its hint)."
   },
   {
@@ -1573,7 +1573,7 @@
   },
   {
     "text": "{service} rejected the key.",
-    "where": "src/voxling/brain/providers/base.py:214, src/voxling/brain/providers/gemini_provider.py:139, src/voxling/voice/stt.py:231",
+    "where": "src/voxling/brain/providers/base.py:214, src/voxling/brain/providers/gemini_provider.py:139, src/voxling/voice/stt.py:236",
     "note": "an error from a model provider, shown in a notice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. Error message, shown to the user in a notice."
   },
   {
@@ -1703,52 +1703,52 @@
   },
   {
     "text": "One key for models from many companies.",
-    "where": "src/voxling/brain/providers/catalog.py:64",
+    "where": "src/voxling/brain/providers/catalog.py:65",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Very fast open models. Only some can see the screen. The same key can also turn your speech into text.",
-    "where": "src/voxling/brain/providers/catalog.py:75",
+    "where": "src/voxling/brain/providers/catalog.py:76",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Ollama (on this PC)",
-    "where": "src/voxling/brain/providers/catalog.py:79, src/voxling/ui/widgets.py:433",
+    "where": "src/voxling/brain/providers/catalog.py:80, src/voxling/ui/widgets.py:432",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service; keep the name Ollama"
   },
   {
     "text": "Runs on this PC with Ollama (ollama.com). No key, and nothing leaves your computer. Needs a model that can see images.",
-    "where": "src/voxling/brain/providers/catalog.py:85",
+    "where": "src/voxling/brain/providers/catalog.py:86",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "LM Studio (on this PC)",
-    "where": "src/voxling/brain/providers/catalog.py:89, src/voxling/ui/widgets.py:435",
+    "where": "src/voxling/brain/providers/catalog.py:90, src/voxling/ui/widgets.py:434",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service; keep the name LM Studio"
   },
   {
     "text": "Runs on this PC with LM Studio (lmstudio.ai). No key. Load a model that can see images and start the local server.",
-    "where": "src/voxling/brain/providers/catalog.py:95",
+    "where": "src/voxling/brain/providers/catalog.py:96",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "OpenAI-compatible server",
-    "where": "src/voxling/brain/providers/catalog.py:99, src/voxling/brain/providers/compatible.py:88",
+    "where": "src/voxling/brain/providers/catalog.py:100, src/voxling/brain/providers/compatible.py:88",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service: any server that works like OpenAI's Name of a service, used inside error messages. a service: any server that works like OpenAI's"
   },
   {
     "text": "Any server that speaks the OpenAI chat API. Enter its address; the key is optional.",
-    "where": "src/voxling/brain/providers/catalog.py:104",
+    "where": "src/voxling/brain/providers/catalog.py:105",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
     "text": "Demo (no key)",
-    "where": "src/voxling/brain/providers/catalog.py:108",
+    "where": "src/voxling/brain/providers/catalog.py:109",
     "note": "Name of a service in the list of providers (Settings > Your key, setup). a choice of service: a scripted practice run that needs no key"
   },
   {
     "text": "A scripted practice run. No key, no internet, and nothing is sent anywhere.",
-    "where": "src/voxling/brain/providers/catalog.py:114",
+    "where": "src/voxling/brain/providers/catalog.py:115",
     "note": "One line about a service, under its name in the list of providers."
   },
   {
@@ -2071,80 +2071,84 @@
     "where": "src/voxling/brain/providers/open_models.py:262"
   },
   {
-    "text": "Speech to text runs on this PC with Whisper. Install the add-on once; the model downloads the first time you talk.",
+    "text": "Speech to text runs on this PC with Whisper, an add-on for running Voxling from its source code. The installed app does not include it.",
     "where": "src/voxling/brain/providers/open_models.py:263"
   },
   {
-    "text": "Whisper on Groq sends your recording to Groq.",
+    "text": "Without Whisper, a saved OpenAI, Gemini, Groq or OpenRouter key hears you, and your recording goes to that service.",
     "where": "src/voxling/brain/providers/open_models.py:265"
   },
   {
-    "text": "Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.",
-    "where": "src/voxling/brain/providers/open_models.py:266"
-  },
-  {
-    "text": "Conversations work with open models too: Whisper hears you and a voice answers, one sentence at a time. Answers come slower than with Gemini or OpenAI.",
+    "text": "Whisper on Groq sends your recording to Groq.",
     "where": "src/voxling/brain/providers/open_models.py:267"
   },
   {
-    "text": "With Whisper on this PC (or a speech server here) and Windows voices, a conversation never leaves your PC.",
+    "text": "Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.",
+    "where": "src/voxling/brain/providers/open_models.py:268"
+  },
+  {
+    "text": "Conversations work with open models too: Whisper hears you and a voice answers, one sentence at a time. Answers come slower than with Gemini or OpenAI.",
     "where": "src/voxling/brain/providers/open_models.py:269"
   },
   {
-    "text": "On Groq, Groq hears you and answers aloud in English or Arabic. Both cost a little.",
+    "text": "With Whisper on this PC (or a speech server here) and Windows voices, a conversation never leaves your PC.",
     "where": "src/voxling/brain/providers/open_models.py:271"
   },
   {
-    "text": "Image generation needs a Gemini or OpenAI key.",
-    "where": "src/voxling/brain/providers/open_models.py:272"
-  },
-  {
-    "text": "Ollama makes pictures only on Macs for now, not on Windows.",
+    "text": "On Groq, Groq hears you and answers aloud in English or Arabic. Both cost a little.",
     "where": "src/voxling/brain/providers/open_models.py:273"
   },
   {
-    "text": "Summaries of YouTube videos need a Gemini key too.",
+    "text": "Image generation needs a Gemini or OpenAI key.",
     "where": "src/voxling/brain/providers/open_models.py:274"
   },
   {
+    "text": "Ollama makes pictures only on Macs for now, not on Windows.",
+    "where": "src/voxling/brain/providers/open_models.py:275"
+  },
+  {
+    "text": "Summaries of YouTube videos need a Gemini key too.",
+    "where": "src/voxling/brain/providers/open_models.py:276"
+  },
+  {
     "text": "Ollama is not running on this PC.",
-    "where": "src/voxling/brain/providers/open_models.py:477"
-  },
-  {
-    "text": "Install it from ollama.com, start it, then check again.",
-    "where": "src/voxling/brain/providers/open_models.py:478"
-  },
-  {
-    "text": "LM Studio's server is not running.",
     "where": "src/voxling/brain/providers/open_models.py:479"
   },
   {
-    "text": "Open LM Studio, turn on its server in the Developer tab, then check again.",
+    "text": "Install it from ollama.com, start it, then check again.",
     "where": "src/voxling/brain/providers/open_models.py:480"
   },
   {
-    "text": "No Groq key is saved.",
+    "text": "LM Studio's server is not running.",
     "where": "src/voxling/brain/providers/open_models.py:481"
   },
   {
-    "text": "Pick Groq in Settings > Your key and paste your key.",
+    "text": "Open LM Studio, turn on its server in the Developer tab, then check again.",
     "where": "src/voxling/brain/providers/open_models.py:482"
   },
   {
-    "text": "Groq did not answer.",
+    "text": "No Groq key is saved.",
     "where": "src/voxling/brain/providers/open_models.py:483"
   },
   {
-    "text": "Check your key and your internet connection, then check again.",
+    "text": "Pick Groq in Settings > Your key and paste your key.",
     "where": "src/voxling/brain/providers/open_models.py:484"
   },
   {
+    "text": "Groq did not answer.",
+    "where": "src/voxling/brain/providers/open_models.py:485"
+  },
+  {
+    "text": "Check your key and your internet connection, then check again.",
+    "where": "src/voxling/brain/providers/open_models.py:486"
+  },
+  {
     "text": "The download did not finish.",
-    "where": "src/voxling/brain/providers/open_models.py:661"
+    "where": "src/voxling/brain/providers/open_models.py:663"
   },
   {
     "text": "That is not a model name Ollama knows.",
-    "where": "src/voxling/brain/providers/open_models.py:662"
+    "where": "src/voxling/brain/providers/open_models.py:664"
   },
   {
     "text": "{service} declined this request.",
@@ -3574,7 +3578,7 @@
   },
   {
     "text": "Save",
-    "where": "src/voxling/core/instant.py:670, src/voxling/mac/window.py:390, src/voxling/ui/connections_page.py:294, src/voxling/ui/connections_page.py:692, src/voxling/ui/people_page.py:98, src/voxling/ui/widgets.py:3429, src/voxling/ui/workflows_page.py:105",
+    "where": "src/voxling/core/instant.py:670, src/voxling/mac/window.py:390, src/voxling/ui/connections_page.py:294, src/voxling/ui/connections_page.py:692, src/voxling/ui/people_page.py:98, src/voxling/ui/widgets.py:3428, src/voxling/ui/workflows_page.py:105",
     "note": "Button label: keep it short. button that saves a connection of the user's own saves a workflow"
   },
   {
@@ -4395,7 +4399,7 @@
   },
   {
     "text": "Cancel",
-    "where": "src/voxling/mac/attachments.py:60, src/voxling/mac/window.py:389, src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2592, src/voxling/ui/widgets.py:3430, src/voxling/ui/workflows_page.py:106",
+    "where": "src/voxling/mac/attachments.py:60, src/voxling/mac/window.py:389, src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2592, src/voxling/ui/widgets.py:3429, src/voxling/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
@@ -5391,7 +5395,7 @@
   },
   {
     "text": "Saved",
-    "where": "src/voxling/mac/features.py:570, src/voxling/ui/widgets.py:3444",
+    "where": "src/voxling/mac/features.py:570, src/voxling/ui/widgets.py:3443",
     "note": "a key has been saved"
   },
   {
@@ -5890,7 +5894,7 @@
   },
   {
     "text": "Delete",
-    "where": "src/voxling/mac/options.py:139, src/voxling/ui/history.py:431, src/voxling/ui/history.py:431, src/voxling/ui/widgets.py:2752, src/voxling/ui/workflows_page.py:109, src/voxling/ui/workflows_page.py:109",
+    "where": "src/voxling/mac/options.py:139, src/voxling/ui/history.py:431, src/voxling/ui/history.py:431, src/voxling/ui/widgets.py:2751, src/voxling/ui/workflows_page.py:109, src/voxling/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. Button label: keep it short. button that confirms deleting something"
   },
   {
@@ -6083,7 +6087,7 @@
   },
   {
     "text": "Remove",
-    "where": "src/voxling/mac/people.py:86, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/connections_page.py:998, src/voxling/ui/people_page.py:100, src/voxling/ui/people_page.py:100, src/voxling/ui/widgets.py:3450, src/voxling/ui/widgets.py:3450",
+    "where": "src/voxling/mac/people.py:86, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/connections_page.py:998, src/voxling/ui/people_page.py:100, src/voxling/ui/people_page.py:100, src/voxling/ui/widgets.py:3449, src/voxling/ui/widgets.py:3449",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own takes one person off the people list"
   },
   {
@@ -6227,7 +6231,7 @@
   },
   {
     "text": "Checking…",
-    "where": "src/voxling/mac/plan.py:182, src/voxling/mac/plan.py:217, src/voxling/ui/settings.py:2808",
+    "where": "src/voxling/mac/plan.py:182, src/voxling/mac/plan.py:217, src/voxling/ui/settings.py:2818",
     "note": "while asking GitHub for the newest version"
   },
   {
@@ -11091,7 +11095,7 @@
   },
   {
     "text": "Test",
-    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2650, src/voxling/ui/widgets.py:3469, src/voxling/ui/widgets.py:3533, src/voxling/ui/widgets.py:3762, src/voxling/ui/widgets.py:3695",
+    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2650, src/voxling/ui/widgets.py:3468, src/voxling/ui/widgets.py:3532, src/voxling/ui/widgets.py:3761, src/voxling/ui/widgets.py:3694",
     "note": "Button label: keep it short. button that checks a connection before it is saved button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
   },
   {
@@ -11171,7 +11175,7 @@
   },
   {
     "text": "Keep",
-    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/people_page.py:101, src/voxling/ui/settings.py:2134, src/voxling/ui/widgets.py:3450, src/voxling/ui/widgets.py:2753, src/voxling/ui/workflows_page.py:109",
+    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/people_page.py:101, src/voxling/ui/settings.py:2134, src/voxling/ui/widgets.py:3449, src/voxling/ui/widgets.py:2752, src/voxling/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
@@ -11473,7 +11477,7 @@
   },
   {
     "text": "Could not check for a microphone.",
-    "where": "src/voxling/ui/first_run.py:215, src/voxling/ui/onboarding.py:1229, src/voxling/ui/widgets.py:709"
+    "where": "src/voxling/ui/first_run.py:215, src/voxling/ui/onboarding.py:1229, src/voxling/ui/widgets.py:708"
   },
   {
     "text": "The address you gave",
@@ -12078,6 +12082,15 @@
     "note": "a small label by the pointer while Voxling moves the real mouse; it goes away when the pointer is handed back"
   },
   {
+    "text": "Open-source notices",
+    "where": "src/voxling/ui/notices_window.py:32, src/voxling/ui/notices_window.py:50, src/voxling/ui/notices_window.py:40, src/voxling/ui/settings.py:2748",
+    "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. the texts of the licences of others' work in Voxling"
+  },
+  {
+    "text": "The licence files are missing from this copy of Voxling. You can read them on the project page.",
+    "where": "src/voxling/ui/notices_window.py:53"
+  },
+  {
     "text": "English",
     "where": "src/voxling/ui/onboarding.py:52, src/voxling/ui/settings.py:64",
     "note": "the name of the language, in your language"
@@ -12287,7 +12300,7 @@
   },
   {
     "text": "Model",
-    "where": "src/voxling/ui/onboarding.py:452, src/voxling/ui/settings.py:967, src/voxling/ui/settings.py:2632, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3307",
+    "where": "src/voxling/ui/onboarding.py:452, src/voxling/ui/settings.py:967, src/voxling/ui/settings.py:2632, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3306",
     "note": "field label: the AI model Settings row: a title or its one-line description. a column of the exported spending record Accessible name, read aloud by screen readers. the AI model a service uses (the field holds its name)"
   },
   {
@@ -12307,7 +12320,7 @@
   },
   {
     "text": "Key",
-    "where": "src/voxling/ui/onboarding.py:474, src/voxling/ui/onboarding.py:887, src/voxling/ui/settings.py:942, src/voxling/ui/settings.py:1167, src/voxling/ui/widgets.py:3422",
+    "where": "src/voxling/ui/onboarding.py:474, src/voxling/ui/onboarding.py:887, src/voxling/ui/settings.py:942, src/voxling/ui/settings.py:1167, src/voxling/ui/widgets.py:3421",
     "note": "field label: an API key Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the secret code from the AI service (an API key), not a keyboard key"
   },
   {
@@ -12490,7 +12503,7 @@
   },
   {
     "text": "Hold to talk",
-    "where": "src/voxling/ui/onboarding.py:722, src/voxling/ui/settings.py:1673, src/voxling/ui/settings.py:534, src/voxling/ui/widgets.py:1829, src/voxling/ui/widgets.py:1839, src/voxling/ui/widgets.py:1840",
+    "where": "src/voxling/ui/onboarding.py:722, src/voxling/ui/settings.py:1673, src/voxling/ui/settings.py:534, src/voxling/ui/widgets.py:1828, src/voxling/ui/widgets.py:1838, src/voxling/ui/widgets.py:1839",
     "note": "on the large microphone button: press and hold it to speak Tooltip. Accessible name, read aloud by screen readers."
   },
   {
@@ -12684,7 +12697,7 @@
   },
   {
     "text": "Download",
-    "where": "src/voxling/ui/open_models_guide.py:145, src/voxling/ui/settings.py:2777",
+    "where": "src/voxling/ui/open_models_guide.py:145, src/voxling/ui/settings.py:2787",
     "note": "Button label: keep it short. downloads the model through Ollama Link."
   },
   {
@@ -13066,7 +13079,7 @@
   },
   {
     "text": "Close (Esc)",
-    "where": "src/voxling/ui/panel.py:1051, src/voxling/ui/widgets.py:4546",
+    "where": "src/voxling/ui/panel.py:1051, src/voxling/ui/widgets.py:4545",
     "note": "Tooltip and accessible name of an icon button. Tooltip of a window caption button. closes the window; the Esc key also closes it (write Esc as on keyboards in your language)"
   },
   {
@@ -13192,7 +13205,7 @@
   },
   {
     "text": "Listening. Let go when you are done.",
-    "where": "src/voxling/ui/panel.py:1655, src/voxling/ui/widgets.py:1830",
+    "where": "src/voxling/ui/panel.py:1655, src/voxling/ui/widgets.py:1829",
     "note": "while the talk shortcut is held on the microphone button while it is held"
   },
   {
@@ -14722,7 +14735,7 @@
   },
   {
     "text": "What Voxling costs at the AI service you chose, and the limits you set on it.",
-    "where": "src/voxling/ui/settings.py:1836, src/voxling/ui/settings.py:2836",
+    "where": "src/voxling/ui/settings.py:1836, src/voxling/ui/settings.py:2846",
     "note": "Page title or the lead sentence under it."
   },
   {
@@ -15059,7 +15072,7 @@
   },
   {
     "text": "Show me around again",
-    "where": "src/voxling/ui/settings.py:2332, src/voxling/ui/settings.py:2755",
+    "where": "src/voxling/ui/settings.py:2332, src/voxling/ui/settings.py:2757",
     "note": "Button label: keep it short. opens setup again, from the first step"
   },
   {
@@ -15331,105 +15344,100 @@
     "where": "src/voxling/ui/settings.py:2737"
   },
   {
-    "text": "Freefall on GitHub",
+    "text": "View",
     "where": "src/voxling/ui/settings.py:2742",
-    "note": "Link."
+    "note": "Button label: keep it short. button; opens a window with the licence texts"
   },
   {
     "text": "Project page",
-    "where": "src/voxling/ui/settings.py:2743",
+    "where": "src/voxling/ui/settings.py:2744",
     "note": "Link."
   },
   {
     "text": "Licence",
-    "where": "src/voxling/ui/settings.py:2746",
+    "where": "src/voxling/ui/settings.py:2747",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Free and open source.",
-    "where": "src/voxling/ui/settings.py:2746",
+    "where": "src/voxling/ui/settings.py:2747",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
-    "text": "Credit",
-    "where": "src/voxling/ui/settings.py:2747",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Built on ideas from Freefall (MIT).",
-    "where": "src/voxling/ui/settings.py:2747",
-    "note": "Settings row: a title or its one-line description."
+    "text": "Licences for the open-source work Voxling includes.",
+    "where": "src/voxling/ui/settings.py:2748",
+    "note": "Settings row: a title or its one-line description. the texts of the licences of others' work in Voxling"
   },
   {
     "text": "Source code",
-    "where": "src/voxling/ui/settings.py:2748",
+    "where": "src/voxling/ui/settings.py:2750",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Read it, report a problem, or help out.",
-    "where": "src/voxling/ui/settings.py:2748",
+    "where": "src/voxling/ui/settings.py:2750",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the log folder",
-    "where": "src/voxling/ui/settings.py:2756",
+    "where": "src/voxling/ui/settings.py:2758",
     "note": "Button label: keep it short."
   },
   {
     "text": "No telemetry",
-    "where": "src/voxling/ui/settings.py:2766",
+    "where": "src/voxling/ui/settings.py:2776",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling sends nothing to its makers. Your screen and voice go only to the service whose key you added.",
-    "where": "src/voxling/ui/settings.py:2766, src/voxling/ui/settings.py:2832",
+    "where": "src/voxling/ui/settings.py:2776, src/voxling/ui/settings.py:2842",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Updates",
-    "where": "src/voxling/ui/settings.py:2773",
+    "where": "src/voxling/ui/settings.py:2783",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Check for updates",
-    "where": "src/voxling/ui/settings.py:2774, src/voxling/ui/settings.py:2793",
+    "where": "src/voxling/ui/settings.py:2784, src/voxling/ui/settings.py:2803",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Check now",
-    "where": "src/voxling/ui/settings.py:2776",
+    "where": "src/voxling/ui/settings.py:2786",
     "note": "Button label: keep it short. button; asks GitHub for the newest version"
   },
   {
     "text": "Once a day, Voxling asks GitHub for the number of the newest version. Nothing about you or this PC is sent. Voxling never installs anything by itself.",
-    "where": "src/voxling/ui/settings.py:2793",
+    "where": "src/voxling/ui/settings.py:2803",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling {version} is available.",
-    "where": "src/voxling/ui/settings.py:2810",
+    "where": "src/voxling/ui/settings.py:2820",
     "note": "Placeholders {version} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You have the newest version.",
-    "where": "src/voxling/ui/settings.py:2812"
+    "where": "src/voxling/ui/settings.py:2822"
   },
   {
     "text": "Voxling could not reach GitHub. Check your internet connection and try again.",
-    "where": "src/voxling/ui/settings.py:2814"
+    "where": "src/voxling/ui/settings.py:2824"
   },
   {
     "text": "Version {version}",
-    "where": "src/voxling/ui/settings.py:2816, src/voxling/ui/widgets.py:126",
+    "where": "src/voxling/ui/settings.py:2826, src/voxling/ui/widgets.py:126",
     "note": "Placeholders {version} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling collects nothing about how you use it. Your screen and voice go only to Voxling's service, while it works for you.",
-    "where": "src/voxling/ui/settings.py:2830"
+    "where": "src/voxling/ui/settings.py:2840"
   },
   {
     "text": "How much of your plan you have used, and when it starts again.",
-    "where": "src/voxling/ui/settings.py:2835",
+    "where": "src/voxling/ui/settings.py:2845",
     "note": "the Spending page's lead for a subscriber"
   },
   {
@@ -15571,12 +15579,12 @@
   },
   {
     "text": "Less",
-    "where": "src/voxling/ui/spending_page.py:94, src/voxling/ui/widgets.py:2633",
+    "where": "src/voxling/ui/spending_page.py:94, src/voxling/ui/widgets.py:2632",
     "note": "Tooltip and accessible name of an icon button. lowers a number by one step"
   },
   {
     "text": "More",
-    "where": "src/voxling/ui/spending_page.py:95, src/voxling/ui/widgets.py:2634",
+    "where": "src/voxling/ui/spending_page.py:95, src/voxling/ui/widgets.py:2633",
     "note": "Tooltip and accessible name of an icon button. raises a number by one step"
   },
   {
@@ -15739,7 +15747,7 @@
   },
   {
     "text": "{h} h {mm} min",
-    "where": "src/voxling/ui/spending_window.py:124, src/voxling/ui/widgets.py:810",
+    "where": "src/voxling/ui/spending_window.py:124, src/voxling/ui/widgets.py:809",
     "note": "a duration: {h} hours and {mm} minutes (two digits), abbreviated Placeholders {h}, {mm} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -15941,7 +15949,7 @@
   },
   {
     "text": "Other",
-    "where": "src/voxling/ui/spending_window.py:960, src/voxling/ui/widgets.py:448",
+    "where": "src/voxling/ui/spending_window.py:960, src/voxling/ui/widgets.py:447",
     "note": "a service whose name is not known \"another service\", used as the name of a service inside sentences"
   },
   {
@@ -16243,608 +16251,608 @@
   },
   {
     "text": "Recommended. One key reads your screen and also understands your voice.",
-    "where": "src/voxling/ui/widgets.py:423"
+    "where": "src/voxling/ui/widgets.py:422"
   },
   {
     "text": "The same key can also understand your voice.",
-    "where": "src/voxling/ui/widgets.py:425"
+    "where": "src/voxling/ui/widgets.py:424"
   },
   {
     "text": "Reads screens accurately. Voice needs a second key.",
-    "where": "src/voxling/ui/widgets.py:428"
+    "where": "src/voxling/ui/widgets.py:427"
   },
   {
     "text": "One key for many models.",
-    "where": "src/voxling/ui/widgets.py:430"
+    "where": "src/voxling/ui/widgets.py:429"
   },
   {
     "text": "Very fast. The same key can also understand your voice.",
-    "where": "src/voxling/ui/widgets.py:432"
+    "where": "src/voxling/ui/widgets.py:431"
   },
   {
     "text": "Runs on your PC. Nothing leaves it.",
-    "where": "src/voxling/ui/widgets.py:434, src/voxling/ui/widgets.py:436"
+    "where": "src/voxling/ui/widgets.py:433, src/voxling/ui/widgets.py:435"
   },
   {
     "text": "Other (OpenAI-compatible)",
-    "where": "src/voxling/ui/widgets.py:437"
+    "where": "src/voxling/ui/widgets.py:436"
   },
   {
     "text": "Any server that speaks the OpenAI API. You give its address.",
-    "where": "src/voxling/ui/widgets.py:438"
+    "where": "src/voxling/ui/widgets.py:437"
   },
   {
     "text": "Demo (no key needed)",
-    "where": "src/voxling/ui/widgets.py:439"
+    "where": "src/voxling/ui/widgets.py:438"
   },
   {
     "text": "A scripted tour. Nothing leaves this PC and nothing is clicked.",
-    "where": "src/voxling/ui/widgets.py:440"
+    "where": "src/voxling/ui/widgets.py:439"
   },
   {
     "text": "Demo",
-    "where": "src/voxling/ui/widgets.py:447",
+    "where": "src/voxling/ui/widgets.py:446",
     "note": "the scripted demo, used as the name of a service inside sentences"
   },
   {
     "text": "the service you picked",
-    "where": "src/voxling/ui/widgets.py:498",
+    "where": "src/voxling/ui/widgets.py:497",
     "note": "stands in for a service name inside sentences such as \"Your screen goes to {service} while Voxling works.\""
   },
   {
     "text": "Google (recommended)",
-    "where": "src/voxling/ui/widgets.py:507",
+    "where": "src/voxling/ui/widgets.py:506",
     "note": "a choice of service; keep the name Google"
   },
   {
     "text": "One Gemini key from Google does everything: talking with you, seeing your screen and the longer jobs.",
-    "where": "src/voxling/ui/widgets.py:522"
+    "where": "src/voxling/ui/widgets.py:521"
   },
   {
     "text": "One key for many services.",
-    "where": "src/voxling/ui/widgets.py:524"
+    "where": "src/voxling/ui/widgets.py:523"
   },
   {
     "text": "Any server that works the way OpenAI's does. Enter its address; a key is optional.",
-    "where": "src/voxling/ui/widgets.py:525"
+    "where": "src/voxling/ui/widgets.py:524"
   },
   {
     "text": "Demo: your screen stays on this PC. Voice goes to your speech server.",
-    "where": "src/voxling/ui/widgets.py:627"
+    "where": "src/voxling/ui/widgets.py:626"
   },
   {
     "text": "Demo: your screen stays on this PC. Voice goes to {voice_service}.",
-    "where": "src/voxling/ui/widgets.py:628",
+    "where": "src/voxling/ui/widgets.py:627",
     "note": "{voice_service} is the name of a service, such as OpenAI Placeholders {voice_service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Demo: nothing leaves this PC.",
-    "where": "src/voxling/ui/widgets.py:630"
+    "where": "src/voxling/ui/widgets.py:629"
   },
   {
     "text": "{service}: your screen stays on this PC. Voice goes to your speech server.",
-    "where": "src/voxling/ui/widgets.py:634",
+    "where": "src/voxling/ui/widgets.py:633",
     "note": "{service} is a program on this PC, such as Ollama Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{service}: your screen stays on this PC. Voice goes to {voice_service}.",
-    "where": "src/voxling/ui/widgets.py:636",
+    "where": "src/voxling/ui/widgets.py:635",
     "note": "{service} is a program on this PC, such as Ollama; {voice_service} the name of a service, such as OpenAI Placeholders {service}, {voice_service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{service}: screen and voice stay on this PC.",
-    "where": "src/voxling/ui/widgets.py:638",
+    "where": "src/voxling/ui/widgets.py:637",
     "note": "{service} is a program on this PC, such as Ollama Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "In a conversation your screen and voice go to {live_service}; typed requests go to {service}.",
-    "where": "src/voxling/ui/widgets.py:645",
+    "where": "src/voxling/ui/widgets.py:644",
     "note": "{live_service} and {service} are names of services, such as Google Gemini and Claude Placeholders {live_service}, {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Screen and voice go to {service} while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:648",
+    "where": "src/voxling/ui/widgets.py:647",
     "note": "{service} is the name of a service, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your screen goes to {service} while Voxling works. Voice stays on this PC.",
-    "where": "src/voxling/ui/widgets.py:650",
+    "where": "src/voxling/ui/widgets.py:649",
     "note": "{service} is the name of a service, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your screen goes to {service} while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:652",
+    "where": "src/voxling/ui/widgets.py:651",
     "note": "{service} is the name of a service, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Screen goes to {service} and voice to your speech server while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:654",
+    "where": "src/voxling/ui/widgets.py:653",
     "note": "{service} is the name of a service, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Screen goes to {service} and voice to {voice_service} while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:656",
+    "where": "src/voxling/ui/widgets.py:655",
     "note": "{service} and {voice_service} are names of services, such as Google and OpenAI Placeholders {service}, {voice_service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your screen goes to Voxling's service while Voxling works. Voice stays on this PC.",
-    "where": "src/voxling/ui/widgets.py:664"
+    "where": "src/voxling/ui/widgets.py:663"
   },
   {
     "text": "Your screen goes to Voxling's service while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:666"
+    "where": "src/voxling/ui/widgets.py:665"
   },
   {
     "text": "Your screen and voice go to Voxling's service while Voxling works.",
-    "where": "src/voxling/ui/widgets.py:667"
+    "where": "src/voxling/ui/widgets.py:666"
   },
   {
     "text": "{service} (uses your {service} key)",
-    "where": "src/voxling/ui/widgets.py:681",
+    "where": "src/voxling/ui/widgets.py:680",
     "note": "a choice of speech service; {service} is its name, such as OpenAI Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voice is not set up in this build yet. You can still type.",
-    "where": "src/voxling/ui/widgets.py:694"
+    "where": "src/voxling/ui/widgets.py:693"
   },
   {
     "text": "Voice uses your Voxling subscription.",
-    "where": "src/voxling/ui/widgets.py:696",
+    "where": "src/voxling/ui/widgets.py:695",
     "note": "a status line in Settings > Voice for a subscriber"
   },
   {
     "text": "Ctrl",
-    "where": "src/voxling/ui/widgets.py:734",
+    "where": "src/voxling/ui/widgets.py:733",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Shift",
-    "where": "src/voxling/ui/widgets.py:734",
+    "where": "src/voxling/ui/widgets.py:733",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Alt",
-    "where": "src/voxling/ui/widgets.py:734",
+    "where": "src/voxling/ui/widgets.py:733",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Win",
-    "where": "src/voxling/ui/widgets.py:734",
+    "where": "src/voxling/ui/widgets.py:733",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Esc",
-    "where": "src/voxling/ui/widgets.py:735",
+    "where": "src/voxling/ui/widgets.py:734",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Enter",
-    "where": "src/voxling/ui/widgets.py:735",
+    "where": "src/voxling/ui/widgets.py:734",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Space",
-    "where": "src/voxling/ui/widgets.py:735",
+    "where": "src/voxling/ui/widgets.py:734",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Tab",
-    "where": "src/voxling/ui/widgets.py:735",
+    "where": "src/voxling/ui/widgets.py:734",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Backspace",
-    "where": "src/voxling/ui/widgets.py:736",
+    "where": "src/voxling/ui/widgets.py:735",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Del",
-    "where": "src/voxling/ui/widgets.py:736",
+    "where": "src/voxling/ui/widgets.py:735",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Ins",
-    "where": "src/voxling/ui/widgets.py:736",
+    "where": "src/voxling/ui/widgets.py:735",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Home",
-    "where": "src/voxling/ui/widgets.py:736",
+    "where": "src/voxling/ui/widgets.py:735",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "End",
-    "where": "src/voxling/ui/widgets.py:737",
+    "where": "src/voxling/ui/widgets.py:736",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "PgUp",
-    "where": "src/voxling/ui/widgets.py:737",
+    "where": "src/voxling/ui/widgets.py:736",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "PgDn",
-    "where": "src/voxling/ui/widgets.py:737",
+    "where": "src/voxling/ui/widgets.py:736",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "PrtSc",
-    "where": "src/voxling/ui/widgets.py:737",
+    "where": "src/voxling/ui/widgets.py:736",
     "note": "name of a keyboard key as printed on keyboards in your language; keep it as short as on a key cap"
   },
   {
     "text": "Up",
-    "where": "src/voxling/ui/widgets.py:738",
+    "where": "src/voxling/ui/widgets.py:737",
     "note": "name of an arrow key on the keyboard (the Up arrow, ...); keep it as short as on a key cap"
   },
   {
     "text": "Down",
-    "where": "src/voxling/ui/widgets.py:738",
+    "where": "src/voxling/ui/widgets.py:737",
     "note": "name of an arrow key on the keyboard (the Up arrow, ...); keep it as short as on a key cap"
   },
   {
     "text": "Left",
-    "where": "src/voxling/ui/widgets.py:738",
+    "where": "src/voxling/ui/widgets.py:737",
     "note": "name of an arrow key on the keyboard (the Up arrow, ...); keep it as short as on a key cap"
   },
   {
     "text": "Right",
-    "where": "src/voxling/ui/widgets.py:738",
+    "where": "src/voxling/ui/widgets.py:737",
     "note": "name of an arrow key on the keyboard (the Up arrow, ...); keep it as short as on a key cap"
   },
   {
     "text": "Insert",
-    "where": "src/voxling/ui/widgets.py:742",
+    "where": "src/voxling/ui/widgets.py:741",
     "note": "name of a keyboard key as printed on keyboards in your language"
   },
   {
     "text": "Page Up",
-    "where": "src/voxling/ui/widgets.py:742",
+    "where": "src/voxling/ui/widgets.py:741",
     "note": "name of a keyboard key as printed on keyboards in your language"
   },
   {
     "text": "Page Down",
-    "where": "src/voxling/ui/widgets.py:742",
+    "where": "src/voxling/ui/widgets.py:741",
     "note": "name of a keyboard key as printed on keyboards in your language"
   },
   {
     "text": "Print Screen",
-    "where": "src/voxling/ui/widgets.py:743",
+    "where": "src/voxling/ui/widgets.py:742",
     "note": "name of a keyboard key as printed on keyboards in your language"
   },
   {
     "text": "Caps Lock",
-    "where": "src/voxling/ui/widgets.py:743",
+    "where": "src/voxling/ui/widgets.py:742",
     "note": "name of a keyboard key as printed on keyboards in your language"
   },
   {
     "text": "{s} s",
-    "where": "src/voxling/ui/widgets.py:805",
+    "where": "src/voxling/ui/widgets.py:804",
     "note": "a duration in seconds, abbreviated as on a stopwatch Placeholders {s} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{m} min {ss} s",
-    "where": "src/voxling/ui/widgets.py:808",
+    "where": "src/voxling/ui/widgets.py:807",
     "note": "a duration: {m} minutes and {ss} seconds (two digits), abbreviated Placeholders {m}, {ss} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Clear the search",
-    "where": "src/voxling/ui/widgets.py:2381",
+    "where": "src/voxling/ui/widgets.py:2380",
     "note": "Tooltip and accessible name of an icon button."
   },
   {
     "text": "Dismiss",
-    "where": "src/voxling/ui/widgets.py:2815",
+    "where": "src/voxling/ui/widgets.py:2814",
     "note": "Tooltip and accessible name of an icon button. closes a notice"
   },
   {
     "text": "{value}. Expanded",
-    "where": "src/voxling/ui/widgets.py:3182",
+    "where": "src/voxling/ui/widgets.py:3181",
     "note": "read aloud by screen readers: {value} is the current choice, and the section below is showing Placeholders {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{value}. Collapsed",
-    "where": "src/voxling/ui/widgets.py:3184",
+    "where": "src/voxling/ui/widgets.py:3183",
     "note": "read aloud by screen readers: {value} is the current choice, and the section below is hidden Placeholders {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Expanded",
-    "where": "src/voxling/ui/widgets.py:3186",
+    "where": "src/voxling/ui/widgets.py:3185",
     "note": "read aloud by screen readers: the section below is showing / hidden"
   },
   {
     "text": "Collapsed",
-    "where": "src/voxling/ui/widgets.py:3186",
+    "where": "src/voxling/ui/widgets.py:3185",
     "note": "read aloud by screen readers: the section below is showing / hidden"
   },
   {
     "text": "{title}: {value}",
-    "where": "src/voxling/ui/widgets.py:3204",
+    "where": "src/voxling/ui/widgets.py:3203",
     "note": "Tooltip. tooltip of a section: its name and its current choice Placeholders {title}, {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Model name",
-    "where": "src/voxling/ui/widgets.py:3308",
+    "where": "src/voxling/ui/widgets.py:3307",
     "note": "Placeholder text in an empty field. the AI model a service uses"
   },
   {
     "text": "Get the current list from the provider",
-    "where": "src/voxling/ui/widgets.py:3312",
+    "where": "src/voxling/ui/widgets.py:3311",
     "note": "Tooltip and accessible name of an icon button. the provider is the AI service, such as Google"
   },
   {
     "text": "Paste your key here",
-    "where": "src/voxling/ui/widgets.py:3421, src/voxling/ui/widgets.py:3584",
+    "where": "src/voxling/ui/widgets.py:3420, src/voxling/ui/widgets.py:3583",
     "note": "Placeholder text in an empty field. the key is a secret code from the AI service (an API key)"
   },
   {
     "text": "Show the key",
-    "where": "src/voxling/ui/widgets.py:3427, src/voxling/ui/widgets.py:3609",
+    "where": "src/voxling/ui/widgets.py:3426, src/voxling/ui/widgets.py:3608",
     "note": "Tooltip and accessible name of an icon button."
   },
   {
     "text": "Kept in Windows Credential Manager.",
-    "where": "src/voxling/ui/widgets.py:3447"
+    "where": "src/voxling/ui/widgets.py:3446"
   },
   {
     "text": "Replace",
-    "where": "src/voxling/ui/widgets.py:3449",
+    "where": "src/voxling/ui/widgets.py:3448",
     "note": "Button label: keep it short. replace the saved key with a new one"
   },
   {
     "text": "Remove this key?",
-    "where": "src/voxling/ui/widgets.py:3450",
+    "where": "src/voxling/ui/widgets.py:3449",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "No key needed. This runs on your PC and nothing leaves it.",
-    "where": "src/voxling/ui/widgets.py:3461, src/voxling/ui/widgets.py:3542"
+    "where": "src/voxling/ui/widgets.py:3460, src/voxling/ui/widgets.py:3541"
   },
   {
     "text": "Check that this key works",
-    "where": "src/voxling/ui/widgets.py:3470",
+    "where": "src/voxling/ui/widgets.py:3469",
     "note": "Tooltip."
   },
   {
     "text": "Get a key",
-    "where": "src/voxling/ui/widgets.py:3475",
+    "where": "src/voxling/ui/widgets.py:3474",
     "note": "Link. link to the service's page where you make a key"
   },
   {
     "text": "No key needed. The demo is scripted and nothing leaves this PC.",
-    "where": "src/voxling/ui/widgets.py:3540"
+    "where": "src/voxling/ui/widgets.py:3539"
   },
   {
     "text": "Paste the new key here",
-    "where": "src/voxling/ui/widgets.py:3582",
+    "where": "src/voxling/ui/widgets.py:3581",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Paste a key if your server needs one",
-    "where": "src/voxling/ui/widgets.py:3586",
+    "where": "src/voxling/ui/widgets.py:3585",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Hide the key",
-    "where": "src/voxling/ui/widgets.py:3609"
+    "where": "src/voxling/ui/widgets.py:3608"
   },
   {
     "text": "Windows did not let Voxling save the key. Try again.",
-    "where": "src/voxling/ui/widgets.py:3656"
+    "where": "src/voxling/ui/widgets.py:3655"
   },
   {
     "text": "Paste a key first.",
-    "where": "src/voxling/ui/widgets.py:3681"
+    "where": "src/voxling/ui/widgets.py:3680"
   },
   {
     "text": "Checking",
-    "where": "src/voxling/ui/widgets.py:3695",
+    "where": "src/voxling/ui/widgets.py:3694",
     "note": "shown on the Test button while a key is being checked"
   },
   {
     "text": "Checking your key",
-    "where": "src/voxling/ui/widgets.py:3700",
+    "where": "src/voxling/ui/widgets.py:3699",
     "note": "shown while Voxling checks a pasted key"
   },
   {
     "text": "It works.",
-    "where": "src/voxling/ui/widgets.py:3764"
+    "where": "src/voxling/ui/widgets.py:3763"
   },
   {
     "text": "That did not work. Check the key and try again.",
-    "where": "src/voxling/ui/widgets.py:3764"
+    "where": "src/voxling/ui/widgets.py:3763"
   },
   {
     "text": "Windows already uses {keys}: it locks the PC.",
-    "where": "src/voxling/ui/widgets.py:3846",
+    "where": "src/voxling/ui/widgets.py:3845",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens the security screen.",
-    "where": "src/voxling/ui/widgets.py:3847",
+    "where": "src/voxling/ui/widgets.py:3846",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it switches windows.",
-    "where": "src/voxling/ui/widgets.py:3848",
+    "where": "src/voxling/ui/widgets.py:3847",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it closes the window.",
-    "where": "src/voxling/ui/widgets.py:3849",
+    "where": "src/voxling/ui/widgets.py:3848",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it shows the desktop.",
-    "where": "src/voxling/ui/widgets.py:3850",
+    "where": "src/voxling/ui/widgets.py:3849",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens File Explorer.",
-    "where": "src/voxling/ui/widgets.py:3851",
+    "where": "src/voxling/ui/widgets.py:3850",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Run.",
-    "where": "src/voxling/ui/widgets.py:3852",
+    "where": "src/voxling/ui/widgets.py:3851",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Task View.",
-    "where": "src/voxling/ui/widgets.py:3853",
+    "where": "src/voxling/ui/widgets.py:3852",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Task Manager.",
-    "where": "src/voxling/ui/widgets.py:3854",
+    "where": "src/voxling/ui/widgets.py:3853",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Start.",
-    "where": "src/voxling/ui/widgets.py:3855",
+    "where": "src/voxling/ui/widgets.py:3854",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it switches keyboard language.",
-    "where": "src/voxling/ui/widgets.py:3856, src/voxling/ui/widgets.py:3857",
+    "where": "src/voxling/ui/widgets.py:3855, src/voxling/ui/widgets.py:3856",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it switches keyboard layout.",
-    "where": "src/voxling/ui/widgets.py:3858",
+    "where": "src/voxling/ui/widgets.py:3857",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens clipboard history.",
-    "where": "src/voxling/ui/widgets.py:3859",
+    "where": "src/voxling/ui/widgets.py:3858",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it takes a screenshot.",
-    "where": "src/voxling/ui/widgets.py:3860, src/voxling/ui/widgets.py:3873",
+    "where": "src/voxling/ui/widgets.py:3859, src/voxling/ui/widgets.py:3872",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it copies.",
-    "where": "src/voxling/ui/widgets.py:3861",
+    "where": "src/voxling/ui/widgets.py:3860",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it pastes.",
-    "where": "src/voxling/ui/widgets.py:3862",
+    "where": "src/voxling/ui/widgets.py:3861",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it cuts.",
-    "where": "src/voxling/ui/widgets.py:3863",
+    "where": "src/voxling/ui/widgets.py:3862",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it undoes.",
-    "where": "src/voxling/ui/widgets.py:3864",
+    "where": "src/voxling/ui/widgets.py:3863",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it selects everything.",
-    "where": "src/voxling/ui/widgets.py:3865",
+    "where": "src/voxling/ui/widgets.py:3864",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it saves.",
-    "where": "src/voxling/ui/widgets.py:3866",
+    "where": "src/voxling/ui/widgets.py:3865",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens the window menu.",
-    "where": "src/voxling/ui/widgets.py:3867",
+    "where": "src/voxling/ui/widgets.py:3866",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens quick settings.",
-    "where": "src/voxling/ui/widgets.py:3868",
+    "where": "src/voxling/ui/widgets.py:3867",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Settings.",
-    "where": "src/voxling/ui/widgets.py:3869",
+    "where": "src/voxling/ui/widgets.py:3868",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens Search.",
-    "where": "src/voxling/ui/widgets.py:3870",
+    "where": "src/voxling/ui/widgets.py:3869",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it opens the power menu.",
-    "where": "src/voxling/ui/widgets.py:3871",
+    "where": "src/voxling/ui/widgets.py:3870",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows already uses {keys}: it minimises windows.",
-    "where": "src/voxling/ui/widgets.py:3872",
+    "where": "src/voxling/ui/widgets.py:3871",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Press the keys you want to use.",
-    "where": "src/voxling/ui/widgets.py:3907"
+    "where": "src/voxling/ui/widgets.py:3906"
   },
   {
     "text": "{esc} is kept for stopping Voxling.",
-    "where": "src/voxling/ui/widgets.py:3909",
+    "where": "src/voxling/ui/widgets.py:3908",
     "note": "{esc} is the Esc key Placeholders {esc} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use one key with {ctrl}, {alt}, {shift} or {win}.",
-    "where": "src/voxling/ui/widgets.py:3911",
+    "where": "src/voxling/ui/widgets.py:3910",
     "note": "{ctrl}, {alt}, {shift} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {shift}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "One key alone would get in the way. Hold two, such as {ctrl} and {win}.",
-    "where": "src/voxling/ui/widgets.py:3915",
+    "where": "src/voxling/ui/widgets.py:3914",
     "note": "{ctrl} and {win} are the names of those keyboard keys Placeholders {ctrl}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Add {ctrl}, {alt} or {win} so normal typing does not trigger it.",
-    "where": "src/voxling/ui/widgets.py:3921",
+    "where": "src/voxling/ui/widgets.py:3920",
     "note": "{ctrl}, {alt} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{shift} with a key is normal typing. Add {ctrl}, {alt} or {win}.",
-    "where": "src/voxling/ui/widgets.py:3924",
+    "where": "src/voxling/ui/widgets.py:3923",
     "note": "{shift}, {ctrl}, {alt} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {shift}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Press the new shortcut. {esc} cancels.",
-    "where": "src/voxling/ui/widgets.py:3985",
+    "where": "src/voxling/ui/widgets.py:3984",
     "note": "{esc} is the Esc key Placeholders {esc} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling cannot use that key. Try another.",
-    "where": "src/voxling/ui/widgets.py:4013"
+    "where": "src/voxling/ui/widgets.py:4012"
   },
   {
     "text": "Click, then press the new shortcut",
-    "where": "src/voxling/ui/widgets.py:4067",
+    "where": "src/voxling/ui/widgets.py:4066",
     "note": "Tooltip."
   },
   {
     "text": "Press the new shortcut",
-    "where": "src/voxling/ui/widgets.py:4075",
+    "where": "src/voxling/ui/widgets.py:4074",
     "note": "Accessible description, read aloud by screen readers."
   },
   {
     "text": "Press keys",
-    "where": "src/voxling/ui/widgets.py:4152",
+    "where": "src/voxling/ui/widgets.py:4151",
     "note": "in the shortcut field while it waits for keys; keep it short"
   },
   {
     "text": "Not set",
-    "where": "src/voxling/ui/widgets.py:4153, src/voxling/ui/widgets.py:4076",
+    "where": "src/voxling/ui/widgets.py:4152, src/voxling/ui/widgets.py:4075",
     "note": "no shortcut has been chosen Accessible description, read aloud by screen readers."
   },
   {
     "text": "Minimise",
-    "where": "src/voxling/ui/widgets.py:4544",
+    "where": "src/voxling/ui/widgets.py:4543",
     "note": "Tooltip of a window caption button. shrinks the window to the taskbar"
   },
   {
@@ -17135,152 +17143,152 @@
   },
   {
     "text": "the local voice model",
-    "where": "src/voxling/voice/stt.py:60",
+    "where": "src/voxling/voice/stt.py:65",
     "note": "stands in for the name of a speech service inside a sentence"
   },
   {
-    "text": "To talk to Voxling, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one.",
-    "where": "src/voxling/voice/stt.py:76",
+    "text": "To talk to Voxling, add an OpenAI, Gemini, Groq or OpenRouter key in Settings > Your key. Typing works without one.",
+    "where": "src/voxling/voice/stt.py:81",
     "note": "a status line in Settings > Voice and setup"
   },
   {
     "text": "The local voice add-on is not installed.",
-    "where": "src/voxling/voice/stt.py:78",
+    "where": "src/voxling/voice/stt.py:83",
     "note": "an error, or a status line in Settings > Voice"
   },
   {
     "text": "Install it with: pip install voxling[local-voice]",
-    "where": "src/voxling/voice/stt.py:79",
+    "where": "src/voxling/voice/stt.py:84",
     "note": "keep the command \"pip install voxling[local-voice]\" as it is"
   },
   {
     "text": "Check the {service} key in Settings.",
-    "where": "src/voxling/voice/stt.py:232",
+    "where": "src/voxling/voice/stt.py:237",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} refused the request (HTTP 403).",
-    "where": "src/voxling/voice/stt.py:236",
+    "where": "src/voxling/voice/stt.py:241",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Check the {service} key in Settings, and that your account can use the speech model {model}.",
-    "where": "src/voxling/voice/stt.py:238",
+    "where": "src/voxling/voice/stt.py:243",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {model}, {service} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} does not have the speech model \"{model}\".",
-    "where": "src/voxling/voice/stt.py:243",
+    "where": "src/voxling/voice/stt.py:248",
     "note": "Error message, shown to the user in a notice. Placeholders {model}, {service} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Pick another speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:245",
-    "note": "Hint under a notice or an error: what the user can do about it."
-  },
-  {
-    "text": "The recording is too long for {service}.",
-    "where": "src/voxling/voice/stt.py:249",
-    "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
-  },
-  {
-    "text": "Say it in a shorter take.",
     "where": "src/voxling/voice/stt.py:250",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
-    "text": "{service} is rate limiting this key, or it is out of credit.",
+    "text": "The recording is too long for {service}.",
     "where": "src/voxling/voice/stt.py:254",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
+    "text": "Say it in a shorter take.",
+    "where": "src/voxling/voice/stt.py:255",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
+    "text": "{service} is rate limiting this key, or it is out of credit.",
+    "where": "src/voxling/voice/stt.py:259",
+    "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
+  },
+  {
     "text": "Wait a moment and try again, or check your {service} plan and billing.",
-    "where": "src/voxling/voice/stt.py:257",
+    "where": "src/voxling/voice/stt.py:262",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} is having trouble (HTTP {status}).",
-    "where": "src/voxling/voice/stt.py:261",
+    "where": "src/voxling/voice/stt.py:266",
     "note": "Error message, shown to the user in a notice. Placeholders {service}, {status} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "{service} could not transcribe that (HTTP {status}): {detail}",
-    "where": "src/voxling/voice/stt.py:267",
+    "where": "src/voxling/voice/stt.py:272",
     "note": "Error message, shown to the user in a notice. Placeholders {detail}, {service}, {status} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "{service} could not transcribe that (HTTP {status}).",
-    "where": "src/voxling/voice/stt.py:268",
+    "where": "src/voxling/voice/stt.py:273",
     "note": "Error message, shown to the user in a notice. Placeholders {service}, {status} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "Try again, or pick another speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:270, src/voxling/voice/stt.py:506",
+    "where": "src/voxling/voice/stt.py:275, src/voxling/voice/stt.py:511",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google sent an answer Voxling could not read.",
-    "where": "src/voxling/voice/stt.py:500",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "Gemini declined to transcribe that recording.",
     "where": "src/voxling/voice/stt.py:505",
     "note": "Error message, shown to the user in a notice."
   },
   {
+    "text": "Gemini declined to transcribe that recording.",
+    "where": "src/voxling/voice/stt.py:510",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "The local voice model \"{size}\" could not be loaded.",
-    "where": "src/voxling/voice/stt.py:579",
+    "where": "src/voxling/voice/stt.py:584",
     "note": "Error message, shown to the user in a notice. {size} is a model size such as small Placeholders {size} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The first use downloads it, so check your internet connection, or pick another size.",
-    "where": "src/voxling/voice/stt.py:580",
+    "where": "src/voxling/voice/stt.py:585",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The local voice model failed.",
-    "where": "src/voxling/voice/stt.py:602",
+    "where": "src/voxling/voice/stt.py:607",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Try again, or pick a cloud speech model in Settings.",
-    "where": "src/voxling/voice/stt.py:602",
+    "where": "src/voxling/voice/stt.py:607",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice input is turned off.",
-    "where": "src/voxling/voice/stt.py:683",
+    "where": "src/voxling/voice/stt.py:688",
     "note": "a status line in Settings > Voice"
   },
   {
     "text": "The voice setting \"{setting}\" is not one Voxling knows.",
-    "where": "src/voxling/voice/stt.py:696",
+    "where": "src/voxling/voice/stt.py:701",
     "note": "a status line in Settings > Voice; {setting} is a setting value Placeholders {setting} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voice is set to your own speech server, but its address is not set.",
-    "where": "src/voxling/voice/stt.py:702",
+    "where": "src/voxling/voice/stt.py:707",
     "note": "a status line in Settings > Voice"
   },
   {
     "text": "Voice is set to {service}, but no {service} key is saved.",
-    "where": "src/voxling/voice/stt.py:705",
+    "where": "src/voxling/voice/stt.py:710",
     "note": "a status line in Settings > Voice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Voice runs on this PC with the local model ({model}); nothing is sent anywhere.",
-    "where": "src/voxling/voice/stt.py:745",
+    "where": "src/voxling/voice/stt.py:750",
     "note": "a status line in Settings > Voice Placeholders {model} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra."
   },
   {
     "text": "Voice uses your own speech server ({model}).",
-    "where": "src/voxling/voice/stt.py:747",
+    "where": "src/voxling/voice/stt.py:752",
     "note": "a status line in Settings > Voice Placeholders {model} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra."
   },
   {
     "text": "Voice uses your {service} key.",
-    "where": "src/voxling/voice/stt.py:748",
+    "where": "src/voxling/voice/stt.py:753",
     "note": "a status line in Settings > Voice Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {

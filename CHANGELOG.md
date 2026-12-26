@@ -21,6 +21,32 @@ draft releases only.
   less than the Windows version, and nobody has tried this version on a real Mac
   yet. `docs/macos-preview.md` lists what works.
 
+## [0.6.2] - 2026-12-26
+
+### Added
+
+- **Hold-to-talk works with an OpenRouter key.** Until now only a conversation
+  could hear you through OpenRouter. With OpenRouter as your service, holding
+  the shortcut to talk now uses the same key and the same Whisper model. With
+  another service, a saved OpenRouter key is used when no OpenAI, Groq or Gemini
+  key is saved, before Whisper on your PC. You can also pick it in Settings >
+  Voice > Speech to text.
+
+### Fixed
+
+- **The README says what hears you with each service.** Its table said "Voice
+  input: no" for Claude and local models, as if voice did not work with them. It
+  does: another saved key or Whisper on your PC turns your speech into text. The
+  README and the open models guide now also say that the installed app does not
+  include Whisper.
+
+### Changed
+
+- **The open-source notices are part of the installed app.** Settings > About has
+  "Open-source notices", which shows Voxling's licence and the licences of the
+  open-source work in it, inside Voxling. The Windows installer now puts both files,
+  `LICENSE` and `NOTICE`, on the PC; it left them out before.
+
 ## [0.6.1] - 2026-12-26
 
 ### Fixed

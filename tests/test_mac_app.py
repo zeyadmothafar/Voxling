@@ -66,6 +66,20 @@ def test_mac_dependencies_are_conditional():
             assert "sys_platform == 'darwin'" in req
 
 
+@pytest.mark.parametrize("lost", ["", "NOTICE"])
+def test_doctor_tells_whether_the_licence_files_are_there(monkeypatch, capsys, lost):
+    from voxling.core import frozen
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(app.platform, "mac_ver", lambda: ("14.0", ("", "", ""), "arm64"))
+    monkeypatch.setattr(app.importlib, "import_module", lambda name: SimpleNamespace(**dict.fromkeys(app._REQUIRED.get(name, ()))))
+    if lost:
+        monkeypatch.setattr(frozen, "licence_text", lambda name: "" if name == lost else "MIT")
+    assert app.doctor() == int(bool(lost))
+    said = capsys.readouterr().out
+    assert ("Missing        licence files    NOTICE" if lost else "Available      licence files") in said
+
+
 def test_smoke_does_not_require_a_key_or_hardware(qt, monkeypatch):
     monkeypatch.setattr(window, "KeychainStore", lambda: object())
     monkeypatch.setattr(window, "microphone_status", lambda: pytest.fail("Unexpected mic query"))
