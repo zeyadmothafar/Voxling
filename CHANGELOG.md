@@ -13,14 +13,14 @@ draft releases.
 
 ### Fixed
 
-- **Move an event that is already in Teams (the time and the length; not the day yet).** "Move my Budget review to 8 pm",
+- **Move an event that is already in Teams.** "Move my Budget review to 8 pm",
   "move it to Monday at 3" and "make it an hour long" open the day and time
   in the event's own form, change them, and look at the calendar afterwards.
   "Changed" is said only when the calendar shows the new day and time. When
   other people are in the event, Voxling asks before Teams tells them, on the screen and
   aloud, also when everything is allowed. Events that end after midnight work
-  too. In the new Teams app only the time and the length can be changed so far: asked
-  for another day, Voxling says that it cannot do that yet and changes nothing.
+  too. Seen in the real Teams app on 26 December: the time, the day and the length
+  of a test event without guests. An event with other people in it has not been tried there.
 
 ## [0.6.0] - draft release
 

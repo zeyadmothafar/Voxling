@@ -946,8 +946,6 @@ class _Window:
         tries = [("+escape", "", keys) for keys in ((False, True) if typing else (False,))]
         if self.over_form:
             new_day = any(key.endswith("date") for key, _now, _text in want)
-            if new_day and not DAY_WAYS:
-                raise Stuck(NO_DAY)
             days = DAY_WAYS if new_day else ("",)
             pairs = [(WAYS[min(i, len(WAYS) - 1)], days[min(i, len(days) - 1)]) for i in range(max(len(WAYS), len(days)))]
             # Typed first: that is what was seen to be kept. By their own value once, at the end.
@@ -1555,12 +1553,10 @@ DAY_FIRST: Callable[[], bool | None] = _windows_day_first
 # by the form afterwards, and nothing is saved that does not read as asked. In the order they are tried; only ways that kept a
 # time in the real Teams stand here (the fourth real run, 26 Dec 2026, of the real check's ``--move``). The three without a key did not.
 WAYS: tuple[str, ...] = ("enter+escape", "tab+escape", "list+escape")
-# What ends the field for the day in that box: "tab", "enter", or "list", the day picked in the small month. None has kept a day in
-# the real Teams yet: Enter opened the small month over the box there, and that was not shut. The real check tries each. Until one
-# stands here, a new day is not put in such a box, and that is said.
-DAY_WAYS: tuple[str, ...] = ()
-NO_DAY = ("Voxling cannot change the day of an event in this Teams yet, only its time and its length. Nothing was changed, the time "
-          "neither")
+# What ends the field for the day in that box: "tab", "enter", or "list", the day picked in the small month. In the order they are
+# tried. Each kept a day in the real Teams (the seventh real run, 26 Dec 2026). Enter also opens the small month over the box there
+# (``shut_month``).
+DAY_WAYS: tuple[str, ...] = ("tab", "list", "enter")
 
 _LONG = re.compile(r"^(?:[ap]m|[صم]|h|hr|hrs|hours?|horas?|heures?|uur|uren|min|mins|minutes?|minutos?|minuten|minuut|ساعه|ساعات|دقيقه|دقائق)$")
 

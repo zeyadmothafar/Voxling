@@ -14,8 +14,11 @@ updated.
 ---
 
 ## 2026-12-25: An event that is already in Teams could not be moved
-Status: a new time on the same day, and a new length, are done by a way that kept a time in the real Teams; a move that was saved has not been seen there yet. A new DAY is
-not done yet: Voxling says so and saves nothing. On the branch `claude/teams-add-guest-28dbba`. Six real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
+Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
+the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
+asks first; saving it would tell somebody). On the branch `claude/teams-add-guest-28dbba`. After it, the files for the move, the calendar changes,
+Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. The whole suite was not run on the branch.
+Before that, six real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
 `f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`; 02:27, at `ace4c2c`; 02:42, at `2c97a70`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
 it keep a time was found by the fourth: Enter or Tab in the field, or a pick in its list. After it, the same groups of tests: 61 files,
 5,011 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; four more tests were added after that and pass. The whole suite was not run.
@@ -142,11 +145,13 @@ skill's own way out does not look at the place, and answers a question that move
 showed that it would have called a question that goes a moment later one that stays. Only the seven test files of the check, the move, the guests and the translations were run: 756 passed,
 7 skipped, none failed.
 
-**What is next.** Run the check, then put the ways that kept a day in `DAY_WAYS`.
+**The seventh real check** (26 Dec 2026, 02:52, at `4b0ddef`) passed from end to end in 88 seconds. The left-over question was answered with Cancel, Close and OK. All three ways kept a time, and
+all three kept a day: Tab in the field, a pick in the small month, and Enter, after which Escape shut the small month. The form then offered Save. Both moves were saved by the skill and seen on the
+calendar, one copy each, then the event was deleted; no other event changed. Changed for it: `DAY_WAYS` holds those three, in that order, so Voxling no longer says that it cannot change the day.
+A way that a page does not take is still followed by the next, and nothing is saved that does not read as asked.
 
-**What only the real Teams can show.** What makes that dialog keep a day, whether the button is called Save when nobody
-else is in the event, what Teams asks before it throws changes away, and what it asks after Save. Changing an event with other people in it can't be checked that way:
-it would tell somebody.
+**What was not tried in the real Teams.** An event with other people in it: Voxling asks before it saves, and what Teams then shows, or asks after Save, is not known. Also not tried there: a day in another
+month, an event that ends after midnight, one that repeats, a new name, Teams in a browser, and Teams in another language than English.
 
 ---
 
