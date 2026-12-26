@@ -144,6 +144,7 @@ class ConnectionManager:
         self._found: dict[str, tuple[ServerSpec, float, cli.Found]] = {}  # command-line apps found lately
         self._signed: dict[str, tuple[float, bool | None]] = {}  # their own sign-in check, when it ran
         self._checking: set[str] = set()  # sign-in checks under way
+        self.named: dict[str, float] = {}  # command-line app -> when the user last asked for it by name
         if self.config.migrated:  # an entry of the user's own was a command-line app: keep what it became
             self.config.migrated = False
             self._persist()

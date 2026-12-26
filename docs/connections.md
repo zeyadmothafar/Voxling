@@ -136,6 +136,9 @@ What each needed on the PC checked (2026-12-19):
   `--disable` flags keep plugins, apps and hooks out: a one-word question takes about 5 s. When an account still
   refuses a model, Voxling asks once more with `-m <model>`, the first model Codex's own `models_cache.json` lists
   for the account (only that list is read). An older Codex that does not know an option gets `fallback_args`.
+  An older Claude Code runs without the one option it refused (`--safe-mode`, `--no-session-persistence` or
+  `--strict-mcp-config`), never without its list of reading tools or `dontAsk`; Cursor's agent keeps `--mode ask`.
+  A version too old for that is not used, and Voxling says to update it.
 - **Claude Code** was installed, but its sign-in had expired. `claude auth status` says so in 0.3 s.
 - **Antigravity** was installed and signed in; the card said "Set up" only because it had never been approved.
   1.6.1 knows `--mode accept-edits|auto|plan` only: "default" was ignored with a warning, and `plan` has no
@@ -179,6 +182,12 @@ one ready-made entry, `grok-build` ("Grok Build", with a small "formerly Cursor"
 Safe defaults:
 
 - Codex runs in its read-only sandbox, and `codex exec` turns down every approval instead of waiting.
+- **When asking one asks you first.** An assistant can read files on this PC and sends what it reads to its own
+  online service; Codex's read-only sandbox stops writing, not reading. So Voxling asks first when the question
+  names a file or folder (a path, a file name such as `taxes.xlsx`, `.ssh`, `%APPDATA%`), and when you did not
+  name the assistant in this request or in the last five minutes. Both also ask under Allow everything. A
+  ready-made app whose arguments or folder you changed asks each time, like an app you added. A file only
+  described in words ("the letter I wrote last week") cannot be recognised.
 - Claude Code runs with `--safe-mode` (no CLAUDE.md, plugins, hooks or MCP servers), only its reading tools, and
   `dontAsk`, which says no to anything else.
 - Grok Build's CLI runs in `dontAsk` mode, which refuses anything not allowed, and its tools are limited to
@@ -188,7 +197,7 @@ Safe defaults:
 
 Running one: it is found on PATH or in its install folders, and is started only after the same first-run
 approval as an MCP program (the exact path and argument template; for a ready-made app the approval also
-covers its own `fallback_args` and the one model retry). It runs hidden, with its input closed, in a Job
+covers running an older version without an option it does not know, and the one model retry). It runs hidden, with its input closed, in a Job
 Object, so a time limit or a stop ends it and all it started. The question is one argument: never through a
 shell, a leading `-` or `/` gets a space, and npm launchers (`codex.cmd`) run as `node <script>` so Command
 Prompt never reads the question. Other batch files get their arguments quoted with `"`, `%` and `!` replaced.

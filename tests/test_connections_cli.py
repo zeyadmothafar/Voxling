@@ -380,7 +380,8 @@ def test_the_ask_skill_says_when_an_app_is_missing_or_signed_out(home, monkeypat
     m = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
     try:
         skill = make_skills(m)["mcp.grok-build.ask"]
-        assert skill.risk({"question": "x"}, SkillContext(settings=None)).level == "safe"  # read-only by default
+        asked = SkillContext(settings=None, request="ask grok about x")
+        assert skill.risk({"question": "x"}, asked).level == "safe"  # read-only by default, and the user named it
         res = run(skill.run({"question": "hi"}, SkillContext(settings=None)))
         assert not res.ok and res.data["problem"] == "missing" and "docs.grok.com" in str(res.error)
     finally:
