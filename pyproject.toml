@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voxling"
-version = "0.6.1"
+version = "0.6.2"
 description = "Voxling: an open-source voice and screen agent for Windows 10 and 11. Say it, and it is done."
 readme = "README.md"
 license = "MIT"
