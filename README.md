@@ -286,7 +286,10 @@ that holds it.
 
 Choose **Private and on this PC only** to keep everything on your PC. That
 needs a model running on your PC (see [Models and keys](#models-and-keys));
-online conversations, checks, pictures and web search are then refused. A
+online conversations, checks, pictures, web search, reading or opening a web
+page by its address, installs, commands that ask another computer (such as
+ping), and connected apps are then refused. A program a command starts can still
+go online by itself, so read a command before you allow it. A
 conversation still works when it runs wholly on your PC: a local model, Whisper
 or a speech server on your PC, and Windows voices.
 

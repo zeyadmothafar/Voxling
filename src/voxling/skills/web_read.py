@@ -51,12 +51,12 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlsplit
 
-from voxling.core import net_guard
+from voxling.core import net_guard, private
 from voxling.core.text import N_
 
 from . import browsers
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
-from .web import Refused, is_local_address, normalize_url
+from .web import Refused, is_local_address, normalize_url, stays_here
 
 log = logging.getLogger("voxling.skills.web_read")
 
@@ -644,6 +644,8 @@ def fetch(client: Any, url: str, *, local_ok: Iterable[str] = ()) -> tuple[str, 
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise FetchFailed(NOT_A_PAGE, fallback=False)
+        if private.local_only() and not private.on_this_pc(url):  # an open tab is still read from the browser
+            raise FetchFailed(private.BLOCKED)
         if is_local_address(parts.hostname) and parts.hostname.lower() not in allowed:
             raise FetchFailed(LOCAL_REDIRECT, fallback=False)
         try:
@@ -1104,6 +1106,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     for raw in _urls(args):
         try:
             url = normalize_url(raw)
+            stays_here([url])
         except Refused as exc:
             return Risk("deny", exc.message, "network")
         if is_local_address(urlsplit(url).hostname or ""):
@@ -1224,7 +1227,9 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if raw:
             for i, u in enumerate(raw[:MAX_PAGES]):
                 try:
-                    urls.append(normalize_url(u))
+                    url = normalize_url(u)
+                    stays_here([url])
+                    urls.append(url)
                 except Refused as exc:
                     bad[i] = {"n": 0, "url": str(u)[:200], "host": "", "ok": False, "why": exc.message}
         else:
@@ -1293,6 +1298,8 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     f" The browser was not scrolled there ({scrolled['not_scrolled']}): say so, and answer from "
                     "the text.")
     if not good:
+        if any(p.get("why") == private.BLOCKED for p in pages):
+            return SkillResult(False, summary, data, error=private.BLOCKED, read_only=True)
         if section and any(p.get("sections") for p in pages):
             return SkillResult(False, summary, data, error=NO_SECTION, read_only=True)
         return SkillResult(False, summary, data, error=NONE_READ, read_only=True)

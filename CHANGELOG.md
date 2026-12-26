@@ -43,6 +43,14 @@ draft releases only.
   neither; it now has both, as typed requests always did.
 - **"On this PC only" also guards the connection to Claude**, as it already did
   for every other service.
+- **"On this PC only" covers reading and opening web pages, installs, online
+  commands and connected apps.** Only web search was refused before. Now reading a
+  page or its links from its address, opening one in the browser, opening a new
+  event in Google Calendar, installing or updating a program, and commands that ask
+  another computer (ping, nslookup, downloads) are refused too, and connected apps
+  are neither checked nor reconnected until the private conversation ends. Pages
+  already open in your browser can still be read from the browser, and addresses on
+  this PC still work.
 
 ## [0.6.2] - 2026-12-26
 

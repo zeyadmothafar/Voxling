@@ -46,7 +46,7 @@ from voxling.core.text import N_
 
 from . import web_read
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
-from .web import Refused, is_local_address, normalize_url
+from .web import Refused, is_local_address, normalize_url, stays_here
 
 log = logging.getLogger("voxling.skills.web_links")
 
@@ -698,6 +698,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk.safe()
     try:
         url = normalize_url(raw)
+        stays_here([url])
     except Refused as exc:
         return Risk("deny", exc.message, "network")
     if is_local_address(urlsplit(url).hostname or ""):
@@ -777,7 +778,7 @@ def _links(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                error=NO_ARTICLES if kind == "articles" else NO_LINKS, read_only=True)
     if page.why and not page.links:
         return SkillResult(False, f"Not done: {page.why}", {"links": [], "page": short_address(page.url)},
-                           error=page.why if page.why in (NO_PAGE, NO_TAB) else NO_LINKS, read_only=True)
+                           error=page.why if page.why in (NO_PAGE, NO_TAB, web_read.private.BLOCKED) else NO_LINKS, read_only=True)
     listed = []
     for i, l in enumerate(chosen):
         item: dict[str, Any] = {"n": i + start, "text": l.text, "url": l.url,
