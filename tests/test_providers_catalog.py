@@ -64,8 +64,14 @@ def test_key_names_and_key_pages():
 
 
 def test_flags():
-    assert {r.id for r in CATALOG if r.supports_stt} == {"openai", "gemini", "groq"}
+    assert {r.id for r in CATALOG if r.supports_stt} == {"openai", "gemini", "groq", "openrouter"}
     assert {r.id for r in CATALOG if r.local} == {"ollama", "lmstudio", "demo"}
+
+
+def test_the_catalog_and_the_transcriber_name_the_same_services():
+    from voxling.voice.stt import AUTO_ORDER, KEY_VENDORS
+
+    assert {r.id for r in CATALOG if r.supports_stt} == set(KEY_VENDORS) == set(AUTO_ORDER)
 
 
 def test_gemini_is_the_default_and_matches_settings():

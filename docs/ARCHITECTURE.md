@@ -792,7 +792,8 @@ delegated job.
 7. **No telemetry.** Screens and voice go only to the AI service doing the
    work: the service holding the conversation (Gemini Live, OpenAI Realtime, or
    the picked provider with the hearing and voice chosen for it), the picked
-   provider for typed and hold-to-talk requests. With a local model selected, a
+   provider for typed and hold-to-talk requests, and the service `voice/stt.py`
+   picks for a hold-to-talk recording. With a local model selected, a
    conversation's automatic parts never go online: Whisper or a speech server on
    this PC hears, Windows voices speak. The short memory
    of earlier requests belongs to one provider and is cleared when the provider
@@ -933,6 +934,8 @@ class MemorySecretStore:                                  # dict-backed, for tes
 from voxling.voice import make_stt, make_tts, list_voices, MicRecorder
 def make_stt(spec: str, settings: Settings, secrets: SecretStore) -> STT | None    # None = no usable STT
 def stt_status(settings: Settings, secrets: SecretStore) -> tuple[bool, str]       # (usable, one sentence)
+# spec (Settings.stt): auto | openai|groq|gemini|openrouter|openai-compatible[:<model>] | local[:<size>] | off
+# auto: the planner's own key if it can transcribe, else a saved OpenAI, Groq, Gemini or OpenRouter key, else Whisper here
 def make_tts(settings: Settings, secrets: SecretStore) -> TTS                      # a silent TTS when off
 def list_voices() -> list[tuple[str, str]]                                         # (id, display name)
 class MicRecorder:                                                                 # implements Recorder

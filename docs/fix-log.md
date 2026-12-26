@@ -13,6 +13,36 @@ updated.
 
 ---
 
+## 2026-12-26: "Voice input: no" in the README, and hold-to-talk could not use an OpenRouter key
+Status: Fixed, on the branch `claude/voice-input-25e700`. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request
+follows OpenRouter's own page on speech to text, read on 26 December, which takes OpenAI's upload form and names `openai/whisper-large-v3`.
+
+**Seen.** The README's services table had a column "Voice input" with "no" for Claude, OpenRouter, Ollama, LM Studio and a compatible server.
+The owner read it as "voice does not work with these". It meant that the service's own key cannot turn speech into text. And someone whose
+only key was OpenRouter could hold a conversation, but was told to add another key when they held the shortcut to talk.
+
+**Why.** Hold-to-talk (`voice/stt.py`) and conversations (`brain/live/voice_parts.py`) each have their own list of what can hear. OpenRouter was
+added to the second one only.
+
+**What changed.**
+1. `openrouter:<model>` is a speech setting. "Automatic" uses the OpenRouter key first when OpenRouter is the chosen service, else after a saved
+   OpenAI, Groq or Gemini key and before Whisper on this PC. The model and the address are the ones conversations use, from one place.
+2. The Voice page offers a saved OpenRouter key, and the line that says which key to add names it, in all five languages.
+3. A used-up credit (HTTP 402) is told as that, not as a recording that could not be transcribed.
+4. The README's column now says what hears you when you hold to talk, for each service. It also said that hold-to-talk always stays on the PC
+   with a local model: it does not on "Automatic" with a saved key, and the README says so now, there and under "What leaves your PC".
+5. The README and the open models guide say that the installed app does not include Whisper.
+
+**Good to know.** With a local model, Whisper on the PC and a saved OpenRouter key, "Automatic" used Whisper before and uses OpenRouter now, as it
+always did with the other three keys. "On this PC" in Settings > Voice keeps the recording on the PC.
+
+**Left open.** Settings has no speech server for hold-to-talk: the address on the Conversation page is for conversations only. And without Whisper,
+the "On this PC" choices tell users of the installed app to run `pip install`, which cannot help them.
+
+**Tests:** `tests/test_voice_stt.py`, `tests/test_providers_catalog.py`, `tests/test_ui_shell.py`.
+
+---
+
 ## 2026-12-25: An event that is already in Teams could not be moved
 Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
 the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
