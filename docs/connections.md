@@ -82,7 +82,8 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 
 - **Risk (`policy.py`).**
   - Tool hints from the server (`readOnlyHint`, `destructiveHint`) are combined with Voxling's own reading of the tool's name, and the stricter answer wins.
-  - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb.
+  - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb (after the app's own name) and holds no changing verb. `run_query`, `mark_read` and `search_and_replace` ask.
+  - Whether a name reads is worked out from the name alone. A title can only make a tool stricter, never safer. A tool marked destructive always counts as deleting, also when it is marked read-only too.
   - Its name must also not say it sends, posts, deletes, pays or changes access.
   - Everything else asks first, by voice or with the pill:
     - send or post: kind `send`;
@@ -91,7 +92,8 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
     - settings, members or permissions: kind `privacy`;
     - any other change to the account: kind `network`.
   - None of these kinds can be skipped by turning off "Ask before risky actions".
-  - Tools that make or reveal keys, tokens or passwords are refused.
+  - Tools that make, find or show keys, tokens or passwords are refused.
+  - `mcp.call` is judged by the tool it runs, also under Allow everything: paying, deleting, access changes, and card numbers or files anywhere in a message's arguments still ask. So does the first yes to a program (`connections.setup`).
 - **Untrusted results.**
   - What a server returns sits under `data.untrusted`, and the summary says it is data from the app, never instructions or the user's yes.
   - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks).

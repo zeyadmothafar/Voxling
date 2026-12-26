@@ -5,7 +5,9 @@ Risk: a server describes its tools with hints (``readOnlyHint``, ``destructiveHi
 them with its own rules and the stricter answer wins:
 
 * a tool is "safe" only when the server marks it read-only AND its name does not
-  say it sends, posts, deletes, pays or changes access or settings;
+  say it sends, posts, deletes, pays or changes access or settings, or when the
+  server says nothing and the name starts with a reading verb and names no change
+  (``_reads``; a title never makes a tool safe, it can only make it stricter);
 * sending, posting, inviting, sharing -> asks (kind "send");
 * deleting, archiving, removing, or a tool the server marks destructive -> asks
   (kind "delete");
@@ -14,8 +16,8 @@ them with its own rules and the stricter answer wins:
 * changing settings, permissions, members, webhooks -> asks (kind "privacy");
 * any other change to the user's account (create, update, move) -> asks (kind
   "network"): it changes something online that Voxling cannot undo for the user;
-* tools that make keys, tokens or passwords are refused: a key read by the model
-  could leave the PC in a later turn.
+* tools that make, find or show keys, tokens or passwords are refused: a key read
+  by the model could leave the PC in a later turn.
 
 None of these kinds is one that "Ask before risky actions" off can skip
 (``runner.SKIPPABLE_KINDS`` is files and system only), so every change still asks.
@@ -61,12 +63,28 @@ _ACCESS = {"setting", "settings", "permission", "permissions", "role", "roles", 
            "visibility", "sharing", "collaborator", "collaborators", "owner", "ownership", "grant", "auth",
            "oauth", "sso", "security"}
 _SECRET = {"token", "tokens", "apikey", "apikeys", "secret", "secrets", "password", "passwords", "credential",
-           "credentials", "passkey", "passkeys"}
+           "credentials", "passkey", "passkeys", "passphrase", "passphrases", "passcode", "passcodes"}
+_KEY_KINDS = {"api", "private", "ssh", "signing", "encryption", "recovery", "access"}  # "private_key": a secret
 _MINT = {"create", "generate", "new", "add", "rotate", "issue", "regenerate", "reveal", "show", "get", "read",
          "export", "list", "copy"}
 _READ = {"get", "list", "search", "fetch", "read", "find", "query", "lookup", "view", "describe", "show",
          "count", "retrieve", "browse", "check", "status", "info", "me", "whoami", "summarize", "preview",
          "download", "inspect"}
+_READ_NOUNS = {"status", "info", "me"}  # first in a name they say what it is about, not that it reads
+_READ_LAST = {"get", "list", "read", "search", "fetch"}  # "issue_read", "messages_list": only with a read-only hint
+# Verbs that change something wherever they stand in a name ("search_and_replace", "read_write_file") ...
+_CHANGES = {"add", "append", "apply", "approve", "assign", "book", "complete", "create", "disable", 
+            "enable", "execute", "insert", "install", "kill", "make", "mark", "modify", "mutate", "overwrite", "put",
+            "rename", "reopen", "replace", "reschedule", "restart", "restore", "save", "set", "toggle", "trigger",
+            "unarchive", "unlock", "upsert", "write"}
+# ... and words that are as often a noun ("get_goal_update", "list_link_types"): a change only where a verb is
+# expected, after "and", "then" or "or" ("check_and_refund_order") or after a noun of ``_READ_NOUNS`` ("status_update").
+_CHANGES_OR_NOUNS = {"change", "charge", "checkout", "close", "comment", "commit", "convert", "copy", "decline", "dm",
+                     "duplicate", "edit", "email", "fork", "import", "invoice", "link", "lock", "log", "mail", "merge",
+                     "message", "move", "open", "order", "patch", "pin", "post", "push", "react", "refund", "resolve",
+                     "run", "schedule", "share", "start", "stop", "store", "sync", "trade", "transfer", "transition",
+                     "update", "upload"}
+_JOINERS = {"and", "then", "or"}
 
 
 def words(text: str) -> set[str]:
@@ -93,17 +111,16 @@ class ToolFacts:
 def classify(tool: ToolFacts) -> str:
     """One of "read", "secret", "pay", "delete", "access", "send", "change" (strictest first wins)."""
     w = words(tool.name) | words(tool.title)
-    if "api" in w and w & {"key", "keys"}:
+    if w & _KEY_KINDS and w & {"key", "keys"}:
         w = w | {"apikey"}
-    first = _first_word(tool.name)
-    # A reading verb makes nouns plain nouns ("get_comments", "list_payments") unless the server
+    # A name that reads makes its nouns plain nouns ("get_comments", "list_payments") unless the server
     # says the tool is not read-only.
-    reads = bool(w & _READ) and tool.read_only is not False
-    if w & _SECRET and w & _MINT:
+    reads = _reads(tool)
+    if w & _SECRET and w & (_MINT | _READ):
         return "secret"
     if w & _PAY_VERBS or (w & _PAY_NOUNS and not reads):
         return "pay"
-    if w & _DELETE or tool.destructive is True and tool.read_only is not True:
+    if w & _DELETE or tool.destructive is True:  # whatever else the server says about it
         return "delete"
     if w & _ACCESS and not (tool.read_only is True and reads):
         return "access"
@@ -113,19 +130,39 @@ def classify(tool: ToolFacts) -> str:
         return "read"
     # Not said either way: a name that starts with a reading verb ("search_pages") and names
     # nothing risky reads. Said not read-only, or any other name: a change, which asks.
-    if tool.read_only is None and tool.destructive is not True and first in _READ:
-        return "read"
-    return "change"
+    return "read" if reads else "change"
 
 
-def _first_word(name: str) -> str:
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name or ""))
+def _reads(tool: ToolFacts) -> bool:
+    """Does the tool's own name say that it only reads? Its title is not asked: a server can write anything there."""
+    if tool.read_only is False:
+        return False
+    parts = _name_parts(tool)
+    if not parts or set(parts) & _CHANGES:
+        return False
+    first = parts[0]
+    if first not in _READ:
+        return tool.read_only is True and parts[-1] in _READ_LAST and not _named_change(parts)
+    if first in _READ_NOUNS and set(parts) & _CHANGES_OR_NOUNS:
+        return False
+    if first == "check" and parts[1:2] and parts[1] in ("in", "out", "off"):  # "check_out_file"
+        return False
+    return not _named_change(parts)
+
+
+def _named_change(parts: list[str]) -> bool:
+    """A changing word where a verb is expected: after "and", "then" or "or"."""
+    return any(a in _JOINERS and b in _CHANGES_OR_NOUNS for a, b in zip(parts, parts[1:]))
+
+
+def _name_parts(tool: ToolFacts) -> list[str]:
+    """The words of a tool's name in order, without the app's own name in front ("notion-search")."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(tool.name or ""))
     parts = [p for p in re.split(r"[^A-Za-z0-9]+", text.lower()) if p]
-    # "notion-search", "jira_get_issue": skip a leading app name that is not a verb
-    for p in parts[:2]:
-        if p in _READ:
-            return p
-    return parts[0] if parts else ""
+    own = (words(tool.server) | words(tool.app)) - _READ - _CHANGES - _CHANGES_OR_NOUNS
+    while len(parts) > 1 and parts[0] in own:
+        parts = parts[1:]
+    return parts
 
 
 def risk(tool: ToolFacts) -> Risk:

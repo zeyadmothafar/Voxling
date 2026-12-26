@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from voxling.connections import manager as M
+from voxling.connections import policy
 from voxling.connections.policy import ToolFacts
 from voxling.connections.skills import CALL_SKILL, make_skills
 from voxling.core import allow_all
@@ -113,3 +114,138 @@ def test_allow_everything_never_gives_the_first_yes_to_a_program():
     assert out["status"] == "declined" and len(ask.requests) == 1
     assert not mgr.approved and not [c for c in mgr.calls if c[0] in ("approve", "try_it")]
     assert str(allow_all.NOTES["security"]) in str(ask.requests[0]["detail"])
+
+
+# --------------------------------------------------------------------------- 2. names that only look like reading
+
+@pytest.mark.parametrize("name,kind", [
+    *((n, "secret") for n in ("fetch_password", "retrieve_api_key", "download_credentials", "search_secrets",
+                              "find_token", "view_api_key", "get_private_key", "fetchApiKey", "check_password")),
+    *((n, "change") for n in ("update_status", "set_status", "execute_query", "run_query", "mark_read", "create_view",
+                              "search_and_replace", "find_replace", "status_update", "read_write_file",
+                              "get_or_create_page", "check_out_file", "other_search", "updateInfo")),
+    *((n, "pay") for n in ("check_and_refund_order", "check_then_charge", "transfer_status_update")),
+    ("find_and_message_user", "send"), ("get_then_delete", "delete"), ("view_member_permissions", "access"),
+    *((n, "read") for n in ("search_pages", "get_goal_update", "list_link_types", "get_commit", "find_users_and_groups",
+                            "view_order", "check_status", "getSharedCalendar", "shop_search", "shop-list-items",
+                            "status", "me", "download_file", "query")),
+])
+def test_what_a_name_says_without_hints(name, kind):
+    assert policy.classify(tool(name)) == kind
+
+
+@pytest.mark.parametrize("name,title,kind", [
+    ("transfer_funds", "Get status", "pay"), ("post_message", "Get status", "send"),
+    ("grant_admin", "Get status", "access"), ("get_thing", "Show the API key", "secret"),
+    ("lookup", "Delete everything", "delete"), ("messages_list", "", "read"), ("mark_message_read", "", "send"),
+])
+def test_a_title_never_makes_a_tool_safer(name, title, kind):
+    assert policy.classify(tool(name, read_only=True, title=title)) == kind
+
+
+def test_destructive_always_means_delete():
+    for read_only in (True, False, None):
+        assert policy.classify(tool("tidy", read_only=read_only, destructive=True)) == "delete"
+
+
+# The ready-made apps' own tools as their documentation names them (26 Dec 2026), with the hint each kind carries:
+# (server, its name, readOnlyHint, the verdict, the tools). Linear's documentation names none.
+REAL_TOOLS = [
+    ("github", "GitHub", True, "read",
+     "actions_get actions_list get_job_logs get_code_quality_finding list_code_quality_findings "
+     "get_code_scanning_alert list_code_scanning_alerts get_me get_team_members get_teams ui_get "
+     "get_dependabot_alert list_dependabot_alerts get_discussion get_discussion_comments "
+     "list_discussion_categories list_discussions get_gist list_gists get_repository_tree "
+     "custom_properties_read repository_ruleset_read get_label issue_read list_issue_fields "
+     "list_issue_types list_issues search_issues list_label get_notification_details list_notifications "
+     "mark_all_notifications_read search_orgs projects_get projects_list list_pull_requests "
+     "pull_request_read search_pull_requests get_commit get_file_blame get_file_contents "
+     "get_latest_release get_release_by_tag get_tag list_branches list_commits list_releases "
+     "list_repository_collaborators list_tags search_code search_commits search_repositories "
+     "get_global_security_advisory list_global_security_advisories list_starred_repositories search_users "
+     "get_copilot_space list_copilot_spaces github_support_docs_search"),
+    ("github", "GitHub", False, "change",
+     "actions_run_trigger update_code_scanning_alert assign_copilot_to_issue request_copilot_review "
+     "update_dependabot_alert create_gist update_gist create_repository_ruleset custom_properties_write "
+     "issue_write sub_issue_write label_write dismiss_notification projects_write create_pull_request "
+     "merge_pull_request pull_request_review_write update_pull_request create_branch create_or_update_file "
+     "create_repository fork_repository push_files star_repository unstar_repository"),
+    ("github", "GitHub", False, "send",
+     "discussion_comment_write add_issue_comment add_comment_to_pending_review"),
+    ("github", "GitHub", False, "pay",
+     "manage_notification_subscription"),
+    ("github", "GitHub", False, "delete",
+     "delete_file delete_repository"),
+    ("github", "GitHub", True, "secret",
+     "get_secret_scanning_alert list_secret_scanning_alerts"),
+    ("notion", "Notion", True, "read",
+     "notion-search notion-connector-search notion-fetch notion-list-pages notion-list-page-backlinks "
+     "notion-query-meeting-notes notion-get-self notion-get-teams notion-get-groups notion-get-users "
+     "notion-get-tool-access notion-get-async-task notion-query-data-sources notion-get-version-changes "
+     "notion-view-version notion-get-comments notion-get-suggested-edit notion-download-attachment "
+     "notion-get-file-content notion-get-file-download-urls"),
+    ("notion", "Notion", False, "change",
+     "notion-create-pages notion-update-page notion-move-pages notion-duplicate-page "
+     "notion-create-database notion-update-data-source notion-create-view notion-update-view "
+     "notion-restore-version notion-restore-pages notion-set-discussion-resolved "
+     "notion-create-suggested-edit notion-resolve-suggested-edit notion-create-file-upload "
+     "notion-create-attachment notion-create-folder notion-update-folder"),
+    ("notion", "Notion", False, "delete",
+     "notion-delete-pages notion-delete-databases notion-delete-comment"),
+    ("notion", "Notion", False, "send",
+     "notion-create-comment notion-update-comment notion-set-comment-reaction"),
+    ("todoist", "Todoist", False, "send",
+     "add-comments"),
+    ("todoist", "Todoist", False, "change",
+     "add-filters add-labels add-projects add-reminders add-sections add-tasks complete-tasks "
+     "export-project import-into-project manage-assignments project-management project-move "
+     "reorder-objects reschedule-tasks"),
+    ("todoist", "Todoist", True, "read",
+     "analyze-project-health fetch-object fetch find-activity find-comments find-completed-tasks "
+     "find-filters find-folders find-labels find-project-collaborators find-projects find-reminders "
+     "find-sections find-tasks-by-date find-tasks find-templates get-overview get-productivity-stats "
+     "get-project-activity-stats get-project-health get-user-status get-workspace-insights list-workspaces "
+     "search user-info"),
+    ("todoist", "Todoist", False, "delete",
+     "delete-object"),
+    ("atlassian", "Jira and Confluence", True, "read",
+     "atlassianUserInfo getAccessibleAtlassianResources discover executeRead getContentFormatGuide "
+     "getArtifact listArtifacts getJiraIssue listJiraProjects listJiraProjectIssueTypesMetadata "
+     "getJiraIssueTypeMetaWithFields listJiraIssueTransitions listJiraIssueLinkTypes "
+     "listJiraIssueRemoteIssueLinks listJiraIssueWorklogs lookupJiraAccountId listJiraIssueAssignableUsers "
+     "listJiraIssueComments listJiraIssueChangelogs getJiraCurrentUser getJiraUser listJiraStatuses "
+     "getJiraProjectVersions listJiraBoards getJiraBoardConfig getJiraBoardSprintData listJiraFilters "
+     "getJiraEntityProperty downloadJiraIssueAttachment searchJiraIssuesUsingJql getJiraWorkflows "
+     "getJiraWorkflowEditorLink getJiraScreen getConfluenceContent listConfluenceContent "
+     "listConfluenceSpaces getConfluenceSpace listConfluenceComments getConfluenceComment "
+     "getConfluenceContentLabels diffConfluenceContentVersions downloadConfluenceAttachment "
+     "getConfluenceContentPermissions getConfluenceContentRestrictionState getConfluencePublicLinkStatus "
+     "getConfluenceReactions getConfluenceTask resolveConfluenceContentMacros getConfluenceApproval "
+     "searchConfluence getJsmOpsAlerts searchJsmRequests getJsmRequest getJsmRequestActionMetadata "
+     "listBitbucketRepoPullRequestComments getBitbucketRepoPipelineStepLog getBitbucketRepoCommit "
+     "getTeamworkGraphContext getPullRequests getCollaborators search searchCode getCodeFile scanCodeRepo "
+     "queryAssetsObjects getLoomVideoDownloadUrl searchGoals getGoalUpdate getProjectUpdate searchTeams "
+     "generateFocusAreaStatusUpdateSummary getAsk"),
+    ("atlassian", "Jira and Confluence", False, "change",
+     "executeWrite executeDestructive createJiraIssue editJiraIssue transitionJiraIssue "
+     "createJiraIssueLink manageJiraSprint watchJiraIssue uploadAttachmentToJiraIssue createJiraProject "
+     "updateJiraProject exportConfluenceContent createConfluenceContent updateConfluenceContent "
+     "copyConfluenceContent moveConfluenceContent unarchiveConfluenceContent "
+     "restoreConfluenceContentVersion setConfluenceContentStatus enableConfluencePublicLink "
+     "completeConfluenceTask createJsmRequest mergeBitbucketRepoPullRequest runBitbucketRepoPipeline "
+     "createGoal createTeam linkToFocusArea duplicateAsk"),
+    ("atlassian", "Jira and Confluence", False, "send",
+     "submitMcpFeedback publishArtifact shareArtifact addOrEditJiraIssueComment createConfluenceComment "
+     "addConfluenceReaction shareLoomObject addFocusComment"),
+    ("atlassian", "Jira and Confluence", False, "delete",
+     "deleteJiraIssue archiveConfluenceContent"),
+    ("atlassian", "Jira and Confluence", False, "access",
+     "addConfluenceContentPermissions updateLoomObjectVisibility manageGoalAccess"),
+]
+
+
+@pytest.mark.parametrize("server,app,read_only,kind,names", REAL_TOOLS,
+                         ids=[f"{t[0]}-{t[3]}-{'reads' if t[2] else 'writes'}" for t in REAL_TOOLS])
+def test_the_ready_made_apps_tools_keep_their_verdicts(server, app, read_only, kind, names):
+    got = {n: policy.classify(ToolFacts(server=server, app=app, name=n, read_only=read_only)) for n in names.split()}
+    assert {n: k for n, k in got.items() if k != kind} == {}
