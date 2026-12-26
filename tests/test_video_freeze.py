@@ -635,12 +635,14 @@ def test_the_watchdog_watches_the_interface_thread_too(caplog):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
 
     from voxling.ui.heartbeat import QtLoop
 
     caplog.set_level(logging.INFO)
-    app = QCoreApplication.instance() or QCoreApplication([])
+    # A QApplication, not a bare QCoreApplication: Qt has one application for the whole test run, and the tests
+    # of windows that come after this one need it to be able to show them.
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     loop = QtLoop()
     dog = stall.LoopWatchdog(loop, every_s=0.05, stall_s=0.3, name="interface")
 
