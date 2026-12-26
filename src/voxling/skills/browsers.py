@@ -270,7 +270,7 @@ def saved_key(settings: Any) -> str:
 @dataclass
 class Choice:
     browser: Browser | None  # None: Windows' default through the shell (or "ask")
-    how: str  # named | saved | open | default | only | ask
+    how: str  # named | saved | open | default | only | allowed (the others are blocked) | ask
     options: list[Browser] = field(default_factory=list)
 
     @property
@@ -316,9 +316,15 @@ def choose(settings: Any, named: str = "", *, signed_in: str = "") -> Choice:
         return Choice(default, "default", browsers)
     if len(browsers) <= 1:
         return Choice(browsers[0] if browsers else default, "only", browsers)
+    from voxling.core import access
+
+    a = access.current()  # a browser the user blocked is neither picked nor offered
+    browsers = [x for x in browsers if a is None or a.level(x.key) not in (access.BLOCK, access.HIDE)] or browsers
+    if len(browsers) == 1:
+        return Choice(browsers[0], "allowed", browsers)
     try:
         pattern = re.compile(signed_in, re.I)
-        showing = {str(getattr(w, "app", "") or "").lower() for w in WINDOWS()
+        showing = {str(getattr(w, "app", "") or "").lower() for w in access.usable(WINDOWS())
                    if pattern.search(str(getattr(w, "title", "") or ""))}
     except Exception:  # noqa: BLE001 - no window list: ask
         showing = set()

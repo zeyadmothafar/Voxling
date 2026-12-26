@@ -231,7 +231,9 @@ greyed out, and Voxling cannot click outside that window.
 
 In **Settings > Apps** you set each app to **Allowed**, **Ask first** or
 **Blocked**, and can hide a blocked app from Voxling completely. Password
-managers and banking apps start at **Ask first**.
+managers and banking apps start at **Ask first**. The setting follows the
+program itself, also when you say "close this window" or "open that file", and
+a blocked browser is neither opened nor read.
 
 ### Spending limits
 

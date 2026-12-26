@@ -32,6 +32,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
+from voxling.core import access
 from voxling.core.safety import (
     RUNNABLE_EXTENSIONS,
     SHELLS_AND_SYSTEM_TOOLS,
@@ -43,7 +44,7 @@ from voxling.core.text import N_, fmt, marked
 from voxling.core.types import ActionResult, Rect, WindowInfo
 from voxling.win.shell import _WELL_KNOWN, _key, app_query, classify_target, clean_target, looks_like_path
 
-from . import new_window
+from . import app_rules, new_window
 from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, register
 
 log = logging.getLogger("voxling.skills.apps")
@@ -1078,6 +1079,25 @@ def _elevated(w: WindowInfo) -> SkillResult:
                  fmt("{app} runs as administrator, so Voxling cannot control it.", app=w.app or "This window"))
 
 
+def _ruled(app: str, title: str = "") -> SkillResult | None:
+    """The refusal when Settings > Apps keeps Voxling out of the app this turned out to be."""
+    a = access.current()
+    why = a.refusal(app, title) if a is not None else ""
+    if not why:
+        return None
+    ask = a is not None and a.level(app) == access.ASK
+    return _fail(f"Not done: this is {app} now, and the user's own setting in Settings > Apps "
+                 + ("asks them first. Call the skill again with its name, so that they are asked." if ask else
+                    "keeps Voxling out of it."), why)
+
+
+def _kept_out(w: WindowInfo) -> str:
+    """How much of a window a list may tell: "" all of it, "name" only its app (blocked), "all" nothing (hidden)."""
+    a = access.current()
+    level = a.level(w.app) if a is not None else access.ALLOW
+    return "all" if level == access.HIDE else "name" if level == access.BLOCK else ""
+
+
 def _one(b: AppsBackend, target: str | None) -> tuple[WindowInfo | None, SkillResult | None]:
     """The single window to act on (the front-most match)."""
     found, _how = _named(b, target)
@@ -1086,6 +1106,8 @@ def _one(b: AppsBackend, target: str | None) -> tuple[WindowInfo | None, SkillRe
     w = found[0]
     if w.own:
         return None, _no_match(target)
+    if (kept := _ruled(w.app, w.title)) is not None:
+        return None, kept
     if w.elevated:
         return None, _elevated(w)
     return w, None
@@ -1186,6 +1208,9 @@ def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(f'"{name}" turned out to start {os.path.basename(program)}; ask for it by that name.',
                      fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
                          name=short_title(name, 40), app=os.path.basename(program)))
+    for app in app_rules.programs_of(b, hit) if access.current() is not None else ():
+        if (kept := _ruled(app)) is not None:
+            return kept
     # Launch the very hit checked above: resolving the name again could find something else.
     opener = getattr(b, "open_resolved", None)
     result = opener(name, hit) if callable(opener) else b.open(name)
@@ -1254,6 +1279,9 @@ def _open_with(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(f'"{app}" turned out to start {os.path.basename(program)}; ask for it by that name.',
                      fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
                          name=short_title(app, 40), app=os.path.basename(program)))
+    for used in app_rules.programs_of(b, hit) if access.current() is not None else ():
+        if (kept := _ruled(used)) is not None:
+            return kept
     try:
         b.open_with(kind, value, str(path))
     except ValueError:
@@ -1282,12 +1310,14 @@ def _close(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if not found:
         return _no_match(args.get("target"))
     if how == "title" and len({w.app for w in found}) > 1:
-        names = sorted({w.app for w in found})
+        names = sorted({w.app for w in found if _kept_out(w) != "all"})
         return _fail(f"Several apps have a window like that: {', '.join(names)}. Say which one.",
                      N_("Several windows match. Say which app to close."),
-                     matches=[_window_facts(w) for w in found[:10]])
+                     matches=[_window_facts(w) for w in found[:10] if not _kept_out(w)])
     if how in ("title", "front"):
         found = found[:1]  # one window by its title; every window when the app is named
+    if (kept := next(filter(None, (_ruled(w.app, w.title) for w in found)), None)) is not None:
+        return kept
     if any(w.elevated for w in found):
         return _elevated(next(w for w in found if w.elevated))
     asked = [w for w in found if b.close(w.hwnd)]
@@ -1323,6 +1353,8 @@ def _force_quit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _no_match(args.get("target"))
     if how in ("title", "front"):
         found = found[:1]
+    if (kept := next(filter(None, (_ruled(w.app, w.title) for w in found)), None)) is not None:
+        return kept
     pids = sorted({w.pid for w in found if w.pid and w.pid != os.getpid()})
     app = found[0].app or "the app"
     # Every matched window: a title match can mix an app's window with Explorer's.
@@ -1361,12 +1393,13 @@ def _switch_to(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 def _list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     b = backend()
-    wins = [w for w in b.windows() if not w.own]
+    wins = [w for w in b.windows() if not w.own and _kept_out(w) != "all"]  # a hidden app is not mentioned
     screens = b.screens() if len(wins) else []
     apps: dict[str, int] = {}
     for w in wins:
         apps[w.app or "?"] = apps.get(w.app or "?", 0) + 1
-    listed = [_window_facts(w, b, screens) for w in wins[:MAX_LISTED]]
+    listed = [{"app": w.app, "blocked": True} if _kept_out(w) else _window_facts(w, b, screens)
+              for w in wins[:MAX_LISTED]]
     running = [{"app": a, "windows": n} for a, n in apps.items()]
     summary = (f"{len(wins)} window(s) open in {len(apps)} app(s): "
                + ", ".join(f"{a} ({n})" for a, n in apps.items()) + "." if wins else "No app windows are open.")
@@ -1381,6 +1414,9 @@ def _front(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     w = b.foreground()
     if w is None or w.own:
         return SkillResult(True, "No app window is in front (the desktop, or only Voxling).", {})
+    if (kept := _kept_out(w)):
+        return SkillResult(True, "The window in front is one the user keeps Voxling out of (Settings > Apps)"
+                           + (f": {w.app}." if kept == "name" else "."), {"blocked": True})
     return SkillResult(True, f"In front: {_label(w)}.", _window_facts(w, b, b.screens()))
 
 
@@ -1595,7 +1631,7 @@ def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     assert left is not None and right is not None
     if left.hwnd == right.hwnd:
         found, _how = _named(b, args.get("right"))
-        others = [w for w in found if w.hwnd != left.hwnd and not w.own and not w.elevated]
+        others = [w for w in found if w.hwnd != left.hwnd and not w.own and not w.elevated and not _ruled(w.app)]
         if not others:
             return _fail("Both names mean the same window.", N_("Both names mean the same window. Name two windows."))
         right = others[0]
@@ -1768,3 +1804,34 @@ _skill(
     describe=lambda a: (fmt("Keep {target} on top.", target=_target_text(a)) if a.get("on", True) is not False
                         else fmt("Stop keeping {target} on top.", target=_target_text(a))),
 )
+
+
+# --------------------------------------------------------------------------- the user's rules (Settings > Apps)
+
+
+def _programs_named(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    """The apps whose windows the call will act on (``_one``: the front-most match of each name)."""
+    b = backend()
+    found = [_named(b, args.get(key))[0][:1] for key in (("left", "right") if "left" in args else ("target",))]
+    return [w.app for some in found for w in some if not w.own]
+
+
+def _programs_closing(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    found, how = _targets(backend(), args.get("target"))
+    return [w.app for w in (found if how == "app" else found[:1]) if not w.own]
+
+
+def _programs_opening(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    name = clean_target(str(args.get("name") or args.get("app") or ""))
+    if not name or classify_target(name) is not None or looks_like_path(name):
+        return []
+    b = backend()
+    return app_rules.programs_of(b, b.resolve(name))
+
+
+for _name in ("switch_to", "window_state", "arrange", "snap_side_by_side", "move_to_display", "keep_on_top"):
+    app_rules.judge_by(f"apps.{_name}", _programs_named)
+for _name in ("close", "force_quit"):
+    app_rules.judge_by(f"apps.{_name}", _programs_closing)
+for _name in ("open", "open_file_with"):
+    app_rules.judge_by(f"apps.{_name}", _programs_opening)

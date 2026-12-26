@@ -565,6 +565,12 @@ planner ──── do name {json} ─► Executor (gate lets do through)
         check args ─► mode ─► skill.risk(args) ─► ask? ─► skill.run(args) with a timeout
 ```
 
+A call is judged by the user's rules (Settings > Apps, `core/access.py`) for the
+program it really works in, not for its words: `skills/app_rules.py` finds the
+window, shortcut, file type or browser in the skill's `prepare` step, and the
+skill checks again as it acts, since the window in front can change while a
+question is open.
+
 **The contract** (`skills/base.py`). A skill has a `name` (`group.action`,
 the group one of `GROUPS`: files, office, system, apps, media, clipboard, web,
 command), a one-line `summary` for the model, `params` (JSON Schema),

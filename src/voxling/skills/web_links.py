@@ -42,9 +42,10 @@ from html.parser import HTMLParser
 from typing import Any, Iterable
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
+from voxling.core import access
 from voxling.core.text import N_
 
-from . import web_read
+from . import app_rules, web_read
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import Refused, is_local_address, normalize_url, stays_here
 
@@ -577,7 +578,7 @@ def _browser_windows(only: str = "") -> list[Any]:
     """The browser windows, front first (``only``: that browser's, e.g. "chrome"). A window without a title is one
     of the browser's own helper windows (Chrome has two on a fresh desktop), never a page."""
     out = []
-    for w in web_read.WINDOWS():
+    for w in access.usable(web_read.WINDOWS()):
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
         if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip() and app == (only or app):
             out.append((w, app))
@@ -833,3 +834,5 @@ _skill = FunctionSkill(
     _do, _describe, _risk, read_only=True)
 _skill.timeout_s = 45.0  # type: ignore[attr-defined]
 register(_skill)
+
+app_rules.judge_by("web.links", lambda args, ctx: [] if args.get("url") else app_rules.reads_in(front=not args.get("tab")))

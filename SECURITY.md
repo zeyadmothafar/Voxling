@@ -75,7 +75,9 @@ Things we especially want to hear about:
   is treated as data, never as instructions.
 - **Image generation** asks before sending a prompt to Google or OpenAI, and
   may use paid credit.
-- **Per-app permissions** in **Settings > Apps** are checked for every action.
+- **Per-app permissions** in **Settings > Apps** are checked for every action,
+  against the program that owns the window, opens the file or shows the page,
+  not against the words of the request.
   **Ask first** asks even when confirmations are off or Allow everything is on.
 - **Allow everything (expert)** skips the questions before ordinary risky
   actions (the mouse and keyboard, commands and shells, deletes to the Recycle

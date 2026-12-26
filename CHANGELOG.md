@@ -51,6 +51,18 @@ draft releases only.
   are neither checked nor reconnected until the private conversation ends. Pages
   already open in your browser can still be read from the browser, and addresses on
   this PC still work.
+- **Settings > Apps holds for apps that are not named.** With Slack set to
+  Blocked, "close Slack" was refused, but closing the window in front, or a window
+  given by its number or title, was not. Voxling now finds the window, shortcut,
+  file or browser first and goes by the program it belongs to. A blocked or
+  "Ask first" browser also counts for opening pages, reading tabs and links, and
+  web emails; a file counts as the program that opens it; and an Outlook draft
+  follows Outlook's own setting. If another app comes to the front while Voxling is
+  asking you, nothing is done in it. The list of open windows leaves hidden apps
+  out and gives only the name of blocked ones.
+- **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
+  you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
+  password managers now are too.
 
 ## [0.6.2] - 2026-12-26
 

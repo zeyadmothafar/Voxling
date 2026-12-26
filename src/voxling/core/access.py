@@ -29,8 +29,10 @@ from __future__ import annotations
 import re
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from .text import N_, fmt, marked
 from .types import Rect, Verdict, WindowInfo
@@ -219,8 +221,10 @@ class Access:
     """The user's limits on seeing and acting. Thread-safe; one per app run (``current()``)."""
 
     def __init__(self, settings: Any = None, *, layers: Callable[[], list[Layer]] | None = None,
-                 window: Callable[[int], Layer | None] | None = None) -> None:
+                 window: Callable[[int], Layer | None] | None = None,
+                 opens: Callable[[str], list[str]] | None = None) -> None:
         self.settings = settings
+        self._opens = opens  # what "open <target>" names -> the programs that would really open it
         self._layers = layers  # () -> visible top-level windows, front first
         self._window = window  # hwnd -> its Layer (minimised ones too), or None when it is gone
         self._lock = threading.RLock()
@@ -232,7 +236,10 @@ class Access:
     # ---- wiring
 
     def attach(self, *, layers: Callable[[], list[Layer]] | None = None,
-               window: Callable[[int], Layer | None] | None = None) -> None:
+               window: Callable[[int], Layer | None] | None = None,
+               opens: Callable[[str], list[str]] | None = None) -> None:
+        if opens is not None:
+            self._opens = opens
         if layers is not None:
             self._layers = layers
         if window is not None:
@@ -476,6 +483,21 @@ class Access:
                            "app")
         return None
 
+    def refusal(self, app: Any, title: str = "") -> str:
+        """Why a skill may not act in ``app``'s window right now ("" when it may): the app is blocked or hidden, or it
+        asks first and is not one of the apps this call was judged for (another window came to the front)."""
+        verdict = self._app_verdict(str(app or ""), title)
+        if verdict is None:
+            return ""
+        known = _judged.get()
+        if verdict.decision == "confirm" and (known is None or app_key(app) in known):
+            return ""
+        return verdict.reason
+
+    def usable(self, window: Any) -> bool:
+        """May a skill read and use this window (a browser's, say) without asking anything more?"""
+        return self.sees(window) and not self.refusal(getattr(window, "app", ""))
+
     def _outside(self) -> Verdict:
         s = self._shared
         name = s.name if s is not None else ""
@@ -524,21 +546,32 @@ class Access:
     def _judge_open(self, target: str) -> Verdict | None:
         shared = self._shared
         app = app_in_text(target, self.known_apps())
-        if shared is not None and app != shared.app:
+        real: list[str] = []
+        if self._opens is not None:
+            try:
+                real = [a for a in map(app_key, self._opens(target)) if a]
+            except Exception:  # noqa: BLE001 - the words are judged instead
+                real = []
+        if shared is not None and (app != shared.app or (real and shared.app not in real)):
             return Verdict("deny", fmt("Voxling is sharing only {app}, so it does not open other things. "
                                        "Say \"share the whole screen\" to widen it.", app=shared.name), "share")
-        return self._app_verdict(app) if app else None
+        verdicts = [v for v in map(self._app_verdict, real or [app]) if v is not None]
+        return next((v for v in verdicts if v.decision == "deny"), verdicts[0] if verdicts else None)
 
     def judge_skill(self, name: str, args: Any) -> Verdict | None:
         """The verdict for one background skill call (``office.do``, ``apps.close``, ...), or None."""
-        kind, apps = skill_targets(name, args if isinstance(args, dict) else {}, self.known_apps())
+        args = args if isinstance(args, dict) else {}
+        kind, apps = skill_targets(name, args, self.known_apps())
+        # The programs found for this call (``skills.app_rules``) count, not the words it was given.
+        found = args.get(PROGRAMS)
+        real = [a for a in map(app_key, found) if a] if isinstance(found, Programs) else []
         shared = self._shared
         if shared is not None and kind != "none":
-            if kind == "screen" or not apps or any(a != shared.app for a in apps):
+            if kind == "screen" or not apps or any(a != shared.app for a in (*apps, *real)):
                 return Verdict("deny", fmt("Voxling is sharing only {app}, so it does not work in other windows. "
                                            "Say \"share the whole screen\" to widen it.", app=shared.name), "share")
         worst: Verdict | None = None
-        for app in apps:
+        for app in real or apps:
             verdict = self._app_verdict(app)
             if verdict is None:
                 self.note_used(app)
@@ -551,6 +584,26 @@ class Access:
 
 
 # --------------------------------------------------------------------------- skills -> apps
+
+PROGRAMS = "_programs"  # in a skill call's prepared arguments: the programs it will really work in
+
+
+class Programs(tuple):
+    """What ``PROGRAMS`` holds: a type of its own, so a model's argument of that name counts for nothing."""
+
+
+_judged: ContextVar[frozenset[str] | None] = ContextVar("voxling_apps_judged", default=None)
+
+
+@contextmanager
+def judged(programs: Iterable[str] | None) -> Iterator[None]:
+    """While a skill runs: the programs its call was judged for (None: it was judged by its words only)."""
+    token = _judged.set(None if programs is None else frozenset(map(app_key, programs)))
+    try:
+        yield
+    finally:
+        _judged.reset(token)
+
 
 # Skills whose work happens in some window Voxling cannot name (a file opened with its default app, a
 # browser page, the desktop): refused while one window is shared.
@@ -694,6 +747,12 @@ def current() -> Access | None:
     return _current
 
 
+def usable(windows: Iterable[Any]) -> list[Any]:
+    """The windows a skill may read and use: none of an app that is blocked, hidden, or still to be asked about."""
+    a = _current
+    return [w for w in windows if a is None or a.usable(w)]
+
+
 def install(access: Access | None) -> None:
     global _current
     _current = access
@@ -713,5 +772,5 @@ def with_level(rules: dict[str, str], app: str, level: str) -> dict[str, str]:
 __all__ = [
     "ALLOW", "ASK", "BLOCK", "HIDE", "LEVELS", "DEFAULT_LEVELS", "PASSWORD_MANAGERS", "BANKING_APPS", "Access",
     "Layer", "Shared", "SharedWindowGone", "app_key", "display_name", "app_in_text", "match_share", "pick_window",
-    "skill_targets", "current", "install", "with_level",
+    "skill_targets", "current", "install", "with_level", "PROGRAMS", "Programs", "judged", "usable",
 ]

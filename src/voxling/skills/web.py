@@ -25,7 +25,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from voxling.core.text import N_, fmt, marked
 
-from . import browsers
+from . import app_rules, browsers
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.web")
@@ -931,3 +931,11 @@ def _normalize_search(args: dict[str, Any]) -> dict[str, Any]:
 
 
 REGISTRY["web.search"].normalize = _normalize_search  # type: ignore[attr-defined]
+
+
+# The user's rules (Settings > Apps) are for the browser that will open the page, not for the words of the call.
+app_rules.judge_by("web.open", lambda args, ctx: app_rules.opens_in(args, ctx, next(
+    (h for h in (urlsplit(u).hostname or "" for u in _links(args)) if browsers.signed_in_site(h)), "")))
+app_rules.judge_by("web.calendar", lambda args, ctx: app_rules.opens_in(args, ctx, "calendar.google.com"))
+app_rules.judge_by("web.search", app_rules.opens_in)
+app_rules.judge_by("web.email", lambda args, ctx: app_rules.programs_of(None, ("uri", "mailto:", "")))

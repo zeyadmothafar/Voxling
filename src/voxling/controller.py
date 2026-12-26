@@ -462,7 +462,10 @@ class Controller(QObject):
         only what the user shares (``voxling.win.scoped``)."""
         raw = self.shell
         if raw is not None:
-            self.access.attach(layers=getattr(raw, "layers", None), window=getattr(raw, "layer", None))
+            from .skills.app_rules import opened_by
+
+            self.access.attach(layers=getattr(raw, "layers", None), window=getattr(raw, "layer", None),
+                               opens=(lambda target: opened_by(raw, target)) if hasattr(raw, "resolve") else None)
         try:
             from .win.scoped import wrap
 
