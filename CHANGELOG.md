@@ -11,6 +11,13 @@ draft releases only.
 
 ## [Unreleased]
 
+### Changed
+
+- **The open-source notices are part of the installed app.** Settings > About has
+  "Open-source notices", which shows Voxling's licence and the licences of the
+  open-source work in it, inside Voxling. The Windows installer now puts both files,
+  `LICENSE` and `NOTICE`, on the PC; it left them out before.
+
 ## [0.6.1] - 2026-12-26
 
 ### Fixed
