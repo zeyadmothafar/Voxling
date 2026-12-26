@@ -441,7 +441,9 @@ It still asks every time before:
 - **security:** Windows Security, antivirus and the firewall, user accounts and
   administrator rights, erasing for good (commands and Shift+Delete skip the
   Recycle Bin), formatting and encrypting drives;
-- anything it can't place.
+- **programs and power:** installing, updating or removing programs, and
+  shutting down or restarting the PC;
+- anything it can't place, such as a command that runs Python or another script.
 
 `Esc` twice, your own mouse and keyboard, **Blocked** and **Ask first** apps,
 sharing one window, Practice, spending limits and the refusal of
