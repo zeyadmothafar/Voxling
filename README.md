@@ -538,12 +538,7 @@ setup, the tests and the safety rules. How the code fits together is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Credit and licence
+## Licence
 
-Voxling's design follows [Freefall](https://github.com/walidboulanouar/freefall)
-by the Freefall contributors: plain line commands that run as they stream, a
-numbered table of on-screen controls, the four modes and the safety rules.
-Parts of the code are adapted from it; they are listed in [NOTICE](NOTICE).
-Voxling is an independent project and is not affiliated with Freefall.
-
-MIT licence. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Notices for the open-source work Voxling builds on
+are in [NOTICE](NOTICE).

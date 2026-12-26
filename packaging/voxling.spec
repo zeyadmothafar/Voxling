@@ -22,6 +22,9 @@ hiddenimports = collect_submodules("voxling")
 # The Arabic font (Tajawal, ui/assets/fonts) is named on its own: "ui/assets/*" does not reach into folders.
 # voice/models: the smart voice detector's weights (Silero VAD, voice/echo.py).
 datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json", "voice/models/*"])
+# Voxling's licence and the notices for the open-source work in it: every copy must carry both. They go
+# beside the package's own files, where voxling.core.frozen.licence_text() reads them (Settings > About).
+datas += [(str(ROOT / name), "voxling") for name in ("LICENSE", "NOTICE")]
 
 # Echo cancellation (voice/echo.py): aec-audio-processing loads WebRTC's DLL from its own files\ folder by
 # path, so the DLL is placed there (the package also carries a macOS .dylib, left out). Imported inside a

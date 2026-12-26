@@ -27,6 +27,12 @@ draft releases only.
   does: another saved key or Whisper on your PC turns your speech into text. The
   README and the open models guide now also say that the installed app does not
   include Whisper.
+### Changed
+
+- **The open-source notices are part of the installed app.** Settings > About has
+  "Open-source notices", which shows Voxling's licence and the licences of the
+  open-source work in it, inside Voxling. The Windows installer now puts both files,
+  `LICENSE` and `NOTICE`, on the PC; it left them out before.
 
 ## [0.6.1] - 2026-12-26
 
