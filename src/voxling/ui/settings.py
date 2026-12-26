@@ -1109,7 +1109,7 @@ class SettingsWindow(W.Window):
     def _plan_words(self) -> str:
         """Under the plan's name: the share used and the day it starts again, or what is wrong."""
         from ..core import subscription as S
-        from .spending_window import long_date_text, percent_text
+        from .spending_window import first_days_text, long_date_text, percent_text
 
         problem = S.subscription().problem(self.ctx.secrets)
         st = self._plan_status
@@ -1121,7 +1121,7 @@ class SettingsWindow(W.Window):
                                          "subscription shows why.")]  # tr: "Manage subscription" is a button; use its translation
         used = tr("{percent} of this month's allowance used", percent=percent_text(st.used_share))
         resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""
-        return " ".join([*words, " · ".join(x for x in (used, resets) if x)])
+        return " ".join([*words, " · ".join(x for x in (used, resets) if x), *filter(None, [first_days_text(st)])])
 
     def _on_plan_status(self, status: object) -> None:
         from ..core import subscription as S
