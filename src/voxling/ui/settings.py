@@ -1113,9 +1113,9 @@ class SettingsWindow(W.Window):
             else tr("This opens once Voxling reaches your account."))  # tr: under Manage subscription while the account can't be reached
 
     def _plan_words(self) -> str:
-        """Under the plan's name: the share used and the day it starts again, or what is wrong."""
+        """Under the plan's name: the share used and the day it starts again or the plan ends, or what is wrong."""
         from ..core import subscription as S
-        from .spending_window import first_days_text, long_date_text, percent_text
+        from .spending_window import first_days_text, percent_text, renewal_text
 
         problem = S.subscription().problem(self.ctx.secrets)
         st = self._plan_status
@@ -1126,8 +1126,7 @@ class SettingsWindow(W.Window):
         words += [] if st.active else [tr("Your plan is not active, so Voxling can't work with this key. Manage "
                                          "subscription shows why.")]  # tr: "Manage subscription" is a button; use its translation
         used = tr("{percent} of this month's allowance used", percent=percent_text(st.used_share))
-        resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""
-        return " ".join([*words, " · ".join(x for x in (used, resets) if x), *filter(None, [first_days_text(st)])])
+        return " ".join([*words, " · ".join(x for x in (used, renewal_text(st)) if x), *filter(None, [first_days_text(st)])])
 
     def _on_plan_status(self, status: object) -> None:
         from ..core import subscription as S
