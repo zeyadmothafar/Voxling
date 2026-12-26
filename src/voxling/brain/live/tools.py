@@ -32,7 +32,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from ...core import private
+from ...core import private, service
 from ...core.branding import is_subscriber
 from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
@@ -47,6 +47,7 @@ from .base import ToolSpec, close_stream
 from . import hand_over, job_worker, silent, topics
 from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
+from .engines import worker_provider
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
@@ -5185,22 +5186,29 @@ class LiveTools:
             return ""
         return self.job_line or N_("Working out the next step")  # tr: beside the orb while Voxling's worker plans a job's next step
 
+    def _worker_key(self) -> str:
+        """The key a job worker may use, or "": Voxling may use only this PC, there is no Gemini key, or the user chose
+        another provider. The worker gets the request, the screen's text and every step's result, so a Gemini key left
+        over from before sends nothing to Google. A Voxling key answers as the Gemini one (``core.service``)."""
+        if private.local_only():
+            return ""
+        secrets = getattr(self.h.deps, "secrets", None)
+        try:
+            key = (secrets.get("gemini") or "").strip() if secrets is not None else ""
+        except Exception:
+            return ""
+        return key if worker_provider(self.settings) or service.is_voxling_key(key) else ""
+
     def worker_ready(self, kind: str = "lean") -> bool:
         """A job worker can run in this conversation (``_worker_model`` would give one): Settings > Conversation >
         "Cheaper model for jobs" (``kind`` lean) or "Hand multi-step jobs to a worker" (``kind`` brain) is on,
-        there is a Gemini key, and Voxling may go online."""
+        and there is a key it may use (``_worker_key``)."""
         setting = "live_job_brain" if kind == "brain" else "live_job_worker"
-        if not getattr(self.settings, setting, False) or private.local_only():
-            return False
-        secrets = getattr(self.h.deps, "secrets", None)
-        try:
-            return bool(secrets is not None and (secrets.get("gemini") or "").strip())
-        except Exception:
-            return False
+        return bool(getattr(self.settings, setting, False) and self._worker_key())
 
     def _worker_model(self) -> Any:
-        """The job worker's model with the user's Gemini key, or None: the setting is off, there is no key, or
-        Voxling may use only this PC. Then the planner does the job, as before. Lean: ``job_worker.MODEL``; "Hand
+        """The job worker's model with the user's Gemini key, or None: the setting is off or there is no key it may
+        use (``_worker_key``). Then the planner does the job on the user's own model. Lean: ``job_worker.MODEL``; "Hand
         multi-step jobs to a worker": Settings > Conversation > "Planning model" (``job_model``: hydrogen or neon)."""
         if self.lean:
             name, thinking, setting = job_worker.MODEL, job_worker.THINKING, "live_job_worker"
@@ -5208,13 +5216,7 @@ class LiveTools:
             chosen = str(getattr(self.settings, "job_model", "") or "").strip()
             name = chosen if chosen in PLANNING_MODELS else BRAIN_MODEL
             thinking, setting = BRAIN_THINKING, "live_job_brain"
-        if not getattr(self.settings, setting, False) or private.local_only():
-            return None
-        secrets = getattr(self.h.deps, "secrets", None)
-        try:
-            key = (secrets.get("gemini") or "").strip() if secrets is not None else ""
-        except Exception:
-            key = ""
+        key = self._worker_key() if getattr(self.settings, setting, False) else ""
         if not key:
             return None
         model = self._worker

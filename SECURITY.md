@@ -59,7 +59,10 @@ Things we especially want to hear about:
   through Voxling's service to be answered, and only for that.
 - **Conversations** send your voice, pictures of the screen (or only the
   shared window, or the camera when you ask) and tool results to Google or
-  OpenAI, whichever runs the conversation. The audio is not saved.
+  OpenAI, whichever runs the conversation. The audio is not saved. With any
+  other service or a local model, they go to that model and to the hearing and
+  voice that Settings > Conversation names. A request of several steps is done
+  by the chosen service, never by another one whose key is still saved.
 - **Memory stays on the PC.** Preference notes and history live under Windows
   Local AppData. With **Settings > Privacy > Let the AI use my memory** on,
   the model in use gets the notes and a short index of recent conversations,
