@@ -804,7 +804,9 @@ delegated job.
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
-   With `memory_cloud` (on by default) the model in use gets the notes. It is
+   With `memory_cloud` (on by default) the model in use gets the notes. With it
+   off, only a model on this PC does, for typed requests and for a conversation
+   through that model (`LiveTools.memory_spec`). It is
    never told at the start what was asked in earlier conversations (a request in
    its instruction was once done again), only that they are saved: the live model
    looks them up with `recall` (words or a day, each request beside its own

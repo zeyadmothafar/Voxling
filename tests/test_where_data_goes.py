@@ -191,3 +191,82 @@ def test_setup_never_says_it_either(app, ctx, keep):  # noqa: F811
     win.model.set_models((), "qwen3.5:cloud")
     win._on_model("qwen3.5:cloud")
     assert win.provider_note.text() == "" and win.key.none_label.text() == "No key needed."
+
+
+# --------------------------------------------------------------------------- memory in a conversation
+
+LOOPBACK = {"ollama": "http://localhost:11434"}
+
+
+@pytest.fixture
+def mint(tmp_path, monkeypatch):
+    from voxling.brain import memory
+
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "voxling-home"))
+    memory.save_preferences("I like tea with mint")
+
+
+@pytest.mark.parametrize("spec, urls, told", [
+    ("ollama:qwen3-vl:8b", LOOPBACK, True),
+    ("lmstudio:qwen/qwen3-vl-8b", {}, True),
+    ("ollama:qwen3.5:cloud", LOOPBACK, False),
+    ("ollama:qwen3-vl:8b", {"ollama": "http://192.0.2.7:11434"}, False),
+    ("anthropic:claude-opus-5-5", {}, False),
+    ("", LOOPBACK, False),  # Gemini Live or OpenAI Realtime
+])
+def test_with_sharing_off_only_a_model_on_this_pc_gets_the_notes_in_a_conversation(mint, spec, urls, told):
+    async def main():
+        h = live.make(provider=spec or "gemini:gemini-4-hydrogen", base_urls=dict(urls), memory_enabled=True,
+                      memory_cloud=False, history_enabled=True)
+        if spec:
+            h.backend.memory_spec = spec
+        h.deps.secrets = {"gemini": "old-key"} if spec else {}
+        await h.session.start()
+        try:
+            assert ("mint" in h.backend.system) is told
+            assert ({"recall", "remember"} <= {t.name for t in h.backend.tools}) is told
+            await live.say_line(h, "I like short answers in English")
+            assert (await live.call_tool(h, "remember", "m1", note="Likes short answers in English"))["ok"] is told
+            assert (await live.call_tool(h, "recall", "r1", query="tea"))["ok"] is told
+        finally:
+            await h.session.stop()
+
+    live.run(main())
+
+
+def test_private_mode_still_keeps_the_notes_from_a_model_on_this_pc(mint):
+    from voxling.brain.memory import allowed
+
+    s = Settings(provider="ollama:qwen3-vl:8b", memory_enabled=True, memory_cloud=False)
+    assert allowed(s, s.provider)
+    private.start(local=True)
+    assert not allowed(s, s.provider)
+
+
+def test_the_claude_client_sends_nothing_in_on_this_pc_only():
+    import httpx2
+
+    from voxling.brain.providers import anthropic_provider as ap
+
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        return httpx2.Response(200, json={"id": "claude-opus-5-5", "type": "model"})
+
+    async def check(address: str):
+        http = ap._NoRedirects(transport=httpx2.MockTransport(handler))
+        p = ap.AnthropicProvider("claude-opus-5-5", key="sk-ant-test-only", base_url=address, http_client=http)
+        try:
+            return await p.check()
+        finally:
+            await p.aclose()
+
+    private.start(local=True)
+    ok, message = live.run(check("https://gateway.example"))
+    assert not ok and seen == [] and private.BLOCKED in message
+    live.run(check("http://127.0.0.1:9"))  # a gateway on this PC may be used
+    assert seen == ["127.0.0.1"]
+    private.end()
+    live.run(check("https://gateway.example"))
+    assert seen[-1] == "gateway.example"
