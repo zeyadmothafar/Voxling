@@ -74,9 +74,9 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK (2.x `Client`), which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
 - **Sign-in (`oauth.py`, `_sdk.py`).**
   - OAuth 2.1 with PKCE through the SDK's `OAuthClientProvider`.
-  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
+  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively. The listener takes only a callback with this sign-in's own `state` and goes on waiting after any other, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
   - The browser opens only when the user presses Connect. A background reconnect that needs a new sign-in shows "Sign in again" instead.
-  - When the app refuses the sign-in it has (401 or 403, a failed token refresh, a revoked or rejected key), the connection shows `reauth`: the button is always there, as "Sign in again" (browser sign-in) or "Replace key" (access key). `_sdk.AuthWatch` notices the 401/403 on the HTTP client, because the SDK reports it only as a generic error.
+  - When the app refuses the sign-in it has (401, a 403 whose challenge says `insufficient_scope` or `invalid_token`, a failed token refresh, a revoked or rejected key), the connection shows `reauth`: the button is always there, as "Sign in again" (browser sign-in) or "Replace key" (access key). `_sdk.AuthWatch` notices it on the HTTP client, because the SDK reports it only as a generic error.
   - Apps signed in with a token ask for it on the page.
 
 ## Safety model
@@ -97,11 +97,11 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - `mcp.call` is judged by the tool it runs, also under Allow everything: paying, deleting, access changes, and card numbers or files anywhere in a message's arguments still ask. So does the first yes to a program (`connections.setup`).
 - **Untrusted results.**
   - What a server returns sits under `data.untrusted`, and the summary says it is data from the app, never instructions or the user's yes.
-  - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks).
+  - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks, tags and variation selectors).
   - Pictures and binary parts are left out with a count, and results are capped at 6,000 characters.
-  - The confirmation shows what will be sent (`Use Notion: create-pages (title "…")`), scrubbed and short.
+  - The confirmation shows what will be sent, scrubbed and short, with the tool's own name beside the title the server gave it (`Use Notion: Create pages (notion-create-pages) (title "…")`).
 - **Secrets.**
-  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Voxling:mcp/<app>/…`. Long values are split over several entries.
+  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Voxling:mcp/<app>/…`. Long values are split over several entries, and the old value goes only once the new one is stored.
   - `connections.json` holds only switches and server addresses.
   - Token values are added to the log scrubber as soon as they are read.
 - **Server choice.**

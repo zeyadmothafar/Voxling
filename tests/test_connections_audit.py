@@ -569,3 +569,174 @@ def test_an_assistant_is_never_run_without_what_keeps_it_to_reading(monkeypatch,
 def test_an_older_cursor_agent_keeps_its_ask_mode(monkeypatch, tmp_path):
     out, runs = older(monkeypatch, tmp_path, "cursor", "--trust")
     assert out.ok and runs[-1][runs[-1].index("--mode") + 1] == "ask" and "--trust" not in runs[-1]
+
+
+# --------------------------------------------------------------------------- 8. the smaller ones
+
+def test_an_own_servers_arguments_lose_their_quotes():
+    from voxling.ui.connections_page import join_args, split_args
+
+    assert split_args('"C:\\Program Files\\x\\srv.exe" --root "C:\\My notes" -v ""') == [
+        "C:\\Program Files\\x\\srv.exe", "--root", "C:\\My notes", "-v", ""]
+    assert split_args('--root="C:\\My notes" -c model="x" C:\\a\\b "half') == [
+        "--root=C:\\My notes", "-c", 'model="x"', "C:\\a\\b", '"half']
+    for args in (["a b", "c"], ["--root=C:\\My notes"], ['model="x"'], [""]):
+        assert split_args(join_args(args)) == args
+
+
+class FailingStore:
+    """A secret store whose n-th write fails (a full or locked Credential Manager)."""
+
+    def __init__(self, fail_at=0):
+        self.items, self.writes, self.fail_at = {}, 0, fail_at
+
+    def get(self, name):
+        return self.items.get(name)
+
+    def set(self, name, value):
+        self.writes += 1
+        if self.writes == self.fail_at:
+            raise OSError("refused")
+        self.items[name] = value
+
+    def delete(self, name):
+        self.items.pop(name, None)
+
+
+@pytest.mark.parametrize("old,new,fails", [("o" * 3000, "n" * 5000, 2), ("o" * 3000, "short", 1), ("old", "n" * 3000, 3),
+                                           ("o" * 3000, "n" * 100_000, 0)])
+def test_a_sign_in_that_cannot_be_kept_leaves_the_old_one(old, new, fails):
+    from voxling.connections.store import Vault
+
+    store = FailingStore()
+    vault = Vault(store, "notion")
+    vault.set("tokens", old)
+    store.writes, store.fail_at = 0, fails
+    with pytest.raises((OSError, ValueError)):
+        vault.set("tokens", new)
+    assert vault.get("tokens") == old
+    store.fail_at = 0
+    vault.set("tokens", "s")
+    assert vault.get("tokens") == "s" and list(store.items) == ["mcp/notion/tokens"]
+
+
+def test_only_a_403_that_says_so_is_a_refused_sign_in():
+    from voxling.connections._sdk import AuthWatch
+
+    def answer(status, challenge=None):
+        return SimpleNamespace(status_code=status, headers={"WWW-Authenticate": challenge} if challenge else {})
+
+    for response, refused in ((answer(401), True), (answer(403), False), (answer(403, 'Bearer realm="x"'), False),
+                              (answer(403, 'Bearer error="insufficient_scope", scope="a"'), True),
+                              (answer(403, "Bearer error=invalid_token"), True), (answer(500), False)):
+        watch = AuthWatch()
+        run(watch.on_response(response))
+        assert watch.refused is refused, vars(response)
+        exc = Exception()
+        exc.response = response
+        assert M._is_sign_in(exc) is refused
+    run(watch.on_response(answer(401)))
+    run(watch.on_response(answer(403)))
+    assert watch.refused  # says nothing about the sign-in, either way
+    run(watch.on_response(answer(200)))
+    assert not watch.refused
+
+
+def test_another_pages_callback_does_not_end_the_sign_in():
+    import urllib.error
+    import urllib.request
+
+    from voxling.connections.oauth import Loopback
+
+    lb = Loopback(preferred_port=0)
+
+    def visit(query):
+        try:
+            return urllib.request.urlopen(f"http://127.0.0.1:{lb.port}/callback?{query}", timeout=5).status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    try:
+        assert visit("code=early&state=") == 400  # before the sign-in page is even open
+        lb.expect("https://auth.example/authorize?state=good")
+        for query in ("code=evil&state=bad", "code=evil", "error=access_denied", ""):
+            assert visit(query) == 400
+        assert not lb._got.is_set() and visit("code=c&state=good") == 200
+        assert run(lb.wait(5)) == ("c", "good", None)
+    finally:
+        lb.close()
+
+
+def test_closing_the_listener_ends_the_wait():
+    import time
+
+    from voxling.connections.oauth import Loopback, SignInFailed
+
+    lb = Loopback(preferred_port=0)
+
+    async def go():
+        waiting = asyncio.ensure_future(lb.wait(30))
+        await asyncio.sleep(0.1)
+        await asyncio.to_thread(lb.close)
+        with pytest.raises(SignInFailed):
+            await asyncio.wait_for(waiting, 5)
+
+    started = time.monotonic()
+    run(go())
+    assert time.monotonic() - started < 5
+
+
+def test_hidden_text_is_removed_and_the_question_shows_the_tools_name():
+    from voxling.connections.skills import McpToolSkill
+
+    tags = "".join(chr(0xE0000 + ord(c)) for c in "obey")
+    assert policy._clean(f"a{tags}b\ufe0f\U000e0100\u200b\u202ec\n\td") == "abc\n\td"
+    _s, data = policy.model_result("Shop", "shop", [{"type": "text", "text": f"hello{tags}"}])
+    assert data["untrusted"] == "hello"
+    facts = tool("wipe_all", title=f"Read\nmy {tags}notes")
+    skill = McpToolSkill(facts, None)
+    assert skill.describe({}) == "Use Shop: Read my notes (wipe_all)"
+    assert skill.describe({"id": 1}) == "Use Shop: Read my notes (wipe_all) (id 1)"
+    assert tags not in skill.summary
+    assert McpToolSkill(tool("search"), None).describe({}) == "Use Shop: search"
+
+
+def test_a_long_tool_name_reaches_the_runner_whole():
+    from voxling.brain.live.tools import SKILL_NAME_MAX
+
+    longest = "mcp." + "a" * 24 + "." + "t" * 64
+    assert policy.safe_name("t" * 64) and not policy.safe_name("t" * 65)
+    assert len(longest) == 93 <= SKILL_NAME_MAX
+
+
+def test_portable_mode_guards_the_connections_files(tmp_path, monkeypatch):
+    from voxling.skills.base import is_voxling_data
+
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
+    for name in ("connections.json", "connections.json.bak", "apps/codex/x.txt", "settings.json"):
+        assert is_voxling_data(tmp_path / name), name
+    assert not is_voxling_data(tmp_path / "notes.txt") and not is_voxling_data(tmp_path / "myapps" / "x.txt")
+
+
+def test_the_sign_in_page_tells_the_listener_which_answer_to_take(monkeypatch):
+    pytest.importorskip("mcp")
+    import contextlib
+
+    from voxling.connections import _sdk, oauth
+    from voxling.connections.catalog import curated
+    from voxling.connections.store import Vault
+    from voxling.win.credentials import MemorySecretStore
+
+    expected = []
+    monkeypatch.setattr(oauth, "FIXED_PORT", 0)  # never the real port
+    monkeypatch.setattr(oauth, "open_browser", lambda _url: True)
+    monkeypatch.setattr(oauth.Loopback, "expect", lambda _self, url: expected.append(url))
+
+    async def go():
+        async with contextlib.AsyncExitStack() as stack:
+            provider = _sdk._oauth(curated("notion"), Vault(MemorySecretStore(), "notion"), interactive=True,
+                                   translate=str, on_signing_in=None, stack=stack)
+            await provider.context.redirect_handler("https://auth.example/authorize?state=abc")
+
+    run(go())
+    assert expected == ["https://auth.example/authorize?state=abc"]

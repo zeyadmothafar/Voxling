@@ -155,7 +155,8 @@ def voxling_folders() -> list[tuple[Path, bool]]:
     override = home_env()
     if override:
         home = Path(override)
-        return [(home / "data", True), (home / "settings.json", False), (home / "ui_state.json", False)]
+        return [(home / "data", True), (home / "settings.json", False), (home / "ui_state.json", False),
+                (home / "connections.json", False), (home / "apps", True)]
     # The folders of the app's old names (Vayke, Amrak) too: one left behind by the move still holds the data.
     names = (APP_NAME, *LEGACY_APP_NAMES)
     return [(roaming_root() / n, True) for n in names] + [(local_root() / n, True) for n in names]

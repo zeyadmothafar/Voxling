@@ -965,17 +965,33 @@ def _is_dropped(exc: BaseException) -> bool:
 
 
 def _sign_in_refused(session: Any) -> bool:
-    """Did the app's server refuse this session's sign-in (its last answer was 401 or 403)?"""
+    """Did the app's server refuse this session's sign-in (``refuses_sign_in``, its last such answer)?"""
     watch = getattr(session, "auth_watch", None)
     return bool(getattr(watch, "refused", False))
+
+
+_CHALLENGE = re.compile(r"\b(?:insufficient_scope|invalid_token)\b", re.I)
+
+
+def refuses_sign_in(response: Any) -> bool:
+    """Does this answer refuse the sign-in? 401 does. 403 only when it says so (a ``WWW-Authenticate`` challenge
+    with insufficient_scope or invalid_token): any other 403 is about one page or action the user may not use."""
+    status = getattr(response, "status_code", None)
+    if status != 403:
+        return status == 401
+    headers = getattr(response, "headers", None)
+    try:
+        said = " ".join(str(v) for k, v in dict(headers or {}).items() if str(k).lower() == "www-authenticate")
+    except (TypeError, ValueError):
+        return False
+    return bool(_CHALLENGE.search(said))
 
 
 def _is_sign_in(exc: BaseException) -> bool:
     for e in _leaves(exc):
         if isinstance(e, NeedsSignIn):
             return True
-        status = getattr(getattr(e, "response", None), "status_code", None)
-        if status in (401, 403):
+        if refuses_sign_in(getattr(e, "response", None)):
             return True
         if type(e).__name__ in ("OAuthTokenError", "OAuthFlowError", "OAuthRegistrationError"):
             return True

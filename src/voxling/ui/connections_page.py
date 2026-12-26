@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import logging
 import re
-import shlex
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -115,10 +114,15 @@ def _fresh_id(name: str, taken: set[str]) -> str:
 
 
 def split_args(text: str) -> list[str]:
-    """Arguments as the user wrote them: split at spaces, "double quotes" keep spaces, no escapes (so
-    Windows paths keep their backslashes)."""
-    return [m.group(1) if m.group(1) is not None else m.group(2)
-            for m in re.finditer(r'"([^"]*)"|(\S+)', text or "")]
+    """Arguments as the user wrote them: split at spaces, "double quotes" keep spaces (also inside one, as in
+    --dir="C:\\My notes"), no escapes (so Windows paths keep their backslashes)."""
+    out = []
+    for m in re.finditer(r'"([^"]*)"(?!\S)|((?:"[^"]*"|\S)+)', text or ""):
+        whole, mixed = m.groups()
+        if whole is None:  # quotes that held no spaces were meant for the program: model="x"
+            whole = mixed.replace('"', "") if any(c.isspace() for c in mixed) else mixed
+        out.append(whole)
+    return out
 
 
 def join_args(args: tuple[str, ...] | list[str]) -> str:
@@ -349,10 +353,7 @@ class ConnectionsPage(QObject):
         if kind == "http":
             spec = ServerSpec(sid, name or sid, transport="http", url=where, auth=self.auth.value(), curated=False)
         elif kind == "stdio":
-            try:
-                parts = shlex.split(where, posix=False)
-            except ValueError:
-                parts = []
+            parts = split_args(where)
             spec = ServerSpec(sid, name or sid, transport="stdio", command=parts[0] if parts else "",
                               args=tuple(parts[1:]), auth="none", curated=False)
         else:
