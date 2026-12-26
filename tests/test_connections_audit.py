@@ -317,13 +317,17 @@ def test_it_keeps_trying_slowly_but_not_in_private_mode(app_server, monkeypatch,
 
     monkeypatch.setattr(M, "SLOW_RETRY_S", 0.05)
     server, mgr = app_server
-    server.fail_opens = 6
+    server.fail_opens = 99 if local_only else 6
     seen = []
     mgr.on_change(lambda: seen.append(mgr.status("notion").state))
-    monkeypatch.setattr(private, "local_only", lambda: local_only)
+    here = {"on": False}
+    monkeypatch.setattr(private, "local_only", lambda: here["on"])
     mgr.start()
     if local_only:
+        # It gave up trying quickly; then everything is kept on this PC: no slow try goes out until that ends.
         assert state_is(mgr, M.ERROR)
+        here["on"] = True
+        time.sleep(0.2)  # a try already on its way may still land
         opens = server.opens
         time.sleep(0.4)
         assert server.opens == opens
