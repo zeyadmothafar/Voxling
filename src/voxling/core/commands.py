@@ -53,7 +53,9 @@ MAX_CLICKS = 5
 MAX_SCROLL = 100  # wheel notches in one command, each axis
 MAX_COORD = 100_000
 MAX_SKILL_ARGS = 20_000  # characters of JSON arguments in one do line
-SKILL_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+# group.action, or a connected app's tool: mcp.<app>.<tool>, the tool named as its server names it
+# (``connections.policy.safe_name``: mcp.grok-build.ask, mcp.notion.notion-search)
+SKILL_NAME = re.compile(r"mcp\.[a-z][a-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_\-./:]*|[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 DEFAULT_SCROLL = 3  # notches for "scroll down" with no amount
 GRID = 1000  # the "norm1000" coordinate space runs 0..GRID on both axes
 

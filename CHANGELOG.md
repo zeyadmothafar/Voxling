@@ -19,6 +19,40 @@ draft releases only.
   now, and the day and time the rest opens, on your PC's clock. If you use that
   part up, the panel and the conversation say so in plain words.
 
+### Changed
+
+- **Asking an AI app about a file asks you first.** ChatGPT (Codex), Claude, Grok
+  Build and Antigravity can read files on your PC and send what they read to their
+  own online service. Voxling now asks before a question that names a file or
+  folder, and before a question to an app you did not ask for by name, also with
+  Allow everything on. A ready-made app whose arguments or folder you changed asks
+  each time.
+- **More actions of connected apps ask first.** An action counts as reading only
+  when its own name says so: `run_query`, `mark_read` or `search_and_replace` now
+  ask, and one that finds or shows passwords, keys or tokens is refused. The
+  question shows the action's real name beside the title the app gave it.
+
+### Fixed
+
+- **Allow everything keeps its promises for connected apps.** Paying, deleting,
+  changing access, and sending card numbers or files ask on every way to an
+  action, and so does the first yes to a program a connection starts.
+- **A connected app comes back after your PC was offline.** Voxling goes on trying
+  every few minutes, and asking for something in that app connects it at once.
+  Before, only Settings or a restart brought it back.
+- **Longer jobs no longer send every action of every connected app to the AI
+  model,** which cost money on each job.
+- **Connected apps work in typed commands and workflows,** also Grok Build and
+  other names with a hyphen, and a step can wait for one of the AI apps.
+- **Reading from a connected app is no longer reported as unconfirmed.**
+- **An older Claude or Cursor command-line app never runs with looser limits.** It
+  runs without the option it does not know, or Voxling says to update it.
+- **Smaller fixes for connections:** quotes around a server's arguments are
+  understood; a sign-in that cannot be saved no longer removes the one that works;
+  one page or action you may not use no longer asks you to sign in again; another
+  page can no longer end a sign-in under way; more kinds of hidden text are
+  removed from what apps send.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added

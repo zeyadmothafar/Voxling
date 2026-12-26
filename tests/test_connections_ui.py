@@ -392,3 +392,15 @@ def test_a_migration_note_shows_once(app, tmp_path, monkeypatch):
         win.close()
         win.deleteLater()
         app.processEvents()
+
+
+def test_an_own_servers_program_and_arguments_lose_their_quotes(app, window):
+    win, _mgr, _server = window
+    page = win.connections
+    page.allow_own.click()
+    page.warning.actionClicked.emit()
+    page.kind.set_value("stdio", emit=True)
+    page.own_name.setText("Files")
+    page.own_where.setText('"C:\\Program Files\\srv\\srv.exe" --root "C:\\My notes"')
+    spec, why = page._draft()
+    assert why == "" and (spec.command, spec.args) == ("C:\\Program Files\\srv\\srv.exe", ("--root", "C:\\My notes"))

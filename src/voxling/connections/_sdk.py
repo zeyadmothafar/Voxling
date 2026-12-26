@@ -12,7 +12,7 @@ Sign-in:
   background reconnect that would need the browser raises ``NeedsSignIn`` instead.
   The redirect comes back to a one-time listener on 127.0.0.1 (``oauth.Loopback``).
 * ``token``: a personal access token from Credential Manager, sent as a bearer token.
-* A refused sign-in (the server answers 401 or 403: an expired or revoked token, a
+* A refused sign-in (the server answers 401, or 403 with a challenge that says so: an expired or revoked token, a
   failed refresh, a rejected key) is noticed by ``AuthWatch`` on the HTTP client,
   because the SDK reports such an answer only as a generic error. Opening then
   raises ``NeedsSignIn``; during a session the manager reads ``session.auth_watch``.
@@ -31,7 +31,7 @@ from typing import Any, AsyncIterator, Callable
 from .. import __version__
 from ..core.redact import remember_secret
 from .catalog import ServerSpec
-from .manager import CONNECT_TIMEOUT_S, SIGN_IN_TIMEOUT_S, NeedsSignIn
+from .manager import CONNECT_TIMEOUT_S, SIGN_IN_TIMEOUT_S, NeedsSignIn, refuses_sign_in
 from .store import Vault
 
 log = logging.getLogger("voxling.connections.sdk")
@@ -90,15 +90,15 @@ class VaultTokenStorage:
 
 
 class AuthWatch:
-    """Whether the app's server refused the sign-in: its last answer was 401 or 403 (a later
-    success, as after the SDK refreshed a token by itself, clears it)."""
+    """Whether the app's server refused the sign-in (``manager.refuses_sign_in``; a later success, as
+    after the SDK refreshed a token by itself, clears it)."""
 
     def __init__(self) -> None:
         self.refused = False
 
     async def on_response(self, response: Any) -> None:
         status = getattr(response, "status_code", 0)
-        if status in (401, 403):
+        if refuses_sign_in(response):
             self.refused = True
         elif 200 <= status < 400:
             self.refused = False
@@ -143,6 +143,7 @@ def _oauth(spec: ServerSpec, vault: Vault, *, interactive: bool, translate: Call
             if watch is not None:
                 watch.refused = True  # the token was refused and could not be refreshed without the user
             raise NeedsSignIn()  # a background reconnect never opens the browser
+        loopback.expect(url)
         if on_signing_in is not None:
             on_signing_in()
         if not await asyncio.to_thread(open_browser, url):

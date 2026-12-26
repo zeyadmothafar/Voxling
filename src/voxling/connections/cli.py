@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,7 @@ MODEL_REFUSED = N_("{app} is set to an AI model your account can't use, and Voxl
 LIMIT = N_("{app} says you've used up what your plan allows for now. Try again later, or check your plan with {app}.")  # tr: a command-line app hit its usage limit; {app} is an app such as Grok
 OFFLINE = N_("{app} couldn't reach its service. Check that this PC is online, then try again.")  # tr: a command-line app could not connect; {app} is an app such as Grok
 NO_ANSWER = N_("{app} finished but gave no answer.")  # tr: a command-line app gave no output; {app} is an app such as Grok
+TOO_OLD = N_("This version of {app} is too old for Voxling to run safely. Update {app}, then try again.")  # tr: a command-line app does not know an option Voxling needs; {app} is an app such as Claude
 CANT_START = N_("Windows could not start {app}.")  # tr: a command-line app could not be started; {app} is an app such as Grok
 NOT_WINDOWS = N_("Command-line apps can only run on Windows.")  # tr: why a command-line app did not run
 
@@ -94,6 +96,10 @@ _OFFLINE_WORDS = re.compile(
 _OPTION_WORDS = re.compile(
     r"unexpected argument|unknown (?:option|argument|flag|feature flag)|unrecognized (?:option|argument)|"
     r"flag provided but not defined|invalid value '[^']*' for '--", re.I)
+
+# ... and which one: "error: unknown option '--safe-mode'"
+_REFUSED_OPTION = re.compile(
+    r"(?:unexpected argument|(?:unknown|unrecognized) (?:option|argument|flag))s?:?\s*[`'\"]?(--[A-Za-z][\w-]*)", re.I)
 
 SIGN_IN, MODEL, LIMIT_HIT, OFFLINE_KIND, OPTIONS = "sign_in", "model", "limit", "offline", "options"
 
@@ -309,6 +315,55 @@ def build_command(path: str, template: tuple[str, ...] | list[str], question: st
     return [path, *args]
 
 
+# --------------------------------------------------------------------------- what a question asks for
+
+# A file or folder named in a question. These assistants can read files (Codex's read-only sandbox stops writing,
+# not reading) and send what they read to their own online service, so such a question is the user's to allow.
+_FILE_IN_WORDS = re.compile(
+    r"""(?<![a-z0-9])[a-z]:[\\/]\S*            # C:\Users\me, D:/photos
+      | \\\\[\w.?-]\S*                         # \\server\share
+      | [\w)%}.~-]\\[\w.%$-]\S*               # Documents\taxes, ..\x, ~\x
+      | (?<!\w)~[\w.-]*/\S*                    # ~/.ssh/config
+      | %[a-z_]\w*%                            # %USERPROFILE%
+      | \$(?:env:|\{)?(?:home|userprofile|appdata|localappdata|onedrive)\b\S*
+      | \bfile:\S+
+      | (?<![\w.])\.{1,2}/\S+                  # ./notes, ../x
+      | (?<![\w/:.)<])/(?:[a-z._][\w.-]*/\S*|(?:etc|home|users|var|usr|tmp|root|mnt|opt)\b)  # /etc/passwd
+      | \b(?:desktop|documents|downloads|pictures|music|videos|onedrive|appdata|users|home)/\S+
+      | (?<![\w.])\.(?:ssh|aws|azure|gnupg|kube|docker|config|codex|claude|grok|env|netrc|npmrc|pypirc|gitconfig
+                       |git-credentials|bash_history)\b\S*
+      | \bid_(?:rsa|dsa|ecdsa|ed25519)\b
+      | (?<![\w.()-])[\w.()-]+\.(?:txt|md|rtf|pdf|docx?|odt|xlsx?|xlsm|csv|tsv|pptx?|one|eml|msg|pst|ost|zip|rar|7z|png|jpe?g|heic
+                       |sqlite3?|db|mdb|json|ya?ml|toml|xml|ini|cfg|conf|log|env|pem|key|ppk|pfx|p12|crt|cer|kdbx?|ovpn|rdp
+                       |lnk|bat|cmd|ps1|reg|bak)(?![\w])
+    """, re.I | re.X)
+_WEB_ADDRESS = re.compile(r"\bhttps?://\S+", re.I)
+
+
+def names_a_file(question: str) -> str:
+    """The first file or folder a question names by its path or file name, or "". Web addresses are none."""
+    text = unicodedata.normalize("NFKC", str(question or ""))  # fullwidth \\ and : read the same to the assistant
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Cf", "Mn") or c.isspace())
+    m = _FILE_IN_WORDS.search(_WEB_ADDRESS.sub(" ", text))
+    return " ".join(m.group(0).split()).strip("\"'`,;:!?()[]<>") if m is not None else ""
+
+
+def _said(text: str) -> str:
+    text = unicodedata.normalize("NFKD", str(text or "")).casefold()
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf"))
+    return " ".join(re.sub(r"[^\w]+", " ", text).split())
+
+
+def named_in(preset: CliPreset, lines: Any) -> bool:
+    """Did the user's own words name this app ("ask ChatGPT ...", "اسأل كلود")?"""
+    said = " | ".join(_said(line) for line in lines)
+    for name in (preset.name, preset.id, *preset.also_called, *preset.heard_as):
+        # Arabic writes "and", "to", "by" and "the" onto the word that follows
+        if re.search(rf"(?<!\w)[وفبل]{{0,2}}(?:ال)?{re.escape(_said(name))}(?!\w)", said):
+            return True
+    return False
+
+
 # --------------------------------------------------------------------------- running it
 
 @dataclass
@@ -323,6 +378,7 @@ class Outcome:
     seconds: float = 0.0
     cut: bool = False  # the answer was longer than ANSWER_LIMIT
     raw: str = field(default="", repr=False)  # what it printed (for Detect), never logged
+    refused_option: str = ""  # the option this version of it does not know, when it said which
     retried: str = ""  # "" | options (an older version: the plainer arguments) | model:<name> (another model)
 
 
@@ -507,9 +563,10 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
     """Run the app once with ``question`` and read its answer. Blocking. Never raises for the app's own
     failures: the ``Outcome`` says what happened in a plain sentence.
 
-    A ready-made app gets at most two more runs, each for a failure that says how to fix it: an older
-    version that does not know one of its options runs with the plainer ``fallback_args``, and an account
-    that may not use the model the app is set to runs once with a model from the app's own list."""
+    A ready-made app gets a few more runs, each for a failure that says how to fix it: an older version
+    that does not know one of its options runs without that one (``droppable``) or once with the plainer
+    ``fallback_args``, never without what keeps it to reading; and an account that may not use the model
+    the app is set to runs once with a model from the app's own list."""
     app = spec.name
     spec, preset = resolved(spec)
     found = program(spec)
@@ -525,6 +582,7 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
         return Outcome(False, message=fmt(N_("The working folder of {app} does not exist: {folder}"), app=app,  # tr: {folder} is a path
                                           folder=cwd[:200]), code="start")
     template: tuple[str, ...] = tuple(found.args)
+    own_arguments = preset is not None and template == tuple(preset.args)  # not changed by the user
     retried = ""
     tried: set[str] = set()
     limit = float(timeout_s or spec.timeout_s)
@@ -542,6 +600,14 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
             template, retried, limit = tuple(preset.fallback_args), OPTIONS, left
             log.info("cli %s: this version does not know an option; asking again with the plainer arguments", spec.id)
             continue
+        if kind == OPTIONS and own_arguments and outcome.refused_option in preset.droppable and \
+                outcome.refused_option in template:
+            template = tuple(a for a in template if a != outcome.refused_option)
+            retried, limit = OPTIONS, left
+            log.info("cli %s: this version does not know %s; asking again without it", spec.id, outcome.refused_option)
+            continue
+        if kind == OPTIONS and own_arguments:
+            outcome.message = fmt(TOO_OLD, app=app)
         if kind == MODEL and MODEL not in tried and preset.model_flag and preset.model_flag not in template:
             tried.add(MODEL)
             model = usable_model(preset)
@@ -579,6 +645,8 @@ def _ask_once(spec: ServerSpec, path: str, template: tuple[str, ...], question: 
     if res["exit_code"] != 0 or failure:
         kind = classify(f"{res['stderr']}\n{failure}", res["stdout"])
         _log_failure(spec, res, kind, question)
+        if kind == OPTIONS and (m := _REFUSED_OPTION.search(res["stderr"])):
+            base["refused_option"] = m.group(1)
         return _failed(spec, kind, base), kind
     answer, cut = clean_answer(read_answer(res["stdout"], spec.output, spec.json_field))
     if not answer:

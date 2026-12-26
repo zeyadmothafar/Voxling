@@ -16,14 +16,16 @@ For each switched-on server the task:
    call to it says to reconnect the app in Settings;
 2. initialises the session and lists its tools (each with a time limit);
 3. stays connected, pinging it now and then; when the connection drops it
-   reconnects with growing pauses (1 s, 2 s, 4 s ... 60 s) and gives up after
-   ``MAX_FAILURES`` tries in a row, saying why, until the user connects again.
+   reconnects with growing pauses (1 s, 2 s, 4 s ... 60 s). After ``MAX_FAILURES``
+   tries in a row it shows ``ERROR`` and why, keeps the tools it knew, and goes on
+   trying now and then (``SLOW_RETRY_S`` ... ``SLOW_RETRY_MAX_S``), so an app comes
+   back by itself after the PC was offline; a call to it tries at once.
 
 Connecting happens once per server at a time: concurrent first calls, and a
 ``connect`` while another is still under way, share the one in progress, so a
 server never gets two sessions (``_connect_shared``). A call to a switched-on
-server that is not connected (never started, or gave up) starts that one connect
-and waits for it.
+server that is not connected (never started, or shows ``ERROR``) starts that one
+connect and waits for it (``reach`` when its tools were never listed).
 
 Every tool a server lists is kept, however many (``known_tools``); which of them
 are named to the model is decided in ``skills``.
@@ -62,6 +64,8 @@ PING_TIMEOUT_S = 10.0
 CALL_WAIT_FOR_RECONNECT_S = 8.0  # a call to a reconnecting server waits this long for it
 MAX_FAILURES = 6
 BACKOFF_MAX_S = 60.0
+SLOW_RETRY_S = 60.0  # after MAX_FAILURES: the first pause of the slow tries, doubled up to ...
+SLOW_RETRY_MAX_S = 300.0
 SIGN_IN_TIMEOUT_S = 300.0  # the user has five minutes to finish signing in in the browser
 STOP_WAIT_S = 5.0
 
@@ -140,6 +144,7 @@ class ConnectionManager:
         self._found: dict[str, tuple[ServerSpec, float, cli.Found]] = {}  # command-line apps found lately
         self._signed: dict[str, tuple[float, bool | None]] = {}  # their own sign-in check, when it ran
         self._checking: set[str] = set()  # sign-in checks under way
+        self.named: dict[str, float] = {}  # command-line app -> when the user last asked for it by name
         if self.config.migrated:  # an entry of the user's own was a command-line app: keep what it became
             self.config.migrated = False
             self._persist()
@@ -258,11 +263,12 @@ class ConnectionManager:
         return out
 
     def known_tools(self) -> list[ToolFacts]:
-        """Every discovered tool of switched-on servers that are connected, reconnecting, or whose
-        sign-in was refused (calls to those say to reconnect the app in Settings)."""
+        """Every discovered tool of switched-on servers that are connected, reconnecting, not reachable
+        now (a call to one tries to connect at once), or whose sign-in was refused (calls to those say
+        to reconnect the app in Settings)."""
         out: list[ToolFacts] = []
         for sid, srv in list(self._servers.items()):
-            if srv.status.state in (CONNECTED, RECONNECTING, REAUTH) and self.config.is_on(sid):
+            if srv.status.state in (CONNECTED, RECONNECTING, ERROR, REAUTH) and self.config.is_on(sid):
                 out.extend(srv.tools)
         return out
 
@@ -363,7 +369,8 @@ class ConnectionManager:
             if not (fresh or interactive):
                 return await asyncio.shield(task)
             await asyncio.wait({task})
-        task = asyncio.ensure_future(self._restart(server_id, interactive=interactive))
+        task = asyncio.ensure_future(self._restart(server_id, interactive=interactive,
+                                                   same_sign_in=not (fresh or interactive)))
         self._inflight[server_id] = task
 
         def done(t: asyncio.Task, sid: str = server_id) -> None:
@@ -401,7 +408,7 @@ class ConnectionManager:
         log.info("mcp %s: disconnected%s", server_id, " and signed out" if forget else "")
         self._changed()
 
-    async def _restart(self, server_id: str, *, interactive: bool) -> str:
+    async def _restart(self, server_id: str, *, interactive: bool, same_sign_in: bool = True) -> str:
         spec = self.spec(server_id)
         if spec is None:
             return N_("This connection is not available.")  # tr: a connection that no longer exists
@@ -413,6 +420,7 @@ class ConnectionManager:
             return NO_SDK
         generation = self._generation.get(server_id, 0)
         old = self._servers.pop(server_id, None)
+        known = list(old.tools) if old is not None else []  # before its task ends and drops them
         if old is not None:
             if old.stop is not None:
                 old.stop.set()
@@ -437,6 +445,8 @@ class ConnectionManager:
                 log.info("mcp %s: its program is not approved as it is now; not started", server_id)
                 return programs.NEEDS_YES
             srv.spec = spec = replace(spec, command=found.path, args=found.args)
+        if old is not None and old.spec == spec and same_sign_in:  # (a new sign-in may be another account's)
+            srv.tools = known  # the same server: what it can do stays known while it cannot be reached
         if not interactive and not Vault(self.secrets, server_id).signed_in(spec.auth):
             self._set(srv, SIGNED_OUT)
             return ""
@@ -665,15 +675,18 @@ class ConnectionManager:
                 first.set_result(message)
 
         pause = 1.0
+        listed = slow = False  # it connected in this task; it gave up trying quickly
         try:
             while not srv.stop.is_set():
-                self._set(srv, CONNECTING if srv.failures == 0 and not srv.tools else RECONNECTING)
+                if not slow:  # a slow try goes on quietly: the page keeps saying what is wrong
+                    self._set(srv, CONNECTING if srv.failures == 0 and not srv.tools else RECONNECTING)
                 started = time.perf_counter()
                 try:
                     async with self._open(spec, interactive) as session:
                         interactive = False  # a later reconnect never opens the browser again
                         tools = await asyncio.wait_for(_list_tools(session, spec), LIST_TIMEOUT_S)
                         srv.tools, srv.session, srv.failures, pause = tools, session, 0, 1.0
+                        listed, slow = True, False
                         srv.dropped.clear()
                         srv.ready.set()
                         self._set(srv, CONNECTED)
@@ -695,22 +708,20 @@ class ConnectionManager:
                     message = _plain_failure(exc, spec)
                     srv.failures += 1
                     log.warning("mcp %s: connection failed (%s), try %d", spec.id, _kind(exc), srv.failures)
-                    if srv.failures >= MAX_FAILURES or not srv.tools and srv.failures >= 2:
-                        srv.tools = []
+                    report(message or GAVE_UP)  # the first try failed: say so now, and keep trying
+                    if not slow and (srv.failures >= MAX_FAILURES or not listed and srv.failures >= 2):
+                        slow, pause = True, SLOW_RETRY_S
+                    if slow:
                         self._set(srv, ERROR, message or GAVE_UP)
-                        report(message or GAVE_UP)
-                        return
-                    if not srv.tools:
-                        report(message)  # the first try failed: say so now, and keep trying once more
                 finally:
                     srv.session = None
                     srv.ready.clear()
                 if srv.stop.is_set():
                     break
-                self._set(srv, RECONNECTING if srv.tools else CONNECTING)
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(srv.stop.wait(), pause)
-                pause = min(BACKOFF_MAX_S, pause * 2)
+                if not slow:
+                    self._set(srv, RECONNECTING if srv.tools else CONNECTING)
+                await self._pause(srv, pause, slow)
+                pause = min(SLOW_RETRY_MAX_S if slow else BACKOFF_MAX_S, pause * 2)
         finally:
             srv.session = None
             if srv.stop.is_set():
@@ -718,6 +729,17 @@ class ConnectionManager:
                 if self._servers.get(spec.id) is srv:
                     self._set(srv, OFF)
             report("")
+
+    async def _pause(self, srv: _Server, seconds: float, slow: bool) -> None:
+        """Wait before the next try (or until told to stop). No slow try while everything stays on this PC."""
+        from ..core import private
+
+        assert srv.stop is not None
+        while True:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(srv.stop.wait(), seconds)
+            if srv.stop.is_set() or not (slow and private.local_only()):
+                return
 
     def _refused(self, srv: _Server) -> str:
         """The app refused the sign-in: ``REAUTH`` with what to do. The tools stay known, so a call
@@ -759,6 +781,21 @@ class ConnectionManager:
 
     # ------------------------------------------------------------------ calls
 
+    async def reach(self, server_id: str) -> bool:
+        """Connect a switched-on server whose tools were never listed (the PC was offline when Voxling
+        started), from any loop. True once it is connected; the connect is shared like any other."""
+        from ..core import private
+
+        if self.spec(server_id) is None or not self.config.is_on(server_id) or private.local_only() or \
+                self.status(server_id).state not in (OFF, ERROR) or not self.signed_in(server_id):
+            return False
+        fut = self._submit(self._ensure(server_id))
+        try:
+            await asyncio.wait_for(asyncio.wrap_future(fut), CONNECT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return False
+        return self.status(server_id).state == CONNECTED
+
     async def call(self, server_id: str, tool: str, args: dict, *, timeout_s: float | None = None) -> dict:
         """Call one tool (from any loop). Returns ``{"content", "structured", "is_error"}``;
         raises ``ConnectionProblem`` with a plain sentence when it could not be done."""
@@ -786,7 +823,7 @@ class ConnectionManager:
         try:
             if (srv is None or srv.status.state in (OFF, ERROR)) and self.config.is_on(server_id) and \
                     self.signed_in(server_id):
-                # Not connected (never started, or it gave up): connect once, shared with any other
+                # Not connected (never started, or it could not be reached): connect once, shared with any other
                 # call doing the same, and wait for it.
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(asyncio.shield(self._ensure(server_id)),
@@ -928,17 +965,33 @@ def _is_dropped(exc: BaseException) -> bool:
 
 
 def _sign_in_refused(session: Any) -> bool:
-    """Did the app's server refuse this session's sign-in (its last answer was 401 or 403)?"""
+    """Did the app's server refuse this session's sign-in (``refuses_sign_in``, its last such answer)?"""
     watch = getattr(session, "auth_watch", None)
     return bool(getattr(watch, "refused", False))
+
+
+_CHALLENGE = re.compile(r"\b(?:insufficient_scope|invalid_token)\b", re.I)
+
+
+def refuses_sign_in(response: Any) -> bool:
+    """Does this answer refuse the sign-in? 401 does. 403 only when it says so (a ``WWW-Authenticate`` challenge
+    with insufficient_scope or invalid_token): any other 403 is about one page or action the user may not use."""
+    status = getattr(response, "status_code", None)
+    if status != 403:
+        return status == 401
+    headers = getattr(response, "headers", None)
+    try:
+        said = " ".join(str(v) for k, v in dict(headers or {}).items() if str(k).lower() == "www-authenticate")
+    except (TypeError, ValueError):
+        return False
+    return bool(_CHALLENGE.search(said))
 
 
 def _is_sign_in(exc: BaseException) -> bool:
     for e in _leaves(exc):
         if isinstance(e, NeedsSignIn):
             return True
-        status = getattr(getattr(e, "response", None), "status_code", None)
-        if status in (401, 403):
+        if refuses_sign_in(getattr(e, "response", None)):
             return True
         if type(e).__name__ in ("OAuthTokenError", "OAuthFlowError", "OAuthRegistrationError"):
             return True

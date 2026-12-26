@@ -247,26 +247,38 @@ class Vault:
         return "".join(parts)
 
     def set(self, what: str, value: str) -> None:
-        """Store ``value`` (empty: remove it). Raises ``OSError``/``ValueError`` when the store refuses."""
+        """Store ``value`` (empty: remove it). Raises ``OSError``/``ValueError`` when the store refuses; what was
+        stored before is then still there, so a sign-in that works is not lost to one that could not be kept."""
         if self.secrets is None:
             raise OSError("There is nowhere to keep the sign-in.")
-        self.delete(what)
         if not value:
-            return
-        if len(value) <= CHUNK and not value.startswith("parts="):
-            self.secrets.set(self._name(what), value)
+            self.delete(what)
             return
         pieces = [value[i:i + CHUNK] for i in range(0, len(value), CHUNK)]
         if len(pieces) > MAX_CHUNKS:
             raise ValueError("The sign-in is too long to keep.")
-        for i, piece in enumerate(pieces[1:], start=1):
-            self.secrets.set(self._name(what, i), piece)
-        self.secrets.set(self._name(what), f"parts={len(pieces)}|{pieces[0]}")
+        if len(pieces) > 1 or value.startswith("parts="):
+            pieces[0] = f"parts={len(pieces)}|{pieces[0]}"
+        names = [self._name(what, i) for i in range(len(pieces))]
+        before = {name: self.secrets.get(name) for name in names}
+        written: list[str] = []
+        try:
+            for name, piece in reversed(list(zip(names, pieces))):  # the first entry, which counts the others, last
+                written.append(name)
+                self.secrets.set(name, piece)
+        except Exception:
+            for name in written:
+                try:
+                    self.secrets.set(name, before[name]) if before[name] else self.secrets.delete(name)
+                except Exception:  # noqa: BLE001 - the first error is the one to tell
+                    log.warning("putting back a connection's sign-in failed")
+            raise
+        self.delete(what, since=len(pieces))  # parts of a longer one before it
 
-    def delete(self, what: str) -> None:
+    def delete(self, what: str, *, since: int = 0) -> None:
         if self.secrets is None:
             return
-        for i in range(MAX_CHUNKS):
+        for i in range(since, MAX_CHUNKS):
             try:
                 self.secrets.delete(self._name(what, i))
             except Exception:  # noqa: BLE001
