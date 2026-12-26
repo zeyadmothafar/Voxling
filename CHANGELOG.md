@@ -27,6 +27,7 @@ draft releases only.
   does: another saved key or Whisper on your PC turns your speech into text. The
   README and the open models guide now also say that the installed app does not
   include Whisper.
+
 ### Changed
 
 - **The open-source notices are part of the installed app.** Settings > About has
