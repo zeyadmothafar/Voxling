@@ -38,7 +38,7 @@ from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
 from ...skills.runner import DraftTracker
-from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
+from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff, one_line
 from ...win.capture import CaptureError, SecretsUnknown
 from ..executor import Executor, TurnContext
 from ..memory import PAST_NOTE
@@ -1131,9 +1131,9 @@ def element_line(e: Any) -> str:
     """``e7 button "Save"`` / ``e8 field "Search" = "cats"``: Element.to_prompt without the rectangle."""
     parts = [f"e{e.n} {e.role}"]
     if e.name:
-        parts.append('"' + e.name.replace('"', "'").replace("\n", " ")[:80] + '"')
+        parts.append('"' + one_line(e.name)[:80] + '"')
     if e.value and not e.secure:
-        parts.append('= "' + e.value.replace('"', "'").replace("\n", " ")[:60] + '"')
+        parts.append('= "' + one_line(e.value)[:60] + '"')
     if e.secure:
         parts.append("(password)")
     if not e.enabled:
@@ -1146,7 +1146,7 @@ def element_line(e: Any) -> str:
 def screen_sentence(window: WindowInfo | None) -> str:
     if window is None:
         return "No window is in front."
-    title = " ".join((window.title or "").split())[:100]
+    title = one_line(window.title)[:100]
     app = window.app or "an app"
     return f'In front: {app}, window "{title}".' if title else f"In front: {app}."
 
@@ -1519,7 +1519,7 @@ def _control_changes(before: _Before, table: ElementTable | None, frame: Frame |
     lines = []
     for key in new:
         role, name = key
-        label = f'{role} "{clip(name.replace(chr(34), chr(39)), 60)}"'
+        label = f'{role} "{clip(one_line(name), 60)}"'
         if key not in old:
             lines.append(f"new: {label}" + (f' = "{clip(new[key][0], 60)}"' if new[key][0] else ""))
         elif sorted(old[key]) != sorted(new[key]):
@@ -1527,7 +1527,7 @@ def _control_changes(before: _Before, table: ElementTable | None, frame: Frame |
                 lines.append(f'changed: {label}: "{clip(old[key][0], 60)}" -> "{clip(new[key][0], 60)}"')
             else:
                 lines.append(f"changed: {label} ({len(old[key])} -> {len(new[key])} of them)")
-    lines += [f'gone: {role} "{clip(name.replace(chr(34), chr(39)), 60)}"'
+    lines += [f'gone: {role} "{clip(one_line(name), 60)}"'
               for role, name in old if (role, name) not in new]
     return lines
 
@@ -4825,7 +4825,7 @@ class LiveTools:
             return None
         text = text.strip()
         cut = len(text) > EDITOR_TEXT_MAX
-        label = (target.name or target.role).replace('"', "'")[:60]
+        label = one_line(target.name or target.role)[:60]
         return (f'\nThe whole text of the box "{label}", read exactly through accessibility'
                 + (f" (its first {EDITOR_TEXT_MAX} characters)" if cut else "") + ":\n" + text[:EDITOR_TEXT_MAX])
 

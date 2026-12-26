@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..core.types import ChatMessage, ElementTable, Frame, WindowInfo
+from ..core.types import ChatMessage, ElementTable, Frame, WindowInfo, one_line
 
 _CORE = """\
 You are Voxling, an assistant that operates the user's Windows PC for them. You get a screenshot of their screen and a numbered list of the controls in the window they are using. You reply with commands, one per line. Each line runs the moment you finish writing it.
@@ -224,7 +224,7 @@ def user_message(turn: Turn) -> ChatMessage:
     if w is None:
         lines.append("Window in front: none.")
     else:
-        title = (w.title or "").replace("\n", " ")[:120]
+        title = one_line(w.title)[:120]
         lines.append(f'Window in front: {w.app or "unknown app"} - "{title}"')
         if w.elevated:
             lines.append(
