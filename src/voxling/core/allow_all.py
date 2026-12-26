@@ -518,15 +518,32 @@ _FILE_FIELDS = ("attachments", "attachment", "files", "file", "paths", "path")
 
 
 def _args_text(args: Any) -> str:
-    if not isinstance(args, dict):
-        return ""
-    parts = []
-    for value in args.values():
-        if isinstance(value, str):
-            parts.append(value)
+    """Every text and number in the arguments, however deep they sit (``{"message": {"body": "..."}}``)."""
+    parts: list[str] = []
+    todo: list[Any] = [args] if isinstance(args, (dict, list, tuple)) else []
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            todo.extend(reversed(list(value.values())))
         elif isinstance(value, (list, tuple)):
-            parts.extend(str(v) for v in value if isinstance(v, (str, int, float)))
+            todo.extend(reversed(value))
+        elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            parts.append(str(value))
     return "\n".join(parts)[:20_000]
+
+
+def _has_file(args: Any) -> bool:
+    """A field that holds a file or an attachment is filled in, at any depth of the arguments."""
+    todo: list[Any] = [args]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            if any(value.get(f) for f in _FILE_FIELDS):
+                return True
+            todo.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            todo.extend(value)
+    return False
 
 
 def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str:
@@ -547,19 +564,21 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
         if what in ("access", "delete"):
             return SECURITY  # who can see things, or removing online, where there is no Recycle Bin
         if what == "send":
-            if isinstance(args, dict) and any(args.get(f) for f in _FILE_FIELDS):
+            if _has_file(args):
                 return SENSITIVE
             return text_category(_args_text(args))
         return ""
     if name.startswith(_MONEY_SKILLS):
         return MONEY
+    if name == "connections.setup" and isinstance(args, dict) and args.get("_needs_yes"):
+        return SECURITY  # the yes to starting a program from now on: only the user gives it
     if kind == "privacy":
         return CREDENTIALS if "password" in name or "clipboard" in name else SENSITIVE
     if kind == "command":
         args = args if isinstance(args, dict) else {}
         return command_category(str(args.get("command") or ""))
     if kind == "send":
-        if isinstance(args, dict) and any(args.get(f) for f in _FILE_FIELDS):
+        if _has_file(args):
             return SENSITIVE
         return text_category(_args_text(args))
     if kind == "network":

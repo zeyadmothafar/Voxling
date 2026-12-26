@@ -559,6 +559,14 @@ class McpCallSkill:
                 return McpToolSkill(f, self.manager, self.manager.time_limit(f.server))
         return None
 
+    def called(self, args: dict) -> tuple[ToolFacts, dict]:
+        """(the tool this call runs, that tool's own arguments): what Allow everything's protected areas judge.
+        Raises ``LookupError`` when there is no such tool (the runner then asks)."""
+        target = self._target(args)
+        if target is None:
+            raise LookupError("no such tool")
+        return target.facts, args.get("args") or {}
+
     async def prepare_fn(self, args: dict, ctx: SkillContext) -> Any:
         """Find the tool and check its arguments before anything is asked or done."""
         from ..skills.runner import args_hint, check_args
