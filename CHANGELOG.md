@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-26
+
 ### Added
 
 - **Hold-to-talk works with an OpenRouter key.** Until now only a conversation
