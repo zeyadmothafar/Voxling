@@ -37,6 +37,12 @@ draft releases only.
   your computer" is no longer shown beside such a model. The sentence also follows
   what hears you in a conversation, which can differ from what hears you when you
   hold to talk, and names the service that reads the answers aloud.
+- **A conversation with a model on your PC keeps your memory.** With "Let the AI
+  use my memory" off, your notes and history stay away from online models only.
+  A conversation with Ollama or LM Studio on your PC was treated as online and got
+  neither; it now has both, as typed requests always did.
+- **"On this PC only" also guards the connection to Claude**, as it already did
+  for every other service.
 
 ## [0.6.2] - 2026-12-26
 

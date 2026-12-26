@@ -402,7 +402,7 @@ def _local_spec(settings, spec: str) -> bool:
         return False
 
 
-LIVE_SPEC = "live:"  # a live conversation: always an online service
+LIVE_SPEC = "live:"  # a conversation with a speech-to-speech model (Gemini Live, OpenAI Realtime): always online
 
 
 def practicing(settings) -> bool:
@@ -416,7 +416,8 @@ def allowed(settings, spec: str, *, history: bool = False) -> bool:
     Preferences need Settings > Privacy's memory on, and either "Share it with the model" on or a
     model that runs on this PC. ``history``: earlier requests and past conversations too, which also
     need the history on. Ask it for the model of each request (a fast cloud model can plan a turn for
-    a local one); a live conversation is ``LIVE_SPEC``. Never in a private conversation (``core.private``)."""
+    a local one); a conversation asks for its own chat model, or ``LIVE_SPEC``
+    (``LiveTools.memory_spec``). Never in a private conversation (``core.private``)."""
     if private.active():
         return False
     if not settings.memory_enabled:
