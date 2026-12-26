@@ -27,6 +27,9 @@ WHEN = {"when": "today at 10 pm", "action": "change"}
 MOVED = at(TODAY, "23:00", "23:30")
 
 
+SHIPPED = (ch.WAYS, ch.DAY_WAYS)
+
+
 @pytest.fixture(autouse=True, params=["as the real page", "with fields"])
 def shape(request, monkeypatch):
     monkeypatch.setattr(GuestWindow, "MADE", request.param == "as the real page")
@@ -409,16 +412,20 @@ def test_a_way_that_the_dialog_does_not_keep_it_for_saves_nothing(monkeypatch, w
 
 
 def test_only_ways_that_kept_it_in_the_real_teams_are_used(monkeypatch):
-    """As it is shipped: three ways kept a time in the fourth real run, and no way has kept a day yet."""
+    """As it is shipped: three ways kept a time in the fourth real run, and the same three a day in the seventh."""
     monkeypatch.undo()
-    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ()
+    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ("tab", "list", "enter")
 
 
-@pytest.mark.parametrize("new_when", ["January 9", "January 9 at 3:30 pm", "January 9 at 8 pm for 2 hours"])
-def test_a_new_day_is_not_done_yet_and_that_is_said(monkeypatch, new_when):
-    monkeypatch.setattr(ch, "DAY_WAYS", ())
-    cal, _desk, out = real(monkeypatch, new_when)
-    assert untouched(cal, out, EIGHTH) and "cannot change the day" in out["summary"] and not cal.keys and "enter" not in cal.done, out
+@pytest.mark.parametrize("keeps", ["enter", "tab", "list"])
+@pytest.mark.parametrize("keeps_day", ["tab", "list", "enter"])
+def test_as_it_is_shipped_a_day_and_a_time_are_moved(monkeypatch, keeps, keeps_day):
+    """The two orders that the skill has, on a page that takes only one way for each."""
+    monkeypatch.setattr(ch, "WAYS", SHIPPED[0])
+    monkeypatch.setattr(ch, "DAY_WAYS", SHIPPED[1])
+    monkeypatch.setattr(tm, "FILL_S", 20.0)
+    cal, _desk, out = real(monkeypatch, "January 9 at 3:30 pm", keeps=(keeps,), keeps_day=(keeps_day,))
+    assert out.get("verified") is True and cal.entries == [NINTH], (out, cal.done)
 
 
 def test_an_end_that_moved_with_the_start_is_not_typed_again(monkeypatch):

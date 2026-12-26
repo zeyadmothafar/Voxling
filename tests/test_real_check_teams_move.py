@@ -297,7 +297,7 @@ def test_each_way_is_tried_on_its_own_event_and_the_one_that_keeps_a_time_moves_
     assert days == [("tab+escape", False, 0, ""), ("list+escape", True, 1, ""), ("enter+escape", False, 0, "escape")], days
     assert facts["keeps_days"] == ["list"] and facts.get("keeps_odd_times", None) is (None if keeps == "list" else True)
     assert facts["form"] == "shut, not saved" and steps["app_time_ways"]["acts"].get("save", 0) == 0 and facts["question"]["controls"]
-    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ()  # as the skill has it, again
+    assert ch.WAYS == ("enter+escape", "tab+escape", "list+escape") and ch.DAY_WAYS == ("tab", "list", "enter")  # as the skill has it, again
     listed = rows["list+escape", "a half hour"]["list"]
     assert listed["entries"] == 48 and listed["roles"] == {"row": 48} and listed["minutes_between"] == [30]
     assert where[1:] == [at(DAY, "20:00", "21:00")[1:], at(DAY + timedelta(days=1), "15:30", "16:00" if keeps == "list" else "16:15")[1:]], where
