@@ -454,6 +454,10 @@ something that's labelled in an unusual way. Use it only while you watch.
 - **In a conversation:** your voice, pictures of your screen (or the shared
   window, or the camera when you ask), and Voxling's tool results go to Google
   or OpenAI, whichever runs the conversation. Voxling does not save the audio.
+  With any other service or a local model, the conversation goes to that model
+  and to what hears and speaks for it, which Settings > Conversation names. A
+  request of several steps is done by the service you chose, never by another
+  one whose key is still saved.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
   on your PC with a local model. The recording of a hold-to-talk request goes
   to the service that turns it into text, or stays on your PC with Whisper

@@ -19,6 +19,18 @@ draft releases only.
   now, and the day and time the rest opens, on your PC's clock. If you use that
   part up, the panel and the conversation say so in plain words.
 
+### Fixed
+
+- **A job of several steps stays with the service you chose.** In a conversation,
+  a request such as "count the PDFs in Downloads and put the number in a note"
+  goes to a second model that plans and does the steps. That model is Google's,
+  and it was used whenever a Gemini key was saved, also when you had since chosen
+  Ollama, LM Studio, OpenAI, Claude, Groq, OpenRouter or your own server: the
+  request, window and button names, file text the steps read and your preference
+  notes went to Google. Now it is used only with Gemini as your service, or with a
+  Voxling key. With any other service, your own model does the whole job, and
+  Settings > Conversation no longer shows the choices for the second model.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added

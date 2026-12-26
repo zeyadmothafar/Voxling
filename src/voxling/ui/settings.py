@@ -871,7 +871,13 @@ class SettingsWindow(W.Window):
         planner = getattr(s, "job_model", "gemini-4-hydrogen")
         self.job_model.set_items([(k, tr(v)) for k, v in PLANNING_MODELS],
                                  planner if planner in dict(PLANNING_MODELS) else "gemini-4-hydrogen")
-        self.job_model_row.setVisible(bool(getattr(s, "live_job_brain", True)) and not self.subscriber())
+        # The worker runs on Google's models: with another provider that provider's own model does every job.
+        from ..brain.live.engines import worker_provider
+
+        worker = self.subscriber() or worker_provider(s)
+        for row in (self.job_brain_row, self.job_progress_row, self.job_worker_row):
+            W.show_row(row, worker)
+        W.show_row(self.job_model_row, worker and bool(getattr(s, "live_job_brain", True)) and not self.subscriber())
         self.live_job_progress.set_checked(bool(getattr(s, "live_job_progress", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
