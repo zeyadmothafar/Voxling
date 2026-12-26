@@ -45,6 +45,7 @@ from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, look, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import hand_over, job_worker, silent, topics
+from .user_asks import asks_for_camera, asks_for_mode
 from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
 from .task_record import TaskRecord, background as records_background
@@ -475,21 +476,6 @@ def _kind(code: str) -> None:
 MODE_FOR = {"practice": "dry-run", "show": "guide", "background": "background", "mouse": "drive"}
 MODE_NAME = {"dry-run": "Practice", "guide": "Show me how", "background": "In the background", "drive": "Use my mouse"}
 
-# Words that show the user's own last line asked for a particular mode, in the five
-# interface languages. A switch needs the user's words to name that mode, so text on
-# the screen cannot talk the model into one, and "Open Google Drive" or "Show me my
-# inbox" are not mode requests.
-_MODE_TARGET_WORDS = {
-    "dry-run": ("practice", "practise", "rehearsal", "dry run", "تدريب", "التدريب", "تجربة", "práctica",
-                "practica", "ensayo", "essai", "entraînement", "oefenen", "oefening"),
-    "guide": ("show me how", "guide mode", "show-me-how", "أرني كيف", "ارني كيف", "وريني ازاي", "وريني إزاي",
-              "muéstrame cómo", "muestrame como", "montre-moi comment", "laat zien hoe", "laat me zien hoe"),
-    "background": ("background", "in the background", "خلفية", "الخلفية", "segundo plano", "arrière-plan",
-                   "arriere-plan", "achtergrond"),
-    "drive": ("use my mouse", "use the mouse", "mouse mode", "drive mode", "استخدم الماوس", "استخدام الماوس",
-              "استخدم الفأرة", "وضع الماوس", "usa mi ratón", "usa el ratón", "modo ratón", "utilise ma souris",
-              "utiliser la souris", "mode souris", "gebruik mijn muis", "muismodus"),
-}
 MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
 PRIVATE_LINE_WINDOW_S = 180.0  # how recent the user's request to leave (or enter) private mode must be
 PRIVATE_FRAGMENT_S = 3.0  # two lines this close may be one sentence the transcript cut in two
@@ -500,53 +486,6 @@ PRIVATE_ON_NOTE = ("(Voxling: the user turned on private mode. From now on nothi
                    "to leave private mode, in any words, call private with on false.)")
 PRIVATE_OFF_NOTE = ("(Voxling: the user turned private mode off. From now on this conversation is kept in the history "
                     "on their PC again. Confirm it in a few words.)")
-# The user's own words must ask for the camera, so text on the screen can't turn it on. Only words
-# that name the camera, or the user's own body ("look at me", "what am I holding"): "look at this"
-# and "see this" are as often about the screen ("look at this email").
-_CAMERA_WORDS = (
-    "camera", "webcam", "web cam", "web-cam", "look at me", "see me", "what am i holding",
-    "what's in my hand", "what is in my hand", "كاميرا", "الكاميرا", "الكميرا", "كاميرتي", "الويب كام", "شوفني",
-    "بص عليا", "اللي في ايدي", "اللي بايدي", "ما في يدي", "cámara", "camara", "webcam", "mírame", "mirame",
-    "qué tengo en la mano", "caméra", "regarde-moi", "regarde moi", "qu'est-ce que je tiens", "kijk naar mij",
-    "zie je mij", "wat heb ik in mijn hand",
-)
-# Words that turn a request around ("don't turn on my camera", "turn the camera off"). A clause that
-# names the camera with one of these is not a request to turn it on.
-_CAMERA_NOT = frozenset((
-    "not", "no", "don't", "dont", "do not", "never", "stop", "off", "close", "disable", "without", "won't",
-    "can't", "cannot", "shouldn't", "mustn't", "leave the camera", "keep the camera off", "turn off", "switch off",
-    "لا", "مش", "بلاش", "اقفل", "أقفل", "قفل", "اطفي", "طفي", "أطفئ", "اطفئ", "أوقف", "اوقف", "وقف", "بدون",
-    "ايقاف", "إيقاف", "إغلاق", "اغلاق", "لن", "ممنوع",
-    "nunca", "apaga", "apagar", "apágala", "sin", "deja de", "cierra", "desactiva", "jamás",
-    "ne", "pas", "jamais", "éteins", "eteins", "éteindre", "arrête", "arrete", "sans", "ferme", "coupe", "désactive",
-    "niet", "geen", "nooit", "uit", "zonder", "sluit", "stop",
-))
-# Where a sentence turns: each part is judged on its own ("turn on the camera, I'm not sure what this is").
-_CLAUSE_BREAK = re.compile(r"[.,;:!?؟،\n]+|\s(?:but|and|then|لكن|بس|ثم|pero|y|luego|mais|et|puis|maar|dan)\s",
-                           re.IGNORECASE)
-
-
-def _negated(words: list[str], low: str) -> bool:
-    for w in words:
-        if w in _CAMERA_NOT or w.startswith(("n'", "n’")):  # French: "n'allume pas"
-            return True
-        # Egyptian Arabic wraps a verb in ma-...-sh: "متشغلش", "ماتفتحش".
-        if len(w) > 3 and w[0] == "م" and w[-1] == "ش":
-            return True
-    return any(f" {phrase} " in low for phrase in _CAMERA_NOT if " " in phrase)
-
-
-def asks_for_camera(text: str) -> bool:
-    """Whether the user's own words ask to turn the camera on: a part of the line names the camera
-    and nothing in that part says not to."""
-    for clause in _CLAUSE_BREAK.split((text or "").casefold().replace("’", "'")):
-        words = [w for w in re.split(r"[^\w'-]+", clause) if w]
-        low = " " + " ".join(words) + " "
-        if any(f" {w} " in low for w in _CAMERA_WORDS) and not _negated(words, low):
-            return True
-    return False
-
-
 CAMERA_OPEN_S = 12.0  # turning a camera on: DirectShow alone takes about 3 s
 CAMERA_CLOSE_S = 3.0  # how long anything waits for a camera to turn off (the closing itself goes on)
 
@@ -577,32 +516,6 @@ async def close_camera(source: Any, limit: float = CAMERA_CLOSE_S) -> bool:
 
 MAX_RECALLS = 8  # history lookups in one conversation
 MAX_REMEMBERS = 3  # preferences saved in one conversation
-
-
-# A mode named after one of these ("don't use my mouse", "no practice") is not asked for.
-_MODE_NEGATIONS = frozenset(
-    "don't dont not never no stop without nicht ne pas sin sans nunca jamais niet geen nooit".split()
-    + ["لا", "مش", "بلاش", "بدون", "ما", "متستخدمش"]
-)
-_MODE_NEGATION_AFTER = frozenset(("niet", "pas"))  # "gebruik mijn muis niet"
-
-
-def asks_for_mode(text: str, target: str | None = None) -> bool:
-    """Whether the user's own words ask for a mode (``target``: that one in particular)."""
-    words = [w for w in re.split(r"[^\w'-]+", (text or "").casefold().replace("’", "'")) if w]
-    low = " " + " ".join(words) + " "
-    targets = [target] if target else list(_MODE_TARGET_WORDS)
-    for t in targets:
-        for phrase in _MODE_TARGET_WORDS.get(t, ()):
-            start = low.find(f" {phrase} ")
-            while start >= 0:
-                before = low[:start].split()[-3:]
-                after = low[start + len(phrase) + 2:].split()[:2]
-                if not (any(w in _MODE_NEGATIONS for w in before)
-                        or any(w in _MODE_NEGATION_AFTER for w in after)):
-                    return True
-                start = low.find(f" {phrase} ", start + 1)
-    return False
 
 
 # --------------------------------------------------------------------------- spoken yes / no

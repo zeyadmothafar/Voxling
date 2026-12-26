@@ -100,3 +100,58 @@ def test_not_now_works_at_once_and_a_new_question_waits_again(pill):
     assert pill.answers == []
     _press(pill, "cancel")
     assert pill.answers == [("c2", False)]
+
+
+# --------------------------------------------------------------------------- words that switch the mode or the camera
+
+
+@pytest.mark.parametrize("line", [
+    "Explain how to change my desktop background", "change my desktop background", "change the background to blue",
+    "remove the background from this picture", "what's in the background of this photo", "make the background darker",
+    "set the background picture", "Explain how to work in the background", "open the practice test",
+    "remind me about piano practice at five", "how do I use the mouse in Blender", "show me how much is left",
+    "write an essay about background noise", "غير خلفية الشاشة", "cambia el fondo de pantalla",
+    "verander de achtergrond", "change l'arrière-plan", "summarize the background section",
+    "read the email about the background check"])
+def test_naming_a_mode_is_not_asking_for_it(line):
+    from voxling.brain.live.tools import asks_for_mode
+
+    assert not asks_for_mode(line), line
+
+
+@pytest.mark.parametrize("line, target", [
+    ("work in the background", "background"), ("In the background, please.", "background"), ("background", "background"),
+    ("can you do this in the background while I type", "background"), ("switch to the background", "background"),
+    ("turn on background mode", "background"), ("keep going in the background", "background"),
+    ("switch to practice mode", "dry-run"), ("do a dry run first", "dry-run"), ("practice", "dry-run"),
+    ("switch to guide mode", "guide"), ("switch to mouse mode", "drive"), ("you can use my mouse for this", "drive"),
+    ("just show me how", "guide"), ("خليك في الخلفية", "background"), ("trabaja en segundo plano", "background"),
+    ("travaille en arrière-plan", "background"), ("werk op de achtergrond", "background"),
+    ("cambia al modo ratón", "drive"), ("passe en mode souris", "drive"), ("ga naar muismodus", "drive"),
+    ("حول على وضع الماوس", "drive"), ("schakel naar oefenen", "dry-run")])
+def test_asking_for_a_mode_still_counts(line, target):
+    from voxling.brain.live.tools import asks_for_mode
+
+    assert asks_for_mode(line, target), line
+
+
+@pytest.mark.parametrize("line", [
+    "Read my email about the camera order", "open the email about the camera", "open the camera settings",
+    "find a cheap webcam", "write to Sam that the camera arrived", "show me the camera order", "buy a camera",
+    "what does the camera article say", "افتح الايميل عن الكاميرا", "abre el correo de la cámara nueva",
+    "ouvre le mail sur la caméra", "open de mail over de camera"])
+def test_naming_the_camera_is_not_asking_for_it(line):
+    from voxling.brain.live.tools import asks_for_camera
+
+    assert not asks_for_camera(line), line
+
+
+@pytest.mark.parametrize("line", [
+    "open my webcam", "use the camera please", "take a look through my camera", "look at this with the camera",
+    "can you switch the camera on", "the camera please", "turn my web cam on", "افتح الكاميرا", "بص من الكاميرا",
+    "شغّل الكاميرا لو سمحت", "usa la cámara", "mira por la cámara", "ouvre la caméra s'il te plaît",
+    "gebruik de camera", "kijk door de camera"])
+def test_asking_for_the_camera_still_counts(line):
+    from voxling.brain.live.tools import asks_for_camera
+
+    assert asks_for_camera(line), line
