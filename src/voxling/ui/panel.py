@@ -1430,6 +1430,9 @@ class Panel(SG.GlassWindow):
             self._opens_timer.start(int(min(max(left, 0) + 1, 86400) * 1000))  # the strip goes when the rest opens
             return (f"plan:first:{first.opens_at}", tr(service.PROBLEMS["voxling_first_days"][0]),
                     tr(service.rest_opens(first.opens_at)), False)
+        if st.last_month:
+            return (f"plan:used:{st.ends_at}:{st.can_manage}", tr(service.PROBLEMS["voxling_allowance_used"][0]),
+                    " ".join((tr(service.plan_ends(st.ends_at)), tr("To keep it, press Manage subscription."))), st.can_manage)  # tr: "it" is the user's plan, which they cancelled; "Manage subscription" is a button; use its translation
         again = tr("It starts again on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: the monthly allowance; {date} is a date such as "1 January 2027"
         return (f"plan:used:{st.resets_on}:{st.can_manage}", tr(service.PROBLEMS["voxling_allowance_used"][0]),
                 " ".join(x for x in (again, tr("A bigger plan works right away.")) if x), st.can_manage)  # tr: after "It starts again on ...": the user can move to a bigger plan

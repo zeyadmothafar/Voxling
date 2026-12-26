@@ -138,6 +138,21 @@ def plan_left_text(status: S.SubscriptionStatus, folder: Path | None = None, now
     return "" if first is not None and first.used_up else hours_left_text(plan_hours_left(status, folder, now))
 
 
+def renewal_text(status: S.SubscriptionStatus) -> str:
+    """When the allowance starts again; for a plan that was cancelled, when it ends. "" when neither is known, and for a plan
+    that is off: nothing starts again then."""
+    if not status.active:
+        return ""
+    words = []
+    if status.resets_on and not status.last_month:
+        words.append(tr("Resets on {date}.", date=long_date_text(status.resets_on)))  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
+    if status.ends_at is not None:
+        words.append(tr(service.plan_ends(status.ends_at)))
+        if status.used_share < 1 or not status.last_month:
+            words.append(tr("Your key works until then."))  # tr: after "Your plan ends on ... and won't renew."
+    return " ".join(words)
+
+
 def first_days_text(status: S.SubscriptionStatus, now: float | None = None) -> str:
     """In the first days of a new plan: how much of the month can be used for now, and when the rest opens. Else ""."""
     first = status.held_back(None if now is None else datetime.fromtimestamp(now, timezone.utc))
@@ -866,9 +881,8 @@ class SpendingWindow(W.Window):
                 self.meter.setAccessibleName(tr("This month's allowance used"))
                 self.meter_words.setText(tr("{percent} of this month's allowance used", percent=percent_text(st.used_share)))  # tr: {percent} is a percentage such as 62%
                 left = plan_left_text(st, self._folder(), now)
-                resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
                 first = first_days_text(st, now)
-                self.left_words.setText(" ".join(x for x in (left, resets, first) if x))
+                self.left_words.setText(" ".join(x for x in (left, renewal_text(st), first) if x))
                 self._manage_holder.setVisible(st.can_manage)
                 if not st.active:
                     notices.insert(0, tr("Your subscription isn't active, so paid conversations and tasks don't start. "
