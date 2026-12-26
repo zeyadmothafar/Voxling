@@ -544,3 +544,93 @@ def test_opening_such_an_address_on_the_screen_path_asks_too():
     ev.confirms.clear()
     TA.run(ex.run(parse_line('open "https://www.bbc.com/news"'), ctx))
     assert ev.confirms == []
+
+
+# --------------------------------------------------------------------------- "Copy password", then reading the clipboard
+
+
+@pytest.fixture
+def board(monkeypatch):
+    from voxling.skills import clipboard
+
+    state = {"seq": 100, "text": ""}
+
+    class Board:
+        def get_text(self):
+            return state["text"]
+
+        def set_text(self, text):
+            state.update(text=text, seq=state["seq"] + 1)
+
+    monkeypatch.setattr(clipboard, "CLIPBOARD", Board)
+    monkeypatch.setattr(clipboard, "SEQUENCE", lambda: state["seq"])
+    monkeypatch.setattr(clipboard, "_own", {"seq": None, "when": 0.0, "job": None})
+    monkeypatch.setattr(clipboard, "COPY_SETTLE_S", 1.0)
+    return state
+
+
+def _copy_then_read(board, text, *, name="Copy", title="Notes", app="chrome", line="click #1", secure=False):
+    """Press a control through the executor, the app copies ``text``, and what reading the clipboard would do."""
+    import threading
+    import time
+    from dataclasses import replace
+
+    from tests import test_access as TA
+    from voxling.core.commands import parse_line
+    from voxling.skills import REGISTRY, clipboard
+    from voxling.skills.base import SkillContext
+
+    access, _ = TA.make_access([], Settings())
+    ex, els, _inp, _ev = TA.executor_for(access, mode="drive" if line.startswith("press") else "background")
+    shown = replace(TA.FakeShell().window, app=app, title=title)
+    ctx = TA.ctx_for(ex, shown, mode=ex.settings.mode)
+    control = replace(ctx.table.elements[0], name=name, role="button", secure=secure, actions=frozenset({"invoke"}))
+    ctx.table = ElementTable([control], frame_seq=1)
+    els.focused = control
+    act = els.act
+
+    def pressed(*a, **k):
+        board.update(text=text, seq=board["seq"] + 1)
+        return act(*a, **k)
+
+    els.act = pressed
+    if line.startswith("press"):
+        post = ex.input.post
+        ex.input.post = lambda events: (board.update(text=text, seq=101), post(events))
+    assert TA.run(ex.run(parse_line(line), ctx)).ok
+    end = time.monotonic() + 3
+    while time.monotonic() < end and any(t.name == "own-copy" for t in threading.enumerate()):
+        time.sleep(0.02)
+    assert clipboard.own_copy()  # it was Voxling's own copy, whatever it holds
+    return REGISTRY["clipboard.read"].risk({}, SkillContext(Settings())).level
+
+
+@pytest.mark.parametrize("kw", [
+    {"name": "Copy password"}, {"name": "Copy code"}, {"name": "Copy API key"}, {"name": "Copiar contraseña"},
+    {"name": "Copier le mot de passe"}, {"name": "Kopieer wachtwoord"}, {"name": "نسخ كلمة المرور"},
+    {"title": "My vault - Web"}, {"title": "API keys - Console"}, {"app": "bitwarden"},
+    {"name": "Password", "line": "press ctrl+c"}, {"name": "x", "secure": True, "line": "press ctrl+c"}])
+def test_reading_back_a_copied_secret_asks(board, kw):
+    assert _copy_then_read(board, "tulip lamp", **kw) == "confirm"
+
+
+def test_a_copy_whose_text_has_a_key_in_it_asks(board):
+    key = "sk-" + "a1B2" * 10  # the shape of a key, not one
+    assert _copy_then_read(board, f"export KEY={key}") == "confirm"
+
+
+@pytest.mark.parametrize("kw", [{}, {"name": "Copy link"}, {"title": "main.py - Visual Studio Code", "app": "code"},
+                                {"name": "Text", "line": "press ctrl+c"}])
+def test_reading_back_an_ordinary_copy_asks_nothing(board, kw):
+    assert _copy_then_read(board, "tulip lamp", **kw) == "safe"
+
+
+def test_text_voxling_put_on_the_clipboard_itself_is_read_back_without_a_question(board):
+    import asyncio
+
+    from voxling.skills import REGISTRY
+    from voxling.skills.base import SkillContext
+
+    ctx = SkillContext(Settings())
+    asyncio.run(REGISTRY["clipboard.set"].run({"text": "the password rules of the club"}, ctx))
+    assert REGISTRY["clipboard.read"].risk({}, ctx).level == "safe"

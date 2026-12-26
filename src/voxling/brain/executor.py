@@ -262,13 +262,14 @@ def _clipboard_number(cmd: Command, ctx: TurnContext) -> int:
     return 0
 
 
-def _own_copy(before: int) -> None:
-    """What that copy put on the clipboard is Voxling's own: reading it back asks nothing (clipboard.read)."""
+def _own_copy(before: int, private: bool = False) -> None:
+    """What that copy put on the clipboard is Voxling's own: reading it back asks nothing (clipboard.read), unless
+    it is ``private``: a password, a code, a key."""
     try:
         if before:
             from ..skills import clipboard
 
-            clipboard.note_copy_keys(before)
+            clipboard.note_copy_keys(before, private=private)
     except Exception:  # noqa: BLE001
         log.debug("noting Voxling's own copy failed", exc_info=True)
 
@@ -316,10 +317,11 @@ class Executor:
         token = _UNASKED.set(unasked)
         try:
             before = _clipboard_number(cmd, ctx)
+            private = bool(before) and await self._copies_secret(cmd, ctx)
             result = await self._run(cmd, ctx)
             if result.ok and result.via not in ("dry-run", "noop", "overlay") and self._copies(cmd, ctx):
                 ctx.copied = True
-                _own_copy(before)
+                _own_copy(before, private)
             if unasked and result.ok and result.via not in ("dry-run", "noop", "overlay"):
                 result = replace(result, unasked=True)  # done without its question: the receipt says so
             return result
@@ -875,6 +877,15 @@ class Executor:
                 label = found.name if found is not None else ""
             return label.strip().lower().startswith(("copy", "kopi", "copi", "نسخ"))
         return False
+
+    async def _copies_secret(self, cmd: Command, ctx: TurnContext) -> bool:
+        """Does the control this copy comes from, or its window, name a password, a code, a key or a vault?"""
+        from ..core.allow_all import copies_secret
+
+        element = ctx.table.get(cmd.n) if cmd.n is not None and ctx.table is not None else None
+        if element is None and cmd.verb == "press":
+            element = await self._focused(ctx)
+        return copies_secret(ctx.window, element, cmd.text or "")
 
     @staticmethod
     def _address_bar(element: Element | None, ctx: TurnContext) -> bool:

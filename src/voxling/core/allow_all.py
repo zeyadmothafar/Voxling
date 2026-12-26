@@ -442,6 +442,35 @@ def window_category(window: Any) -> str:
     return ""
 
 
+# A copy of one of these is never read back without a question (``copies_secret``). "Code" and "key" count on the
+# control ("Copy code", "Copy key"), not in a window's title: Visual Studio Code is not a secret.
+_SECRET_WINDOW = re.compile(
+    r"\b(?:passwords?|passphrases?|passkeys?|vaults?|authenticator|2fa|two.factor|recovery (?:codes?|key|phrase)|"
+    r"(?:verification|security|backup|one.time) codes?|(?:api|access|secret|private|ssh) keys?|api tokens?|credentials|"
+    r"secrets|seed phrase|"
+    r"contrasenas?|codigos? de (?:verificacion|seguridad|recuperacion)|claves? (?:api|privada|de acceso)|"
+    r"mots? de passe|coffre.fort|codes? de (?:verification|securite|recuperation)|cles? (?:api|privee|d.acces)|"
+    r"wachtwoord(?:en)?|kluis|(?:verificatie|beveiligings|herstel)codes?|(?:api|toegangs|prive).?sleutels?|"
+    r"passworter|passwort|kennwort(?:er)?)\b|كلم(?:ه|ة|ات) (?:ال)?(?:مرور|سر)|رمز (?:ال)?(?:تحقق|امان|استرداد)|خزن(?:ه|ة)")
+_SECRET_CONTROL = re.compile(
+    r"\b(?:passcodes?|pin|otp|codes?|keys?|tokens?|secrets?|cvv|cvc|seed|claves?|codigos?|cles?|jetons?|sleutels?|"
+    r"geheim)\b|رمز|مفتاح|الرقم السري|(?<!\w)سر(?!\w)")
+
+
+def copies_secret(window: Any, element: Any, label: str = "") -> bool:
+    """Does a Copy (a button, or Ctrl+C in a field) take a password, a code or a key: by the control's name, its
+    kind, or the window it is in?"""
+    if window is not None and (_app(window) in _password_and_banking()[0]
+                               or _SECRET_WINDOW.search(_fold(str(getattr(window, "title", "") or "")))):
+        return True
+    names = [str(label or "")]
+    if element is not None:
+        if element.secure:
+            return True
+        names.append(str(element.name or ""))
+    return any(_SECRET_WINDOW.search(n) or _SECRET_CONTROL.search(n) for n in map(_fold, names))
+
+
 def open_category(target: str) -> str:
     """The protected area an open target lands in (Windows Security, user accounts, a password manager...)."""
     t = _fold(target).strip("\"'")
