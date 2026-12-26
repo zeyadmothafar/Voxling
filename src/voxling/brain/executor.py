@@ -115,6 +115,7 @@ class TurnContext:
     # A screen job's one yes for one action (``core.consent.Consent``): a question it already answered is not asked
     # again. None: every step that needs a yes asks (the live model's own steps, typed tasks).
     consent: Any = None
+    judged_apps: frozenset[str] = frozenset()  # the apps this command was judged for (Settings > Apps): see ``_covered``
     pointer_at: tuple[int, int] | None = None  # where the pointer was when a click with no target of its own was asked about
 
 
@@ -394,6 +395,7 @@ class Executor:
             held=self._held(), resolved=resolved, link=link, point=lands, target=target, terminal=terminal,
             page=await self._calendar_page(ctx) if acting else _page(ctx),
         )
+        verdict = await self._drag_end(cmd, ctx, verdict, lands, target)
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if acting:
@@ -676,6 +678,33 @@ class Executor:
             except Exception:
                 target = None
         return (int(point[0]), int(point[1])), target
+
+    async def _drag_end(self, cmd: Command, ctx: TurnContext, verdict: Verdict, lands: tuple[int, int] | None,
+                        target: Any) -> Verdict:
+        """``verdict`` with the user's limits where a drag ends: the gate judged the window it starts in, and dropping
+        a file on an app set to "Ask first" is a step in that app. Also notes the apps this command was judged for."""
+        apps = {str(getattr(w, "app", "") or "").casefold() for w in (ctx.window, target)}
+        access = getattr(self.gate, "access", None)
+        if cmd.verb == "drag" and lands is not None and access is not None and verdict.decision != "deny":
+            if ctx.frame is not None and cmd.x2 is not None and cmd.y2 is not None:
+                point = tuple(int(v) for v in ctx.frame.to_screen(cmd.x2, cmd.y2))
+                window_at = getattr(self.shell, "window_at", None)
+                end = None
+                if window_at is not None:
+                    try:
+                        end = await asyncio.to_thread(window_at, *point)
+                    except Exception:  # noqa: BLE001 - as in ``_landing``
+                        end = None
+                limit = access.judge_command("drag", window=ctx.window, point=point, target=end)
+                if end is not None:
+                    apps.add(str(getattr(end, "app", "") or "").casefold())
+                if limit is not None and limit.decision == "deny":
+                    return limit
+                if limit is not None and ctx.mode != "dry-run" and str(limit.reason) not in str(verdict.reason):
+                    reason = join(limit.reason, verdict.reason) if verdict.decision == "confirm" else limit.reason
+                    verdict = Verdict("confirm", reason, verdict.risk or limit.risk, ask=verdict.ask)
+        ctx.judged_apps = frozenset(apps)
+        return verdict
 
     async def _look_up(self, target: str) -> tuple[tuple | None, str, bool]:
         """(what the shell resolves ``target`` to, the program a shortcut starts, whether it was looked up)."""
@@ -1136,7 +1165,7 @@ class Executor:
             from ..win.input import select_all_first
 
             events = select_all_first(events)  # the address replaces the one there, never runs on after it
-        covered = await asyncio.to_thread(self._covered, events)
+        covered = await asyncio.to_thread(self._covered, events, ctx.judged_apps)
         if covered is not None:
             return covered
         ctx.posted_input = True
@@ -1204,9 +1233,10 @@ class Executor:
                 return _fail("not_in_front", NOT_IN_FRONT)
         return None
 
-    def _covered(self, events: list[InputEvent]) -> ActionResult | None:
-        """The gate judged the target window, but a click lands on whatever is on top at that spot:
-        never one of Voxling's own windows (its confirmation pill) or one running as administrator."""
+    def _covered(self, events: list[InputEvent], judged: frozenset[str] = frozenset()) -> ActionResult | None:
+        """The gate judged the target window, but a click lands on whatever is on top at that spot: never one of
+        Voxling's own windows (its confirmation pill), one running as administrator, or an app set to "Ask first"
+        that came there after the step was judged (``judged``: the apps it was judged for)."""
         window_at = getattr(self.shell, "window_at", None)
         if window_at is None:
             return None
@@ -1230,7 +1260,8 @@ class Executor:
             if access is not None:
                 # A drag ends somewhere else than it starts: the user's limits hold for every point.
                 limit = access.judge_command("click", point=(x, y), target=hit)
-                if limit is not None and limit.decision == "deny":
+                if limit is not None and (limit.decision == "deny"
+                                          or str(getattr(hit, "app", "") or "").casefold() not in judged):
                     return _fail("denied", limit.reason)
         return None
 

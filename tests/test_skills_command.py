@@ -171,6 +171,7 @@ CONFIRM = [  # never safe, not even in quiet mode
 # Quiet mode is only for simple pipelines of allow-listed commands with plain arguments: anything
 # with variables, script blocks, method or type calls, redirection or file contents asks.
 NOT_QUIET_ANY_MORE = [
+    ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' | Select-Object ProductName", PS),
     ("Get-Process | Where-Object { $_.CPU -gt 10 } | Format-Table Name, CPU", PS),
     ("Get-Content .\\notes.txt | Select-String 'todo'", PS),
     ("Get-ChildItem 2>&1 | Out-String", PS),
@@ -193,7 +194,6 @@ SAFE_IN_QUIET = [
     ("Test-Connection 8.8.8.8 -Count 1", PS),
     ("Get-ChildItem | ConvertTo-Json -Depth 2", PS),
     ("Resolve-Path ~; Split-Path C:\\a\\b.txt -Leaf; Join-Path C:\\a b", PS),
-    ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' | Select-Object ProductName", PS),
     ("Get-Process | Select-Object Name, Id\nGet-Date", PS),
     ("ipconfig", PS),
     ("ping -n 1 127.0.0.1", PS),

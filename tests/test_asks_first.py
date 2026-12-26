@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from voxling.core.config import Settings
 from voxling.core.types import Element, ElementTable, WindowInfo
 
 
@@ -155,3 +156,98 @@ def test_asking_for_the_camera_still_counts(line):
     from voxling.brain.live.tools import asks_for_camera
 
     assert asks_for_camera(line), line
+
+
+# --------------------------------------------------------------------------- small ones: winget, a drag, quiet commands
+
+
+@pytest.mark.parametrize("args", [{"name": "--manifest"}, {"name": "-q evil"}, {"id": "--source"}, {"name": '"--help"'},
+                                  {"name": "--manifest C:/x", "action": "uninstall"}])
+def test_a_program_name_that_is_an_option_never_reaches_winget(args, monkeypatch):
+    import asyncio
+
+    from voxling.skills import winget
+    from voxling.skills.base import SkillContext, SkillResult
+
+    ran = []
+
+    class Fake:
+        def available(self):
+            return True
+
+        def run(self, line, timeout):
+            ran.append(line)
+            return 0, ""
+
+    monkeypatch.setattr(winget, "WINGET", Fake)
+    out = asyncio.run(winget._prepare(args, SkillContext(Settings())))
+    assert isinstance(out, SkillResult) and not out.ok and "dash" in out.error and ran == []
+    done = asyncio.run(winget._do(args | {"_package": {"id": "--manifest", "name": "x"}}, SkillContext(Settings())))
+    assert not done.ok and ran == []
+
+
+def _dragging(level, ends_in, *, yes=True):
+    """Drag from the fixture window to one that is set to ``level`` in Settings > Apps."""
+    from tests import test_access as TA
+    from voxling.core.commands import parse_line
+
+    settings = Settings()
+    settings.app_permissions = {"chrome": level}
+    access, _ = TA.make_access([], settings)
+
+    class Shell(TA.FakeShell):
+        def window_at(self, sx, sy):
+            return ends_in(sx, sy) or self.window
+
+    ex, _els, inp, ev = TA.executor_for(access, mode="drive", shell=Shell())
+    ev.answer = yes
+    res = TA.run(ex.run(parse_line("drag 100 300 700 300"), TA.ctx_for(ex, Shell().window, mode="drive")))
+    return res, inp, ev
+
+
+def test_dropping_on_an_app_set_to_ask_first_asks():
+    from tests import test_access as TA
+
+    def mail(sx, sy):
+        return TA.window(TA.MAIL) if sx >= 400 else None
+
+    res, inp, ev = _dragging("ask", mail)
+    assert res.ok and len(ev.confirms) == 1 and "Ask first" in ev.confirms[0]["detail"]
+    res, inp, ev = _dragging("allow", mail)
+    assert res.ok and ev.confirms == []
+    res, inp, ev = _dragging("block", mail)
+    assert res.error == "denied" and inp.events == []
+
+
+def test_an_ask_first_app_that_comes_under_the_pointer_after_the_question_gets_nothing():
+    from tests import test_access as TA
+
+    calls = []
+
+    def mail(sx, sy):  # it is not there while the step is judged, and is when the mouse is about to go down
+        calls.append((sx, sy))
+        return TA.window(TA.MAIL) if len(calls) > 2 and sx >= 400 else None
+
+    res, inp, ev = _dragging("ask", mail)
+    assert res.error == "denied" and "Ask first" in res.detail
+    assert not [e for e in inp.events if e.kind == "mouse_down"]
+
+
+@pytest.mark.parametrize("command", [
+    r"Get-ItemProperty HKCU:\Environment", r"gp HKCU:\Environment | select OPENAI_API_KEY", r"Get-Item HKCU:\Environment",
+    r"Get-ChildItem HKCU:\ | Out-String", "Get-CimInstance Win32_Process | Select-Object Name, CommandLine",
+    "gwmi win32_process | fl *", "Get-CimInstance CIM_Process", "Get-CimInstance Win32_StartupCommand",
+    "Get-CimInstance -Query 'select * from Win32_Process'", "Get-Process | Select-Object -ExpandProperty StartInfo",
+    "Get-Process | ConvertTo-Json -Depth 5"])
+def test_quiet_mode_still_asks_before_the_registry_and_command_lines(command):
+    from voxling.skills import command as cm
+
+    risk = cm.command_risk(command, "powershell", "quiet")
+    assert risk.level == "confirm" and risk.kind == "command", command
+
+
+def test_reading_a_registry_value_still_counts_as_only_reading():
+    from voxling.skills import command as cm
+
+    assert cm.answers_only(r"Get-ItemProperty HKCU:\Software\Foo", "powershell")  # nothing to read back after it
+    assert cm.command_risk("Get-Process | Sort-Object CPU", "powershell", "quiet").level == "safe"
