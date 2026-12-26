@@ -14,8 +14,8 @@ updated.
 ---
 
 ## 2026-12-26: The app did not know the first days of a new plan
-Status: Fixed. On branch `claude/first-days-app`, not merged yet. The 50 test files that use the changed code: 3,403 passed, none failed. The whole
-suite was not run. Not tried in the running app with a real plan.
+Status: Fixed. Merged into `main` on 26 Dec; the whole suite on the merged code: 17,528 passed, 56 skipped, none failed.
+Not tried in the running app with a real plan.
 
 **Seen.** In the first days of a new Voxling plan a part of the month's allowance can be used, and the rest opens after them. The app had no
 words for that. Someone who used that part up would have read that the account was out of credit, or, in a conversation, that the connection
