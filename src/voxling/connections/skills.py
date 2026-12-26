@@ -16,9 +16,9 @@ servers' own descriptions (which come from the server and could carry text writt
 to steer the model). ``mcp.tools`` gives a tool's arguments and description on
 demand, labelled as the server's words, shortened by structure (never mid-JSON).
 
-Only connected servers appear. A server that is off, signed out or disconnected has
-no skills; one whose sign-in was refused keeps its names, and a call says to
-reconnect it in Settings.
+Only servers that have connected appear. A server that is off or signed out has no
+skills; one that cannot be reached now keeps its names, and a call connects it; one
+whose sign-in was refused keeps them too, and a call says to reconnect it in Settings.
 """
 from __future__ import annotations
 
