@@ -13,6 +13,8 @@ import asyncio
 import logging
 import os
 import re
+import threading
+from concurrent.futures import Future
 from typing import Any, Callable, Iterable
 
 from voxling.core import access
@@ -22,6 +24,8 @@ from .base import REGISTRY, SkillContext, SkillResult
 log = logging.getLogger("voxling.skills.app_rules")
 
 Finder = Callable[[dict[str, Any], SkillContext], Iterable[str]]
+
+LOOK_UP_S = 2.0  # finding what "open <name>" means: it was looked up a moment ago, so this is quick
 
 # Programs that only start another one (Slack, Discord and Teams are started by an "Update.exe").
 _STARTERS = frozenset({"update", "launcher", "openwith", "rundll32"})
@@ -60,11 +64,15 @@ def judge_by(name: str, find: Finder) -> None:
 def programs_of(shell: Any, hit: tuple[str, str, str] | None) -> list[str]:
     """The programs that opening ``hit`` (``resolve`` of a ``WindowsShell`` or an ``AppsBackend``: kind, value, name)
     starts or uses."""
+    from voxling.core.safety import opens_remote
+
     from . import browsers, new_window
 
     if hit is None:
         return []
     kind, value, display = hit
+    if kind == "path" and opens_remote(value):
+        return []
     if kind == "folder" or kind == "path" and os.path.isdir(value):
         return ["explorer"]
     if kind == "url":
@@ -87,8 +95,23 @@ def programs_of(shell: Any, hit: tuple[str, str, str] | None) -> list[str]:
 
 
 def opened_by(shell: Any, target: str) -> list[str]:
-    """The programs the typed command ``open <target>`` uses."""
-    return programs_of(shell, shell.resolve(target))
+    """The programs the typed command ``open <target>`` uses. A place on another computer is not looked at (that alone
+    sends it the user's Windows sign-in, and the user has not said yes yet), and a slow look-up is given up: raises
+    ``TimeoutError``."""
+    from voxling.core.safety import opens_remote
+
+    if opens_remote(target):
+        return []
+    found: Future[list[str]] = Future()
+
+    def look() -> None:
+        try:
+            found.set_result(programs_of(shell, shell.resolve(target)))
+        except Exception as exc:  # noqa: BLE001 - handed to the caller
+            found.set_exception(exc)
+
+    threading.Thread(target=look, name="voxling-open-rule", daemon=True).start()
+    return found.result(LOOK_UP_S)
 
 
 # --------------------------------------------------------------------------- browsers
