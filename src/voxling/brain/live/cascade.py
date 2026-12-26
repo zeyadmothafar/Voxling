@@ -59,6 +59,7 @@ MAX_TOKENS = 700  # spoken answers are short; a call's arguments fit easily
 HISTORY_LIMIT = 40  # messages kept besides the instruction
 RESULT_LIMIT = 6000  # characters of one tool result
 AUDIO_CHUNK_S = 0.2  # audio goes to the speaker in pieces this long
+USAGE_WAIT_S = 1.0  # after a tool call, how long the paid reply is read on for what it cost (its last chunk)
 CALL_RETRIES = 2  # a call that cannot be read is asked for again this many times in a row
 # The session's own "no answer came" reminders: a step of this backend is never lost, only slow, so one
 # that arrives while an answer is on its way is not passed on (it would make the model answer twice).
@@ -209,6 +210,15 @@ def bare_call(text: str, tools: dict[str, ToolSpec]) -> tuple[str, dict[str, Any
         return None
 
 
+_CALL_START = re.compile(r'^\s*(?:```\w*\s*)?\{\s*"(?:name|tool|function)"\s*:', re.I)
+
+
+def may_be_bare_call(text: str) -> bool:
+    """Could a reply that begins like this be a call without its tags (JSON or a code block)? Held back until clear."""
+    start = text.lstrip()
+    return not start or start.startswith(("{", "```")) or start in ("`", "``")
+
+
 def whole_sentences(text: str) -> int:
     """How much of ``text`` is finished sentences (0 when the first one is still being written)."""
     last = 0
@@ -275,6 +285,7 @@ class CascadeBackend:
         chat_cost: Callable[[str, Any], float] | None = None,
         stays_on_pc: bool = False,
         costs: bool = True,
+        chat_costs: bool = True,
         vision: bool = True,
         detector: Any = None,
         end_ms: int = END_MS,
@@ -294,6 +305,7 @@ class CascadeBackend:
         self.chat_cost = chat_cost
         self.stays_on_pc = bool(stays_on_pc)
         self.costs = bool(costs) and not self.stays_on_pc  # False: no part of it is paid, so no spending limit applies
+        self.chat_costs = bool(chat_costs)  # the chat model itself is paid
         self.vision = bool(vision)
         self.max_tokens = max_tokens
         self.effort = effort
@@ -573,9 +585,15 @@ class CascadeBackend:
         messages = self._messages()
         sent_picture = bool(messages[-1].images)
         recorded = False
+        held: str | None = ""  # the start of the reply while it could still be a call without tags; None: it is not
 
-        def say(text: str) -> None:
-            nonlocal voice_buf
+        def say(text: str, sure: bool = False) -> None:
+            nonlocal voice_buf, held
+            if held is not None:
+                held += text
+                if not sure and may_be_bare_call(held):
+                    return
+                text, held = held, None
             if not text:
                 return
             said.append(text)
@@ -588,7 +606,7 @@ class CascadeBackend:
 
         try:
             for attempt in (0, 1):
-                parser = CallParser()
+                parser, held = CallParser(), "" if not said else None
                 try:
                     await self._stream(messages, parser, say)
                     call_raw = self._last_call
@@ -604,6 +622,14 @@ class CascadeBackend:
                     raise
             if sent_picture:
                 self._frame_new = False
+            if held:  # the whole reply began like JSON or a code block, and none of it was said
+                bare = _FENCE.sub("", held.strip())
+                if call_raw is not None:
+                    pass  # only the fence around a tagged call
+                elif bare_call(held, self._tools) is not None or _CALL_START.match(held):
+                    call_raw = bare
+                else:
+                    say("", sure=True)
             if voice_buf.strip():
                 self._say(voice_buf, gen)
                 voice_buf = ""
@@ -615,8 +641,6 @@ class CascadeBackend:
                     call = parse_call(call_raw, self._tools)
                 except ValueError as exc:
                     problem = str(exc)
-            elif (found := bare_call(text, self._tools)) is not None:
-                call, text = found, ""
             record = text.strip()
             if call_raw is not None:
                 record = (record + "\n" if record else "") + "<call>" + call_raw.strip() + "</call>"
@@ -684,6 +708,7 @@ class CascadeBackend:
                             else:
                                 self._last_call = text
                         if parser.done:
+                            await self._read_usage(stream)
                             break
                 finally:
                     await close_stream(stream)  # the provider books the call as it closes
@@ -694,6 +719,18 @@ class CascadeBackend:
                 say(text)
             else:
                 self._last_call = text
+
+    async def _read_usage(self, stream: Any) -> None:
+        """The call is complete, but what the reply cost comes in its last chunk: read on for it, unsaid and not for
+        long (a model that goes on writing is cut off). Nothing to read for a model that costs nothing."""
+        if not self.chat_costs:
+            return
+        try:
+            async with asyncio.timeout(USAGE_WAIT_S):
+                async for _delta in stream:
+                    pass
+        except (TimeoutError, ProviderError):
+            log.info("cascade: the reply went on after its call; its cost may be missing")
 
     _last_call: str | None = None
 
