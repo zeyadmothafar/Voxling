@@ -6,6 +6,7 @@ association or network is used.
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -169,6 +170,30 @@ def test_the_open_command_is_judged_by_what_it_opens(pc, target, hit, verdict):
     pc.access.attach(opens=lambda text: opened_by(shell, text))
     got = pc.access.judge_command("open", text=target)
     assert (got.decision if got else None) == verdict
+
+
+def test_a_place_on_another_computer_is_not_looked_at_before_the_user_says_yes(pc, monkeypatch):
+    from voxling.skills import app_rules
+
+    looked = []
+    shell = SimpleNamespace(resolve=lambda text: looked.append(text))
+    monkeypatch.setattr(app_rules.os.path, "isdir", lambda p: looked.append(p))
+    pc.rules(slack="block")
+    pc.access.attach(opens=lambda text: app_rules.opened_by(shell, text))
+    assert pc.access.judge_command("open", text=r"\\server.example.com\share\notes.txt") is None
+    assert app_rules.programs_of(shell, ("path", r"\\server.example.com\share\notes.txt", "notes.txt")) == []
+    assert looked == []
+
+
+def test_a_slow_look_up_leaves_the_judging_to_the_words(pc, monkeypatch):
+    from voxling.skills import app_rules
+
+    release = threading.Event()
+    monkeypatch.setattr(app_rules, "LOOK_UP_S", 0.05)
+    pc.rules(slack="block")
+    pc.access.attach(opens=lambda text: app_rules.opened_by(SimpleNamespace(resolve=lambda t: release.wait(5) and None), text))
+    assert pc.access.judge_command("open", text="slack").decision == "deny"
+    release.set()
 
 
 # --------------------------------------------------------------------------- the browser
