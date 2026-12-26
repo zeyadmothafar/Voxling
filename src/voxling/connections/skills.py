@@ -537,7 +537,8 @@ class McpCallSkill:
     name = CALL_SKILL
     group = "mcp"
     offered = True
-    summary = "Call any tool of a connected app (found with mcp.tools): app, tool, and the tool's own args."
+    summary = ("Call any tool of a connected app (named mcp.<app>.<tool>, or found with mcp.tools): app, tool, and "
+               "the tool's own args.")
     timeout_s = 620.0  # the tool's own time limit (at most 600 s) applies inside
 
     def __init__(self, manager: Any) -> None:
