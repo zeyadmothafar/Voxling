@@ -79,6 +79,8 @@ def key_fix(vendor: str) -> str:
                 "Settings > Your key and click Test.")
     if vendor in ("ollama", "lmstudio"):
         return "Start the program on this PC and check the address in Settings > Your key."
+    if vendor == "openai-compatible":
+        return "Check that the server runs, and its address in Settings > Your key. Paste its key there if it needs one."
     return "Open Settings > Your key, check the service, paste its key and click Test."
 
 
@@ -275,24 +277,11 @@ def run_doctor() -> int:
             r.ok("Voxling subscription", "a Voxling key is saved")
 
     def provider() -> str:
-        from .brain.providers import info, make_provider
-
         if r.subscriber:  # the plan and the key, as Voxling's service sees them: free, and no model is asked
             from .core.subscription import voxling_key
 
             return str(service.check_key(voxling_key(secrets)))
-        row = info(settings.vendor())
-        if row is None:
-            raise RuntimeError(f"unknown service '{settings.vendor()}'")
-        if row.id in ("demo", "fake"):
-            return "trying Voxling without a key: it shows what it would do and changes nothing"
-        if row.key_name and not secrets.get(row.key_name):
-            raise RuntimeError(f"no key saved for {row.label}")
-        p = make_provider(settings.provider, settings, secrets)
-        ok, message = asyncio.run(_check_provider(p))
-        if not ok:
-            raise RuntimeError(message)
-        return f"{settings.provider}: {message}"
+        return _service(settings, secrets)
 
     if secrets is not None:
         _check(r, "Service and key", provider, key_fix(settings.vendor()))
@@ -395,6 +384,22 @@ def run_doctor() -> int:
         return 1
     print("Everything looks good." if not r.warned else f"Ready, with {r.warned} warning(s).")
     return 0
+
+
+def _service(settings: Any, secrets: Any) -> str:
+    """Ask the chosen service whether it works. A missing key is the service's to report: a compatible server may need
+    none, and Claude's may come from the environment (``ANTHROPIC_API_KEY``) or its own sign-in."""
+    from .brain.providers import info, make_provider
+
+    row = info(settings.vendor())
+    if row is None:
+        raise RuntimeError(f"unknown service '{settings.vendor()}'")
+    if row.id in ("demo", "fake"):
+        return "trying Voxling without a key: it shows what it would do and changes nothing"
+    ok, message = asyncio.run(_check_provider(make_provider(settings.provider, settings, secrets)))
+    if not ok:
+        raise RuntimeError(message)
+    return f"{settings.provider}: {message}"
 
 
 async def _check_provider(p) -> tuple[bool, str]:

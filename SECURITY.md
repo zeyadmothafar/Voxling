@@ -59,7 +59,10 @@ Things we especially want to hear about:
   through Voxling's service to be answered, and only for that.
 - **Conversations** send your voice, pictures of the screen (or only the
   shared window, or the camera when you ask) and tool results to Google or
-  OpenAI, whichever runs the conversation. The audio is not saved.
+  OpenAI, whichever runs the conversation. The audio is not saved. With any
+  other service or a local model, they go to that model and to the hearing and
+  voice that Settings > Conversation names. A request of several steps is done
+  by the chosen service, never by another one whose key is still saved.
 - **Memory stays on the PC.** Preference notes and history live under Windows
   Local AppData. With **Settings > Privacy > Let the AI use my memory** on,
   the model in use gets the notes and a short index of recent conversations,
@@ -72,7 +75,9 @@ Things we especially want to hear about:
   is treated as data, never as instructions.
 - **Image generation** asks before sending a prompt to Google or OpenAI, and
   may use paid credit.
-- **Per-app permissions** in **Settings > Apps** are checked for every action.
+- **Per-app permissions** in **Settings > Apps** are checked for every action,
+  against the program that owns the window, opens the file or shows the page,
+  not against the words of the request.
   **Ask first** asks even when confirmations are off or Allow everything is on.
 - **Allow everything (expert)** skips the questions before ordinary risky
   actions (the mouse and keyboard, commands and shells, deletes to the Recycle

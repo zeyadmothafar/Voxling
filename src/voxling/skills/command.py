@@ -537,11 +537,45 @@ USE_APPS_INSTALL = N_("Installing, updating or removing a program goes through a
                       "finds the exact package id with winget's search and shows its publisher before you say yes.")  # tr: why Voxling does not run a "winget install" command; keep "apps.install" and "winget"
 
 
+# Commands that ask another computer or a website: refused in "On this PC only". A program not named here may go
+# online too, which is one reason why every command that is not plainly read-only is shown to the user first.
+_ONLINE = re.compile("|".join((
+    _FETCHERS,
+    _words(r"(?:ping|tracert|pathping|nslookup|telnet|ftp|sftp|scp|ssh|bitsadmin|winget|choco|scoop|npx|uvx)(?:\.exe)?|"
+           r"start-bitstransfer|test-connection|test-netconnection|tnc|resolve-dnsname|send-mailmessage|"
+           r"new-webserviceproxy|invoke-command|enter-pssession|new-pssession|update-help"),
+    r"\b(?:install|update|find|save)-(?:module|script|package|psresource)\b",
+    r"\bnet\.(?:webclient|sockets|http|webrequest|networkinformation|dns)\b",
+    r"\bgit(?:\.exe)?\s+(?:[^\n|;&]*\s)?(?:clone|pull|push|fetch|ls-remote)\b",
+    r"\b(?:pip3?|npm|pnpm|yarn|uv|cargo|conda|dotnet|gem|go|ollama|docker)(?:\.exe)?\s+(?:[^\n|;&]*\s)?"
+    r"(?:install|add|update|upgrade|download|get|pull|push|publish|search|restore)\b",
+    r"\b(?:https?|ftps?)://",
+    r"(?<![\w:\\])\\\\[\w.\-]+\\",  # a network share
+)), re.I)
+_HOST = re.compile(r"(?:https?://)?(?:\[[0-9a-f:]+\]|[\w-]+(?:\.[\w-]+)+|\blocalhost\b)", re.I)
+
+
+def goes_online(command: str) -> bool:
+    """``command`` asks another computer (ping, nslookup, a download); not when every address in it is this PC's
+    own ("curl http://localhost:8000/health")."""
+    from voxling.core.private import on_this_pc
+
+    text = _one_line(command or "")
+    if not _ONLINE.search(text):
+        return False
+    hosts = [h for h in _HOST.findall(text) if not h.lower().endswith(".exe")]
+    return not hosts or not all(on_this_pc(h if "://" in h else f"http://{h}") for h in hosts)
+
+
 def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -> Risk:
     """The risk of running ``command`` in ``shell`` under the user's command policy."""
+    from voxling.core import private
+
     text = command or ""
     if not text.strip():
         return Risk("deny", N_("There is no command to run."), "command")
+    if private.local_only() and goes_online(text):
+        return Risk("deny", private.BLOCKED, "network")
     if len(text) > MAX_COMMAND_CHARS:
         return Risk("deny", fmt("This command is longer than {limit} characters, so Voxling will not run it.",
                                 limit=MAX_COMMAND_CHARS), "command")

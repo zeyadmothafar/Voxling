@@ -629,3 +629,107 @@ def test_whisper_on_this_pc_uses_a_model_that_is_already_downloaded(tmp_path):
     assert voice_parts.cached_whisper(str(tmp_path)) == "large-v3", "the most accurate one already here"
     (tmp_path / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo" / "snapshots" / "d").mkdir(parents=True)
     assert voice_parts.cached_whisper(str(tmp_path)) == "large-v3", "a download that never finished does not count"
+
+
+# --------------------------------------------------------------------------- what a step with a tool costs
+
+
+def sse(pieces, usage):
+    rows = [{"choices": [{"delta": {"content": p}}]} for p in pieces]
+    rows += [{"choices": [{"delta": {}, "finish_reason": "stop"}]}, {"choices": [], "usage": usage}]
+    return "".join(f"data: {json.dumps(r)}\n\n" for r in rows).encode() + b"data: [DONE]\n\n"
+
+
+@pytest.mark.parametrize("provider", ["groq:qwen/qwen3.6-27b", "openrouter:google/gemini-3.5-flash",
+                                      "openai-compatible:big-model"])
+def test_a_step_with_a_tool_is_booked_at_its_real_cost(provider):
+    from voxling.brain.providers.compatible import CompatibleProvider
+
+    vendor, model = provider.split(":", 1)
+    asked = []
+
+    def reply(request):
+        asked.append(json.loads(request.content))
+        pieces = ["Let me ", 'look. <call>{"name": "look", ', '"args": {}}</call>', "\n[result of look] nothing"] \
+            if len(asked) == 1 else ["Done."]
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              content=sse(pieces, {"prompt_tokens": 9000, "completion_tokens": 30}))
+
+    async def main():
+        chat = CompatibleProvider(vendor, model, base_url="https://api.example.com/v1", key="test-key",
+                                  transport=httpx.MockTransport(reply))
+        hearing, voice, detector = FakeHearing(["What is on my screen?"]), FakeVoice(), ScriptDetector()
+        s = Settings(provider=provider, base_urls={"openai-compatible": "https://api.example.com/v1"})
+        backend = voice_parts.make_cascade_backend(s, Keys({"groq": GROQ_KEY}), chat=chat, hearing=hearing, voice=voice,
+                                                   windows=None, detector=detector)
+        h = talk_harness(backend)
+        await h.session.start()
+        await speak_line(h, detector)
+        await until(lambda: voice.said[-1:] == ["Done."])
+        booked = [c for c in spending.ledger().charges() if c.model == provider]
+        assert [(c.tokens_in, c.tokens_out) for c in booked] == [(9000, 30)] * 2
+        assert voice.said == ["Let me look.", "Done."]  # what came after the call is read, never said
+        await h.session.stop("user")
+
+    run(main())
+
+
+def test_a_model_that_goes_on_writing_after_its_call_is_cut_off(monkeypatch):
+    monkeypatch.setattr("voxling.brain.live.cascade.USAGE_WAIT_S", 0.05)
+
+    class Rambler(ScriptChat):
+        async def stream(self, messages, *, max_tokens=1200, effort="low"):
+            async for piece in super().stream(messages, max_tokens=max_tokens, effort=effort):
+                yield piece
+            while len(self.calls) == 1:
+                yield "and "
+                await asyncio.sleep(0.005)
+
+    async def main():
+        chat = Rambler(['<call>{"name": "look", "args": {}}</call>', "Done."])
+        hearing, voice, detector = FakeHearing(["Look please"]), FakeVoice(), ScriptDetector()
+        h = talk_harness(claude_backend(chat, hearing, voice, detector))
+        await h.session.start()
+        await speak_line(h, detector)
+        await until(lambda: voice.said == ["Done."])
+        assert chat.closed == 2
+        await h.session.stop("user")
+
+    run(main())
+
+
+@pytest.mark.parametrize("reply, said", [
+    ('{"name": "look", "args": {}}', []),
+    ('```json\n{"name": "look", "args": {}}\n```', []),
+    ('```\n<call>{"name": "look", "args": {}}</call>\n```', []),
+    ("{Smiling} Hello there.", ["Smiling Hello there."]),  # held only until it is clear; the voice leaves braces out
+])
+def test_a_call_without_its_tags_is_run_and_never_read_aloud(reply, said):
+    async def main():
+        chat = ScriptChat([reply, "All done."])
+        hearing, voice, detector = FakeHearing(["Look please"]), FakeVoice(), ScriptDetector()
+        h = talk_harness(claude_backend(chat, hearing, voice, detector))
+        await h.session.start()
+        await speak_line(h, detector)
+        await until(lambda: voice.said == (said or ["All done."]))
+        assert not any('"name"' in c[1] or "```" in c[1] for c in h.ev.captions)
+        if not said:
+            assert "[result of look]" in chat.calls[1][-1].text
+            assert "<call>" in chat.calls[1][-2].text  # it sees its own call written the way it should be
+        await h.session.stop("user")
+
+    run(main())
+
+
+def test_a_call_without_tags_that_cannot_be_read_is_asked_for_again():
+    async def main():
+        chat = ScriptChat(['{"name": "fly", "args": {}}', "Sorry, I can't do that."])
+        hearing, voice, detector = FakeHearing(["Fly please"]), FakeVoice(), ScriptDetector()
+        h = talk_harness(claude_backend(chat, hearing, voice, detector))
+        await h.session.start()
+        await speak_line(h, detector)
+        await until(lambda: voice.said == ["Sorry, I can't do that."])
+        assert 'no tool called "fly"' in chat.calls[1][-1].text
+        await h.session.stop("user")
+
+    run(main())

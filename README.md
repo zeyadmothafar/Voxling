@@ -231,7 +231,9 @@ greyed out, and Voxling cannot click outside that window.
 
 In **Settings > Apps** you set each app to **Allowed**, **Ask first** or
 **Blocked**, and can hide a blocked app from Voxling completely. Password
-managers and banking apps start at **Ask first**.
+managers and banking apps start at **Ask first**. The setting follows the
+program itself, also when you say "close this window" or "open that file", and
+a blocked browser is neither opened nor read.
 
 ### Spending limits
 
@@ -286,7 +288,10 @@ that holds it.
 
 Choose **Private and on this PC only** to keep everything on your PC. That
 needs a model running on your PC (see [Models and keys](#models-and-keys));
-online conversations, checks, pictures and web search are then refused. A
+online conversations, checks, pictures, web search, reading or opening a web
+page by its address, installs, commands that ask another computer (such as
+ping), and connected apps are then refused. A program a command starts can still
+go online by itself, so read a command before you allow it. A
 conversation still works when it runs wholly on your PC: a local model, Whisper
 or a speech server on your PC, and Windows voices.
 
@@ -454,6 +459,10 @@ something that's labelled in an unusual way. Use it only while you watch.
 - **In a conversation:** your voice, pictures of your screen (or the shared
   window, or the camera when you ask), and Voxling's tool results go to Google
   or OpenAI, whichever runs the conversation. Voxling does not save the audio.
+  With any other service or a local model, the conversation goes to that model
+  and to what hears and speaks for it, which Settings > Conversation names. A
+  request of several steps is done by the service you chose, never by another
+  one whose key is still saved.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
   on your PC with a local model. The recording of a hold-to-talk request goes
   to the service that turns it into text, or stays on your PC with Whisper

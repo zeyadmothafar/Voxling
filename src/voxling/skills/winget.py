@@ -28,6 +28,7 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from voxling.core import private
 from voxling.core.installs import path_after_install
 from voxling.core.text import N_, fmt, join, marked
 
@@ -227,7 +228,17 @@ def _answer(summary: str, data: dict[str, Any] | None = None, ok: bool = True, e
     return {"ok": ok, "summary": summary, "data": data or {}, "error": error, "verified": verified, "seen": seen}
 
 
+def _kept_here() -> SkillResult | None:
+    """winget asks online stores for every search, install and update: none of it in "On this PC only"."""
+    if not private.local_only():
+        return None
+    return SkillResult(False, private.BLOCKED, error=private.BLOCKED)
+
+
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    refused = _kept_here()
+    if refused is not None:
+        return refused
     action = _action(args)
     query = str(args.get("id") or args.get("name") or "").strip()
     if not query:
@@ -382,6 +393,9 @@ async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if answer:
         return SkillResult(bool(answer.get("ok", True)), str(answer.get("summary") or ""), dict(answer.get("data") or {}),
                            str(answer.get("error") or ""), answer.get("verified"), str(answer.get("seen") or ""))
+    refused = _kept_here()
+    if refused is not None:
+        return refused
     p = args.get("_package")
     if not p:
         prepared = await _prepare(args, ctx)  # called without the runner (a chain, a test)

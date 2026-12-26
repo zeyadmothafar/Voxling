@@ -58,7 +58,7 @@ from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n, join
 from ...core.types import Frame, Provider, ProviderError, frame_changed
 from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
-from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
+from ..memory import LiveHistory, allowed, local_command, model_context
 from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import look, run_blocking, within
@@ -760,8 +760,9 @@ class LiveSession:
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Voxling look through the "
                                 "camera\" in Settings > Privacy.")
-            shared = allowed(d.settings, LIVE_SPEC)  # the one privacy gate (memory.allowed)
-            recall = allowed(d.settings, LIVE_SPEC, history=True)
+            memory_spec = self.tools.memory_spec()
+            shared = allowed(d.settings, memory_spec)  # the one privacy gate (memory.allowed)
+            recall = allowed(d.settings, memory_spec, history=True)
             if shared:
                 engine = str(getattr(d.backend, "name", "") or "gemini").split("-", 1)[0]  # "gemini-live:…", "openai-realtime:…"
                 # A conversation through the user's own chat model (cascade.py) is as local as that model.
@@ -865,7 +866,8 @@ class LiveSession:
             # the screen worker, typed jobs and pictures mark their own.
             spending.set_kind("check")
             spending.set_conversation(time.time())  # the spending window adds up each conversation
-            self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
+            if getattr(d.backend, "stays_on_pc", False) is not True and getattr(d.backend, "costs", True) is not False:
+                self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9
         self._running = True
