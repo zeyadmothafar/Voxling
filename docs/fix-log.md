@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-26: "Voice input: no" in the README, and hold-to-talk could not use an OpenRouter key
-Status: Fixed, on the branch `claude/voice-input-25e700`. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request
+Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request
 follows OpenRouter's own page on speech to text, read on 26 December, which takes OpenAI's upload form and names `openai/whisper-large-v3`.
 
 **Seen.** The README's services table had a column "Voice input" with "no" for Claude, OpenRouter, Ollama, LM Studio and a compatible server.
@@ -46,7 +46,7 @@ the "On this PC" choices tell users of the installed app to run `pip install`, w
 ---
 
 ## 2026-12-26: The installed app did not carry the licence files
-Status: Fixed on the branch `claude/notices-363c04`, not merged yet. The installer was not built here: the release build's own check
+Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. The installer was not built here: the release build's own check
 (`packaging/smoke_test.ps1`) now looks for both files, and has not run with this change yet.
 
 **Seen.** The owner asked why another project is named in the README and in the app. Looking into it showed that the Windows installer
