@@ -65,6 +65,13 @@ draft releases only.
   was refused, though typed requests to the same model went on and the notice said
   that models on this PC still work. It now starts, and is not ended at the limit.
   A conversation that hears you or answers through a paid service still counts.
+- **Steps in a conversation are counted at their real cost.** With Groq,
+  OpenRouter and paid OpenAI-compatible servers, an answer that used a tool was
+  written into Settings > Spending as free, because Voxling stopped reading it before
+  the service said what it cost. It now reads on, unsaid, for up to a second.
+- **Voxling no longer reads code aloud.** A model that forgot the marks around a
+  tool call had the call read to you as "name, look, args". An answer that starts
+  like that is held until it is clear what it is.
 - **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
   you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
   password managers now are too.

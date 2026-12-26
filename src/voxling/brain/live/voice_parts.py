@@ -488,6 +488,7 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
     """The conversation through the user's own model. Raises ``ProviderError`` (with a hint) when a part
     is missing. ``chat``, ``hearing``, ``voice``, ``windows`` and ``detector`` replace the real ones (tests)."""
     from ...core.types import ProviderError
+    from ..providers.catalog import self_hosted
     from ..providers.factory import make_provider
     from .cascade import CascadeBackend
 
@@ -526,6 +527,7 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
         chat_cost=chat_cost(settings),
         stays_on_pc=stays_on_pc(settings, secrets),
         costs=costs(settings, secrets),
+        chat_costs=not self_hosted(spec, settings),
         detector=detector,
         end_ms=end_ms,
     )
