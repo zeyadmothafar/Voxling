@@ -49,6 +49,10 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
         "test_save_it_and_attach_it_to_an_outlook_email_is_one_job": _OPEN_FILES},
     "test_command_results.py": dict.fromkeys((
         "test_a_check_must_only_read", "test_anything_else_is_not_counted_as_only_reading"), _SHELLS),
+    "test_connections_audit.py": dict.fromkeys((
+        "test_an_assistant_is_never_run_without_what_keeps_it_to_reading",
+        "test_an_older_claude_loses_only_the_option_it_does_not_know", "test_an_older_cursor_agent_keeps_its_ask_mode"),
+        _CLI),
     "test_connections_ui.py": dict.fromkeys((
         "test_add_a_command_line_app_test_it_save_it_and_try_it", "test_detect_reads_the_help_after_a_yes",
         "test_turn_on_sign_in_and_try_it"), _CLI),
