@@ -49,7 +49,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **Skills.**
   - Each connected server's tools become skills named `mcp.<app>.<tool>`, merged into
     `SkillRunner.registry` at runtime.
-  - Only connected (or briefly reconnecting) servers that are switched on appear.
+  - Only switched-on servers that have connected since Voxling started appear.
   - Every tool a server lists is kept, however many (up to 5,000), and any of them can be called.
   - A call to a tool of a server that is not connected gets a plain "not connected" answer.
   - A server whose sign-in was refused keeps its tools' names; a call to one says "Reconnect <app> in Settings > Connections".
@@ -67,8 +67,9 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **The manager (`manager.py`).**
   - Runs on its own thread with its own asyncio loop, so a stuck server never blocks a conversation.
   - Has a time limit on every step: connect 30 s, list 20 s, each call 45 s by default.
-  - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s), giving up with a reason after 6 tries in a row.
-  - Connects once per server at a time: concurrent first calls, and a Connect while one is under way, share the connect in progress. A call to a switched-on server that is not connected (never started, or gave up) starts that one connect.
+  - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s). After 6 tries in a row (2 when it has not connected since it was started) the page says why, and Voxling goes on trying every 1 to 5 minutes, so an app comes back by itself after a spell offline. No such try is made in "On this PC only" mode.
+  - An app that cannot be reached keeps its last tool list, so a call to one of its tools reaches the manager and connects it. If its tools were never listed (the PC was offline when Voxling started), a call to `mcp.<app>.<tool>` tries once to connect first.
+  - Connects once per server at a time: concurrent first calls, and a Connect while one is under way, share the connect in progress. A call to a switched-on server that is not connected (never started, or could not be reached) starts that one connect.
   - A call whose connection drops is not sent again, because it may already have reached the app.
 - **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK (2.x `Client`), which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
 - **Sign-in (`oauth.py`, `_sdk.py`).**
