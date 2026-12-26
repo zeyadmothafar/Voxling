@@ -2191,6 +2191,8 @@
   "This file is not a Voxling workflow.": "هذا الملف ليس روتينًا من فوكسلينغ.",
   "This file is too big to be a workflow.": "هذا الملف أكبر من أن يكون روتينًا.",
   "This file was changed after it was exported, so Voxling did not load it.": "تغيّر هذا الملف بعد تصديره، لذلك لم يحمّله فوكسلينغ.",
+  "This gives a card or bank account number to {app}.": "يعطي هذا رقم بطاقة أو حساب بنكي إلى {app}.",
+  "This gives a file on this PC to {app}.": "يعطي هذا ملفًا على هذا الكمبيوتر إلى {app}.",
   "This is Voxling. It waits at the bottom of your screen, just above the taskbar.": "هذا هو فوكسلينغ. ينتظر أسفل شاشتك، فوق شريط المهام مباشرة.",
   "This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.": "هذا مفتاح فوكسلينغ. اختر «مفتاح فوكسلينغ» تحت الخدمة، ثم الصقه هناك.",
   "This is a Voxling key. Voxling never types it anywhere.": "هذا مفتاح فوكسلينغ. لا يكتبه فوكسلينغ في أي مكان أبدًا.",

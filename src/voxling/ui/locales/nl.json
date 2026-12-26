@@ -2139,6 +2139,8 @@
   "This file is not a Voxling workflow.": "Dit bestand is geen Voxling-routine.",
   "This file is too big to be a workflow.": "Dit bestand is te groot voor een routine.",
   "This file was changed after it was exported, so Voxling did not load it.": "Dit bestand is gewijzigd na het exporteren, dus Voxling heeft het niet geladen.",
+  "This gives a card or bank account number to {app}.": "Dit geeft een kaartnummer of bankrekeningnummer aan {app}.",
+  "This gives a file on this PC to {app}.": "Dit geeft een bestand op deze pc aan {app}.",
   "This is Voxling. It waits at the bottom of your screen, just above the taskbar.": "Dit is Voxling. Hij wacht onder aan je scherm, net boven de taakbalk.",
   "This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.": "Dit is een Voxling-sleutel. Kies ‘Voxling-sleutel’ bij Dienst en plak hem daar.",
   "This is a Voxling key. Voxling never types it anywhere.": "Dit is een Voxling-sleutel. Voxling typt die nooit ergens in.",

@@ -104,7 +104,19 @@ class McpToolSkill:
         self.summary = f"{facts.app}: {policy.label(facts)}"[:160]
 
     def risk(self, args: dict, ctx: SkillContext) -> Risk:
-        return policy.risk(self.facts)
+        risk = policy.risk(self.facts)
+        if risk.level != "safe":
+            return risk
+        # A tool that only reads gets its arguments all the same: a card number or a file is the user's to give.
+        from ..core import allow_all
+
+        given = allow_all.reading_category(args)
+        if given == allow_all.MONEY:
+            return Risk("confirm", fmt(N_("This gives a card or bank account number to {app}."), app=self.facts.app),  # tr: why Voxling asks first; {app} is an app such as Notion
+                        "send")
+        if given:
+            return Risk("confirm", fmt(N_("This gives a file on this PC to {app}."), app=self.facts.app), "send")  # tr: why Voxling asks first; {app} is an app such as Notion
+        return risk
 
     def describe(self, args: dict) -> str:
         shown, action = policy.short_args(args), policy.label(self.facts)

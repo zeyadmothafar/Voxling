@@ -94,7 +94,12 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
     - any other change to the account: kind `network`.
   - None of these kinds can be skipped by turning off "Ask before risky actions".
   - Tools that make, find or show keys, tokens or passwords are refused.
-  - `mcp.call` is judged by the tool it runs, also under Allow everything: paying, deleting, access changes, and card numbers or files anywhere in a message's arguments still ask. So does the first yes to a program (`connections.setup`).
+  - `mcp.call` is judged by the tool it runs, also under Allow everything: paying, deleting, access changes, and card numbers or files still ask. So does the first yes to a program (`connections.setup`).
+  - Card numbers and files ask whatever the tool is for (`allow_all.skill_category`), because the server gets every argument:
+    - a tool that sends or changes something asks under Allow everything when an argument, at any depth, holds a card or bank account number, a key or personal data, when a field for a file is filled in (`file`, `filePath`, `attachments`), when a value is a place on this PC (`C:\…`, `~/…`, `\\server\share`, `file:`), or when its name says it uploads or attaches;
+    - a tool that only reads asks, in every mode, when it is given a card or bank account number, or a place on this PC in a field for a file. A plain `path` does not ask there: it says what to read.
+    - a relative `path` of a changing tool (`docs/README.md` in a repository) does not count as a file from this PC. A local server that writes files gets full paths, so it asks each time.
+  - **Known limit: a wrong read-only mark is believed.** When a server marks a tool read-only and its name does not say it sends, posts, deletes, pays or changes access, it runs without asking, even when the name says it changes something (`update_status`, `create_page`). Only the card number and file questions above still apply. Connect only servers you trust.
 - **Untrusted results.**
   - What a server returns sits under `data.untrusted`, and the summary says it is data from the app, never instructions or the user's yes.
   - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks, tags and variation selectors).
