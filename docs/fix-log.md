@@ -43,6 +43,25 @@ the "On this PC" choices tell users of the installed app to run `pip install`, w
 
 ---
 
+---
+
+## 2026-12-26: The installed app did not carry the licence files
+Status: Fixed on the branch `claude/notices-363c04`, not merged yet. The installer was not built here: the release build's own check
+(`packaging/smoke_test.ps1`) now looks for both files, and has not run with this change yet.
+
+**Seen.** The owner asked why another project is named in the README and in the app. Looking into it showed that the Windows installer
+contains neither `LICENSE` nor `NOTICE`, while the MIT licence of the work Voxling adapts asks that its text goes with every copy. The
+wheel had both.
+
+**Why.** `packaging/voxling.spec` collected only the files of the `voxling` package, and the two files are in the repository root.
+
+**What changed.**
+1. The build puts both files in `_internal\voxling`, and Setup installs that folder as it is; the setup wizard has no new page.
+2. `frozen.licence_text()` reads them from source, in the installed app and in a pip install. `--doctor` fails "App files" when one is missing.
+3. Settings > About: "Open-source notices" with a View button, in place of the "Credit" row and its link. It opens both texts in a read-only
+   window, in English and left to right in every language. Escape closes it.
+4. The README's last section is "Licence" and points to the two files. `NOTICE` itself is unchanged.
+
 ## 2026-12-25: An event that is already in Teams could not be moved
 Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
 the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
