@@ -30,7 +30,7 @@ from tests.test_calendar_check import WORDS, at, clicks_on  # noqa: F401
 from tests.test_calendar_events import zone
 from voxling.core.config import Settings
 from voxling.core.types import Element
-from voxling.skills import browsers, events, office
+from voxling.skills import browsers, events, office, teams_guests
 from voxling.skills import calendar_change as ch
 from voxling.skills import calendar_check as cc
 from voxling.skills import event_form as ef
@@ -405,6 +405,7 @@ class Desk:
     def __init__(self, app: App, monkeypatch, *, front=None, others=()) -> None:
         self.app, self.asked, self.opened_in_teams = app, [], []
         monkeypatch.setattr(ch, "HANDS", lambda: app)
+        monkeypatch.setattr(teams_guests, "HANDS", lambda: app)
         monkeypatch.setattr(cc, "READER", lambda: app)
         monkeypatch.setattr(events.browsers, "WINDOWS", lambda: [*app.list(), *others])
         monkeypatch.setattr(events, "FRONT", lambda: front or app.list()[0])

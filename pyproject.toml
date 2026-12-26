@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voxling"
-version = "0.6.0"
+version = "0.6.1"
 description = "Voxling: an open-source voice and screen agent for Windows, with a macOS preview. Say it, and it is done."
 readme = "README.md"
 license = "MIT"
@@ -75,7 +75,8 @@ connections = []
 dev = ["pytest>=8.0"]
 
 [project.urls]
-Homepage = "https://github.com/zeyadmothafar/Voxling"
+Homepage = "https://voxling.app"
+Repository = "https://github.com/zeyadmothafar/Voxling"
 Issues = "https://github.com/zeyadmothafar/Voxling/issues"
 
 [project.scripts]

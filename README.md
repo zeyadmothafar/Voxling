@@ -8,6 +8,8 @@
 
 **Tell your PC what to do. Voxling sees the screen and does it.**
 
+Website: [voxling.app](https://voxling.app)
+
 [![Tests](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)
@@ -65,19 +67,20 @@ You need:
 
 ### Download for Windows
 
-> **The first release is still being prepared.** There is no download on the
-> [releases page](https://github.com/zeyadmothafar/Voxling/releases) yet. Until
-> there is, use [Run from source](#run-from-source).
-
-When it is out:
-
 1. Download **Voxling-Setup-*version*.exe** from the
-   [latest release](https://github.com/zeyadmothafar/Voxling/releases/latest).
+   [latest release](https://github.com/zeyadmothafar/Voxling/releases/latest),
+   or from [voxling.app](https://voxling.app).
 2. Open it. The installer is not signed yet, so Windows may say **"Windows
    protected your PC"**. Choose **More info**, then **Run anyway**.
 3. Choose **Install**. Voxling installs for you only and never asks for
    administrator rights.
 4. Voxling starts and opens its setup. Later, start it from the Start menu.
+
+**Mac (preview):** the same release has two disk images, one for Apple Silicon
+and one for Intel. Their automated tests pass, but nobody has used the Mac
+version on a real Mac yet, it is not signed by Apple (open it through **System
+Settings > Privacy & Security > Open Anyway**), and it does not have every
+Windows feature.
 
 ### Run from source
 
