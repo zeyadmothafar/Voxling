@@ -55,7 +55,6 @@ draft releases only.
   one page or action you may not use no longer asks you to sign in again; another
   page can no longer end a sign-in under way; more kinds of hidden text are
   removed from what apps send.
-### Fixed
 
 - **A job of several steps stays with the service you chose.** In a conversation,
   a request such as "count the PDFs in Downloads and put the number in a note"
