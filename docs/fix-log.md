@@ -13,6 +13,31 @@ updated.
 
 ---
 
+## 2026-12-26: The app did not know the first days of a new plan
+Status: Fixed. On branch `claude/first-days-app`, not merged yet. The 50 test files that use the changed code: 3,403 passed, none failed. The whole
+suite was not run. Not tried in the running app with a real plan.
+
+**Seen.** In the first days of a new Voxling plan a part of the month's allowance can be used, and the rest opens after them. The app had no
+words for that. Someone who used that part up would have read that the account was out of credit, or, in a conversation, that the connection
+was lost.
+
+**Why.** The app has its own sentence for each answer of Voxling's service, and this one was new to it.
+
+**What changed.**
+1. A refused request and a conversation that ends say: "You have used as much of your Voxling plan as you can in its first days. The rest opens
+   on 29 December 2026 at 15:05." The time is this PC's own. Neither is tried again.
+2. A conversation that ends does not carry the time, so the app takes it from the plan's state it holds. When it holds none, the sentence points
+   to Settings > Your key.
+3. Settings > Your key, Settings > Spending and the plan's window say how much can be used for now and when the rest opens.
+4. The panel has a strip for it while that part is used up. It goes away by itself when the rest opens.
+5. A refused picture has a sentence of its own, because pictures stop a little before the rest does.
+6. All of it in the five languages.
+
+**Good to know.** For a plan without such days every sentence is the one it was; a test holds that.
+
+**Left open.** Near the end of a month's allowance a refused picture still says "You have used all of this month's Voxling allowance", also when
+a little of it is left.
+
 ## 2026-12-26: "Voice input: no" in the README, and hold-to-talk could not use an OpenRouter key
 Status: Fixed. Merged into `main` on 26 Dec with the other change of that day; the whole suite on the merged code: 17,501 passed, 56 skipped, 3 failed under load (real-window sizes and Start-Process), and those two files pass alone. 16 test files (voice, Settings, setup, translations, keys, private mode): 1,111 passed, none failed. The whole suite was not run. NOT tried with a real OpenRouter key: the request
 follows OpenRouter's own page on speech to text, read on 26 December, which takes OpenAI's upload form and names `openai/whisper-large-v3`.

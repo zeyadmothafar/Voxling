@@ -11,6 +11,14 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **Voxling says what you can use in the first days of a new plan.** In those
+  days a part of the month's allowance is available, and the rest opens after
+  them. Settings > Your key and your plan's page show how much you can use for
+  now, and the day and time the rest opens, on your PC's clock. If you use that
+  part up, the panel and the conversation say so in plain words.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added
