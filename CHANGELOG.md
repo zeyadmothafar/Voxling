@@ -23,8 +23,8 @@ draft releases only.
 
 - **Voxling itself asks aloud before the riskiest steps.** In a conversation,
   before a command, an install, a payment, a password or something private,
-  Voxling now reads out what will happen, in a Windows voice of this PC and in
-  fixed words. Your spoken yes counts only after that. When the text is too long
+  Voxling now says in a few words what will happen ("Permission needed: Run
+  ipconfig. Shall I?"), in a Windows voice of this PC. Your spoken yes counts only after that. When the text is too long
   to read out, or the PC has no voice for it, press Allow on the card. A no
   counts at any time.
 - **Allow everything still asks before installing or removing programs and
@@ -36,8 +36,8 @@ draft releases only.
 - **Starting a program from File Explorer asks first.** A double-click, Enter,
   Open in the menu, or a path typed or pasted in Explorer, Run or Start asks when
   it would start a program or script, or when Voxling can't tell. It looks at the
-  file itself, since Explorer hides extensions. Folders and documents open as
-  before.
+  file itself, since Explorer hides extensions. Folders, documents and shortcuts
+  to installed apps open as before.
 - **A yes counts only when Voxling knows you said it after the question.** If it
   can't tell, it asks once more.
 - **A web address that would carry away what Voxling read asks first,** unless

@@ -1039,7 +1039,41 @@ def _resolved_verdict(resolved: tuple[str, ...], link: str) -> Verdict | None:
 
 # --------------------------------------------------------------------------- a double-click or Enter that opens a file
 
-RUNS, PLAIN = "runs", "plain"  # what a step opens: a program or script; a folder, or a file that opens in its app
+# What a step opens: a program or script; an installer; a folder, a file that opens in its app, or an installed app.
+RUNS, INSTALLER, PLAIN = "runs", "installer", "plain"
+_LOOSE_FOLDER = re.compile(r"\\(?:downloads|temp|tmp|inetcache|temporary internet files)\\", re.I)
+_PLAIN_ARGUMENTS = re.compile(r"""\s*(?:--profile-directory=(?:"[\w ]*"|\w+)|"--profile-directory=[\w ]*")?\s*""")
+
+
+def _program_path(path: str) -> str:
+    return ntpath.normcase(ntpath.normpath(os.path.expandvars(str(path or "").strip().strip('"'))))
+
+
+def shortcut_opens(name: str, link: str, target: str, arguments: str = "", *, by_name: tuple[str, str] | None = None,
+                   programs: tuple[str, ...] = ()) -> str | None:
+    """What opening the shortcut file ``link`` (shown as ``name``) starts, from what it points to.
+
+    An installed app is ``PLAIN``: ``open`` with its name starts the same thing without a question. It is one when that
+    is so (``by_name``: the program and arguments that name starts), or when it is a program in ``programs``, the folders
+    only an administrator can write to, started with nothing that says what to run or load. A shell, a script, an
+    installer, a program anywhere else and one in Downloads or a temp folder are not; None: it cannot be told."""
+    if not str(target or "").strip() or opens_remote(target):
+        return None
+    if _resolved_verdict(("shortcut", link, name), target) is not None:
+        return RUNS
+    if _allow_all.installs(ntpath.basename(target)):
+        return INSTALLER
+    path = _program_path(target)
+    if not path.endswith((".exe", ".com")):
+        return RUNS if runs_when_opened(path) else PLAIN
+    if _LOOSE_FOLDER.search(path) or not ntpath.isabs(path):
+        return RUNS
+    if by_name and by_name[0] and (_program_path(by_name[0]), by_name[1].strip()) == (path, str(arguments or "").strip()):
+        return PLAIN
+    inside = any(p and path.startswith(_program_path(p) + "\\") for p in programs)
+    return PLAIN if inside and _PLAIN_ARGUMENTS.fullmatch(str(arguments or "")) else RUNS
+
+
 _ROWS = frozenset({"row", "cell"})
 _OPENS_ONE = re.compile(r"[\\/]|^[a-z]:|^%[^%]+%", re.I)  # a typed line that is a path, not a name to search for
 # The menu and toolbar items of a file manager that open what is selected, and those that always run it.
@@ -1159,7 +1193,7 @@ class _Seen:
     link: str = ""  # the program a resolved Start Menu shortcut starts
     terminal: bool = False  # the focused control is a terminal's input (``terminal_reason``)
     page: tuple[Element, ...] | None = None  # the controls of the window as last read (``guest_field``)
-    opens: str | None = None  # what the shell found the step's ``opening`` to be: RUNS, PLAIN, or None (cannot tell)
+    opens: str | None = None  # what the shell found the step's ``opening`` to be: RUNS, INSTALLER, PLAIN, or None
 
 
 class SafetyGate:
@@ -1293,7 +1327,7 @@ class SafetyGate:
                 return _allow_all.CREDENTIALS  # opening a share sends your Windows sign-in to that computer
             found = opening(cmd, seen.element, seen.window, seen.recent_text, seen.held, seen.terminal)
             targets = [cmd.text] if cmd.verb == "open" else list(found.texts) if found is not None else []
-            return _allow_all.INSTALLS if any(_allow_all.installs(t) for t in targets) else ""
+            return _allow_all.INSTALLS if seen.opens == INSTALLER or any(_allow_all.installs(t) for t in targets) else ""
         return _allow_all.UNCLEAR
 
     def _protected_area(self, cmd: Command, seen: _Seen, target: WindowInfo | None) -> str:
@@ -1430,7 +1464,8 @@ class SafetyGate:
         return self._opening(cmd, seen) or verdict if verdict.decision == "allow" else verdict
 
     def _opening(self, cmd: Command, seen: _Seen) -> Verdict | None:
-        """A double-click, Enter or "Open" that starts a program, or that may: judged like ``open`` with its path."""
+        """A double-click, Enter or "Open" that starts a program, or that may: judged like ``open`` with its path, and
+        a shortcut like ``open`` with the app's name (``shortcut_opens``)."""
         found = opening(cmd, seen.element, seen.window, seen.recent_text, seen.held, seen.terminal)
         if found is None:
             return None
@@ -1449,7 +1484,7 @@ class SafetyGate:
             path = next((t for t in found.texts if _OPENS_ONE.search(t) and not _scheme(t)), "")
             bare = app in FILE_MANAGERS and not _is_run_dialog(seen.window) and \
                 any(runs_when_opened(t) for t in found.texts)  # a file of the folder shown
-            if seen.opens == RUNS or bare or any(_OPENS_ONE.search(t) and runs_when_opened(t) for t in found.texts):
+            if seen.opens in (RUNS, INSTALLER) or bare or any(_OPENS_ONE.search(t) and runs_when_opened(t) for t in found.texts):
                 return Verdict("confirm", runs, "system")
             if path and seen.opens is None:
                 return Verdict("confirm", fmt(_OPEN_ROW_UNKNOWN, name=_short(path)), "system")
@@ -1460,8 +1495,8 @@ class SafetyGate:
         if seen.opens is None and shown and app != "explorer" and _DOC_EXTENSION.search(shown):
             return None  # the other file managers show the real extension; Explorer hides it
         if found.how == "selected":
-            return Verdict("confirm", _OPEN_SELECTED_RUNS if seen.opens == RUNS else _OPEN_SELECTED_UNKNOWN, "system")
-        if seen.opens == RUNS or runs_when_opened(shown):
+            return Verdict("confirm", _OPEN_SELECTED_RUNS if seen.opens in (RUNS, INSTALLER) else _OPEN_SELECTED_UNKNOWN, "system")
+        if seen.opens in (RUNS, INSTALLER) or runs_when_opened(shown):
             return Verdict("confirm", runs, "system")
         return Verdict("confirm", fmt(_OPEN_ROW_UNKNOWN, name=name), "system")
 

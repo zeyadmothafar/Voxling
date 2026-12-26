@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
+from voxling.core import allow_all
 from voxling.core.guest_card import SPOKEN_S
 from voxling.core.text import N_
 
@@ -23,16 +25,12 @@ _FROM_RISK = {"system": "command", "pay": "pay", "credentials": "credentials", "
               "command": "command", "install": "install"}  # the safety gate's words for a step on the screen
 _FROM_FACTS = {"pay": "pay", "secret": "credentials"}  # a connected app's tool (``connections.policy.classify``)
 
-LEADS = {
-    "command": N_("Voxling needs your permission for something that runs on this PC."),  # tr: said aloud by Voxling, then what runs
-    "install": N_("Voxling needs your permission to change the programs on this PC."),  # tr: said aloud by Voxling, then which program
-    "pay": N_("Voxling needs your permission to pay for or order something."),  # tr: said aloud by Voxling, then what
-    "credentials": N_("Voxling needs your permission to use a password or sign you in."),  # tr: said aloud by Voxling, then the step
-    "privacy": N_("Voxling needs your permission to read or send something private."),  # tr: said aloud by Voxling, then what
-}
-TAIL = N_("Do you want this?")  # tr: said aloud by Voxling at the end of its question; never use a word that means yes here
-TOO_LONG = N_("The rest is too long to read out. Read it on the card, and press Allow there if you want this.")  # tr: said aloud by Voxling; Allow is the button on the question card
+LEAD = N_("Permission needed:")  # tr: said aloud by Voxling, then what it wants to do; as short as it can be
+# Not "Allow?": a microphone that hears it writes "Allow", which is a yes.
+TAIL = N_("Shall I?")  # tr: said aloud by Voxling at the end of its question; as short as it can be, and never a word that means yes
+TOO_LONG = N_("This is too long to read out. Read the card, and press Allow there if you want it.")  # tr: said aloud by Voxling; Allow is the button on the question card
 PRESS_ALLOW = N_("Voxling cannot take a spoken answer for this one. Read the card on the screen, and press Allow there if you want this.")  # tr: said aloud; Allow is the button on the question card
+_QUOTED = re.compile("[\"\u201c\u00ab]\\s*(.+?)\\s*[\"\u201d\u00bb]")
 
 SPOKEN_MAX = 330  # characters of what will happen that are read out; more is read on the card
 SAY_MAX = 3  # the question is said so many times at most, then only a click counts
@@ -51,22 +49,37 @@ def guarded_kind(request: dict, facts: Any = None) -> str:
     return kind if kind in GUARDED else ""
 
 
+def _facts(request: dict, say: Callable[[str], str]) -> list[str]:
+    """What will happen, as short as it can truly be said: the skill's own short form (``Risk.spoken``), else the card's
+    title and its reason. A reason that names the thing itself is enough without the title ('"invoice" is a program or
+    script file, and opening it runs it.'), and why a setting did not skip the question is only on the card."""
+    if request.get("say"):
+        return [say(request["say"])]
+    title = str(say(request.get("title") or ""))
+    why = "" if request.get("by_model") else str(say(request.get("detail") or ""))
+    for note in (*allow_all.NOTES.values(), *allow_all.OFF_NOTES.values()):
+        why = why.replace(str(say(note)), "")
+    named = _QUOTED.search(title)
+    if named and why.strip() and named.group(1) in why:
+        return [why]
+    return [p for p in (title, why) if p.strip()]
+
+
 def words(request: dict, kind: str) -> tuple[list[tuple[str, str, str]], bool]:
     """([(language, what will happen, the closing question)], whether a spoken answer can count): in the interface
     language, then in English for a PC without a voice for it. Built from the card, never from the model's words."""
     from voxling.ui.i18n import current, tr
 
-    title, why = request.get("title") or "", "" if request.get("by_model") else request.get("detail") or ""
-    whole = not request.get("cut") and len(f"{title} {why}") <= SPOKEN_MAX and "\u2026" not in f"{title}{why}" \
-        and bool(str(title).strip())
+    shown = str(request.get("title") or "")
+    whole = not request.get("cut") and bool(shown.strip()) and "\u2026" not in f"{shown}{request.get('detail') or ''}" \
+        and len(" ".join(_facts(request, str))) <= SPOKEN_MAX
     out = []
     for lang, say in ((current(), tr), ("en", str)):
         if any(lang == had for had, _f, _t in out):
             continue
-        parts = [say(LEADS[kind])]
-        if whole:
-            parts += [say(p) for p in ((why,) if kind == "install" and why else (title, why)) if str(p).strip()]
-        facts = " ".join(" ".join(str(p).split()).rstrip(". ") + "." for p in parts)
+        facts = say(LEAD)
+        for part in _facts(request, say) if whole else ():
+            facts += " " + " ".join(part.split()).rstrip(". ") + "."
         out.append((lang, facts, say(TAIL) if whole else say(TOO_LONG)))
     return out, whole
 

@@ -20,9 +20,10 @@ Status: Fixed on the branch `claude/festive-wozniak-f9de7a`; not tried in a real
 
 **What changed.** One part per finding; `tests/test_asks_first.py` has a section for each.
 1. **Programs started from Explorer.** The gate read only a row's name. It now asks the shell what the row, the selection or the typed
-   line really is (`win/what_opens.py`), and asks the user when that is a program or can't be told.
+   line really is (`win/what_opens.py`), and asks the user when that is a program or can't be told. A shortcut is judged by what it
+   points to (`core.safety.shortcut_opens`): one to an installed app doesn't ask, as `open` with the app's name doesn't.
 2. **The spoken yes.** The model could raise a command and ask "Shall I carry on?". For the riskiest kinds the app now says itself what
-   will happen, and only a yes begun after that counts (`brain/live/app_voice.py`). "Unknown" timing is no yes for any question.
+   will happen, and only a yes begun after that counts (`brain/live/app_voice.py`): about 4 s for a short command, 6 to 7 s for an install. "Unknown" timing is no yes for any question.
 3. **Text leaving in a web address.** `core/addresses.py` compares an address with what was read, what was said and what was found.
 4. **A copied password read back.** Voxling's own copy is exempt only when Voxling set the text, or the control, window and text name no
    secret.

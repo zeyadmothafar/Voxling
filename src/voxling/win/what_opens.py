@@ -2,7 +2,7 @@
 
 Explorer hides the extensions of known file types by default, so a row named "invoice" (or "invoice.pdf") may be a
 program. The gate (``core.safety.opening``) must not trust the name: this looks at the folder the window shows and at
-the files of that name in it. Everything here only reads, and "cannot tell" is ``None``: the gate then asks.
+the files of that name in it, and at what a shortcut points to. Everything here only reads, and "cannot tell" is ``None``: the gate then asks.
 """
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
-from ..core.safety import PLAIN, RUNS, runs_when_opened
+from ..core.allow_all import installs
+from ..core.safety import INSTALLER, PLAIN, RUNS, runs_when_opened, shortcut_opens
 
 log = logging.getLogger("voxling.win.what_opens")
 
@@ -23,13 +24,45 @@ MAX_ITEMS = 500
 _IMPLIED = (".exe", ".com", ".bat", ".cmd")  # what Windows adds to a typed name that has no extension
 
 
-def kind_of_path(path: str) -> str | None:
+Link = Callable[[str, str], "str | None"]  # (the name shown, a .lnk file) -> what it opens
+
+
+def program_folders() -> tuple[str, ...]:
+    """Where installed programs are and only an administrator can write."""
+    return tuple(p for p in (os.environ.get(n, "") for n in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")) if p)
+
+
+def kind_of_link(name: str, link: str, parts: Callable[[str], tuple[str, str]],
+                 by_name: Callable[[str], "tuple[str, str] | None"]) -> str | None:
+    """Of a shortcut file: what it points to (``parts``), read like ``open`` with its name (``by_name``)."""
+    target, arguments = parts(link)
+    kind = shortcut_opens(name, link, target, arguments, by_name=by_name(name), programs=program_folders())
+    if kind == PLAIN and not os.path.exists(os.path.expandvars(target)):
+        return None  # (never looked at on another computer: ``shortcut_opens`` cannot tell those)
+    return kind
+
+
+def _kind_of_file(shown: str, path: str, link: Link | None) -> str | None:
+    if link is not None and path.casefold().endswith(".lnk"):
+        return link(shown, path)
+    if not runs_when_opened(path):
+        return PLAIN
+    return INSTALLER if installs(os.path.basename(path)) else RUNS
+
+
+def _all(kinds: Iterable[str | None]) -> str | None:
+    """Several files that may be the one: the worst of them."""
+    found = set(kinds)
+    return next((k for k in (INSTALLER, RUNS) if k in found), PLAIN if found == {PLAIN} else None)
+
+
+def kind_of_path(path: str, link: Link | None = None) -> str | None:
     """Of a full path: a folder or a file that opens in its app, a program or script, or None when there is nothing."""
     try:
         if os.path.isdir(path):
             return PLAIN
         if os.path.isfile(path):
-            return RUNS if runs_when_opened(path) else PLAIN
+            return _kind_of_file(os.path.splitext(os.path.basename(path))[0], path, link)
         if any(os.path.isfile(path + ext) for ext in _IMPLIED):
             return RUNS
     except (OSError, ValueError):
@@ -37,12 +70,12 @@ def kind_of_path(path: str) -> str | None:
     return None
 
 
-def kind_in_folders(folders: Iterable[Path | str], shown: str) -> str | None:
+def kind_in_folders(folders: Iterable[Path | str], shown: str, link: Link | None = None) -> str | None:
     """Of the item a window shows as ``shown``: every file whose name is that, with its extension or without it."""
     want = shown.strip().casefold()
     if not want:
         return None
-    found: str | None = None
+    found: list[str | None] = []
     for folder in folders:
         try:
             with os.scandir(folder) as entries:
@@ -52,12 +85,10 @@ def kind_in_folders(folders: Iterable[Path | str], shown: str) -> str | None:
                     name = entry.name.casefold()
                     if name != want and os.path.splitext(name)[0] != want:
                         continue
-                    if not entry.is_dir() and runs_when_opened(entry.name):
-                        return RUNS
-                    found = PLAIN
+                    found.append(PLAIN if entry.is_dir() else _kind_of_file(shown.strip(), entry.path, link))
         except (OSError, ValueError):
             return None
-    return found
+    return _all(found)
 
 
 def kind_of_line(line: str, folders: Iterable[Path | str] = ()) -> str | None:
@@ -74,17 +105,11 @@ def kind_of_line(line: str, folders: Iterable[Path | str] = ()) -> str | None:
     return None
 
 
-def kind_among(items: Iterable[tuple[str, str, bool]], shown: str) -> str | None:
+def kind_among(items: Iterable[tuple[str, str, bool]], shown: str, link: Link | None = None) -> str | None:
     """The same among a shell folder's (name shown, path, is a folder), for places that are no folder on the disk."""
     want = shown.strip().casefold()
-    found: str | None = None
-    for name, path, folder in items:
-        if name.strip().casefold() != want or not want:
-            continue
-        if not folder and runs_when_opened(path):
-            return RUNS
-        found = PLAIN
-    return found
+    return _all(PLAIN if folder else _kind_of_file(shown.strip(), path, link) for name, path, folder in items
+                if want and name.strip().casefold() == want)
 
 
 def _is_desktop(hwnd: int) -> bool:
@@ -129,8 +154,8 @@ def _look(hwnd: int, how: str) -> tuple[list[Path], list[tuple[str, str, bool]],
     return [], [], []
 
 
-def what_opens(window: Any, how: str, texts: tuple[str, ...]) -> str | None:
-    """``core.safety.RUNS``, ``PLAIN`` or None (cannot tell) for an ``Opening`` of the gate in ``window``."""
+def what_opens(window: Any, how: str, texts: tuple[str, ...], link: Link | None = None) -> str | None:
+    """``core.safety.RUNS``, ``INSTALLER``, ``PLAIN`` or None (cannot tell) for an ``Opening`` of the gate in ``window``."""
     if sys.platform != "win32" or how not in ("row", "selected", "line"):
         return None
     app = str(getattr(window, "app", "") or "").casefold().removesuffix(".exe")
@@ -150,13 +175,13 @@ def what_opens(window: Any, how: str, texts: tuple[str, ...]) -> str | None:
             kinds = {kind_of_line(t, folders) for t in texts}
         elif how == "row":
             name = texts[0] if texts else ""
-            kinds = {kind_in_folders(folders, name) if folders else kind_among(items, name)}
+            kinds = {kind_in_folders(folders, name, link) if folders else kind_among(items, name, link)}
         else:
-            kinds = {PLAIN if p.startswith("::") else kind_of_path(p) for p in selected}
-        return RUNS if RUNS in kinds else PLAIN if kinds == {PLAIN} else None
+            kinds = {PLAIN if p.startswith("::") else kind_of_path(p, link) for p in selected}
+        return _all(kinds)
     except Exception:  # noqa: BLE001 - "cannot tell": the gate asks
         log.debug("looking up what a step opens failed", exc_info=True)
         return None
 
 
-__all__ = ["kind_among", "kind_in_folders", "kind_of_line", "kind_of_path", "what_opens"]
+__all__ = ["kind_among", "kind_in_folders", "kind_of_line", "kind_of_link", "kind_of_path", "what_opens"]

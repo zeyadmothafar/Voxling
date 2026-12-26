@@ -82,8 +82,7 @@ from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, 
 
 log = logging.getLogger("voxling.live")
 
-ASK_QUIET_S = 4.0  # so long at most the app's own question waits for a sentence of the model's that is being said
-ASK_QUIET_MAX_S = 20.0  # ... and for the answer to what the user asked about it
+ASK_QUIET_MAX_S = 20.0  # so long at most the app's own question waits for the user to stop, or for an answer to them
 TICK_S = 0.05  # levels about 20 times a second
 IDLE_FRAME_S = 3.0  # one frame every 3 s when nothing is happening
 RECENT_TOOL_S = 4.0  # frames stay fast this long after a tool ran
@@ -4312,11 +4311,13 @@ class LiveSession:
         lines, whole = app_voice.words(pc.request, pc.guarded)
         making = asyncio.ensure_future(voice.render(lines))
         try:
-            # What the model was saying ends first, for a moment only; an answer to the user's own question ends whole.
-            end = self.clock() + (ASK_QUIET_S if pc.told < 2 else ASK_QUIET_MAX_S)
+            # The user is never talked over. What the model was saying stops as soon as the app's own words are ready; said
+            # again, the question lets it end first: that is the answer to what the user asked about the step.
+            again = pc.told > 1
+            end = self.clock() + ASK_QUIET_MAX_S
             while self._running and not pc.decision.done() and self.clock() < end and (
-                    self._speaker_has_audio() or self._talking(quiet=True) or self._in_line.strip()
-                    or self._model_turn_open and not pc.mute):
+                    self._talking(quiet=True) or self._in_line.strip()
+                    or again and (self._speaker_has_audio() or self._model_turn_open and not pc.mute)):
                 await asyncio.sleep(TICK_S)
             made = await making
         finally:
