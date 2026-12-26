@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-27
+
 ### Added
 
 - **A cancelled plan says when it ends.** Settings > Your key and your plan's
