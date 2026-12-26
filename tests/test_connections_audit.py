@@ -249,3 +249,102 @@ REAL_TOOLS = [
 def test_the_ready_made_apps_tools_keep_their_verdicts(server, app, read_only, kind, names):
     got = {n: policy.classify(ToolFacts(server=server, app=app, name=n, read_only=read_only)) for n in names.split()}
     assert {n: k for n, k in got.items() if k != kind} == {}
+
+
+# --------------------------------------------------------------------------- 3. an app comes back after an offline spell
+
+@pytest.fixture
+def app_server(monkeypatch):
+    """(stand-in server, manager), switched on and signed in; not started yet."""
+    from tests.test_connections import FakeServer
+    from voxling.connections.store import ConnectionsConfig, Vault
+    from voxling.win.credentials import MemorySecretStore
+
+    server, secrets = FakeServer(), MemorySecretStore()
+    Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
+    mgr = M.ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+    M.install(mgr)
+    yield server, mgr
+    M.install(None)
+    mgr.shutdown()
+
+
+def state_is(mgr, state):
+    from tests.test_connections import wait_for
+
+    return wait_for(lambda: mgr.status("notion").state == state)
+
+
+def search():
+    return run(SkillRunner(Settings()).call("mcp.notion.search", {"query": "a"}, mode="background"))
+
+
+def test_a_call_brings_back_an_app_that_could_not_be_reached(app_server):
+    server, mgr = app_server
+    mgr.start()
+    assert state_is(mgr, M.CONNECTED)
+    server.fail_opens = 99  # offline: the connection drops and every try fails
+    mgr.connect("notion").result(5)
+    assert state_is(mgr, M.ERROR)
+    assert "search" in {t.name for t in mgr.known_tools()} and mgr.connected_tools() == []
+    out = search()
+    assert not out["ok"] and out["data"]["problem"] == "not_connected"  # still offline: said plainly
+    assert state_is(mgr, M.ERROR)
+    server.fail_opens = 0
+    out = search()
+    assert out["ok"] and mgr.status("notion").state == M.CONNECTED
+
+
+def test_started_offline_a_call_connects_and_runs(app_server):
+    server, mgr = app_server
+    server.fail_opens = 99
+    mgr.start()
+    assert state_is(mgr, M.ERROR)
+    assert search()["status"] == "unknown"
+    assert state_is(mgr, M.ERROR)
+    server.fail_opens = 0
+    opens = server.opens
+    out = run(SkillRunner(Settings(mode="dry-run")).call("mcp.notion.search", {"query": "a"}, mode="dry-run"))
+    assert out["status"] == "unknown" and server.opens == opens  # Practice never calls a server
+    assert search()["ok"]
+
+
+@pytest.mark.parametrize("local_only", [False, True])
+def test_it_keeps_trying_slowly_but_not_in_private_mode(app_server, monkeypatch, local_only):
+    import time
+
+    from voxling.core import private
+
+    monkeypatch.setattr(M, "SLOW_RETRY_S", 0.05)
+    server, mgr = app_server
+    server.fail_opens = 6
+    seen = []
+    mgr.on_change(lambda: seen.append(mgr.status("notion").state))
+    monkeypatch.setattr(private, "local_only", lambda: local_only)
+    mgr.start()
+    if local_only:
+        assert state_is(mgr, M.ERROR)
+        opens = server.opens
+        time.sleep(0.4)
+        assert server.opens == opens
+        return
+    assert state_is(mgr, M.CONNECTED) and server.opens == 7
+    after = seen[seen.index(M.ERROR):]
+    assert set(after) == {M.ERROR, M.CONNECTED}  # the page keeps saying what is wrong meanwhile
+
+
+def test_a_changed_server_does_not_keep_the_old_ones_tools(app_server):
+    from voxling.connections.catalog import ServerSpec
+
+    server, mgr = app_server
+    mgr.config.allow_own = True
+    mgr.config.own = [ServerSpec("mine", "Mine", url="https://a.example/mcp", auth="none", curated=False)]
+    mgr.config.enabled = {"mine": True}
+    mgr.start()
+    from tests.test_connections import wait_for
+
+    assert wait_for(lambda: mgr.status("mine").state == M.CONNECTED)
+    mgr.config.own = [ServerSpec("mine", "Mine", url="https://b.example/mcp", auth="none", curated=False)]
+    server.fail_opens = 99
+    mgr.connect("mine").result(5)
+    assert mgr.known_tools() == []

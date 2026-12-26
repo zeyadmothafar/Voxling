@@ -1601,6 +1601,9 @@ class SkillRunner:
             return self._refuse(name, "-", OFF, "Background skills are turned off in Settings > Safety. "
                                 "Do it on the screen instead, or tell the user they can turn them on.", OFF_ERROR)
         skill = self._skill(name)
+        if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None \
+                and mode in ("background", "drive") and await _reach_app(name.split(".")[1]):
+            skill = self._skill(name)
         if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None:
             from ..connections.skills import NOT_CONNECTED
 
@@ -2771,6 +2774,18 @@ def _connected_skills() -> dict[str, Skill]:
     except Exception as exc:  # noqa: BLE001 - connections must never take the built-in skills down
         log.warning("connected apps' tools could not be listed: %s", type(exc).__name__)
         return {}
+
+
+async def _reach_app(app: str) -> bool:
+    """A connected app Voxling could not reach since it started, so its tools are not known: one try now."""
+    try:
+        from ..connections.manager import current
+
+        reach = getattr(current(), "reach", None)
+        return bool(await reach(app)) if callable(reach) else False
+    except Exception as exc:  # noqa: BLE001 - it stays "not connected"
+        log.warning("connecting an app for a call failed: %s", type(exc).__name__)
+        return False
 
 
 def short_result(out: dict, limit: int | None = None) -> str:
