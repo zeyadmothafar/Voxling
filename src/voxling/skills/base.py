@@ -73,6 +73,9 @@ class Risk:
     # "Ask before risky actions" skips only "files" and "system" (runner.SKIPPABLE_KINDS): anything
     # that runs code, ends work unsaved or reaches private areas must use another kind.
     kind: str = ""
+    # The question in the fewest true words, for the voice that asks it (``brain.live.app_voice``): "Run ipconfig." The
+    # card shows ``reason``. "" where the title and the reason are read out.
+    spoken: str = ""
 
     @staticmethod
     def safe() -> "Risk":
@@ -155,7 +158,8 @@ def voxling_folders() -> list[tuple[Path, bool]]:
     override = home_env()
     if override:
         home = Path(override)
-        return [(home / "data", True), (home / "settings.json", False), (home / "ui_state.json", False)]
+        return [(home / "data", True), (home / "settings.json", False), (home / "ui_state.json", False),
+                (home / "connections.json", False), (home / "apps", True)]
     # The folders of the app's old names (Vayke, Amrak) too: one left behind by the move still holds the data.
     names = (APP_NAME, *LEGACY_APP_NAMES)
     return [(roaming_root() / n, True) for n in names] + [(local_root() / n, True) for n in names]
@@ -417,7 +421,7 @@ SKILL_MODULES: tuple[str, ...] = (
     "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
+NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
                                      "counted", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate",
                                      "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",

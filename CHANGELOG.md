@@ -19,7 +19,156 @@ draft releases only.
   pages in Word, Safari tabs and pages to Word, in five languages, with a Gemini,
   OpenAI or Voxling key. A cough does not end an answer there either. It does
   less than the Windows version, and nobody has tried this version on a real Mac
-  yet. `docs/macos-preview.md` lists what works.
+  yet. It does not paint over password fields, password managers or banking apps
+  in pictures of the screen: close them before you share the screen.
+  `docs/macos-preview.md` lists what works.
+
+## [0.6.3] - 2026-12-26
+
+### Added
+
+- **Voxling says what you can use in the first days of a new plan.** In those
+  days a part of the month's allowance is available, and the rest opens after
+  them. Settings > Your key and your plan's page show how much you can use for
+  now, and the day and time the rest opens, on your PC's clock. If you use that
+  part up, the panel and the conversation say so in plain words.
+
+### Changed
+
+- **Asking an AI app about a file asks you first.** ChatGPT (Codex), Claude, Grok
+  Build and Antigravity can read files on your PC and send what they read to their
+  own online service. Voxling now asks before a question that names a file or
+  folder, and before a question to an app you did not ask for by name, also with
+  Allow everything on. A ready-made app whose arguments or folder you changed asks
+  each time.
+- **More actions of connected apps ask first.** An action counts as reading only
+  when its own name says so: `run_query`, `mark_read` or `search_and_replace` now
+  ask, and one that finds or shows passwords, keys or tokens is refused. The
+  question shows the action's real name beside the title the app gave it.
+
+### Fixed
+
+- **Allow everything keeps its promises for connected apps.** Paying, deleting,
+  changing access, and sending card numbers or files ask on every way to an
+  action, and so does the first yes to a program a connection starts. A card
+  number or a file asks whatever the action is for: adding a page or uploading
+  as much as sending a message. An action that only reads asks for them too, also
+  with Allow everything off.
+- **A connected app comes back after your PC was offline.** Voxling goes on trying
+  every few minutes, and asking for something in that app connects it at once.
+  Before, only Settings or a restart brought it back.
+- **Longer jobs no longer send every action of every connected app to the AI
+  model,** which cost money on each job.
+- **Connected apps work in typed commands and workflows,** also Grok Build and
+  other names with a hyphen, and a step can wait for one of the AI apps.
+- **Reading from a connected app is no longer reported as unconfirmed.**
+- **An older Claude or Cursor command-line app never runs with looser limits.** It
+  runs without the option it does not know, or Voxling says to update it.
+- **Smaller fixes for connections:** quotes around a server's arguments are
+  understood; a sign-in that cannot be saved no longer removes the one that works;
+  one page or action you may not use no longer asks you to sign in again; another
+  page can no longer end a sign-in under way; more kinds of hidden text are
+  removed from what apps send.
+
+- **A job of several steps stays with the service you chose.** In a conversation,
+  a request such as "count the PDFs in Downloads and put the number in a note"
+  goes to a second model that plans and does the steps. That model is Google's,
+  and it was used whenever a Gemini key was saved, also when you had since chosen
+  Ollama, LM Studio, OpenAI, Claude, Groq, OpenRouter or your own server: the
+  request, window and button names, file text the steps read and your preference
+  notes went to Google. Now it is used only with Gemini as your service, or with a
+  Voxling key. With any other service, your own model does the whole job, and
+  Settings > Conversation no longer shows the choices for the second model.
+- **The app says where your screen and voice really go.** With one of Ollama's
+  online models, or with Ollama or LM Studio on another computer, Settings and the
+  panel said that your screen and voice stay on this PC. They now say that the
+  screen goes to Ollama's servers or to the other computer, and "nothing leaves
+  your computer" is no longer shown beside such a model. The sentence also follows
+  what hears you in a conversation, which can differ from what hears you when you
+  hold to talk, and names the service that reads the answers aloud.
+- **A conversation with a model on your PC keeps your memory.** With "Let the AI
+  use my memory" off, your notes and history stay away from online models only.
+  A conversation with Ollama or LM Studio on your PC was treated as online and got
+  neither; it now has both, as typed requests always did.
+- **"On this PC only" also guards the connection to Claude**, as it already did
+  for every other service.
+- **"On this PC only" covers reading and opening web pages, installs, online
+  commands and connected apps.** Only web search was refused before. Now reading a
+  page or its links from its address, opening one in the browser, opening a new
+  event in Google Calendar, installing or updating a program, and commands that ask
+  another computer (ping, nslookup, downloads) are refused too, and connected apps
+  are neither checked nor reconnected until the private conversation ends. Pages
+  already open in your browser can still be read from the browser, and addresses on
+  this PC still work.
+- **Settings > Apps holds for apps that are not named.** With Slack set to
+  Blocked, "close Slack" was refused, but closing the window in front, or a window
+  given by its number or title, was not. Voxling now finds the window, shortcut,
+  file or browser first and goes by the program it belongs to. A blocked or
+  "Ask first" browser also counts for opening pages, reading tabs and links, and
+  web emails; a file counts as the program that opens it; and an Outlook draft
+  follows Outlook's own setting. If another app comes to the front while Voxling is
+  asking you, nothing is done in it. The list of open windows leaves hidden apps
+  out and gives only the name of blocked ones.
+- **A spending limit no longer stops a conversation that costs nothing.** With
+  today's or this month's limit used up, a conversation with Ollama or LM Studio
+  was refused, though typed requests to the same model went on and the notice said
+  that models on this PC still work. It now starts, and is not ended at the limit.
+  A conversation that hears you or answers through a paid service still counts.
+- **Steps in a conversation are counted at their real cost.** With Groq,
+  OpenRouter and paid OpenAI-compatible servers, an answer that used a tool was
+  written into Settings > Spending as free, because Voxling stopped reading it before
+  the service said what it cost. It now reads on, unsaid, for up to a second.
+- **Voxling no longer reads code aloud.** A model that forgot the marks around a
+  tool call had the call read to you as "name, look, args". An answer that starts
+  like that is held until it is clear what it is.
+- **Models that think before they answer have room to do so in LM Studio and on
+  compatible servers.** A short answer was limited to a few words, thoughts
+  included, so such a model could run out before it wrote anything. Thoughts whose
+  opening mark is missing are no longer taken for the answer either.
+- **Clicks land right with Qwen3-VL through OpenRouter**, which counts positions on
+  the screen its own way.
+- **The doctor accepts a server without a key**, and Claude with a key from the
+  environment.
+- **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
+  you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
+  password managers now are too.
+- **Voxling itself asks aloud before the riskiest steps.** In a conversation,
+  before a command, an install, a payment, a password or something private,
+  Voxling now says in a few words what will happen ("Permission needed: Run
+  ipconfig. Shall I?"), in a Windows voice of this PC. Your spoken yes counts only after that. When the text is too long
+  to read out, or the PC has no voice for it, press Allow on the card. A no
+  counts at any time.
+- **Allow everything still asks before installing or removing programs and
+  before shutting down or restarting the PC,** and its warning says so. The same
+  goes for opening an installer such as `setup.exe`.
+
+### Security
+
+- **Starting a program from File Explorer asks first.** A double-click, Enter,
+  Open in the menu, or a path typed or pasted in Explorer, Run or Start asks when
+  it would start a program or script, or when Voxling can't tell. It looks at the
+  file itself, since Explorer hides extensions. Folders, documents and shortcuts
+  to installed apps open as before.
+- **A yes counts only when Voxling knows you said it after the question.** If it
+  can't tell, it asks once more.
+- **A web address that would carry away what Voxling read asks first,** unless
+  you gave the address, or a search, a list of links or a page did.
+- **Reading back a copied password asks first.** This covers a copy made with an
+  app's Copy button or Ctrl+C when the button, field or window names a password,
+  code, key or vault, or the text has a key in it.
+- **The name of a button or window can't pose as an instruction.** Line breaks in
+  names are removed before the AI model sees them.
+- **The question card ignores a click in its first half second,** so a click
+  already on its way can't press Allow. Not now works at once.
+- **Mentioning the background or the camera no longer switches to it.** You have
+  to ask for the switch.
+- **Allow everything asks about more commands:** a command line entered in Run or
+  Start, reading key and sign-in folders, uploads, Python and other scripts, and
+  other ways of erasing for good.
+- **Smaller ones:** a program name that is really an option never reaches winget;
+  dropping something on an app set to Ask first asks; and the quiet command
+  setting asks before reading the registry's environment values and the command
+  lines of running programs.
 
 ## [0.6.2] - 2026-12-26
 

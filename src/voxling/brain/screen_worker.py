@@ -65,7 +65,7 @@ from ..core import consent, service, spending
 from ..core.commands import describe, parse_line
 from ..core.safety import label_risk
 from ..core.text import N_
-from ..core.types import ActionResult, Command, Element, ElementTable, Frame, Usage, WindowInfo
+from ..core.types import ActionResult, Command, Element, ElementTable, Frame, Usage, WindowInfo, one_line
 from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, ComputerUseError, Picture, Turn,
                            request_text)
 from ..win.handback import give_back, keeper_of
@@ -614,7 +614,7 @@ class ScreenWorker:
         for e in rows[:CONTROLS_LISTED]:
             cid = f"c{e.n}"
             ids[cid] = e
-            name = (e.name or "").replace('"', "'")[:60]
+            name = one_line(e.name)[:60]
             value = f" value={str(e.value)[:40]!r}" if e.value not in (None, "") else ""
             acts = sorted(set(e.actions) & _USEFUL)
             if "expand" in acts:
@@ -701,7 +701,7 @@ class ScreenWorker:
         if box is None:
             change = "nothing on the screen changed."
         elif new.window is not None and shot.window is not None and new.window.hwnd != shot.window.hwnd:
-            change = f'another window is now in front: "{(new.window.title or "")[:60]}".'
+            change = f'another window is now in front: "{one_line(new.window.title)[:60]}".'
         else:
             change = (f"the window changed between {self._coords(new, box[0], box[1])} and "
                       f"{self._coords(new, box[2], box[3])}.")
@@ -779,9 +779,14 @@ class ScreenWorker:
         if at is not None:
             cmd, point = Command("click", raw=f"click {at[0]} {at[1]}", x=at[0], y=at[1]), shot.frame.to_screen(*at)
         label = a.intent or (describe(Command("click", raw="click", n=seen.n), seen) if seen is not None else a.name)
+        if kind in ("pay", "credentials"):
+            # Its yes covers the gate's own question for this step, so the card names the step itself, never the model's
+            # words for it ("Carry on?"): a page can choose those.
+            label = describe(Command("click", raw="click", n=seen.n), seen) if seen is not None else describe(cmd) \
+                if cmd is not None else a.name
         title = self.executor._risk_title(ctx, kind, label, seen)
-        yes, moved = await self.executor.ask({"kind": "risk", "title": title, "detail": a.confirm, "x": None,
-                                              "y": None}, cmd, ctx, seen, point)
+        yes, moved = await self.executor.ask({"kind": "risk", "risk": kind, "title": title, "detail": a.confirm,
+                                              "by_model": True, "x": None, "y": None}, cmd, ctx, seen, point)
         if yes:
             self.consent.give(kind, f"{title} {a.confirm}")
         return yes, moved
@@ -815,6 +820,11 @@ class ScreenWorker:
         # break in ``value`` stays in ``text``. If judging fails, the step is refused.
         verb = "click" if action in ("invoke", "select", "toggle", "expand", "collapse") else \
             "type" if action == "set_value" else "move"
+        if action == "invoke":
+            # "open" makes it a double-click, and so does pressing a file's name cell: judged as one.
+            value = "open" if value.strip().lower() in ("open", "activate", "double") else ""
+            if value or element.role in ("field", "cell"):
+                verb = "double"
         probe = Command(verb, raw=f"{verb} #{element.n}", n=element.n, text=value if verb == "type" else "")
         ctx = self._ctx(shot)
         guard = getattr(self.executor, "guard", None)
@@ -1417,7 +1427,7 @@ class ScreenWorker:
                              "to where the thing should go, then mouse_up.")
             focus = _focused_field(shot)
             if focus is not None:
-                notes.append(f'The keyboard types into the text box "{(focus.name or "")[:60]}" now, which holds '
+                notes.append(f'The keyboard types into the text box "{one_line(focus.name)[:60]}" now, which holds '
                              f"{str(focus.value or '')[:40]!r}.")
             if stale >= STALE_NOTE:
                 notes.append(f"Your last {stale} steps changed nothing on the screen. Do not repeat them: try a "
@@ -1905,7 +1915,7 @@ def _around(image: Any, at: tuple[int, int], reach: int = 14) -> Any:
 
 
 def _state_line(e: Element) -> str:
-    name = (e.name or "").replace("\n", " ")[:60]
+    name = one_line(e.name)[:60]
     value = "" if e.secure or e.value in (None, "") else f" value={str(e.value)[:60]!r}"
     return f"{e.role} \"{name}\"{value}"
 

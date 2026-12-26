@@ -1217,10 +1217,12 @@ def _clamp(value: Any, low: int, high: int, default: int) -> int:
 
 def _front_title() -> str:
     """The frontmost browser window's title ("" when none, or it cannot be told)."""
+    from voxling.core import access
+
     from . import web_read
 
     try:
-        for w in web_read.WINDOWS():
+        for w in access.usable(web_read.WINDOWS()):
             app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
             if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip():
                 return str(getattr(w, "title", "") or "")

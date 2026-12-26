@@ -179,6 +179,12 @@ def test_mcp_is_limited_to_reviewed_curated_read_tools():
     for changed in (replace(tool, read_only=None), replace(tool, name="create_token"),
                     replace(tool, destructive=True), replace(tool, server="custom")):
         assert not connections.readable(changed)
+    for name in ("issue_read", "pull_request_read", "get_me"):
+        assert connections.readable(replace(tool, name=name)), name
+        assert not connections.readable(replace(tool, name=name, read_only=None if name != "get_me" else False)), name
+    for name in ("issue_write", "get_settings", "read_and_delete", "list_and_send", "check_and_refund_order", "fetch_password",
+                 "sub_issue_write", "execute_query"):  # whatever the app says about them
+        assert not connections.readable(replace(tool, name=name)), name
     calls = []
 
     async def call(*args, expected_tool):

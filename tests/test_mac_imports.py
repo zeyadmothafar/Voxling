@@ -36,6 +36,8 @@ names = [m.name for m in pkgutil.iter_modules(voxling.mac.__path__)]
 for name in names:
     importlib.import_module("voxling.mac." + name)
 print(len(names), "modules")
+# A permission question on a Mac is shown, never spoken: the voice that asks on Windows is no part of the app.
+assert "voxling.brain.live.app_voice" not in sys.modules and "voxling.brain.live.tools" not in sys.modules
 
 # What these load only when used: the shared date words, documents, key hints and settings.
 import pathlib

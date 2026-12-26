@@ -84,7 +84,7 @@ def test_confirmations_off_still_asks_before_protected_steps(line, kw, category)
 ORDINARY_CASES = [
     pytest.param("click #1", {"element": el("Send")}, "send", id="send"),
     pytest.param("press delete", {"window": win("explorer", "Downloads")}, "delete", id="recycle-bin-delete"),
-    pytest.param('open "C:\\\\x\\\\setup.exe"', {}, "system", id="run-program"),
+    pytest.param('open "C:\\\\x\\\\tool.exe"', {}, "system", id="run-program"),
     pytest.param("press enter", {"window": win("whatsapp", "WhatsApp"), "recent_text": "see you at five"}, "send",
                  id="ordinary-chat"),
 ]

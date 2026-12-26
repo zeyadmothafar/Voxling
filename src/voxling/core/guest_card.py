@@ -38,6 +38,7 @@ from typing import Any
 TIMEOUT_S = 120.0  # a card with a box to type in waits this long for its answer
 KEEP_S = 600.0  # an answer nobody took is dropped after this
 CARRY_S = 180.0  # what was typed on a card that was taken away counts for the next card of its event this long
+SPOKEN_S = 30.0  # a question Voxling says aloud itself waits this much longer
 SHOWN_S = 0.6  # a card counts as seen this long after it came up: a yes begun before that was not said to it
 OWN_WORDS = ("start", "heard")  # rows of the history that hold the user's own request and lines: stored as they said them
 KIND = "guests"
@@ -382,8 +383,11 @@ def of(request: Any) -> dict | None:
 
 
 def seconds(request: Any, usual: float) -> float:
-    """How long a question waits for its answer: the usual time, and longer for a guest card."""
-    return max(float(usual), TIMEOUT_S) if of(request) is not None else float(usual)
+    """How long a question waits for its answer: the usual time, longer for a guest card, and for one that Voxling
+    first says aloud (``spoken``: ``brain.live.app_voice``)."""
+    if of(request) is not None:
+        return max(float(usual), TIMEOUT_S)
+    return float(usual) + (SPOKEN_S if isinstance(request, dict) and request.get("spoken") else 0.0)
 
 
 __all__ = ["CALENDAR_SKILL", "KIND", "MASK", "SHOWN_S", "TIMEOUT_S", "approval", "approve", "approved", "belongs", "carried", "drop", "for_history", "forget",

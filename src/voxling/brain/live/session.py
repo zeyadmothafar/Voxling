@@ -58,11 +58,12 @@ from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n, join
 from ...core.types import Frame, Provider, ProviderError, frame_changed
 from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
-from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
+from ..memory import LiveHistory, allowed, local_command, model_context
 from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import look, run_blocking, within
 from .base import OUTPUT_RATE, LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
+from . import app_voice
 from . import done_claim
 from . import final_look
 from . import hand_over
@@ -81,6 +82,7 @@ from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, 
 
 log = logging.getLogger("voxling.live")
 
+ASK_QUIET_MAX_S = 20.0  # so long at most the app's own question waits for the user to stop, or for an answer to them
 TICK_S = 0.05  # levels about 20 times a second
 IDLE_FRAME_S = 3.0  # one frame every 3 s when nothing is happening
 RECENT_TOOL_S = 4.0  # frames stay fast this long after a tool ran
@@ -276,6 +278,8 @@ class LiveDeps:
     # Windows' change signals for settling after an action (voxling.win.events.ChangeWatcher). None:
     # the shared one when the elements backend is the real UI Automation one; False: frames only.
     changes: Any = None
+    # The app's own voice for the questions only it may ask (``app_voice.AppVoice``). None: a click answers those.
+    app_voice: Any = None
     # For tests: the clock the pacing and the cost guard read, the sleep used while settling,
     # and whether start() runs the 20 Hz ticker by itself (tests call tick() instead).
     clock: Callable[[], float] = time.monotonic
@@ -760,8 +764,9 @@ class LiveSession:
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Voxling look through the "
                                 "camera\" in Settings > Privacy.")
-            shared = allowed(d.settings, LIVE_SPEC)  # the one privacy gate (memory.allowed)
-            recall = allowed(d.settings, LIVE_SPEC, history=True)
+            memory_spec = self.tools.memory_spec()
+            shared = allowed(d.settings, memory_spec)  # the one privacy gate (memory.allowed)
+            recall = allowed(d.settings, memory_spec, history=True)
             if shared:
                 engine = str(getattr(d.backend, "name", "") or "gemini").split("-", 1)[0]  # "gemini-live:…", "openai-realtime:…"
                 # A conversation through the user's own chat model (cascade.py) is as local as that model.
@@ -865,7 +870,8 @@ class LiveSession:
             # the screen worker, typed jobs and pictures mark their own.
             spending.set_kind("check")
             spending.set_conversation(time.time())  # the spending window adds up each conversation
-            self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
+            if getattr(d.backend, "stays_on_pc", False) is not True and getattr(d.backend, "costs", True) is not False:
+                self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9
         self._running = True
@@ -1507,6 +1513,9 @@ class LiveSession:
             self._finish_in()  # first: "Stop" decides whether this is heard
         if self._hush and self._hushed(ev, now):
             return
+        if k in ("audio", "transcript_out") and self._app_asks():
+            self._model_turn_open, self._awaiting, self._last_activity = True, False, now
+            return  # Voxling asks for the user's yes itself: the model is not heard meanwhile
         empty = k == "turn_complete" and not self._model_turn_open and not self._interrupted
         if self._claim_look is not None:
             if k == "turn_complete":
@@ -1527,6 +1536,7 @@ class LiveSession:
             if self._drift_due is not None and not self._drift_muted:
                 self._drift_due = None  # the answer to the correction is here
             if ev.audio and not self._drop_audio and not self._hold_audio(ev.audio, now):
+                self.tools.model_spoke()
                 self.spoken.play(d.speaker, ev.audio)
                 self.overheard.played()
             self._awaiting = False
@@ -2392,6 +2402,10 @@ class LiveSession:
         if self._hold_at is not None:
             self.hold_waits.append(max(0.0, now - self._hold_at))
         self._hold_at = None
+        if held and self._app_asks():
+            return
+        if held:
+            self.tools.model_spoke()
         for pcm in held:
             self.spoken.play(self.d.speaker, pcm)
 
@@ -4284,11 +4298,74 @@ class LiveSession:
         self._last_out_at = self.clock()
         self._spawn(self._nudge_owed(self._progress))
 
+    def _app_asks(self) -> bool:
+        """The app itself asks for the user's yes, or has asked and waits for it: the model is not heard."""
+        pc = self._asked()
+        return pc is not None and bool(getattr(pc, "mute", False))
+
+    async def say_question(self, pc: Any) -> str:
+        """Say in the app's own voice what a guarded step does (``app_voice``), once nobody is speaking. "heard": what will
+        happen was heard whole (``pc.said_at``); "part": said that the card has to be read; "cut": the voice was stopped
+        before that; "none": there is no voice for it here."""
+        voice = self.d.app_voice
+        if voice is None or not self._running:
+            return "none"
+        lines, whole = app_voice.words(pc.request, pc.guarded)
+        making = asyncio.ensure_future(voice.render(lines))
+        try:
+            # The user is never talked over. What the model was saying stops as soon as the app's own words are ready; said
+            # again, the question lets it end first: that is the answer to what the user asked about the step.
+            again = pc.told > 1
+            end = self.clock() + ASK_QUIET_MAX_S
+            while self._running and not pc.decision.done() and self.clock() < end and (
+                    self._talking(quiet=True) or self._in_line.strip()
+                    or again and (self._speaker_has_audio() or self._model_turn_open and not pc.mute)):
+                await asyncio.sleep(TICK_S)
+            made = await making
+        finally:
+            making.cancel()
+        if made is None:
+            return "none"
+        if not self._running or pc.decision.done():
+            return "cut"
+        first, last, text = made
+        pc.mute = True
+        self._hold, self._hold_at, self._hold_text = [], None, ""
+        if self._speaker_has_audio():
+            self._stop_voice("Voxling asks for the user's yes itself")
+        position = getattr(self.d.speaker, "voice_position", None)
+        if first + last:
+            self.spoken.play(self.d.speaker, first + last)
+            self.overheard.played()
+        self._history.record("say", text)
+        self.d.events.caption("voxling", text, True)
+        began, length = self.clock(), len(first) / 2 / OUTPUT_RATE
+        total = length + len(last) / 2 / OUTPUT_RATE
+        ends = position()[1] if callable(position) else 0.0
+        try:
+            while True:
+                await asyncio.sleep(TICK_S)
+                if not self._running or pc.decision.done():
+                    raise asyncio.CancelledError
+                heard, end = position() if callable(position) else (self.clock() - began, 0.0)
+                if end < ends - 0.05 or (self._voice_cut_at or 0.0) > began:
+                    return "cut"  # stopped: the user spoke, or the service said so
+                if heard - (ends - total if callable(position) else 0.0) >= (length if whole else total):
+                    break
+        except asyncio.CancelledError:  # answered on the card, or the conversation ends: the rest is not said
+            if self._speaker_has_audio():
+                self._stop_voice("the question was answered")
+            raise
+        if not whole:
+            return "part"
+        pc.said_at = self.clock()
+        return "heard"
+
     async def _ask_if_unasked(self, pc: Any, said_before: int) -> None:
         """A step waits for the user's yes. Every reminder is off while it waits, so if the model has not
         asked a question aloud (no "?" in its words) within ``nudge_s``, tell it to ask now, once. Without
         this a question nobody says can wait in silence until it times out."""
-        if pc is None:
+        if pc is None or getattr(pc, "guarded", ""):  # (a guarded question is asked by the app itself)
             return
         await asyncio.sleep(self.nudge_s)
         while self._running and self._asked() is pc and (self._speaker_has_audio() or self._talking()):

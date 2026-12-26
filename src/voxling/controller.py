@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import threading
 import time
 from typing import Any
@@ -462,7 +463,10 @@ class Controller(QObject):
         only what the user shares (``voxling.win.scoped``)."""
         raw = self.shell
         if raw is not None:
-            self.access.attach(layers=getattr(raw, "layers", None), window=getattr(raw, "layer", None))
+            from .skills.app_rules import opened_by
+
+            self.access.attach(layers=getattr(raw, "layers", None), window=getattr(raw, "layer", None),
+                               opens=(lambda target: opened_by(raw, target)) if hasattr(raw, "resolve") else None)
         try:
             from .win.scoped import wrap
 
@@ -779,6 +783,20 @@ class Controller(QObject):
         from .brain.providers.catalog import self_hosted
 
         return not self_hosted((provider_spec or self.settings.provider or "").strip(), self.settings)
+
+    def _conversation_paid(self) -> bool:
+        """Whether a conversation costs money: always with Google's or OpenAI's live models, also when a model on this
+        PC does the typed work; through the user's own model, when that, its ears or its voice are paid."""
+        if self.settings.vendor() in OFFLINE_VENDORS:
+            return False
+        try:
+            from .brain.live.engines import conversation_engine
+            from .brain.live.voice_parts import costs
+
+            return conversation_engine(self.settings, self.secrets) != "own" or costs(self.settings, self.secrets)
+        except Exception:  # noqa: BLE001 - cannot tell: the limits count
+            log.warning("could not tell whether a conversation costs money", exc_info=True)
+            return True
 
     def _spending_blocked(self) -> bool:
         """The day or month spending limit is used up: say so and return True (nothing paid starts).
@@ -1268,6 +1286,14 @@ class Controller(QObject):
         self.bridge.notice.emit("warn", N_("The conversation stopped responding, so Voxling closed it."),
                                 N_("Start a new one. If this keeps happening, restart Voxling."))
 
+    def _app_voice(self) -> Any:
+        """The voice on this PC that asks before a risky step (``brain.live.app_voice``)."""
+        if sys.platform != "win32":
+            return None
+        from .brain.live.app_voice import AppVoice
+
+        return AppVoice(self.settings)
+
     def _live_parts(self) -> tuple[Any, Any, Any, Any, Any]:
         """(backend, microphone, speaker, echo guard, speech detector) for a new conversation."""
         s = self.settings
@@ -1308,7 +1334,7 @@ class Controller(QObject):
             )
             self.bridge.showOnboardingRequested.emit()
             return
-        if s.vendor() not in OFFLINE_VENDORS and self._spending_blocked():
+        if self._conversation_paid() and self._spending_blocked():
             self.bridge.liveState.emit("off", "")
             return
         if self.busy():
@@ -1350,6 +1376,7 @@ class Controller(QObject):
                     echo=echo,
                     detector=detector,
                     share=self.share,
+                    app_voice=self._app_voice(),
                 )
             )
             ending = self._ending

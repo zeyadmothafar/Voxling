@@ -25,7 +25,7 @@ from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_U
 from voxling.brain.providers.openai_provider import DEFAULT_BASE_URL as OPENAI_URL
 from voxling.core import branding, private, service
 from voxling.core.redact import scrub
-from voxling.core.text import N_, fmt
+from voxling.core.text import N_, fmt, join
 
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .files import Refused, _check_name, _deny_write, _fail, _resolve
@@ -208,6 +208,8 @@ def _describe(args: dict[str, Any]) -> str:
 def _error(status: int, content: bytes, label: str) -> Refused:
     ours = service.problem(content, status)
     if ours is not None:
+        if getattr(ours, "code", "") == "voxling_first_days":  # pictures stop before the rest does: that is not "all used"
+            return Refused(join(N_("Voxling can't make more pictures in the first days of your plan."), ours.hint))  # tr: a new subscription, whose first days allow only a part of the month
         return Refused(service.sentence(ours))
     detail, code = error_detail(content)
     reason = f"{code} {detail}".casefold()

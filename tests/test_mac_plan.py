@@ -7,6 +7,7 @@ import os
 import socket
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -152,6 +153,7 @@ def test_a_key_of_ones_own_goes_where_it_always_went(cloud):
 
 @pytest.mark.parametrize("code,words", [
     ("voxling_allowance_used", "Choose API key to see the day it starts again."),
+    ("voxling_first_days", "Choose API key to see when the rest opens."),
     ("voxling_key_inactive", "Choose API key and press Manage subscription"),
     ("voxling_key_unknown", "then choose API key and paste it."),
 ])
@@ -313,3 +315,26 @@ def test_a_conversation_with_a_plan_shows_no_dollars():
     usage = SimpleNamespace(cost_usd=lambda: 5.0, booked=True)
     ended = asyncio.run(conversation._handle(SimpleNamespace(kind="usage", usage=usage), None, None, 0.0))
     assert ended == "" and seen == []
+
+
+@pytest.mark.parametrize("language", ["en", "ar", "es", "fr", "nl"])
+def test_the_first_days_of_a_plan_are_told_with_the_time_the_rest_opens(cloud, qt, language):
+    opens = datetime.now(timezone.utc) + timedelta(days=2)
+    cloud.plan = {**cloud.plan, "first_days": {"share_percent": 30, "used_percent": 60, "opens_at": opens.isoformat()}}
+    store = Keys(voxling=KEY)
+    i18n.set_language(language)
+    dialog = plan.VoxlingKey(None, store)
+    wait_for(lambda: dialog.plan.text())
+    told = dialog.plan.text()
+    assert "30" in told.splitlines()[-1] and i18n.tr(service.rest_opens(opens)) in told
+    assert "Settings" not in told and "$" not in told
+    away(dialog)
+
+    cloud.plan["first_days"]["used_percent"] = 100
+    subscription.subscription().refresh(store, force=True, wait=True)
+    told = plan.plan_words(store)
+    assert i18n.tr(service.PROBLEMS["voxling_first_days"][0]) in told and i18n.tr(service.rest_opens(opens)) in told
+
+    cloud.plan["first_days"]["opens_at"] = "2026-01-01T00:00:00Z"  # over: as for any other month
+    subscription.subscription().refresh(store, force=True, wait=True)
+    assert i18n.tr(service.PROBLEMS["voxling_first_days"][0]) not in plan.plan_words(store)

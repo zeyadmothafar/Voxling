@@ -484,7 +484,7 @@ CONFIRM_CASES = [
     ("click #1", {"element": Element(n=1, role="button", name="Send")}, "send"),
     ("press shift+delete", {}, "delete"),
     ('type #1 "pw-value-123"', {"element": Element(n=1, role="field", name="Password", secure=True)}, "credentials"),
-    ('open "C:\\\\x\\\\setup.exe"', {}, "system"),
+    ('open "C:\\\\x\\\\tool.exe"', {}, "system"),
     ("press delete", {"window": EXPLORER}, "delete"),
 ]
 

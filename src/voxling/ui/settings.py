@@ -871,7 +871,13 @@ class SettingsWindow(W.Window):
         planner = getattr(s, "job_model", "gemini-4-hydrogen")
         self.job_model.set_items([(k, tr(v)) for k, v in PLANNING_MODELS],
                                  planner if planner in dict(PLANNING_MODELS) else "gemini-4-hydrogen")
-        self.job_model_row.setVisible(bool(getattr(s, "live_job_brain", True)) and not self.subscriber())
+        # The worker runs on Google's models: with another provider that provider's own model does every job.
+        from ..brain.live.engines import worker_provider
+
+        worker = self.subscriber() or worker_provider(s)
+        for row in (self.job_brain_row, self.job_progress_row, self.job_worker_row):
+            W.show_row(row, worker)
+        W.show_row(self.job_model_row, worker and bool(getattr(s, "live_job_brain", True)) and not self.subscriber())
         self.live_job_progress.set_checked(bool(getattr(s, "live_job_progress", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
@@ -1094,7 +1100,7 @@ class SettingsWindow(W.Window):
         if self.planner_speed.value() != speed:
             self.planner_speed.set_value(speed)
         self.speed_row.description_label.setText(tr(SPEED_HELP[speed]))
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
 
     def _show_plan_status(self) -> None:
         st = self._plan_status
@@ -1109,7 +1115,7 @@ class SettingsWindow(W.Window):
     def _plan_words(self) -> str:
         """Under the plan's name: the share used and the day it starts again, or what is wrong."""
         from ..core import subscription as S
-        from .spending_window import long_date_text, percent_text
+        from .spending_window import first_days_text, long_date_text, percent_text
 
         problem = S.subscription().problem(self.ctx.secrets)
         st = self._plan_status
@@ -1121,7 +1127,7 @@ class SettingsWindow(W.Window):
                                          "subscription shows why.")]  # tr: "Manage subscription" is a button; use its translation
         used = tr("{percent} of this month's allowance used", percent=percent_text(st.used_share))
         resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""
-        return " ".join([*words, " · ".join(x for x in (used, resets) if x)])
+        return " ".join([*words, " · ".join(x for x in (used, resets) if x), *filter(None, [first_days_text(st)])])
 
     def _on_plan_status(self, status: object) -> None:
         from ..core import subscription as S
@@ -1151,9 +1157,6 @@ class SettingsWindow(W.Window):
         info = W.provider_info(vendor)
         changed = vendor != self._vendor or self.key.info is not info
         self._vendor = vendor
-        note = W.provider_note(info)
-        self.provider_row.description_label.setText(note)
-        self.provider_row.description_label.setVisible(bool(note))
         if changed or not self.model.combo.hasFocus():
             self.model.set_models(self._fetched.get(vendor) or (info.models if info else ()), model)
         W.show_row(self.model_row, not W.is_demo(vendor))
@@ -1167,7 +1170,20 @@ class SettingsWindow(W.Window):
         self.key_row.title_label.setText(tr("Key") if (info is None or info.key_name) else tr("No key needed"))
         self.key_row.description_label.setVisible(bool(info is None or info.key_name))
         self._show_open_models(vendor)
-        self.where.set("info", W.privacy_sentence(s, self.ctx.secrets))
+        self._show_where()
+
+    def _show_where(self) -> None:
+        """Where the screen and the voice go, and under a program on this PC, that nothing leaves it while that is
+        true of the model chosen in it."""
+        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        if self._picks_voxling:
+            return
+        info = W.provider_info(self._vendor)
+        here = W.model_is_here(info, self.ctx.settings)
+        note = W.provider_note(info) if here else ""
+        self.provider_row.description_label.setText(note)
+        self.provider_row.description_label.setVisible(bool(note))
+        self.key.runs_here(here)
 
     def _show_voxling_choice(self) -> None:
         """"Voxling key" is picked in the list and none is saved: only the field to paste it in."""
@@ -1182,7 +1198,7 @@ class SettingsWindow(W.Window):
             self.key.set_provider(W.VOXLING_KEY)
         self.key_row.title_label.setText(tr("Voxling key"))
         self.key_row.description_label.setVisible(True)
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
 
     def _show_open_models(self, vendor: str) -> None:
         """The open models guide row: only for a service that runs open models."""
@@ -1235,6 +1251,7 @@ class SettingsWindow(W.Window):
         if self._loading:
             return
         self._set("provider", f"{self._vendor}:{text}")
+        self._show_where()
 
     def _on_base_url(self) -> None:
         if self._loading:
@@ -1246,6 +1263,7 @@ class SettingsWindow(W.Window):
         else:
             urls.pop(self._vendor, None)
         self._set("base_urls", urls)
+        self._show_where()
 
     def _fast_display(self, spec: str) -> str:
         prefix = self._vendor + ":"
@@ -1269,7 +1287,7 @@ class SettingsWindow(W.Window):
             self.refresh()  # saved: the plan shows; removed: the services and models show again
             return
         self._refresh_voice_status()
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
         self._load_privacy()
 
     def _test_key(self, typed: str) -> None:

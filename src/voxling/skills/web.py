@@ -25,7 +25,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from voxling.core.text import N_, fmt, marked
 
-from . import browsers
+from . import app_rules, browsers
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.web")
@@ -144,7 +144,17 @@ def _skill(name: str, summary: str, params: dict[str, Any], fn, *, risk=None, de
     register(FunctionSkill(name, summary, params, do, describe, risk))
 
 
+def stays_here(urls: list[str]) -> None:
+    """Raise ``Refused`` for a page that is not on this PC while a private conversation is kept on this PC."""
+    from voxling.core import private
+
+    if private.local_only() and not all(private.on_this_pc(u) for u in urls):
+        raise Refused(private.BLOCKED)
+
+
 def _launch(url: str, what: str, choice: browsers.Choice | None = None) -> None:
+    if urlsplit(url).scheme in ("http", "https"):
+        stays_here([url])
     if choice is not None and choice.browser is not None:
         ok, detail = browsers.launch(choice.browser, url)
     else:
@@ -315,6 +325,7 @@ def _wanted(args: dict[str, Any]) -> tuple[list[str], int]:
 def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     try:
         links, _blank = _wanted(args)
+        stays_here(links)
     except Refused as exc:
         return Risk("deny", exc.message, "network")
     if any(_RUNNABLE_URL.search(urlsplit(url).path) for url in links):
@@ -425,6 +436,7 @@ def _shown(url: str) -> str:
 
 def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     links, blank = _wanted(args)
+    stays_here(links)  # before a browser is chosen or asked about
     if links:
         log.info("web.open: %d page(s): %s%s", len(links), ", ".join(_shown(u) for u in links[:MAX_TABS]),
                  f" and {blank} new tab(s)" if blank else "")
@@ -606,6 +618,7 @@ def _calendar(args: dict, ctx: SkillContext) -> SkillResult:
         return SkillResult(False, f"{exc} Nothing was opened.")
     if len(url) > URL_MAX:
         raise Refused(N_("That web address is too long."))
+    stays_here([url])  # the event's title and time are in the address
     choice = pick_browser(args, ctx, url, "web.calendar")
     _launch(url, marked(N_("the page")), choice)
     if isinstance(ctx.opened_tabs, dict):
@@ -918,3 +931,11 @@ def _normalize_search(args: dict[str, Any]) -> dict[str, Any]:
 
 
 REGISTRY["web.search"].normalize = _normalize_search  # type: ignore[attr-defined]
+
+
+# The user's rules (Settings > Apps) are for the browser that will open the page, not for the words of the call.
+app_rules.judge_by("web.open", lambda args, ctx: app_rules.opens_in(args, ctx, next(
+    (h for h in (urlsplit(u).hostname or "" for u in _links(args)) if browsers.signed_in_site(h)), "")))
+app_rules.judge_by("web.calendar", lambda args, ctx: app_rules.opens_in(args, ctx, "calendar.google.com"))
+app_rules.judge_by("web.search", app_rules.opens_in)
+app_rules.judge_by("web.email", lambda args, ctx: app_rules.programs_of(None, ("uri", "mailto:", "")))

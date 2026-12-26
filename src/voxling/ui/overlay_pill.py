@@ -21,6 +21,8 @@ again in the current language (the Overlay calls it on ``languageChanged``).
 from __future__ import annotations
 
 import math
+import time
+from typing import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
@@ -61,6 +63,9 @@ RADIUS = float(theme.R_PANE)
 COUNTDOWN_TICK_MS = 100.0  # the ring moves slowly: ten repaints a second is smooth
 STALE_GRACE_MS = 1500.0  # hide a pill nobody resolved this long after its deadline
 URGENT_S = 5.0
+# The primary button can be pressed this long after a question came up, and not before: a click that was on its way to
+# the app underneath allows nothing (as on the guest card). "Not now" works at once.
+ARM_MS = 500.0
 
 # English keys (module constants stay English): shown through tr().
 CANCEL_TEXT = N_("Not now")  # tr: Button on the confirmation pill that declines one risky step. Short: about 14 characters.
@@ -105,8 +110,9 @@ class ConfirmPill(QWidget):
 
     answered = Signal(str, bool)  # confirm id, approved
 
-    def __init__(self, pal: theme.Palette):
+    def __init__(self, pal: theme.Palette, clock: Callable[[], float] | None = None):
         super().__init__(None)
+        self._clock = clock or (lambda: time.monotonic() * 1000.0)  # ms, the clock ``present`` gets its time from
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -134,6 +140,7 @@ class ConfirmPill(QWidget):
         self._now = 0.0
         self._fade = Tween(0.0)
         self._answered = False
+        self._up_at = 0.0  # when this question came up (``ARM_MS``)
         self._hover = ""  # "", "cancel", "primary"
         self._pressed = ""
         self.focus_button = ""  # the button the keyboard is on ("" = none)
@@ -188,6 +195,7 @@ class ConfirmPill(QWidget):
         self._t0 = now
         self._now = now
         self._answered = False
+        self._up_at = self._clock()
         self._hover = self._pressed = ""
         self.focus_button = ""
         self._relayout()
@@ -405,11 +413,16 @@ class ConfirmPill(QWidget):
         """A button's rectangle in widget coordinates ("cancel" or "primary")."""
         return QRectF(self._primary if name == "primary" else self._cancel)
 
+    @property
+    def armed(self) -> bool:
+        """The question has been up long enough for its primary button to count (``ARM_MS``)."""
+        return self._clock() - self._up_at >= ARM_MS
+
     def _hit(self, pos: QPointF) -> str:
         if not self.active or self._answered:
             return ""
         if self._primary.contains(pos):
-            return "primary"
+            return "primary" if self.armed else ""
         if self._cancel.contains(pos):
             return "cancel"
         return ""
@@ -421,7 +434,7 @@ class ConfirmPill(QWidget):
             self.update()
 
     def _answer(self, name: str) -> None:
-        if self._answered or not self.active:
+        if self._answered or not self.active or (name == "primary" and not self.armed):
             return
         self._answered = True
         self.answered.emit(self.request_id, name == "primary")

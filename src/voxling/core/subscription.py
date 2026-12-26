@@ -24,7 +24,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
 from .types import ProviderError
@@ -44,6 +44,41 @@ def _number(value: Any) -> float:
 
 
 @dataclass(frozen=True)
+class FirstDays:
+    """The first days of a new plan: only a part of the month can be used until the rest opens."""
+
+    share: float  # 0..1: how much of the month's allowance that part is
+    used_share: float  # 0..1: how much of that part is used
+    opens_at: datetime  # when the rest opens (UTC)
+
+    @property
+    def used_up(self) -> bool:
+        return self.used_share >= 1
+
+    @classmethod
+    def from_json(cls, data: Any) -> "FirstDays | None":
+        """``{"share_percent": 30, "used_percent": 63, "opens_at": "2026-12-29T14:05:00.000Z"}``; None when it can't be read."""
+        if not isinstance(data, dict):
+            return None
+        share, opens_at = min(1.0, _number(data.get("share_percent")) / 100), moment(data.get("opens_at"))
+        if not share or opens_at is None:
+            return None
+        return cls(share=share, used_share=min(1.0, _number(data.get("used_percent")) / 100), opens_at=opens_at)
+
+
+def moment(value: Any) -> datetime | None:
+    """A point in time as the service writes it, in UTC; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        at = datetime.fromisoformat(value.strip())
+        at = at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
+        return at.astimezone(timezone.utc) if 2000 < at.year < 3000 else None  # beyond that Windows has no local time
+    except (ValueError, OverflowError):
+        return None
+
+
+@dataclass(frozen=True)
 class SubscriptionStatus:
     """Where a subscription stands this month, in shares: what the allowance is in dollars, the app does not know."""
 
@@ -54,6 +89,12 @@ class SubscriptionStatus:
     can_manage: bool = False  # there is a subscription to manage (a tester's key has none)
     # Optional, from the backend: the share of the allowance each kind took (kind -> 0..1).
     by_kind: Mapping[str, float] = field(default_factory=dict)
+    first_days: FirstDays | None = None  # only in the first days of a new plan
+
+    def held_back(self, now: datetime | None = None) -> FirstDays | None:
+        """The first days while they last: a status that is held may be older than the moment the rest opened."""
+        first = self.first_days
+        return first if first is not None and (now or datetime.now(timezone.utc)) < first.opens_at else None
 
     @property
     def used_percent(self) -> int:
@@ -70,7 +111,7 @@ class SubscriptionStatus:
         """The backend's reply (a dict) as a status; None when it is not one.
 
         ``{"plan": "...", "used_percent": 21, "resets_on": "2027-01-01", "active": true, "can_manage": true,
-        "by_kind": {"conversation": 0.4}}``"""
+        "by_kind": {"conversation": 0.4}}``, and in the first days of a new plan ``first_days`` (``FirstDays.from_json``)."""
         if not isinstance(data, dict):
             return None
         plan = data.get("plan")
@@ -86,7 +127,8 @@ class SubscriptionStatus:
         by_kind = data.get("by_kind") if isinstance(data.get("by_kind"), dict) else {}
         shares = {str(k)[:40]: min(1.0, _number(v)) for k, v in by_kind.items() if _number(v) > 0}
         return cls(plan=plan.strip()[:60], used_share=min(1.0, _number(data.get("used_percent")) / 100), resets_on=resets,
-                   active=data.get("active", True) is not False, can_manage=data.get("can_manage") is True, by_kind=shares)
+                   active=data.get("active", True) is not False, can_manage=data.get("can_manage") is True, by_kind=shares,
+                   first_days=FirstDays.from_json(data.get("first_days")))
 
 
 def hours_left(status: SubscriptionStatus, share_per_hour: float | None) -> float | None:

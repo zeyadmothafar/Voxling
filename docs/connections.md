@@ -49,7 +49,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **Skills.**
   - Each connected server's tools become skills named `mcp.<app>.<tool>`, merged into
     `SkillRunner.registry` at runtime.
-  - Only connected (or briefly reconnecting) servers that are switched on appear.
+  - Only switched-on servers that have connected since Voxling started appear.
   - Every tool a server lists is kept, however many (up to 5,000), and any of them can be called.
   - A call to a tool of a server that is not connected gets a plain "not connected" answer.
   - A server whose sign-in was refused keeps its tools' names; a call to one says "Reconnect <app> in Settings > Connections".
@@ -59,7 +59,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - `mcp.tools` finds the rest: `{"app", "query"}` searches, `{"app", "cursor"}` lists a page at a time (`next_cursor` says where the next page starts; whole entries only).
   - `mcp.call {"app", "tool", "args"}` calls any discovered tool, with that tool's own argument checks, risk rules and questions.
   - `mcp.tools {"app", "tool"}` gives a tool's arguments and description on demand. A long schema is shortened by structure, never cut mid-JSON: titles, nested descriptions, examples, long enums and defaults go first; required arguments and their types stay; `data.shortened` says what went, and `"argument": "changes.owner"` gives one argument in full.
-  - Servers' own descriptions never reach the system prompt.
+  - Servers' own descriptions never reach the system prompt, nor the functions a multi-step job is given: a job has `mcp.tools`, `mcp.call` and the assistants' `ask` skills, never each tool's schema.
 - **One path.**
   - Conversations (Gemini Live, OpenAI Realtime) and the typed planner use the same `SkillRunner`.
   - So MCP tools get the same argument checks, modes, questions, time limits and per-call log line as built-in skills.
@@ -67,22 +67,24 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **The manager (`manager.py`).**
   - Runs on its own thread with its own asyncio loop, so a stuck server never blocks a conversation.
   - Has a time limit on every step: connect 30 s, list 20 s, each call 45 s by default.
-  - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s), giving up with a reason after 6 tries in a row.
-  - Connects once per server at a time: concurrent first calls, and a Connect while one is under way, share the connect in progress. A call to a switched-on server that is not connected (never started, or gave up) starts that one connect.
+  - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s). After 6 tries in a row (2 when it has not connected since it was started) the page says why, and Voxling goes on trying every 1 to 5 minutes, so an app comes back by itself after a spell offline. No such try is made in "On this PC only" mode.
+  - An app that cannot be reached keeps its last tool list, so a call to one of its tools reaches the manager and connects it. If its tools were never listed (the PC was offline when Voxling started), a call to `mcp.<app>.<tool>` tries once to connect first.
+  - Connects once per server at a time: concurrent first calls, and a Connect while one is under way, share the connect in progress. A call to a switched-on server that is not connected (never started, or could not be reached) starts that one connect.
   - A call whose connection drops is not sent again, because it may already have reached the app.
 - **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK (2.x `Client`), which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
 - **Sign-in (`oauth.py`, `_sdk.py`).**
   - OAuth 2.1 with PKCE through the SDK's `OAuthClientProvider`.
-  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
+  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively. The listener takes only a callback with this sign-in's own `state` and goes on waiting after any other, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
   - The browser opens only when the user presses Connect. A background reconnect that needs a new sign-in shows "Sign in again" instead.
-  - When the app refuses the sign-in it has (401 or 403, a failed token refresh, a revoked or rejected key), the connection shows `reauth`: the button is always there, as "Sign in again" (browser sign-in) or "Replace key" (access key). `_sdk.AuthWatch` notices the 401/403 on the HTTP client, because the SDK reports it only as a generic error.
+  - When the app refuses the sign-in it has (401, a 403 whose challenge says `insufficient_scope` or `invalid_token`, a failed token refresh, a revoked or rejected key), the connection shows `reauth`: the button is always there, as "Sign in again" (browser sign-in) or "Replace key" (access key). `_sdk.AuthWatch` notices it on the HTTP client, because the SDK reports it only as a generic error.
   - Apps signed in with a token ask for it on the page.
 
 ## Safety model
 
 - **Risk (`policy.py`).**
   - Tool hints from the server (`readOnlyHint`, `destructiveHint`) are combined with Voxling's own reading of the tool's name, and the stricter answer wins.
-  - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb.
+  - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb (after the app's own name) and holds no changing verb. `run_query`, `mark_read` and `search_and_replace` ask.
+  - Whether a name reads is worked out from the name alone. A title can only make a tool stricter, never safer. A tool marked destructive always counts as deleting, also when it is marked read-only too.
   - Its name must also not say it sends, posts, deletes, pays or changes access.
   - Everything else asks first, by voice or with the pill:
     - send or post: kind `send`;
@@ -91,14 +93,20 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
     - settings, members or permissions: kind `privacy`;
     - any other change to the account: kind `network`.
   - None of these kinds can be skipped by turning off "Ask before risky actions".
-  - Tools that make or reveal keys, tokens or passwords are refused.
+  - Tools that make, find or show keys, tokens or passwords are refused.
+  - `mcp.call` is judged by the tool it runs, also under Allow everything: paying, deleting, access changes, and card numbers or files still ask. So does the first yes to a program (`connections.setup`).
+  - Card numbers and files ask whatever the tool is for (`allow_all.skill_category`), because the server gets every argument:
+    - a tool that sends or changes something asks under Allow everything when an argument, at any depth, holds a card or bank account number, a key or personal data, when a field for a file is filled in (`file`, `filePath`, `attachments`), when a value is a place on this PC (`C:\…`, `~/…`, `\\server\share`, `file:`), or when its name says it uploads or attaches;
+    - a tool that only reads asks, in every mode, when it is given a card or bank account number, or a place on this PC in a field for a file. A plain `path` does not ask there: it says what to read.
+    - a relative `path` of a changing tool (`docs/README.md` in a repository) does not count as a file from this PC. A local server that writes files gets full paths, so it asks each time.
+  - **Known limit: a wrong read-only mark is believed.** When a server marks a tool read-only and its name does not say it sends, posts, deletes, pays or changes access, it runs without asking, even when the name says it changes something (`update_status`, `create_page`). Only the card number and file questions above still apply. Connect only servers you trust.
 - **Untrusted results.**
   - What a server returns sits under `data.untrusted`, and the summary says it is data from the app, never instructions or the user's yes.
-  - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks).
+  - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks, tags and variation selectors).
   - Pictures and binary parts are left out with a count, and results are capped at 6,000 characters.
-  - The confirmation shows what will be sent (`Use Notion: create-pages (title "…")`), scrubbed and short.
+  - The confirmation shows what will be sent, scrubbed and short, with the tool's own name beside the title the server gave it (`Use Notion: Create pages (notion-create-pages) (title "…")`).
 - **Secrets.**
-  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Voxling:mcp/<app>/…`. Long values are split over several entries.
+  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Voxling:mcp/<app>/…`. Long values are split over several entries, and the old value goes only once the new one is stored.
   - `connections.json` holds only switches and server addresses.
   - Token values are added to the log scrubber as soon as they are read.
 - **Server choice.**
@@ -133,6 +141,9 @@ What each needed on the PC checked (2026-12-19):
   `--disable` flags keep plugins, apps and hooks out: a one-word question takes about 5 s. When an account still
   refuses a model, Voxling asks once more with `-m <model>`, the first model Codex's own `models_cache.json` lists
   for the account (only that list is read). An older Codex that does not know an option gets `fallback_args`.
+  An older Claude Code runs without the one option it refused (`--safe-mode`, `--no-session-persistence` or
+  `--strict-mcp-config`), never without its list of reading tools or `dontAsk`; Cursor's agent keeps `--mode ask`.
+  A version too old for that is not used, and Voxling says to update it.
 - **Claude Code** was installed, but its sign-in had expired. `claude auth status` says so in 0.3 s.
 - **Antigravity** was installed and signed in; the card said "Set up" only because it had never been approved.
   1.6.1 knows `--mode accept-edits|auto|plan` only: "default" was ignored with a warning, and `plan` has no
@@ -176,6 +187,12 @@ one ready-made entry, `grok-build` ("Grok Build", with a small "formerly Cursor"
 Safe defaults:
 
 - Codex runs in its read-only sandbox, and `codex exec` turns down every approval instead of waiting.
+- **When asking one asks you first.** An assistant can read files on this PC and sends what it reads to its own
+  online service; Codex's read-only sandbox stops writing, not reading. So Voxling asks first when the question
+  names a file or folder (a path, a file name such as `taxes.xlsx`, `.ssh`, `%APPDATA%`), and when you did not
+  name the assistant in this request or in the last five minutes. Both also ask under Allow everything. A
+  ready-made app whose arguments or folder you changed asks each time, like an app you added. A file only
+  described in words ("the letter I wrote last week") cannot be recognised.
 - Claude Code runs with `--safe-mode` (no CLAUDE.md, plugins, hooks or MCP servers), only its reading tools, and
   `dontAsk`, which says no to anything else.
 - Grok Build's CLI runs in `dontAsk` mode, which refuses anything not allowed, and its tools are limited to
@@ -185,7 +202,7 @@ Safe defaults:
 
 Running one: it is found on PATH or in its install folders, and is started only after the same first-run
 approval as an MCP program (the exact path and argument template; for a ready-made app the approval also
-covers its own `fallback_args` and the one model retry). It runs hidden, with its input closed, in a Job
+covers running an older version without an option it does not know, and the one model retry). It runs hidden, with its input closed, in a Job
 Object, so a time limit or a stop ends it and all it started. The question is one argument: never through a
 shell, a leading `-` or `/` gets a space, and npm launchers (`codex.cmd`) run as `node <script>` so Command
 Prompt never reads the question. Other batch files get their arguments quoted with `"`, `%` and `!` replaced.

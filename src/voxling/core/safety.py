@@ -160,6 +160,12 @@ RUNNABLE_EXTENSIONS: tuple[str, ...] = (
     "com", "pif", "hta", "jse", "vbe", "wsf", "wsh", "msp", "cpl", "jar", "psm1",
 )
 _RUNNABLE = re.compile(r"\.(?:" + "|".join(RUNNABLE_EXTENSIONS) + r")(?=$|[\s\"'])")
+# More that a double-click starts, or hands to something that runs or installs what the file says.
+RUNS_WHEN_OPENED = frozenset(RUNNABLE_EXTENSIONS) | {
+    "msc", "appref-ms", "url", "settingcontent-ms", "application", "gadget", "inf", "ws", "wsc", "sct", "xll",
+    "diagcab", "library-ms", "search-ms", "scf", "chm", "py", "pyw", "pyz", "pyzw", "msix", "msixbundle", "appx",
+    "appxbundle", "appinstaller", "msu",
+}
 _URL = re.compile(r"[a-z][a-z0-9+.\-]*://[^/?#]*([^?#]*)")
 
 # Why a command is refused: the end of "Voxling will not type this because ...".
@@ -481,6 +487,12 @@ def _split_command(recent_text: str, text: str) -> Verdict | None:
     if joined is None or (before is not None and before.decision == joined.decision):
         return None
     return joined
+
+
+def runs_when_opened(name: str) -> bool:
+    """Does a file of this name (its real one, extension included) run something when it is opened?"""
+    name = name.strip().strip("\"'").rstrip(". ").lower()
+    return "." in name and name.rsplit(".", 1)[-1] in RUNS_WHEN_OPENED
 
 
 def _opens_program_file(target: str) -> bool:
@@ -1025,6 +1037,138 @@ def _resolved_verdict(resolved: tuple[str, ...], link: str) -> Verdict | None:
     return None
 
 
+# --------------------------------------------------------------------------- a double-click or Enter that opens a file
+
+# What a step opens: a program or script; an installer; a folder, a file that opens in its app, or an installed app.
+RUNS, INSTALLER, PLAIN = "runs", "installer", "plain"
+_LOOSE_FOLDER = re.compile(r"\\(?:downloads|temp|tmp|inetcache|temporary internet files)\\", re.I)
+_PLAIN_ARGUMENTS = re.compile(r"""\s*(?:--profile-directory=(?:"[\w ]*"|\w+)|"--profile-directory=[\w ]*")?\s*""")
+
+
+def _program_path(path: str) -> str:
+    return ntpath.normcase(ntpath.normpath(os.path.expandvars(str(path or "").strip().strip('"'))))
+
+
+def shortcut_opens(name: str, link: str, target: str, arguments: str = "", *, by_name: tuple[str, str] | None = None,
+                   programs: tuple[str, ...] = ()) -> str | None:
+    """What opening the shortcut file ``link`` (shown as ``name``) starts, from what it points to.
+
+    An installed app is ``PLAIN``: ``open`` with its name starts the same thing without a question. It is one when that
+    is so (``by_name``: the program and arguments that name starts), or when it is a program in ``programs``, the folders
+    only an administrator can write to, started with nothing that says what to run or load. A shell, a script, an
+    installer, a program anywhere else and one in Downloads or a temp folder are not; None: it cannot be told."""
+    if not str(target or "").strip() or opens_remote(target):
+        return None
+    if _resolved_verdict(("shortcut", link, name), target) is not None:
+        return RUNS
+    if _allow_all.installs(ntpath.basename(target)):
+        return INSTALLER
+    path = _program_path(target)
+    if not path.endswith((".exe", ".com")):
+        return RUNS if runs_when_opened(path) else PLAIN
+    if _LOOSE_FOLDER.search(path) or not ntpath.isabs(path):
+        return RUNS
+    if by_name and by_name[0] and (_program_path(by_name[0]), by_name[1].strip()) == (path, str(arguments or "").strip()):
+        return PLAIN
+    inside = any(p and path.startswith(_program_path(p) + "\\") for p in programs)
+    return PLAIN if inside and _PLAIN_ARGUMENTS.fullmatch(str(arguments or "")) else RUNS
+
+
+_ROWS = frozenset({"row", "cell"})
+_OPENS_ONE = re.compile(r"[\\/]|^[a-z]:|^%[^%]+%", re.I)  # a typed line that is a path, not a name to search for
+# The menu and toolbar items of a file manager that open what is selected, and those that always run it.
+_OPEN_CAPTIONS = frozenset({"open", "abrir", "ouvrir", "openen", "offnen", "فتح", "apri"})
+_RUN_CAPTIONS = re.compile(
+    r"^(?:run as (?:administrator|a different user)|run with powershell|run|install|merge|"
+    r"ejecutar(?: como administrador| con powershell)?|instalar|combinar|"
+    r"executer(?: en tant qu.?administrateur| avec powershell)?|installer|fusionner|"
+    r"(?:als administrator )?uitvoeren(?: als administrator| met powershell)?|installeren|samenvoegen|"
+    r"تشغيل(?: كمسوول| باستخدام powershell)?|تثبيت|دمج)$")
+_OPEN_ROW_UNKNOWN = N_('Voxling cannot tell whether "{name}" is a program, which would run when opened, so it asks first.')
+_OPEN_SELECTED_RUNS = N_("What is selected here is a program or script file, and opening it runs it.")
+_OPEN_SELECTED_UNKNOWN = N_("This opens what is selected here, and Voxling cannot tell whether that is a program, "
+                            "which would run, so it asks first.")
+
+
+@dataclass(frozen=True)
+class Opening:
+    """A step that opens something by where it lands, not by its words. ``how``: "row" (the item called
+    ``texts[0]``), "selected" (what is selected in the window; ``texts`` the focused item), "line" (the paths or
+    names typed), "named" (an item of another kind of app whose own name says it is a program), "runs" (a menu
+    item that always runs what is selected)."""
+
+    how: str
+    texts: tuple[str, ...] = ()
+
+
+def _item_name(element: Element) -> str:
+    # In Explorer's details view the name of a file is the value of a cell called "Name".
+    return str((element.value if element.role in ("field", "edit", "cell") else "") or element.name or "").strip()
+
+
+def opening(cmd: Command, element: Element | None, window: WindowInfo | None, recent_text: str = "",
+            held: Iterable[str] = (), terminal: bool = False) -> Opening | None:
+    """What this step opens by a double-click, Enter or a menu, or None when it opens nothing that way."""
+    app = _app(window)
+    manager = app in FILE_MANAGERS
+    starts = app in _START_SEARCH_APPS or _is_run_dialog(window)
+    role = element.role if element is not None else ""
+    name = _item_name(element) if element is not None else ""
+    if cmd.verb in ("click", "double"):
+        if cmd.button != "left":
+            return None
+        if role in _CONTROL_ROLES:
+            return _menu_opening(element) if manager else None
+        double = cmd.verb == "double" or cmd.count >= 2
+        if role in _ROWS and "invoke" in element.actions and "select" not in element.actions:
+            double = True  # pressing a row that cannot be selected opens it
+        if not double:
+            return None
+        if manager:
+            return Opening("row", (name,))
+        return Opening("named", (name,)) if runs_when_opened(name) else None
+    if cmd.verb == "type":
+        if not (manager or starts) or in_terminal(window, element, terminal) or _is_search_box(element, manager):
+            return None
+        lines = tuple(s for s in (line.strip() for line in _submitted_lines(recent_text, cmd.text)) if s)
+        return Opening("line", lines) if lines else None
+    if cmd.verb not in ("press", "hold") or cmd.keys == (MOUSE,):
+        return None
+    keys = frozenset(base_modifier(k) or k for k in cmd.keys) | frozenset(base_modifier(k) or k for k in held)
+    if "enter" not in keys or keys & {"alt", "win"} or in_terminal(window, element, terminal):
+        return None
+    if not (manager or starts):
+        return Opening("named", (name,)) if role in _ROWS and runs_when_opened(name) else None
+    if role in _CONTROL_ROLES - {"combobox"}:
+        return _menu_opening(element) if manager else None
+    typed = _current_line(recent_text).strip()
+    box = role in ("field", "edit", "combobox")
+    if manager and not box and not (element is None and _OPENS_ONE.search(typed)):
+        return Opening("selected", (name,) if name else ())
+    if _is_search_box(element, manager):
+        return None
+    lines = tuple(dict.fromkeys(s for s in (typed, str(element.value or "").strip() if box else "") if s))
+    return Opening("line", lines) if lines else None
+
+
+def _menu_opening(element: Element) -> Opening | None:
+    caption = re.sub(r"\s+", " ", _fold(element.name or "")).strip()
+    if _RUN_CAPTIONS.match(caption):
+        return Opening("runs")
+    return Opening("selected") if caption in _OPEN_CAPTIONS else None
+
+
+def _is_search_box(element: Element | None, manager: bool) -> bool:
+    """A file manager's own search box, where Enter only searches (Start's and Run's boxes start what is typed)."""
+    return manager and element is not None and element.role in ("field", "edit", "combobox") and \
+        _SEARCH_LEAD.match(_fold(element.name or "").strip()) is not None
+
+
+def _is_run_dialog(window: WindowInfo | None) -> bool:
+    return window is not None and _app(window) == "explorer" and \
+        _fold(str(window.title or "")).strip() in _RUN_DIALOG_TITLES
+
+
 # Why Voxling asks before pressing a control, by the risk its caption names ({label} is the caption).
 _LABEL_REASONS: dict[str, str] = {
     "pay": N_('"{label}" looks like it pays for or orders something.'),  # tr: why Voxling asks first; {label} is the caption of a button
@@ -1049,6 +1193,7 @@ class _Seen:
     link: str = ""  # the program a resolved Start Menu shortcut starts
     terminal: bool = False  # the focused control is a terminal's input (``terminal_reason``)
     page: tuple[Element, ...] | None = None  # the controls of the window as last read (``guest_field``)
+    opens: str | None = None  # what the shell found the step's ``opening`` to be: RUNS, INSTALLER, PLAIN, or None
 
 
 class SafetyGate:
@@ -1078,6 +1223,7 @@ class SafetyGate:
         target: WindowInfo | None = None,
         terminal: bool = False,
         page: Iterable[Element] | None = None,
+        opens: str | None = None,
     ) -> Verdict:
         """The verdict for ``cmd``.
 
@@ -1096,11 +1242,13 @@ class SafetyGate:
         side reads it, ``terminal_reason``): typing, pasting and Enter there ask, Allow everything or not.
         ``page``: the controls of the window as last read, for the rules about a calendar's guests (``guest_field``):
         no guest is typed or picked on an event's page, and a page that holds one no card named is not saved.
+        ``opens``: for a step that opens something by a double-click or Enter (``opening``), whether the files
+        there say it is a program (``RUNS``) or not (``PLAIN``); None, cannot tell, asks.
         """
         seen = _Seen(element, window, recent_text or "",
                      frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
                      tuple(resolved) if resolved else None, link or "", bool(terminal),
-                     tuple(page) if page is not None else None)
+                     tuple(page) if page is not None else None, opens)
         verdict = self._assess(cmd, mode, seen)
         if verdict.decision == "deny":
             return verdict
@@ -1177,7 +1325,9 @@ class SafetyGate:
         if risk == "system":
             if cmd.verb == "open" and opens_remote(cmd.text):
                 return _allow_all.CREDENTIALS  # opening a share sends your Windows sign-in to that computer
-            return ""
+            found = opening(cmd, seen.element, seen.window, seen.recent_text, seen.held, seen.terminal)
+            targets = [cmd.text] if cmd.verb == "open" else list(found.texts) if found is not None else []
+            return _allow_all.INSTALLS if seen.opens == INSTALLER or any(_allow_all.installs(t) for t in targets) else ""
         return _allow_all.UNCLEAR
 
     def _protected_area(self, cmd: Command, seen: _Seen, target: WindowInfo | None) -> str:
@@ -1187,6 +1337,8 @@ class SafetyGate:
         verb = cmd.verb
         if verb == "open":
             found = _allow_all.open_category(cmd.text)
+            if not found and not opens_remote(cmd.text) and re.search(r"[\\/%]|\s-|\.[a-z]", cmd.text, re.I) and _scheme(cmd.text) not in ("http", "https"):
+                found = _allow_all.command_category(cmd.text)  # a command line ("cmd /c del ..."), not an app's name
             if not found and seen.resolved:
                 kind, value, display = (tuple(str(p or "") for p in seen.resolved) + ("", "", ""))[:3]
                 found = (_allow_all.open_category(value) or _allow_all.open_category(display)
@@ -1194,6 +1346,9 @@ class SafetyGate:
             return found
         if verb not in _AREA_VERBS:
             return ""
+        found = self._run_line_category(cmd, seen)
+        if found:
+            return found
         for window in (seen.window, target):
             found = _allow_all.window_category(window)
             if found:
@@ -1227,6 +1382,21 @@ class SafetyGate:
                 return found if leaves else ""
             return found
         return ""
+
+    @staticmethod
+    def _run_line_category(cmd: Command, seen: _Seen) -> str:
+        """The protected area of the command line that this Enter (or a line break in typed text) submits in the Run
+        dialog, Start or a file manager's address bar: judged by the rules for a command."""
+        if not types_into_shell(seen.window, seen.element, seen.terminal) and _app(seen.window) not in FILE_MANAGERS:
+            return ""
+        lines: list[str] = []
+        if cmd.verb == "type":
+            lines = _submitted_lines(seen.recent_text, cmd.text)
+        elif cmd.verb in ("press", "hold") and "enter" in {base_modifier(k) or k for k in cmd.keys} | seen.held:
+            lines = [_current_line(seen.recent_text)]
+            if seen.element is not None and seen.element.role in ("field", "edit", "combobox"):
+                lines.append(str(seen.element.value or ""))
+        return next(filter(None, (_allow_all.command_category(line) for line in lines)), "")
 
     @staticmethod
     def _runs_in_terminal(cmd: Command, seen: _Seen) -> bool:
@@ -1290,7 +1460,45 @@ class SafetyGate:
         check = {"type": self._type, "open": self._open, "press": self._press, "hold": self._hold,
                  "release": self._hold, "click": self._click, "double": self._click, "drag": self._click,
                  "focus": self._click}.get(cmd.verb)
-        return check(cmd, seen) if check else _ALLOW
+        verdict = check(cmd, seen) if check else _ALLOW
+        return self._opening(cmd, seen) or verdict if verdict.decision == "allow" else verdict
+
+    def _opening(self, cmd: Command, seen: _Seen) -> Verdict | None:
+        """A double-click, Enter or "Open" that starts a program, or that may: judged like ``open`` with its path, and
+        a shortcut like ``open`` with the app's name (``shortcut_opens``)."""
+        found = opening(cmd, seen.element, seen.window, seen.recent_text, seen.held, seen.terminal)
+        if found is None:
+            return None
+        name = _short(found.texts[0]) if found.texts else ""
+        runs = fmt('"{name}" is a program or script file, and opening it runs it.', name=name)
+        app = _app(seen.window)
+        if found.how == "runs":
+            return Verdict("confirm", _OPEN_SELECTED_RUNS, "system")
+        if found.how == "named":
+            return Verdict("confirm", runs, "system")
+        if found.how == "line":
+            for line in found.texts:
+                verdict = self._open(Command("open", raw="open", text=line), _Seen())
+                if verdict.decision != "allow":
+                    return verdict
+            path = next((t for t in found.texts if _OPENS_ONE.search(t) and not _scheme(t)), "")
+            bare = app in FILE_MANAGERS and not _is_run_dialog(seen.window) and \
+                any(runs_when_opened(t) for t in found.texts)  # a file of the folder shown
+            if seen.opens in (RUNS, INSTALLER) or bare or any(_OPENS_ONE.search(t) and runs_when_opened(t) for t in found.texts):
+                return Verdict("confirm", runs, "system")
+            if path and seen.opens is None:
+                return Verdict("confirm", fmt(_OPEN_ROW_UNKNOWN, name=_short(path)), "system")
+            return None
+        if seen.opens == PLAIN:
+            return None
+        shown = found.texts[0] if found.texts else ""
+        if seen.opens is None and shown and app != "explorer" and _DOC_EXTENSION.search(shown):
+            return None  # the other file managers show the real extension; Explorer hides it
+        if found.how == "selected":
+            return Verdict("confirm", _OPEN_SELECTED_RUNS if seen.opens in (RUNS, INSTALLER) else _OPEN_SELECTED_UNKNOWN, "system")
+        if seen.opens in (RUNS, INSTALLER) or runs_when_opened(shown):
+            return Verdict("confirm", runs, "system")
+        return Verdict("confirm", fmt(_OPEN_ROW_UNKNOWN, name=name), "system")
 
     def _label(self, cmd: Command, element: Element | None, recent_text: str) -> Verdict | None:
         """Confirm acting on a control whose caption names a risk."""
@@ -1470,7 +1678,7 @@ _ENTER_STARTS_TOOL = Verdict(
 _AREA_VERBS = frozenset({"click", "double", "drag", "focus", "type", "press", "hold", "release"})
 _FIELD_ROLES = frozenset({"field", "edit"})
 _RISK_OF = {"money": "pay", "credentials": "credentials", "sensitive": "send", "security": "system",
-            "unclear": "system"}
+            "installs": "install", "power": "system", "unclear": "system"}
 
 from . import allow_all as _allow_all  # noqa: E402  (at the end: allow_all reads this module lazily)
 from . import guest_field as _guest_field  # noqa: E402

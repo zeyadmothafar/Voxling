@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ..core import safe_file
+from ..core.commands import SKILL_NAME
 from ..core.config import data_dir
 from ..core.redact import scrub
 from ..core.text import N_, fmt
@@ -58,9 +59,8 @@ MAX_IMPORT_BYTES = 512 * 1024
 
 STEP_KINDS = ("request", "skill")
 SOURCES = ("job", "description", "template", "imported", "manual", "live", "copy")
-# A step may wait for an app connection (Settings > Connections): "connected:todoist".
-_ONLY_IF = re.compile(r"connected:[a-z][a-z0-9_]{1,30}")
-SKILL_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+# A step may wait for an app connection (Settings > Connections): "connected:todoist", "connected:grok-build".
+_ONLY_IF = re.compile(r"connected:[a-z][a-z0-9_-]{1,30}")
 _VAR = re.compile(r"\{([^\W\d][\w]{0,23})\}")
 # Argument names that would hold a secret: never kept in a workflow.
 _SECRET_ARG = re.compile(r"pass(word|wd|phrase)?|secret|token|api_?key|key$|credential|pin$|otp|cvv|card", re.I)
@@ -1313,13 +1313,13 @@ def _app_name(app_id: str) -> str:
 
 
 def app_connected(app_id: str) -> bool:
-    """Whether the app connection ``app_id`` is connected and switched on now."""
+    """Whether the app connection ``app_id`` is connected (a command-line app: ready to ask) and switched on now."""
     try:
         from ..connections import manager as M
 
         mgr = M.current()
         if mgr is None:
             return False
-        return mgr.status(app_id).state in (M.CONNECTED, M.RECONNECTING) and mgr.config.is_on(app_id)
+        return mgr.status(app_id).state in (M.CONNECTED, M.RECONNECTING, M.READY) and mgr.config.is_on(app_id)
     except Exception:
         return False

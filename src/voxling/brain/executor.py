@@ -26,7 +26,7 @@ from typing import Any, Callable, Protocol
 from ..core.commands import MOUSE, is_paste
 from ..core.config import Settings
 from ..core.keys import base_modifier
-from ..core.safety import (COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opens_remote, pastes,
+from ..core.safety import (COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opening, opens_remote, pastes,
                            unsent_after_enter)
 from ..core.types import (
     INK_VERBS,
@@ -115,6 +115,7 @@ class TurnContext:
     # A screen job's one yes for one action (``core.consent.Consent``): a question it already answered is not asked
     # again. None: every step that needs a yes asks (the live model's own steps, typed tasks).
     consent: Any = None
+    judged_apps: frozenset[str] = frozenset()  # the apps this command was judged for (Settings > Apps): see ``_covered``
     pointer_at: tuple[int, int] | None = None  # where the pointer was when a click with no target of its own was asked about
 
 
@@ -261,13 +262,14 @@ def _clipboard_number(cmd: Command, ctx: TurnContext) -> int:
     return 0
 
 
-def _own_copy(before: int) -> None:
-    """What that copy put on the clipboard is Voxling's own: reading it back asks nothing (clipboard.read)."""
+def _own_copy(before: int, private: bool = False) -> None:
+    """What that copy put on the clipboard is Voxling's own: reading it back asks nothing (clipboard.read), unless
+    it is ``private``: a password, a code, a key."""
     try:
         if before:
             from ..skills import clipboard
 
-            clipboard.note_copy_keys(before)
+            clipboard.note_copy_keys(before, private=private)
     except Exception:  # noqa: BLE001
         log.debug("noting Voxling's own copy failed", exc_info=True)
 
@@ -315,10 +317,11 @@ class Executor:
         token = _UNASKED.set(unasked)
         try:
             before = _clipboard_number(cmd, ctx)
+            private = bool(before) and await self._copies_secret(cmd, ctx)
             result = await self._run(cmd, ctx)
             if result.ok and result.via not in ("dry-run", "noop", "overlay") and self._copies(cmd, ctx):
                 ctx.copied = True
-                _own_copy(before)
+                _own_copy(before, private)
             if unasked and result.ok and result.via not in ("dry-run", "noop", "overlay"):
                 result = replace(result, unasked=True)  # done without its question: the receipt says so
             return result
@@ -393,7 +396,11 @@ class Executor:
             cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), resolved=resolved, link=link, point=lands, target=target, terminal=terminal,
             page=await self._calendar_page(ctx) if acting else _page(ctx),
+            opens=await self._what_opens(cmd, ctx, seen, bool(terminal)) if acting else None,
         )
+        verdict = await self._drag_end(cmd, ctx, verdict, lands, target)
+        if acting and verb in ("open", "do"):
+            verdict = self._carries_text(cmd, ctx, verdict)
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if acting:
@@ -413,6 +420,7 @@ class Executor:
                 {
                     "kind": "risk",
                     "title": asked,
+                    "risk": verdict.risk,
                     "secure": bool(ctx.secure_target or (seen is not None and seen.secure)),
                     "detail": verdict.reason,
                     "x": point[0] if point else None,
@@ -608,6 +616,7 @@ class Executor:
             cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text,
             held=self._held(), point=lands, target=target, terminal=terminal,
             page=await self._calendar_page(ctx) if acting else _page(ctx),
+            opens=await self._what_opens(cmd, ctx, element, bool(terminal)) if acting else None,
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
@@ -616,7 +625,7 @@ class Executor:
         if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, element):
             asked = verdict.ask or self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
             approved = await self._yes({
-                "kind": "risk", "title": asked, "detail": verdict.reason,
+                "kind": "risk", "risk": verdict.risk, "title": asked, "detail": verdict.reason,
                 "secure": bool(element is not None and element.secure),
                 "x": point[0] if point else None, "y": point[1] if point else None,
             })
@@ -676,6 +685,60 @@ class Executor:
             except Exception:
                 target = None
         return (int(point[0]), int(point[1])), target
+
+    async def _drag_end(self, cmd: Command, ctx: TurnContext, verdict: Verdict, lands: tuple[int, int] | None,
+                        target: Any) -> Verdict:
+        """``verdict`` with the user's limits where a drag ends: the gate judged the window it starts in, and dropping
+        a file on an app set to "Ask first" is a step in that app. Also notes the apps this command was judged for."""
+        apps = {str(getattr(w, "app", "") or "").casefold() for w in (ctx.window, target)}
+        access = getattr(self.gate, "access", None)
+        if cmd.verb == "drag" and lands is not None and access is not None and verdict.decision != "deny":
+            if ctx.frame is not None and cmd.x2 is not None and cmd.y2 is not None:
+                point = tuple(int(v) for v in ctx.frame.to_screen(cmd.x2, cmd.y2))
+                window_at = getattr(self.shell, "window_at", None)
+                end = None
+                if window_at is not None:
+                    try:
+                        end = await asyncio.to_thread(window_at, *point)
+                    except Exception:  # noqa: BLE001 - as in ``_landing``
+                        end = None
+                limit = access.judge_command("drag", window=ctx.window, point=point, target=end)
+                if end is not None:
+                    apps.add(str(getattr(end, "app", "") or "").casefold())
+                if limit is not None and limit.decision == "deny":
+                    return limit
+                if limit is not None and ctx.mode != "dry-run" and str(limit.reason) not in str(verdict.reason):
+                    reason = join(limit.reason, verdict.reason) if verdict.decision == "confirm" else limit.reason
+                    verdict = Verdict("confirm", reason, verdict.risk or limit.risk, ask=verdict.ask)
+        ctx.judged_apps = frozenset(apps)
+        return verdict
+
+    def _carries_text(self, cmd: Command, ctx: TurnContext, verdict: Verdict) -> Verdict:
+        """``verdict``, or a question when ``open`` gets an address that takes along text Voxling read
+        (``core.addresses``). What is on the screen now counts as read, for a ``do`` line too."""
+        trail = getattr(self.skills, "trail", None)
+        if trail is None or ctx.user_directed:
+            return verdict
+        if ctx.table is not None:
+            trail.note_text(ctx.table.to_prompt())
+        if cmd.verb != "open" or verdict.decision != "allow" or not cmd.text.strip().lower().startswith(
+                ("http:", "https:", "www.")):
+            return verdict
+        why = self.skills.address_question(cmd.text.strip())
+        return Verdict("confirm", why, "privacy") if why else verdict
+
+    async def _what_opens(self, cmd: Command, ctx: TurnContext, element: Element | None,
+                          terminal: bool) -> str | None:
+        """For the gate: whether a double-click, Enter or "Open" here starts a program, by the files themselves."""
+        found = opening(cmd, element, ctx.window, ctx.recent_text, self._held(), terminal)
+        look = getattr(self.shell, "what_opens", None)
+        if found is None or look is None:
+            return None
+        try:
+            return await asyncio.to_thread(look, ctx.window, found.how, found.texts)
+        except Exception:  # noqa: BLE001 - cannot tell: the gate asks
+            log.warning("looking up what a step opens failed", exc_info=True)
+            return None
 
     async def _look_up(self, target: str) -> tuple[tuple | None, str, bool]:
         """(what the shell resolves ``target`` to, the program a shortcut starts, whether it was looked up)."""
@@ -815,6 +878,15 @@ class Executor:
                 label = found.name if found is not None else ""
             return label.strip().lower().startswith(("copy", "kopi", "copi", "نسخ"))
         return False
+
+    async def _copies_secret(self, cmd: Command, ctx: TurnContext) -> bool:
+        """Does the control this copy comes from, or its window, name a password, a code, a key or a vault?"""
+        from ..core.allow_all import copies_secret
+
+        element = ctx.table.get(cmd.n) if cmd.n is not None and ctx.table is not None else None
+        if element is None and cmd.verb == "press":
+            element = await self._focused(ctx)
+        return copies_secret(ctx.window, element, cmd.text or "")
 
     @staticmethod
     def _address_bar(element: Element | None, ctx: TurnContext) -> bool:
@@ -1136,7 +1208,7 @@ class Executor:
             from ..win.input import select_all_first
 
             events = select_all_first(events)  # the address replaces the one there, never runs on after it
-        covered = await asyncio.to_thread(self._covered, events)
+        covered = await asyncio.to_thread(self._covered, events, ctx.judged_apps)
         if covered is not None:
             return covered
         ctx.posted_input = True
@@ -1176,7 +1248,8 @@ class Executor:
             return _fail("denied", COPY_ONLY_REFUSAL)
         verdict = self.gate.check(cmd, mode=ctx.mode, element=focused, window=ctx.window,
                                   recent_text=ctx.recent_text, held=self._held(), terminal=terminal,
-                                  page=await self._calendar_page(ctx))
+                                  page=await self._calendar_page(ctx),
+                                  opens=await self._what_opens(cmd, ctx, focused, bool(terminal)))
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if verdict.decision != "confirm":
@@ -1184,7 +1257,8 @@ class Executor:
         if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
             return None  # the user was asked exactly this already
         approved = await self._yes(
-            {"kind": "risk", "title": verdict.ask or describe(cmd, focused), "detail": verdict.reason, "x": None,
+            {"kind": "risk", "risk": verdict.risk, "title": verdict.ask or describe(cmd, focused),
+             "detail": verdict.reason, "x": None,
              "y": None,
              "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:
@@ -1204,9 +1278,10 @@ class Executor:
                 return _fail("not_in_front", NOT_IN_FRONT)
         return None
 
-    def _covered(self, events: list[InputEvent]) -> ActionResult | None:
-        """The gate judged the target window, but a click lands on whatever is on top at that spot:
-        never one of Voxling's own windows (its confirmation pill) or one running as administrator."""
+    def _covered(self, events: list[InputEvent], judged: frozenset[str] = frozenset()) -> ActionResult | None:
+        """The gate judged the target window, but a click lands on whatever is on top at that spot: never one of
+        Voxling's own windows (its confirmation pill), one running as administrator, or an app set to "Ask first"
+        that came there after the step was judged (``judged``: the apps it was judged for)."""
         window_at = getattr(self.shell, "window_at", None)
         if window_at is None:
             return None
@@ -1230,7 +1305,8 @@ class Executor:
             if access is not None:
                 # A drag ends somewhere else than it starts: the user's limits hold for every point.
                 limit = access.judge_command("click", point=(x, y), target=hit)
-                if limit is not None and limit.decision == "deny":
+                if limit is not None and (limit.decision == "deny"
+                                          or str(getattr(hit, "app", "") or "").casefold() not in judged):
                     return _fail("denied", limit.reason)
         return None
 

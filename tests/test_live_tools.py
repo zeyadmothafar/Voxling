@@ -445,6 +445,7 @@ def test_a_yes_heard_just_after_the_model_confirms_still_counts():
         cid = await raise_send(h)
         h.backend.push(FakeLiveBackend_call("k", "confirm", id=cid, approved=True))
         await asyncio.sleep(0.05)
+        h.session._speech_at = h.session._quiet_at = h.clock()  # heard to speak after the question
         h.backend.push(LiveEvent("transcript_in", text="yeah", final=True))
         await until(lambda: h.backend.result("k") is not None)
         assert h.backend.result("k")["ok"] is True and h.els.acts == [(3, "invoke", "")]

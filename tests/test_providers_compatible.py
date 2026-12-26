@@ -103,7 +103,7 @@ def test_lmstudio_sends_no_reasoning_setting():
     run(collect(p, max_tokens=800))
     body = rec.body()
     assert str(rec.requests[0].url) == "http://localhost:1234/v1/chat/completions"
-    assert "reasoning" not in body and "reasoning_effort" not in body and body["max_tokens"] == 800
+    assert "reasoning" not in body and "reasoning_effort" not in body
 
 
 def test_text_only_turns_use_plain_strings():
@@ -139,6 +139,7 @@ def test_coordinate_space():
     assert coordinate_space_for("openrouter", "anthropic/claude-opus-5.5") == "pixels"
     assert coordinate_space_for("openrouter", "openai/gpt-6.1-terra") == "pixels"
     assert coordinate_space_for("ollama", "qwen3-vl:8b") == "norm1000"
+    assert coordinate_space_for("openrouter", "qwen/qwen3-vl-235b-a22b-instruct") == "norm1000"
     assert coordinate_space_for("ollama", "llama3.2-vision") == "pixels"
     assert coordinate_space_for("openai-compatible", "gemini-4-hydrogen") == "norm1000"
     assert provider(Recorder(), model="google/gemini-4-hydrogen").coordinate_space == "norm1000"
@@ -193,6 +194,44 @@ def test_think_stripper_edges():
     assert s.feed("<thi") == "" and s.flush() == "<thi"
     s = ThinkStripper()
     assert s.feed("<think>never closed") == "" and s.flush() == ""
+
+
+@pytest.mark.parametrize("vendor, base_url", [("lmstudio", ""), ("openai-compatible", "https://api.example.com/v1")])
+def test_a_model_that_may_think_first_always_has_room_for_it(vendor, base_url):
+    rec = Recorder(ok_stream(reply()))
+    run(collect(provider(rec, vendor=vendor, model="some-model", base_url=base_url), max_tokens=40))
+    assert rec.body()["max_tokens"] == 40 + 2048
+
+
+def answer(vendor, *replies, model="some-thinker"):
+    """What each reply of the same model comes to (``replies``: its pieces, and how it finished)."""
+    out = []
+    for pieces, finish in replies:
+        payload = sse(*[chunk(p) for p in pieces], chunk(None, finish), done=True)
+        out.append(run(collect(provider(Recorder(ok_stream(payload)), vendor=vendor, model=model,
+                                        base_url="https://api.example.com/v1"))))
+    return out
+
+
+@pytest.mark.parametrize("vendor", ["lmstudio", "openai-compatible", "ollama"])
+@pytest.mark.parametrize("pieces", [["</think>click #1\n"], ["\n\n</th", "ink>\n\nclick", " #1\n"],
+                                    ["The user wants a click.\n</think>\nclick #1\n"]])
+def test_thoughts_without_their_opening_tag_are_dropped(vendor, pieces):
+    assert answer(vendor, (pieces, "stop")) == ["click #1\n"]
+
+
+def test_long_thoughts_without_an_opening_tag_are_held_back_from_the_next_reply_on():
+    thoughts = ["The user wants the first button. " * 5, "So that is number one.\n", "</think>\n"]
+    first, second, plain = answer("lmstudio", (thoughts + ["click #1\n"], "stop"), (thoughts + ["click #2\n"], "stop"),
+                                  (["click #3\n"], "stop"))
+    assert first.endswith("click #1\n") and second == "click #2\n" and plain == "click #3\n"
+    with pytest.raises(ProviderError, match="ran out of room"):  # cut off in the middle of its thoughts
+        answer("lmstudio", (thoughts + ["click #1\n"], "stop"), (thoughts[:1], "length"))
+
+
+def test_the_closing_tag_as_text_the_user_wants_typed_is_kept():
+    assert answer("lmstudio", (['type "</think>"\n'], "stop"), (["click #1\n", 'type "</think>"\n'], "stop")) == [
+        'type "</think>"\n', 'click #1\ntype "</think>"\n']
 
 
 def test_cut_short_reply_is_marked():
@@ -308,7 +347,7 @@ def test_swaps_token_field_when_the_server_wants_the_other_one():
     p = provider(rec, vendor="openai-compatible", model="o-something", base_url="https://gw.example.com/v1")
     assert run(collect(p, max_tokens=700)) == 'click #3\ndone "ok"\n'
     assert "max_tokens" in rec.body(0)
-    assert rec.body(1)["max_completion_tokens"] == 700 and "max_tokens" not in rec.body(1)
+    assert rec.body(1)["max_completion_tokens"] == 700 + 2048 and "max_tokens" not in rec.body(1)
     run(collect(provider(rec, vendor="openai-compatible", model="o-something", base_url="https://gw.example.com/v1")))
     assert "max_completion_tokens" in rec.body(2)  # remembered for this model
 

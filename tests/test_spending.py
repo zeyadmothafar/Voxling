@@ -532,3 +532,58 @@ def test_the_ledger_never_lands_in_the_real_data_folder():
     real = os.environ.get("LOCALAPPDATA", "")
     folder = str(spending.ledger().folder)
     assert not real or not folder.lower().startswith(real.lower() + os.sep + "voxling")
+
+
+# --------------------------------------------------------------------------- a conversation that costs nothing
+
+
+@pytest.mark.parametrize("settings, keys, refused", [
+    ({"provider": "ollama:qwen3-vl:8b"}, {}, False),
+    ({"provider": "lmstudio:qwen3-vl-8b"}, {}, False),
+    ({"provider": "ollama:qwen3-vl:235b-cloud"}, {}, True),  # one of Ollama's online models
+    ({"provider": "ollama:qwen3-vl:8b", "live_hear": "groq"}, {"groq": "gsk-test"}, True),  # heard by a paid service
+    ({"provider": "groq:qwen/qwen3.6-27b"}, {"groq": "gsk-test"}, True),
+])
+def test_a_used_up_day_does_not_stop_a_conversation_that_costs_nothing(book, monkeypatch, settings, keys, refused):
+    from tests.test_audit2_controller import run
+
+    monkeypatch.setattr("voxling.voice.stt.local_available", lambda: True)
+
+    async def main():
+        c, notices, _states = _controller(spend_limit_day=1.0, **settings)
+        c.secrets = SimpleNamespace(get=lambda name: keys.get(name, ""))
+        book.record("task", "m", 1.0)
+        reached = []
+
+        def parts():
+            reached.append(True)
+            raise RuntimeError("far enough: the limit let it start")
+
+        monkeypatch.setattr(c, "_live_parts", parts)
+        await c._start_live()
+        assert bool(reached) is not refused
+        assert any("daily spending limit" in n[1] for n in notices) is refused
+
+    run(main())
+
+
+@pytest.mark.parametrize("extra, watched", [({}, False), ({"live_speak": "groq"}, True)])
+def test_a_conversation_that_costs_nothing_has_no_spending_watch(book, monkeypatch, extra, watched):
+    from tests.test_audit2_controller import run
+    from tests.test_live_cascade import FakeHearing, FakeVoice, Keys, ScriptChat, ScriptDetector, talk_harness
+    from voxling.brain.live import voice_parts
+
+    monkeypatch.setattr("voxling.voice.stt.local_available", lambda: True)
+    book.record("task", "m", 5.0)
+
+    async def main():
+        s = Settings(provider="ollama:qwen3-vl:8b", spend_limit_day=1.0, **extra)
+        backend = voice_parts.make_cascade_backend(
+            s, Keys({"groq": "gsk-test"} if extra else {}), chat=ScriptChat(["Hello."], vendor="ollama", model="qwen3-vl:8b"),
+            hearing=FakeHearing([]), voice=FakeVoice(), windows=None, detector=ScriptDetector())
+        h = talk_harness(backend, spend_limit_day=1.0)
+        await h.session.start()
+        assert (h.session._spend is not None) is watched
+        await h.session.stop("user")
+
+    run(main())

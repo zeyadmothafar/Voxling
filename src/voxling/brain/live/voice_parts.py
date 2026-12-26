@@ -115,6 +115,16 @@ def chat_on_pc(settings: Any) -> bool:
     return _local_spec(settings, getattr(settings, "provider", "") or f"{chat_vendor(settings)}:")
 
 
+def model_place(settings: Any) -> str:
+    """Where a model picked in Ollama or LM Studio, or behind a server on the user's own network, really runs:
+    "here" (this PC), "online" (one of Ollama's cloud models) or "elsewhere" (another computer)."""
+    from ..providers.catalog import runs_online
+
+    if chat_on_pc(settings):
+        return "here"
+    return "online" if runs_online(getattr(settings, "provider", "") or "") else "elsewhere"
+
+
 def _key(secrets: Any, vendor: str) -> str:
     try:
         from ..providers.base import read_key
@@ -249,6 +259,14 @@ def stays_on_pc(settings: Any, secrets: Any) -> bool:
     return chat_on_pc(settings) and hear.on_pc and speak.on_pc and not hear.problem and not speak.problem
 
 
+def costs(settings: Any, secrets: Any) -> bool:
+    """Does any part of a conversation through the user's own model cost money (the model, hearing or speaking)?"""
+    from ..providers.catalog import self_hosted
+
+    return (not self_hosted((getattr(settings, "provider", "") or "").strip(), settings)
+            or hear_part(settings, secrets).paid or speak_part(settings, secrets).paid)
+
+
 def problem(settings: Any, secrets: Any) -> tuple[str, str]:
     """("", "") when a conversation can start, else (what is missing, what to do)."""
     for part in (hear_part(settings, secrets), speak_part(settings, secrets)):
@@ -263,6 +281,9 @@ def describe(settings: Any, secrets: Any) -> list[str]:
 
     row = info(chat_vendor(settings))
     service = row.label if row is not None else chat_vendor(settings)
+    place = model_place(settings) if chat_private(settings) else ""
+    if place in ("online", "elsewhere"):
+        service = service.split(" (")[0]  # not "Ollama (on this PC)"
     hear, speak = hear_part(settings, secrets), speak_part(settings, secrets)
     lines: list[str] = []
     if hear.problem or speak.problem:
@@ -280,10 +301,19 @@ def describe(settings: Any, secrets: Any) -> list[str]:
                          "answers.", service=marked(LABELS[saved[0]])))
     if stays_on_pc(settings, secrets):
         lines.append(N_("Everything stays on this PC: your voice, your screen and the answers."))
-    elif chat_private(settings):
-        online = hear.label if not hear.on_pc else speak.label
-        lines.append(fmt("Your model runs on this PC, but {service} gets your voice or the answers online.",
-                         service=marked(online)))
+    elif place:
+        if place == "online":
+            lines.append(fmt("{service} runs this model online: your screen and the words you say go to its servers.",
+                             service=marked(service)))  # tr: {service} is a program such as Ollama
+        elif place == "elsewhere":
+            lines.append(fmt("{service} runs on another computer: your screen and the words you say go there.",
+                             service=marked(service)))  # tr: {service} is a program such as Ollama
+        for part in dict.fromkeys(p.label for p in (hear, speak) if not p.on_pc):
+            if place == "here":
+                lines.append(fmt("Your model runs on this PC, but {service} gets your voice or the answers online.",
+                                 service=marked(part)))
+            else:
+                lines.append(fmt("{service} gets your voice or the answers.", service=marked(part)))  # tr: {service} is the name of a service, such as Groq
     return lines
 
 
@@ -458,6 +488,7 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
     """The conversation through the user's own model. Raises ``ProviderError`` (with a hint) when a part
     is missing. ``chat``, ``hearing``, ``voice``, ``windows`` and ``detector`` replace the real ones (tests)."""
     from ...core.types import ProviderError
+    from ..providers.catalog import self_hosted
     from ..providers.factory import make_provider
     from .cascade import CascadeBackend
 
@@ -495,6 +526,8 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
         speak_cost=speak_cost(speak.engine),
         chat_cost=chat_cost(settings),
         stays_on_pc=stays_on_pc(settings, secrets),
+        costs=costs(settings, secrets),
+        chat_costs=not self_hosted(spec, settings),
         detector=detector,
         end_ms=end_ms,
     )

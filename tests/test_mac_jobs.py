@@ -464,3 +464,23 @@ def test_every_example_is_a_command_the_mac_knows():
 
     assert EXAMPLES.keys() == LANGUAGES.keys() == set(i18n.SUPPORTED)
     assert all(match_action(text) for texts in EXAMPLES.values() for text in texts)
+
+
+def test_the_voice_that_asks_on_windows_leaves_a_mac_to_the_click(monkeypatch, caplog):
+    """No voice of Windows on a Mac: the shared code says so quietly, and only a click can answer then."""
+    import asyncio
+    import sys
+
+    from voxling.brain.live.app_voice import AppVoice
+    from voxling.controller import Controller
+    from voxling.voice import tts
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(tts, "_voices_cache", None)
+    settings = SimpleNamespace(tts_voice="", tts_rate=1.0)
+    question = [("en", "Permission needed: Run ipconfig.", "Shall I?")]
+    assert Controller._app_voice(SimpleNamespace(settings=settings)) is None
+    assert tts.installed_voices() == []
+    assert asyncio.run(AppVoice(settings).render(question)) is None and not caplog.records
+    monkeypatch.setattr(tts, "_voices_cache", [tts.Voice("v1", "A voice", "en-US")])  # even with a list from elsewhere
+    assert asyncio.run(AppVoice(settings).render(question)) is None

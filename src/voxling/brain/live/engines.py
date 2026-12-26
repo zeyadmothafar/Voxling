@@ -33,6 +33,12 @@ def _vendor(settings: Any) -> str:
     return canonical_vendor(settings.vendor())
 
 
+def worker_provider(settings: Any) -> bool:
+    """Jobs of several steps may go to the job worker (``job_worker.py``, Google's models): the user chose Gemini.
+    With any other provider the planner does them on that provider's own model, whatever other keys are saved."""
+    return _vendor(settings) == "gemini"
+
+
 def _local(settings: Any) -> bool:
     """The user's model is self-hosted (Ollama, LM Studio, a compatible server on their own machine):
     a conversation would send the voice and the screen to a cloud service instead. The demo is not

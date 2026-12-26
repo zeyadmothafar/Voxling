@@ -233,7 +233,9 @@ greyed out, and Voxling cannot click outside that window.
 
 In **Settings > Apps** you set each app to **Allowed**, **Ask first** or
 **Blocked**, and can hide a blocked app from Voxling completely. Password
-managers and banking apps start at **Ask first**.
+managers and banking apps start at **Ask first**. The setting follows the
+program itself, also when you say "close this window" or "open that file", and
+a blocked browser is neither opened nor read.
 
 ### Spending limits
 
@@ -288,7 +290,10 @@ that holds it.
 
 Choose **Private and on this PC only** to keep everything on your PC. That
 needs a model running on your PC (see [Models and keys](#models-and-keys));
-online conversations, checks, pictures and web search are then refused. A
+online conversations, checks, pictures, web search, reading or opening a web
+page by its address, installs, commands that ask another computer (such as
+ping), and connected apps are then refused. A program a command starts can still
+go online by itself, so read a command before you allow it. A
 conversation still works when it runs wholly on your PC: a local model, Whisper
 or a speech server on your PC, and Windows voices.
 
@@ -404,9 +409,15 @@ Details: [docs/connections.md](docs/connections.md).
   stops.
 - **It asks first** before sending, deleting, paying, entering passwords or
   changing system settings. No answer means no.
-- **Password fields are never read.**
+- **Password fields are never read** on Windows. **The Mac preview does not
+  paint over password fields, password managers or banking apps yet:** a picture
+  of the screen shows them as they are. On a Mac, close anything sensitive
+  before you share the screen.
 - **Windows running as administrator are refused**, not half-controlled.
-- **No telemetry.** Voxling sends nothing to its makers.
+- **No telemetry.** Voxling collects nothing about how you use it: no usage
+  statistics and no crash reports. With your own key or a model on your PC,
+  nothing goes to its makers at all. With a Voxling key, your requests pass
+  through Voxling's service to be answered, and only for that.
 
 ### Allow everything (expert)
 
@@ -440,7 +451,9 @@ It still asks every time before:
 - **security:** Windows Security, antivirus and the firewall, user accounts and
   administrator rights, erasing for good (commands and Shift+Delete skip the
   Recycle Bin), formatting and encrypting drives;
-- anything it can't place.
+- **programs and power:** installing, updating or removing programs, and
+  shutting down or restarting the PC;
+- anything it can't place, such as a command that runs Python or another script.
 
 `Esc` twice, your own mouse and keyboard, **Blocked** and **Ask first** apps,
 sharing one window, Practice, spending limits and the refusal of
@@ -453,6 +466,10 @@ something that's labelled in an unusual way. Use it only while you watch.
 - **In a conversation:** your voice, pictures of your screen (or the shared
   window, or the camera when you ask), and Voxling's tool results go to Google
   or OpenAI, whichever runs the conversation. Voxling does not save the audio.
+  With any other service or a local model, the conversation goes to that model
+  and to what hears and speaks for it, which Settings > Conversation names. A
+  request of several steps is done by the service you chose, never by another
+  one whose key is still saved.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
   on your PC with a local model. The recording of a hold-to-talk request goes
   to the service that turns it into text, or stays on your PC with Whisper
@@ -508,7 +525,9 @@ Known limits:
   Exclusive full-screen games and protected video look black to it.
 - **Arabic spoken replies** outside a live conversation need an Arabic voice
   installed in Windows (Settings > Time & Language > Speech).
-- **No offline conversations.** With a local model, type or hold to talk.
+- **Offline conversations need more setup.** With a local model, typing and
+  hold to talk work out of the box; a live conversation also needs speech on
+  your PC (see [Models and keys](#models-and-keys)).
 
 Bug reports with the output of `voxling --doctor` are very welcome.
 

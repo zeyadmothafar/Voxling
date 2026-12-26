@@ -36,6 +36,8 @@ _HERE = {
         N_("Choose API key and press Manage subscription to see why."),  # tr: "API key" and "Manage subscription" are buttons; use their translations
     service.PROBLEMS["voxling_allowance_used"][1]:
         N_("Choose API key to see the day it starts again. Manage subscription there has bigger plans."),  # tr: "API key" and "Manage subscription" are buttons; use their translations
+    service.PROBLEMS["voxling_first_days"][1]:
+        N_("Choose API key to see when the rest opens."),  # tr: "API key" is a button; use its translation. The rest of the month's allowance, which can be used after the first days
     branding.KEY[1]: N_("Choose API key to check your Voxling key."),  # tr: "API key" is a button; use its translation
     branding.ALLOWANCE[1]: N_("Choose API key to see the day it starts again."),  # tr: "API key" is a button; use its translation
 }
@@ -70,7 +72,7 @@ def cost(provider: str) -> str:
 
 def plan_words(store) -> str:
     """The plan, how much of this month is used and when it starts again; or what is wrong. Already translated."""
-    from ..ui.spending_window import long_date_text, percent_text
+    from ..ui.spending_window import first_days_text, long_date_text, percent_text
 
     shared = subscription.subscription()
     status, problem = shared.cached(store), shared.problem(store)
@@ -84,6 +86,9 @@ def plan_words(store) -> str:
     lines.append(tr("{percent} of this month's allowance used", percent=percent_text(status.used_share)))
     if status.resets_on:
         lines.append(tr("Resets on {date}.", date=long_date_text(status.resets_on)))
+    first = first_days_text(status)  # how much can be used in the first days of a new plan, and when the rest opens
+    if first:
+        lines.append(first)
     side = "\u200f" if i18n.is_rtl() else ""  # a plan's name in Latin letters does not turn the line around
     return "\n".join(side + line for line in lines)
 

@@ -1502,14 +1502,14 @@ class Asked:
 
     def _news_known(self) -> bool:
         """The news page to use is already in front, or the saved preferences name one."""
-        from ..memory import LIVE_SPEC, allowed, read_preferences
+        from ..memory import allowed, read_preferences
 
         try:
             if is_news_page(self._front_page()):
                 return True
         except Exception:  # noqa: BLE001 - a window that cannot be read is not a news page
             log.debug("asked: the window in front could not be read", exc_info=True)
-        if not allowed(self.tools.settings, LIVE_SPEC):
+        if not allowed(self.tools.settings, self.tools.memory_spec()):
             return False
         return any(sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))
                    for line in read_preferences().splitlines())

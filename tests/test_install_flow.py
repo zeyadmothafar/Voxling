@@ -29,7 +29,8 @@ import pytest
 
 from voxling.brain.live import done_claim
 from voxling.brain.live.base import LiveEvent
-from voxling.brain.live.tools import ALREADY_ASKED, ASK_NOW, ASK_QUICK, gave_permission, spoken_answer
+from voxling.brain.live.tools import (ALREADY_ASKED, ASK_NOW, ASK_QUICK, ASKED_BY_APP, _asking, gave_permission,
+                                         spoken_answer)
 from voxling.core import installs
 from voxling.core.commands import PASTE_KEYS, parse_line
 from voxling.core.installs import InstallCheck, check_install, downloaded_script, install_script, program_for
@@ -314,13 +315,18 @@ def test_permission_in_the_request_makes_the_question_a_quick_check_and_go_ahead
         h.backend.push(LiveEvent("tool_call", call_id="s1", name="skill",
                                  args={"name": "command.run", "args": {"command": GROK}}))
         await until(lambda: h.backend.result("s1") is not None)
-        assert h.backend.result("s1")["needs_confirmation"]["ask"] == ASK_NOW
+        assert h.backend.result("s1")["needs_confirmation"]["ask"] == ASKED_BY_APP  # a command: the app says it itself
+        assert _asking(h.session.tools.pending)["ask"] == ASKED_BY_APP
+        h.session.tools.pending.guarded = ""  # any other step
+        assert _asking(h.session.tools.pending)["ask"] == ASK_NOW
         h.session.tools.pending = None
         await say_line(h, "Install Grok Build, you have my permission to run it.")
         h.backend.push(LiveEvent("tool_call", call_id="s2", name="skill",
                                  args={"name": "command.run", "args": {"command": GROK + " "}}))
         await until(lambda: h.backend.result("s2") is not None)
-        ask = h.backend.result("s2")["needs_confirmation"]["ask"]
+        assert h.backend.result("s2")["needs_confirmation"]["ask"] == ASKED_BY_APP  # whatever the request allowed
+        h.session.tools.pending.guarded = ""
+        ask = _asking(h.session.tools.pending, h.session.tools._permission_given())["ask"]
         assert ask == ASK_QUICK and "Quick check" in ask and "Ask only once" in ask
         await h.session.stop()
 
