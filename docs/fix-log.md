@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-27: A cancelled plan still said "Resets on ..."
-Status: Fixed, on the branch `claude/plan-ends`. Not tried with a real plan.
+Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
 
 **Seen.** After cancelling a plan on the customer page, Settings > Your key still said "0% of this month's allowance used · Resets on
 26 January 2027". Nothing showed that cancelling had worked.
