@@ -100,18 +100,18 @@ class McpToolSkill:
         self.name = skill_name(facts.server, facts.name)
         self.params = _params(facts.params)
         self.timeout_s = float(timeout_s)
-        # Shown only when a call's arguments are wrong (with the arguments): the title, which is short.
-        self.summary = f"{facts.app}: {facts.title or facts.name}"[:120]
+        # Shown only when a call's arguments are wrong (with the arguments): the title and name, which are short.
+        self.summary = f"{facts.app}: {policy.label(facts)}"[:160]
 
     def risk(self, args: dict, ctx: SkillContext) -> Risk:
         return policy.risk(self.facts)
 
     def describe(self, args: dict) -> str:
-        shown = policy.short_args(args)
+        shown, action = policy.short_args(args), policy.label(self.facts)
         if shown:
-            return fmt("Use {app}: {action} ({details})", app=self.facts.app, action=self.facts.title or self.facts.name,  # tr: a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions, {details} the values it is given
+            return fmt("Use {app}: {action} ({details})", app=self.facts.app, action=action,  # tr: a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions, {details} the values it is given
                        details=shown)
-        return fmt("Use {app}: {action}", app=self.facts.app, action=self.facts.title or self.facts.name)  # tr: a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions
+        return fmt("Use {app}: {action}", app=self.facts.app, action=action)  # tr: a step Voxling takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions
 
     async def run(self, args: dict, ctx: SkillContext) -> SkillResult:
         f = self.facts

@@ -208,11 +208,15 @@ def _text_of(part: Any) -> tuple[str, str]:
     return kind or "other", ""
 
 
+# Control characters other than line breaks and tabs, and what hides text from people while a model still reads
+# it: zero-width and direction marks, soft hyphens, tags (U+E0000 to U+E007F) and variation selectors.
+_HIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e"
+                     r"\u2060-\u2064\u2066-\u2069\ufeff\ufe00-\ufe0f\U000e0000-\U000e007f"
+                     r"\U000e0100-\U000e01ef]")
+
+
 def _clean(text: str) -> str:
-    # Control characters other than line breaks and tabs, and the zero-width and direction marks
-    # sometimes used to hide text from people while a model still reads it.
-    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁠-⁤⁦-⁩﻿]",
-                  "", text)
+    text = _HIDDEN.sub("", text)
     return scrub(text)
 
 
@@ -278,6 +282,13 @@ def short_args(args: dict, limit: int = 160) -> str:
         parts.append(f"{key} {shown}")
     text = scrub(", ".join(parts))
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def label(tool: ToolFacts) -> str:
+    """How a tool is shown to the user and the model: its title with its name beside it, hidden characters
+    removed. The title is the server's own words and may say anything; the name is what runs."""
+    name, title = (" ".join(_clean(text).split()) for text in (tool.name, tool.title))
+    return f"{title} ({name})" if title and title != name else name
 
 
 def safe_name(name: str) -> bool:

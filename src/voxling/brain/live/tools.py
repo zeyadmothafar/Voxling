@@ -276,6 +276,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+SKILL_NAME_MAX = 120  # characters of a skill's name: a connected app's (mcp.<app>.<tool>) reach 93
 # What may become a job (asked.py checks both in code; told here, the model does it right by itself).
 ONLY_ASKED = (" Only work the user asked for in this conversation: a question, or what you think of something, is "
               "answered, never handed over. When they want a suggestion or a choice first (\"suggest a website and "
@@ -2023,7 +2024,7 @@ class LiveTools:
             wait = await self.asked.before_step(name, args)
             if wait is not None:  # the user is to choose first, or never asked for this
                 _kind(str(wait["status"]))
-                return {**wait, "skill": str(args.get("name") or "")[:80]} if name == SKILL_TOOL else wait
+                return {**wait, "skill": str(args.get("name") or "")[:SKILL_NAME_MAX]} if name == SKILL_TOOL else wait
         out: dict | None = None
         try:
             if name in ("confirm", "mode", "private", "screen_job", "undo", WORKFLOW_TOOL) or (
@@ -2823,7 +2824,7 @@ class LiveTools:
         name = args.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("name must be the name of a skill, such as files.write.")
-        name = name.strip()[:80]
+        name = name.strip()[:SKILL_NAME_MAX]
         extra = {k: v for k, v in args.items() if k not in ("name", "args")}
         if extra and "args" in args:
             raise ValueError("Put all skill fields together inside args. Nothing was done.")
@@ -2908,7 +2909,7 @@ class LiveTools:
         name = args.get("name")
         if not isinstance(name, str) or not name.strip():
             return None
-        name = name.strip()[:80]
+        name = name.strip()[:SKILL_NAME_MAX]
         extra = {k: v for k, v in args.items() if k not in ("name", "args")}
         same = self._same_step(name, extra or args.get("args"))
         if same is None:
