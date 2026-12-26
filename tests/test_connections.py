@@ -454,6 +454,7 @@ def test_loopback_takes_one_redirect_with_code_state_and_issuer():
     from voxling.connections.oauth import Loopback, SignInFailed, open_browser
 
     lb = Loopback(preferred_port=0)
+    lb.expect("https://auth.example/authorize?client_id=x&state=s1")
     try:
         base = f"http://127.0.0.1:{lb.port}"
         with pytest.raises(Exception):
@@ -465,7 +466,8 @@ def test_loopback_takes_one_redirect_with_code_state_and_issuer():
     finally:
         lb.close()
     refused = Loopback(preferred_port=0)
-    urllib.request.urlopen(f"http://127.0.0.1:{refused.port}/callback?error=access_denied", timeout=5).read()
+    refused.expect("https://auth.example/authorize?state=s2")
+    urllib.request.urlopen(f"http://127.0.0.1:{refused.port}/callback?error=access_denied&state=s2", timeout=5).read()
     with pytest.raises(SignInFailed):
         asyncio.run(refused.wait(5))
     assert open_browser("http://evil.example/login") is False  # only https sign-in pages open
