@@ -103,3 +103,91 @@ def test_settings_offers_the_job_worker_only_where_it_can_run(app, ctx, keep):  
     ctx.settings.provider = "ollama:qwen3-vl:8b"
     win._load_conversation()
     assert not any(row.isVisibleTo(win) for row in rows)
+
+
+# --------------------------------------------------------------------------- what the app says
+
+KEYS = {"groq": "gsk_x", "openai": "sk-x", "gemini": "AIza-x"}
+HERE = "Ollama: screen and voice stay on this PC."
+ONLINE = "Ollama runs this model online, so your screen goes to its servers while Voxling works."
+AWAY = "Ollama runs on another computer, so your screen goes there while Voxling works."
+
+
+@pytest.fixture
+def whisper(monkeypatch):
+    monkeypatch.setattr("voxling.voice.stt.local_available", lambda: True)
+
+
+@pytest.mark.parametrize("settings, says", [
+    (dict(provider="ollama:qwen3-vl:8b"), HERE),
+    (dict(provider="ollama:qwen3-vl:8b", base_urls={"ollama": "http://127.0.0.1:11434"}), HERE),
+    (dict(provider="ollama:qwen3.5:cloud"), ONLINE + " Voice stays on this PC."),
+    (dict(provider="ollama:gpt-oss:120b-cloud"), ONLINE + " Voice stays on this PC."),
+    (dict(provider="ollama:qwen3-vl:8b", base_urls={"ollama": "http://192.0.2.7:11434"}), AWAY + " Voice stays on this PC."),
+    (dict(provider="ollama:qwen3.5:cloud", live_hear="groq"), ONLINE + " Voice goes to Groq."),
+    # The conversation hears with Whisper here; the saved cloud keys belong to hold-to-talk only.
+    (dict(provider="ollama:qwen3-vl:8b", interaction="push"), "Ollama: your screen stays on this PC. Voice goes to OpenAI."),
+    (dict(provider="ollama:qwen3-vl:8b", live_hear="groq"), "Ollama: your screen stays on this PC. Voice goes to Groq."),
+    (dict(provider="ollama:qwen3-vl:8b", live_speak="openai"), HERE + " The answers go to OpenAI to be read aloud."),
+    (dict(provider="lmstudio:qwen/qwen3-vl-8b"), "LM Studio: screen and voice stay on this PC."),
+    # Whisper chosen for hold-to-talk does not hear a conversation with Gemini Live.
+    (dict(provider="gemini:gemini-4-hydrogen", stt="local:small"), "Screen and voice go to Google while Voxling works."),
+    (dict(provider="gemini:gemini-4-hydrogen", stt="local:small", interaction="push"),
+     "Your screen goes to Google while Voxling works. Voice stays on this PC."),
+    (dict(provider="openai:gpt-6.1-terra"), "Screen and voice go to OpenAI while Voxling works."),
+    (dict(provider="anthropic:claude-opus-5-5"),
+     "Your screen goes to Anthropic while Voxling works. Voice stays on this PC."),
+    (dict(provider="anthropic:claude-opus-5-5", live_hear="groq"),
+     "Screen goes to Anthropic and voice to Groq while Voxling works."),
+    (dict(provider="groq:qwen/qwen3.8-27b"), "Screen and voice go to Groq while Voxling works."),
+    (dict(provider="demo:"), "Demo: nothing leaves this PC."),
+])
+def test_the_privacy_sentence_is_true(whisper, settings, says):
+    from voxling.ui import widgets as W
+
+    assert W.privacy_sentence(Settings(**settings), KEYS) == says
+
+
+def test_the_conversation_page_says_where_a_model_that_is_not_here_runs(whisper):
+    from voxling.brain.live import voice_parts
+
+    def said(**settings):
+        return " ".join(voice_parts.describe(Settings(**settings), KEYS))
+
+    assert "Everything stays on this PC" in said(provider="ollama:qwen3-vl:8b")
+    for settings in (dict(provider="ollama:qwen3.5:cloud"),
+                     dict(provider="ollama:qwen3-vl:8b", base_urls={"ollama": "http://192.0.2.7:11434"}),
+                     dict(provider="openai-compatible:m", base_urls={"openai-compatible": "http://192.0.2.7:8000/v1"})):
+        text = said(**settings)
+        assert "on this PC)" not in text and "runs on this PC" not in text and "stays on this PC" not in text
+        assert "Windows voices gets" not in text and "your screen and the words you say go" in text
+    both = said(provider="ollama:qwen3-vl:8b", live_hear="groq", live_speak="openai")
+    assert "but Groq gets your voice" in both and "but OpenAI gets your voice" in both
+
+
+def test_settings_never_says_nothing_leaves_the_pc_of_a_model_that_runs_online(app, ctx, keep, whisper):  # noqa: F811
+    from voxling.ui.settings import SettingsWindow
+
+    ctx.settings.provider = "ollama:qwen3-vl:8b"
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("models")
+    note = win.provider_row.description_label
+    assert "nothing leaves" in note.text() and "nothing leaves" in win.key.none_label.text()
+    win._on_model("qwen3.5:cloud")
+    assert note.text() == "" and win.key.none_label.text() == "No key needed."
+    assert "runs this model online" in win.where.text.text()
+    win._on_model("qwen3-vl:8b")
+    assert "nothing leaves" in note.text() and "nothing leaves" in win.key.none_label.text()
+
+
+def test_setup_never_says_it_either(app, ctx, keep):  # noqa: F811
+    from voxling.ui.onboarding import Onboarding
+
+    win = Onboarding(ctx)
+    keep(win)
+    win._on_provider("ollama")
+    assert "nothing leaves" in win.provider_note.text()
+    win.model.set_models((), "qwen3.5:cloud")
+    win._on_model("qwen3.5:cloud")
+    assert win.provider_note.text() == "" and win.key.none_label.text() == "No key needed."

@@ -1100,7 +1100,7 @@ class SettingsWindow(W.Window):
         if self.planner_speed.value() != speed:
             self.planner_speed.set_value(speed)
         self.speed_row.description_label.setText(tr(SPEED_HELP[speed]))
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
 
     def _show_plan_status(self) -> None:
         st = self._plan_status
@@ -1157,9 +1157,6 @@ class SettingsWindow(W.Window):
         info = W.provider_info(vendor)
         changed = vendor != self._vendor or self.key.info is not info
         self._vendor = vendor
-        note = W.provider_note(info)
-        self.provider_row.description_label.setText(note)
-        self.provider_row.description_label.setVisible(bool(note))
         if changed or not self.model.combo.hasFocus():
             self.model.set_models(self._fetched.get(vendor) or (info.models if info else ()), model)
         W.show_row(self.model_row, not W.is_demo(vendor))
@@ -1173,7 +1170,20 @@ class SettingsWindow(W.Window):
         self.key_row.title_label.setText(tr("Key") if (info is None or info.key_name) else tr("No key needed"))
         self.key_row.description_label.setVisible(bool(info is None or info.key_name))
         self._show_open_models(vendor)
-        self.where.set("info", W.privacy_sentence(s, self.ctx.secrets))
+        self._show_where()
+
+    def _show_where(self) -> None:
+        """Where the screen and the voice go, and under a program on this PC, that nothing leaves it while that is
+        true of the model chosen in it."""
+        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        if self._picks_voxling:
+            return
+        info = W.provider_info(self._vendor)
+        here = W.model_is_here(info, self.ctx.settings)
+        note = W.provider_note(info) if here else ""
+        self.provider_row.description_label.setText(note)
+        self.provider_row.description_label.setVisible(bool(note))
+        self.key.runs_here(here)
 
     def _show_voxling_choice(self) -> None:
         """"Voxling key" is picked in the list and none is saved: only the field to paste it in."""
@@ -1188,7 +1198,7 @@ class SettingsWindow(W.Window):
             self.key.set_provider(W.VOXLING_KEY)
         self.key_row.title_label.setText(tr("Voxling key"))
         self.key_row.description_label.setVisible(True)
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
 
     def _show_open_models(self, vendor: str) -> None:
         """The open models guide row: only for a service that runs open models."""
@@ -1241,6 +1251,7 @@ class SettingsWindow(W.Window):
         if self._loading:
             return
         self._set("provider", f"{self._vendor}:{text}")
+        self._show_where()
 
     def _on_base_url(self) -> None:
         if self._loading:
@@ -1252,6 +1263,7 @@ class SettingsWindow(W.Window):
         else:
             urls.pop(self._vendor, None)
         self._set("base_urls", urls)
+        self._show_where()
 
     def _fast_display(self, spec: str) -> str:
         prefix = self._vendor + ":"
@@ -1275,7 +1287,7 @@ class SettingsWindow(W.Window):
             self.refresh()  # saved: the plan shows; removed: the services and models show again
             return
         self._refresh_voice_status()
-        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+        self._show_where()
         self._load_privacy()
 
     def _test_key(self, typed: str) -> None:

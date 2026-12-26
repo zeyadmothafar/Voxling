@@ -115,6 +115,16 @@ def chat_on_pc(settings: Any) -> bool:
     return _local_spec(settings, getattr(settings, "provider", "") or f"{chat_vendor(settings)}:")
 
 
+def model_place(settings: Any) -> str:
+    """Where a model picked in Ollama or LM Studio, or behind a server on the user's own network, really runs:
+    "here" (this PC), "online" (one of Ollama's cloud models) or "elsewhere" (another computer)."""
+    from ..providers.catalog import runs_online
+
+    if chat_on_pc(settings):
+        return "here"
+    return "online" if runs_online(getattr(settings, "provider", "") or "") else "elsewhere"
+
+
 def _key(secrets: Any, vendor: str) -> str:
     try:
         from ..providers.base import read_key
@@ -263,6 +273,9 @@ def describe(settings: Any, secrets: Any) -> list[str]:
 
     row = info(chat_vendor(settings))
     service = row.label if row is not None else chat_vendor(settings)
+    place = model_place(settings) if chat_private(settings) else ""
+    if place in ("online", "elsewhere"):
+        service = service.split(" (")[0]  # not "Ollama (on this PC)"
     hear, speak = hear_part(settings, secrets), speak_part(settings, secrets)
     lines: list[str] = []
     if hear.problem or speak.problem:
@@ -280,10 +293,19 @@ def describe(settings: Any, secrets: Any) -> list[str]:
                          "answers.", service=marked(LABELS[saved[0]])))
     if stays_on_pc(settings, secrets):
         lines.append(N_("Everything stays on this PC: your voice, your screen and the answers."))
-    elif chat_private(settings):
-        online = hear.label if not hear.on_pc else speak.label
-        lines.append(fmt("Your model runs on this PC, but {service} gets your voice or the answers online.",
-                         service=marked(online)))
+    elif place:
+        if place == "online":
+            lines.append(fmt("{service} runs this model online: your screen and the words you say go to its servers.",
+                             service=marked(service)))  # tr: {service} is a program such as Ollama
+        elif place == "elsewhere":
+            lines.append(fmt("{service} runs on another computer: your screen and the words you say go there.",
+                             service=marked(service)))  # tr: {service} is a program such as Ollama
+        for part in dict.fromkeys(p.label for p in (hear, speak) if not p.on_pc):
+            if place == "here":
+                lines.append(fmt("Your model runs on this PC, but {service} gets your voice or the answers online.",
+                                 service=marked(part)))
+            else:
+                lines.append(fmt("{service} gets your voice or the answers.", service=marked(part)))  # tr: {service} is the name of a service, such as Groq
     return lines
 
 

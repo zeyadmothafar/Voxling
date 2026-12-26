@@ -184,6 +184,11 @@ def planner_profile(spec: str, settings: Any, speed: str | None = None, *,
 _CLOUD_SUFFIXES = (":cloud", "-cloud")  # Ollama's models that run on Ollama's servers, not this PC
 
 
+def runs_online(spec: str) -> bool:
+    """One of Ollama's own cloud models: picked in Ollama on this PC, answered by Ollama's servers."""
+    return (spec or "").strip().casefold().endswith(_CLOUD_SUFFIXES)
+
+
 def _host_of(url: str) -> str:
     from urllib.parse import urlsplit
 
@@ -220,7 +225,7 @@ def self_hosted(spec: str, settings: Any) -> bool:
     if vendor == "demo":
         return True
     if vendor in ("ollama", "lmstudio"):
-        return not (spec or "").strip().casefold().endswith(_CLOUD_SUFFIXES)
+        return not runs_online(spec)
     if vendor == "openai-compatible":
         urls = getattr(settings, "base_urls", None) or {}
         address = str(urls.get("openai-compatible") or urls.get("compatible") or "").strip()

@@ -30,6 +30,13 @@ draft releases only.
   notes went to Google. Now it is used only with Gemini as your service, or with a
   Voxling key. With any other service, your own model does the whole job, and
   Settings > Conversation no longer shows the choices for the second model.
+- **The app says where your screen and voice really go.** With one of Ollama's
+  online models, or with Ollama or LM Studio on another computer, Settings and the
+  panel said that your screen and voice stay on this PC. They now say that the
+  screen goes to Ollama's servers or to the other computer, and "nothing leaves
+  your computer" is no longer shown beside such a model. The sentence also follows
+  what hears you in a conversation, which can differ from what hears you when you
+  hold to talk, and names the service that reads the answers aloud.
 
 ## [0.6.2] - 2026-12-26
 
