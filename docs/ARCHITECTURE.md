@@ -188,7 +188,12 @@ request of two or more steps to `task` (`prompt.BRAIN_ACT`, `tools.BRAIN_TASK`).
 `task` then runs `brain/live/job_worker.py` on the Planning model (Settings >
 Conversation, `job_model`: `gemini-4-hydrogen` by default, or `gemini-4-neon`,
 more accurate and about twice the price a job; thinking low) instead of the
-planner.
+planner. It runs only when the chosen provider is Gemini, or with a Voxling key
+(`LiveTools._worker_key`, `engines.worker_provider`), and never in "On this PC
+only": the worker sees the request, the screen's text and every step's result,
+so a Gemini key left over from an earlier choice does not turn it on. With any
+other provider the planner does the job on that provider's model, and Settings
+hides the worker's rows.
 
 ```
 live model ── task delegate ──► JobWorker (generateContent, every skill as a function)
@@ -207,7 +212,7 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   for the same request. The call answers `handed_over`, and it counts as that
   job. One plain step, a search box and Enter, Office, mail, calendars, files,
   code editors and browsers stay with `act`; so does everything when the job
-  worker is off or has no key.
+  worker is off or may not run.
 - The worker plans first and uses a whole-job skill when one covers the
   request (`job_worker.BRAIN_RULES`). Work inside an app no skill covers goes to
   `screen_job`, which inside the worker runs to its end and answers the step.
@@ -448,7 +453,7 @@ a chat model. `brain/decide.py` has the backends, chosen by `settings.decider`:
 
 | Value | Backend | Needs |
 |---|---|---|
-| `auto` | Google when a Gemini key is saved, else the chat model | |
+| `auto` | Google when Gemini is the chosen provider and its key is saved, else the chat model | |
 | `google` | Google Decisions API (`gemini-decision-2`) | Gemini key |
 | `openai` | OpenAI Decisions API (`gpt-6-luna`) | OpenAI key |
 | `cloudflare` | Cloudflare Workers AI, Clef (`clef-flash`) | account ID, Cloudflare key |
@@ -559,6 +564,12 @@ planner ──── do name {json} ─► Executor (gate lets do through)
                        SkillRunner (skills/runner.py)
         check args ─► mode ─► skill.risk(args) ─► ask? ─► skill.run(args) with a timeout
 ```
+
+A call is judged by the user's rules (Settings > Apps, `core/access.py`) for the
+program it really works in, not for its words: `skills/app_rules.py` finds the
+window, shortcut, file type or browser in the skill's `prepare` step, and the
+skill checks again as it acts, since the window in front can change while a
+question is open.
 
 **The contract** (`skills/base.py`). A skill has a `name` (`group.action`,
 the group one of `GROUPS`: files, office, system, apps, media, clipboard, web,
@@ -799,7 +810,9 @@ delegated job.
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
-   With `memory_cloud` (on by default) the model in use gets the notes. It is
+   With `memory_cloud` (on by default) the model in use gets the notes. With it
+   off, only a model on this PC does, for typed requests and for a conversation
+   through that model (`LiveTools.memory_spec`). It is
    never told at the start what was asked in earlier conversations (a request in
    its instruction was once done again), only that they are saved: the live model
    looks them up with `recall` (words or a day, each request beside its own

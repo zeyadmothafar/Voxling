@@ -532,6 +532,14 @@ def provider_note(info: ProviderInfo | None) -> str:
     return _tr_catalog(PROVIDER_NOTES.get(info.id, info.note))
 
 
+def model_is_here(info: ProviderInfo | None, settings: Settings) -> bool:
+    """What a program on this PC says of itself ("nothing leaves your computer") is true of the model chosen in it.
+    Ollama also has models that run on its own servers, and either program may run on another computer."""
+    from ..brain.live.voice_parts import model_place
+
+    return info is None or not info.local or is_demo(info.id) or model_place(settings) == "here"
+
+
 # A subscriber's key: saved like the others (Credential Manager "Voxling:voxling", core.subscription).
 class Said(QObject):
     """Brings what a thread found out to the interface: level ("info" or "warn"), message, hint (English)."""
@@ -608,15 +616,57 @@ def voice_vendor(settings: Settings, secrets: Any = None) -> str | None:
     return stt.split(":", 1)[0]
 
 
+def talk_vendor(settings: Settings, secrets: Any = None) -> str | None:
+    """Where the user's voice goes the way they talk now: in a conversation to the model that holds it or to
+    what hears for the chosen model, else to what turns a recording into text. Answers as ``voice_vendor``."""
+    if getattr(settings, "interaction", "live") != "live":
+        return voice_vendor(settings, secrets)
+    try:
+        from ..brain.live import engines, voice_parts
+
+        engine = engines.conversation_engine(settings, secrets)
+        if engine != "own":
+            return engine  # "" for the demo: its conversation is scripted
+        hear = voice_parts.hear_part(settings, secrets)
+    except Exception:
+        return None
+    if hear.problem or not hear.engine:
+        return ""
+    return "local" if hear.on_pc else "openai-compatible" if hear.engine == "server" else hear.engine
+
+
+def _answers_sentence(settings: Settings, secrets: Any = None) -> str:
+    """In a conversation through the chosen model: which other service reads its answers aloud ("" when none does)."""
+    if getattr(settings, "interaction", "live") != "live":
+        return ""
+    try:
+        from ..brain.live import engines, voice_parts
+
+        speak = voice_parts.speak_part(settings, secrets)
+        if (engines.conversation_engine(settings, secrets) != "own" or speak.on_pc or speak.problem
+                or speak.engine == voice_parts.chat_vendor(settings)):
+            return ""
+    except Exception:
+        return ""
+    if speak.engine == "server":
+        return tr("The answers go to your speech server to be read aloud.")
+    return tr("The answers go to {voice_service} to be read aloud.",  # tr: {voice_service} is the name of a service, such as OpenAI
+              voice_service=short_label(provider_info(speak.engine), speak.engine))
+
+
 def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
-    """One plain sentence about where the screen and the voice go (in the
-    interface language). Every variant is a whole sentence of its own."""
+    """Plain words about where the screen, the voice and the answers read aloud go (in the
+    interface language). Every variant is made of whole sentences."""
     if branding.is_subscriber(secrets):
         return _subscriber_privacy_sentence(settings, secrets)
+    return " ".join(filter(None, (_screen_and_voice(settings, secrets), _answers_sentence(settings, secrets))))
+
+
+def _screen_and_voice(settings: Settings, secrets: Any) -> str:
     vendor = settings.vendor()
     info = provider_info(vendor)
     name = short_label(info, vendor)
-    voice = voice_vendor(settings, secrets)
+    voice = talk_vendor(settings, secrets)
     voice_cloud = voice not in (None, "", "local")
     own_server = voice == "openai-compatible"  # the user's own speech server: no name to show
     voice_name = short_label(provider_info(voice or ""), voice or "") if voice_cloud and not own_server else ""
@@ -628,6 +678,18 @@ def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
                       voice_service=voice_name)
         return tr("Demo: nothing leaves this PC.")
     if info is not None and info.local:
+        from ..brain.live.voice_parts import model_place
+
+        place = model_place(settings)
+        if place != "here":
+            screen = (tr("{service} runs this model online, so your screen goes to its servers while Voxling works.",  # tr: {service} is a program such as Ollama
+                         service=name) if place == "online" else
+                      tr("{service} runs on another computer, so your screen goes there while Voxling works.",  # tr: {service} is a program such as Ollama
+                         service=name))
+            heard = (tr("Voice goes to your speech server.") if own_server else
+                     tr("Voice goes to {voice_service}.", voice_service=voice_name) if voice_cloud else  # tr: {voice_service} is the name of a service, such as OpenAI
+                     tr("Voice stays on this PC.") if voice == "local" else "")
+            return " ".join(filter(None, (screen, heard)))
         if voice_cloud:
             if own_server:
                 return tr("{service}: your screen stays on this PC. Voice goes to your speech server.",  # tr: {service} is a program on this PC, such as Ollama
@@ -658,7 +720,7 @@ def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
 
 def _subscriber_privacy_sentence(settings: Settings, secrets: Any) -> str:
     """Where a subscriber's screen and voice go: Voxling's service, by no other name."""
-    voice = voice_vendor(service.engine_settings(settings, secrets), service.engine_secrets(secrets))
+    voice = talk_vendor(service.engine_settings(settings, secrets), service.engine_secrets(secrets))
     if voice == "local":
         return tr("Your screen goes to Voxling's service while Voxling works. Voice stays on this PC.")
     if voice == "":
@@ -3538,8 +3600,14 @@ class KeyField(QWidget):
             if is_demo(info.id):
                 self.none_label.setText(tr("No key needed. The demo is scripted and nothing leaves this PC."))
             else:
-                self.none_label.setText(tr("No key needed. This runs on your PC and nothing leaves it."))
+                self.runs_here(True)
         self._refresh()
+
+    def runs_here(self, here: bool) -> None:
+        """Beside a program that needs no key: whether the chosen model runs on this PC or somewhere else."""
+        if self.info is not None and not self.info.key_name and not is_demo(self.info.id):
+            self.none_label.setText(tr("No key needed. This runs on your PC and nothing leaves it.") if here
+                                    else tr("No key needed."))
 
     def _is_voxling(self) -> bool:
         return self.info is not None and self.info.id == VOXLING_KEY.id

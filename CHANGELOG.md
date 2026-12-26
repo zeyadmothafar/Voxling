@@ -52,6 +52,70 @@ draft releases only.
   one page or action you may not use no longer asks you to sign in again; another
   page can no longer end a sign-in under way; more kinds of hidden text are
   removed from what apps send.
+### Fixed
+
+- **A job of several steps stays with the service you chose.** In a conversation,
+  a request such as "count the PDFs in Downloads and put the number in a note"
+  goes to a second model that plans and does the steps. That model is Google's,
+  and it was used whenever a Gemini key was saved, also when you had since chosen
+  Ollama, LM Studio, OpenAI, Claude, Groq, OpenRouter or your own server: the
+  request, window and button names, file text the steps read and your preference
+  notes went to Google. Now it is used only with Gemini as your service, or with a
+  Voxling key. With any other service, your own model does the whole job, and
+  Settings > Conversation no longer shows the choices for the second model.
+- **The app says where your screen and voice really go.** With one of Ollama's
+  online models, or with Ollama or LM Studio on another computer, Settings and the
+  panel said that your screen and voice stay on this PC. They now say that the
+  screen goes to Ollama's servers or to the other computer, and "nothing leaves
+  your computer" is no longer shown beside such a model. The sentence also follows
+  what hears you in a conversation, which can differ from what hears you when you
+  hold to talk, and names the service that reads the answers aloud.
+- **A conversation with a model on your PC keeps your memory.** With "Let the AI
+  use my memory" off, your notes and history stay away from online models only.
+  A conversation with Ollama or LM Studio on your PC was treated as online and got
+  neither; it now has both, as typed requests always did.
+- **"On this PC only" also guards the connection to Claude**, as it already did
+  for every other service.
+- **"On this PC only" covers reading and opening web pages, installs, online
+  commands and connected apps.** Only web search was refused before. Now reading a
+  page or its links from its address, opening one in the browser, opening a new
+  event in Google Calendar, installing or updating a program, and commands that ask
+  another computer (ping, nslookup, downloads) are refused too, and connected apps
+  are neither checked nor reconnected until the private conversation ends. Pages
+  already open in your browser can still be read from the browser, and addresses on
+  this PC still work.
+- **Settings > Apps holds for apps that are not named.** With Slack set to
+  Blocked, "close Slack" was refused, but closing the window in front, or a window
+  given by its number or title, was not. Voxling now finds the window, shortcut,
+  file or browser first and goes by the program it belongs to. A blocked or
+  "Ask first" browser also counts for opening pages, reading tabs and links, and
+  web emails; a file counts as the program that opens it; and an Outlook draft
+  follows Outlook's own setting. If another app comes to the front while Voxling is
+  asking you, nothing is done in it. The list of open windows leaves hidden apps
+  out and gives only the name of blocked ones.
+- **A spending limit no longer stops a conversation that costs nothing.** With
+  today's or this month's limit used up, a conversation with Ollama or LM Studio
+  was refused, though typed requests to the same model went on and the notice said
+  that models on this PC still work. It now starts, and is not ended at the limit.
+  A conversation that hears you or answers through a paid service still counts.
+- **Steps in a conversation are counted at their real cost.** With Groq,
+  OpenRouter and paid OpenAI-compatible servers, an answer that used a tool was
+  written into Settings > Spending as free, because Voxling stopped reading it before
+  the service said what it cost. It now reads on, unsaid, for up to a second.
+- **Voxling no longer reads code aloud.** A model that forgot the marks around a
+  tool call had the call read to you as "name, look, args". An answer that starts
+  like that is held until it is clear what it is.
+- **Models that think before they answer have room to do so in LM Studio and on
+  compatible servers.** A short answer was limited to a few words, thoughts
+  included, so such a model could run out before it wrote anything. Thoughts whose
+  opening mark is missing are no longer taken for the answer either.
+- **Clicks land right with Qwen3-VL through OpenRouter**, which counts positions on
+  the screen its own way.
+- **The doctor accepts a server without a key**, and Claude with a key from the
+  environment.
+- **"Read my open tabs" leaves out more private pages.** Gmail was skipped unless
+  you named it; Yahoo, Proton, iCloud and other mail sites, banks, payment sites and
+  password managers now are too.
 
 ## [0.6.2] - 2026-12-26
 

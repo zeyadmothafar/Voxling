@@ -855,9 +855,6 @@ class Onboarding(W.Window):
         key_info = W.VOXLING_KEY if self._voxling else info  # a subscriber's key is the Voxling key
         same = vendor == self._vendor and self.key.info is key_info
         self._vendor = vendor
-        note = W.provider_note(info)
-        self.provider_note.setText(note)
-        self.provider_note.setVisible(bool(note))
         self.open_models_link.setVisible(vendor in OPEN_MODEL_ROUTES)
         current = s.model() if s.vendor() == vendor or (W.is_demo(vendor) and W.is_demo(s.vendor())) else ""
         if not current and info is not None:
@@ -894,8 +891,18 @@ class Onboarding(W.Window):
         self._show_voxling_parts()
         if not from_settings:
             self._write_provider()
+        self._show_place()
         self._refresh_key_parts()
         self._update_nav()
+
+    def _show_place(self) -> None:
+        """The line about the service, and "nothing leaves it" beside the key, while true of the chosen model."""
+        info = W.provider_info(self._vendor)
+        here = W.model_is_here(info, self.ctx.settings)
+        note = W.provider_note(info) if here else ""
+        self.provider_note.setText(note)
+        self.provider_note.setVisible(bool(note))
+        self.key.runs_here(here)
 
     def use_voxling_key(self, on: bool = True) -> None:
         """The key step asks for a Voxling subscription key (on) or the user's own key (off)."""
@@ -990,6 +997,7 @@ class Onboarding(W.Window):
     def _on_model(self, _text: str) -> None:
         if not self._loading:
             self._write_provider()
+            self._show_place()
 
     def _write_provider(self) -> None:
         model = "" if W.is_demo(self._vendor) else self.model.text()
@@ -1005,6 +1013,7 @@ class Onboarding(W.Window):
         if urls != self.ctx.settings.base_urls:
             self.ctx.settings.base_urls = urls
             self.bridge.settingsSaved.emit()
+            self._show_place()
 
     def open_models_guide(self) -> None:
         """The guide to open models, for the service picked here."""

@@ -51,12 +51,12 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlsplit
 
-from voxling.core import net_guard
+from voxling.core import access, net_guard, private
 from voxling.core.text import N_
 
-from . import browsers
+from . import app_rules, browsers
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
-from .web import Refused, is_local_address, normalize_url
+from .web import Refused, is_local_address, normalize_url, stays_here
 
 log = logging.getLogger("voxling.skills.web_read")
 
@@ -644,6 +644,8 @@ def fetch(client: Any, url: str, *, local_ok: Iterable[str] = ()) -> tuple[str, 
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise FetchFailed(NOT_A_PAGE, fallback=False)
+        if private.local_only() and not private.on_this_pc(url):  # an open tab is still read from the browser
+            raise FetchFailed(private.BLOCKED)
         if is_local_address(parts.hostname) and parts.hostname.lower() not in allowed:
             raise FetchFailed(LOCAL_REDIRECT, fallback=False)
         try:
@@ -781,7 +783,7 @@ def list_tabs(uia: Any) -> list[OpenTab]:
     """Every tab of every browser window, with its address. Selecting a tab that is not in front is the only way
     UI Automation shows its address; the tab that was in front is selected again afterwards."""
     tabs: list[OpenTab] = []
-    for w in WINDOWS():
+    for w in access.usable(WINDOWS()):
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
         if app not in BROWSER_APPS:
             continue
@@ -855,7 +857,7 @@ def _skipped_tab(tab: OpenTab) -> str:
     host = urlsplit(tab.url).hostname or ""
     if not tab.url:
         return "browser"
-    if browsers.signed_in_site(host):
+    if browsers.signed_in_site(host) or app_rules.private_host(host):
         return "private"
     if is_local_address(host):
         return "local"
@@ -1104,6 +1106,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     for raw in _urls(args):
         try:
             url = normalize_url(raw)
+            stays_here([url])
         except Refused as exc:
             return Risk("deny", exc.message, "network")
         if is_local_address(urlsplit(url).hostname or ""):
@@ -1135,7 +1138,7 @@ def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_
         parts.append("Pages with cut true are only their first part.")
     if skipped:
         parts.append(f"{len(skipped)} open tab{'s were' if len(skipped) != 1 else ' was'} left out (mail, calendar, "
-                     "this PC or the browser's own pages); they are read only when the user names them.")
+                     "bank or password sites, this PC or the browser's own pages); they are read only when the user names them.")
     if any(p.get("section") for p in good):
         parts.append("Pages with section hold only the text under that heading: answer from it.")
     if good:
@@ -1156,6 +1159,8 @@ def _front_window_showing(uia: Any, url: str) -> int:
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
         if app not in BROWSER_APPS or not str(getattr(w, "title", "") or "").strip():
             continue
+        if not access.usable([w]):
+            return 0
         hwnd = int(getattr(w, "hwnd", 0) or 0)
         shown = tab_url(_address(_elements(uia, hwnd, 200)))
         return hwnd if _same_page(shown, url) else 0
@@ -1224,7 +1229,9 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if raw:
             for i, u in enumerate(raw[:MAX_PAGES]):
                 try:
-                    urls.append(normalize_url(u))
+                    url = normalize_url(u)
+                    stays_here([url])
+                    urls.append(url)
                 except Refused as exc:
                     bad[i] = {"n": 0, "url": str(u)[:200], "host": "", "ok": False, "why": exc.message}
         else:
@@ -1244,7 +1251,7 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                    read_only=True)
             if not usable:
                 return SkillResult(False, "Not done: no open tab shows a web page Voxling may read"
-                                   + (" (mail, calendar and pages on this PC are left out unless named)." if skipped
+                                   + (" (mail, calendar, bank, password and this PC's own pages are left out unless named)." if skipped
                                       else "."), {"pages": [], "left_out": len(skipped)}, error=NO_TABS,
                                    read_only=True)
             usable = usable[:MAX_PAGES]
@@ -1293,6 +1300,8 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     f" The browser was not scrolled there ({scrolled['not_scrolled']}): say so, and answer from "
                     "the text.")
     if not good:
+        if any(p.get("why") == private.BLOCKED for p in pages):
+            return SkillResult(False, summary, data, error=private.BLOCKED, read_only=True)
         if section and any(p.get("sections") for p in pages):
             return SkillResult(False, summary, data, error=NO_SECTION, read_only=True)
         return SkillResult(False, summary, data, error=NONE_READ, read_only=True)
@@ -1340,3 +1349,8 @@ _skill = FunctionSkill(
     _do, _describe, _risk, read_only=True)
 _skill.timeout_s = 90.0  # type: ignore[attr-defined] - ten pages, three at a time, and the tabs' addresses
 register(_skill)
+
+
+# The user's rules (Settings > Apps): reading the open tabs works in the browsers that hold them. A page read by its
+# address needs no browser; if its site refuses, only a browser that needs no question is looked through.
+app_rules.judge_by("web.read", lambda args, ctx: [] if _urls(args) else app_rules.reads_in())

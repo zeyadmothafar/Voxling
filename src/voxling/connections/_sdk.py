@@ -29,6 +29,7 @@ import os
 from typing import Any, AsyncIterator, Callable
 
 from .. import __version__
+from ..core.private import httpx_guard
 from ..core.redact import remember_secret
 from .catalog import ServerSpec
 from .manager import CONNECT_TIMEOUT_S, SIGN_IN_TIMEOUT_S, NeedsSignIn, refuses_sign_in
@@ -193,7 +194,8 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
                               on_signing_in=on_signing_in, stack=stack, watch=watch)
             http = await stack.enter_async_context(httpx2.AsyncClient(
                 headers=headers, auth=auth, timeout=httpx2.Timeout(CONNECT_TIMEOUT_S, read=300.0),
-                event_hooks={"response": [watch.on_response]}))
+                event_hooks={"request": [httpx_guard],  # "On this PC only": nothing leaves through it
+                             "response": [watch.on_response]}))
             transport = streamable_http_client(spec.url, http_client=http)
         client = Client(transport, client_info=_client_info(), raise_exceptions=False)
         limit = CONNECT_TIMEOUT_S + (SIGN_IN_TIMEOUT_S if interactive and spec.auth == "oauth" else 0)

@@ -67,12 +67,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import quote, urlencode
 
-from voxling.core import mail_html, mail_markup as markup
+from voxling.core import access, mail_html, mail_markup as markup
 from voxling.core.mail_markup import Block
 from voxling.core.safety import PATH_IN_MAIL_FIELD, looks_like_path
 from voxling.core.text import N_, fmt, join, marked
 
-from . import browsers
+from . import app_rules, browsers
 from .base import FunctionSkill, SkillContext, SkillResult, register
 from .web import (BROWSER_PARAMS, URL_MAX, AskBrowser, Refused, _addresses, _fail, opened_in, pick_browser)
 
@@ -649,7 +649,7 @@ class MailUI:
             pass
 
     def windows(self) -> list[Any]:
-        return [w for w in browsers.WINDOWS() if str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS]
+        return [w for w in access.usable(browsers.WINDOWS()) if str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS]
 
     def elements(self, hwnd: int) -> list[Any]:
         return list(self._uia.snapshot(None, hwnd, limit=ELEMENT_LIMIT).elements)
@@ -3681,7 +3681,8 @@ async def _outlook_on_this_pc(args: dict[str, Any], ctx: SkillContext) -> SkillR
         ready = await asyncio.to_thread(OUTLOOK_DESKTOP)
     except Exception:  # noqa: BLE001 - cannot tell: the web, as asked
         ready = False
-    if not ready:
+    a = access.current()
+    if not ready or (a is not None and a.refusal("outlook")):  # not in a blocked Outlook: on the web, as asked
         return None
     from .base import REGISTRY
 
@@ -3860,3 +3861,20 @@ _READ = FunctionSkill(
 )
 _READ.normalize = _normalize  # type: ignore[attr-defined]
 register(_READ)
+
+
+def _mail_programs(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    """Where a web email is written or read, for the user's rules (Settings > Apps)."""
+    service = str(args.get("service") or GMAIL)
+    a = access.current()
+    if service == OUTLOOK and not args.get("on_the_web") and OUTLOOK_DESKTOP() and (
+            a is None or a.level("outlook") not in (access.BLOCK, access.HIDE)):
+        return ["outlook"]  # the draft goes to Outlook on this PC (``_outlook_on_this_pc``)
+    if args.get("edit"):
+        return app_rules.reads_in()
+    return app_rules.opens_in(args, ctx, "outlook.office.com" if service == OUTLOOK else "mail.google.com")
+
+
+app_rules.judge_by("web.mail_draft", _mail_programs)
+app_rules.judge_by("web.mail_attach", lambda args, ctx: app_rules.reads_in())
+app_rules.judge_by("web.mail_read", lambda args, ctx: app_rules.reads_in())
