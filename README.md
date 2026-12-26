@@ -404,7 +404,10 @@ Details: [docs/connections.md](docs/connections.md).
   changing system settings. No answer means no.
 - **Password fields are never read.**
 - **Windows running as administrator are refused**, not half-controlled.
-- **No telemetry.** Voxling sends nothing to its makers.
+- **No telemetry.** Voxling collects nothing about how you use it: no usage
+  statistics and no crash reports. With your own key or a model on your PC,
+  nothing goes to its makers at all. With a Voxling key, your requests pass
+  through Voxling's service to be answered, and only for that.
 
 ### Allow everything (expert)
 
@@ -506,7 +509,9 @@ Known limits:
   Exclusive full-screen games and protected video look black to it.
 - **Arabic spoken replies** outside a live conversation need an Arabic voice
   installed in Windows (Settings > Time & Language > Speech).
-- **No offline conversations.** With a local model, type or hold to talk.
+- **Offline conversations need more setup.** With a local model, typing and
+  hold to talk work out of the box; a live conversation also needs speech on
+  your PC (see [Models and keys](#models-and-keys)).
 
 Bug reports with the output of `voxling --doctor` are very welcome.
 

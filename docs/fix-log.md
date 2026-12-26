@@ -13,6 +13,20 @@ updated.
 
 ---
 
+## 2026-12-26: Three statements in the README and SECURITY file were out of date
+Status: Fixed. The tests that read these two files pass (167).
+
+**Seen.** An outside review of the project, checked line by line against the code, found three statements that were wrong or about to be:
+- "No telemetry. Voxling sends nothing to its makers." True with your own key or a model on your PC. With a Voxling key, requests pass
+  through Voxling's service, so the sentence would have been wrong from the first plan sold. The app's own Settings page already said it
+  correctly for both cases.
+- "No offline conversations." The same README explains further up how a conversation with a local model works.
+- "No version has been released yet." There have been releases since 0.6.0.
+
+**Changed.** `README.md` and `SECURITY.md` now say: nothing about how you use Voxling is collected; with your own key or a local model
+nothing goes to its makers; with a Voxling key, requests pass through Voxling's service to be answered, and only for that. The known limit
+now says that an offline conversation needs speech set up on the PC. The supported-versions line says only the latest release gets fixes.
+
 ## 2026-12-26: The app did not know the first days of a new plan
 Status: Fixed. Merged into `main` on 26 Dec; the whole suite on the merged code: 17,528 passed, 56 skipped, none failed.
 Not tried in the running app with a real plan.

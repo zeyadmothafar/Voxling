@@ -53,7 +53,10 @@ Things we especially want to hear about:
   proxy.
 - **Keys and app sign-ins live in Windows Credential Manager** and nowhere
   else.
-- **No telemetry.** Voxling sends nothing to its makers.
+- **No telemetry.** Voxling collects nothing about how you use it: no usage
+  statistics and no crash reports. With your own key or a model on your PC,
+  nothing goes to its makers at all. With a Voxling key, your requests pass
+  through Voxling's service to be answered, and only for that.
 - **Conversations** send your voice, pictures of the screen (or only the
   shared window, or the camera when you ask) and tool results to Google or
   OpenAI, whichever runs the conversation. The audio is not saved.
@@ -100,5 +103,4 @@ not afford to have changed.
 
 ## Supported versions
 
-No version has been released yet. Once releases start, only the latest
-release gets fixes.
+Only the latest release gets fixes.
