@@ -559,8 +559,9 @@ def test_a_form_that_does_not_take_the_time_is_not_saved(monkeypatch):
 
 
 def test_a_meeting_with_guests_stays_open_for_the_user_to_send(monkeypatch):
+    """In Outlook on the web. In Teams Voxling asks, and sends it after a yes (``test_teams_move``)."""
     cal = EventWindow([LATE], guests="mine")
-    desk = Desk(cal, monkeypatch)
+    desk = Desk(cal, monkeypatch, app="chrome", title="Calendar - Outlook - Google Chrome")
     out = desk.say("Move it to 11 pm", when="today at 10 pm", action="change", new_when="11 pm")
     assert out["ok"] and "NOT saved" in out["summary"] and "Save" not in cal.pressed and not cal.told
 

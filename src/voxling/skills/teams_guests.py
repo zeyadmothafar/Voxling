@@ -76,6 +76,19 @@ _SHUT = _w("close|back|go back", "إغلاق|رجوع", "cerrar|atrás|volver", 
 _DISCARD = _w("discard|discard changes|don't save|don’t save|leave without saving", "تجاهل|تجاهل التغييرات|عدم الحفظ",
               "descartar|descartar cambios|no guardar", "ignorer|ignorer les modifications|ne pas enregistrer",
               "negeren|wijzigingen negeren|niet opslaan")
+# The real question (the fifth real run, 26 Dec 2026) has no such button: "Discard changes", "Are you sure you want to discard changes to
+# this event?", OK and Cancel. An OK is that answer only beside its own words (``discard_question``). The other languages' words are
+# not from the real Teams: where they are others, nothing is answered.
+OK = _w("ok|okay", "موافق", "aceptar", "ok|d'accord", "ok")
+CANCEL = _w("cancel", "إلغاء", "cancelar", "annuler", "annuleren")
+_THROWS = (r"discard (?:your |the |these )?changes|descartar (?:los |tus |sus )?cambios|"
+           r"(?:ignorer|abandonner|annuler) (?:les |vos )?modifications|(?:de |uw |je )?wijzigingen (?:negeren|verwijderen|annuleren)|"
+           r"(?:تجاهل|الغاء) (?:هذه )?التغييرات")
+_ASKS_DISCARD = re.compile(
+    rf"(?:(?:are you sure you want to|do you want to|(?:estas|esta) seguro de que (?:quieres|quiere|desea|deseas)|"
+    rf"(?:voulez-vous|etes-vous sur de vouloir)|(?:weet u|weet je) zeker dat (?:u|je)|هل (?:انت متاكد من|تريد)(?: انك تريد)?) )?"
+    rf"(?:{_THROWS})(?: (?:to|in|of) this (?:event|meeting)| (?:en|de) (?:este|esta) (?:evento|reunion)| (?:de|a) cet evenement|"
+    rf" (?:in|van) deze gebeurtenis| wilt| علي هذا الحدث| في هذا الحدث)?")
 _OPTIONAL = re.compile(r"optional|opcional|facultatif|optionele|اختياري")
 # The form of an event that repeats says so. Not the bare "Repeat" or "Does not repeat", which every form has.
 _REPEATS = re.compile(
@@ -85,6 +98,16 @@ _REPEATS = re.compile(
     r"يتكرر كل|تحرير السلسله|عرض السلسله)(?!\w)")
 _ENTRY = ("row", "menuitem")  # an entry of a list reads as a row (``google_calendar.Page.offered``)
 _BOXES = ("field", "combobox", "document")
+
+
+def discard_question(items: list[Any]) -> tuple[Any, Any] | None:
+    """(what throws the changes away, what goes back to the form) of Teams' own question with an OK and a Cancel; None for any
+    other: its own text has to ask that, and there has to be one of each. The caller sees to it that a dialog is open."""
+    texts = [ch.normalize(str(i.name or "")).strip(" .?!؟¿") for i in items if i.role == "text"]
+    if not any(_ASKS_DISCARD.fullmatch(t) for t in texts):
+        return None
+    ok, cancel = ([i for i in items if i.role == "button" and i.enabled and ch._flat(i.name) in names] for names in (OK, CANCEL))
+    return (ok[0], cancel[0]) if len(ok) == len(cancel) == 1 else None
 
 
 class Hands(gc.Hands):
@@ -108,6 +131,20 @@ class Hands(gc.Hands):
         """``item`` and what is in it, unnamed things too (``UIAElements.inside``): reads only."""
         return list(self.uia.inside(item))
 
+    def escape_in(self, item: Any) -> bool:
+        """Escape, for the box with the day and the times (``calendar_change._Window.fold``)."""
+        return self._key_in(item, 0x1B)
+
+    def tab_in(self, item: Any) -> bool:
+        return self._key_in(item, 0x09)
+
+    def _key_in(self, item: Any, vk: int) -> bool:
+        from . import webmail
+
+        target = self._target(item)
+        return bool(target) and bool(webmail._post_keys_windows(target, [
+            (msg, vk, webmail._key_lparam(vk, msg == webmail.WM_KEYUP)) for msg in (webmail.WM_KEYDOWN, webmail.WM_KEYUP)], ()))
+
     def write_in(self, item: Any, text: str, over: bool) -> bool:
         target = self._target(item)
         return bool(target) and self.write(target, text, over)
@@ -129,6 +166,8 @@ class Form:
     people: list[str] = field(default_factory=list)  # who can be removed from it, as its Remove buttons name them
     items: Counter = field(default_factory=Counter)  # the window's controls, by kind and name
     opened_from: set | None = None  # ``_Window.form_before``
+    boxed: bool = False  # its attendees field was read: it must be there, and empty, when the form is sent
+    names: list[str] = field(default_factory=list)  # who is in it already, for the question before a move (``teams_move``)
 
 
 class Event(ch._Window):
@@ -250,8 +289,13 @@ class Event(ch._Window):
         return [i for i in self.own(items) if (i.role, i.name) not in self.offers and gc.names_guest(i.name, address, also)]
 
     def open_form(self) -> bool:
-        """Is the event's form still there?"""
-        return "title" in ch._form_fields(self.hands.fields(self.hwnd)) or self.box() is not None
+        """Is the event's form still there? Also when all that shows of it is the box with its times."""
+        return bool({"title", "start time"} & set(ch._form_fields(self.hands.fields(self.hwnd)))) or self.box() is not None
+
+    def dialog_open(self) -> bool:
+        """Does the window say that a dialog is open in it? False also when it can't be asked."""
+        tell = getattr(self.hands, "dialogs", None)
+        return bool(tell(self.hwnd, self.page_only)) if callable(tell) else False
 
     def addresses(self, items: list[Any]) -> set[str]:
         return {a for i in self.own(items) for a in gc.addresses_in(i.name)}
@@ -269,12 +313,9 @@ class Event(ch._Window):
         found, _read = self.filled(start, title)
         if found is None:
             return "series"
-        items = self.read()
-        which = self.plan.get("which")
-        if not which and any(_REPEATS.search(normalize(i.name)) for i in self.new(items, self.form_before or set())
-                             if normalize(i.name) != normalize(self.title)):
+        if self.says_series():
             return "series"
-        if which == "all" and not self.chose:
+        if self.plan.get("which") == "all" and not self.chose:
             raise ch.Stuck("Teams did not offer to change every event of the series, only this one")
         if self.wake() is None:
             raise ch.Stuck("its form shows no attendees field that Voxling knows")
@@ -282,7 +323,7 @@ class Event(ch._Window):
         if self.holds(self.box()):
             raise ch.Stuck("its attendees field holds text already that nobody has added")
         form = self.form
-        form.opened_from = self.form_before
+        form.opened_from, form.boxed = self.form_before, True
         form.before = self.addresses(items)
         # (The organiser's own line, which says so, is the user's: nobody else.)
         theirs = {a for i in self.own(items) if not guests._marks_organiser(i.name) for a in gc.addresses_in(i.name)}
@@ -306,14 +347,20 @@ class Event(ch._Window):
             raise ch.Stuck("its form shows no one Send or Save that Voxling can press")
         return "ready"
 
+    def says_series(self) -> bool:
+        """The form of an event that repeats, when the user was not asked which of them is meant."""
+        items = self.read()
+        return not self.plan.get("which") and any(
+            _REPEATS.search(normalize(i.name)) for i in self.new(items, self.form_before or set())
+            if normalize(i.name) != normalize(self.title))
+
     def right(self, start: datetime, title: str) -> None:
-        """The form reads as it should: its name, its start, every guest, and nothing left in the field. Else ``Stuck``."""
-        read = event_form.read(self.hands.fields(self.hwnd), start.date())
-        if read is None or read.title_right(title) is not True or read.day_right(start.date()) is False \
-                or read.start_right(f"{start:%H:%M}") is False:
+        """The form reads as it should: its name, its start (and its end where that changes), every guest, and nothing left in
+        the field. Else ``Stuck``."""
+        if self.reads_right(start, title)[0] is not True:
             raise ch.Stuck("its form does not read as the event that was opened")
         items, box = self.read(), self.box()
-        if box is None or self.holds(box):
+        if self.form.boxed and (box is None or self.holds(box)):
             raise ch.Stuck("its attendees field is not empty, or can't be read any more")
         if not all(self.naming(items, a) for a in [*self.form.added, *self.form.there]):
             raise ch.Stuck("its form does not list every guest any more")
@@ -492,15 +539,16 @@ class Event(ch._Window):
 
     def leave(self) -> str:
         """The form shut with nothing saved, by its own Close or Discard: "" when it is gone, else how it was left. It
-        answers one question only, the app's "discard the changes?", with its Discard."""
+        answers one question only, the app's "discard the changes?", with its Discard, or its OK (``discard_question``)."""
         if self.form_before is None:
             return ""
 
         def there() -> bool:  # its form, or its page as one to read (which has no fields): the calendar is not back yet
-            return self.open_form() or cc.view_of(self.page, events.NOW().date()) is None
+            return self.open_form() or cc.view_of(self.page, events.NOW().date()) is None or self.dialog_open()
 
         seen: Counter = Counter()
         try:
+            self.fold()  # the box with the times hides the form's own Close
             for names in (_SHUT, _DISCARD, _DISCARD):
                 now = self.read()
                 if not there():
@@ -508,13 +556,18 @@ class Event(ch._Window):
                 hits = [i for i in self.new(now, self.form_before) if i.role == "button" and i.enabled and ch._flat(i.name) in names]
                 asked = {id(i) for i in self.fresh(now, seen)} if seen else set()
                 hit = next((i for i in hits if id(i) in asked), None) or (hits[0] if hits else None)  # its question's own first
+                question = discard_question(now) if self.dialog_open() else None
+                hit = question[0] if question is not None else hit
                 seen = Counter((i.role, i.name) for i in now)
                 if hit is None or self.hands.press(hit) is False:
                     continue
                 if self.until(lambda _now: not there(), ch.OPEN_S / 2):
                     return ""
             if not self.open_form():
-                return ""
+                if not self.dialog_open():
+                    return ""
+                log.info("teams guests: a dialog stands over the form, which was left open, unsaved")
+                return "a dialog of Teams is still open there, and nothing was saved: the user closes it without saving"
             # It stays: the new guests come out again, so that nobody sends it to them by a later Save.
             out = [self.take_out(a) for a in self.form.added]
             box = self.box()
