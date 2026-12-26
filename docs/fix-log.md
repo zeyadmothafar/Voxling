@@ -59,7 +59,9 @@ is unchanged: the owner decides that separately.
 ---
 
 ## 2026-12-26: Gaps in what Voxling asks before doing, named by an outside audit
-Status: Fixed on the branch `claude/festive-wozniak-f9de7a`; not tried in a real conversation yet.
+Status: Fixed. Merged into `main` on 26 Dec with the connected-tools follow-up (a connected tool given a card number or a file asks,
+whatever it is for); the whole suite on the merged code: 18,256 passed, 46 skipped, none failed. The question Voxling says in its own
+voice was tried with this PC's Windows voice (3.6 s for a short command); not tried in a real conversation with a microphone yet.
 
 **Seen.** An outside audit listed ways that text the AI model reads (a page, an email, a document) could steer it past a question.
 
