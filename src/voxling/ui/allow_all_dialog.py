@@ -34,6 +34,8 @@ KEPT: tuple[str, ...] = (
     N_("Passwords, PINs, one-time codes, keys and password managers"),  # tr: a line in the Allow everything warning: what Voxling still asks about
     N_("Personal data or files leaving this PC: ID, passport, health, bank papers, uploads"),  # tr: a line in the Allow everything warning: what Voxling still asks about
     N_("Security: antivirus, firewall, accounts, administrator rights, erasing for good, formatting drives"),  # tr: a line in the Allow everything warning: what Voxling still asks about
+    N_("Installing, updating or removing programs, and shutting down or restarting the PC"),  # tr: a line in the Allow everything warning: what Voxling still asks about
+    N_("Commands that Voxling cannot judge, such as Python or other scripts"),  # tr: a line in the Allow everything warning: what Voxling still asks about
 )
 STILL = N_("Esc twice still stops everything, and moving your mouse takes control back. Blocked apps, sharing one "
            "window, Practice and your spending limits still apply. Windows running as administrator stay "

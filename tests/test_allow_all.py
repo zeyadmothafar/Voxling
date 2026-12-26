@@ -52,7 +52,7 @@ SKIPPED_GATE = [
     ("Win+X, the system menu", "press win+x", {}),
     ("a command shell by name", 'open "cmd"', {}),
     ("PowerShell by name", 'open "Windows PowerShell"', {}),
-    ("a program file", r'open "C:\Users\me\Downloads\setup.exe"', {}),
+    ("a program file", r'open "C:\Users\me\Downloads\tool.exe"', {}),
     ("a link another app opens", 'open "zoommtg://zoom.us/join?confno=1"', {}),
     ("Enter that starts a shell", "press enter", {"recent_text": "powershell"}),
     ("a Delete button", 'click #1', {"element": button("Delete")}),
@@ -209,9 +209,6 @@ SKIPPED_SKILLS = [
     ("files.delete", Risk("confirm", "This moves a.txt to the Recycle Bin.", "delete"), {"path": "a.txt"}),
     ("command.run", Risk("confirm", "Voxling will run this PowerShell command: Get-ChildItem", "command"),
      {"command": "Get-ChildItem C:\\Users\\me\\Documents"}),
-    ("web.download", Risk("confirm", "This address downloads a program or script file.", "install"),
-     {"url": "https://example.com/tool.msi"}),
-    ("system.restart", Risk("confirm", "Restart the PC.", "power"), {}),
     ("apps.force_quit", Risk("confirm", "Force quitting ends it at once.", "quit"), {}),
     ("system.wifi", Risk("confirm", "Turning Wi-Fi off can cut this PC's internet.", "network"), {}),
     ("office.excel_write", Risk("confirm", "This writes over cells that already have data.", "files"), {}),
@@ -248,6 +245,10 @@ def test_every_ordinary_skill_question_is_skipped(name, risk, args):
 
 
 PROTECTED_SKILLS = [
+    ("web.download", Risk("confirm", "This address downloads a program or script file.", "install"),
+     {"url": "https://example.com/tool.msi"}, "installs"),
+    ("apps.install", Risk("confirm", "Voxling will install 7-Zip.", "install"), {}, "installs"),
+    ("system.restart", Risk("confirm", "Restart the PC.", "power"), {}, "power"),
     ("images.generate", Risk("confirm", "Image generation may use paid API credit.", "network"), {"prompt": "a cat"},
      "money"),
     ("clipboard.read", Risk("confirm", "The clipboard may hold a password.", "privacy"), {}, "credentials"),

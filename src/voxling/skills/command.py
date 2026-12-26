@@ -245,7 +245,7 @@ def _extra_denied(norm: str) -> str:
 _PS_QUIET = frozenset({
     # what is on this PC
     "get-date", "get-location", "gl", "pwd", "get-childitem", "gci", "ls", "dir", "get-item", "gi",
-    "get-itemproperty", "gp", "get-process", "gps", "ps", "get-service", "gsv", "get-computerinfo", "get-volume",
+    "get-process", "gps", "ps", "get-service", "gsv", "get-computerinfo", "get-volume",
     "get-disk", "get-partition", "get-physicaldisk", "get-psdrive", "gdr", "get-uptime", "get-timezone",
     "get-culture", "get-uiculture", "get-host", "get-hotfix", "get-netadapter", "get-netipaddress",
     "get-netipconfiguration", "get-netconnectionprofile", "get-printer", "get-ciminstance", "gcim",
@@ -256,6 +256,12 @@ _PS_QUIET = frozenset({
     "measure-object", "measure", "compare-object", "diff", "format-table", "ft", "format-list", "fl",
     "format-wide", "fw", "out-string", "convertto-json", "convertto-csv", "write-output", "echo", "write",
 })
+# Read-only, and still asked about in quiet mode: the values in the registry (HKCU:\Environment holds the user's
+# environment variables, where API keys live) and what programs were started with (their command lines and environment,
+# where passwords and tokens are passed). "cim_..." are the classes above Win32_Process and Win32_Environment.
+_NOT_QUIET = re.compile(r"(?<![\w-])(?:hk(?:cu|lm|cr|u|cc|ey_\w+)|registry)\b|\bwin32_(?:process|startupcommand)\b|"
+                        r"\bcim_\w+|commandline|startinfo|environment", re.I)
+_PROCESS_AS_JSON = re.compile(r"\b(?:get-process|gps|ps)\b.*\bconvertto-json\b", re.I | re.S)  # its StartInfo goes along
 # Parameters that make a read-only command do something else or reach another computer. PowerShell
 # accepts any unambiguous start of a name ("-Onl" is -Online), so a start of one of these counts too.
 _PS_BANNED_PARAMS = ("-online", "-outfile", "-outvariable", "-repair", "-membername", "-asjob", "-computername",
@@ -476,7 +482,8 @@ def cmd_read_only(text: str, also: frozenset[str] = frozenset()) -> bool:
 # Commands that only read files: never quiet (a file may hold anything), but they change nothing, so a
 # command made of them answers a question instead of making a change (``answers_only``). Secret files are
 # still refused by the parsers (``_names_secret``), which only makes such a command "unsure".
-_PS_READS_FILES = frozenset({"get-content", "gc", "cat", "type", "get-filehash", "select-string", "sls"})
+_PS_READS_FILES = frozenset({"get-content", "gc", "cat", "type", "get-filehash", "select-string", "sls",
+                             "get-itemproperty", "gp"})
 _CMD_READS_FILES = frozenset({"type", "tree", "vol"})
 
 
@@ -608,12 +615,12 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
             return Risk("deny", join(refusal, INSTALL_ALTERNATIVE) if kind == "download" else refusal, "system")
     if policy == "quiet" and verdict is None:
         read_only = cmd_read_only(text) if shell == "cmd" else ps_read_only(text)
-        if read_only:
+        if read_only and not _NOT_QUIET.search(_normalise(text)) and not _PROCESS_AS_JSON.search(_normalise(text)):
             return SAFE
     ask = _ask(text, shell)
     if verdict is not None:  # a recursive delete: say so first
         ask = join(verdict.reason, ask)
-    return Risk("confirm", ask, "command")
+    return Risk("confirm", ask, "command", verdict.reason if verdict is not None else "")
 
 
 def _ask(text: str, shell: str) -> str:
@@ -692,7 +699,7 @@ def _with_check(risk: Risk, args: dict[str, Any], policy: str) -> Risk:
     if risk.level == "safe" and checked.level == "safe":
         return risk
     reason = risk.reason if risk.level != "safe" else _ask(str(args.get("command") or ""), _shell_of(args))
-    return Risk("confirm", join(reason, then), "command")
+    return Risk("confirm", join(reason, then), "command", risk.spoken)
 
 
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -700,8 +707,12 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if refused is not None:
         return refused
     risk = _with_check(command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx)), args, _policy(ctx))
-    if cwd is None or risk.level == "deny":
+    if risk.level == "deny":
         return risk
+    run = fmt("Run {command}.", command=_shown(str(args.get("command") or "")))  # tr: said aloud, and then "Shall I?"; {command} is the exact command
+    run = join(run, risk.spoken) if risk.spoken else run  # a recursive delete: that too is said
+    if cwd is None:
+        return Risk(risk.level, risk.reason, risk.kind, run) if risk.level == "confirm" else risk
     from .files import area
 
     if risk.level == "safe" and not area(cwd, ctx):
@@ -709,7 +720,8 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if risk.level == "safe":  # in a system or another app's folder even a quiet command asks
         risk = _with_check(Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command"),
                            args, "ask")
-    return Risk(risk.level, join(risk.reason, fmt("It runs in the folder {folder}.", folder=str(cwd))), risk.kind)
+    where = fmt("It runs in the folder {folder}.", folder=str(cwd))
+    return Risk(risk.level, join(risk.reason, where), risk.kind, join(run, where))
 
 
 def _describe(args: dict[str, Any]) -> str:

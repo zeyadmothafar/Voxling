@@ -56,6 +56,30 @@ that its cost is known; an answer that begins like code is held until it is clea
 **Still open.** `open https://...` typed as a quick command is not refused in "On this PC only". The order hold to talk uses on "Automatic"
 is unchanged: the owner decides that separately.
 
+---
+
+## 2026-12-26: Gaps in what Voxling asks before doing, named by an outside audit
+Status: Fixed on the branch `claude/festive-wozniak-f9de7a`; not tried in a real conversation yet.
+
+**Seen.** An outside audit listed ways that text the AI model reads (a page, an email, a document) could steer it past a question.
+
+**What changed.** One part per finding; `tests/test_asks_first.py` has a section for each.
+1. **Programs started from Explorer.** The gate read only a row's name. It now asks the shell what the row, the selection or the typed
+   line really is (`win/what_opens.py`), and asks the user when that is a program or can't be told. A shortcut is judged by what it
+   points to (`core.safety.shortcut_opens`): one to an installed app doesn't ask, as `open` with the app's name doesn't.
+2. **The spoken yes.** The model could raise a command and ask "Shall I carry on?". For the riskiest kinds the app now says itself what
+   will happen, and only a yes begun after that counts (`brain/live/app_voice.py`): about 4 s for a short command, 6 to 7 s for an install. "Unknown" timing is no yes for any question.
+3. **Text leaving in a web address.** `core/addresses.py` compares an address with what was read, what was said and what was found.
+4. **A copied password read back.** Voxling's own copy is exempt only when Voxling set the text, or the control, window and text name no
+   secret.
+5. **Allow everything.** A line in Run or Start is judged as a command; key folders, uploads, scripts and more ways of erasing ask, and
+   so do installs and shutting down.
+6. **Small ones.** Line breaks in names, a click as the question card appears, switching mode or camera by a loose word, winget options,
+   a drag onto an "Ask first" app, and two reads in the quiet command setting.
+
+**Left open.** An address clicked on a page or typed into a browser on the screen is not checked. Clicking a downloaded program in a
+browser's download list is not recognised as starting it.
+
 ## 2026-12-26: Three statements in the README and SECURITY file were out of date
 Status: Fixed. The tests that read these two files pass (167).
 

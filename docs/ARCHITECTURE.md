@@ -112,8 +112,21 @@ Rules that keep it safe and cheap:
   table has no confident match.
 - Every action still goes through `Executor` and `SafetyGate`. A step the gate
   wants confirmed is held by Voxling, not by the model: a spoken yes counts only
-  if Voxling's own code saw a user transcript line meaning yes after the request
-  was raised. The model saying "approved" is not enough.
+  if Voxling's own code saw a user transcript line meaning yes that was begun
+  after the request was raised (`_said_since`; "unknown" is no yes: the voice asks
+  once more). The model saying "approved" is not enough.
+- For a command, an install, a payment, credentials or something private, the
+  model's own question is not enough either, since text it read can word it. The
+  app asks itself (`brain/live/app_voice.py`, `LiveTools._say_itself`,
+  `LiveSession.say_question`): "Permission needed:", the skill's own short form
+  (`Risk.spoken`) or else the card's title and reason, and "Shall I?" (not "Allow?",
+  which a microphone would hear as a yes). It stops the model's voice, waits for
+  the user's, and is read by a Windows voice on this PC through the conversation's own speaker, so
+  the echo canceller knows it. Meanwhile the model's audio is dropped, and
+  `Pending.said_at` is when the facts were heard whole: only a yes begun after it
+  counts. If the line is cut off, answered too early, or the model speaks after
+  it, it is said again (3 times at most). Text over `SPOKEN_MAX`, or no voice,
+  leaves only the card's Allow. A no always counts.
 - A conversation is billed while it is open, so the session ends itself after
   `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
   are sent only when the screen changed.
@@ -598,6 +611,10 @@ for both paths:
 2. **Show me how** refuses and tells the model to explain how the user can do
    it. **Practice** returns `describe(args)` (and whether it would ask or be
    refused) and runs nothing. An unknown mode never runs.
+   A web address in the arguments is checked too (`core/addresses.py`): the
+   runner's `trail` keeps what was read in the conversation and the addresses that
+   results held, and an address that carries text and that neither the user nor a
+   result gave becomes a `confirm` of kind `privacy`.
 3. `deny` refuses with the reason. `confirm` calls the caller's `confirm`
    with the executor's request shape (`kind` = the risk kind, `title` =
    `describe(args)`, `detail` = the reason) and runs only on a yes; no answer
@@ -664,8 +681,9 @@ for both paths:
   PowerShell windows; anything else a command would do goes through the
   command skill. A `confirm` risk is parked exactly like a risky `act` line:
   `skill` returns `needs_confirmation` at once, the pill shows, and the call
-  runs only after a click, a yes Voxling's own transcript heard after asking,
-  or `confirm` once such a yes was heard. A new acting call while the question
+  runs only after a click, a yes Voxling's own transcript heard after asking (for
+  the guarded kinds: after the app's own words, see above), or `confirm` once such
+  a yes was heard. A new acting call while the question
   is open and the user has not spoken returns "still waiting"; Esc twice,
   moving on or the timeout make it a no.
 - *Typed and hold-to-talk (planner):* the line `do skill.name {json}`

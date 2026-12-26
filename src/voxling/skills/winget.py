@@ -51,6 +51,7 @@ NO_UPDATE = -1978335189  # 0x8A15002B: nothing newer to install
 ALREADY_INSTALLED = -1978335135  # 0x8A150061
 CANCELLED = (1223, -2147023673)  # ERROR_CANCELLED, 0x800704C7: the user said no to Windows' administrator question
 
+NOT_A_NAME = N_("That is not the name of a program: a name can't begin with a dash.")  # tr: why Voxling cannot install a program
 WINGET_MISSING = N_("winget, the Windows Package Manager, is not on this PC. Install \"App Installer\" from the "
                     "Microsoft Store, then try again.")  # tr: why Voxling cannot install a program; keep "winget" and "App Installer"
 _NEEDS_ADMIN = N_("Windows asked for administrator permission to install this, and it was not given, so nothing "
@@ -244,6 +245,9 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
     if not query:
         return SkillResult(False, "Say which program (name, or id from an earlier result).",
                            error=N_("Say which program to install."))
+    if _is_switch(query):
+        return SkillResult(False, "A program's name or id can't begin with a dash: winget would read it as one of its "
+                           "own options. Give the name alone.", error=NOT_A_NAME)
     w = WINGET()
     if not w.available():
         return SkillResult(False, "winget is not on this PC, so nothing can be installed this way. The user can "
@@ -265,6 +269,11 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
         return out
     out["_package"] = package.shown()
     return out
+
+
+def _is_switch(query: str) -> bool:
+    """Would winget read this name or id as one of its options ("--manifest", "-q")? No package begins with a dash."""
+    return query.lstrip("\"' ")[:1] in ("-", "\u2013", "\u2014", "\u2212")
 
 
 async def _find(w: Any, args: dict[str, Any], query: str) -> Package | SkillResult | dict[str, Any]:
@@ -348,17 +357,20 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     action = _action(args)
     if action == "uninstall":
         return Risk("confirm", fmt("Voxling will uninstall {name} by {publisher} ({id}) with winget.",
-                                   name=name, publisher=publisher, id=pid), "install")  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it
+                                   name=name, publisher=publisher, id=pid), "install",
+                    fmt("Uninstall {name} by {publisher}.", name=name, publisher=publisher))  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it
     if action == "upgrade":
         reason = fmt("Voxling will update {name} by {publisher} ({id}, from {source}) to its newest version with "
                      "winget, the Windows Package Manager. Saying yes also accepts the package's licence terms.",
                      name=name, publisher=publisher, id=pid, source=source)  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore
+        spoken = fmt("Update {name} by {publisher}, and accept its licence.", name=name, publisher=publisher)  # tr: said aloud, and then "Shall I?"; {name} is a program, {publisher} the company that makes it
     else:
         reason = fmt("Voxling will install {name} by {publisher} ({id}, from {source}) with winget, the Windows "
                      "Package Manager. Saying yes also accepts the package's licence terms.",
                      name=name, publisher=publisher, id=pid, source=source)  # tr: {name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore
+        spoken = fmt("Install {name} by {publisher}, and accept its licence.", name=name, publisher=publisher)  # tr: said aloud, and then "Shall I?"; {name} is a program, {publisher} the company that makes it
     return Risk("confirm", join(reason, N_("Windows may ask for administrator permission; only you can give it.")),
-                "install")
+                "install", spoken)
 
 
 def _describe(args: dict[str, Any]) -> str:
@@ -407,6 +419,8 @@ async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     action = _action(args)
     pid, name = str(p.get("id") or ""), str(p.get("name") or p.get("id") or "")
     source = str(p.get("source") or "")
+    if not pid or _is_switch(pid):
+        return SkillResult(False, "winget gave no id that can be used, so nothing was changed.", error=NOT_A_NAME)
     w = WINGET()
     if not w.available():
         return SkillResult(False, "winget is not on this PC.", error=WINGET_MISSING)

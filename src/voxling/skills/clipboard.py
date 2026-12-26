@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from voxling.core import redact
 from voxling.core.text import N_, fmt
 
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
@@ -211,8 +212,9 @@ def _job() -> Any:
         return None
 
 
-def note_own_copy(seq: int | None = None) -> None:
-    """The clipboard now holds what Voxling itself put there (``seq``: its number then; default: now)."""
+def note_own_copy(seq: int | None = None, *, app: bool = False, private: bool = False) -> None:
+    """The clipboard now holds what Voxling itself put there (``seq``: its number then; default: now). ``app``: an
+    app put it there for a step of Voxling's (Ctrl+C, a Copy button); ``private``: see ``note_copy_keys``."""
     import weakref
 
     seq = SEQUENCE() if seq is None else seq
@@ -220,12 +222,14 @@ def note_own_copy(seq: int | None = None) -> None:
         return
     job = _job()
     with _own_lock:
-        _own.update(seq=seq, when=time.monotonic(), job=weakref.ref(job) if job is not None else None)
+        _own.update(seq=seq, when=time.monotonic(), job=weakref.ref(job) if job is not None else None,
+                    app=app, private=private)
 
 
-def note_copy_keys(before: int) -> None:
+def note_copy_keys(before: int, *, private: bool = False) -> None:
     """Voxling pressed Ctrl+C (or clicked Copy): once the app has put its copy on the clipboard, note it as
-    Voxling's own. Runs on a short thread so the action is not slowed down."""
+    Voxling's own. ``private``: the control or its window names a password, a code or a key, so reading the copy
+    back still asks. Runs on a short thread so the action is not slowed down."""
     if not before:
         return
 
@@ -242,7 +246,7 @@ def note_copy_keys(before: int) -> None:
                 break
             time.sleep(0.05)
         if seq != before:
-            note_own_copy(seq)
+            note_own_copy(seq, app=True, private=private)
 
     threading.Thread(target=wait, name="own-copy", daemon=True).start()
 
@@ -259,8 +263,22 @@ def own_copy() -> bool:
     return True
 
 
+def _holds_secret() -> bool:
+    """Is Voxling's own copy one an app made (Ctrl+C, a Copy button) of something private: the control or window
+    said so, or the text has a password or key in it? The text Voxling itself put there never is."""
+    with _own_lock:
+        app, private = _own.get("app"), _own.get("private")
+    if not app or private:
+        return bool(private)
+    try:
+        text = CLIPBOARD().get_text() or ""
+    except Exception:  # noqa: BLE001 - it cannot be read now: ask
+        return True
+    return redact.scrub(text) != text
+
+
 def _read_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
-    if own_copy():
+    if own_copy() and not _holds_secret():
         return Risk.safe()
     return Risk("confirm", N_("The clipboard may hold a password or other private text."), "privacy")
 
