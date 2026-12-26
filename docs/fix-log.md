@@ -17,7 +17,9 @@ updated.
 Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
 the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
 asks first; saving it would tell somebody). On the branch `claude/teams-add-guest-28dbba`. After it, the files for the move, the calendar changes,
-Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. The whole suite was not run on the branch.
+Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. Merged into `main` on 26 Dec (`662a4f4`) and pushed. Whole suite on main after the merge: 17,465 passed, 46 skipped,
+none failed; 13 tests of `tests/test_allow_all.py` stopped in their setup, because `tests/test_video_freeze.py` now ran before them in the same part and had
+left Qt with an application that cannot show windows. That test now makes a full one; the two files pass in that order.
 Before that, six real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
 `f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`; 02:27, at `ace4c2c`; 02:42, at `2c97a70`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
 it keep a time was found by the fourth: Enter or Tab in the field, or a pick in its list. After it, the same groups of tests: 61 files,
