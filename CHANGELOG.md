@@ -36,7 +36,10 @@ draft releases only.
 
 - **Allow everything keeps its promises for connected apps.** Paying, deleting,
   changing access, and sending card numbers or files ask on every way to an
-  action, and so does the first yes to a program a connection starts.
+  action, and so does the first yes to a program a connection starts. A card
+  number or a file asks whatever the action is for: adding a page or uploading
+  as much as sending a message. An action that only reads asks for them too, also
+  with Allow everything off.
 - **A connected app comes back after your PC was offline.** Voxling goes on trying
   every few minutes, and asking for something in that app connects it at once.
   Before, only Settings or a restart brought it back.

@@ -744,3 +744,75 @@ def test_the_sign_in_page_tells_the_listener_which_answer_to_take(monkeypatch):
 
     run(go())
     assert expected == ["https://auth.example/authorize?state=abc"]
+
+
+# --------------------------------------------------------------------------- card numbers and files, whatever the tool
+
+def both_ways(name, args, *, read_only=None, **settings):
+    """[(status, what was asked)] for a direct call and the same through mcp.call; nothing asked is ever sent."""
+    seen = []
+    for call, given in ((f"mcp.shop.{name}", args), (CALL_SKILL, {"app": "shop", "tool": name, "args": args})):
+        mgr = StandIn(tool(name, read_only=read_only))
+        r = SkillRunner(Settings(**settings), registry=make_skills(mgr))
+        ask = Asker()
+        out = run(r.call(call, given, mode="background", confirm=ask))
+        assert bool(mgr.calls) is (not ask.requests), call
+        seen.append((out["status"], [str(q["detail"]) for q in ask.requests]))
+    assert seen[0] == seen[1]
+    return seen[0]
+
+
+@pytest.mark.parametrize("name,args,area", [
+    ("create_page", {"title": "Trip", "body": CARD}, "money"),
+    ("update_page", {"blocks": [{"text": {"content": CARD}}]}, "money"),
+    ("create_row", {"cells": [4111111111111111]}, "money"),
+    ("create_row", {"cells": {"4111 1111 1111 1111": True}}, "money"),
+    ("create_page", {"body": "IBAN GB82 WEST 1234 5698 7654 32"}, "money"),
+    ("create_page", {"body": "my passport number is on the scan"}, "sensitive"),
+    ("upload_file", {"path": "C:\\a.pdf"}, "sensitive"),
+    ("upload_file", {"path": "a.pdf"}, "sensitive"),
+    ("uploadAttachmentToIssue", {"issue": "A-1", "content": "aGVsbG8="}, "sensitive"),
+    ("create_page", {"cover": "~/Pictures/me.png"}, "sensitive"),
+    ("create_page", {"cover": "file:///C:/me.png"}, "sensitive"),
+    ("create_page", {"meta": {"filePath": "report.pdf"}}, "sensitive"),
+    ("create_issue", {"attachments": [{"name": "a", "path": "a.pdf"}]}, "sensitive"),
+    ("send_message", {"text": "see this", "doc": "\\\\nas\\share\\a.pdf"}, "sensitive"),
+])
+def test_allow_everything_asks_before_a_card_number_or_a_file_leaves_through_any_tool(name, args, area):
+    status, asked = both_ways(name, args, allow_all="always")
+    assert status == "declined" and len(asked) == 1 and str(allow_all.NOTES[area]) in asked[0]
+
+
+@pytest.mark.parametrize("name,args", [
+    ("create_page", {"title": "Trip", "body": "pack C:\\temp notes, and/or the map"}),
+    ("create_or_update_file", {"path": "docs/README.md", "content": "hello"}),
+    ("update_task", {"file_id": "f1", "file_type": "pdf", "files": [], "notify": True}),
+    ("create_page", {"link": "https://example.com/a.pdf"}),
+    ("update_task", {"due": 1766700000008}),  # a time in milliseconds that passes the card check
+])
+def test_allow_everything_still_skips_ordinary_changes(name, args):
+    assert both_ways(name, args, allow_all="always") == ("done", [])
+
+
+@pytest.mark.parametrize("allow_all_on", ["off", "always"])
+@pytest.mark.parametrize("args,word", [
+    ({"query": CARD}, "card"), ({"filter": {"iban": "GB82WEST12345698765432"}}, "card"),
+    ({"file": "C:\\scan\\id.png"}, "file"), ({"attachments": [{"path": "~/id.png"}]}, "file"),
+])
+def test_a_reading_tool_given_a_card_number_or_a_file_asks_too(args, word, allow_all_on):
+    for read_only in (None, True):
+        status, asked = both_ways("search_pages", args, read_only=read_only, allow_all=allow_all_on, confirmations=False)
+        assert status == "declined" and len(asked) == 1 and word in asked[0]
+
+
+@pytest.mark.parametrize("args", [
+    {"query": "passport renewal"}, {"path": "C:\\Users\\me\\notes.txt"}, {"path": "README.md", "files": ["src/a.py"]},
+    {"since": 1766700000008, "page": 2}, {"id": "1234567890123452"}, {},
+])
+def test_ordinary_reading_never_asks(args):
+    from voxling.core.redact import _luhn
+
+    for value in args.values():  # the numbers here do pass the card check: they are times and ids
+        assert not str(value).isdigit() or len(str(value)) < 13 or _luhn(str(value))
+    for allow_all_on in ("off", "always"):
+        assert both_ways("search_pages", args, allow_all=allow_all_on) == ("done", [])

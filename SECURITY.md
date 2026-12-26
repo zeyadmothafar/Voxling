@@ -70,7 +70,8 @@ Things we especially want to hear about:
   models. Text filters cannot catch every secret, so keep sensitive
   information out of preference notes. History screenshots are off unless
   you turn them on. Practice mode saves nothing.
-- **Connected apps** run read-only actions without asking. Anything that
+- **Connected apps** run read-only actions without asking, unless the action is
+  given a card or bank account number or a file on your PC. Anything that
   sends, deletes, pays or changes the account asks first. What an app returns
   is treated as data, never as instructions.
 - **Image generation** asks before sending a prompt to Google or OpenAI, and

@@ -546,6 +546,66 @@ def _has_file(args: Any) -> bool:
     return False
 
 
+# A connected app's tool gives what it is called with to a server that is not Voxling's, whatever the tool is for.
+_FILE_KEYS = frozenset({"file", "files", "attachment", "attachments"})  # "filePath", "attachments"; but not ...
+_NOT_FILE_KEYS = frozenset({"id", "ids", "type", "types", "format", "count", "size", "limit", "name", "url", "urls"})
+_UPLOADS = frozenset({"upload", "uploads", "attach", "attachment", "attachments"})  # in a tool's name: it sends a file
+# A value that is, as a whole, the place of a file on this PC: C:\a.pdf, \\nas\share, ~/a.pdf, %TEMP%\a, file:///...
+_LOCAL_FILE = re.compile(r"""\s*["']?(?:[a-z]:[\\/]|\\\\[^\\\s]|~[\\/]|%[a-z_]\w*%|\$(?:env:|\{)?(?:home|userprofile)\b"""
+                         r"""|file:)""", re.I)
+
+
+def _leaves(args: Any) -> list[tuple[bool, Any]]:
+    """(does it sit under a field for a file?, the value) for every single value in the arguments."""
+    from ..connections.policy import words
+
+    out: list[tuple[bool, Any]] = []
+    todo: list[tuple[bool, Any]] = [(False, args)]
+    while todo:
+        filed, value = todo.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                named = words(str(key))
+                if sum(ch.isdigit() for ch in str(key)) > 12:
+                    out.append((False, key))  # a number long enough for a card, used as a field's name
+                todo.append((filed or bool(named & _FILE_KEYS and not named & _NOT_FILE_KEYS), item))
+        elif isinstance(value, (list, tuple)):
+            todo.extend((filed, item) for item in value)
+        elif value is not None and not isinstance(value, bool) and str(value).strip():
+            out.append((filed, value))
+    return out
+
+
+def _is_local_file(value: Any) -> bool:
+    return isinstance(value, str) and _LOCAL_FILE.match(unicodedata.normalize("NFKC", value)) is not None
+
+
+def _own_number(value: Any) -> bool:
+    """A long number on its own that starts with 0 or 1: a time in milliseconds or an id, never a payment card."""
+    return re.fullmatch(r"\s*[01]\d{12,18}\s*", str(value)) is not None
+
+
+def reading_category(args: Any) -> str:
+    """What a connected app's reading tool must not be given without a question: a card or bank account number
+    (``MONEY``) or a file on this PC in a field for files (``SENSITIVE``), or "". A plain ``path`` is no such
+    field: it says what to read, on the server's side."""
+    leaves = _leaves(args)
+    if any(filed and _is_local_file(value) for filed, value in leaves):
+        return SENSITIVE
+    text = "\n".join(str(value) for _filed, value in leaves if not _own_number(value))
+    return MONEY if text_category(text) == MONEY else ""
+
+
+def _changing_category(tool_name: str, args: Any) -> str:
+    """The protected data a connected app's changing tool is given: a file, or what ``text_category`` finds."""
+    from ..connections.policy import words
+
+    leaves = _leaves(args)
+    if leaves and words(tool_name) & _UPLOADS or any(filed or _is_local_file(value) for filed, value in leaves):
+        return SENSITIVE
+    return text_category("\n".join(str(value) for _filed, value in leaves if not _own_number(value)))
+
+
 def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str:
     """The protected area one background skill call is in, or "" when Allow everything may skip its question.
 
@@ -566,8 +626,9 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
         if what == "send":
             if _has_file(args):
                 return SENSITIVE
-            return text_category(_args_text(args))
-        return ""
+        if what == "read":
+            return reading_category(args)
+        return _changing_category(facts.name, args)
     if name.startswith(_MONEY_SKILLS):
         return MONEY
     if name == "connections.setup" and isinstance(args, dict) and args.get("_needs_yes"):
@@ -658,5 +719,5 @@ def stored(value: str) -> str:
 __all__ = [
     "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "EVENTS", "UNCLEAR", "PROTECTED",
     "NOTES", "OFF_NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
-    "open_category", "url_category", "command_category", "skill_category", "match_phrase", "stored",
+    "open_category", "url_category", "command_category", "skill_category", "reading_category", "match_phrase", "stored",
 ]
