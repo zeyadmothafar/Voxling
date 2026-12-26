@@ -397,6 +397,8 @@ class Executor:
             opens=await self._what_opens(cmd, ctx, seen, bool(terminal)) if acting else None,
         )
         verdict = await self._drag_end(cmd, ctx, verdict, lands, target)
+        if acting and verb in ("open", "do"):
+            verdict = self._carries_text(cmd, ctx, verdict)
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if acting:
@@ -707,6 +709,20 @@ class Executor:
                     verdict = Verdict("confirm", reason, verdict.risk or limit.risk, ask=verdict.ask)
         ctx.judged_apps = frozenset(apps)
         return verdict
+
+    def _carries_text(self, cmd: Command, ctx: TurnContext, verdict: Verdict) -> Verdict:
+        """``verdict``, or a question when ``open`` gets an address that takes along text Voxling read
+        (``core.addresses``). What is on the screen now counts as read, for a ``do`` line too."""
+        trail = getattr(self.skills, "trail", None)
+        if trail is None or ctx.user_directed:
+            return verdict
+        if ctx.table is not None:
+            trail.note_text(ctx.table.to_prompt())
+        if cmd.verb != "open" or verdict.decision != "allow" or not cmd.text.strip().lower().startswith(
+                ("http:", "https:", "www.")):
+            return verdict
+        why = self.skills.address_question(cmd.text.strip())
+        return Verdict("confirm", why, "privacy") if why else verdict
 
     async def _what_opens(self, cmd: Command, ctx: TurnContext, element: Element | None,
                           terminal: bool) -> str | None:

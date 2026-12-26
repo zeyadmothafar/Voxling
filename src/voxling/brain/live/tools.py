@@ -1812,6 +1812,8 @@ class LiveTools:
                 self.asked.step_ended(out)
             if out is not None and "skill" in out:
                 out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
+            elif out is not None:
+                self._note_read(out)  # (a skill's result was noted by the runner)
             return out
         except asyncio.CancelledError:
             stats.kind = stats.kind or "cancelled"
@@ -1819,6 +1821,12 @@ class LiveTools:
         finally:
             CALL_STATS.reset(token)
             self._log_call(name, args, out, stats, time.perf_counter() - started)
+
+    def _note_read(self, out: dict) -> None:
+        """What a tool told the model about the screen counts as read: an address that carries it asks."""
+        trail = getattr(self.skills, "trail", None)
+        if trail is not None:
+            trail.note_text(out)
 
     @staticmethod
     def _log_call(name: str, args: Any, out: dict | None, stats: CallStats, took: float) -> None:
