@@ -13,6 +13,30 @@ updated.
 
 ---
 
+## 2026-12-26: What Voxling says about where your data goes, app rules, and two wrong costs
+Status: Fixed on the branch of its session, not merged yet. Each part has tests that fail before and pass after. Not tried in the
+running app.
+
+**Seen.** An outside review ran Voxling's own functions with made-up inputs and found:
+- a request of several steps in a conversation went to a Google model whenever a Gemini key was saved, whichever service was chosen;
+- with one of Ollama's online models, or a model on another computer, Settings said the screen stays on this PC;
+- a conversation with a local model lost the user's own notes and history;
+- "On this PC only" stopped web search but not reading and opening pages, installs, online commands and connected apps;
+- an app set to Blocked was only refused when it was named: "close this window" went through;
+- a used-up spending limit stopped a conversation with a local model, which costs nothing;
+- answers that used a tool were recorded as free with Groq, OpenRouter and paid compatible servers;
+- short answers of a thinking model ran out of room in LM Studio and on compatible servers, and the doctor wanted a key where none is
+  needed.
+
+**Changed.** The second model for longer jobs is used only with Gemini or a Voxling key. The sentences in Settings and setup follow where
+the model, the hearing and the voice really run. App rules look up the window, file or browser first and judge its program
+(`skills/app_rules.py`), and check again as they act. A limit asks what the conversation's parts cost. A paid answer is read to its end, so
+that its cost is known; an answer that begins like code is held until it is clear whether it is a tool call. The rest is in
+`CHANGELOG.md`.
+
+**Still open.** `open https://...` typed as a quick command is not refused in "On this PC only". The order hold to talk uses on "Automatic"
+is unchanged: the owner decides that separately.
+
 ## 2026-12-26: Three statements in the README and SECURITY file were out of date
 Status: Fixed. The tests that read these two files pass (167).
 
