@@ -367,4 +367,8 @@ def forget_session_choice() -> None:
 
 
 def launch(browser: Browser | None, url: str) -> tuple[bool, str]:
+    from voxling.core import private
+
+    if private.local_only() and not private.on_this_pc(url):  # its address may hold an email or an event
+        return False, private.BLOCKED
     return LAUNCH(browser, url)

@@ -45,6 +45,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+from ..core import private
 from ..core.redact import scrub
 from ..core.text import N_, fmt
 from . import cli, programs
@@ -62,6 +63,7 @@ PING_TIMEOUT_S = 10.0
 CALL_WAIT_FOR_RECONNECT_S = 8.0  # a call to a reconnecting server waits this long for it
 MAX_FAILURES = 6
 BACKOFF_MAX_S = 60.0
+PRIVATE_CHECK_S = 1.0  # how often an app that waits for "On this PC only" to end looks whether it did
 SIGN_IN_TIMEOUT_S = 300.0  # the user has five minutes to finish signing in in the browser
 STOP_WAIT_S = 5.0
 
@@ -114,6 +116,12 @@ class _Server:
 
 
 Opener = Callable[[ServerSpec, Any, bool], Any]  # (spec, vault, interactive) -> async context manager -> session
+
+
+def _kept_here(spec: ServerSpec) -> bool:
+    """A private conversation is kept on this PC, and the app is not a server on this PC: it is neither pinged nor
+    connected until that ends. A program Voxling starts for an app counts as online: it talks to the app's service."""
+    return private.local_only() and not (spec.url and private.on_this_pc(spec.url))
 
 
 class ConnectionManager:
@@ -667,6 +675,14 @@ class ConnectionManager:
         pause = 1.0
         try:
             while not srv.stop.is_set():
+                if _kept_here(spec):
+                    interactive = False  # no browser opens by itself once the private conversation is over
+                    self._set(srv, RECONNECTING if srv.tools else CONNECTING, private.BLOCKED)
+                    report(private.BLOCKED)
+                    while _kept_here(spec) and not srv.stop.is_set():
+                        with contextlib.suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(srv.stop.wait(), PRIVATE_CHECK_S)
+                    continue
                 self._set(srv, CONNECTING if srv.failures == 0 and not srv.tools else RECONNECTING)
                 started = time.perf_counter()
                 try:
@@ -747,7 +763,7 @@ class ConnectionManager:
                 if srv.refused:
                     raise NeedsSignIn()
                 raise ConnectionError("the connection dropped")
-            if not done:
+            if not done and not _kept_here(srv.spec):
                 try:
                     await asyncio.wait_for(session.send_ping(), PING_TIMEOUT_S)
                 except asyncio.CancelledError:

@@ -3,11 +3,14 @@
 All fakes: no model, no server, no key store, nothing over the network."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from voxling.brain.live import job_worker
 from voxling.core import private
 from voxling.core.config import Settings
+from voxling.skills import command, web, web_links, web_read, winget  # noqa: F401 - they register their skills
 from tests import test_live_session as live
 from tests.test_ui_shell import app, ctx, english, home, keep  # noqa: F401 - fixtures
 
@@ -270,3 +273,177 @@ def test_the_claude_client_sends_nothing_in_on_this_pc_only():
     private.end()
     live.run(check("https://gateway.example"))
     assert seen[-1] == "gateway.example"
+
+
+# --------------------------------------------------------------------------- "On this PC only" and the skills
+
+PAGE = "https://news.example.com/story"
+
+
+def _skill(name: str, args: dict, request: str = ""):
+    from voxling.skills.base import REGISTRY, SkillContext
+
+    return live.run(REGISTRY[name].run(args, SkillContext(settings=Settings(), request=request)))
+
+
+def _risk(name: str, args: dict):
+    from voxling.skills.base import REGISTRY, SkillContext
+
+    return REGISTRY[name].risk(args, SkillContext(settings=Settings()))
+
+
+@pytest.fixture
+def no_way_out(monkeypatch):
+    """Every way a skill could reach the network or a browser fails the test."""
+    from voxling.skills import browsers
+
+    def out(*_a, **_k):
+        pytest.fail("something went online")
+
+    class Client:
+        def stream(self, *_a, **_k):
+            out()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(web, "OPENER", out)
+    monkeypatch.setattr(web, "LAUNCH_TABS", out)
+    monkeypatch.setattr(browsers, "INSTALLED", lambda: [])
+    monkeypatch.setattr(web_read, "_client", lambda *_a, **_k: Client())
+    monkeypatch.setattr(web_read, "WINDOWS", lambda: [])
+    monkeypatch.setattr(winget, "WINGET", out)
+
+
+@pytest.mark.parametrize("name, args", [
+    ("web.read", {"urls": [PAGE]}),
+    ("web.links", {"url": PAGE}),
+    ("web.open", {"url": PAGE}),
+    ("web.open", {"urls": [PAGE, "http://localhost:3000"]}),
+    ("web.calendar", {"action": "create", "date": "2026-12-28", "start": "10:00", "title": "Doctor"}),
+    ("web.search", {"query": "a private question"}),
+    ("apps.install", {"name": "vlc"}),
+    ("apps.install", {"action": "upgrade", "_package": {"id": "VideoLAN.VLC", "name": "VLC"}}),
+])
+def test_these_skills_send_nothing_in_on_this_pc_only(no_way_out, name, args):
+    private.start(local=True)
+    out = _skill(name, dict(args), "on Google Calendar")
+    assert out.ok is False and private.BLOCKED in f"{out.summary} {out.error}"
+
+
+def test_an_open_tab_is_still_read_from_the_browser_in_on_this_pc_only(monkeypatch, no_way_out):
+    from tests.test_web_links import FakeBrowser, _show
+
+    text = "\n".join(f"Paragraph {i} of the story, long enough to be a real line of text on the page." for i in range(12))
+    _show(monkeypatch, FakeBrowser([{"name": "Story", "url": PAGE, "text": text}]))
+    private.start(local=True)
+    out = _skill("web.read", {"tabs": True})
+    assert out.ok and out.data["pages"][0]["via"] == "browser" and "Paragraph 3" in out.data["pages"][0]["text"]
+    assert web_read._RECENT == {} or PAGE not in web_read._RECENT
+
+
+def test_a_browser_is_never_started_with_an_online_address_in_on_this_pc_only(monkeypatch):
+    from voxling.skills import browsers
+
+    monkeypatch.setattr("voxling.win.shell.WindowsShell", lambda *_a, **_k: pytest.fail("a browser was started"))
+    private.start(local=True)
+    ok, why = browsers.launch(browsers.Browser("chrome", "Chrome", "chrome.exe"), "https://mail.example.com/new?body=x")
+    assert not ok and why == private.BLOCKED
+
+
+ONLINE = ["ping example.com", "ping -n 1 192.0.2.1", "nslookup secret.example.com", "tracert example.com",
+          "Test-NetConnection example.com -Port 443", "Resolve-DnsName example.com", "git -C repo pull",
+          "git clone https://example.com/x.git", "pip install requests", "npm i && npm update", "curl.exe https://example.com",
+          "(New-Object Net.WebClient).DownloadString('https://example.com')", "start https://example.com",
+          "dir \\\\server\\share", "ping mypc", "curl http://localhost:8000 ; curl http://example.com"]
+HERE_ONLY = ["Get-ChildItem", "ipconfig /all", "git status", "git log --oneline", "ping localhost", "ping 127.0.0.1",
+             "curl http://localhost:8000/health", "Get-Content notes.txt", "dir C:\\Users", "npm run build", "echo shipping"]
+
+
+@pytest.mark.parametrize("line", ONLINE)
+def test_a_command_that_goes_online_is_refused_in_on_this_pc_only(line):
+    private.start(local=True)
+    risk = _risk("command.run", {"command": line})
+    assert risk.level == "deny" and (risk.reason == private.BLOCKED or risk.kind != "network")
+    private.reset_for_tests()
+    assert _risk("command.run", {"command": line}).reason != private.BLOCKED
+
+
+@pytest.mark.parametrize("line", HERE_ONLY)
+def test_other_commands_still_run_in_on_this_pc_only(line):
+    private.start(local=True)
+    assert _risk("command.run", {"command": line}).level != "deny"
+
+
+# --------------------------------------------------------------------------- "On this PC only" and connected apps
+
+
+def test_connected_apps_are_not_pinged_or_reconnected_until_on_this_pc_only_ends(monkeypatch):
+    from voxling.connections import manager as m
+    from voxling.connections.store import ConnectionsConfig, Vault
+    from tests.test_connections import FakeServer, FakeSession, MemorySecretStore, wait_for
+
+    pings: list[bool] = []
+
+    async def send_ping(self):
+        pings.append(private.local_only())
+        if self.server.ping_fails:
+            raise ConnectionError("no pong")
+
+    monkeypatch.setattr(FakeSession, "send_ping", send_ping)
+    monkeypatch.setattr(m, "PING_EVERY_S", 0.03)
+    monkeypatch.setattr(m, "PRIVATE_CHECK_S", 0.03)
+    server, secrets = FakeServer(), MemorySecretStore()
+    Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20, "token_type": "Bearer"})
+    mgr = m.ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+    try:
+        private.start(local=True)
+        mgr.start()
+        assert mgr.connect("notion").result(5) == private.BLOCKED  # said at once, not after a time limit
+        time.sleep(0.2)
+        assert server.opens == 0
+        private.end()
+        assert wait_for(lambda: mgr.status("notion").state == m.CONNECTED and pings)
+        private.start(local=True)
+        time.sleep(0.1)  # a ping under way when it started may finish
+        opens, asked = server.opens, len(pings)
+        server.ping_fails = True
+        time.sleep(0.3)
+        assert (server.opens, len(pings)) == (opens, asked)
+        server.ping_fails = False
+        private.end()
+        assert wait_for(lambda: len(pings) > asked)
+        assert not any(pings)
+    finally:
+        mgr.shutdown()
+
+
+def test_the_connected_apps_client_refuses_online_hosts_in_on_this_pc_only(monkeypatch):
+    import contextlib
+
+    import httpx2
+
+    from voxling.connections import _sdk
+    from voxling.connections.store import ConnectionsConfig
+    from voxling.connections.store import Vault
+    from tests.test_connections import MemorySecretStore
+
+    built: list[dict] = []
+    real = httpx2.AsyncClient
+
+    def client(**kw):
+        built.append(kw)
+        return real(**kw, transport=httpx2.MockTransport(lambda _r: pytest.fail("something went online")))
+
+    monkeypatch.setattr(httpx2, "AsyncClient", client)
+    spec = next(s for s in ConnectionsConfig().catalog().all() if s.url.startswith("https://") and s.auth == "oauth")
+
+    async def main():
+        with contextlib.suppress(Exception):
+            async with _sdk.open_session(spec, Vault(MemorySecretStore(), spec.id), interactive=False,
+                                         translate=lambda t: t):
+                pass
+
+    private.start(local=True)
+    live.run(main())
+    assert built and private.httpx_guard in built[0]["event_hooks"]["request"]
