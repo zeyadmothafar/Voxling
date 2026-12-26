@@ -3400,48 +3400,68 @@
     "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
   },
   {
-    "text": "Even with Allow everything on, Voxling asks when it cannot tell how risky a step is.",
+    "text": "Even with Allow everything on, Voxling asks before it installs, updates or removes a program.",
     "where": "src/voxling/core/allow_all.py:63",
     "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
   },
   {
+    "text": "Even with Allow everything on, Voxling asks before it shuts down or restarts the PC or signs you out.",
+    "where": "src/voxling/core/allow_all.py:64",
+    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
+  },
+  {
+    "text": "Even with Allow everything on, Voxling asks when it cannot tell how risky a step is.",
+    "where": "src/voxling/core/allow_all.py:65",
+    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
+  },
+  {
     "text": "Even with \"Ask before risky actions\" off, Voxling asks before anything to do with money.",
-    "where": "src/voxling/core/allow_all.py:68",
+    "where": "src/voxling/core/allow_all.py:70",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
     "text": "Even with \"Ask before risky actions\" off, Voxling asks before anything to do with passwords, codes or keys.",
-    "where": "src/voxling/core/allow_all.py:69",
-    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
-  },
-  {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks before personal data or files leave this PC.",
     "where": "src/voxling/core/allow_all.py:71",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks before changes to security, accounts or drives.",
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before personal data or files leave this PC.",
     "where": "src/voxling/core/allow_all.py:73",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your calendar.",
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before changes to security, accounts or drives.",
     "where": "src/voxling/core/allow_all.py:75",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step is.",
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your calendar.",
     "where": "src/voxling/core/allow_all.py:77",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before it installs, updates or removes a program.",
+    "where": "src/voxling/core/allow_all.py:79",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before it shuts down or restarts the PC or signs you out.",
+    "where": "src/voxling/core/allow_all.py:81",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step is.",
+    "where": "src/voxling/core/allow_all.py:83",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
     "text": "Done without asking (Allow everything)",
-    "where": "src/voxling/core/allow_all.py:80",
+    "where": "src/voxling/core/allow_all.py:86",
     "note": "beside a step in a receipt or History: Voxling did it without the usual question because the setting \"Allow everything\" was on"
   },
   {
     "text": "Allow everything (expert)",
-    "where": "src/voxling/core/allow_all.py:81",
+    "where": "src/voxling/core/allow_all.py:87",
     "note": "the name of a setting: Voxling stops asking before risky actions, except money, passwords, personal data and security"
   },
   {
@@ -4051,97 +4071,97 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1387, src/voxling/skills/runner.py:1771",
+    "where": "src/voxling/core/safety.py:1409, src/voxling/skills/runner.py:1771",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "In \"Show me how\", Voxling only shows you where things are; it never clicks or types.",
-    "where": "src/voxling/core/safety.py:1390",
+    "where": "src/voxling/core/safety.py:1412",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Voxling does not act on its own windows.",
-    "where": "src/voxling/core/safety.py:1393, src/voxling/skills/apps.py:1101",
+    "where": "src/voxling/core/safety.py:1415, src/voxling/skills/apps.py:1101",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "This window runs as administrator, so Voxling cannot and will not control it.",
-    "where": "src/voxling/core/safety.py:1395",
+    "where": "src/voxling/core/safety.py:1417",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/voxling/core/safety.py:1416, src/voxling/core/safety.py:1004, src/voxling/core/safety.py:1035, src/voxling/skills/apps.py:1146, src/voxling/skills/apps.py:1222, src/voxling/skills/files.py:2494",
+    "where": "src/voxling/core/safety.py:1438, src/voxling/core/safety.py:1004, src/voxling/core/safety.py:1035, src/voxling/skills/apps.py:1146, src/voxling/skills/apps.py:1222, src/voxling/skills/files.py:2494",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file. Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This is a Voxling key. Voxling never types it anywhere.",
-    "where": "src/voxling/core/safety.py:1476",
+    "where": "src/voxling/core/safety.py:1498",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This is a password field, so Voxling asks before typing into it.",
-    "where": "src/voxling/core/safety.py:1505",
+    "where": "src/voxling/core/safety.py:1527",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This text ends with a new line, which sends the message in a chat app.",
-    "where": "src/voxling/core/safety.py:1525"
+    "where": "src/voxling/core/safety.py:1547"
   },
   {
     "text": "Win+R opens the Run dialog, which can start any program, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1555",
+    "where": "src/voxling/core/safety.py:1577",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+X opens a menu that can start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1558",
+    "where": "src/voxling/core/safety.py:1580",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This deletes the selected files or folders.",
-    "where": "src/voxling/core/safety.py:1582",
+    "where": "src/voxling/core/safety.py:1604",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Ctrl+Enter sends the email that is open in this window.",
-    "where": "src/voxling/core/safety.py:1589"
+    "where": "src/voxling/core/safety.py:1611"
   },
   {
     "text": "Pressing Enter here sends the message Voxling just typed in this chat.",
-    "where": "src/voxling/core/safety.py:1596"
+    "where": "src/voxling/core/safety.py:1618"
   },
   {
     "text": "Alt+S sends the email in this app.",
-    "where": "src/voxling/core/safety.py:1598",
+    "where": "src/voxling/core/safety.py:1620",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Voxling will type this into a terminal, where it is a command: {text}",
-    "where": "src/voxling/core/safety.py:1608",
+    "where": "src/voxling/core/safety.py:1630",
     "note": "{text} is the exact text, shown as typed Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will paste this into a terminal, where it is a command: {text}",
-    "where": "src/voxling/core/safety.py:1609",
+    "where": "src/voxling/core/safety.py:1631",
     "note": "{text} is the exact text, shown as pasted Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing Enter in this terminal runs this command: {text}",
-    "where": "src/voxling/core/safety.py:1610",
+    "where": "src/voxling/core/safety.py:1632",
     "note": "{text} is the exact command line Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing Enter in this terminal runs whatever is on its command line, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1611"
+    "where": "src/voxling/core/safety.py:1633"
   },
   {
     "text": "This pastes the clipboard into a terminal, where it is a command (a line break in it runs it), so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1613"
+    "where": "src/voxling/core/safety.py:1635"
   },
   {
     "text": "Pressing Enter would start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1617",
+    "where": "src/voxling/core/safety.py:1639",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
@@ -8281,70 +8301,80 @@
     "note": "a line in the Allow everything warning: what Voxling still asks about"
   },
   {
+    "text": "Installing, updating or removing programs, and shutting down or restarting the PC",
+    "where": "src/voxling/ui/allow_all_dialog.py:37",
+    "note": "a line in the Allow everything warning: what Voxling still asks about"
+  },
+  {
+    "text": "Commands that Voxling cannot judge, such as Python or other scripts",
+    "where": "src/voxling/ui/allow_all_dialog.py:38",
+    "note": "a line in the Allow everything warning: what Voxling still asks about"
+  },
+  {
     "text": "Esc twice still stops everything, and moving your mouse takes control back. Blocked apps, sharing one window, Practice and your spending limits still apply. Windows running as administrator stay off limits.",
-    "where": "src/voxling/ui/allow_all_dialog.py:38"
+    "where": "src/voxling/ui/allow_all_dialog.py:40"
   },
   {
     "text": "Allow everything?",
-    "where": "src/voxling/ui/allow_all_dialog.py:50, src/voxling/ui/allow_all_dialog.py:61",
+    "where": "src/voxling/ui/allow_all_dialog.py:52, src/voxling/ui/allow_all_dialog.py:63",
     "note": "the title of the warning before turning on the setting \"Allow everything\""
   },
   {
     "text": "Voxling will stop asking before it acts.",
-    "where": "src/voxling/ui/allow_all_dialog.py:72",
+    "where": "src/voxling/ui/allow_all_dialog.py:74",
     "note": "Notice shown in a window."
   },
   {
     "text": "Turn this on only if you watch what Voxling does. A mistake can't always be undone.",
-    "where": "src/voxling/ui/allow_all_dialog.py:73",
+    "where": "src/voxling/ui/allow_all_dialog.py:75",
     "note": "Notice shown in a window."
   },
   {
     "text": "Without asking first, Voxling may:",
-    "where": "src/voxling/ui/allow_all_dialog.py:75"
+    "where": "src/voxling/ui/allow_all_dialog.py:77"
   },
   {
     "text": "Voxling still always asks before:",
-    "where": "src/voxling/ui/allow_all_dialog.py:79"
+    "where": "src/voxling/ui/allow_all_dialog.py:81"
   },
   {
     "text": "How long?",
-    "where": "src/voxling/ui/allow_all_dialog.py:94",
+    "where": "src/voxling/ui/allow_all_dialog.py:96",
     "note": "beside the choice of how long Allow everything stays on"
   },
   {
     "text": "Until Voxling closes",
-    "where": "src/voxling/ui/allow_all_dialog.py:96",
+    "where": "src/voxling/ui/allow_all_dialog.py:98",
     "note": "a choice: Allow everything stays on only until Voxling is closed"
   },
   {
     "text": "Always",
-    "where": "src/voxling/ui/allow_all_dialog.py:97",
+    "where": "src/voxling/ui/allow_all_dialog.py:99",
     "note": "a choice: Allow everything stays on, also after Voxling restarts"
   },
   {
     "text": "I understand that Voxling will act without asking me first.",
-    "where": "src/voxling/ui/allow_all_dialog.py:102",
+    "where": "src/voxling/ui/allow_all_dialog.py:104",
     "note": "Check box label."
   },
   {
     "text": "Cancel",
-    "where": "src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2592, src/voxling/ui/widgets.py:3429, src/voxling/ui/workflows_page.py:106",
+    "where": "src/voxling/ui/allow_all_dialog.py:113, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2592, src/voxling/ui/widgets.py:3429, src/voxling/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Yes, allow everything",
-    "where": "src/voxling/ui/allow_all_dialog.py:112",
+    "where": "src/voxling/ui/allow_all_dialog.py:114",
     "note": "Button label: keep it short. the button that turns on Allow everything"
   },
   {
     "text": "Read this first. You can confirm in {n} s.",
-    "where": "src/voxling/ui/allow_all_dialog.py:150",
+    "where": "src/voxling/ui/allow_all_dialog.py:152",
     "note": "under the Allow everything warning; {n} is a number of seconds Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Tick \"I understand\" to confirm.",
-    "where": "src/voxling/ui/allow_all_dialog.py:152",
+    "where": "src/voxling/ui/allow_all_dialog.py:154",
     "note": "under the Allow everything warning; \"I understand\" is the tick box above"
   },
   {
