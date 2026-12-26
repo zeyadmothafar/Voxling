@@ -19,6 +19,46 @@ draft releases only.
   now, and the day and time the rest opens, on your PC's clock. If you use that
   part up, the panel and the conversation say so in plain words.
 
+### Changed
+
+- **Voxling itself asks aloud before the riskiest steps.** In a conversation,
+  before a command, an install, a payment, a password or something private,
+  Voxling now reads out what will happen, in a Windows voice of this PC and in
+  fixed words. Your spoken yes counts only after that. When the text is too long
+  to read out, or the PC has no voice for it, press Allow on the card. A no
+  counts at any time.
+- **Allow everything still asks before installing or removing programs and
+  before shutting down or restarting the PC,** and its warning says so. The same
+  goes for opening an installer such as `setup.exe`.
+
+### Security
+
+- **Starting a program from File Explorer asks first.** A double-click, Enter,
+  Open in the menu, or a path typed or pasted in Explorer, Run or Start asks when
+  it would start a program or script, or when Voxling can't tell. It looks at the
+  file itself, since Explorer hides extensions. Folders and documents open as
+  before.
+- **A yes counts only when Voxling knows you said it after the question.** If it
+  can't tell, it asks once more.
+- **A web address that would carry away what Voxling read asks first,** unless
+  you gave the address, or a search, a list of links or a page did.
+- **Reading back a copied password asks first.** This covers a copy made with an
+  app's Copy button or Ctrl+C when the button, field or window names a password,
+  code, key or vault, or the text has a key in it.
+- **The name of a button or window can't pose as an instruction.** Line breaks in
+  names are removed before the AI model sees them.
+- **The question card ignores a click in its first half second,** so a click
+  already on its way can't press Allow. Not now works at once.
+- **Mentioning the background or the camera no longer switches to it.** You have
+  to ask for the switch.
+- **Allow everything asks about more commands:** a command line entered in Run or
+  Start, reading key and sign-in folders, uploads, Python and other scripts, and
+  other ways of erasing for good.
+- **Smaller ones:** a program name that is really an option never reaches winget;
+  dropping something on an app set to Ask first asks; and the quiet command
+  setting asks before reading the registry's environment values and the command
+  lines of running programs.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added
