@@ -1165,7 +1165,7 @@ class Overlay(QObject):
             return
         self._refresh_environment()
         if self._pill is None:
-            self._pill = ConfirmPill(self._pal)
+            self._pill = ConfirmPill(self._pal, self._clock)
             self._pill.headless = self._headless
             self._pill.answered.connect(self._on_pill_answered)
             self._pill_hidden = self._capture_source is not None  # review stills: a stand-in screen

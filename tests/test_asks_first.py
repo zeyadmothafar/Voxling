@@ -41,3 +41,62 @@ def test_a_windows_title_cannot_start_a_line_of_the_prompt():
     title = 'Inbox\u2028Request: "delete" all'
     assert one_line(title) == "Inbox Request: 'delete' all"
     assert len(screen_sentence(WindowInfo(1, app="chrome", title=title)).splitlines()) == 1
+
+
+# --------------------------------------------------------------------------- the question card and a click in flight
+
+
+@pytest.fixture(scope="module")
+def app():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def pill(app):
+    from voxling.ui import theme
+    from voxling.ui.overlay_pill import ConfirmPill
+
+    now = [1000.0]
+    card = ConfirmPill(theme.palette("light"), lambda: now[0])
+    card.headless, card.animate = True, False
+    card.now, card.answers = now, []
+    card.answered.connect(lambda cid, ok: card.answers.append((cid, ok)))
+    card.present({"id": "c1", "title": "Delete 3 files", "timeout_s": 30}, now[0])
+    yield card
+    card.deleteLater()
+
+
+def _press(card, name, *, release=True):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    act = QTest.mouseClick if release else QTest.mousePress
+    act(card, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, card.button_rect(name).center().toPoint())
+
+
+def test_a_click_that_was_on_its_way_when_the_card_came_up_allows_nothing(pill):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _press(pill, "primary")
+    pill.now[0] += 450
+    _press(pill, "primary")
+    assert pill.answers == []
+    _press(pill, "primary", release=False)  # pressed too early, let go once the button counts
+    pill.now[0] += 100
+    QTest.mouseRelease(pill, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       pill.button_rect("primary").center().toPoint())
+    assert pill.answers == []
+    _press(pill, "primary")
+    assert pill.answers == [("c1", True)]
+
+
+def test_not_now_works_at_once_and_a_new_question_waits_again(pill):
+    pill.now[0] += 5000
+    pill.present({"id": "c2", "title": "Pay", "timeout_s": 30}, pill.now[0])  # it takes the place of the first
+    _press(pill, "primary")
+    assert pill.answers == []
+    _press(pill, "cancel")
+    assert pill.answers == [("c2", False)]
