@@ -32,6 +32,11 @@ draft releases only.
   asks once more after a second. With a Voxling key it still asks only once.
 - **Web pages scroll as far as asked.** In Chrome, Edge and similar browsers a
   scroll could move the page much less than Voxling meant.
+- **The download carries every licence it should.** Settings > About > Open-source
+  notices now shows the LGPL and GPL that Qt is under, and the licences of Python
+  and all packages in the download, with their exact versions. It also says where
+  Qt's source code is and how to run Voxling with your own copy of Qt. Sound files
+  the app never used, some with Steinberg's ASIO code, are no longer installed.
 
 ## [0.6.5] - 2026-12-27
 

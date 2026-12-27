@@ -54,6 +54,32 @@ Tests: `tests/test_screen_steps.py`, `tests/test_real_check_screen_steps.py`.
 
 ---
 
+---
+
+## 2026-12-27: The download did not carry the licences of Qt and most packages
+Status: Fixed on the branch `claude/qt-licence-3c27b7`, not merged yet. No installer was built with it: the next release build is the first to run
+the new steps, and its smoke test looks for the result.
+
+**Seen.** Two reviews had left "does the download meet Qt's licence (LGPL)?" unchecked. Compared with an installed copy: Qt was already in
+files of its own that its user can replace, and no Qt module offered under the GPL only is in it. Missing were the LGPL and GPL texts, Qt's
+exact version, where its source is, how to replace it, the notices of others' code inside Qt, and the licence texts of 47 of the 58 other
+packages. `NOTICE` said the libraries "are installed separately", which is true from source and not for the download, and gave the
+Anthropic package as MIT; since its version 2.0 it is Apache-2.0.
+
+**Why.** PyInstaller copies a package's licence only when something asks for that package's metadata, and the PySide6 package brings no LGPL text.
+
+**Changed.**
+1. `NOTICE` starts with Qt and PySide6: the licence, the exact version, the source files, and how to use one's own Qt. Its table has every
+   package at its version. Settings > About names Qt and the LGPL, and the notices window shows all the texts.
+2. `src/voxling/licences`: the LGPL, the GPL, the notices inside Qt (made by `packaging/qt_notices.py`) and those of PortAudio, WebRTC, Mesa and
+   LLVM. The build adds `PACKAGES.txt` from the packages it ships (`packaging/licences.py`). `--doctor` fails "App files" when one is missing.
+3. The build stops when a package has no licence text, or when a Qt module comes in that nobody looked at. It leaves out six PortAudio files
+   Voxling never loads; three of them contain Steinberg's ASIO code, which has terms of its own.
+4. A draft release says where Qt's source is. `tests/test_licences.py` holds `NOTICE` and the lock file together.
+
+**Left.** Intel's licence for the IPP code inside OpenCV is not in OpenCV's package, so its text is not in the download. Replacing Qt's files in an
+installed Voxling was not tried. The Mac app needs the same.
+
 ## 2026-12-27: One document with three summaries was refused as "one for each"
 Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
 

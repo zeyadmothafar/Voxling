@@ -6,6 +6,52 @@ Voxling is an independent project. It is not affiliated with, endorsed by or
 maintained by the Freefall project or its contributors.
 
 
+Qt and PySide6 (LGPL)
+---------------------
+
+Voxling's windows are made with Qt 6.12.1 and Qt for Python 6.12.1 (PySide6 and
+Shiboken6). Copyright (C) The Qt Company Ltd. and other contributors. Voxling
+uses them under the GNU Lesser General Public License, version 3 (LGPL-3.0),
+which covers these libraries and their use.
+
+The licences. The LGPL-3.0 and the GPL-3.0 it builds on come with every copy of
+Voxling: in Settings > About > Open-source notices, and as LGPL-3.0.txt and
+GPL-3.0.txt in the folder voxling\licences (installed: _internal\voxling\licences;
+in the source: src/voxling/licences). Other people's code inside Qt is listed in
+QT-THIRD-PARTY.txt beside them.
+
+What is in the download. The files of the packages PySide6-Essentials 6.12.1
+and shiboken6 6.12.1 from PyPI, unchanged: Qt Core, Gui, Widgets, Network and
+Svg with their plugins and translations. No Qt module that is offered under the
+GPL only.
+
+The source code of exactly these versions:
+  https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/
+    qtbase-everywhere-src-6.12.1.tar.xz
+    qtsvg-everywhere-src-6.12.1.tar.xz
+    qtimageformats-everywhere-src-6.12.1.tar.xz
+    qttranslations-everywhere-src-6.12.1.tar.xz
+  https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/
+    pyside-setup-everywhere-src-6.12.1.tar.xz
+
+Using your own Qt. You may change Qt or PySide6 and run Voxling with your
+version. They are ordinary files beside the program, apart from the two short
+start-up scripts PySide6/__init__.py and shiboken6/__init__.py, which are inside
+Voxling.exe and only change with a build of your own (below):
+  1. Quit Voxling (right-click its icon by the clock).
+  2. Open %LOCALAPPDATA%\Programs\Voxling\_internal. Qt and PySide6 are in the
+     folder PySide6, Shiboken in shiboken6. Keep a copy of both folders.
+  3. Put your own files over the ones with the same names. They must be built for
+     64-bit Windows with Microsoft's compiler, from a Qt 6.12 and PySide6 6.12
+     that fit together.
+  4. Start Voxling. It does not check or refuse changed files.
+A new version of Voxling puts its own files back: copy yours again after an update.
+You can also run Voxling from its source with any PySide6 you install
+(README, "Run from source"), or build the download yourself with your own
+(packaging/README.md). Voxling's own licence, the MIT License, does not limit any
+of this, nor taking the program apart to find a fault in such a change.
+
+
 Freefall
 --------
 
@@ -113,20 +159,90 @@ the MIT License:
   SOFTWARE.
 
 
-Third-party libraries
----------------------
+Python and the packages
+-----------------------
 
-Voxling depends on these libraries at run time. They are installed separately
-and are not included in this repository. Each is under its own licence.
+Voxling runs on these. The Windows download contains them, at these versions
+(requirements/lock.txt); running from source installs them separately, and this
+repository does not contain them. The licence texts are in the download, in
+_internal\voxling\licences\PACKAGES.txt and LIBRARIES.txt, and in Settings > About >
+Open-source notices.
 
-  PySide6 (Qt for Python)     LGPL-3.0 / GPL / commercial
-  anthropic                   MIT
-  httpx                       BSD-3-Clause
-  mss                         MIT
-  Pillow                      MIT-CMU
-  comtypes                    MIT
-  sounddevice                 MIT
-  numpy                       BSD-3-Clause
-  aec-audio-processing        BSD-3-Clause (WebRTC audio processing, BSD-3-Clause,
-                              Copyright The WebRTC project authors)
-  winrt (PyWinRT)             MIT
+  Python 3.11                                       PSF-2.0 (inside: OpenSSL Apache-2.0, libffi MIT,
+                                                    bzip2, zlib, expat, mpdecimal and others)
+  aec-audio-processing                              1.0.1                BSD-3-Clause (WebRTC inside: BSD-3-Clause)
+  annotated-types                                   0.8.0                MIT
+  anthropic                                         2.21.0               Apache-2.0 (older parts MIT)
+  anyio                                             4.16.0               MIT
+  attrs                                             26.1.0               MIT
+  certifi                                           2026.11.20           MPL-2.0
+  cffi                                              2.1.1                MIT-0
+  click                                             8.5.1                BSD-3-Clause
+  comtypes                                          1.5.0                MIT
+  cryptography                                      51.0.1               Apache-2.0 or BSD-3-Clause (OpenSSL inside: Apache-2.0)
+  docstring-parser                                  0.18.0               MIT
+  h11                                               0.16.0               MIT
+  httpcore                                          1.0.9                BSD-3-Clause
+  httpcore2                                         2.18.1               BSD-3-Clause
+  httpx                                             0.29.0               BSD-3-Clause
+  httpx2                                            2.18.1               BSD-3-Clause
+  idna                                              3.22                 BSD-3-Clause
+  jiter                                             0.19.0               MIT
+  jsonschema                                        4.26.0               MIT
+  jsonschema-specifications                         2025.9.1             MIT
+  mcp                                               2.3.0                MIT
+  mcp-types                                         2.3.0                MIT
+  mss                                               10.2.0               MIT
+  numpy                                             2.4.6                BSD-3-Clause (OpenBLAS inside: BSD-3-Clause)
+  opencv-python-headless                            5.1.0.95             Apache-2.0 (without its FFmpeg file)
+  opentelemetry-api                                 1.46.1               Apache-2.0
+  pillow                                            13.0.0               MIT-CMU
+  pycparser                                         3.12                 BSD-3-Clause
+  pydantic                                          2.14.4               MIT
+  pydantic-core                                     2.50.5               MIT
+  pyjwt                                             2.15.1               MIT
+  pyside6-essentials                                6.12.1               LGPL-3.0 (see "Qt and PySide6")
+  python-multipart                                  0.0.36               Apache-2.0
+  pywin32                                           312                  PSF and BSD-style
+  referencing                                       0.37.0               MIT
+  rpds-py                                           2026.9.1             MIT
+  shiboken6                                         6.12.1               LGPL-3.0 (see "Qt and PySide6")
+  sniffio                                           1.3.1                MIT or Apache-2.0
+  sounddevice                                       0.5.6                MIT (PortAudio inside: MIT)
+  sse-starlette                                     4.0.1                BSD-3-Clause
+  starlette                                         1.10.0               BSD-3-Clause
+  truststore                                        0.10.5               MIT
+  typing-extensions                                 4.16.0               PSF-2.0
+  typing-inspection                                 0.4.5                MIT
+  uvicorn                                           0.58.0               BSD-3-Clause
+  websockets                                        17.4                 BSD-3-Clause
+  winrt-runtime                                     4.2.1                MIT
+  winrt-windows-foundation                          4!10.0.28000.3231    MIT
+  winrt-windows-foundation-collections              4!10.0.28000.3231    MIT
+  winrt-windows-globalization                       4!10.0.28000.3231    MIT
+  winrt-windows-graphics                            4!10.0.28000.3231    MIT
+  winrt-windows-graphics-capture                    4!10.0.28000.3231    MIT
+  winrt-windows-graphics-capture-interop            4.0.0                MIT
+  winrt-windows-graphics-directx                    4!10.0.28000.3231    MIT
+  winrt-windows-graphics-directx-direct3d11         4!10.0.28000.3231    MIT
+  winrt-windows-graphics-directx-direct3d11-interop 4.1.0                MIT
+  winrt-windows-graphics-imaging                    4!10.0.28000.3231    MIT
+  winrt-windows-media-ocr                           4!10.0.28000.3231    MIT
+  winrt-windows-media-speechsynthesis               4!10.0.28000.3231    MIT
+  winrt-windows-storage-streams                     4!10.0.28000.3231    MIT
+
+certifi's list of certificates (cacert.pem) is under the Mozilla Public License 2.0
+and unchanged; its source is https://github.com/certifi/python-certifi.
+
+Files inside those packages, or added by the build:
+
+  PortAudio                     MIT                 sound (from sounddevice)
+  WebRTC audio processing 2.1   BSD-3-Clause        echo cancellation (from aec-audio-processing),
+                                                    Copyright The WebRTC project authors
+  Mesa 11.2.2, LLVM 3.6.2       MIT, NCSA           opengl32sw.dll (from Qt)
+  Intel IPP                     Intel's licence     inside OpenCV
+  Microsoft C++ and MFC files   Microsoft's terms   vcruntime140.dll, msvcp140.dll, mfc140u.dll,
+                                                    ucrtbase.dll and their like
+  PyInstaller's starter         GPL-2.0 with an     Voxling.exe and voxling-cli.exe start with it; the
+                                exception           exception allows that under any licence
+  Inno Setup                    Inno Setup License  the setup program and uninstaller

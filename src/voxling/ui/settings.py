@@ -2762,7 +2762,7 @@ class SettingsWindow(W.Window):
         self._rows(
             card,
             W.setting_row(tr("Licence"), tr("Free and open source."), W.label("MIT")),  # tr: the software licence
-            W.setting_row(tr("Open-source notices"), tr("Licences for the open-source work Voxling includes."),  # tr: the texts of the licences of others' work in Voxling
+            W.setting_row(tr("Open-source notices"), tr("Voxling includes Qt and PySide6, used under the LGPL, and other open-source work."),  # tr: the texts of the licences of others' work in Voxling
                           self.notices_button),
             W.setting_row(tr("Source code"), tr("Read it, report a problem, or help out."), self.project_link),
             self._telemetry_row(),

@@ -1,6 +1,6 @@
-"""The open-source notices: ``NOTICE`` and ``LICENSE``, to read inside Voxling.
+"""The open-source notices: ``NOTICE``, ``LICENSE`` and the licences they name, to read inside Voxling.
 
-It opens from Settings > About. Both files have no extension, so Windows may not know how to open
+It opens from Settings > About. The first two files have no extension, so Windows may not know how to open
 them, and every copy of Voxling must carry them where its user can find them. The texts are shown as
 they are: in English and left to right, whatever the interface language.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
-from ..core.frozen import licence_text
+from ..core.frozen import licence_text, others_licences
 from . import shell_glass as SG
 from . import theme
 from . import widgets as W
@@ -18,11 +18,14 @@ from .i18n import tr
 
 
 def notices_text() -> str:
-    """Both files, the notices first. "" when either is missing from this copy."""
+    """The notices first, then Voxling's own licence, then the licences of others' work, the LGPL that Qt is under
+    before the rest. "" when one of the two main files is missing from this copy."""
     notice, licence = licence_text("NOTICE").strip(), licence_text("LICENSE").strip()
     if not notice or not licence:
         return ""
-    return f"{notice}\n\n\nVoxling's own licence\n---------------------\n\n{licence}\n"
+    parts = [notice, f"Voxling's own licence\n---------------------\n\n{licence}"]
+    parts += [f"{'#' * 78}\n{name}\n{'#' * 78}\n\n{text.strip()}" for name, text in others_licences().items()]
+    return "\n\n\n".join(parts) + "\n"
 
 
 class NoticesWindow(W.Window):

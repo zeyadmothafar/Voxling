@@ -1208,7 +1208,7 @@ def test_about_and_privacy_content(app, ctx, keep, home, tmp_path):
     keep(win)
     texts = " ".join(lab.text() for lab in win.findChildren(type(win.version)))
     assert "Version 0.1.0" in texts and "MIT" in texts
-    assert "Open-source notices" in texts and "Licences for the open-source work Voxling includes." in texts
+    assert "Open-source notices" in texts and "Voxling includes Qt and PySide6, used under the LGPL, and other open-source work." in texts
     assert "Freefall" not in texts, "other projects are named in the notices, not on the page"
     assert W.DISCLOSURE_TEXT in texts
     win.project_link.click()
@@ -1222,7 +1222,7 @@ def test_about_and_privacy_content(app, ctx, keep, home, tmp_path):
 
 @pytest.mark.parametrize("language", ["en", "ar"])
 def test_the_open_source_notices_open_inside_voxling(app, ctx, keep, language):
-    from voxling.core.frozen import licence_text
+    from voxling.core.frozen import LICENCE_TEXTS, licence_text, others_licences
     from voxling.ui import i18n
 
     i18n.set_language(language)
@@ -1236,6 +1236,10 @@ def test_the_open_source_notices_open_inside_voxling(app, ctx, keep, language):
     shown = notices.text.toPlainText()
     for name in ("NOTICE", "LICENSE"):
         assert licence_text(name).strip() in shown, "the whole text, as it is"
+    others = others_licences()
+    assert set(LICENCE_TEXTS) <= set(others)
+    for name, text in others.items():
+        assert text.strip() in shown, f"{name}: the licences of others' work, whole"
     assert notices.text.isReadOnly()
     assert theme.font(mono=True).family() in notices.text.styleSheet(), "columns line up; setFont loses to the app's style"
     assert notices.text.layoutDirection() == Qt.LayoutDirection.LeftToRight, "the texts are English in any language"
