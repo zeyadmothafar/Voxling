@@ -2517,6 +2517,7 @@
   "Voxling ran into a problem": "Voxling a rencontré un problème",
   "Voxling reached your daily spending limit of {limit}, so it does not start anything paid.": "Voxling a atteint votre limite de dépense quotidienne de {limit} : il ne lance rien de payant.",
   "Voxling reached your monthly spending limit of {limit}, so it does not start anything paid.": "Voxling a atteint votre limite de dépense mensuelle de {limit} : il ne lance rien de payant.",
+  "Voxling reads only the tabs it opened for this. To have it read yours, say \"my open tabs\".": "Voxling ne lit que les onglets qu’il a ouverts pour cela. Pour qu’il lise les vôtres, dites « mes onglets ouverts ».",
   "Voxling removes its own voice from what your microphone hears, so you can talk over it.": "Voxling retire sa propre voix de ce qu’entend votre micro : vous pouvez parler par-dessus.",
   "Voxling runs a check after a command only when the check just reads (such as Test-Path or Get-ChildItem), so it will not run this one.": "Voxling n’exécute une vérification après une commande que si elle ne fait que lire (comme Test-Path ou Get-ChildItem) ; elle n’exécutera donc pas celle-ci.",
   "Voxling runs it hidden when you ask it something, and reads you its answer. Your question goes to {app}'s own service, with your account there.": "Voxling le lance en arrière-plan quand vous lui demandez quelque chose, et vous lit sa réponse. Votre question va au service de {app}, avec votre compte là-bas.",

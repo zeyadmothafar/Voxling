@@ -91,6 +91,33 @@ than the step said, the result says so, the receipt names the true path, and the
 not in ...". The same holds for a file that got " (2)" after its name, and for a job in a voice conversation. Tests:
 `tests/test_save_named_folder.py`.
 
+---
+
+## 2026-12-27: Reading the job's pages went through the user's own tabs
+Status: Fixed on its branch, not merged yet. Tested with a fake browser only; not tried in a real one.
+
+**Seen.** "Find today's top three science news stories, write a short summary of each in a new Word document ...": Voxling opened the three
+stories, then Chrome switched through every other open tab too: a calendar, a mail draft, unrelated sites. The summaries were of the right
+stories.
+
+**Why.** `web.read` with `tabs` meant every tab of every browser window. A tab's address shows only while it is in front, so each one was
+selected. Mail, calendar, bank and password sites and local pages were then left out, unread. Every other tab, up to ten, was read, and its
+title, address and text (up to 8,000 characters a page, 48,000 in all) went to the AI model: the run's record says "Read 10 of 10 pages",
+where the job had opened three. Some were also fetched again from their sites by address, without the user's sign-in. A read by address
+that a site refused also selected every tab, to look for the page, but read only a tab that showed it.
+
+The read by address had failed because the site answered 403 to anything that is not a browser. The ad-blocker notice over the page played
+no part. The pages were not open in a tab yet, so there was nothing to fall back to.
+
+**Changed.** `web.open` and `web.search` note which tabs they added (each tab's own id in its window, `skills/web_tabs.py`), in memory only.
+`web.read` selects and reads only those, and checks a tab's address again right before its text is read. The user's own tabs are gone
+through only when their words are about them ("my open tabs", "the pages I have open", in the five languages); "this page" is the tab in
+front. A tab that shows another site by now is skipped, and the result says how many were. When a site refuses, the model is told to open
+the pages with `web.open` and read the same addresses again. Tests: `tests/test_job_tabs.py`.
+
+**Still open.** That a tab keeps its id in real Chrome, Edge and Brave is checked by `tests/test_browser_tabs_real.py` (opt-in), which has
+not been run with this change. If it does not, tabs are told by name and address instead: more are skipped, none of the user's is read.
+
 ## 2026-12-27: A cancelled plan still said "Resets on ..."
 Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
 

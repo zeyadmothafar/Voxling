@@ -25,7 +25,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from voxling.core.text import N_, fmt, marked
 
-from . import app_rules, browsers
+from . import app_rules, browsers, web_tabs
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.web")
@@ -262,6 +262,15 @@ def _launch_tabs_windows(browser: browsers.Browser, links: list[str]) -> tuple[b
 def _tabs_windows(key: str) -> list[str] | None:
     """The names of every tab in the browser ``key``'s windows (its tab strips, through UI Automation); [] when
     it has no window, None when they cannot be read. Never logged: tab names are page titles."""
+    return _strips(key, lambda uia, hwnd: uia.browser_tabs(hwnd))
+
+
+def _tab_marks_windows(key: str) -> list[web_tabs.Mark] | None:
+    """The same tabs by their own marks (window and runtime id), so the ones a job opens can be told from the user's."""
+    return _strips(key, lambda uia, hwnd: [(hwnd, i) for i in uia.browser_tab_ids(hwnd) if i])
+
+
+def _strips(key: str, read: Callable[[Any, int], list[Any]]) -> list[Any] | None:
     try:
         windows = [w for w in browsers.WINDOWS() if str(getattr(w, "app", "") or "").lower() == key]
     except Exception:  # noqa: BLE001
@@ -270,11 +279,11 @@ def _tabs_windows(key: str) -> list[str] | None:
         return []
     from voxling.win.uia import UIAElements
 
-    names: list[str] = []
+    names: list[Any] = []
     try:
         with UIAElements() as uia:
             for w in windows:
-                names += uia.browser_tabs(int(w.hwnd))
+                names += read(uia, int(w.hwnd))
     except Exception:  # noqa: BLE001 - a window that does not answer: the count is unknown
         log.debug("could not read the tab strip", exc_info=True)
         return None
@@ -284,6 +293,7 @@ def _tabs_windows(key: str) -> list[str] | None:
 # Tests replace these; they are looked up at call time.
 LAUNCH_TABS: Callable[[browsers.Browser, list[str]], tuple[bool, str]] = _launch_tabs_windows
 TABS: Callable[[str], list[str] | None] = _tabs_windows
+TAB_MARKS: Callable[[str], list[web_tabs.Mark] | None] = _tab_marks_windows
 SLEEP: Callable[[float], None] = time.sleep
 CLOCK: Callable[[], float] = time.monotonic
 
@@ -452,7 +462,7 @@ def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     earlier = memory.get(mkey) if memory is not None else None
     if (earlier is not None and earlier.get("launched") and args.get("again") is not True
             and CLOCK() - float(earlier.get("when", 0.0)) < RESUME_S):
-        return _resume(earlier, links, blank, key, choice)
+        return _resume(earlier, links, blank, key, choice, ctx)
     before = tab_names(TABS(key)) if key else None
     if before is not None and key and not before and any(
             str(getattr(w, "app", "") or "").lower() == key for w in _browser_windows()):
@@ -461,9 +471,25 @@ def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     entry: dict[str, Any] = {"launched": False, "when": CLOCK(), "before": before}
     if memory is not None:
         memory[mkey] = entry
+    marks = _marks(key)
     _open_now(links, blank, choice)
     entry["launched"] = True
-    return _checked(links, blank, key, before, choice, entry)
+    result = _checked(links, blank, key, before, choice, entry)
+    _note_tabs(entry, ctx, links, key, before, marks, want=len(links) + blank)
+    return result
+
+
+def _marks(key: str) -> list[web_tabs.Mark] | None:
+    return TAB_MARKS(key) if key else None
+
+
+def _note_tabs(entry: dict[str, Any], ctx: SkillContext, links: list[str], key: str, before: list[str] | None,
+               marks: list[web_tabs.Mark] | None, *, want: int = 1, kind: str = web_tabs.PAGES) -> None:
+    """Keep which tabs ``links`` were opened in: web.read visits those, never the user's own."""
+    if links:
+        new = web_tabs.new_marks(marks, _marks(key), want) if marks is not None else None
+        web_tabs.note(entry, request=ctx.request, kind=kind, urls=links, names_before=before, marks=new,
+                      when=time.monotonic())
 
 
 def _browser_windows() -> list[Any]:
@@ -514,12 +540,14 @@ def _checked(links: list[str], blank: int, key: str, before: list[str] | None, c
 
 
 def _resume(earlier: dict[str, Any], links: list[str], blank: int, key: str,
-            choice: browsers.Choice) -> SkillResult:
+            choice: browsers.Choice, ctx: SkillContext) -> SkillResult:
     """The same pages were already opened in this conversation (20 Dec: a stopped "open 5 tabs" and then
     "continue" gave 7). Open only what is not showing; when the tabs cannot be read, open nothing and say so."""
     before = earlier.get("before")
     now = tab_names(TABS(key)) if key else None
     want = len(links) + blank
+    if earlier.get("tab_urls"):  # they are this request's tabs too
+        earlier.update(tab_request=ctx.request, tab_when=time.monotonic())
     what = _what(links, blank)
     if before is None or now is None:
         return SkillResult(True, f"Not opened again: {what} {'was' if want == 1 else 'were'} already opened in this "
@@ -546,12 +574,15 @@ def _resume(earlier: dict[str, Any], links: list[str], blank: int, key: str,
                            {"already_opened": True, "urls": links, "tabs_now": len(now), "titles": _clip_names(new)},
                            verified=True, seen="the pages still show in the tab strip")
     entry: dict[str, Any] = {"launched": False, "when": CLOCK(), "before": now}
+    marks = _marks(key)
     _open_now(rest, open_blank, choice)
     entry["launched"] = True
     earlier.update(when=CLOCK())
     done = want - len(rest) - open_blank
-    return _checked(rest, open_blank, key, now, choice, entry,
-                    resumed=f"Continued: {done} of {want} were already open, so only the rest was opened. ")
+    result = _checked(rest, open_blank, key, now, choice, entry,
+                      resumed=f"Continued: {done} of {want} were already open, so only the rest was opened. ")
+    _note_tabs(earlier, ctx, rest, key, before, marks, want=len(rest) + open_blank)
+    return result
 
 
 _skill(
@@ -687,7 +718,7 @@ SCROLL_WAIT_S = 6.0  # a page just opened: how long it may take to show before i
 
 
 def _opened_page(choice: browsers.Choice | None, page: dict[str, Any], *, how: str, data: dict[str, Any],
-                 args: dict[str, Any], extra: str = "", seen: bool = False) -> SkillResult:
+                 args: dict[str, Any], ctx: SkillContext, extra: str = "", seen: bool = False) -> SkillResult:
     """The result of a search that opened its best match (``page``); ``seen``: the browser showed it. With
     ``section`` in ``args`` that part of the page is read too (and scrolled to with ``scroll``)."""
     from . import web_read
@@ -700,7 +731,7 @@ def _opened_page(choice: browsers.Choice | None, page: dict[str, Any], *, how: s
         return SkillResult(True, head + " If the user also asked what it says, call web.read now, in this same turn: "
                            "urls [this address], and section (the heading's words) with scroll true when they asked "
                            "to scroll there. Answer only from what it returns.", data, verified=verified, seen=saw)
-    read = web_read.read_section(page["url"], wanted, scroll=args.get("scroll") is True, wait_s=SCROLL_WAIT_S)
+    read = web_read.read_section(page["url"], wanted, scroll=args.get("scroll") is True, wait_s=SCROLL_WAIT_S, ctx=ctx)
     data["page"] = {k: v for k, v in read.items() if k in ("title", "url", "section", "text", "via", "why",
                                                           "sections", "scrolled", "not_scrolled")}
     if read.get("text"):
@@ -715,8 +746,29 @@ def _opened_page(choice: browsers.Choice | None, page: dict[str, Any], *, how: s
                 "user it is not there; never answer from memory.")
     else:
         tail = (f" Its text could not be read ({read.get('why') or 'unknown'}): call web.read with urls [this address]"
-                " and tabs true, or tell the user; never answer from memory.")
+                ", or tell the user; never answer from memory.")
     return SkillResult(True, head + tail, data, verified=verified, seen=saw)
+
+
+MARK_WAIT_S = 3.0  # how long the tab a search opens may take to show in the tab strip
+
+
+def _launch_noted(url: str, what: str, choice: browsers.Choice | None, ctx: SkillContext, *,
+                  kind: str = web_tabs.PAGES) -> None:
+    """``_launch``, keeping which tab the page opened in (``_note_tabs``)."""
+    key = choice.browser.key if choice is not None and choice.browser is not None else browsers.default_key()
+    memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
+    before = tab_names(TABS(key)) if key and memory is not None else None
+    marks = _marks(key) if memory is not None else None
+    _launch(url, what, choice)
+    if memory is None:
+        return
+    deadline = time.monotonic() + MARK_WAIT_S
+    while marks is not None and len(_marks(key) or marks) <= len(marks) and time.monotonic() < deadline:
+        SLEEP(0.2)
+    entry: dict[str, Any] = {}
+    _note_tabs(entry, ctx, [url], key, before, marks, kind=kind)
+    memory[("web.search", url)] = entry
 
 
 def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -736,7 +788,7 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         lang = web_results.wikipedia_lang(query)
         article = web_results.ARTICLE(query, lang)
         if article.url:
-            _launch(article.url, marked(N_("the page")), choice)
+            _launch_noted(article.url, marked(N_("the page")), choice, ctx)
             page = {"n": 1, "title": article.title, "url": article.url, "host": urlsplit(article.url).hostname}
             data.update(results=[page], source="wikipedia")
             note = (" It is a list of pages with that name: ask the user which one they mean, or read it."
@@ -744,19 +796,19 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if article.disambiguation:
                 data["disambiguation"] = True
             return _opened_page(choice, page, how="Wikipedia has the page; opened", data=data, extra=note,
-                                args=args)
+                                args=args, ctx=ctx)
         url = url.replace("://en.wikipedia.org/", f"://{lang}.wikipedia.org/")  # its search opens an exact title
         data["url"] = url
         if article.missing:
             data["no_page_named"] = query
-    _launch(url, marked(N_("the search")), choice)
+    _launch_noted(url, marked(N_("the search")), choice, ctx, kind=web_tabs.RESULTS)
     app = choice.browser.key if choice is not None and choice.browser is not None else ""
     only = domain.strip().lower().removeprefix("https://").removeprefix("http://").strip("/").removeprefix("www.")
     found = web_results.READ(url, site, only, app)
     data.update(results=found.results, source=found.source or "none")
     searched = f'Searched {where} for "{query}"{opened_in(choice)}.'
     if found.went_to_page:
-        return _opened_page(choice, found.results[0], data=data, seen=True, args=args,
+        return _opened_page(choice, found.results[0], data=data, seen=True, args=args, ctx=ctx,
                             how=f'Searched {where} for "{query}"; Wikipedia went straight to the page')
     if not found.results:
         data["results_read"] = False
@@ -773,8 +825,8 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return SkillResult(False, f"{searched} Its top results are program downloads, so none was opened: tell "
                                f"the user what they are ({_results_line(found.results)}) and ask.", data,
                                NO_RESULTS_TO_OPEN)
-        _launch(pick["url"], marked(N_("the page")), choice)
-        return _opened_page(choice, pick, data=data, args=args,
+        _launch_noted(pick["url"], marked(N_("the page")), choice, ctx)
+        return _opened_page(choice, pick, data=data, args=args, ctx=ctx,
                             how=f'Searched {where} for "{query}" and opened result {pick["n"]} in a new tab:')
     return SkillResult(True, f"{searched} Top results, in order (data.results has their addresses): "
                        f"{_results_line(found.results)}. To open one, call web.open with its url from data.results; "

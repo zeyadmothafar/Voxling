@@ -5430,7 +5430,7 @@
   },
   {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:690, src/voxling/skills/web.py:175, src/voxling/skills/web.py:620"
+    "where": "src/voxling/skills/events.py:690, src/voxling/skills/web.py:175, src/voxling/skills/web.py:651"
   },
   {
     "text": "the calendar",
@@ -5438,7 +5438,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:702, src/voxling/skills/web.py:163, src/voxling/skills/web.py:414, src/voxling/skills/webmail.py:3448",
+    "where": "src/voxling/skills/events.py:702, src/voxling/skills/web.py:163, src/voxling/skills/web.py:424, src/voxling/skills/webmail.py:3448",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -7885,84 +7885,84 @@
   },
   {
     "text": "Say which web address to open, or how many new tabs.",
-    "where": "src/voxling/skills/web.py:319"
+    "where": "src/voxling/skills/web.py:329"
   },
   {
     "text": "Voxling opens at most {n} tabs at a time.",
-    "where": "src/voxling/skills/web.py:321",
+    "where": "src/voxling/skills/web.py:331",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This address downloads a program or script file.",
-    "where": "src/voxling/skills/web.py:332"
+    "where": "src/voxling/skills/web.py:342"
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Voxling asks first.",
-    "where": "src/voxling/skills/web.py:334, src/voxling/skills/web_links.py:706, src/voxling/skills/web_read.py:1113"
+    "where": "src/voxling/skills/web.py:344, src/voxling/skills/web_links.py:706, src/voxling/skills/web_read.py:1168"
   },
   {
     "text": "the pages",
-    "where": "src/voxling/skills/web.py:414"
+    "where": "src/voxling/skills/web.py:424"
   },
   {
     "text": "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.",
-    "where": "src/voxling/skills/web.py:447"
+    "where": "src/voxling/skills/web.py:457"
   },
   {
     "text": "Voxling opens Google Calendar only when you name it or have it in front.",
-    "where": "src/voxling/skills/web.py:593"
+    "where": "src/voxling/skills/web.py:624"
   },
   {
     "text": "the page",
-    "where": "src/voxling/skills/web.py:623, src/voxling/skills/web.py:418, src/voxling/skills/web.py:776, src/voxling/skills/web.py:739, src/voxling/skills/web.py:423"
+    "where": "src/voxling/skills/web.py:654, src/voxling/skills/web.py:428, src/voxling/skills/web.py:828, src/voxling/skills/web.py:791, src/voxling/skills/web.py:433"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:656"
+    "where": "src/voxling/skills/web.py:687"
   },
   {
     "text": "That search is too long.",
-    "where": "src/voxling/skills/web.py:658"
+    "where": "src/voxling/skills/web.py:689"
   },
   {
     "text": "Voxling cannot search \"{site}\".",
-    "where": "src/voxling/skills/web.py:660",
+    "where": "src/voxling/skills/web.py:691",
     "note": "Placeholders {site} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{domain}\" is not a website name.",
-    "where": "src/voxling/skills/web.py:664",
+    "where": "src/voxling/skills/web.py:695",
     "note": "Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling searched, but could not read the results to open the best one.",
-    "where": "src/voxling/skills/web.py:679",
+    "where": "src/voxling/skills/web.py:710",
     "note": "why a step did not work"
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:752"
+    "where": "src/voxling/skills/web.py:804"
   },
   {
     "text": "\"{address}\" in {field} is not an email address.",
-    "where": "src/voxling/skills/web.py:824",
+    "where": "src/voxling/skills/web.py:876",
     "note": "Placeholders {address}, {field} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:839, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
+    "where": "src/voxling/skills/web.py:891, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
-    "where": "src/voxling/skills/web.py:846"
+    "where": "src/voxling/skills/web.py:898"
   },
   {
     "text": "Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or Outlook on the web in your browser, or Outlook on this PC.",
-    "where": "src/voxling/skills/web.py:851"
+    "where": "src/voxling/skills/web.py:903"
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:871, src/voxling/skills/webmail.py:3448"
+    "where": "src/voxling/skills/web.py:923, src/voxling/skills/webmail.py:3448"
   },
   {
     "text": "No web page is open in a browser. Open the page first, or say its address.",
@@ -8010,27 +8010,32 @@
   },
   {
     "text": "Say which pages to read: their addresses, or the tabs that are open.",
-    "where": "src/voxling/skills/web_read.py:95",
+    "where": "src/voxling/skills/web_read.py:102",
     "note": "why a step did not work"
   },
   {
     "text": "No browser tabs with web pages are open.",
-    "where": "src/voxling/skills/web_read.py:96",
+    "where": "src/voxling/skills/web_read.py:103",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling reads only the tabs it opened for this. To have it read yours, say \"my open tabs\".",
+    "where": "src/voxling/skills/web_read.py:104",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not read any of those pages.",
-    "where": "src/voxling/skills/web_read.py:97",
+    "where": "src/voxling/skills/web_read.py:105",
     "note": "why a step did not work"
   },
   {
     "text": "That page has no section by that name.",
-    "where": "src/voxling/skills/web_read.py:98",
+    "where": "src/voxling/skills/web_read.py:106",
     "note": "why a step did not work"
   },
   {
     "text": "Something went wrong while reading the pages.",
-    "where": "src/voxling/skills/web_read.py:1317"
+    "where": "src/voxling/skills/web_read.py:1407"
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",
