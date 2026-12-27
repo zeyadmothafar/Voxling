@@ -505,14 +505,34 @@ def _program(name, rect, style=NORMAL):
     return subprocess.Popen([sys.executable, "-c", _WINDOW, name, rect, str(style)])
 
 
+# The caps on a real run only end one that is stuck: a case takes 8 s here, and over 60 s with every processor busy.
+CASE_S, WINDOW_S = 300, 60
+
+
 def _window_of(name):
     import win32gui
 
-    end = time.monotonic() + 8
+    end = time.monotonic() + WINDOW_S
     while not (hwnd := win32gui.FindWindow("v" + name, name)) and time.monotonic() < end:
         time.sleep(0.05)
     assert hwnd, f"the window {name} did not appear"
     return hwnd
+
+
+def _from_the_window(name):
+    """A clock for ``follow`` that stands still until the program's window is there: its wait is for the window to be
+    seen and sized, not for a busy PC to start the program."""
+    import win32gui
+
+    began, there = time.monotonic(), []
+
+    def clock():
+        now = time.monotonic()
+        if not there and (win32gui.FindWindow("v" + name, name) or now - began > WINDOW_S):
+            there.append(now)
+        return now - there[0] if there else 0.0
+
+    return clock
 
 
 def _office_case(progid, skill, args):
@@ -586,7 +606,7 @@ powerpoint = pytest.mark.skipif(not _installed("PowerPoint.Application") or offi
 def test_real_office_opens_maximised_on_the_users_screen_and_does_as_it_is_told(tmp_path, case):
     from .office_desktop import run_case
 
-    r = run_case(f"tests.test_window_size:{case}", tmp_path, 60)
+    r = run_case(f"tests.test_window_size:{case}", tmp_path, CASE_S)
     assert r["made"]["ok"] and r["count"] == 1, r
     screen = r["other_before"]["screen"]  # the screen of the window the user is in
     assert r["opened"]["state"] == "maximized" and r["opened"]["screen"] == screen, r
@@ -619,7 +639,7 @@ def follow_case():
         x = new_window.launching(shell, "exe", sys.executable)
         p = _program(name, rect, style)
         try:
-            how = x.follow(4.0)
+            how = x.follow(4.0, clock=_from_the_window(name))
             out[name] = [how, _look(new_window.last_opened())]
         finally:
             p.kill()
@@ -633,7 +653,7 @@ def follow_case():
 def test_real_new_windows_are_told_apart(tmp_path):
     from .office_desktop import run_case
 
-    r = run_case("tests.test_window_size:follow_case", tmp_path, 60)
+    r = run_case("tests.test_window_size:follow_case", tmp_path, CASE_S)
     assert r["big"][0] == "maximised" and r["big"][1]["state"] == "maximized", r
     assert r["tool"][0] == "small" and r["tool"][1]["state"] == "normal", r
     assert r["fixed"][0] == "small" and r["fixed"][1]["state"] == "normal", r
