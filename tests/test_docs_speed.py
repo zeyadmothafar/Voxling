@@ -527,6 +527,7 @@ def world(com, runner, tmp_path, monkeypatch):
     two = Two(monkeypatch)
     web = Web()
     web.install(runner)
+    monkeypatch.setattr(chains, "_front_title", lambda: "Example News - Google Chrome")  # never the windows of this PC
     return SimpleNamespace(runner=runner, web=web, fast=two.fast, own=two.own, com=com, desktop=tmp_path / "Desktop",
                            home=tmp_path)
 

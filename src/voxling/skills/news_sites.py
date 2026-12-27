@@ -31,6 +31,7 @@ _SITES: tuple[tuple[str, str], ...] = (
     (r"العربيه نت|قناه العربيه", "https://www.alarabiya.net/"), (r"al ?arabiya", "https://english.alarabiya.net/"),
     (r"(?:the )?guardian", "https://www.theguardian.com/international"),
     (r"(?:the )?(?:new york|ny) times|nytimes", "https://www.nytimes.com/"),
+    (r"(?:the )?(?:new york|ny) post|nypost", "https://nypost.com/"),
     (r"(?:the )?washington post", "https://www.washingtonpost.com/"),
     (r"(?:the )?wall street journal|wsj", "https://www.wsj.com/"), (r"usa today", "https://www.usatoday.com/"),
     (r"politico", "https://www.politico.com/"), (r"axios", "https://www.axios.com/"), (r"npr", "https://www.npr.org/"),
@@ -73,6 +74,7 @@ def _in(line: str) -> list[str]:
     """The front pages one line names as a source, in its order, each once."""
     found: list[tuple[int, str]] = []
     low = re.sub(r"[^\s,;<>()\"]+@[^\s,;<>()\"]+", " ", str(line or "").casefold())  # "send it to bob@example.com"
+    low = re.sub(r" (?:dot|punto|point|punt|نقطة|دوت) (?=(?:com|org|net|co|io|tv|news|info|uk|es|fr|nl|be|de)\b)", ".", low)  # as it is spoken
     for m in _DOMAIN.finditer(low):
         known = next((url for names, url in reversed(_SITES) if url.split("/")[2].removeprefix("www.") == m[1].removeprefix("www.")), "")
         if not _NOT_IT.search(fold(low[:m.start()])):
@@ -131,9 +133,30 @@ def speaks_of_the_page(line: str) -> bool:
     return bool(_PAGE.search(fold(line)))
 
 
-def names_an_unknown_one(line: str) -> bool:
-    """A site by a name that is not in the list: "open Example News", "the news from Daily Planet"."""
-    return bool(re.search(
-        r"(?<!\w)(?:open|visit|from|on|at|abre|desde|ouvre|sur|van|op) (?!(?:the|a|an|my|some|top|latest|today|todays|breaking|world|local|all|each|every|this|"
-        r"these|those|new|any|las|los|ultimas|les|des|het|de|laatste|\d+|two|three|four|five|six|seven|eight|nine|ten) )"
-        r"(?:\w+ ){1,2}(?:news|noticias|nieuws|gazette|post|herald|tribune)(?!\w)", fold(line)))
+_GENERAL = frozenset(  # "open the latest tech news" names no site
+    "the a an my your our some any all each every this that these those new top best latest last current recent today todays tonight yesterday breaking "
+    "daily weekly morning evening world local national international global regional foreign tech technology sports sport business science health "
+    "politics political finance financial economic economy entertainment culture weather travel climate important main major biggest big good bad more "
+    "other different separate six five four three two seven eight nine ten one and or then of in on from for to read get take find show open las los "
+    "la el ultimas ultimos principales les des du de dernieres het laatste belangrijkste nieuwste".split())
+_LIKE_A_PAPER = re.compile(
+    r"(?<!\w)(?:open|visit|from|on|at|abre|desde|ouvre|sur|depuis|van|op) (?:the |el |la |le |de |het )?"
+    r"((?:\w+ ){1,2}(?:news|noticias|nieuws|gazette|post|herald|tribune|times|journal|chronicle|observer|courier))(?!\w)")
+
+
+def unknown_name(line: str) -> str:
+    """A news site by a name that is not in the list ("open Example News"), as it was said; "" for none."""
+    text = str(line or "")
+    typed = _TYPED.search(text)
+    for m in _LIKE_A_PAPER.finditer(fold(text[:typed.start()] if typed else text)):
+        words = m[1].split()
+        while words and words[0] in _GENERAL:
+            words.pop(0)
+        if len(words) > 1 and not any(w in _GENERAL or w.isdigit() for w in words[:-1]):
+            return " ".join(w.capitalize() for w in words)
+    return ""
+
+
+def in_title(title: str, name: str) -> bool:
+    """Does a browser window's title show the site of this name?"""
+    return bool(name) and fold(name) in fold(title)

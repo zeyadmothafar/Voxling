@@ -48,7 +48,8 @@ class Pages:
 
         world.web.open = open_
         world.web.install(world.runner)
-        monkeypatch.setattr(chains, "_front_title", lambda: "Yahoo News - Latest" if self.front == YAHOO else "Home - Console")
+        titles = {YAHOO: "Yahoo News - Latest", BBC: "Home - BBC News"}
+        monkeypatch.setattr(chains, "_front_title", lambda: titles.get(self.front, "Home - Console"))
         monkeypatch.setattr(chains, "SITE_LOOK_S", 0.0)
         self.calls = world.web.calls
 
@@ -205,20 +206,76 @@ def test_a_news_page_in_front_is_used_and_nothing_is_asked(world, monkeypatch):
 
 
 def test_a_saved_preference_is_used_instead_of_a_question(world, monkeypatch):
-    from voxling.brain import memory
-
     pages = Pages(world, monkeypatch, fetched=(BBC,))
-    monkeypatch.setattr(memory, "allowed", lambda *_a, **_k: True)
-    monkeypatch.setattr(memory, "read_preferences", lambda **_k: "Short answers.\nTakes the news from the BBC.")
+    remembers(world, "Short answers.\nTakes the news from the BBC.")
     assert ask(world, SITELESS + " on my desktop")["status"] == DONE and pages.asked == ["", BBC]
 
 
-@pytest.mark.parametrize("request_", ["Take the six news at the top of this page, a Word document for each on my desktop",
-                                      "Open Example News, take the top six, a Word document for each on my desktop"])
-def test_when_they_mean_the_page_or_a_site_of_another_name_no_site_is_offered(world, monkeypatch, request_):
+def remembers(world: Any, preferences: str, *, enabled: bool = True, shared: bool = True) -> None:
+    """The saved preferences, with memory on or off and shared with an online model or not (the real gate decides)."""
+    from voxling.brain import memory
+
+    assert memory.save_preferences(preferences)
+    world.runner.settings.memory_enabled, world.runner.settings.memory_cloud = enabled, shared
+    world.runner.settings.history_enabled = True
+
+
+@pytest.mark.parametrize("how", ["memory off", "not shared", "private"])
+def test_what_voxling_keeps_about_the_user_stays_unread_when_they_turned_it_off(world, monkeypatch, how):
+    from voxling.core import private
+
+    pages = Pages(world, monkeypatch, fetched=(BBC,))
+    remembers(world, "Takes the news from the BBC.", enabled=how != "memory off", shared=how != "not shared")
+    if how == "private":
+        monkeypatch.setattr(private, "active", lambda: True)
+    out = ask(world, SITELESS + " on my desktop")
+    assert out["status"] == ASKING and out["data"]["which_site"] is True and pages.asked == [""]
+    assert BBC not in str(out)
+
+
+def test_when_they_mean_the_page_in_front_no_site_is_offered(world, monkeypatch):
     Pages(world, monkeypatch)
-    out = ask(world, request_)
+    out = ask(world, "Take the six news at the top of this page, a Word document for each on my desktop")
     assert out["status"] == FAILED and out["data"]["failed_step"] == "web.links"
+
+
+# --------------------------------------------------------------------------- a site Voxling does not know
+
+UNKNOWN = "Open Example News, take the top six, a Word document for each"
+
+
+@pytest.mark.parametrize("answer, page", [("example.com/news", "https://example.com/news"), ("It's example dot com", "https://example.com/"),
+                                          ("then take the BBC", BBC)])
+def test_an_unknown_site_is_said_and_asked_about_never_the_page_in_front(world, monkeypatch, answer, page):
+    pages = Pages(world, monkeypatch, front=BBC, stories=(BBC,), fetched=(page,))  # another site's stories are in front
+    out = ask(world, UNKNOWN + " on my desktop")
+    assert out["status"] == ASKING and "does not know where Example News is" in out["data"]["question"], out
+    assert "Never guess its address" in out["summary"] and "needs_place" not in out["data"]
+    assert pages.asked == [] and pages.sites == [] and documents(world) == 0
+    world.runner.drafts = world.runner.drafts.goes_on(answer)
+    done = run(a_call(world.runner, "web.articles_to_docs", count=6))
+    assert done["status"] == DONE and documents(world) == 6, done["summary"]
+    assert pages.asked == ([""] if page == BBC else [page])  # the BBC is in front already
+
+
+def test_an_unknown_site_and_an_open_place_are_asked_about_together(world, monkeypatch):
+    Pages(world, monkeypatch)
+    out = ask(world, UNKNOWN)
+    assert out["data"]["needs_place"] is True and "in the same breath where to save" in out["summary"]
+
+
+def test_an_unknown_site_that_is_in_front_is_used(world, monkeypatch):
+    pages = Pages(world, monkeypatch, front=CONSOLE, stories=(CONSOLE,))
+    monkeypatch.setattr(chains, "_front_title", lambda: "Example News | Top stories - Google Chrome")
+    assert ask(world, UNKNOWN + " on my desktop")["status"] == DONE and pages.asked == [""]
+
+
+@pytest.mark.parametrize("line, name", [
+    ("open example news and take six", "Example News"), ("the top six from the springfield herald", "Springfield Herald"),
+    ("open the latest tech news", ""), ("open the top six news stories", ""), ("get me the news from today", ""), ("open world news", ""),
+    ("read the news on my screen", ""), (SITELESS, ""), ("open it three times", "")])
+def test_the_name_of_a_site_that_is_not_in_the_list(line, name):
+    assert news_sites.unknown_name(line) == name
 
 
 # --------------------------------------------------------------------------- the words

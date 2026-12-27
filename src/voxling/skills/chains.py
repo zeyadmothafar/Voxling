@@ -60,7 +60,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..core import save_place
-from ..core.text import N_
+from ..core.text import N_, fmt
 from . import summarize
 from .base import SAFE, AmbiguousFileName, FunctionSkill, SkillContext, SkillResult, register
 
@@ -1287,14 +1287,14 @@ def _news_site(args: dict[str, Any], ctx: SkillContext) -> list[str]:
 
 
 def _preferred_site(ctx: SkillContext) -> str:
-    """The news site in the user's saved preferences, when those may be used in a conversation (``memory.allowed``)."""
-    from ..brain.memory import LIVE_SPEC, allowed, read_preferences
+    """The news site in the user's saved preferences. Read by ``asked.preferred_news``, behind the one gate (``memory.allowed``),
+    and as for an online model: the site's address is in this call's result, and which model reads that is not known here."""
+    from ..brain.live.asked import preferred_news
+    from ..brain.memory import LIVE_SPEC
     from . import news_sites
 
     try:
-        if not allowed(ctx.settings, LIVE_SPEC):
-            return ""
-        return next(iter(news_sites.named(read_preferences().splitlines())), "")
+        return next(iter(news_sites.named(preferred_news(ctx.settings, LIVE_SPEC))), "")
     except Exception:  # noqa: BLE001 - then the user is asked
         log.debug("%s: the preferences could not be read", ARTICLES_DOCS, exc_info=True)
         return ""
@@ -1353,21 +1353,30 @@ async def _list_stories(steps: _Steps, args: dict[str, Any], count: int, start: 
         "summary": f"{urlsplit(site).hostname} is open in the browser, and no news stories were seen on it."}
 
 
-async def _ask_which_site(args: dict[str, Any], ctx: SkillContext, *, place: bool) -> SkillResult:
-    """No site was named and the page in front has no stories: the user chooses, once, from two or three. ``place``: the
-    documents are made in this call, so when nobody said where to save them that is asked in the same question."""
-    from ..brain.live.asked import OFFERS, WHICH_NEWS_SITE, WHICH_SITE_AND_PLACE, spoken_language
+async def _ask_which_site(args: dict[str, Any], ctx: SkillContext, *, place: bool, unknown: str = "") -> SkillResult:
+    """No site was named and the page in front has no stories: the user chooses, once, from two or three. ``unknown``: they
+    named one whose address Voxling does not know, and are told so. ``place``: the documents are made in this call, so when
+    nobody said where to save them that is asked in the same question."""
+    from ..brain.live.asked import OFFERS, UNKNOWN_NEWS_SITE, WHICH_NEWS_SITE, WHICH_SITE_AND_PLACE, spoken_language
 
     asking = await _place_first(args, ctx, []) if place else None
     if asking is not None and not asking.data.get("needs_place"):
         return asking  # a folder Voxling will not use
-    question = WHICH_NEWS_SITE if asking is None else WHICH_SITE_AND_PLACE
+    question = fmt(UNKNOWN_NEWS_SITE, site=unknown) if unknown else WHICH_NEWS_SITE if asking is None else WHICH_SITE_AND_PLACE
     job = save_place.current_job()
     if asking is not None and job is not None:
         job.question = question
     offers = OFFERS.get(spoken_language(ctx.request) or "en", OFFERS["en"])
-    log.info("%s: no news site named, and no stories on the page in front: asking which site%s", ARTICLES_DOCS,
-             "" if asking is None else ", and where to save")
+    log.info("%s: %s: asking which site%s", ARTICLES_DOCS, "the news site they named is not one Voxling knows" if unknown else
+             "no news site named, and no stories on the page in front", "" if asking is None else ", and where to save")
+    if unknown:
+        return SkillResult(
+            False, f'Not started: Voxling does not know the address of "{unknown}", and the page in front is not that site. Tell the user so and '
+            f'ask, in their language: "{question}"' + (" Ask in the same breath where to save the documents: nobody said." if asking is not None else "")
+            + f" Then wait, and call {ARTICLES_DOCS} again with the same arguments: Voxling takes the address or the site from their answer. "
+            "Never guess its address, and never use the page in front instead.",
+            {"ask_user": True, "question": question, "which_site": True, "done": [], **({"needs_place": True} if asking is not None else {})},
+            error=question)
     return SkillResult(
         False, "Not started: the user named no news site, and the page in front of them shows no news stories. Ask them now, in their "
         f'language, in one short question: "{question}" Offer two or three with a few words of reason each, such as {offers}. Then wait, and '
@@ -1408,8 +1417,13 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
     held = _earlier_stories(memory, args, count, start)
     ready: _Prepared | None = None
     in_front: dict[str, Any] | None = None  # the stories on the page in front, found before anything is asked
-    if (held is None and ctx.request and not any(str(args.get(k) or "").strip() for k in ("tab", "url"))
-            and not _speaks_of_the_page(ctx.request) and not _being_prepared(memory, args, count, start)):
+    open_source = (held is None and bool(ctx.request) and not any(str(args.get(k) or "").strip() for k in ("tab", "url"))
+                   and not news_sites.speaks_of_the_page(ctx.request) and not _being_prepared(memory, args, count, start))
+    unknown = news_sites.unknown_name(ctx.request) if open_source else ""
+    if unknown:  # "open Example News": in front, it is used as it is; else no other page stands in for it
+        if not news_sites.in_title(await asyncio.to_thread(_front_title), unknown):
+            return await _ask_which_site(args, ctx, place=not why_not, unknown=unknown)
+    elif open_source:
         # No word of where from. Looked at before anything is asked, so the site and the place are one question.
         out = await steps.do("web.links", {"kind": "articles", "count": count, **({"start": start} if start > 1 else {})})
         if _worked(out) and _data(out).get("links"):
@@ -1590,13 +1604,6 @@ def _being_prepared(memory: dict | None, args: dict[str, Any], count: int, start
     """Were this call's stories found while its question was open?"""
     prep = memory.get(PREPARED_KEY) if memory is not None else None
     return isinstance(prep, _Prepared) and prep.key == _prep_key(args, count, start) and prep.outcome not in ("no", "stopped")
-
-
-def _speaks_of_the_page(request: str) -> bool:
-    """"The six stories on this page": the page in front is the one they mean, whatever is on it."""
-    from . import news_sites
-
-    return news_sites.speaks_of_the_page(request) or news_sites.names_an_unknown_one(request)
 
 
 def _prep_key(args: dict[str, Any], count: int, start: int) -> tuple:

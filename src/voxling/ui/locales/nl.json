@@ -2463,6 +2463,7 @@
   "Voxling does not know the mode \"{mode}\", so it will not act.": "Voxling kent de modus \"{mode}\" niet en doet daarom niets.",
   "Voxling does not know the provider \"{vendor}\".": "Voxling kent de dienst \"{vendor}\" niet.",
   "Voxling does not know this key.": "Voxling kent deze sleutel niet.",
+  "Voxling does not know where {site} is. What is its web address, or which other news site should it open?": "Voxling weet niet waar {site} te vinden is. Wat is het webadres, of welke andere nieuwssite moet Voxling openen?",
   "Voxling does not show it again.": "Voxling toont hem niet opnieuw.",
   "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?": "Voxling heeft op deze pc geen agenda-app gevonden. De afspraak in plaats daarvan in Google Agenda zetten?",
   "Voxling found no links on that page.": "Voxling heeft geen links op die pagina gevonden.",

@@ -25,17 +25,21 @@ console, found no stories and stopped. The user was then asked where to save (th
 of the job ended on a refused model call, which is not part of this fix.
 
 **Changed.**
-- `skills/news_sites.py` (new): the names people use for about 60 news sites, in five languages, and the front page of each; an address said in
+- `skills/news_sites.py` (new): the names people use for 65 news sites, in five languages, and the front page of each; an address said in
   the request counts too. "News about Reuters", "not Yahoo", "email it to CNN" and "my Yahoo mail" name no source. The newest line counts.
 - `web.articles_to_docs` reads the site that was named. If it is in front, it is used as it is. Else its page is fetched; when that gives too
   few stories, the site is opened in the browser and read there (12 seconds at most). While the user is being asked something, nothing is opened.
+- A site by a name that is not in the list ("Open Example News") is used when it is in front. If not, Voxling says it does not know where that
+  site is and asks for its address or another site; no other page stands in for it.
 - With no site named, the page in front is looked at first. If it has no stories: the site used before in this conversation, else the one in the
   saved preferences, else one question with two or three to choose from. When the place to save is not known either, both are one question, and
-  an answer such as "BBC, on the desktop" counts for both. There was no default site in the code, and none was added.
+  an answer such as "BBC, on the desktop" counts for both. There was no default site in the code, and none was added. The preferences are read in
+  one place for this (`asked.preferred_news`), behind `memory.allowed`: not with memory off, not shared, or in a private conversation.
 - "On this page" still means the page in front, and a place that was named is not asked for again.
 - `web.links` on a page without stories tells the worker the address of the site that was named, instead of to ask which page.
 
-**Left open.** A site by a name that is not in the list ("Open Example News") is still looked for on the page in front only.
+**Left open.** A name is taken for a news site when it is in the list or ends like one ("... News", "... Herald"). "The news from Daily
+Planet" is read as no site named: the page in front is used when it has stories, else the question comes.
 
 Tests: `tests/test_news_source.py`.
 
