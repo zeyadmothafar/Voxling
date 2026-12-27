@@ -184,10 +184,11 @@ def test_a_slow_or_missing_answer_about_the_whole_request_leaves_the_job_to_the_
 
 def test_the_question_about_the_whole_request_runs_beside_the_step_and_adds_no_wait():
     order: list[str] = []
+    answered = asyncio.Event()
 
     async def step(name, args):
         order.append("step starts")
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(answered.wait(), 10)  # it ends once the answer is in: one after the other never ends
         order.append("step ends")
         return made()
 
@@ -195,6 +196,7 @@ def test_the_question_about_the_whole_request_runs_beside_the_step_and_adds_no_w
         order.append("asked")
         await asyncio.sleep(0.1)
         order.append("answered")
+        answered.set()
         return True
 
     began = time.monotonic()
@@ -202,8 +204,9 @@ def test_the_question_about_the_whole_request_runs_beside_the_step_and_adds_no_w
                                                                          first=("cal.make", {"title": "Standup"})))
     assert out.state == "done" and out.calls == 0
     assert order == ["step starts", "asked", "answered", "step ends"]
-    assert time.monotonic() - began < 0.29, "the step's 0.2 s, not the step and then the question"
-    assert out.tail_s is not None and out.tail_s < 0.08
+    # A few ms of work: side by side is proved by the step ending at all. The limits only end a gross slowdown.
+    assert time.monotonic() - began < 2.0, "the question's 0.1 s, and no wait after the step"
+    assert out.tail_s is not None and out.tail_s < 0.5
 
 
 def test_a_step_that_is_no_skill_of_this_conversation_is_not_run_by_name():
@@ -540,7 +543,7 @@ def test_the_window_in_front_is_named_without_its_controls_when_they_take_too_lo
         real = h.session.tools.observe
 
         async def slow(*a, **kw):
-            await asyncio.sleep(0.6)  # 24 Dec 2026: up to 2 s before the worker's model was even asked
+            await asyncio.sleep(10)  # 24 Dec 2026: up to 2 s before the worker's model was even asked
             return await real(*a, **kw)
 
         h.session.tools.observe = slow
@@ -552,7 +555,7 @@ def test_the_window_in_front_is_named_without_its_controls_when_they_take_too_lo
 
     with caplog.at_level("INFO"):
         text, took = live.run(main())
-    assert took < 0.4
+    assert took < 3.0, "given up on after BACKGROUND_S, not waited for"
     assert text == "" or (text.startswith("[Voxling] ") and "@e" not in text), "the window by name, no controls"
     assert any("controls were not read" in r.getMessage() for r in caplog.records)
 

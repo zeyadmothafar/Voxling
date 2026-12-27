@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -393,20 +394,38 @@ def test_a_list_of_something_else_is_written_down(monkeypatch, tmp_path):
 
 
 def test_what_was_written_down_is_told_when_the_clock_ends_the_step(monkeypatch, tmp_path):
-    mod, real = load(), ch._Window.fold
-    mod.LIMITS["time_ways"] = 4.8
+    mod, fold, leave = load(), ch._Window.fold, tm.Move.leave
+    mod.LIMITS["time_ways"] = 8.0
+    step_over, thread_done = threading.Event(), threading.Event()
+    real_step = mod.Check.step
 
-    def slow(self, way="+escape"):
-        out = real(self, way)
-        time.sleep(5.0)
+    def held(self, way="+escape"):
+        out = fold(self, way)
+        step_over.wait(60)  # the step cannot end by itself: only its clock ends it
         return out
 
-    monkeypatch.setattr(ch._Window, "fold", slow)
+    def leaving(self):
+        try:
+            return leave(self)
+        finally:
+            if type(self).__name__ == "Trying":
+                thread_done.set()  # by now the late thread has written its own reason, "it was stopped"
+
+    async def step(self, name, *args, **kw):
+        out = await real_step(self, name, *args, **kw)
+        if name.endswith("_time_ways"):
+            step_over.set()  # the worst order: the thread is through before the step's facts are put together
+            await asyncio.to_thread(thread_done.wait, 30)
+        return out
+
+    monkeypatch.setattr(ch._Window, "fold", held)
+    monkeypatch.setattr(tm.Move, "leave", leaving)
+    monkeypatch.setattr(mod.Check, "step", step)
     monkeypatch.setattr("tests.test_real_check_teams_move.load", lambda: mod)
     window = Page([THEIRS], hwnd=5)
     _mod, result, steps = tried(monkeypatch, tmp_path, window)
     step = steps["app_time_ways"]
-    assert step["state"] == "stopped" and step["facts"]["why"].startswith("took longer")
+    assert thread_done.is_set() and step["state"] == "stopped" and step["facts"]["why"].startswith("took longer"), step["facts"]
     assert steps["app_shut"]["state"] == "ok" and "left_open" not in result and result["left_behind"] == []
     assert "app_move" not in steps and step["acts"].get("save", 0) == 0 and step["facts"]["ways"][0]["way"] == "enter+escape"
 

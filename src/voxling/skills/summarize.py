@@ -389,7 +389,9 @@ async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - one summary failing never stops the others
-                log.info("summary %d failed: %s (%s model)", i + 1, type(exc).__name__, which)
+                from ..brain.providers.base import error_kind
+
+                log.info("summary %d failed: %s (%s model)", i + 1, error_kind(exc), which)
                 return None
             finally:
                 try:

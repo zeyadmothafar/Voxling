@@ -54,6 +54,8 @@ STRAY_S = 5.0  # looking at one more day for an event that is not on its own
 MAX_STRAYS = 2  # days looked at then
 READ_S = 3.0  # a window that was read only in part is read again for so long before Save counts as not there
 LOOK_S = 9.0  # looking for the saved event on the calendar, at most
+START_S = 20.0  # a Teams that was not running: until its window shows the calendar, or the button that opens it
+SHOWS_S = 1.5  # a calendar that could not be opened before the form shows by itself after it, if it does
 SPARE_S = 3.0  # with less time left than this, no other day is looked at
 AGAIN_S = 5.0  # its own day once more, after the other days showed nothing new
 NEW_FORM_S = 5.0  # the form showing after the calendar's New event button was pressed
@@ -422,6 +424,10 @@ class Before:
     first: date | None = None  # the days whose events were read
     last: date | None = None
     whole: bool = False  # events out of view were listed too
+    calendar: bool = False  # a window showed its calendar
+    looked: set[date] = field(default_factory=set)  # days looked through before, with no event of that name on them
+    shut: str = ""  # its calendar did not open before the form, and why: it is not tried a second time after Save
+    started_s: float = 0.0  # Teams was not running: how long its start took
     until: float = 0.0  # ``time.monotonic()`` by which the user is to hear how it ended; 0: no such limit
     stop: threading.Event | None = None  # the user's stop: nothing is pressed or filled in once it is set
     slow: set[int] = field(default_factory=set)  # windows whose controls only come in part: their page is read (``_controls``)
@@ -442,13 +448,64 @@ class Before:
 def before(subject: str, start: datetime, place: Place = APP) -> Before:
     """The event forms that are open in Teams, and the events called ``subject`` on the days its calendar shows. One
     read of each window: nothing is pressed or scrolled."""
-    if not place.windows(new_only=True):
+    running = bool(place.windows(new_only=True))
+    if not running and events._teams_app()[0] != "new":
         return Before()
     hands = ch.HANDS()
     try:
-        return _before(hands, subject, start, place)
+        took = 0.0 if running else _start_teams(hands, place)
+        out = _before(hands, subject, start, place)
+        if not out.calendar and not out.forms:
+            out = _calendar_first(hands, subject, start, place, out)
+        out.started_s = took
+        return out
     finally:
         _close(hands)
+
+
+def _start_teams(hands: Any, place: Place) -> float:
+    """Teams is not running: started with its calendar's own link, and waited for (``START_S`` at most). How long it took.
+    A new event's link would start it as well, with its form before anything else (see ``_calendar_first``)."""
+    began = time.monotonic()
+    try:
+        progid = str(events.TEAMS_APPS().new_progid or "")
+        if not cc.CALENDAR_LINK or not progid or not events.OPEN_IN_TEAMS(cc.CALENDAR_LINK, progid)[0]:
+            return 0.0
+    except Exception as exc:  # noqa: BLE001 - it did not start: the event's own link is tried next, as before
+        log.info("Teams could not be started first (%s)", type(exc).__name__)
+        return 0.0
+    while time.monotonic() - began < START_S:
+        for w in place.windows(new_only=True):
+            page = hands.page(w.hwnd, place.web)
+            if not page.error and (cc.view_of(page, events.NOW().date()) is not None or cc.calendar_button(page) is not None):
+                log.info("Teams was started first, ready after %.1f s", time.monotonic() - began)
+                return time.monotonic() - began
+        time.sleep(GAP_S)
+    log.info("Teams was started first, and showed no calendar in %.0f s", START_S)
+    return time.monotonic() - began
+
+
+def _calendar_first(hands: Any, subject: str, start: datetime, place: Place, was: Before) -> Before:
+    """No window shows its calendar: Teams has just started, or shows a chat. The event's day is looked at before the
+    form is opened. On 27 Dec 2026 a form was opened 25 s after Teams had started, with its calendar not shown yet. It read
+    17:00, as asked, and the event was saved at 20:00: 17:00 in UTC, on a PC three hours ahead. Teams seems to have taken the
+    time before it had the account's time zone; every event made after the calendar had shown was at its time. And what
+    is on that day now is known later: an event of that name there at another time is then surely the new one."""
+    windows = place.windows(new_only=True)
+    if not windows:
+        return was
+    day, at = start.date(), f"{start:%H:%M}"
+    found = cc.look(hands, windows[0].hwnd, subject, day, at, page_only=place.web, show=False, seconds=LOOK_S)
+    out = _before(hands, subject, start, place)
+    if cc.reached(found):
+        if found.state == "absent":
+            out.looked.add(day)
+        elif found.match is not None and found.match.time and (day, found.match.time) not in out.entries:
+            out.entries += [(day, found.match.time)] * max(1, int(found.match.copies or 1))
+    elif found.facts.get("step") == "open":
+        out.shut = cc.seen_text(found, subject, day)
+    log.info("the calendar was shown before the form: %s%s", found.state, " (it did not open)" if out.shut else "")
+    return out
 
 
 def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
@@ -463,6 +520,7 @@ def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
             # an older one (and is not moved to its day), and an older one of that name and time would pass for the new.
             page = hands.page(w.hwnd, place.web)
             view = cc.view_of(page, events.NOW().date()) if not page.error else None
+            out.calendar = out.calendar or view is not None
             if view is None or view.first is None or view.unit not in ("day", "week", "work week") or page.cut:
                 continue
             named = cc.entries_of(page, view, subject)
@@ -550,7 +608,8 @@ def save(subject: str, start: datetime, seconds: float, was: Before | None = Non
     """Press the Save button of the Teams form that reads right, see the form close, then look for the event the way a
     person would: ("saved", seen) only when the calendar shows it; ("unsaved", why) when the form could not be saved (it
     is still open); ("elsewhere", seen, (day, start)) when the calendar shows the new event, surely this one, at another
-    day or time; ("unconfirmed", seen) when the form closed and the calendar was read without finding the event, or
+    day or time; ("other_time", seen, (day, start)) when its day shows one of that name at another time only, which may be
+    the new one or an older one; ("unconfirmed", seen) when the form closed and the calendar was read without finding the event, or
     there was no time left to read it; ("unseen", why) when the form closed and the calendar could not be got to: nothing
     more is known then, and another look would not know more; ("pressed", why) when Save was pressed and a form is still
     open: Teams may be saving it or may show an error on it, and it is not known which; ("stopped", why) when the user's
@@ -701,6 +760,12 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
     # The window the form was in, unless it was a window of its own that is gone now.
     hwnd = hwnd if any(w.hwnd == hwnd for w in windows) else windows[0].hwnd
     day, at = start.date(), f"{start:%H:%M}"
+    if was.shut:  # unless it shows by itself now that the form is gone, each way to open it would end as it did a moment ago
+        end = time.monotonic() + min(SHOWS_S, max(0.0, until - time.monotonic()))
+        while cc.view_of(hands.page(hwnd, place.web), events.NOW().date()) is None:
+            if time.monotonic() >= end or was.stopped:
+                return "unseen", was.shut
+            time.sleep(GAP_S)
     # These looks only confirm the save: a view of the calendar they change is put back, found or not (``show``).
     found = cc.look(hands, hwnd, subject, day, at, fresh=True, page_only=place.web, show=False,
                     seconds=max(SPARE_S, min(LOOK_S, until - time.monotonic())))
@@ -724,6 +789,7 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
     if len(new) == 1:
         (d, t), = new
         return "elsewhere", f"the calendar shows {subject[:60]!r} on {long_day(d)} at {t}", new[0]
+    again = None
     if not new and until - time.monotonic() >= SPARE_S:
         # Its own day once more. On 24 Dec 2026 the real Teams had the new event on its day a few seconds after this
         # job had said "could not be confirmed": it was not there for the seven seconds of the first look, and there
@@ -734,6 +800,9 @@ def _look(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, pla
         log.info("its own day once more: %s", again.state)
         if again.state == "found" and (not there or (again.match is not None and again.match.copies > there)):
             return "saved", cc.seen_text(again, subject, day) + (f" ({there} of them was there before)" if there else "")
+    own = [spot for spot in unsure if spot[0] == day]
+    if not new and len(unsure) == 1 and own and (again or found).state == "other_time":
+        return "other_time", f"the calendar shows {subject[:60]!r} on {long_day(day)} at {own[0][1]}, and none at {at}", own[0]
     if new or unsure:
         some = " and ".join(f"on {long_day(d)} at {t}" for d, t in (new or unsure)[:3])
         seen += (f"; it shows one {some}, which may be the new one or one that was there before" if not new else
@@ -783,7 +852,7 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
         there = there or [(day, got.match.time)]
         for spot in dict.fromkeys(there):
             if there.count(spot) > was.entries.count(spot) and spot != (start.date(), f"{start:%H:%M}"):
-                (new if whole and was.knows(day) else unsure).append(spot)
+                (new if whole and was.knows(day) or day in was.looked else unsure).append(spot)
     # One that the pages of its own day had, and that the look at its day found as well, is told once.
     new = list(dict.fromkeys(new))
     unsure = [spot for spot in dict.fromkeys(unsure) if spot not in new]
@@ -813,7 +882,7 @@ USE_WEB_APP = ch._words("use the web app instead", "استخدام تطبيق ا
 
 @dataclass
 class Web:
-    """What came of a new event in Teams in a browser. ``state``: saved | elsewhere | unconfirmed | unseen | unsaved (as
+    """What came of a new event in Teams in a browser. ``state``: saved | elsewhere | other_time | unconfirmed | unseen | unsaved (as
     ``save`` says them) | open (it reads right and has attendees: the user sends it) | wrong (it reads differently) |
     unread (no form that could be read) | left (a form that was open before is there, and was left alone) | sign_in |
     stopped | pressed (Save was pressed and a form is still open) | slow (nothing was pressed: the page answered too

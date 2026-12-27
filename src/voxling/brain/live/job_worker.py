@@ -182,6 +182,7 @@ class JobOutcome:
     tail_s: float | None = None
     quick: str = ""
     hedges: int = 0  # requests sent a second time because the service was slow to start answering
+    plan: str = ""  # the user's plan refused a request of this job: what happened and what to do, for the user
     look_s: float = 0.0  # the look at the end: reading back what is there (inside ``tail_s`` when no reply came after)
 
     @property
@@ -537,7 +538,7 @@ class GeminiWorkerModel:
         if status != 200:
             ours = service.problem(data, status)
             if ours is not None:
-                log.warning("job worker: Voxling's service refused the request (%s)", status)
+                log.warning("job worker: Voxling's service refused the request (%s, %s)", status, getattr(ours, "code", ""))
                 raise WorkerError(service.sentence(ours)) from ours
             why = str((data.get("error") or {}).get("message") or "")[:200] if isinstance(data.get("error"), dict) else ""
             log.warning("job worker: Google refused the request (%s): %s", status, why)
@@ -1337,6 +1338,15 @@ def job_note(out: JobOutcome) -> str:
     made = f" Record: {rec}" if rec and out.state in ("done", "unconfirmed", "failed") else ""
     there = "; ".join(out.record.there)[:700] if out.record is not None else ""
     outcome = out.outcome
+    if out.plan and outcome in ("failed", "incomplete", "not_verified"):
+        # Not "could not be saved" and not "could not be checked": those are what came of it (27 Dec 2026).
+        gone = "; ".join(out.record.missing) if out.record is not None else ""
+        said = f" The worker says: {summary}" if out.state == "done" and summary else ""
+        return (f"[Voxling] Outcome {outcome}. The user's Voxling plan stopped this job: {out.plan}"
+                f"{f' Made and read back: {there}.' if there else ''}{f' Not done: {gone}.' if gone else ''}{said}{made} "
+                "Tell the user this reason first, as it is said here, and then in a few words what was made and what is "
+                "missing, when that is known. Give no other reason: nothing is wrong with their PC, a file or a page. "
+                "Do not start it again, and never say all of it is done.")
     if out.state == "done" and outcome == "verified":
         bumpy = out.end is not None and bool(out.end.settled or out.end.stumbles or out.end.together or out.end.rest_made)
         said = "" if bumpy and there else summary  # the worker's words may still hold a doubt that is settled

@@ -74,6 +74,296 @@ Mac app calls that, so the tests now give the whole path on a Mac. On Windows th
 
 ---
 
+## 2026-12-27: The news job looked at the wrong page and never opened the news site
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the web, the browser and Word; not tried on a real news site.
+
+**Seen.** Asked for the top six articles on Yahoo News, a Word document each, Voxling said it could not save the summaries, without having opened
+the news. The browser showed a cloud console at the time: "0 articles of 12 link(s)".
+
+**Why.** The voice handed the job over as one step, `web.articles_to_docs` with a count. That skill reads the page in front unless its call
+has an address, and the call had none. The words "on Yahoo News" were in the request, but nothing turned them into a page, so it read the
+console, found no stories and stopped. The user was then asked where to save (the request named no place) and answered "on desktop". The next part
+of the job ended on a refused model call, which is not part of this fix.
+
+**Changed.**
+- `skills/news_sites.py` (new): the names people use for 65 news sites, in five languages, and the front page of each; an address said in
+  the request counts too. "News about Reuters", "not Yahoo", "email it to CNN" and "my Yahoo mail" name no source. The newest line counts.
+- `web.articles_to_docs` reads the site that was named. If it is in front, it is used as it is. Else its page is fetched; when that gives too
+  few stories, the site is opened in the browser and read there (12 seconds at most). While the user is being asked something, nothing is opened.
+- A site by a name that is not in the list ("Open Example News") is used when it is in front. If not, Voxling says it does not know where that
+  site is and asks for its address or another site; no other page stands in for it.
+- With no site named, the page in front is looked at first. If it has no stories: the site used before in this conversation, else the one in the
+  saved preferences, else one question with two or three to choose from. When the place to save is not known either, both are one question, and
+  an answer such as "BBC, on the desktop" counts for both. There was no default site in the code, and none was added. The preferences are read in
+  one place for this (`asked.preferred_news`), behind `memory.allowed`: not with memory off, not shared, or in a private conversation.
+- "On this page" still means the page in front, and a place that was named is not asked for again.
+- `web.links` on a page without stories tells the worker the address of the site that was named, instead of to ask which page.
+
+**Left open.** A name is taken for a news site when it is in the list or ends like one ("... News", "... Herald"). "The news from Daily
+Planet" is read as no site named: the page in front is used when it has stories, else the question comes.
+
+Tests: `tests/test_news_source.py`.
+
+---
+
+## 2026-12-27: Three circles in Paint had lines across them the first time, and were called done
+Status: Fixed. Tested with a stand-in Paint, not yet with the real one.
+
+**Seen.** "Open Paint and draw three circles in different colors": the first picture had lines in it and was called done
+and checked. "Try again" asked for a yes although one had just been given, and came out right.
+
+**What the record says.** Both calls gave Paint three shapes. The shapes themselves (colours, places) are not kept in the log or the run record, so
+they are not known. In between, the PC was busy: reading the screen timed out while Paint was drawing.
+
+**Why.**
+1. Nothing looked at the canvas. "Checked" meant that every step had been sent to Paint, and the end check got one line: a picture with three circles.
+2. Two ways to such lines were found in the code. Which one it was that day is not proven.
+   - A brush chosen in Paint's menu can take effect after the Oval button on a busy PC. The circle is then pulled open with the brush, which
+     draws a line from corner to corner.
+   - The real pointer may move a few pixels while Voxling draws (that is not "taking over"). Paint then pulls the brush line to the pointer and back.
+3. The question: the second call cleared the canvas, and that asks whenever a picture is on it, also when it is Voxling's own.
+4. The failed call at 16:51:02 drew nothing: the voice tried a step of the job the worker was already doing, and was refused. The log called it "error".
+5. The skill that does not exist: the voice wrote a name that is not on the list. As a tool of its own such a name was put right ("draw_picture" is
+   draw.picture), through the skill tool it was not.
+
+**Changed.**
+- `win/paint.py`: the tool is chosen once more after each colour or size, when the menus are closed. At the end the canvas is read and compared with
+  what the steps should have made. Marks that belong to nothing, wrong colours and missing shapes count, how an edge runs does not. If it is not right,
+  it is painted over and drawn once more. Only its own area is painted over, never the user's picture round it.
+- `skills/draw.py`: a drawing in Paint is proved only by the canvas. If it is still wrong, the voice says so and offers to try again.
+- `skills/drawn.py` (new): the numbers, colours and places in the user's words (five languages, plain shapes) against the picture. What does not fit is
+  sent back before anything is drawn, once per request; at the end it counts as missing (`skills/end_state.py`), and the end check is told the colours.
+- The same kind of picture again, with nothing changed on the canvas since Voxling drew it, asks nothing. Anything else on it still asks.
+- `brain/live/tools.py`: a near name runs the skill it means; one that means none is answered at once and never reaches the skills. The refused try
+  of the voice is now `job_running` in the log.
+
+**Left open.** Pictures of objects (cars, houses) are not counted against the words. Windows 11's new Paint opens the finished picture, as before.
+
+Tests: `tests/test_paint_as_asked.py` (a stand-in Paint that turns the mouse messages into pixels). Without each fix its tests fail.
+
+---
+
+## 2026-12-27: A folder opened, and Voxling said it could not verify it
+Status: Fixed. Tested with stand-ins, not yet with the real File Explorer.
+
+**Seen.** "Open the folder ... in my downloads": the folder opened, and the voice said it had opened it but could not verify it.
+
+**Why.** Two things.
+1. `files.open` never looked. Windows answers "opened" at once, so the result carried the note every unproven change carries: "if you cannot
+   confirm it, say so". The voice did what the note says.
+2. Voxling then read it back by itself, 7 seconds later, and found the folder open. That only changed the sign beside the orb; the user was
+   not told.
+
+**Changed.**
+- `skills/files.py`: after opening a folder it looks until a File Explorer window shows that very folder, up to 4 s
+  (`win/desktop_view.explorer_folders`, which was there already). Not seen by then stays unconfirmed; it is never called a failure, and the
+  folder is not opened twice.
+- `skills/end_state.py`: the reading at the end asks Explorer the same question. It used to look for the folder's name in any window's title,
+  so another folder of that name, or a web page, passed.
+- `brain/live/session.py`: when the voice said it could not verify something, and a reading or a look proves it afterwards, the voice is told to
+  say so, once. The decision model is asked about such a doubt only when the words have one (five languages, `done_claim.may_doubt`), in the
+  question that is asked anyway. Where nothing proves it, the doubt stands, and it is no longer said a second time.
+
+**Not changed.** A file opened in its app has the proof it had: the reading at the end, by the window's title.
+
+Tests: `tests/test_open_folder_proof.py`.
+
+---
+
+## 2026-12-27: A Teams event was asked for twice, and came out three hours late
+Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not seen in the real Teams yet. The 124 test files that use the live
+voice code or make events: 9,407 passed, 1 failed, a test that opens the real Word while seven groups ran at once; its file passes alone, 92 of 92. The other files on Teams, guests and
+calendars passed too. The whole suite was not run on the branch.
+
+**Seen.** 27 Dec 2026, 16:52, in the app (`fc0b4ef`). An event for the next day at 17:00 was asked for, with its name. Voxling opened Teams, said that it needed the title, the day and
+the time, made the event after they were said again, and could "not verify" it. The calendar showed it at 20:00.
+
+**Why it asked again.** The service wrote down only the first half of the first request, which stopped before what was to be made. A job started on that half sentence, opened Teams, had nothing to create, and
+ended as failed. The voice model hears the user itself and can know more than that line; nothing used that.
+
+**Why it was late.** Teams had been started by that first job, 25 seconds before, and had not shown its calendar. The new event's form read 17:00, as asked, and Save went through. 20:00 is 17:00 in
+UTC on a PC three hours ahead. So it seems that Teams took the time before it had the account's time zone. This is concluded, not proven: in the real checks, every event made in a Teams that had just
+started came out right, and there the calendar had always been shown first. The skill saw the event at 20:00, could not tell it from an older one, and only said "not confirmed".
+
+**Changed.**
+- A request that stops in the middle ("... and then add", "... called", in five languages) starts no job. Its rest is waited for, 2.5 seconds, longer while the user speaks. If none comes, the voice model
+  is told to hand over what it heard itself, or to ask only for what is missing. It is told once for a line.
+- Before a new event's form is opened, a Teams that shows no calendar is taken to it, and the event's day is looked at. A Teams that is not running is started with its calendar first.
+- That look also says what was on that day before. An event of that name that then shows at another time is surely the new one, and is moved to the time asked.
+- Where that is not sure, nothing is moved: the user hears both times, the one asked for and the one the calendar shows, and is offered the move.
+- A calendar that did not open before the form is not tried again after Save.
+
+**What only the real Teams can show.** `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
+The same with `--no-calendar-first` leaves the new step out: if that one is late and the first is not, the reason above is right.
+
+**Tested.** `tests/test_request_cut_off.py`, `tests/test_event_form.py`, `tests/test_real_check_teams_hour.py`. Sixteen of the rules were each switched off in a copy: a test
+fails for every one, for two of them after a test was added.
+
+---
+
+---
+
+## 2026-12-27: With a Voxling key: checks without an answer, and the wrong reason when the plan stops a job
+Status: Fixed on its branch, not merged. Tested with stand-ins only; not tried with a real key or in the running app.
+
+**Seen.** In a voice conversation with a Voxling key, jobs that had worked ended with "Voxling could not verify". Later the plan refused
+a request in the middle of a job that was to save six summaries, and Voxling said that the documents could not be saved.
+
+**Why.** Two things.
+- The second look at the screen asked for a model by a name its maker has retired. The maker still answers to it, Voxling's service did
+  not. The log only said "ProviderError", so it looked like a passing fault.
+- The job worker was told the plan's reason, and dropped it for "could not reach its model". The look at the end of the job then found the
+  documents missing, and that was all the voice had to tell. A skill that asks a model by itself only saw that no answer came.
+
+**Changed.**
+- The checks ask for the model that took the retired one's place, for everybody. It is the one that answered before.
+- The log names the kind of such an error, its HTTP status and its code, never its text.
+- `core.service` remembers the last time the plan refused a request. The end of a job, the end of an on-screen job and every step of a
+  conversation look there first. The reason comes in the words the app already has, before what was made and what is missing, and it is
+  shown on the panel once. A job that worked after all says nothing of it, and a refusal that is not the plan's is not called one.
+
+Tests: `tests/test_plan_stops_say_why.py`.
+
+## 2026-12-27: Some tests failed now and then on a slow or busy computer
+Status: Fixed. Tests and one real-check script; the app is unchanged.
+
+**Seen.** The 0.6.5 release build stopped once because of such a test, and several others failed once and passed when run alone.
+
+**Why.** Most raced a real clock: a short time limit, or a fixed pause after which something was taken to have happened.
+
+**Changed.** The tests now wait for the thing itself (a connection that is over, a read the test releases), or count time on a pretend
+clock. Where only a limit is left it is wider: an ordinary request 0.1 to 0.5 seconds, a real Office run 60 to 300 seconds, Office
+closing after a test 5 to 30 seconds. One race was in a real-check script (`scripts/real_checks/teams_calendar.py`): a step ended by its
+clock could be written down as "it was stopped". The clock's reason now stands.
+
+**Open, a real fault found on the way.** Very rarely, after a "yes" in a voice conversation, the result can be both said and written.
+The step approved ends before the app has noted that the model is waiting for it (`brain/live/session.py`, `step_over`). Not fixed.
+
+**Still unsteady under very heavy load.** Some Teams calendar tests that run a whole job with limits of a second or two, and one GPU
+picture test. The real Office test too: in 150 runs on a heavily loaded PC it failed 11 times, mostly because Office took longer than the
+app's own 45 seconds, or a new PowerPoint window was not made full size, or a window command could not be confirmed. The last two have not
+been looked into.
+
+---
+
+## 2026-12-27: Slow and failed clicking in apps without a built-in skill
+Status: Fixed and tested on this PC with stand-in windows, not on GitHub yet. Not yet run in the real apps: `scripts/real_checks/screen_steps.py`
+is ready for that (it presses only named controls in windows it opens itself, and only while nobody uses the PC).
+
+**Seen.** On-screen jobs that take long or end without a result. Two jobs in the log of 25 Dec: 7 replies of the model took 32.8 s, so
+4.7 s each, against about 0.3 s for a look and 0.2 s or less for a press. So what counts is how many replies a job needs.
+
+**Why.** Measured with `scripts/screen_step_bench.py` (the real worker on made-up windows on a hidden desktop):
+1. A control out of view was left out of the list. The model scrolled and looked, one reply each time: 14 replies, and not found.
+2. "Nothing changed" was said after 0.35 s. An app that needs a second was pressed again ("New entry" twice). Real Teams needed 1.0 to 2.1 s.
+3. A control that moved while the model thought cost another reply, or, for a click on a place, the mouse hit what was there now.
+4. A press on a drawn surface went through accessibility, which says nothing of the place.
+5. One 503 answer of Google ended the job.
+6. In Chromium a scroll of 500 px moved a page 80 px.
+
+**Changed.** `brain/screen_worker.py`, `brain/computer_use.py`, `win/uia.py` (`named`, `_scroll_exactly`), `win/scoped.py`.
+- Controls the job names are looked up in the whole window and listed as "out of view". A step on one scrolls to it first. It is then judged
+  on what is on the screen, by the same gate and with the same question as any other. Password fields are never listed, and the limits of
+  what the user shares hold.
+- After a press that shows nothing Voxling waits up to 2 s for the first change, once for each control.
+- A control that moved is found again only when its kind and name are the only ones in the window, before and after, no question came up,
+  and its state is the same. Else the model decides. A click on a place is checked the same way.
+- A big drawn surface, or a control the model asks for again after a press that did nothing, gets the real mouse, through the gate. A
+  name that sends, deletes or pays is never clicked again by itself.
+- A reply that broke off (500, 502, 503, 504, a broken connection) is asked for once more, not with a Voxling key.
+- The connection to the model is kept for 90 s (it was closed after 5 s), and a picture is packed only when the model gets one.
+- A key the model calls "Control_L" is Ctrl.
+
+**Numbers** (stand-ins, the model played by rules, 4.7 s counted for a reply): switch far down 14 replies to 2, row 98 of 160 14 to 2, slow
+dialog 6 to 3, drawn time line 6 to 2. With the real model on the first three (19 calls, once each): before, none was done (one stopped at the
+run's limit of 6 calls); after, all three were, with 1, 2 and 2 replies.
+
+**Real apps, 27 Dec 2026** (`scripts/real_checks/screen_steps.py`, two runs). Paint and Settings were done. The rest:
+- Calculator: "=" was not in the list. The app's own limit: the window has 58 controls, the list held 40, and keys of one size come
+  last. The screen model now gets 40 more, the quick model the same 40 as before.
+- File Explorer: opening the check's own folder asked a question. The check's fault: it hid from the gate the lookup that says what a row
+  opens (`win/what_opens.py`), and what can't be told is asked about. A user is not asked for a folder. Explorer names only the rows it
+  shows, so a folder far down still takes scrolling.
+- Notepad: the check took its own press of the Help menu for a touch of the user. The check's fault.
+In the third run Notepad was done and nothing was asked. Calculator and Explorer did every step and still ended as failed:
+- Explorer: the app's fault. When the model said "finished" in a reply of its own, the end check judged the last look, from 0.35 s after
+  the press, and after a "no" the same look again, three times in all. It now looks anew before each check and after each "no". The
+  check is not milder: it judges what is there now. Tested with a folder whose title comes late; that this is what the real Explorer
+  did is not proven.
+- Calculator: the check's fault. It looked for the display by its id, and a look keeps no id of a text, so it could never say yes.
+The result now says why a job ended and what each end check saw (signs and seconds, no text). To be run in the real apps once more.
+
+**The owner's test by voice, 27 Dec 2026, about 16:50.** Called slower than before. Two jobs, both reproduced with a window made with the UI
+framework of Settings and Calculator (XAML; `scripts/xaml_standin.cs`, on a hidden desktop):
+- Settings, "Advanced display": 53 s, six replies that only scrolled. The lookup by name did run, but a XAML app says of a control out of
+  view that it has no size, and Voxling leaves out what has no size. And of the small steps a scroll is made of, most were lost: 500 px
+  asked, 40 to 80 px moved. Both fixed in `win/uia.py`. New: once the model scrolls, it is told what else the page has out of view, for
+  a job that calls the thing by another name (not for passwords, and not for names that are there twice).
+- Calculator, 58 times 12: 22.5 s. The quick model named one key at a time, 1.1 s each, then the big model took over. New
+  (`brain/keypad.py`): when the job is one sum of two numbers and nothing else, every key is there exactly once and the display shows 0,
+  no model is asked for the keys. Each press goes through the same gate and look as before. The right result has to show, and the end check
+  still judges it. A longer sum goes to the big model from the start, which names all its keys in one reply.
+
+Numbers (4.7 s counted for a reply, 1.15 s for a quick decision; the end check is played and takes 0.2 s, a real one 1.5 to 3 s):
+Settings by its name: not done in 14 replies (87 s), now 2 replies (13 s). By another name: not done in 14 (87 s), now 3 (20 s). The sum:
+19.5 s, now 3.7 s. Not yet run in the real apps: `sum` and `display` in `scripts/real_checks/screen_steps.py` do that.
+
+**Looked at, not changed.** The end check and the look before it, the questions, and the masking are as they were.
+
+**Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 6 runs of that job, on a fully loaded PC); the
+end check then does not call the job done.
+
+Tests: `tests/test_screen_steps.py`, `tests/test_real_check_screen_steps.py`.
+
+---
+
+---
+
+## 2026-12-27: The download did not carry the licences of Qt and most packages
+Status: Fixed on the branch `claude/qt-licence-3c27b7`, not merged yet. No installer was built with it: the next release build is the first to run
+the new steps, and its smoke test looks for the result.
+
+**Seen.** Two reviews had left "does the download meet Qt's licence (LGPL)?" unchecked. Compared with an installed copy: Qt was already in
+files of its own that its user can replace, and no Qt module offered under the GPL only is in it. Missing were the LGPL and GPL texts, Qt's
+exact version, where its source is, how to replace it, the notices of others' code inside Qt, and the licence texts of 47 of the 58 other
+packages. `NOTICE` said the libraries "are installed separately", which is true from source and not for the download, and gave the
+Anthropic package as MIT; since its version 2.0 it is Apache-2.0.
+
+**Why.** PyInstaller copies a package's licence only when something asks for that package's metadata, and the PySide6 package brings no LGPL text.
+
+**Changed.**
+1. `NOTICE` starts with Qt and PySide6: the licence, the exact version, the source files, and how to use one's own Qt. Its table has every
+   package at its version. Settings > About names Qt and the LGPL, and the notices window shows all the texts.
+2. `src/voxling/licences`: the LGPL, the GPL, the notices inside Qt (made by `packaging/qt_notices.py`) and those of PortAudio, WebRTC, Mesa and
+   LLVM. The build adds `PACKAGES.txt` from the packages it ships (`packaging/licences.py`). `--doctor` fails "App files" when one is missing.
+3. The build stops when a package has no licence text, or when a Qt module comes in that nobody looked at. It leaves out six PortAudio files
+   Voxling never loads; three of them contain Steinberg's ASIO code, which has terms of its own.
+4. A draft release says where Qt's source is. `tests/test_licences.py` holds `NOTICE` and the lock file together.
+
+**Left.** Intel's licence for the IPP code inside OpenCV is not in OpenCV's package, so its text is not in the download. Replacing Qt's files in an
+installed Voxling was not tried. The Mac app needs the same.
+
+---
+
+## 2026-12-27: Windows shows "Unknown publisher" for the download
+Status: Fixed in the build, not switched on: it waits for Microsoft's approval of the company and the steps in `docs/code-signing.md`.
+No real signature has been made yet. The scripts were run against stand-ins for GitHub, the download and `signtool`.
+
+**Seen.** The installer is not signed, so Windows shows "Unknown publisher" and SmartScreen's warning.
+
+**Why.** There was no signing account. The build could take a signing command, but nothing checked the result. The command also went to
+Inno Setup with real quotes in it, which can get lost on the way.
+
+**Changed.**
+- `release.yml`: signs only when the variable `SIGNING_ENABLED` is `true`, on a version tag or a manual run. The old secrets
+  `VOXLING_SIGN_COMMAND` and `VAYKE_SIGN_COMMAND` are no longer read there. Actions are pinned to exact commits.
+- `packaging/sign.ps1`: signs one file with Azure Artifact Signing. No stored password. GitHub's identity token lasts about five
+  minutes, so each file gets a fresh one.
+- `build.ps1`: quotes reach Inno Setup as `$q`. Inno Setup signs the uninstaller, then Setup. The checksum is taken after that.
+- `packaging/verify_signatures.ps1` and `smoke_test.ps1 -Signed`: every signed file, the uninstaller included, must be valid and
+  timestamped, or nothing is released.
+- `tests/test_code_signing.py` guards all of this.
+
 ## 2026-12-27: One document with three summaries was refused as "one for each"
 Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
 

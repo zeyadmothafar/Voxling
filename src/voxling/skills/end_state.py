@@ -32,7 +32,7 @@ from typing import Any, Awaitable, Callable, Iterable
 
 from ..brain.evidence import skill_changes, skill_verdict
 from ..core.consent import fold
-from . import chart_wishes, counted, one_each
+from . import chart_wishes, counted, drawn, one_each
 from .counted import items_asked, spread
 
 log = logging.getLogger("voxling.skills.end")
@@ -303,6 +303,11 @@ def _names_window(name: str, window: dict[str, Any]) -> bool:
 
 
 async def _read_windows(step: Step, call: Any, _since: float) -> bool | None:
+    if step.name == "files.open" and step.data.get("kind") == "folder":
+        # A window with the folder's name in its title may show another folder of that name, or be a web page.
+        from . import files
+
+        return True if await asyncio.to_thread(files.folder_is_shown, str(step.data.get("path") or "")) else None
     out = await call("apps.list", {})
     if out is None or not out.ok or not isinstance(out.data.get("windows"), list):
         return None  # the windows could not be read: "not in the list" says nothing
@@ -679,6 +684,10 @@ def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step], to
             continue
         if s.name == "screen_job":
             line = _on_screen(s)
+        elif s.name == "draw.picture" and s.data.get("picture"):
+            live = s.data.get("live") if isinstance(s.data.get("live"), dict) else {}
+            line = f"a picture{' in Paint' if s.data.get('drawn_in_paint') or s.data.get('opened') else ''}: {s.data['picture']}" + (
+                "; Paint's canvas was looked at and shows just that" if live.get("canvas_as_planned") is True else "")
         elif s.name == "office.do" and _in_office(s):
             line = _in_office(s)
         else:
@@ -798,11 +807,22 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
     out.missing += count.missing
     out.short += count.short
     out.matched, out.todo, out.together = count.all_there, count.todo, count.together
+    picture = next((s for s in reversed(steps) if s.name == "draw.picture" and s.ok), None)
+    if picture is not None:  # its numbers and colours, against the user's words (or the job's, where those count nothing)
+        asked_for = drawn.wish(request) or drawn.wish(also)
+        try:
+            unlike = await asyncio.to_thread(drawn.problems, picture.args, asked_for)
+        except Exception as exc:  # noqa: BLE001 - not compared
+            log.info("end of the job: the picture could not be compared with the request (%s)", type(exc).__name__)
+            unlike = []
+        out.missing += [f"in the picture, {x}" for x in unlike]
+        out.short += [f"picture {len(unlike)}"] if unlike else []
+        out.matched = (out.matched or bool(asked_for)) and not out.missing
     if wanted and out.charts:
         gone = chart_wishes.missing(wanted, out.charts)
         out.missing += gone
         out.short += [f"charts {len(gone)}"] if gone else []
-        out.matched = (out.matched or not count.missing) and not gone
+        out.matched = (out.matched or not count.missing) and not out.missing
         out.todo += [("office.excel_chart", args) for args in chart_wishes.to_add(wanted, out.charts)] if gone else []
         if gone:  # said once, as what is missing
             out.doubts = [d for d in out.doubts if not any(s.words == d and s.name in CHARTS for s in left)]

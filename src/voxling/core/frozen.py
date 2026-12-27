@@ -33,6 +33,10 @@ log = logging.getLogger("voxling.frozen")
 APP_EXE = "Voxling.exe"  # no console window: shortcuts, start with Windows
 CLI_EXE = "voxling-cli.exe"  # with a console: --doctor, --version
 LICENCE_FILES = ("LICENSE", "NOTICE")  # every copy of Voxling carries both
+# The licence texts of others' work, in voxling/licences. Every copy has the first four; PACKAGES.txt is made by the
+# build (packaging/licences.py), because only a download brings Python and the packages along.
+LICENCE_TEXTS = ("LGPL-3.0.txt", "GPL-3.0.txt", "QT-THIRD-PARTY.txt", "LIBRARIES.txt")
+BUILT_LICENCE_TEXTS = ("PACKAGES.txt",)
 
 _comtypes_lock = threading.Lock()
 _comtypes_dir: Path | None = None
@@ -121,6 +125,25 @@ def licence_text(name: str) -> str:
         return importlib.metadata.distribution("voxling").read_text(f"licenses/{name}") or ""
     except (importlib.metadata.PackageNotFoundError, OSError, UnicodeDecodeError):
         return ""
+
+
+def others_licences() -> dict[str, str]:
+    """File name -> text of the licences of others' work that this copy carries (``voxling/licences``)."""
+    folder = Path(__file__).resolve().parent.parent / "licences"
+    texts: dict[str, str] = {}
+    for name in (*LICENCE_TEXTS, *BUILT_LICENCE_TEXTS):
+        try:
+            texts[name] = (folder / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+    return texts
+
+
+def lost_licences() -> list[str]:
+    """The licence files this copy should have and does not. Not PACKAGES.txt from source: nothing built it."""
+    here = others_licences()
+    needed = (*LICENCE_TEXTS, *(BUILT_LICENCE_TEXTS if is_frozen() else ()))
+    return [name for name in LICENCE_FILES if not licence_text(name)] + [name for name in needed if not here.get(name)]
 
 
 def comtypes_cache_dir() -> Path:

@@ -57,9 +57,10 @@ import re
 import weakref
 from pathlib import PureWindowsPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..core import save_place
-from ..core.text import N_
+from ..core.text import N_, fmt
 from . import summarize
 from .base import SAFE, AmbiguousFileName, FunctionSkill, SkillContext, SkillResult, register
 
@@ -1203,6 +1204,9 @@ ARTICLES_KEPT_S = 30 * 60
 PREPARED_KEY = ("web.articles_to_docs", "prepared")  # in SkillContext.opened_tabs: what was done while a question was open
 PREPARE_S = 60.0  # finding, reading and summarising while the user is asked where to save, at most
 PREPARED_S = 5 * 60  # what was prepared counts this long (the news moves on)
+SITE_KEY = ("web.articles_to_docs", "site")  # in SkillContext.opened_tabs: the news site of this conversation, and whether it was opened
+SITE_WAIT_S = 12.0  # a news site opened in the browser gets this long to show its stories
+SITE_LOOK_S = 1.0  # ... and is looked at this often
 NO_STORIES = N_("Voxling found no news stories on that page.")  # tr: why a step did not work
 NO_SUMMARIES = N_("Voxling can't write the summaries right now.")  # tr: why a step did not work
 
@@ -1250,8 +1254,10 @@ def _earlier_stories(memory: dict | None, args: dict[str, Any], count: int, star
     held = memory.get(ARTICLES_KEY)
     if not isinstance(held, dict) or _time.monotonic() - float(held.get("when", 0.0)) > ARTICLES_KEPT_S:
         return None
-    if (held.get("count"), held.get("start"), held.get("tab"), held.get("url")) != (
-            count, start, str(args.get("tab") or ""), str(args.get("url") or "")):
+    url = str(args.get("url") or "")
+    if not url and held.get("site"):  # "continue" names no site: it is the one the stories came from
+        url = str(held.get("url") or "")
+    if (held.get("count"), held.get("start"), held.get("tab"), held.get("url")) != (count, start, str(args.get("tab") or ""), url):
         return None
     front = _front_title()
     if not front:
@@ -1261,10 +1267,130 @@ def _earlier_stories(memory: dict | None, args: dict[str, Any], count: int, star
     return held if any(n and _like(front, n) for n in names) else None
 
 
+# ---- where the stories come from
+
+
+def _same_site(page_url: Any, site: str) -> bool:
+    from .web_links import site_of
+
+    hosts = [(urlsplit(u).hostname or "") for u in (str(page_url or ""), site)]
+    return bool(hosts[0]) and site_of(hosts[0]) == site_of(hosts[1])
+
+
+def _news_site(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    """The front pages the user named for this request ("on Yahoo News"); none when the call names its page itself."""
+    from . import news_sites
+
+    if str(args.get("tab") or "").strip() or str(args.get("url") or "").strip():
+        return []
+    return news_sites.named([ctx.request, *ctx.lines])
+
+
+def _preferred_site(ctx: SkillContext) -> str:
+    """The news site in the user's saved preferences. Read by ``asked.preferred_news``, behind the one gate (``memory.allowed``),
+    and as for an online model: the site's address is in this call's result, and which model reads that is not known here."""
+    from ..brain.live.asked import preferred_news
+    from ..brain.memory import LIVE_SPEC
+    from . import news_sites
+
+    try:
+        return next(iter(news_sites.named(preferred_news(ctx.settings, LIVE_SPEC))), "")
+    except Exception:  # noqa: BLE001 - then the user is asked
+        log.debug("%s: the preferences could not be read", ARTICLES_DOCS, exc_info=True)
+        return ""
+
+
+async def _list_stories(steps: _Steps, args: dict[str, Any], count: int, start: int, memory: dict | None, *,
+                        quiet: bool = False) -> dict[str, Any]:
+    """``web.links`` for the stories. With the address of a news site (``args["url"]``) the site is read where it is: in
+    the browser when it is in front, else its page is fetched, and when it does not hand its stories out that way it is
+    opened in the browser and read there. ``quiet``: while the user is being asked something nothing is opened."""
+    from . import news_sites
+
+    find: dict[str, Any] = {"kind": "articles", "count": count, **({"start": start} if start > 1 else {})}
+    tab, site = (str(args.get(key) or "").strip() for key in ("tab", "url"))
+    if tab or not site:
+        return await steps.do("web.links", {**find, **({"tab": tab} if tab else {}), **({"url": site} if site else {})})
+    kept = (memory or {}).get(SITE_KEY)
+    opened = isinstance(kept, dict) and kept.get("url") == site and kept.get("opened") is True
+    if opened or news_sites.shown_in(await asyncio.to_thread(_front_title), site):
+        out = await steps.do("web.links", find)
+        # A story of that site may be in front: the links beside it are not the site's top stories.
+        page = str(_data(out).get("page_url") or "")
+        if _same_site(page, site) and urlsplit(page).path.count("-") < 3 and (
+                _data(out).get("wall") or _worked(out) and len(_data(out).get("links") or []) >= count):
+            return out
+        steps.done = [d for d in steps.done if d[0] != "web.links"]
+    best = await steps.do("web.links", {**find, "url": site})
+    enough = _worked(best) and len(_data(best).get("links") or []) >= count
+    if enough or quiet:
+        return best if enough else {"ok": False, "status": "failed", "summary": "The site is read once it is open."}
+    before = steps.done
+    out = await steps.do("web.open", {"url": site})
+    log.info("%s: the news site did not hand out %d stories by itself; opened in the browser: %s", ARTICLES_DOCS, count,
+             "yes" if _worked(out) else "no")
+    if not _worked(out):
+        return best if _worked(best) else out
+    if memory is not None:
+        memory[SITE_KEY] = {"url": site, "opened": True}
+    began, last = asyncio.get_running_loop().time(), out
+    while asyncio.get_running_loop().time() - began < SITE_WAIT_S:
+        out = await steps.do("web.links", find)
+        if _worked(out) and _same_site(_data(out).get("page_url"), site):
+            if len(_data(out).get("links") or []) > len(_data(best).get("links") or []) or not _worked(best):
+                best = out
+            if len(_data(best).get("links") or []) >= count:
+                break
+        elif not _worked(out):  # still loading, or a check only the user can do: looked at once more
+            last = out
+        await asyncio.sleep(SITE_LOOK_S)
+    steps.done = [*(d for d in before if d[0] != "web.links"), ["web.open", "opened the news site"]]
+    if _worked(best):
+        steps.done.append(["web.links", _sentence(best.get("summary"))])
+        return best
+    return last if _data(last).get("wall") else {
+        "ok": False, "status": "failed", "error": NO_STORIES, "data": {"links": [], "page_url": site},
+        "summary": f"{urlsplit(site).hostname} is open in the browser, and no news stories were seen on it."}
+
+
+async def _ask_which_site(args: dict[str, Any], ctx: SkillContext, *, place: bool, unknown: str = "") -> SkillResult:
+    """No site was named and the page in front has no stories: the user chooses, once, from two or three. ``unknown``: they
+    named one whose address Voxling does not know, and are told so. ``place``: the documents are made in this call, so when
+    nobody said where to save them that is asked in the same question."""
+    from ..brain.live.asked import OFFERS, UNKNOWN_NEWS_SITE, WHICH_NEWS_SITE, WHICH_SITE_AND_PLACE, spoken_language
+
+    asking = await _place_first(args, ctx, []) if place else None
+    if asking is not None and not asking.data.get("needs_place"):
+        return asking  # a folder Voxling will not use
+    question = fmt(UNKNOWN_NEWS_SITE, site=unknown) if unknown else WHICH_NEWS_SITE if asking is None else WHICH_SITE_AND_PLACE
+    job = save_place.current_job()
+    if asking is not None and job is not None:
+        job.question = question
+    offers = OFFERS.get(spoken_language(ctx.request) or "en", OFFERS["en"])
+    log.info("%s: %s: asking which site%s", ARTICLES_DOCS, "the news site they named is not one Voxling knows" if unknown else
+             "no news site named, and no stories on the page in front", "" if asking is None else ", and where to save")
+    if unknown:
+        return SkillResult(
+            False, f'Not started: Voxling does not know the address of "{unknown}", and the page in front is not that site. Tell the user so and '
+            f'ask, in their language: "{question}"' + (" Ask in the same breath where to save the documents: nobody said." if asking is not None else "")
+            + f" Then wait, and call {ARTICLES_DOCS} again with the same arguments: Voxling takes the address or the site from their answer. "
+            "Never guess its address, and never use the page in front instead.",
+            {"ask_user": True, "question": question, "which_site": True, "done": [], **({"needs_place": True} if asking is not None else {})},
+            error=question)
+    return SkillResult(
+        False, "Not started: the user named no news site, and the page in front of them shows no news stories. Ask them now, in their "
+        f'language, in one short question: "{question}" Offer two or three with a few words of reason each, such as {offers}. Then wait, and '
+        f"call {ARTICLES_DOCS} again with the same arguments: Voxling takes the site from their answer. When they leave it to you, or name one "
+        "by its number or a name Voxling may not know, give that site's address in url. Never pick one yourself before that. If they "
+        "chose one already, do not ask: call again now with its address in url.",
+        {"ask_user": True, "question": question, "which_site": True, "done": [], **({"needs_place": True} if asking is not None else {})},
+        error=question)
+
+
 async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     import time as _time
 
-    from . import web_links
+    from . import news_sites, web_links
 
     steps = _Steps(ARTICLES_DOCS)
     memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
@@ -1280,14 +1406,48 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
     # The whole job in this call: the user's text model writes the summaries (skills.summarize). Without one, or
     # when the user asked only to open or read them, the live model writes them into a second call (documents).
     why_not = "only opening and reading was asked" if args.get("only_read") is True else summarize.check(ctx)
+    sites = _news_site(args, ctx)
+    if len(sites) > 1:
+        return SkillResult(False, f"Not done: this call reads one news site, and the user named {len(sites)}: {', '.join(sites)}. Call it once "
+                           "for each, with url set to the site and count to how many they want from it.", {"sites": sites, "done": []},
+                           error=NO_STORIES)
+    named_site = bool(sites)
+    if named_site:
+        args = {**args, "url": sites[0]}
     held = _earlier_stories(memory, args, count, start)
     ready: _Prepared | None = None
+    in_front: dict[str, Any] | None = None  # the stories on the page in front, found before anything is asked
+    open_source = (held is None and bool(ctx.request) and not any(str(args.get(k) or "").strip() for k in ("tab", "url"))
+                   and not news_sites.speaks_of_the_page(ctx.request) and not _being_prepared(memory, args, count, start))
+    unknown = news_sites.unknown_name(ctx.request) if open_source else ""
+    if unknown:  # "open Example News": in front, it is used as it is; else no other page stands in for it
+        if not news_sites.in_title(await asyncio.to_thread(_front_title), unknown):
+            return await _ask_which_site(args, ctx, place=not why_not, unknown=unknown)
+    elif open_source:
+        # No word of where from. Looked at before anything is asked, so the site and the place are one question.
+        out = await steps.do("web.links", {"kind": "articles", "count": count, **({"start": start} if start > 1 else {})})
+        if _worked(out) and _data(out).get("links"):
+            in_front = _data(out)
+        elif not _data(out).get("wall"):
+            kept_site = memory.get(SITE_KEY) if memory is not None else None
+            known = str((kept_site or {}).get("url") or "") or await asyncio.to_thread(_preferred_site, ctx)
+            if not known and news_sites.chosen_otherwise([ctx.request, *ctx.lines]):
+                return SkillResult(False, "Not done: the page in front shows no news stories, and the user chose the site without its name (\"the "
+                                   f"second one\", \"you pick\"). Do not ask again: call {ARTICLES_DOCS} again now with url set to the address of "
+                                   "the site they chose from what was offered (the first one offered when they left it to you).", {"done": []},
+                                   error=NO_STORIES)
+            if not known:
+                return await _ask_which_site(args, ctx, place=not why_not)
+            args, named_site = {**args, "url": known}, True
+            held = _earlier_stories(memory, args, count, start)
+    if named_site and memory is not None and (memory.get(SITE_KEY) or {}).get("url") != args["url"]:
+        memory[SITE_KEY] = {"url": args["url"], "opened": False}  # not asked for again in this conversation
     if not why_not:
         asking = await _place_first(args, ctx, (held or {}).get("made_paths") or [])
         if asking is not None:
             # Only the saving waits for the answer: the stories are found, read and summarised meanwhile.
             if asking.data.get("needs_place"):
-                _prepare_meanwhile(asking, args, ctx, count, start, memory, held)
+                _prepare_meanwhile(asking, args, ctx, count, start, memory, held or in_front)
             return asking
         ready = await _prepared(memory, args, count, start)
 
@@ -1299,13 +1459,8 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
         page = {"page_url": held.get("page_url", ""), "page_title": held.get("page_title", "")}
         steps.done.append(["web.links", f"the {len(links)} stories listed earlier in this conversation"])
     else:
-        find: dict[str, Any] = {"kind": "articles", "count": count}
-        for key in ("tab", "url"):
-            if str(args.get(key) or "").strip():
-                find[key] = str(args[key]).strip()
-        if start > 1:
-            find["start"] = start
-        out = await steps.do("web.links", find)
+        out = {"ok": True, "status": "done", "data": in_front} if in_front is not None else await _list_stories(
+            steps, args, count, start, memory)
         if _data(out).get("wall"):
             return steps.stopped("web.links", out)
         if not _worked(out):
@@ -1358,7 +1513,7 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
         wall, front = await asyncio.to_thread(web_links.wall_in_front)
         if wall:
             if memory is not None:
-                memory[ARTICLES_KEY] = {"when": _time.monotonic(), "count": count, "start": start,
+                memory[ARTICLES_KEY] = {"when": _time.monotonic(), "count": count, "start": start, "site": named_site,
                                         "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
                                         "links": links, "titles": [front.title], "read": 0, "not_read": [], **page}
             asked = web_links.wall_result(wall, front)
@@ -1380,7 +1535,7 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
     kept: dict[str, Any] = {}
     if memory is not None:
         earlier = memory.get(ARTICLES_KEY) if held is not None else None
-        kept = {"when": _time.monotonic(), "count": count, "start": start,
+        kept = {"when": _time.monotonic(), "count": count, "start": start, "site": named_site,
                 "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
                 "links": links, "titles": [str(p.get("title") or "") for p in good],
                 "read": len(good), "not_read": data.get("not_read", []), **page}
@@ -1445,6 +1600,12 @@ class _Prepared:
             self.task.cancel()
 
 
+def _being_prepared(memory: dict | None, args: dict[str, Any], count: int, start: int) -> bool:
+    """Were this call's stories found while its question was open?"""
+    prep = memory.get(PREPARED_KEY) if memory is not None else None
+    return isinstance(prep, _Prepared) and prep.key == _prep_key(args, count, start) and prep.outcome not in ("no", "stopped")
+
+
 def _prep_key(args: dict[str, Any], count: int, start: int) -> tuple:
     return (count, start, str(args.get("tab") or ""), str(args.get("url") or ""),
             " ".join(str(args.get("language") or "").split()).casefold())
@@ -1472,7 +1633,7 @@ def _prepare_meanwhile(asking: SkillResult, args: dict[str, Any], ctx: SkillCont
         if isinstance(prep, _Prepared):
             prep.stop()
         prep = memory[PREPARED_KEY] = _Prepared(key)
-        prep.task = asyncio.get_running_loop().create_task(_prepare(prep, args, ctx, count, start, held),
+        prep.task = asyncio.get_running_loop().create_task(_prepare(prep, args, ctx, count, start, held, memory),
                                                            name="voxling-articles-prepare")
         hold(prep.task)
         log.info("%s: finding, reading and summarising while the user is asked where to save", ARTICLES_DOCS)
@@ -1483,7 +1644,7 @@ def _prepare_meanwhile(asking: SkillResult, args: dict[str, Any], ctx: SkillCont
 
 
 async def _prepare(prep: _Prepared, args: dict[str, Any], ctx: SkillContext, count: int, start: int,
-                   held: dict[str, Any] | None) -> None:
+                   held: dict[str, Any] | None, memory: dict | None = None) -> None:
     """The task behind ``_prepare_meanwhile``: at most ``PREPARE_S``, never a question and never a change. Its
     steps go through the runner like any step, but with no way to ask (``runner.QUIET``): one that needs the user's
     yes is not done here, and the call after the answer does the work itself. The runner holds the task and
@@ -1499,7 +1660,7 @@ async def _prepare(prep: _Prepared, args: dict[str, Any], ctx: SkillContext, cou
     began = _time.perf_counter()
     try:
         with progress.listening(_unheard):  # the call these lines belonged to has answered
-            prep.outcome = await asyncio.wait_for(_prepare_steps(prep, args, ctx, count, start, held), PREPARE_S)
+            prep.outcome = await asyncio.wait_for(_prepare_steps(prep, args, ctx, count, start, held, memory), PREPARE_S)
     except asyncio.TimeoutError:
         prep.outcome = "part" if prep.links else "no"  # what is complete stays: the call goes on from there
     except asyncio.CancelledError:
@@ -1520,19 +1681,13 @@ def _unheard(_line: str) -> None:
 
 
 async def _prepare_steps(prep: _Prepared, args: dict[str, Any], ctx: SkillContext, count: int, start: int,
-                         held: dict[str, Any] | None) -> str:
+                         held: dict[str, Any] | None, memory: dict | None = None) -> str:
     steps = _Steps(ARTICLES_DOCS)
     if held is not None:
         links = [dict(l) for l in held.get("links") or []]
         page = {"page_url": held.get("page_url", ""), "page_title": held.get("page_title", "")}
     else:
-        find: dict[str, Any] = {"kind": "articles", "count": count}
-        for key in ("tab", "url"):
-            if str(args.get(key) or "").strip():
-                find[key] = str(args[key]).strip()
-        if start > 1:
-            find["start"] = start
-        out = await steps.do("web.links", find)
+        out = await _list_stories(steps, args, count, start, memory, quiet=True)
         if not _worked(out) or _data(out).get("wall"):
             return "no"
         found = _data(out)
@@ -1802,12 +1957,13 @@ def _describe_articles(a: dict[str, Any]) -> str:
     if docs:
         return f"Make {len(docs)} Word document{'s' if len(docs) != 1 else ''}, one per news story, each saved under its title."
     n = _clamp(a.get("count"), 1, ARTICLES_MAX, 5)
-    where = f'the tab "{str(a["tab"])[:60]}"' if a.get("tab") else "the page in front"
+    site = (urlsplit(str(a.get("url") or "")).hostname or "").removeprefix("www.")
+    where = f' on the tab "{str(a["tab"])[:60]}"' if a.get("tab") else f" on {site}" if site else ""  # else: the site they named
     tabs = " in new tabs" if a.get("open_tabs", True) is not False else ""
     if a.get("urls"):
         n = len(a["urls"])
         return f"Make the {n} missing document{'s' if n != 1 else ''}, one per page, with a summary each."
-    return f"Find the top {n} news stories on {where}, open them{tabs} and read them."
+    return f"Find the top {n} news stories{where}, open them{tabs} and read them."
 
 
 def _normalize_articles(args: dict[str, Any]) -> dict[str, Any]:

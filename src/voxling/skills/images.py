@@ -222,14 +222,19 @@ def _describe(args: dict[str, Any]) -> str:
     return "Generate images and save them as PNG files."
 
 
+def _no_more(message: str, hint: str) -> _ServiceRefused:
+    service.note_stop(message, hint)  # the words for whoever tells how the job ended: other work may still go on
+    return _ServiceRefused(join(message, hint), for_all=True)
+
+
 def _error(status: int, content: bytes, label: str, retry_after: float | None = None) -> Refused:
     ours = service.problem(content, status)
     if ours is not None:
         code, for_all = getattr(ours, "code", ""), getattr(ours, "kind", "") in ("auth", "quota")
         if code == "voxling_first_days":  # pictures stop before the rest does: that is not "all used"
-            return _ServiceRefused(join(N_("Voxling can't make more pictures in the first days of your plan."), ours.hint), for_all=True)  # tr: a new subscription, whose first days allow only a part of the month
+            return _no_more(N_("Voxling can't make more pictures in the first days of your plan."), ours.hint)  # tr: a new subscription, whose first days allow only a part of the month
         if code == "voxling_allowance_used":  # the same at the end of a month
-            return _ServiceRefused(join(N_("There isn't enough of this month's Voxling allowance left to make a picture."), ours.hint), for_all=True)  # tr: an error for a subscriber
+            return _no_more(N_("There isn't enough of this month's Voxling allowance left to make a picture."), ours.hint)  # tr: an error for a subscriber
         wait = (retry_after or 0.0) if code == "voxling_too_fast" else None
         return _ServiceRefused(service.sentence(ours), wait=wait, for_all=for_all)
     detail, code = error_detail(content)

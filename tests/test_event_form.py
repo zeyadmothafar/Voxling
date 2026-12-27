@@ -249,11 +249,103 @@ def test_an_older_event_of_that_name_is_never_moved(monkeypatch):
 
 
 def test_an_event_that_may_be_older_is_told_and_not_moved(monkeypatch):
-    """Teams showed no calendar before: which of the two it is can't be known."""
+    """What Teams' calendar showed before could not be read: which of the two it is can't be known."""
     window = TeamsWindow(lands=TODAY, showing=False)
+    monkeypatch.setattr(ef, "_calendar_first", lambda _h, _t, _s, _p, was: was)
     out = Desk(TeamsApp(window), monkeypatch).say()
     assert window.entries == [at(TODAY, "19:00", "20:00")] and unsure(out)
     assert "on Wednesday 23 December 2026 at 19:00, which may be the new one" in out["summary"], out
+
+
+# --------------------------------------------------------------------------- 27 Dec 2026: 17:00 was asked for, and it stood at 20:00
+
+
+def test_a_teams_that_has_just_started_shows_its_calendar_before_the_form_opens(monkeypatch):
+    """Its form shows the time asked and is saved three hours late, until the calendar has shown."""
+    window = TeamsWindow(kind="fields", showing=False, cold=180)
+    out = Desk(TeamsApp(window), monkeypatch).say()
+    assert window.entries == [MADE] and out["verified"] is True, (window.entries, out)
+    assert window.pressed.count("Save") == 1 and "Edit" not in window.pressed  # right at once, nothing had to be moved
+
+
+@pytest.mark.parametrize("showing", [True, False])
+def test_an_event_that_landed_hours_late_is_put_right_and_said(monkeypatch, showing):
+    """Whatever the reason: that day had no event of that name before, so the one at 22:00 is the new one."""
+    other = at(FRIDAY, "01:00", "02:00", "Budget")  # out of view: a page that names it names every event
+    window = TeamsWindow([other], kind="fields", showing=showing, shifts=180)
+    out = Desk(TeamsApp(window), monkeypatch).say()
+    assert window.entries == [other, MADE] and out["verified"] is True, (window.entries, out)
+    assert "Friday 25 December 2026 at 22:00" in out["summary"] and "landed at another time first" in out["summary"]
+
+
+def test_it_is_put_right_also_where_only_the_look_before_knows_that_day(monkeypatch):
+    """No event is out of view: the calendar's page alone does not prove that it named every event."""
+    window = TeamsWindow(kind="fields", showing=False, shifts=180)
+    out = Desk(TeamsApp(window), monkeypatch).say()
+    assert window.entries == [MADE] and out["verified"] is True, (window.entries, out)
+
+
+@pytest.mark.parametrize("state, time, looked, entries", [("absent", "", {FRIDAY}, []), ("other_time", "22:00", set(), [(FRIDAY, "22:00")]),
+                                                          ("found", "19:00", set(), [(FRIDAY, "19:00")]), ("unknown", "", set(), [])])
+def test_what_the_look_before_the_form_leaves_known(monkeypatch, state, time, looked, entries):
+    """A day with an event of that name on it is not one without: it is no proof that a later one is the new one."""
+    match = cc.Match(kind=state, item=None, time=time) if time else None
+    monkeypatch.setattr(cc, "look", lambda *_a, **_k: cc.Look(state, "", match=match, facts={"step": "done"}))
+    monkeypatch.setattr(ef, "_before", lambda *_a: ef.Before())
+    app = TeamsApp(TeamsWindow())
+    Desk(app, monkeypatch)
+    was = ef._calendar_first(app, TITLE, START, ef.APP, ef.Before())
+    assert was.looked == looked and was.entries == entries
+
+
+def test_an_event_at_another_time_that_may_be_older_is_told_with_both_times(monkeypatch):
+    window = TeamsWindow(kind="fields", showing=False, shifts=180)
+    monkeypatch.setattr(ef, "_calendar_first", lambda _h, _t, _s, _p, was: was)
+    out = Desk(TeamsApp(window), monkeypatch).say()
+    assert window.entries == [at(FRIDAY, "22:00", "23:00")] and "Edit" not in window.pressed  # never moved without a word
+    assert not out["ok"] and out["verified"] is False and out["error"] == events.OTHER_DAY and "not confirmed" not in out["summary"]
+    assert "asked for 19:00, and the calendar shows 22:00" in out["summary"] and 'new_when="2026-12-25 19:00"' in out["summary"]
+    assert out["data"]["shown"] == "2026-12-25 22:00"
+
+
+def test_an_older_event_at_another_time_that_day_is_not_moved(monkeypatch):
+    """It was there before the form was opened, and the new one never shows."""
+    old = at(FRIDAY, "22:00", "23:00")
+    window = TeamsWindow([old], kind="fields", showing=False, lands=date(2027, 3, 1))
+    out = Desk(TeamsApp(window), monkeypatch).say()
+    assert old in window.entries and "Edit" not in window.pressed and out.get("verified") is not True, out
+
+
+def not_running(monkeypatch, app, starts_for):
+    """No window of Teams until a link of the kind ``starts_for`` is opened. (the conversation, the links in order)."""
+    desk, links, there = Desk(app, monkeypatch), [], []
+
+    def link(uri, progid):
+        links.append("calendar" if "/l/entity/" in uri else "event")
+        if links[-1] == starts_for:
+            there.append(True)
+        return app.open_link(uri, progid) if there else (True, "")
+
+    monkeypatch.setattr(events.browsers, "WINDOWS", lambda: app.list() if there else [])
+    monkeypatch.setattr(events, "FRONT", lambda: None)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", link)
+    return desk, links
+
+
+@pytest.mark.parametrize("takes", [True, False])
+def test_a_teams_that_is_not_running_is_started_with_its_calendar_first(monkeypatch, takes):
+    window = TeamsWindow(kind="fields", showing=False, cold=180, takes_calendar_link=takes)
+    desk, links = not_running(monkeypatch, TeamsApp(window), "calendar")
+    out = desk.say(app="teams")
+    assert links[0] == "calendar" and links.count("event") == 1
+    assert window.entries == [MADE] and out["verified"] is True, (window.entries, out)
+
+
+def test_a_teams_that_does_not_start_is_given_the_events_link_as_before(monkeypatch):
+    monkeypatch.setattr(ef, "START_S", 0.2)
+    desk, links = not_running(monkeypatch, TeamsApp(TeamsWindow(kind="fields")), "event")
+    out = desk.say(app="teams")
+    assert links[:2] == ["calendar", "event"] and out["verified"] is True, (links, out)
 
 
 def test_a_move_that_does_not_work_tells_the_day_the_calendar_shows(monkeypatch):

@@ -82,6 +82,24 @@ def claims_done(text: str) -> bool:
     return False
 
 
+# "I've opened it, but I couldn't verify it": the words such a doubt has. They only decide whether the decision model is
+# asked about it (``LiveSession._judge_with``), so a word too many costs nothing but the question.
+_DOUBT = re.compile(
+    r"\b(?:couldn't|could not|can't|can ?not|unable|not able|wasn't able|haven't|not sure|unsure|unverified|unconfirmed|"
+    r"not (?:been )?(?:verified|confirmed|checked)|"
+    r"no (?:lo |la |se |he |me )*(?:pud[eo]|puedo|podido|logr\w+|consegu\w+)|sin (?:verificar|confirmar|comprobar)|"
+    r"no (?:est[oáa]y?|es) (?:\w+ )?(?:segur\w+|confirmad\w+|verificad\w+)|"
+    r"pas (?:pu|réussi|parvenue?|sûre?|certaine?|confirm\w+|vérifi\w+|en mesure)|(?:peux|puis) pas|impossible|sans pouvoir|"
+    r"(?:kon|kan|kunnen|gelukt)\b.{0,40}\bniet|niet (?:zeker|bevestigd|gecontroleerd|geverifieerd|kunnen))\b", re.I)
+_DOUBT_AR = re.compile(r"(?:^|\s)و?(?:لم|ما|مش|مو|لا|لن|غير|ماقدرت|مقدرتش|معرفتش|ماعرفت|تعذر)(?=\s|$)")
+
+
+def may_doubt(text: str) -> bool:
+    """Could ``text`` say that Voxling was not able to see that it worked?"""
+    plain = _plain(text)
+    return bool(_DOUBT.search(plain) or _DOUBT_AR.search(plain))
+
+
 # Words that make "it is made" mean all of it. Told what is missing, the model may say what was made: "I've saved five
 # summaries" is true, "all six are saved" is not.
 _ALL = re.compile(r"\b(?:all|every|everything|both|each|done|finished|completed?|all set|ready|successfully|"

@@ -21,6 +21,10 @@ drawn together (a colour change opens a dialog); anything that overlaps keeps it
 
 ``run_live`` is the whole job (find or start Paint, fit the picture to its canvas, draw); it runs on a
 thread of its own and stops at once when its ``stop`` event is set, always letting go of the button.
+
+Sent is not drawn: at the end the canvas is read back and compared with what the operations should have made
+(``expected``, ``compare``). 27 Dec 2026: every step had been sent, the job was called done, and the user saw lines
+across the circles. A picture that is not as planned is painted over and drawn once more.
 """
 from __future__ import annotations
 
@@ -273,6 +277,107 @@ def merge_colours(ops: list[Op], tolerance: int = 16) -> int:
     for op in ops:
         op.colour = to[op.colour]
     return len(kept)
+
+
+# --------------------------------------------------------------------------- is it what was planned?
+
+NEAR = 4  # pixels: this close to an edge a pixel may be either side's (Paint's brush is not exactly Pillow's)
+OFF = 48  # per channel: more than this is another colour
+
+
+def expected(ops: list[Op], size: tuple[int, int], background: RGB) -> tuple[Any, Any]:
+    """What the canvas shows once ``ops`` are drawn, and which op each pixel is from (its place in the list + 1)."""
+    from PIL import Image, ImageDraw
+
+    picture, owner = Image.new("RGB", size, tuple(background)), Image.new("I", size, 0)
+    pens = ImageDraw.Draw(picture), ImageDraw.Draw(owner)
+    for i, op in enumerate(ops, 1):
+        for pen, ink in zip(pens, (tuple(op.colour), i)):
+            if op.tool in ("rect", "oval"):
+                xs, ys = zip(op.path[0], op.path[-1])
+                box = (min(xs), min(ys), max(xs), max(ys))
+                (pen.rectangle if op.tool == "rect" else pen.ellipse)(box, fill=ink)
+            elif op.tool == "area":
+                pen.polygon(op.path, fill=ink)
+            elif op.tool == "brush":
+                r = op.size / 2
+                pen.line(op.path, fill=ink, width=op.size, joint="curve")
+                for x, y in (op.path[0], op.path[-1]):
+                    pen.ellipse((x - r, y - r, x + r, y + r), fill=ink)
+            elif op.tool == "pencil":
+                for y, x1, x2 in op.runs:
+                    pen.line((x1, y, x2, y), fill=ink)
+    return picture, owner
+
+
+def _spread(mask: Any, by: int = NEAR) -> Any:
+    """``mask`` grown by ``by`` pixels each way."""
+    out = mask.copy()
+    for _ in range(by):  # one pixel at a time: a few passes over small arrays
+        wide = out.copy()
+        wide[:, 1:] |= out[:, :-1]
+        wide[:, :-1] |= out[:, 1:]
+        out = wide.copy()
+        out[1:, :] |= wide[:-1, :]
+        out[:-1, :] |= wide[1:, :]
+    return out
+
+
+def compare(shot: Any, ops: list[Op], size: tuple[int, int], area: tuple[int, int, int, int], background: RGB,
+            zoom: float = 1.0) -> str:
+    """What is wrong with the canvas (``shot``: a picture of its visible part, from its top left corner), in a few
+    words for the model; "" when it shows what ``ops`` make. Only ``area`` is judged. Marks that belong to nothing,
+    wrong colours and shapes that are not there count; how exactly an edge or a thin line runs does not."""
+    import numpy as np
+
+    picture, owner = expected(ops, size, background)
+    whole = max(1, round(size[0] * zoom)), max(1, round(size[1] * zoom))
+    if whole != size:
+        picture, owner = picture.resize(whole, 0), owner.resize(whole, 0)  # 0: the nearest pixel, no mixed colours
+    ax, ay, aw, ah = area
+    box = (int(ax * zoom) + 3, int(ay * zoom) + 3, min(shot.width, int((ax + aw) * zoom)) - 3,
+           min(shot.height, int((ay + ah) * zoom)) - 3)
+    if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+        return "too little of the canvas could be seen"
+    want = np.asarray(picture.crop(box), dtype=np.int16)
+    have = np.asarray(shot.convert("RGB").crop(box), dtype=np.int16)
+    whose = np.asarray(owner.crop(box))
+    edge = np.zeros(want.shape[:2], dtype=bool)
+    edge[:, 1:] |= (want[:, 1:] != want[:, :-1]).any(axis=2)
+    edge[1:, :] |= (want[1:, :] != want[:-1, :]).any(axis=2)
+    plain = ~_spread(edge)
+    wrong = plain & (np.abs(want - have).max(axis=2) > OFF)
+    n = int(wrong.sum())
+    out: list[str] = []
+    if n > max(60, int(plain.sum()) // 10_000):
+        empty = int((wrong & (whose == 0)).sum())
+        if empty > n // 2:
+            out.append("there are marks where nothing should be")
+        else:
+            out.append("parts of the shapes have marks across them, the wrong colour, or are not there")
+    gone = 0
+    groups: dict[int, list[int]] = {}
+    for i, op in enumerate(ops, 1):
+        if op.group >= 0 and (zoom >= 0.99 or op.tool not in ("brush", "pencil")):
+            groups.setdefault(op.group, []).append(i)
+    for mine in list(groups.values())[:200]:
+        pad = NEAR + 2
+        x1 = max(0, int(min(ops[i - 1].bbox[0] for i in mine) * zoom) - box[0] - pad)
+        y1 = max(0, int(min(ops[i - 1].bbox[1] for i in mine) * zoom) - box[1] - pad)
+        x2 = max(0, int(max(ops[i - 1].bbox[2] for i in mine) * zoom) - box[0] + pad)
+        y2 = max(0, int(max(ops[i - 1].bbox[3] for i in mine) * zoom) - box[1] + pad)
+        here, asked, part = have[y1:y2, x1:x2], want[y1:y2, x1:x2], np.isin(whose[y1:y2, x1:x2], mine)
+        if part.sum() < 20:
+            continue  # behind something else, or a dot
+        found = np.zeros(part.shape, dtype=bool)
+        for colour in {tuple(int(v) for v in ops[i - 1].colour) for i in mine}:
+            of_it = part & (asked == np.array(colour)).all(axis=2)
+            if of_it.any():
+                found |= of_it & _spread(np.abs(here - np.array(colour)).max(axis=2) <= OFF)
+        gone += found.sum() < 0.6 * part.sum()
+    if gone:
+        out.append(f"{gone} of the {len(groups)} shapes {'is' if gone == 1 else 'are'} not there as drawn")
+    return "; ".join(out)
 
 
 # --------------------------------------------------------------------------- the order things are drawn in
@@ -558,9 +663,15 @@ class Painter:
     def draw(self, op: Op) -> None:
         self._check()
         self._tool(op.tool)
+        picked = self.colour_changes, dict(self.state.sizes)
         if op.tool in ("brush", "pencil"):
             self._size(op.size)
         right = self._button_for(op)
+        if picked != (self.colour_changes, self.state.sizes):
+            # Choices made on the ribbon take effect when Paint gets to them. On a busy PC one that was made before the
+            # tool can arrive after it and win: a circle is then pulled open with the brush, which draws a line. The
+            # menus and the dialog are closed by now, so the tool is chosen once more, last.
+            self._tool(op.tool, again=True)
         if op.tool in ("rect", "oval"):
             (x1, y1), (x2, y2) = op.path[0], op.path[-1]
             if op.tool == "rect":  # Paint's rectangle stops short of the point it is dragged to
@@ -986,6 +1097,7 @@ class Ribbon:
             self.press(self.element("Brushes", 1))
         else:
             self.press(self.element(_TOOL_BUTTONS[name]))
+        self._taken()
         time.sleep(0.01)
 
     def size(self, px: int) -> None:
@@ -1037,9 +1149,13 @@ class Ribbon:
             self._cancel(dlg)
             raise PaintError("a Paint dialog did not close")
         (self._homes or {}).pop(dlg, None)
+        self._taken()
+
+    def _taken(self) -> None:
+        """Wait until Paint answers again: it has then dealt with what it was doing."""
         result = ctypes.c_size_t()
-        u.SendMessageTimeoutW(self.win.hwnd, 0, 0, 0, SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS,
-                              ctypes.byref(result))  # WM_NULL
+        _u().SendMessageTimeoutW(self.win.hwnd, 0, 0, 0, SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS,
+                                 ctypes.byref(result))  # WM_NULL
 
     def _cancel(self, dlg: int) -> None:
         """Close the dialog without taking what was typed in it; if it stays open, put it back."""
@@ -1171,6 +1287,27 @@ class LiveReport:
     colour_changes: int = 0
     seconds: float = 0.0
     hwnd: int = 0
+    # The canvas, read back at the end: True, it shows what was planned; False, it does not (``wrong`` says what);
+    # None, it was not or could not be read.
+    as_planned: bool | None = None
+    wrong: str = ""
+    redrawn: bool = False  # it was not as planned the first time, so it was painted over and drawn again
+    print: bytes = b""  # of the canvas as Voxling left it (``fingerprint``)
+
+
+LOOK_S = 1.5  # how long Paint may take to show the last of a drawing, before what is there is taken for the end
+REDRAW_S = 40.0  # a picture that took longer than this is not drawn a second time by itself
+
+
+def fingerprint(win: PaintWindow) -> bytes:
+    """Stands for exactly what the canvas window shows now; b"" when it cannot be read."""
+    import hashlib
+
+    try:
+        shot = capture(win.canvas)
+    except Exception:  # noqa: BLE001 - not read is not known
+        return b""
+    return b"" if shot is None else hashlib.sha256(repr(shot.size).encode() + shot.tobytes()).digest()
 
 
 def _com_start() -> bool:
@@ -1184,10 +1321,8 @@ def _com_start() -> bool:
         return False
 
 
-def _blank(win: PaintWindow, geo: Geometry, size: tuple[int, int]) -> RGB | None:
-    """The one colour Paint's picture is, if it is all one colour (a new picture); else None."""
-    import numpy as np
-
+def _canvas_shot(win: PaintWindow, geo: Geometry, size: tuple[int, int]) -> Any:
+    """The part of Paint's picture that shows, from its top left corner, as a Pillow image; None: it can't be read."""
     shot = capture(win.hwnd)
     if shot is None:
         return None
@@ -1199,9 +1334,17 @@ def _blank(win: PaintWindow, geo: Geometry, size: tuple[int, int]) -> RGB | None
     x1, y1 = origin.x - left + int(geo.ox) + 1, origin.y - top + int(geo.oy) + 1
     x2 = origin.x - left + min(cw, int(geo.ox + size[0] * geo.zoom)) - 1
     y2 = origin.y - top + min(ch, int(geo.oy + size[1] * geo.zoom)) - 1
-    if x2 - x1 < 4 or y2 - y1 < 4:
+    return None if x2 - x1 < 4 or y2 - y1 < 4 else shot.crop((x1 - 1, y1 - 1, x2, y2))
+
+
+def _blank(win: PaintWindow, geo: Geometry, size: tuple[int, int]) -> RGB | None:
+    """The one colour Paint's picture is, if it is all one colour (a new picture); else None."""
+    import numpy as np
+
+    shot = _canvas_shot(win, geo, size)
+    if shot is None:
         return None
-    arr = np.asarray(shot.crop((x1, y1, x2, y2)))[::2, ::2]
+    arr = np.asarray(shot)[1::2, 1::2]
     first = arr[0, 0]
     if (arr == first).all():
         return tuple(int(v) for v in first)  # type: ignore[return-value]
@@ -1271,6 +1414,30 @@ def _setup(ribbon: Ribbon, ops: list[Op], check: Callable[[], None] = lambda: No
         ribbon.choose("Brushes", "Brush", 2)
         tool = "brush"
     return tool
+
+
+def _ground(area: tuple[int, int, int, int], colour: RGB) -> Op:
+    """The picture's own background, over all of its area."""
+    x, y, w, h = area
+    return Op("rect", tuple(colour), [(x, y), (x + w - 1, y + h - 1)], group=-1,  # type: ignore[arg-type]
+              bbox=(x, y, x + w, y + h))
+
+
+def _look_back(report: LiveReport, win: PaintWindow, geo: Geometry, ops: list[Op], background: RGB) -> None:
+    """Does the canvas show what was drawn? Paint may still be drawing the last of it: it is looked at until it does,
+    for a moment."""
+    until = time.monotonic() + LOOK_S
+    while True:
+        try:
+            shot = _canvas_shot(win, geo, report.canvas)
+            wrong = None if shot is None else compare(shot, ops, report.canvas, report.area, background, geo.zoom)
+        except Exception:  # noqa: BLE001 - a reading that fails proves nothing, and never fails the drawing
+            log.warning("the drawing in Paint could not be read back", exc_info=True)
+            wrong = None
+        report.as_planned, report.wrong = (None, "") if wrong is None else (not wrong, wrong)
+        if not wrong or time.monotonic() >= until:
+            return
+        time.sleep(min(0.25, LOOK_S))
 
 
 def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[list[Part], RGB]], *,
@@ -1386,26 +1553,36 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
         parts, background = make_parts(area[2], area[3])
         ops = plan(parts, area)
         if blank is None or tuple(blank) != tuple(background):  # the picture's own background first
-            ops.insert(0, Op("rect", tuple(background), [(area[0], area[1]),  # type: ignore[arg-type]
-                                                          (area[0] + area[2] - 1, area[1] + area[3] - 1)],
-                             group=-1, bbox=(area[0], area[1], area[0] + area[2], area[1] + area[3])))
+            ops.insert(0, _ground(area, background))
         merge_colours(ops)
         ops = schedule(ops)
         report.ops = len(ops)
         check()
         pace = _paced(ops, pace or Pace(), geo.zoom, budget_s)
-        painter = Painter(win.canvas, ribbon, post_message, geo, pace, stop, bounds=size, interrupted=watch)
-        painter.state.tool = _setup(ribbon, ops, check)
         begun = time.monotonic()
-        try:
-            painter.run(ops)
-        finally:
-            report.seconds = round(time.monotonic() - begun, 1)
-            if painter.state.tool in ("rect", "oval", "area") and not stop.is_set() and not watch():
-                try:  # the last shape is still being edited (handles round it): another tool settles it
-                    ribbon.tool("brush")
-                except Exception:  # noqa: BLE001
-                    log.debug("could not settle the last shape", exc_info=True)
+        while True:
+            painter = Painter(win.canvas, ribbon, post_message, geo, pace, stop, bounds=size, interrupted=watch)
+            painter.state.tool = _setup(ribbon, ops, check)
+            try:
+                painter.run(ops)
+            finally:
+                report.seconds = round(time.monotonic() - begun, 1)
+                if painter.state.tool in ("rect", "oval", "area") and not stop.is_set() and not watch():
+                    try:  # the last shape is still being edited (handles round it): another tool settles it
+                        ribbon.tool("brush")
+                    except Exception:  # noqa: BLE001
+                        log.debug("could not settle the last shape", exc_info=True)
+            _look_back(report, win, geo, ops, background)
+            if report.as_planned is not False or report.redrawn or report.seconds > REDRAW_S:
+                break
+            # Only Voxling's own drawing is painted over: its area was blank, or has the picture's own background.
+            log.info("the drawing in Paint is not as planned (%s); it is drawn once more", report.wrong)
+            check()
+            report.redrawn = True
+            if not (ops and ops[0].group == -1):
+                ops = [_ground(area, background), *ops]
+                report.ops = len(ops)
+        report.print = fingerprint(win)
         report.ok = True
     except TookOver:
         report.stopped = report.took_over = True

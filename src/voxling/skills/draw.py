@@ -2730,7 +2730,48 @@ def _paint_open() -> bool:
         return True
 
 
+# What Voxling itself left on Paint's canvas last: (the window, exactly what it showed, what was drawn).
+_LEFT: tuple[int, bytes, str] | None = None
+# The request a picture was sent back for (``_not_as_asked``): once, so words read wrongly never block a drawing.
+_SENT_BACK = ""
+
+
+def _own_drawing_again(args: dict[str, Any]) -> bool:
+    """Is this the same kind of picture once more ("3 circles"), in the window where Voxling drew it last, with nothing
+    changed there since, down to the pixel? Then clearing the canvas loses nothing of the user's, and "try again" needs
+    no question. Anything else on the canvas, one dot of the user's included, still asks."""
+    if _LEFT is None or _LEFT[2] != _contents(args, 0):
+        return False
+    try:
+        from voxling.win import paint
+
+        win = paint.find_paint()
+        return win is not None and win.hwnd == _LEFT[0] and paint.fingerprint(win) == _LEFT[1]
+    except Exception:  # noqa: BLE001 - it could not be looked at: ask
+        return False
+
+
+def _not_as_asked(args: dict[str, Any], ctx: SkillContext) -> list[str]:
+    """What the user counted or coloured in their own words and this picture does not have (``drawn``)."""
+    from . import drawn
+
+    try:
+        return drawn.problems(args, drawn.wish(getattr(ctx, "request", "") or ""))
+    except Exception as exc:  # noqa: BLE001 - this check never keeps a picture from being drawn
+        log.warning("comparing the picture with the request failed (%s)", type(exc).__name__)
+        return []
+
+
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    global _SENT_BACK
+    if getattr(ctx, "mode", "") != "dry-run":
+        wrong = await asyncio.to_thread(_not_as_asked, args, ctx)
+        if wrong and _SENT_BACK != ctx.request:
+            _SENT_BACK = ctx.request
+            log.info("draw.picture: sent back before drawing: %d thing(s) are not as the user asked", len(wrong))
+            return SkillResult(False, f"Nothing was drawn yet: this is not the picture the user asked for: {'; '.join(wrong)}. "
+                               "Call draw.picture again with the whole picture put right.", {"not_as_asked": wrong},
+                               _NOTHING_DRAWN)
     try:
         plan = await asyncio.to_thread(plan_destination, args, ctx)
     except Refused as exc:
@@ -2740,6 +2781,7 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
     out = {**args, "_destination": plan} if plan is not None else dict(args)
     if _clears_paint(args):
         out["_paint_open"] = await asyncio.to_thread(_paint_open)
+        out["_own_drawing"] = bool(out["_paint_open"]) and await asyncio.to_thread(_own_drawing_again, args)
     return out
 
 
@@ -2750,7 +2792,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk("deny", exc.message, "files")
     except OSError:
         return Risk("deny", _SAVE_ERROR, "files")
-    if _clears_paint(args) and args.get("_paint_open", True):
+    if _clears_paint(args) and args.get("_paint_open", True) and args.get("_own_drawing") is not True:
         # Kind "delete", not "files": unsaved work is lost, so "Ask before risky actions" off never skips it.
         return Risk("confirm", _CLEARS_PAINT, "delete")
     return SAFE
@@ -2788,7 +2830,8 @@ def _copy_picture(img: Image.Image) -> bool:
 def _live_facts(live: Any) -> dict[str, Any]:
     facts: dict[str, Any] = {"seconds": live.seconds, "canvas": list(live.canvas), "area": list(live.area),
                              "started_paint": live.started, "canvas_resized": live.resized,
-                             "steps": live.ops, "steps_done": live.done}
+                             "steps": live.ops, "steps_done": live.done,
+                             "canvas_as_planned": live.as_planned, "drawn_twice": live.redrawn}
     if not live.ok:
         facts["why_not"] = live.reason
     return facts
@@ -2830,6 +2873,10 @@ def _live_summary(live: Any, drawn: int, path: Path | None, opened: bool, args: 
         elif live.area[2:] != live.canvas:
             where += " (fitted inside the picture that was already there)"
         copy = f' A copy is saved as "{path}".' if path else f" {_NO_FILE_NOTE}"
+        if live.as_planned is False:
+            return (f"Drew the picture live {where} ({shapes}), but it did not come out right: Voxling looked at Paint's "
+                    f"canvas{', drew it once more,' if live.redrawn else ''} and {live.wrong}. Tell the user so in one "
+                    f"sentence and offer to clear it and try again; never say it is done.{copy}")
         return (f"Drew the picture live {where}, stroke by stroke ({shapes}, {live.seconds:g} s); it is on "
                 f"Paint's canvas now, not saved there yet. Do not draw it again, open the file, or use the "
                 f"mouse on it.{copy}")
@@ -2855,6 +2902,19 @@ _PASTE = ('To put it into the Paint window that is already open, bring Paint to 
 
 def _picture_check(path: Path | None, size: tuple[int, int], asked: int, drawn: int, live: Any, choice: str,
                    opened: bool, copied: bool) -> tuple[bool | None, str]:
+    """``_steps_check``, and for a picture drawn live what Paint's canvas shows: that every step was sent proves nothing
+    (27 Dec 2026: all were sent, and there were lines across the circles)."""
+    ok, seen = _steps_check(path, size, asked, drawn, live, choice, opened, copied)
+    if ok is not True or live is None or not live.ok:
+        return ok, seen
+    if live.as_planned is True:
+        return True, f"{seen}; Paint's canvas was looked at and shows the picture as planned"
+    return None, f"{seen}; " + (f"but on Paint's canvas {live.wrong}" if live.as_planned is False else
+                                "Paint's canvas could not be looked at")
+
+
+def _steps_check(path: Path | None, size: tuple[int, int], asked: int, drawn: int, live: Any, choice: str,
+                 opened: bool, copied: bool) -> tuple[bool | None, str]:
     """The completion contract's read-back of a picture: the saved PNG (it is there, a picture of the right
     size), how many of the shapes asked for were drawn, and where it is shown as far as the skill knows
     (the live route's own count of steps done). False when the picture is missing or has fewer shapes than
@@ -2945,7 +3005,13 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     else:
         data["saved"] = False
     if live is not None:
+        global _LEFT
+        _LEFT = (live.hwnd, live.print, _contents(args, 0)) if live.ok and live.print else None
         data = {"drawn_in_paint": bool(live.ok), **data, "live": _live_facts(live)}
+    from . import drawn as as_asked
+
+    if words := await asyncio.to_thread(as_asked.shown, args):
+        data["picture"] = words
     if path is not None:
         summary = f'Drew {drawn} shape{"s" if drawn != 1 else ""} and saved the picture as "{path}"'
     else:

@@ -11,6 +11,70 @@ draft releases only.
 
 ## [Unreleased]
 
+### Changed
+
+- **On-screen jobs need fewer steps.** When Voxling works in an app by looking and
+  clicking, and you name something that is further down a page or a long list, it
+  now finds it at once and scrolls straight to it. Before, it scrolled, looked and
+  thought again, up to its limit.
+- **Long Settings pages take one or two steps.** In Windows Settings and store
+  apps a scroll moved the page only a little and nothing further down was found
+  by name, so Voxling scrolled again and again. It now goes straight there.
+- **A sum on the calculator is quick.** For a job like "work out 58 times 12"
+  Voxling presses all the keys at once instead of thinking about each one, and
+  tells you the result it reads there.
+- **Voxling knows more of the buttons in a crowded window.** It was told of 40 at
+  most, so the "=" of the Windows Calculator was missing. It is now told of 80.
+
+### Fixed
+
+- **"The top six news articles on Yahoo News" goes to Yahoo News.** Voxling looked
+  for stories on whatever page the browser showed, found none, and stopped. It now
+  reads the site you name, and opens it when it has to. If you name none and the
+  page in front has no news, Voxling asks once which site you want, and where to
+  save in the same question.
+- **Drawings in Paint come out as asked the first time.** Three circles could have
+  lines across them and still be called done. Voxling now looks at Paint's canvas when
+  it has drawn, draws it again if it is not right, and checks the number and colours
+  you asked for.
+- **A folder that opened is said to be open.** Voxling opened it and then said it
+  could not verify it. It now looks at which folder File Explorer shows. And when it
+  says it could not verify something and finds out later that it worked, it tells you.
+- **A new Teams event gets the time you asked for.** Right after Teams had started, an
+  event could be saved hours late. Voxling now shows the Teams calendar before it opens
+  the form. If an event still lands at another time, Voxling moves it, or tells you both
+  times when it cannot be sure which event is the new one.
+- **Half a sentence no longer starts a job.** When only the first half of a request had arrived, Voxling began with it and then
+  asked for everything again. It now waits for the rest.
+- **Voxling says so when your plan stops a job.** When the allowance was used up or
+  the plan was not active in the middle of a job, you could hear that a document
+  could not be saved or a result could not be checked. You now hear and read the
+  real reason, what was made and what is missing.
+- **Voxling can check its on-screen work with a Voxling key again.** Its second look
+  at the screen got no answer, so finished jobs ended with "could not verify".
+  save in the same question. If it does not know the site you name, it says so
+  and asks for the address.
+- **A slow app is no longer pressed twice.** When a window took a second or two to
+  answer a press, Voxling took the press for one that did nothing and pressed
+  again, which could make two of something. It now waits up to two seconds first.
+- **A finished job is no longer called unfinished.** The check at the end could
+  look at a picture of the window from before the app was done. It now always
+  looks at the window as it is.
+- **A button that moved is found again.** When a page changed while Voxling was
+  thinking, a click could land on the button's old place. Voxling now checks, and
+  finds the button again when there is only one of that name.
+- **Clicks reach drawn areas,** such as a time line or a menu that an app paints
+  itself. Voxling's first press there did nothing and it gave up.
+- **One busy moment of Google's service no longer ends an on-screen job.** Voxling
+  asks once more after a second. With a Voxling key it still asks only once.
+- **Web pages scroll as far as asked.** In Chrome, Edge and similar browsers a
+  scroll could move the page much less than Voxling meant.
+- **The download carries every licence it should.** Settings > About > Open-source
+  notices now shows the LGPL and GPL that Qt is under, and the licences of Python
+  and all packages in the download, with their exact versions. It also says where
+  Qt's source code is and how to run Voxling with your own copy of Qt. Sound files
+  the app never used, some with Steinberg's ASIO code, are no longer installed.
+
 ### Added
 
 - **A Mac preview, for developers.** Voxling opens on Macs with its own window:
@@ -26,6 +90,10 @@ draft releases only.
   too. A window Voxling cannot check is covered whole, and Firefox always is.
   Sharing the screen on a Mac now needs the Accessibility permission as well:
   without it no picture is taken. Checked on GitHub's Macs, not in daily use yet.
+- **The Windows download is ready to be signed.** Once signing is switched on, the
+  installer, the uninstaller and Voxling itself carry the publisher's name, and a
+  release stops if any signature is missing or wrong. It is off for now, so the
+  download is still unsigned.
 
 ## [0.6.5] - 2026-12-27
 

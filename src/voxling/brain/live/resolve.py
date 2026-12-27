@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ...core.types import Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff, one_line
+from ..providers.base import error_kind
 from .base import close_stream
 
 log = logging.getLogger("voxling.live.resolve")
@@ -62,7 +63,7 @@ SECOND_LOOK_S = 2.0  # ... and to the stronger model with this much
 # A stronger vision model of the same vendor for the second look, after the fast model found nothing.
 # Not for the first look: on cropped, marked pictures gemini-3.5-flash-lite was as accurate as
 # gemini-3.5-flash and 3.6-flash and about twice as fast (see the evaluation in the change notes).
-STRONGER_VISION: dict[str, str] = {"gemini:gemini-3.5-flash-lite": "gemini:gemini-3.5-flash"}
+STRONGER_VISION: dict[str, str] = {"gemini:gemini-3.5-flash-lite": "gemini:gemini-3.6-flash"}  # (3.5-flash is retired: Google answers with this one)
 
 # A target: @"words", @“words”, @'words', or a ref @e7 / @p2.
 TARGET_RE = re.compile(
@@ -1258,7 +1259,7 @@ class Resolver:
                     second = self.make_provider(strong)
                     providers.append(second)
                 except Exception as exc:  # noqa: BLE001 - e.g. no access to that model: the fast one again
-                    log.info("the stronger vision model is not usable (%s)", type(exc).__name__)
+                    log.info("the stronger vision model is not usable (%s)", error_kind(exc))
                     if outer is view:
                         return None
                     strong = spec

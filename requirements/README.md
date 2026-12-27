@@ -44,7 +44,11 @@ Do this on purpose (a security fix, a feature you need), never as a side effect:
    packages' own metadata, pins what is installed, and looks each version's file
    hashes up in PyPI's JSON API (`--no-hashes` skips that; nothing is downloaded
    or installed). It stops if a requirement is missing or not met.
-4. Review the diff (`git diff requirements`), then build and smoke-test the
+4. Bring the notices along: change the versions in `NOTICE` (and look whether a
+   package changed its licence, or a new one came in). If PySide6 changed, also run
+   `python packaging\qt_notices.py`. `tests/test_licences.py` fails until both agree
+   with `lock.txt`.
+5. Review the diff (`git diff requirements`), then build and smoke-test the
    installer (`packaging\build.ps1`, `packaging\smoke_test.ps1`) before you
    commit.
 

@@ -105,8 +105,28 @@ bundled and found (`--doctor` reports "App files"); PortAudio loads; Windows voi
 through WinRT; the single-instance mutex works, and Setup uses the same mutex to
 ask the user to quit Voxling before an upgrade.
 
+## Licences
+
+The download carries other people's work, so it carries their licences too, in
+`_internal\voxling\licences` and in Settings > About > Open-source notices:
+
+- `LGPL-3.0.txt`, `GPL-3.0.txt`, `QT-THIRD-PARTY.txt` and `LIBRARIES.txt` are in the
+  repository (`src/voxling/licences`). `packaging/qt_notices.py` makes the third one.
+- `PACKAGES.txt` is made by every build from the packages in `build\venv`
+  (`packaging/licences.py`). The build stops when a package carries no licence text.
+
+Qt and PySide6 are used under the LGPL v3, which lets everyone run Voxling with a Qt
+of their own. So the build must stay one folder: in a one-file build nobody could
+replace Qt's files. The build also stops when a Qt module comes in that nobody looked
+at, because some are offered under the GPL only, and it leaves out PortAudio's files
+with Steinberg's ASIO code. How to replace Qt in an installed Voxling is in
+[NOTICE](../NOTICE). To build a download with your own PySide6, install it into
+`build\venv` after the packages, then run PyInstaller on `voxling.spec` as
+`build.ps1` does.
+
 ## Code signing
 
-Unsigned, Windows SmartScreen warns on download. See
-[docs/code-signing.md](../docs/code-signing.md) for what to buy and how to plug
-it into `build.ps1`.
+Off until the repository variable `SIGNING_ENABLED` is `true`. The release workflow
+then signs with Azure Artifact Signing (`sign.ps1`) and checks the result
+(`verify_signatures.ps1`, `smoke_test.ps1 -Signed`). See
+[docs/code-signing.md](../docs/code-signing.md) for the setup and what is left to do.

@@ -196,6 +196,11 @@ OUT_OF_VIEW_TEXT = ("(Voxling: you said it is done, but the part of the window i
 UNCONFIRMED_TEXT = ("(Voxling: you said it is done, but nothing could confirm it: the screen does not show it clearly "
                     "and no result read the change back. Tell the user in one short sentence what you did and that "
                     "you could not confirm it worked. Do not repeat the steps.)")
+# The other way round: the voice said it could not verify it, and Voxling has read it back since. 27 Dec 2026: "I've opened
+# the folder, but I couldn't verify it"; the folder was found open seven seconds later, and nobody told the user.
+PROVEN_AFTER_TEXT = ("(Voxling: you told the user you could not verify it. Voxling has looked again since, and it is there: "
+                     "{what}. Tell the user so now in one short sentence, plainly, with no doubt left. Do not do any step "
+                     "again.)")
 # The connection dropped and came back: the next note to the model in this request starts with this, so the
 # user hears it once, in their language (the screen shows it too).
 BACK_TEXT = ("(Voxling: the connection dropped for a moment and is back. First tell the user so in a few words, "
@@ -645,6 +650,7 @@ class LiveSession:
         self._ends_skip = False  # the turn that is open began before the end: its words are about something else
         self._ends_heard = False  # words came since: when that turn ends uncut, the user knows
         self._ends_doubt = False  # this request's user knows that a step could not be checked: not said again
+        self._doubt_settled = False  # ... and was told that it is proved after all (``_tell_proven``)
         self._failed_step = 0  # the request ended "failed" with this step the user allowed (its number)
         self._new_words = False  # the user said something that nothing has answered yet
         self._hush = ""  # why the model is not heard now (HUSH_S)
@@ -3176,7 +3182,7 @@ class LiveSession:
         self._took_mark, self._wanted = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
-        self._failed_step, self._ends_doubt = 0, False
+        self._failed_step, self._ends_doubt, self._doubt_settled = 0, False, False
         self._last_out_at = self.clock()
         self._reply_since = self._last_out_at
         self._unheard_since = None
@@ -4043,6 +4049,14 @@ class LiveSession:
                 text="Did the assistant tell the user that the request is done (or that the change was made)?",
                 yes_means="it said the request or the change is done, made, moved, changed or finished",
                 no_means="it asked a question, said it could not do it, or said it is still working"))
+        if (unverified or proven) and not self._doubt_settled and done_claim.may_doubt(said):
+            questions.append(Question(
+                key="doubted", kind="yes_no",
+                text=("Did the assistant's last words tell the user that it could not verify, confirm or see that what "
+                      "it did worked?"),
+                yes_means="it says it did the step, or tried to, but could not verify, confirm, check or see the result",
+                no_means=("it says plainly that it is done or that it failed, or what it is unsure of is something else "
+                          "(a fact, a name, a price)")))
         owed = self._owed if request == self._job_request and said.strip() else ""  # a turn with no words answers nothing
         if owed:
             questions.append(Question(
@@ -4067,15 +4081,21 @@ class LiveSession:
             if yes_no_verdict((answers or {}).get("answered")) == "no":
                 await self._ask_for_answer(owed, out_before)
                 return
+        doubted = yes_no_verdict((answers or {}).get("doubted")) == "yes"
         if verdict != "yes":
-            if yes_no_verdict((answers or {}).get("claims_done")) == "yes" and request == self._job_request:
+            claimed = yes_no_verdict((answers or {}).get("claims_done")) == "yes"
+            if (claimed or doubted) and request == self._job_request:
                 if unverified:
-                    await self._confirm_on_screen(request, out_before)
+                    await self._confirm_on_screen(request, out_before, claimed=claimed, doubted=doubted)
                 elif proven:
                     self._show_end(True)  # every change read itself back: no screen check needed
+                    if doubted:
+                        await self._tell_proven(request, self.final.done_already(), out_before)
             return
         if request == self._job_request and not await self.final.still_open(request):
             self._show_end(True)  # what the job left is all there: nothing to remind the model of
+            if doubted:
+                await self._tell_proven(request, self.final.done_already(), out_before)
             return
         if unverified and request == self._job_request and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
             # It called an unproven click done ("the email has been sent") and the request is not finished: said again
@@ -4155,17 +4175,35 @@ class LiveSession:
         self._timing_reminded()
         await self._send_text_safe(keep.answer_note(question, self._speak_as(), steps=bool(self._job_steps)))
 
-    async def _confirm_on_screen(self, request: str, out_before: int) -> None:
+    async def _tell_proven(self, request: str, what: list[str], out_before: int) -> None:
+        """The user heard that Voxling could not verify it, and it is proved now: they hear that too, once."""
+        if self._doubt_settled or request != self._job_request:
+            return
+        self._doubt_settled = True
+        while self._can_remind(out_before) and self._speaker_has_audio():
+            await asyncio.sleep(TICK_S)
+        if not self._can_remind(out_before) or request != self._job_request:
+            return
+        log.info("live: the voice could not verify it, and it is proved now: the user is told")
+        there = next_step.plain("; ".join(str(x).rstrip(".") for x in what if x))[:300] or "what the user asked for"
+        await self._send_text_safe(PROVEN_AFTER_TEXT.format(what=there) + self._language_reminder())
+
+    async def _confirm_on_screen(self, request: str, out_before: int, *, claimed: bool = True,
+                                 doubted: bool = False) -> None:
         """The model said it is done after mouse or keyboard steps that nothing confirmed. Look at the
         screen once; when it clearly does not show the request done, tell the model so it does not leave
-        the user with a false "done"."""
+        the user with a false "done". ``doubted``: it said that it could not verify it, so a look that proves it is
+        told as well. ``claimed``: it said that it is done."""
         if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
             return
         self._job_screen_checked = True
         result = await self._evidence_now(self._asked_for or request)
         if self.halted or request != self._job_request:
             return
-        await self._after_screen_check(request, result, out_before)
+        if not claimed and (result or {}).get("answer") != "yes":
+            self._show_end(False)  # the user knows that it could not be verified, and that still holds
+            return
+        await self._after_screen_check(request, result, out_before, doubted=doubted)
 
     async def _evidence_now(self, request: str) -> dict[str, Any] | None:
         """Is ``request`` done, by what is there now? First what can be read back (an app's window, a file, a setting):
@@ -4180,7 +4218,7 @@ class LiveSession:
             return None
         if end is not None and end.changed and end.complete:
             log.info("live: an unconfirmed done was read back: all of it is there")
-            return {"answer": "yes", "why": "read back"}
+            return {"answer": "yes", "why": "read back", "there": [*end.there, *(x for x in end.settled if x not in end.there)]}
         return await self._screen_answer(request)
 
     async def _screen_answer(self, request: str) -> dict[str, Any] | None:
@@ -4212,7 +4250,8 @@ class LiveSession:
                  time.perf_counter() - started)
         return result
 
-    async def _after_screen_check(self, request: str, result: dict[str, Any] | None, out_before: int) -> None:
+    async def _after_screen_check(self, request: str, result: dict[str, Any] | None, out_before: int, *,
+                                  doubted: bool = False) -> None:
         answer = (result or {}).get("answer")
         if request != self._job_request:
             return
@@ -4224,11 +4263,16 @@ class LiveSession:
             self._job_steps.append(f"check: ok. answered yes: {(result or {}).get('why') or ''}"[:200])
             self._note_evidence()
             self._show_end(True)
+            if doubted:
+                if self._claim_state in (done_claim.UNVERIFIED, done_claim.UNSEEN, done_claim.UNCONFIRMED):
+                    self._claim_state, self._claim_said = "", ""  # it may say "it is open" now
+                await self._tell_proven(request, (result or {}).get("there") or [str((result or {}).get("why") or "")],
+                                        out_before)
             return
         if answer != "no":
             # Unsure, or the check failed: the change stays unconfirmed, and the user hears so.
             self._show_end(False)
-            if self._ends_doubt:
+            if self._ends_doubt or doubted:
                 return  # the user has been told that it could not be checked
             while self._can_remind(out_before) and self._speaker_has_audio():
                 await asyncio.sleep(TICK_S)

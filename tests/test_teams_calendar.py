@@ -67,6 +67,42 @@ def fast(monkeypatch):
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
 
 
+class Ticks:
+    """A clock that moves only when the code waits or reads the window: how busy this PC is takes none of a look's
+    time."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def perf_counter(self) -> float:
+        self.now += 0.0001  # ``cc._pause`` spins on this one
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def on_ticks(monkeypatch) -> Ticks:
+    """The look, the form and this stand-in window all go by one ``Ticks``. A test module with waits of its own puts it
+    in its ``time`` as well. For a look asked for directly: a whole job waits on threads, which this clock does not
+    move."""
+    ticks = Ticks()
+    for module in (cc, ef):
+        monkeypatch.setattr(module, "time", ticks)
+    monkeypatch.setitem(globals(), "time", ticks)
+
+    def wait(looker, seconds):
+        if looker.stop is not None and looker.stop.is_set():
+            raise cc._Stopped
+        ticks.sleep(seconds)
+
+    monkeypatch.setattr(cc._Looker, "wait", wait)
+    return ticks
+
+
 class Window(TeamsWindow):
     """Teams' window, or its page in a browser tab. ``dead_calendar``: the Calendar button takes the press and nothing
     happens; ``new_button``: the calendar's own button for a new event ("" = none); ``read_s``: how long one reading takes;
@@ -703,7 +739,8 @@ def test_from_another_view_the_calendar_opens_and_goes_to_the_week_after(monkeyp
     with caplog.at_level(logging.INFO, logger="voxling"):
         out = desk.say()
     assert out["verified"] is True and out["data"]["saved"] is True, out
-    assert len(looks(caplog)) == 1 and "moves 1" in looks(caplog)[0] and "calendar_button True" in looks(caplog)[0]
+    # its day is looked at before the form (27 Dec 2026), which opens the calendar, and once after Save
+    assert len(looks(caplog)) == 2 and "moves 1" in looks(caplog)[0] and "calendar_button True" in looks(caplog)[0]
     assert window.at == date(2026, 12, 31)  # one week on from the day it showed
     # ... and a check right after tells what was seen, without another look
     reads = window.reads
@@ -1392,7 +1429,7 @@ def test_a_calendar_button_that_takes_the_press_and_does_nothing_is_clicked_and_
     assert window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar"], (window.pressed, window.clicked)
     assert MADE in window.entries and window.pressed.count("Save") == 1
     look = looks(caplog)[0]
-    assert len(looks(caplog)) == 1 and "calendar_ways press:same+click:view" in look and "calendar_way click" in look, look
+    assert len(looks(caplog)) == 2 and "calendar_ways press:same+click:view" in look and "calendar_way click" in look, look
 
 
 def test_the_way_that_opened_the_calendar_comes_first_the_next_time(clicks_on, monkeypatch, caplog):

@@ -50,6 +50,8 @@ log = logging.getLogger("voxling.live.asked")
 RUN, ANSWER, UNSURE, ASK = "run", "answer", "unsure", "ask"
 DECIDE_S = 1.2  # the longest an unclear job waits for the decision model
 HEAR_S = 1.0  # the longest it waits for words of the user that are still being written out
+CUT_S = 2.5  # a request that stops in the middle ("Show my calendar and then add.") waits this long for its rest, ...
+CUT_SPEAKING_S = 8.0  # ... and this long while the user still speaks
 KEEP_S = 300.0  # a request held for the user's choice is kept this long
 KEEP_LINES = 8  # of the user's lines, the ones compared with a job
 WORK_S = 1800.0  # unfinished work can go on for this long
@@ -60,6 +62,7 @@ PIECES_S = 4.0  # two lines this close with nothing said between them are one se
 
 WHICH_ONE = N_("Which one would you like?")  # tr: beside the orb while Voxling offers the user two or three options and waits
 WHICH_NEWS_SITE = N_("Which news site should Voxling open?")  # tr: beside the orb while Voxling waits for the user's choice of a news website
+UNKNOWN_NEWS_SITE = N_("Voxling does not know where {site} is. What is its web address, or which other news site should it open?")  # tr: {site} is the name of a news site as the user said it
 WHICH_SITE_AND_PLACE = N_("Which news site, and where should Voxling save the files?")  # tr: beside the orb while Voxling waits for the user's choice of a news website and of a folder for the files it will make
 
 
@@ -502,6 +505,17 @@ def news_without_site(line: str) -> bool:
     return bool(_OPENS.search(folded) or counts(folded) or about & {"tab", "document", "deck", "sheet", "mail"})
 
 
+def preferred_news(settings: Any, spec: str) -> list[str]:
+    """The lines of the saved preferences that name a news site. None at all unless ``memory.allowed`` lets the model ``spec``
+    be told of them: not with memory off, not with sharing off for an online model, never in a private conversation."""
+    from ..memory import allowed, read_preferences
+
+    if not allowed(settings, spec):
+        return []
+    return [line for line in read_preferences().splitlines()
+            if sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))]
+
+
 def is_news_page(title: str) -> bool:
     """A browser window's title shows a news site or a news page (not a search, a mailbox or a video)."""
     folded = fold(title)
@@ -938,6 +952,22 @@ def _offered(said: str) -> bool:
     return bool(_OFFERED.search(str(said or "")) or _OFFERED.search(fold(said)))
 
 
+# A request ends in the middle: on a word that something has to follow ("... and", "... an", "... called"), or on "and then add"
+# with nothing to create. Words that also end a whole request ("do it then", "ouvre-le", "doe het", "resume cada una") are left out.
+_OPEN_END = re.compile(
+    r"(?:^| )(?:and|an|a|the|called|named|my|and then|y|llamad[oa]|y luego|y despues|et|nommee?|appelee?|et puis|et ensuite|"
+    r"genaamd|en dan|و|ثم|اسمه|اسمها)$|"
+    r"(?:^| )(?:crea|crear|anade|anadir|haz|cree|creer|ajoute|ajouter|fais|maak) (?:un|una|une|een)$|"
+    r"(?:^| )(?:and|then|to|y|luego|et|puis|ensuite|en|dan|ثم|و) (?:create|make|add|schedule|write|draft|crea|crear|anade|anadir|"
+    r"programa|programar|cree|creer|ajoute|ajouter|planifie|planifier|maak|انشئ|اعمل|اضف|اكتب)$")
+
+
+def cut_off(line: str) -> bool:
+    """The service wrote down the first half of a request only. On 27 Dec 2026 such a half started a job,
+    which opened Teams and ended as failed; the user had said the event's name, day and time, and was asked for them."""
+    return kind_of(line) in (REQUEST, LOOK) and _OPEN_END.search(fold(line)) is not None
+
+
 def _answers(text: str) -> bool:
     """Their words can be the answer to the options, not only a question about them."""
     return kind_of(text) != QUESTION or bool(_PICKS.search(fold(text)) or sites(text))
@@ -963,6 +993,7 @@ class Asked:
         self.same_line = False  # the piece heard last went into the line before it
         self.held: Held | None = None
         self.news_site = ""  # what the user answered when asked which news site: not asked again
+        self.cut_told = -1  # the line that stops in the middle of which the model was told
         self.unsure_asked = -1  # the line whose unclear job the user was asked about
         self.unfinished: tuple[str, float] | None = None  # a job that ended with something left, and when
         self.works: list[Work] = []  # the user's pieces of work, the latest last
@@ -1027,12 +1058,14 @@ class Asked:
         said = self.lines[-1].said if self.lines else ""
         before = skills.drafts
         if before.save.hear(text):  # "on the desktop": the same request goes on
+            before.said(text)  # "BBC, on the desktop" answers both halves of "which news site, and where?"
             work = self._work_of(before)
             if work is not None:
                 self._joined(work, ANSWERS, before.save.question or said, text, before)
             return True
         for work in reversed(self.works):  # ... also with another line said in between ("what's the weather?")
             if work.drafts is not before and not work.dropped and work.drafts.save.hear(text):
+                work.drafts.said(text)
                 self._joined(work, ANSWERS, work.drafts.save.question or said, text, work.drafts)
                 return True
         work, how = self._belongs(text, said)
@@ -1299,6 +1332,11 @@ class Asked:
             for line in self.lines:  # the job that waited has their words now
                 line.used = True
             return job, None
+        if not self.lines[-1].used and cut_off(self.lines[-1].text) and not self._heard_more(job):
+            job, instead = await self._rest_of_it(job)
+            if instead is not None:
+                self.checks.append(("cut off", "", time.perf_counter() - started))
+                return job, instead
         held = self._held_now()
         if held is not None:
             return (job, self._waiting(held)) if self._undecided_yet(held) else (self._whole(held, job), None)
@@ -1371,6 +1409,34 @@ class Asked:
                      "they said above still holds (where to save, how many, the format, the site, the app, the calendar): "
                      "never ask about it again. Where two of their lines differ, the later one counts.")
         return "\n".join(parts)[:4000]
+
+    def _heard_more(self, job: str) -> bool:
+        """The model hears the user itself, and its text of the job can hold more than the line that was written down."""
+        mine, line = fold(job), fold(self.lines[-1].text)
+        numbers = set(re.findall(r"\d+", mine)) - set(re.findall(r"\d+", line))
+        return bool(numbers) or len(_details(mine) - _details(line)) >= 2
+
+    async def _rest_of_it(self, job: str) -> tuple[str, dict | None]:
+        """The user's line stops in the middle: (the job with the rest of it, None), or what the model is told instead
+        of starting half a request. Told once: a job for the same line after that runs."""
+        n, line, began = self.heard_n, self.lines[-1], time.monotonic()
+        hearing = getattr(self.tools, "_hearing_user", None)
+        while self.heard_n == n and self.cut_told != n:
+            waited = time.monotonic() - began
+            if waited >= CUT_SPEAKING_S or waited >= CUT_S and not (callable(hearing) and hearing(line.at)):
+                self.cut_told = n
+                log.info("asked: the request stops in the middle, and no more of it came in %.1f s: nothing was started", waited)
+                return job, {"started": False, "status": "asking", "note": (
+                    f'Nothing has started: only the first half of the request was written down ("{line.text[-160:]}"). If you '
+                    "heard the rest of it yourself, call again now with all of it (the name, the day, the time, what goes "
+                    "in it), and do not ask the user for what they said. Else ask, in one short sentence, only for what is "
+                    "missing. Do not open the app meanwhile.")}
+            await asyncio.sleep(0.05)
+        if self.heard_n != n:
+            rest = self.lines[-1].text if self.lines[-1] is not line else line.text
+            log.info("asked: the request stopped in the middle; its rest came after %.1f s", time.monotonic() - began)
+            job = f'{job}\nThe rest of what the user said: "{rest[:1200]}"'
+        return job, None
 
     async def _more_words(self) -> bool:
         """The service hears the user before it has written their words out: wait for a line that is on its way."""
@@ -1502,17 +1568,12 @@ class Asked:
 
     def _news_known(self) -> bool:
         """The news page to use is already in front, or the saved preferences name one."""
-        from ..memory import allowed, read_preferences
-
         try:
             if is_news_page(self._front_page()):
                 return True
         except Exception:  # noqa: BLE001 - a window that cannot be read is not a news page
             log.debug("asked: the window in front could not be read", exc_info=True)
-        if not allowed(self.tools.settings, self.tools.memory_spec()):
-            return False
-        return any(sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))
-                   for line in read_preferences().splitlines())
+        return bool(preferred_news(self.tools.settings, self.tools.memory_spec()))
 
     def options_note(self) -> str:
         """Good options for the request that waits, when Voxling knows some; for a correction (``done_claim``)."""
