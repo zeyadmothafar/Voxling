@@ -51,7 +51,7 @@ jobs:
         timeout-minutes: 6
         env:
           VOXLING_REAL_SCREEN: "1"
-        run: python -m pytest -p no:cacheprovider -s -rs --tb=short tests/test_mac_real_screen.py
+        run: python -u -m pytest -p no:cacheprovider -v -s -rs --tb=short -o faulthandler_timeout=75 tests/test_mac_real_screen.py
 
       - name: Run the tests
         run: python packaging/macos/run_tests.py

@@ -87,6 +87,37 @@ def wait_for(title, seconds=40.0):
     pytest.fail(f"no window called {title!r}; on the screen: {names}")
 
 
+def explain(window):
+    """Why a window is covered whole: the parts Accessibility tells about, by role, and where the reading ended."""
+    from voxling.mac import screen_mask
+
+    app = screen_mask._app_of(window)
+    reader = screen_mask._Reader(screen_mask._ax(), time.monotonic() + 10, set())
+    began = time.monotonic()
+    reader.open(app, window.pid)
+    print(f"  {window.owner}: shows pages {app.pages}, {len(app.tops or ())} windows for Accessibility", [r for _, r in app.tops or ()])
+    for top, rect in app.tops or ():
+        if not screen_mask._near(rect, window.rect):
+            continue
+        roles = {}
+        real = reader.values
+
+        def values(element, names):
+            found = real(element, names)
+            if names[0] == "AXRole":
+                role = f"{found[0]}" + (f" ({found[1]})" if isinstance(found[1], str) else "")
+                roles[role] = roles.get(role, 0) + 1
+            return found
+        reader.values = values
+        try:
+            print("  subrole", reader.value(top, "AXSubrole"), "document", str(reader.value(top, "AXDocument"))[:12])
+            walk = reader._walk(top, app.pages)
+            print("  walked:", walk, f"{time.monotonic() - began:.2f} s")
+        except Exception as exc:  # noqa: BLE001 - this only tells what happened
+            print("  stopped by", type(exc).__name__, exc, f"after {time.monotonic() - began:.2f} s")
+        print("  roles:", roles)
+
+
 def check(window, size):
     """The password field is covered in a picture of the display and in one of the window, and only that."""
     from voxling.mac import capture, screen_mask
@@ -105,6 +136,8 @@ def check(window, size):
         print("  this window" if number == window.number else "  another window", rect, "covered whole" if whole else secret)
     print("  on the screen:", [(w.owner, w.layer, w.rect, w.solid) for w in screen_mask._on_screen()])
     here = [w for w in look.windows if w[0] == window.number]
+    if not here or here[0][3]:
+        explain(window)
     assert here and not here[0][3], "the window could be read"
     assert len(here[0][2]) == 1, "it has one password field"
     x, y, width, height = here[0][2][0]
@@ -153,11 +186,11 @@ def test_a_page_in_a_browser(own_window, tmp_path, browser):
     page = tmp_path / "page.html"
     page.write_text(_PAGE, encoding="utf-8")
     if browser == "Safari":
-        subprocess.run(["open", "-a", browser, str(page)], check=True)
+        subprocess.run(["open", "-a", browser, str(page)], check=True, timeout=60)
     else:
         subprocess.run(["open", "-na", browser, "--args", "--no-first-run", "--no-default-browser-check",
-                        f"--user-data-dir={tmp_path / 'profile'}", page.as_uri()], check=True)
+                        f"--user-data-dir={tmp_path / 'profile'}", page.as_uri()], check=True, timeout=60)
     try:
         check(wait_for("Voxling mask page"), (266, 42))
     finally:
-        subprocess.run(["pkill", "-x", browser], check=False)
+        subprocess.run(["pkill", "-x", browser], check=False, timeout=20)
