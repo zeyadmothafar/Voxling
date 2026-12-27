@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ..core import service, spending
+from ..core import save_place, service, spending
 from ..core.branding import is_subscriber
 from ..core.config import Settings
 from ..core.types import (
@@ -779,6 +779,8 @@ class Brain:
                     # The completion contract (brain.evidence): a change that no read-back confirmed is checked
                     # on the screen. A job whose every change read itself back needs no screenshot check.
                     proof: Proof = ctx.proof
+                    # The model may write this sentence with its last steps, before it knows where a file went.
+                    closing = save_place.true_place(result.text, ctx.elsewhere, self.skills.home)
                     unproven = mode in ("background", "drive") and not proof.complete
                     needs_check = s.verify_done and unproven
                     unsure = unproven and not needs_check  # the check is turned off: nothing can confirm it
@@ -791,7 +793,7 @@ class Brain:
                         if tstats.acted:  # the steps before done must show first
                             early = await self._settle(frame, opened=tstats.opened, prefetch=True)
                         timing["settle"] = time.perf_counter() - checked
-                        ok, reason = await self._verify(request, result.text, steps, spec, usage,
+                        ok, reason = await self._verify(request, closing, steps, spec, usage,
                                                         frame=early.frame if early is not None else None)
                         timing["check"] = time.perf_counter() - checked - timing["settle"]
                         self._log_turn(turn_i, result, tstats, timing, planner, turn_started,
@@ -817,12 +819,12 @@ class Brain:
                     early = None
                     if unsure:
                         # Never a plain "done" without proof: what was done, and that it is not confirmed.
-                        line = fmt("{done} I could not confirm that it worked.", done=result.text or N_("Done."))  # tr: {done} is what Voxling did, such as "Moved the chart."
+                        line = fmt("{done} I could not confirm that it worked.", done=closing or N_("Done."))  # tr: {done} is what Voxling did, such as "Moved the chart."
                         ev.say(line)
                         return Outcome("done", line, usage=usage, ended="unconfirmed")
-                    if not said and result.text:
-                        ev.say(result.text)
-                    return Outcome("done", result.text or N_("Done."), usage=usage, checked=proof.checked)
+                    if closing and (not said or closing != result.text):  # (said already, but with the wrong place)
+                        ev.say(closing)
+                    return Outcome("done", closing or N_("Done."), usage=usage, checked=proof.checked)
 
                 # ---- the turn ended without done: prepare the next one
                 if result.produced == 0:
@@ -990,6 +992,7 @@ class Brain:
                 from ..skills.runner import short_result
 
                 step.result = short_result(ctx.skill_out)  # what the skill found, for the next turn
+                save_place.note_place(ctx.elsewhere, ctx.skill_out)
                 ctx.skill_out = None
             if ts is not None:
                 ts.exec_s += time.perf_counter() - ran_at

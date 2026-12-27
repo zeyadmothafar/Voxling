@@ -1468,6 +1468,10 @@ class SkillRunner:
                 data["saved_to"] = where
                 out["summary"] = (f"{out.get('summary') or ''} Tell the user where it was saved, by folder and "
                                   f"file name: {where}").strip()
+                asked = save_place.asked_instead(parsed, where)
+                if asked:
+                    data["asked_path"] = asked
+                    out["summary"] += f" That is not where this call said ({asked}): never say it is there."
         except Exception:  # noqa: BLE001 - never break a call that worked
             log.debug("noting where a call saved failed", exc_info=True)
 
@@ -1823,7 +1827,10 @@ class SkillRunner:
         if name in save_place.SAVERS:
             # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
             # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
+            given = args
             args, held = await save_place.settle(name, args, ctx, settings=self.settings, mode=mode)
+            if held is None and args.get("path") != given.get("path"):
+                info["args"] = args  # the receipt and the notes about this file name the path that is used
             if held is not None:
                 status = ASKING if held.get("data", {}).get("needs_place") else DENIED
                 return {**held, "skill": name, "risk": "-", "status": status}
