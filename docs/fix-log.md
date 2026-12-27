@@ -145,6 +145,11 @@ where two late ones would have been two. Voxling called it the new one all the s
 makes an event for the next day at 17:00, under a title of its own. If it is right, the event at 20:00 was an older one. If it is late, the same run tries every way to set the start. `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
 The same with `--no-calendar-first` leaves the new step out: if that one is late and the first is not, the reason above is right.
 
+**The real runs (27 Dec 2026, 18:27 to 18:57, owner away).** Three events of the check's own, each read back and deleted: Teams six minutes old, 14 days ahead; Teams
+not running and started by the skill, for the next day (`--as-asked`); Teams not running, 14 days ahead, without the calendar first. All three stood at 17:00, as asked: the three hours were
+NOT REPRODUCED. That day showed one older event of the user's name at 20:00 and four "+N more" lines. So the second reading is the likelier one, and it is not proven: the user can look at
+that day in the Day view; an event at 17:00 there settles it.
+
 **Tested.** `tests/test_request_cut_off.py`, `tests/test_event_form.py`, `tests/test_real_check_teams_hour.py`. Sixteen of the rules were each switched off in a copy: a test
 fails for every one, for two of them after a test was added.
 

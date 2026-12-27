@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-27
+
 ### Changed
 
 - **On-screen jobs need fewer steps.** When Voxling works in an app by looking and
