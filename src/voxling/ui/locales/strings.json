@@ -5694,7 +5694,7 @@
   },
   {
     "text": "macOS could not list windows on the screen.",
-    "where": "src/voxling/mac/find.py:74, src/voxling/mac/screen_mask.py:67"
+    "where": "src/voxling/mac/find.py:74, src/voxling/mac/screen_mask.py:70"
   },
   {
     "text": "Allow Voxling in System Settings under Privacy & Security, then Accessibility.",
@@ -6478,19 +6478,19 @@
   },
   {
     "text": "Allow Voxling under Privacy & Security > Accessibility. It needs this to cover password fields before it takes a picture of the screen.",
-    "where": "src/voxling/mac/screen_mask.py:60"
-  },
-  {
-    "text": "This window belongs to a password manager or a banking app, so Voxling takes no picture of it.",
-    "where": "src/voxling/mac/screen_mask.py:62"
-  },
-  {
-    "text": "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.",
     "where": "src/voxling/mac/screen_mask.py:63"
   },
   {
+    "text": "This window belongs to a password manager or a banking app, so Voxling takes no picture of it.",
+    "where": "src/voxling/mac/screen_mask.py:65"
+  },
+  {
+    "text": "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.",
+    "where": "src/voxling/mac/screen_mask.py:66"
+  },
+  {
     "text": "Voxling could not check the window of {app} for password fields. It covers the screen, so there is no picture of the screen.",
-    "where": "src/voxling/mac/screen_mask.py:65",
+    "where": "src/voxling/mac/screen_mask.py:68",
     "note": "Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {

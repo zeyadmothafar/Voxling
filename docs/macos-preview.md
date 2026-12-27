@@ -4,7 +4,7 @@
 
 **What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
-**Close sensitive content before you share the screen.** On Windows, pictures of the screen paint over password fields, password managers and banking apps. The Mac preview does not do that yet. The main display and a window you choose are sent as they look, with everything on them.
+**Pictures of the screen cover passwords.** Voxling paints over password fields, password managers and banking apps before a picture of the main display or of a window goes anywhere, as on Windows. [What is covered and what is not](#what-is-covered-in-pictures-of-the-screen) has the details. GitHub's Macs check it with real windows and made-up passwords in Safari, Chrome and Edge. Nobody has used it in daily work yet, so still close sensitive content before you share the screen.
 
 ## What works, what differs, what is missing
 
@@ -30,7 +30,7 @@
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
 | Clicking and typing in other apps | Works differently | One reviewed click on a named button, or one navigation key, at a time. No typing. |
 | Finding something on the screen | Works | Main display only. |
-| Password fields, password managers and banking apps painted over in pictures of the screen | Not on Mac | Nothing is painted over yet. Close them before you share the screen or a window. |
+| Password fields, password managers and banking apps painted over in pictures of the screen | Works differently | The same words and lists as on Windows. The Mac checks every window that shows, not only the one in front. A window it cannot check is covered whole, and Firefox always is. Without the Accessibility permission no picture is taken. |
 | Creating images | Works | Preview first, then save as PNG. |
 | App connections (Todoist, Notion, Jira and Confluence, Linear, GitHub) | Works differently | Reading only, one reviewed request at a time. No custom servers. |
 | Both kinds of Google key, free and paid keys explained | Works | Kept in macOS Keychain. |
@@ -119,8 +119,8 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 | Choice | What happens |
 |---|---|
 | Typed question | The selected provider receives the question. No automatic conversation history is attached. Settings can save short preferences to Keychain. Load or type preferences and check **Include once** for one typed request. |
-| Main display | One screenshot accompanies a typed request. A live conversation can send changing frames up to once per second. Capture excludes Voxling or fails. Sharing resets after the request. Nothing in the picture is painted over, not even password fields: close sensitive content first. |
-| One window | Select a visible window for an isolated snapshot. Nothing in it is painted over. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
+| Main display | One screenshot accompanies a typed request. A live conversation can send changing frames up to once per second. Capture excludes Voxling or fails. Sharing resets after the request. Password fields, password managers, banking apps and windows that could not be checked are painted over first. |
+| One window | Select a visible window for an isolated snapshot. Password fields in it are painted over. A window of a password manager or a banking app, or one that could not be checked, is refused with the reason. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
 | Photo or camera | One re-encoded image accompanies a typed question. The camera runs during local preview. The camera, file and single-window options use one attachment slot and disable voice and full-display sharing while attached. |
 | Plan a job | The selected provider receives the words of the job. |
 | Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
@@ -132,10 +132,32 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 
 Settings shows estimated AI spending today and this month. Daily and monthly limits are saved. If a configured limit is reached or cannot be checked, new paid requests are blocked. Late reports and active calls can exceed limits. Provider invoices are authoritative. The shared ledger stores model names, timestamps, token counts when available and estimated amounts under `~/Library/Application Support/Voxling/data/spending`. The Mac UI keeps transcripts and screen images in memory. A provider may retain data according to its own terms.
 
+### What is covered in pictures of the screen
+
+One function takes every picture of the screen: the one with a typed question, the ones of a live conversation, the snapshot of one window and the one that **Find on screen** reads on this Mac. It paints flat dark grey over the following before anything else gets the picture. A photo you choose and a camera picture are your own and stay as they are.
+
+| Covered | How the Mac knows |
+|---|---|
+| Password fields | macOS marks them as secure text fields. |
+| Text fields for a password, PIN, code, card number or key | Their name, placeholder, help, label or identifier says so, in English, Arabic, Spanish, French or Dutch. |
+| Password managers, banking and wallet apps, whole, in front or behind | The same lists as on Windows, and apps that exist only on the Mac, such as Passwords, Keychain Access, Strongbox, Banktivity and MoneyMoney. |
+| macOS's own questions for a password, and the lock screen | By the part of macOS they belong to. |
+| Pages of banks, payment services and password managers in a browser, the windows of password managers' extensions, and the browser's own list of passwords | The address of the page. The rule for banks and password sites is the one Windows uses for pages it does not read unasked. |
+
+**When the Mac cannot tell, it covers more.**
+
+- **Without the Accessibility permission no picture is taken.** Voxling asks for the permission and says why. Screen Recording alone is no longer enough, also for **Find on screen**.
+- **A window that cannot be read whole is covered whole:** the app does not answer, one second was not enough for all the windows, or the app tells Accessibility nothing about what it shows, as games and some apps that draw everything themselves do. A browser window is covered until its page can be read. You will sometimes see a grey area where nothing secret was.
+- **Firefox and browsers made from it are always covered whole.** On GitHub's Macs Firefox told Accessibility wrong places for its fields at first and left some out. Use Safari, Chrome or Edge when Voxling should see a page.
+- **When a window that cannot be checked covers nearly the whole screen, no picture is taken.** Voxling names the app. A live conversation goes on, and the next picture is tried a second later.
+- **When something moves while the picture is taken, it is taken again.** If it still moves, the windows that changed are covered whole.
+
+**Not covered:** a secret in ordinary text, such as a note, an email or a code in a notification; one in an image or an open menu; a field that does not say what it is; the small window pictures of Mission Control; and an app or a bank that is on none of the lists. There is no switch that shows these areas, on Windows or on the Mac.
+
 ### Permissions and stopping
 
 - **Microphone** and **Camera** are requested when those features are used.
-- **Screen Recording** enables screenshots, single-window snapshots and OCR. **Accessibility** enables UI inspection and reviewed input. You can request these in Settings. Reopen Voxling after changing access if macOS requires it.
+- **Screen Recording** and **Accessibility** together enable screenshots, single-window snapshots and OCR: Accessibility is how Voxling finds the password fields to cover. **Accessibility** also enables UI inspection and reviewed input. You can request these in Settings. Reopen Voxling after changing access if macOS requires it.
 - **Automation** is per application for document creation and Safari tabs. Denial should give an actionable error.
 - **Input Monitoring** is used only if global shortcuts are enabled. Control + Option + Space starts voice. Press Esc twice to stop. The passive listener does not suppress input to other apps. Disable it in Settings or quit Voxling.
 - In the window, use Stop or Esc. A blocked native dialog or image request may take time to return even when the result has been discarded. The optional floating orb, menu bar and live captions provide additional controls. Orb and shortcut settings reset when Voxling quits.
@@ -150,6 +172,7 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Keychain and billing | Save, replace, relaunch and remove test keys. Deny Keychain access. Verify there is no plaintext fallback. Check the cost record and both limits. |
 | Voxling key | When the service is online: paste a wrong key, then the right one. Check the plan, quit and start again: Voxling should be selected, with no Keychain question before you send something. Ask, talk, plan a job, make an image and a summary. Remove the key. |
 | Capture | Deny access, then allow it. Check Retina scaling, a secondary display, an occluded window and a closed target. Verify Voxling and unrelated windows stay out of the chosen snapshot. |
+| Covered passwords | With made-up passwords only. In Safari, Chrome, Firefox and a few ordinary apps open a sign-in form, share the screen, and look at the preview of the one-window snapshot: the field is grey and the rest is there. Show the password with the eye button. Scroll during a live conversation. Put a password manager in front, then half behind another window. Repeat on a Retina and on a second display. Take Accessibility away: no picture is taken. Open Mission Control during a live conversation. Note every window that turns grey for no reason, how long a picture takes with a large mailbox in front, and whether apps such as VS Code behave differently once Voxling has read their windows. |
 | Input | Reject and approve one benign click. Change focus, move the target or take over the mouse before dispatch. Check duplicate labels, secure fields and permission revocation. |
 | Productivity | Test macOS Automation denial, a missing app, installed iWork and Office versions, and localized Notes accounts. |
 | Jobs | Approve and refuse steps of a chain. Press Stop during a step. Check that "is open" matches what is on the screen, and that a missing app stops the job. |
@@ -167,6 +190,6 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 
 The table at the top lists what the Mac does not have. A successful simulated test run does not establish that a feature works on a real Mac.
 
-**What a GitHub Mac cannot show.** It has no microphone or loudspeaker, no permission for the screen, Accessibility or Input Monitoring, nobody to answer a permission prompt, no display for the orb, no signed-in Safari, calendar or mail, and no Gatekeeper check of a downloaded app. Those are the rows of the checklist above.
+**What a GitHub Mac cannot show.** It has no microphone or loudspeaker, no permission for Input Monitoring, nobody to answer a permission prompt, no Retina or second display, no signed-in Safari, calendar or mail, and no Gatekeeper check of a downloaded app. Those are the rows of the checklist above.
 
-[One workflow](../.github/workflows/macos-tests.yml) runs the whole test suite on an Apple Silicon and an Intel Mac. [The other](../.github/workflows/macos.yml) builds and checks a disk image on each and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.
+[One workflow](../.github/workflows/macos-tests.yml) runs the whole test suite on an Apple Silicon and an Intel Mac, and checks on the screen of each that made-up passwords are covered. [The other](../.github/workflows/macos.yml) builds and checks a disk image on each and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.

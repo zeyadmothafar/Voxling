@@ -13,6 +13,46 @@ updated.
 
 ---
 
+## 2026-12-27: The Mac preview sent password fields, password managers and banking apps as they looked
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for the next version. Checked on GitHub's Macs with real windows; nobody has used it in daily work yet.
+
+**Seen.** The audit of 26 December (MAC-C1): on Windows a picture of the screen has password fields, password managers and banking apps
+painted over. The Mac app sent the main display and a chosen window with everything on them.
+
+**Why.** The Windows mask reads windows through UI Automation and is part of `voxling.win`, which the Mac app does not contain. The Mac's
+capture had nothing in its place.
+
+**What changed.**
+- `mac/screen_mask.py` is new. `MacCapture._snapshot`, the only function of the Mac app that takes a picture of the screen, takes it through
+  `ScreenMask.around`. The typed question, the live conversation, the one-window snapshot and Find on screen all end there.
+- Covered: secure text fields and fields that say they hold a secret, in every window that shows; whole windows of password managers,
+  banking and wallet apps and macOS's own password questions, in front or behind; the pages of banks and password sites in a browser.
+- The safe side: without Accessibility there is no picture, and Voxling says why. A window that could not be read whole within the time is
+  covered whole. The windows are read before and after the picture. When something moved, the picture is taken again, and in the end the
+  windows that changed are covered.
+- Shared with Windows, moved without a change so that there is one set of rules: the words for secret fields (`core/secret_fields.py`, from
+  `win/uia.py`), the painting (`core/paint.py`, from `win/capture.py`) and the rule for bank and password sites (`vault_or_money_host`, split
+  off `private_host` in `skills/app_rules.py`).
+- The Mac covers a password manager that is in front whole. Windows covers only its secret fields then, and all of it when it is behind.
+- Found in a review, and changed: a browser is known by its files, not only by a list; the pages of password managers' extensions and the
+  browser's own passwords are covered; a see-through terminal, or a window that keeps itself out of pictures, no longer counts as hiding
+  what is behind it; one late picture no longer ends sharing in a live conversation.
+- Found on GitHub's Macs, and changed: a browser that does not answer the first time is asked again; the browser is asked for the text
+  fields of its page in one question, because 5,600 controls one by one took up to 3 seconds; Safari's Start Page is known by its name;
+  the page around a dialog of its own is covered in Safari, which tells nothing about it then; the first page of a browser has to say the
+  same twice, because a login in a frame can come later;
+  Firefox told wrong places at first and is covered whole.
+
+**Not covered.** Secrets in ordinary text, images and menus, fields that do not say what they are, Mission Control's small
+pictures, and apps and banks on none of the lists.
+
+**Tests.** `tests/test_mac_screen_mask.py` (stand-ins for the window list, Accessibility and the screen), `tests/test_mac_app.py`,
+`tests/test_mac_capture.py`. `tests/test_mac_real_screen.py` runs on GitHub's
+Macs in a job of its own: a window of another app, Safari, Chrome and Edge show made-up passwords, and the pixels of a real picture are
+checked. The document said that these machines do not allow the screen and Accessibility; they do.
+
+---
+
 ## 2026-12-27: The Mac preview brought up to 0.6.5, and which Safari tabs it looks at
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `d7affae`, version 0.6.5, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.

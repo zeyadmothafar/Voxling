@@ -237,6 +237,8 @@ def mac(monkeypatch):
     monkeypatch.setattr(capture, "_capture_modules", lambda: (
         SimpleNamespace(CFDataCreateMutable=lambda *_: bytearray()), SimpleNamespace(autorelease_pool=nullcontext), kit))
     monkeypatch.setattr(screen_mask, "_WARM_PAUSES", (0, 0))
+    monkeypatch.setattr(screen_mask, "_FIRST_PAGE_S", 0)
+    monkeypatch.setattr(screen_mask, "_SETTLE_S", 0)
     mac.app(WORD, "Microsoft Word", "com.microsoft.Word")
     mac.app(VAULT, "1Password", "com.1password.1password")
     mac.app(SAFARI, "Safari", "com.apple.Safari")
@@ -410,6 +412,25 @@ def test_a_page_is_read_the_same_with_and_without_the_browsers_search(mac, searc
     assert not covered(frame, 200, 315) and not covered(frame, 550, 300) and not covered(frame, 350, 400)
 
 
+def test_a_frame_that_comes_after_the_first_page_is_waited_for(mac, monkeypatch):
+    frame = Node("AXWebArea", (100, 200, 300, 50), password((100, 200, 200, 30)), AXURL="https://login.example.com/")
+    page = Node("AXWebArea", (0, 80, 800, 420), text(), AXURL="https://example.com/")
+    mac.window(SAFARI, (0, 0, 800, 500), text(), page)
+    monkeypatch.setattr(screen_mask.time, "sleep", lambda _: frame in page.attributes["AXChildren"] or
+                        page.attributes["AXChildren"].append(frame))
+    look = screen_mask.ScreenMask().look(MAIN.rect)
+    assert look.windows[0][2:] == (((100, 200, 200, 30),), False)
+
+
+def test_what_lies_behind_a_dialog_of_the_page_is_covered(mac):
+    """Safari then tells about the dialog only."""
+    dialog = Node("AXGroup", (300, 200, 200, 150), text(), AXSubrole="AXApplicationDialog")
+    mac.window(SAFARI, (0, 0, 800, 500), text(), Node("AXWebArea", (0, 80, 800, 420), dialog, AXURL="https://example.com/"))
+    frame = grab()
+    assert covered(frame, 100, 200) and covered(frame, 700, 450)
+    assert not covered(frame, 400, 275) and not covered(frame, 400, 40)
+
+
 def test_firefox_is_covered_whole(mac):
     mac.app(OTHER, "Firefox", "org.mozilla.firefox")
     mac.window(OTHER, (100, 100, 300, 200), text(), Node("AXWebArea", (100, 140, 300, 160), text(), AXURL="https://example.com/"))
@@ -433,7 +454,7 @@ def test_a_see_through_terminal_and_a_window_that_is_in_no_picture_hide_nothing(
 
 
 def test_safaris_start_page_is_no_web_page_to_wait_for(mac, monkeypatch):
-    monkeypatch.setattr(screen_mask.time, "sleep", lambda _: pytest.fail("there is no page to wait for"))
+    monkeypatch.setattr(screen_mask, "_WARM_PAUSES", ("there is no page to wait for",))
     mac.window(SAFARI, (0, 0, 800, 500), text(), Node("AXList", AXIdentifier="StartPageCollectionView"))
     assert untouched(grab())
 
@@ -577,7 +598,8 @@ def test_a_page_that_is_built_only_when_asked_for_is_waited_for(mac, monkeypatch
     page = Node("AXWebArea", (0, 80, 800, 420), text(), password((100, 200, 200, 30)), AXURL="https://example.com/")
     mac.app(SAFARI, "Google Chrome", "com.google.Chrome")
     _, window = mac.window(SAFARI, (0, 0, 800, 500), text())
-    monkeypatch.setattr(screen_mask.time, "sleep", lambda _: window.attributes["AXChildren"].append(page))
+    monkeypatch.setattr(screen_mask.time, "sleep", lambda _: page in window.attributes["AXChildren"] or
+                        window.attributes["AXChildren"].append(page))
     frame = grab()
     assert ("AXManualAccessibility", True) in mac.set
     assert covered(frame, 200, 215) and not covered(frame, 400, 400)

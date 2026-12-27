@@ -19,9 +19,13 @@ draft releases only.
   pages in Word, Safari tabs and pages to Word, in five languages, with a Gemini,
   OpenAI or Voxling key. A cough does not end an answer there either. It does
   less than the Windows version, and nobody has tried this version on a real Mac
-  yet. It does not paint over password fields, password managers or banking apps
-  in pictures of the screen: close them before you share the screen.
-  `docs/macos-preview.md` lists what works.
+  yet. `docs/macos-preview.md` lists what works.
+- **The Mac preview covers passwords in pictures of the screen.** Password fields,
+  password managers and banking apps are painted over before a picture goes to an
+  AI model, as on Windows, and on the Mac the pages of banks and password sites
+  too. A window Voxling cannot check is covered whole, and Firefox always is.
+  Sharing the screen on a Mac now needs the Accessibility permission as well:
+  without it no picture is taken. Checked on GitHub's Macs, not in daily use yet.
 
 ## [0.6.5] - 2026-12-27
 

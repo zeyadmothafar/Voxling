@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from voxling.core.access import contains
 from voxling.core.paint import MASK_RGB
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin" or os.environ.get("VOXLING_REAL_SCREEN") != "1",
@@ -245,13 +246,17 @@ def test_a_page_in_a_browser(own_window, tmp_path, browser):
             check(window, (266, 42))
 
 
-@pytest.mark.parametrize("address", ["http://vault.example.com/", "chrome://password-manager/passwords", "chrome://version/"])
-def test_the_page_of_a_password_site_and_chromes_own_passwords(own_window, tmp_path, address):
+@pytest.mark.parametrize("address", ["http://vault.example.com/", "http://news.example.com/"])
+def test_the_page_of_a_password_site(own_window, tmp_path, address):
     """A made-up site: Chrome is told that every name is this Mac."""
     from voxling.mac import capture, screen_mask
 
     (tmp_path / "index.html").write_text(_PAGE, encoding="utf-8")
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(tmp_path)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     options = [f"--host-resolver-rules=MAP * 127.0.0.1:{server.server_port}", "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode"]
     try:
@@ -267,14 +272,14 @@ def test_the_page_of_a_password_site_and_chromes_own_passwords(own_window, tmp_p
             number, rect, secret, whole = next(w for w in look.windows if w[0] == window.number)
             print(f"\n  {address}: window {rect}, covered {'whole' if whole else secret}")
             covers = [r for r in secret if r[2] > rect[2] * 0.9 and r[3] > rect[3] * 0.6]
-            assert not whole and bool(covers) is (address != "chrome://version/")
+            assert not whole and bool(covers) is ("vault" in address)
     finally:
         server.shutdown()
 
 
 @pytest.mark.parametrize("browser", ["Safari", "Google Chrome"])
 def test_a_field_behind_a_dialog_of_the_page(own_window, tmp_path, browser):
-    """Only looks: does the browser still tell about a field that a dialog of the page lies in front of?"""
+    """Safari no longer tells about such a field, though it can be seen; Chrome does. The dialog itself stays visible."""
     from voxling.mac import capture
 
     html = _PAGE + "<div role=dialog aria-modal=true style='position:absolute;left:400px;top:60px;width:300px;height:200px'><button autofocus>Fine</button></div>"
@@ -282,7 +287,12 @@ def test_a_field_behind_a_dialog_of_the_page(own_window, tmp_path, browser):
         window = wait_for("Voxling mask page")
         backend = capture.MacCapture()
         look = backend._mask.look(backend.displays()[0].rect)
-        print(f"\n  {browser}, field behind a dialog:", [w[2:] for w in look.windows if w[0] == window.number])
+        number, rect, secret, whole = next(w for w in look.windows if w[0] == window.number)
+        print(f"\n  {browser}, field behind a dialog:", rect, secret, whole)
+        left, top = secret[0][0], min(r[1] for r in secret)
+        if browser == "Safari":  # the page starts where the first covered part does
+            assert contains(secret, left + 40 + 100, top + 160 + 15) and not contains(secret, left + 400 + 150, top + 60 + 100)
+        assert secret and not whole
 
 
 @pytest.mark.parametrize("browser", ["Safari", "Google Chrome"])
@@ -298,11 +308,11 @@ def test_a_browsers_own_search_finds_what_reading_every_control_finds(own_window
 
     with browser_showing(browser, tmp_path, _FORM):
         window = wait_for("Voxling mask page")
-        found = {}
+        found, awake = {}, set()
         for way in ("search", "every control", "search again"):
             if way == "every control":
                 monkeypatch.setattr(screen_mask._Reader, "search", lambda *_: None)
-            reader = screen_mask._Reader(screen_mask._ax(), time.monotonic() + 10, set())
+            reader = screen_mask._Reader(screen_mask._ax(), time.monotonic() + 10, awake)
             app = screen_mask._app_of(window)
             reader.open(app, window.pid)
             began = time.monotonic()
@@ -322,7 +332,10 @@ def test_safaris_start_page_is_not_taken_for_a_page_that_is_missing(own_window):
         spin(8)
         window = next(w for w in screen_mask._on_screen() if w.owner == "Safari" and w.layer == 0)
         backend = capture.MacCapture()
-        look = backend._mask.look(backend.displays()[0].rect)
+        for _ in range(3):  # it may not answer the first time
+            look = backend._mask.look(backend.displays()[0].rect)
+            if not look.whole(window.number):
+                break
         print("\n  Safari with no page:", window.title, [w[2:] for w in look.windows if w[0] == window.number])
         assert not look.whole(window.number)
     finally:

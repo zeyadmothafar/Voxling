@@ -56,6 +56,7 @@ _CORNER = 26  # a window's corners are round: what is behind them shows
 _MAX_PIECES = 96
 _WARM_PAUSES = (0.1, 0.15, 0.25)  # a browser builds its page for Accessibility once somebody asks
 _SETTLE_S = 0.1  # browsers tell Accessibility a little late where a field has scrolled to
+_FIRST_PAGE_S = 0.25  # a browser asked for the first time tells about a frame in its page after the page itself
 _PAGE_SIZE = (200, 100)  # a page smaller than this may be empty
 _ALL_OF_IT = 0.9  # a window that hides this much of the screen and cannot be checked: no picture at all
 
@@ -126,6 +127,7 @@ _LEAVES = frozenset({"AXStaticText", "AXImage", "AXButton", "AXCheckBox", "AXRad
                      "AXBusyIndicator", "AXColumn"})  # (a table's columns hold the cells its rows hold)
 _BLANK_ROLES = frozenset({"AXGroup", "AXUnknown", "AXSplitGroup", "AXScrollArea", "AXLayoutArea", "AXScrollBar"})
 _TITLE_BUTTONS = frozenset({"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"})
+_PAGE_DIALOGS = frozenset({"AXApplicationDialog", "AXApplicationAlertDialog"})
 _ROWS = frozenset({"AXTable", "AXOutline", "AXBrowser", "AXList"})
 _ON_TOP = frozenset({"AXSheet", "AXPopover", "AXDrawer", "AXDialog", "AXWindow", "AXSystemDialog"})
 _NOTHING_THERE = frozenset({-25205, -25208, -25212})  # not supported, not implemented, no value: an answer, not a failure
@@ -440,7 +442,14 @@ class _Reader:
                     raise
                 walk = _Walk()  # a browser asked for the first time may not answer yet
             if walk.content and not walk.empty_page and (walk.pages or not needs_page):
-                if walk.pages:
+                if walk.pages and pid not in self.awake:
+                    while True:  # until it says the same twice
+                        if time.monotonic() + _FIRST_PAGE_S >= self.deadline:
+                            raise _Unread
+                        time.sleep(_FIRST_PAGE_S)
+                        first, walk = walk, self._walk(top, app.pages)
+                        if (sorted(first.secret), first.pages) == (sorted(walk.secret), walk.pages):
+                            break
                     self.awake.add(pid)
                 return walk
             if not app.pages or pid in self.awake or pause is None or time.monotonic() + pause >= self.deadline:
@@ -483,6 +492,11 @@ class _Reader:
                 if not kids and not inside and address != "about:blank":  # (an empty frame in a page is ordinary)
                     size = (self.rect(element) or (0, 0, 0, 0))[2:]
                     walk.empty_page |= size[0] > _PAGE_SIZE[0] and size[1] > _PAGE_SIZE[1]
+                dialogs = self._only_dialogs(kids)
+                if dialogs:
+                    # Safari tells nothing about what a dialog of the page lies in front of, though it can be seen.
+                    place = self.rect(element)
+                    walk.secret += _showing([place], dialogs) if place is not None else []
                 fields = self.search(element, "AXTextFieldSearchKey") if kids else None
                 frames = self.search(element, "AXFrameSearchKey") if fields is not None else None
                 if frames is not None:
@@ -508,6 +522,16 @@ class _Reader:
         if role in _FIELDS and not isinstance(subrole, str):
             subrole = self.value(element, "AXSubrole")  # none, or no answer? only a password field has to say so
         return role in _SECURE or subrole in _SECURE or role in _FIELDS and self._names_secret(element)
+
+    def _only_dialogs(self, kids: list) -> list[Rect]:
+        """The places of the dialogs when a page tells about nothing else."""
+        places = []
+        for kid in kids if len(kids) <= 3 else ():
+            self._ask(kid)
+            if self.value(kid, "AXSubrole") not in _PAGE_DIALOGS:
+                return []
+            self._add(places, kid)
+        return places
 
     def search(self, page: Any, key: str) -> list | None:
         """Everything of one kind on a web page, in one question (as VoiceOver asks it). None: this browser has no such
@@ -586,8 +610,7 @@ class ScreenMask:
             before = self.look(region, only)
         while True:
             picture = take()
-            if before.paint:
-                time.sleep(_SETTLE_S)
+            time.sleep(_SETTLE_S)
             after = self.look(region, only)
             if before.windows == after.windows:
                 break

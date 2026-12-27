@@ -409,10 +409,10 @@ Details: [docs/connections.md](docs/connections.md).
   stops.
 - **It asks first** before sending, deleting, paying, entering passwords or
   changing system settings. No answer means no.
-- **Password fields are never read** on Windows. **The Mac preview does not
-  paint over password fields, password managers or banking apps yet:** a picture
-  of the screen shows them as they are. On a Mac, close anything sensitive
-  before you share the screen.
+- **Password fields are never read** on Windows. Pictures of the
+  screen have password fields, password managers and banking apps painted over, on
+  Windows and in the Mac preview. On a Mac this is new: still close anything
+  sensitive before you share the screen.
 - **Windows running as administrator are refused**, not half-controlled.
 - **No telemetry.** Voxling collects nothing about how you use it: no usage
   statistics and no crash reports. With your own key or a model on your PC,
