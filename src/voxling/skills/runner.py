@@ -47,7 +47,8 @@ from ..core import addresses, save_place
 from ..core.text import N_, fmt, join
 from . import chart_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
-from .counted import EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, rest_of_sentence, spread
+from .counted import (EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, names_one_file, one_or_each, rest_of_sentence,
+                      spread)
 
 log = logging.getLogger("voxling.skills.runner")
 
@@ -677,6 +678,13 @@ def _counts_now(before: "DraftTracker", new: "DraftTracker") -> tuple[dict[str, 
         both = f"{before.request.rstrip(' .,;')} {new.request}"
         how = spread(both)
         asked = {**items_asked(both), **asked} if how.kind == EACH else asked
+    elif how.kind == OPEN and before.spread.loose:  # "each in a document" was only worked out: "save it as Tech news", "all in one"
+        said = one_or_each(new.request)
+        if said:
+            how = Spread(said)
+        elif names_one_file(new.request):
+            later = spread(f"{before.request.rstrip(' .,;')} , {new.request}")
+            how = later if later.kind == ONE else how
     elif how.kind == EACH and "documents" not in asked:  # "no, a separate one for each"
         n = before.asked.get("documents") or max(before.asked.values(), default=0)
         asked = {**asked, "documents": n} if n else asked
@@ -1392,11 +1400,16 @@ class SkillRunner:
         texts = "office.word_many once, with documents: one {title, paragraphs} for each item"
         call = (f"web.articles_to_docs with count {n} (it reads the pages, writes the summaries and makes every document), or {texts}"
                 if stories and holds < n else texts + (", with the texts you have just written" if holds >= n else ""))
+        ask = ""
+        if how.loose and not again:  # nobody said "separate": the way out, so a wrong count can't end the job
+            ask = (f" The user did not say \"separate\": the {n} was worked out from \"each\". If their words ask for ONE document, do not send "
+                   f"this again: ask them \"One Word document with all {n}, or a separate one for each?\" and nothing else. Their answer decides, "
+                   "and then this call is accepted for one.")
         log.info("skill %s: not made: %d documents are asked for, one for each, and this one holds %s", name, n,
                  f"{holds} of them" if again == "" else "as many parts")
         return self._result(name, "-", REFUSED, SkillResult(
             False, f"Not made, and nothing changed: the user asked for {n} Word documents, one for each, and this puts "
-            f"{holds} of them in one. Make all {n} now: {call}.{again}", {"one_each": True, "asked": n, "holds": holds},
+            f"{holds} of them in one. Make all {n} now: {call}.{again}{ask}", {"one_each": True, "asked": n, "holds": holds},
             error=SEVERAL_IN_ONE))
 
     def _count_note(self, name: Any, out: dict, args: Any = None) -> None:

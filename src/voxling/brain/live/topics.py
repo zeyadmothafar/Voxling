@@ -75,7 +75,7 @@ CODE_EDITOR = (
     "replace a file, ask the user.")
 WEB_READ = (
     "- Web pages and articles are read with web.read, several in one call: urls (their addresses) or tabs true (the "
-    "pages open in the browser). Never select all and copy a page, and never read the clipboard for it. \"Summarise "
+    "tabs this job opened, or the user's own when they ask about their open tabs). Never select all and copy a page, and never read the clipboard for it. \"Summarise "
     "each article and put each in its own document\" is two calls: web.read for all of them, then office.word_many "
     "once, with one {title, paragraphs} per article in the user's language (never office.word_new one by one). When "
     "fewer articles are open than the user asked for, open them first with web.open, then web.read their addresses. A "
@@ -95,8 +95,8 @@ ARTICLES = (
     "yourself. only_read true when the user asked only to open or read them. Only when its result asks for it, write "
     "one summary per page it lists and call it again with documents (one {title, paragraphs} per page, in order) and "
     "the same count. To open or read the articles on a page any other way, get their addresses with "
-    "web.links first (kind articles, count). If web.read cannot read a page, read it from its open tab (web.read tabs "
-    "true), then tell the user which ones failed, by headline. A result with count_check says how many were asked and "
+    "web.links first (kind articles, count). If web.read cannot read a page, open it with web.open and call web.read "
+    "again with the same urls, then tell the user which ones failed, by headline. A result with count_check says how many were asked and "
     "how many made: when fewer were made, make the missing ones or tell the user, and never say all of them are done.")
 # Short and needed before the first web call (the full rule above comes with the web topic).
 NO_GUESSED_ADDRESSES = (

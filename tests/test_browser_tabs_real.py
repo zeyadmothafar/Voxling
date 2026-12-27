@@ -53,6 +53,9 @@ def test_several_pages_and_new_tabs_open_in_one_call_and_show_in_the_tab_strip(t
     assert sum("Voxling Tab Test" in t for t in pages["titles"]) == 3, result
     tabs = result["tabs"]
     assert tabs["verified"] is True and tabs["new_tabs"] == 2 and tabs["tabs_now"] == 6, result
+    # web.read's marks: the three pages' tabs, told from the one that was there before, and only those visited.
+    assert result["marks"] == 3 and result["read"] == ["p1.html", "p2.html", "p3.html"], result
+    assert result["not_visited"] >= 1 and result["front_again"], result
     again = result["again"]
     assert again["already_opened"] and again["launches"] == 0 and again["tabs_now"] == 6, result
 
@@ -134,6 +137,22 @@ def _inner(out: Path, key: str, exe: str) -> int:
                         already_opened=result.data.get("already_opened", False))
 
         report["pages"] = step({"urls": [f"{base}/p{n}.html" for n in (1, 2, 3)]})
+        from voxling.skills import web_read, web_tabs
+
+        noted = next(e for e in memory.values() if e.get("tab_urls"))
+        report["marks"] = len(noted["tab_marks"])
+        for _ in range(60):  # the pages loading
+            if sum("Voxling Tab Test" in t for t in web.TABS(key) or []) == 4:
+                break
+            time.sleep(0.5)
+        with web_read.UIA() as uia:
+            front = web_read.list_tabs(uia, web_tabs.Reach(web_tabs.NONE))
+            reach = web_tabs.reach(memory, "", time.monotonic())
+            listed = web_read.list_tabs(uia, reach)
+            report["read"] = [t.url.rpartition("/")[2] for t in listed if t.seen and t.url and reach.ours(t.mark, t.url)]
+            report["not_visited"] = sum(not t.seen for t in listed)
+            after = web_read.list_tabs(uia, web_tabs.Reach(web_tabs.NONE))
+            report["front_again"] = [t.title for t in front if t.front] == [t.title for t in after if t.front]
         report["tabs"] = step({"count": 2})
         report["again"] = step({"count": 2})  # "continue": everything is already open
         save()

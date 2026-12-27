@@ -31,7 +31,7 @@ from voxling.brain.live import done_claim
 from voxling.brain.live.base import LiveEvent
 from voxling.brain.live.session import _step_line
 from voxling.core.types import Element
-from voxling.skills import browsers, chains, office, web, web_links, web_read
+from voxling.skills import browsers, chains, office, web, web_links, web_read, web_tabs
 from voxling.skills.base import REGISTRY, SkillContext, load_all
 from voxling.skills.runner import ASKING, DONE, DraftTracker, SkillRunner, items_asked
 
@@ -381,7 +381,12 @@ def test_a_story_whose_tab_shows_another_address_is_read_from_that_tab_by_its_he
     monkeypatch.setattr(web_read, "is_local_address", lambda host: False)
     token = web_read.HINTS.set({f"{site}/refuse": ROW[2]})
     try:
-        out = web_read._read({"urls": [f"{site}/refuse"]}, SkillContext(settings=None))
+        alone = web_read._read({"urls": [f"{site}/refuse"]}, SkillContext(settings=None))
+        assert not alone.ok and browser.selected == []  # nothing says Voxling opened that tab: it is left alone
+        memory: dict = {"opened": {}}
+        web_tabs.note(memory["opened"], request="", kind=web_tabs.PAGES, urls=[f"{site}/refuse"], names_before=["Front"],
+                      marks=None, when=time.monotonic())
+        out = web_read._read({"urls": [f"{site}/refuse"]}, SkillContext(settings=None, opened_tabs=memory))
     finally:
         web_read.HINTS.reset(token)
     page = out.data["pages"][0]
@@ -717,7 +722,8 @@ def test_both_prompts_say_never_guess_an_address(which):
         assert ("get their addresses with web.links first (kind articles, count): never make up or guess an "
                 "article's address") in flat
     assert "web.articles_to_docs with count" in flat
-    assert "read it from its open tab (web.read tabs true), then tell the user which ones failed, by headline" in flat
+    assert ("open it with web.open and call web.read again with the same urls, then tell the user which ones failed, by "
+            "headline") in flat
     assert "count_check" in flat and "never say all of them are done" in flat
 
 

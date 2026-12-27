@@ -255,3 +255,102 @@ def test_a_generated_picture_can_open_in_paint(tmp_path, http, png, monkeypatch)
     result = generate(r, {"open_in": "paint"}, confirm=approve)
     assert result["status"] == "done" and result["data"]["opened"] and opened == [Path(result["data"]["path"])]
     assert not generate(r, {"prompt": "another", "path": r"Desktop\x.png"}, confirm=approve)["data"].get("opened")
+
+
+# --------------------------------------------------------------------------- with a Voxling key: pictures take turns
+
+VOXLING_KEY = "vox_" + "Test0000" * 5  # the shape of a Voxling key; it opens nothing
+
+
+class Service(httpx.AsyncBaseTransport):
+    """Voxling's service with room for so many pictures at once: any more are refused, as the real one does."""
+
+    def __init__(self, png, room=1, refuse=None):
+        self.answer = {"status": "completed", "steps": [{"type": "model_output", "content": [
+            {"type": "image", "mime_type": "image/png", "data": encode(png)}]}]}
+        self.room, self.refuse = room, refuse or (lambda n: "")  # refuse: a code for the n-th request, or ""
+        self.asked, self.made, self.now, self.most = [], [], 0, 0
+
+    async def handle_async_request(self, request):
+        assert request.headers["x-goog-api-key"] == VOXLING_KEY
+        prompt = json.loads(request.content)["input"]
+        self.asked.append(prompt)
+        code = self.refuse(len(self.asked)) or ("voxling_too_fast" if self.now >= self.room else "")
+        if code:
+            status = 429 if code == "voxling_too_fast" else 503 if code == "voxling_busy" else 402
+            return httpx.Response(status, headers={"retry-after": "0"}, json={"error": {"code": code, "message": "No.", "reason": "room"}})
+        self.now += 1
+        self.most = max(self.most, self.now)
+        await asyncio.sleep(0.02)
+        self.now -= 1
+        self.made.append(prompt)
+        return httpx.Response(200, json=self.answer)
+
+
+@pytest.fixture
+def five(tmp_path, monkeypatch):
+    """Ask for five pictures in one call, of a service like this."""
+    def ask(fake, **more):
+        monkeypatch.setattr(images, "new_client", lambda: httpx.AsyncClient(transport=fake))
+        monkeypatch.setattr(images, "WAITS_S", more.pop("waits", (0.01, 0.01, 0.01)))
+        r = runner(tmp_path, provider="gemini:chat", openai=None, gemini=VOXLING_KEY)
+        return generate(r, {"prompts": PICTURES, "aspect_ratio": "16:9"})
+    return ask
+
+
+PICTURES = [f"Slide picture {i}" for i in range(5)]
+
+
+@pytest.mark.parametrize("room", [1, 2, 8])
+def test_five_pictures_with_a_voxling_key_are_all_made_however_few_fit_at_once(five, png, room):
+    fake = Service(png, room)
+    result = five(fake)
+    assert result["status"] == "done" and "failed" not in result["data"], result["summary"]
+    assert len(set(result["data"]["paths"])) == 5 and all(Path(p).read_bytes() == png for p in result["data"]["paths"])
+    assert sorted(fake.made) == PICTURES, "each picture is made once"
+    assert fake.most == min(room, images.AT_ONCE)
+    assert len(fake.asked) == (6 if room == 1 else 5), "after one refusal they are made one at a time"
+
+
+def test_a_picture_waits_for_other_work_with_the_same_key(five, png):
+    fake = Service(png, refuse=lambda n: "voxling_too_fast" if n <= 3 else "")  # two at the start, and one more alone
+    result = five(fake)
+    assert "failed" not in result["data"] and sorted(fake.made) == PICTURES
+
+
+def test_it_gives_up_when_the_other_work_does_not_end_and_says_so_plainly(five, png):
+    fake = Service(png, refuse=lambda n: "voxling_too_fast" if fake.made else "")
+    result = five(fake)
+    assert result["ok"] and len(result["data"]["paths"]) == 1 and result["data"]["failed"] == 4
+    assert "Voxling is still busy with your other requests." in result["summary"] and "too many" not in result["summary"]
+    assert len(fake.asked) == 2 + 1 + 3, "the others are not each waited for as long again"
+
+    never = Service(png, room=0)
+    result = five(never)
+    assert not result["ok"] and "Voxling is still busy with your other requests." in result["error"] and not never.made
+
+
+@pytest.mark.parametrize("code,words", [
+    ("voxling_allowance_used", "There isn't enough of this month's Voxling allowance left to make a picture."),
+    ("voxling_first_days", "Voxling can't make more pictures in the first days of your plan.")])
+def test_what_would_refuse_every_picture_ends_the_batch(five, png, code, words):
+    fake = Service(png, refuse=lambda n: code if n > 2 else "", room=2)
+    result = five(fake)
+    assert len(result["data"]["paths"]) == 2 and result["data"]["failed"] == 3 and words in result["summary"]
+    assert len(fake.asked) <= 4 and "all of this month" not in result["summary"]
+
+
+def test_a_picture_that_may_have_counted_is_never_asked_for_again(five, png):
+    fake = Service(png, room=2, refuse=lambda n: "voxling_busy" if n == 2 else "")
+    result = five(fake)
+    assert len(result["data"]["paths"]) == 4 and result["data"]["failed"] == 1
+    assert len(fake.asked) == 5 and len(set(fake.asked)) == 5
+
+
+def test_a_slow_batch_reports_what_it_saved_before_the_runner_stops_it(five, png, monkeypatch):
+    assert images._SKILL.timeout_s >= images.START_WITHIN_S + sum(
+        (images._HTTP_TIMEOUT.connect, images._HTTP_TIMEOUT.read, images._HTTP_TIMEOUT.write, images._HTTP_TIMEOUT.pool))
+    monkeypatch.setattr(images, "START_WITHIN_S", 0.03)
+    result = five(Service(png))
+    assert result["ok"] and 1 <= len(result["data"]["paths"]) < 5
+    assert len(result["data"]["paths"]) + result["data"]["failed"] == 5 and "took too long" in result["summary"]

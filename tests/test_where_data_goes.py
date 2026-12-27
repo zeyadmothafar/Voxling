@@ -337,7 +337,7 @@ def test_an_open_tab_is_still_read_from_the_browser_in_on_this_pc_only(monkeypat
     text = "\n".join(f"Paragraph {i} of the story, long enough to be a real line of text on the page." for i in range(12))
     _show(monkeypatch, FakeBrowser([{"name": "Story", "url": PAGE, "text": text}]))
     private.start(local=True)
-    out = _skill("web.read", {"tabs": True})
+    out = _skill("web.read", {"tabs": True}, "summarise my open tabs")
     assert out.ok and out.data["pages"][0]["via"] == "browser" and "Paragraph 3" in out.data["pages"][0]["text"]
     assert web_read._RECENT == {} or PAGE not in web_read._RECENT
 
