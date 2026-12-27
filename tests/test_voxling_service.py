@@ -179,8 +179,19 @@ def test_every_refusal_has_the_same_plain_sentence(fake, code, name):
     with pytest.raises(Exception) as caught:
         run(calls[name](*views(fake.url)))
     said = getattr(caught.value, "message", "") or str(caught.value)
-    assert service.PROBLEMS[code][0] in said, said
+    # A picture needs more left than the rest does, so for a picture that is not "all used".
+    words = "There isn't enough of this month's Voxling allowance left to make a picture."
+    assert (words if (name, code) == ("picture", "voxling_allowance_used") else service.PROBLEMS[code][0]) in said, said
     assert not re.search(r"Google|Gemini|quota|billing|\b40[0-9]\b", said), said
+
+
+def test_other_work_still_going_on_is_not_called_too_many_requests():
+    body = {"error": {"code": "voxling_too_fast", "message": "No.", "reason": "room"}}
+    held = service.problem(body, 429)
+    assert service.sentence(held) == "Voxling is still busy with your other requests. Try again in a moment."
+    assert held.retryable and service.may_send_again(KEY, held), "it counted nothing, so it may be asked for again"
+    del body["error"]["reason"]  # really too many, or a service from before this
+    assert str(service.problem(body, 429)) == service.PROBLEMS["voxling_too_fast"][0]
 
 
 def test_the_voice_says_why_it_fell_back(fake):

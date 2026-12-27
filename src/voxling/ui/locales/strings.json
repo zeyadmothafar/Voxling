@@ -550,7 +550,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:257, src/voxling/voice/stt.py:284",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:259, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -4357,43 +4357,48 @@
     "note": "an error in a conversation"
   },
   {
+    "text": "Voxling is still busy with your other requests.",
+    "where": "src/voxling/core/service.py:256",
+    "note": "an error for a subscriber: other work with their key is going on"
+  },
+  {
     "text": "This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.",
-    "where": "src/voxling/core/service.py:255",
+    "where": "src/voxling/core/service.py:257",
     "note": "a Voxling key was pasted where another service's key goes; use the translations of \"Voxling key\" and \"Service\""
   },
   {
     "text": "Voxling could not reach its service.",
-    "where": "src/voxling/core/service.py:256",
+    "where": "src/voxling/core/service.py:258",
     "note": "an error for a subscriber: no connection"
   },
   {
     "text": "The rest opens on {when}.",
-    "where": "src/voxling/core/service.py:285",
+    "where": "src/voxling/core/service.py:287",
     "note": "the rest of the month's allowance, after the first days of a new plan; {when} is such as \"29 December 2026 at 15:05\" Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your plan ends on {when} and won't renew.",
-    "where": "src/voxling/core/service.py:290",
+    "where": "src/voxling/core/service.py:292",
     "note": "the user cancelled their subscription; {when} is such as \"29 December 2026 at 15:05\" Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "To keep it, open Settings > Your key and press Manage subscription.",
-    "where": "src/voxling/core/service.py:305",
+    "where": "src/voxling/core/service.py:310",
     "note": "A sentence shown on its own beside another one (a message and its hint). \"it\" is the user's plan, which they cancelled; \"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "We sent a link to the email address you subscribed with. It works for one hour.",
-    "where": "src/voxling/core/service.py:421",
+    "where": "src/voxling/core/service.py:427",
     "note": "after pressing \"Manage subscription\""
   },
   {
     "text": "The key is right, but your Voxling plan is not active. Manage subscription shows why.",
-    "where": "src/voxling/core/service.py:434",
+    "where": "src/voxling/core/service.py:440",
     "note": "\"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "It works. Your plan is {plan}.",
-    "where": "src/voxling/core/service.py:435",
+    "where": "src/voxling/core/service.py:441",
     "note": "the result of checking a Voxling key; {plan} is a plan's name, such as Plus Placeholders {plan} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5998,107 +6003,117 @@
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
-    "where": "src/voxling/skills/images.py:42"
-  },
-  {
-    "text": "An item already exists at the image path. Choose a different filename.",
-    "where": "src/voxling/skills/images.py:43"
-  },
-  {
-    "text": "Voxling could not save the image there. Check the folder and its permissions.",
-    "where": "src/voxling/skills/images.py:44"
-  },
-  {
-    "text": "The image service returned no usable PNG.",
     "where": "src/voxling/skills/images.py:45"
   },
   {
-    "text": "Remove private keys or numbers from the image prompt before sending it.",
+    "text": "An item already exists at the image path. Choose a different filename.",
     "where": "src/voxling/skills/images.py:46"
   },
   {
-    "text": "This conversation is private, so Voxling saves a picture only where you ask. Say where to save it, for example in your Pictures folder.",
+    "text": "Voxling could not save the image there. Check the folder and its permissions.",
     "where": "src/voxling/skills/images.py:47"
   },
   {
+    "text": "The pictures took too long, so Voxling did not start the rest.",
+    "where": "src/voxling/skills/images.py:48",
+    "note": "one of several pictures that were asked for together"
+  },
+  {
+    "text": "The image service returned no usable PNG.",
+    "where": "src/voxling/skills/images.py:49"
+  },
+  {
+    "text": "Remove private keys or numbers from the image prompt before sending it.",
+    "where": "src/voxling/skills/images.py:50"
+  },
+  {
+    "text": "This conversation is private, so Voxling saves a picture only where you ask. Say where to save it, for example in your Pictures folder.",
+    "where": "src/voxling/skills/images.py:51"
+  },
+  {
     "text": "Save a {provider} API key in Settings > Your key to generate images.",
-    "where": "src/voxling/skills/images.py:70",
+    "where": "src/voxling/skills/images.py:87",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Save a Gemini or OpenAI API key in Settings > Your key to generate images.",
-    "where": "src/voxling/skills/images.py:71"
+    "where": "src/voxling/skills/images.py:88"
   },
   {
     "text": "Choose Gemini or OpenAI for image generation.",
-    "where": "src/voxling/skills/images.py:80"
+    "where": "src/voxling/skills/images.py:97"
   },
   {
     "text": "Describe the image you want to generate.",
-    "where": "src/voxling/skills/images.py:110"
+    "where": "src/voxling/skills/images.py:127"
   },
   {
     "text": "At most {n} images can be made at once.",
-    "where": "src/voxling/skills/images.py:112",
+    "where": "src/voxling/skills/images.py:129",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Make {n} images with Voxling? They use some of this month's allowance. The first: \"{prompt}\"",
-    "where": "src/voxling/skills/images.py:186",
+    "where": "src/voxling/skills/images.py:203",
     "note": "Placeholders {n}, {prompt} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Make this image with Voxling? It uses some of this month's allowance. \"{prompt}\"",
-    "where": "src/voxling/skills/images.py:189",
+    "where": "src/voxling/skills/images.py:206",
     "note": "Placeholders {prompt} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Make {n} images with {provider}? Image generation may use paid API credit. The first: \"{prompt}\"",
-    "where": "src/voxling/skills/images.py:192",
+    "where": "src/voxling/skills/images.py:209",
     "note": "Placeholders {n}, {prompt}, {provider} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Send this image prompt to {provider}? Image generation may use paid API credit. \"{prompt}\"",
-    "where": "src/voxling/skills/images.py:195",
+    "where": "src/voxling/skills/images.py:212",
     "note": "Placeholders {prompt}, {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling can't make more pictures in the first days of your plan.",
-    "where": "src/voxling/skills/images.py:212",
+    "where": "src/voxling/skills/images.py:230",
     "note": "A sentence shown on its own beside another one (a message and its hint). a new subscription, whose first days allow only a part of the month"
   },
   {
+    "text": "There isn't enough of this month's Voxling allowance left to make a picture.",
+    "where": "src/voxling/skills/images.py:232",
+    "note": "A sentence shown on its own beside another one (a message and its hint). an error for a subscriber"
+  },
+  {
     "text": "{provider} denied image access. Check your API key and project permissions.",
-    "where": "src/voxling/skills/images.py:217",
+    "where": "src/voxling/skills/images.py:238",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} is out of quota or credit. Check your API plan and billing.",
-    "where": "src/voxling/skills/images.py:219",
+    "where": "src/voxling/skills/images.py:240",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The {provider} image model is unavailable to this API key.",
-    "where": "src/voxling/skills/images.py:221",
+    "where": "src/voxling/skills/images.py:242",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} declined the image request. Try revising the prompt.",
-    "where": "src/voxling/skills/images.py:223",
+    "where": "src/voxling/skills/images.py:244",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} could not complete image generation (HTTP {status}).",
-    "where": "src/voxling/skills/images.py:224",
+    "where": "src/voxling/skills/images.py:245",
     "note": "Placeholders {provider}, {status} are filled in by Voxling: keep them, you may move them. {status} is a number (an error code)."
   },
   {
     "text": "The image service took too long to respond. Check before requesting another image.",
-    "where": "src/voxling/skills/images.py:273"
+    "where": "src/voxling/skills/images.py:295"
   },
   {
     "text": "Voxling lost its connection to the image service. Check before requesting another image.",
-    "where": "src/voxling/skills/images.py:275"
+    "where": "src/voxling/skills/images.py:297"
   },
   {
     "text": "Windows did not say what is playing.",

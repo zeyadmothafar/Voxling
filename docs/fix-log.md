@@ -13,6 +13,23 @@ updated.
 
 ---
 
+## 2026-12-27: A deck with five pictures stopped after one, with a Voxling key
+Status: Fixed on its branch, not merged. Tested with a stand-in for the service; not tried with a real key.
+
+**Seen.** On a new plan, a request for a slide deck with five pictures saved one picture. The other four came back as "Voxling got too
+many requests at once", and the job stopped to ask whether to try again. Nothing else was running.
+
+**Why.** Voxling asked for all five at the same moment. On a new or nearly used-up plan the service may accept only one or two pictures
+until those are done, and it refused the others. The app took that for a failure and did not ask again. Waiting alone would not have been
+enough: five pictures in turn can take longer than the 180 seconds a step could run, and then none of the saved ones is reported.
+
+**Changed.** With a Voxling key at most two pictures are made at a time, and one at a time after a refusal. When nothing of its own is being
+made, Voxling waits and asks again, four times at most, for about half a minute in all. Only a refusal that surely counted nothing is asked
+again. A refusal that holds for every picture (the allowance, the key) ends the batch at once. No picture is begun after four minutes, and
+the step may run long enough to report what was saved. When other work keeps the key busy, the words now say that, and too little allowance
+for a picture is no longer called "all used". With a key of one's own nothing changes: all are made at once. Tests:
+`tests/test_skills_images.py`, `tests/test_voxling_service.py`.
+
 ## 2026-12-27: A cancelled plan still said "Resets on ..."
 Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
 

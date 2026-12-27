@@ -252,6 +252,8 @@ PROBLEMS_LIVE: dict[str, tuple[str, str, str, bool]] = {
     "voxling_ended": (
         N_("The conversation ended unexpectedly."), N_("Start the conversation again."), "policy", False),  # tr: an error in a conversation
 }
+# ``voxling_too_fast`` with the reason "room": not too many requests, but other work with the key has to finish first.
+BUSY_KEY = N_("Voxling is still busy with your other requests.")  # tr: an error for a subscriber: other work with their key is going on
 MISPLACED = N_("This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.")  # tr: a Voxling key was pasted where another service's key goes; use the translations of "Voxling key" and "Service"
 UNREACHABLE = (N_("Voxling could not reach its service."),  # tr: an error for a subscriber: no connection
                N_("Check your internet connection and try again."))
@@ -290,10 +292,13 @@ def plan_ends(ends_at: datetime) -> str:
     return fmt("Your plan ends on {when} and won't renew.", when=moment_words(ends_at.replace(second=0, microsecond=0)))  # tr: the user cancelled their subscription; {when} is such as "29 December 2026 at 15:05"
 
 
-def error(code: str, *, status: int | None = None, opens_at: datetime | None = None) -> ProviderError:
+def error(code: str, *, status: int | None = None, opens_at: datetime | None = None, reason: str = "") -> ProviderError:
     """The plain sentence for one of the service's codes. ``opens_at``: when the rest of the month opens, if the service
-    said it with ``voxling_first_days``; else it is taken from the plan's state the app holds."""
+    said it with ``voxling_first_days``; else it is taken from the plan's state the app holds. ``reason``: "room" with
+    ``voxling_too_fast`` (``BUSY_KEY``)."""
     message, hint, kind, again = PROBLEMS.get(code) or PROBLEMS_LIVE[code]
+    if code == "voxling_too_fast" and reason == "room":
+        message = BUSY_KEY
     if code == "voxling_first_days":
         held = subscription.subscription().cached()
         first = held.held_back() if held is not None else None
@@ -314,7 +319,8 @@ def error(code: str, *, status: int | None = None, opens_at: datetime | None = N
 def problem(body: Any, status: int | None = None) -> ProviderError | None:
     """The error in an answer of the service; None when the answer is not the service's own refusal."""
     said = _refusal(body)
-    return error(str(said["code"]), status=status, opens_at=subscription.moment(said.get("opens_at"))) if said else None
+    return error(str(said["code"]), status=status, opens_at=subscription.moment(said.get("opens_at")),
+                 reason=str(said.get("reason") or "")) if said else None
 
 
 def may_send_again(key: Any, err: BaseException | None = None, code: str = "") -> bool:
