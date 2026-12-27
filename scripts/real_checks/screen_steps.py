@@ -526,6 +526,11 @@ class Front:
     def window_at(self, x: int, y: int) -> Any:
         return self.real.window_at(x, y)
 
+    def what_opens(self, window: Any, how: str, texts: tuple[str, ...]) -> Any:
+        """Is the row that a step opens a folder, a document or a program? Without this the gate can't tell and asks, which it
+        does not do for a user's folder (second real run, 27 Dec 2026). It only reads, and only the check's own window."""
+        return self.real.what_opens(window, how, texts) if self.guard.ours(int(getattr(window, "hwnd", 0) or 0)) else None
+
     def activate(self, hwnd: int) -> bool:
         return self.guard.win.front() == hwnd
 
@@ -535,9 +540,11 @@ class Quiet:
 
     def __init__(self) -> None:
         self.questions = 0
+        self.about: list[str] = []  # what kind of question: never its words
 
-    async def confirm(self, _request: dict) -> bool:
+    async def confirm(self, request: dict) -> bool:
         self.questions += 1
+        self.about.append(f"{request.get('kind') or '?'}: {request.get('risk') or '?'}")
         return False
 
     def __getattr__(self, _name: str) -> Any:
@@ -747,7 +754,7 @@ class Check:
             state = "stopped"
         return {"state": state, "why": guard.stopped, "as_asked": state == "done", "steps": steps, "replies": walk.replies,
                 "scrolls": walk.scrolls, "seconds": {k: round(v, 2) for k, v in worker.spent.items()},
-                "read_s": [round(r, 3) for r in hands.reads], "controls": hands.sizes, "questions": quiet.questions,
+                "read_s": [round(r, 3) for r in hands.reads], "controls": hands.sizes, "questions": quiet.questions, "asked_about": quiet.about,
                 "refused": dict(guard.refused), "wanted_the_mouse": nohands.refused}
 
     def shut(self, name: str, hwnd: int, real: Any) -> None:

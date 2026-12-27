@@ -98,6 +98,7 @@ DRAG_STEP_PX = 14
 DRAG_PAUSE_S = 0.016
 DRAG_SLOW_SHARE = 0.2  # the last part of a drag goes slower, like a hand landing
 CONTROLS_LISTED = 40
+MORE_LISTED = 40  # ... and of those past them, for the screen model only: a calculator has 58, and its "=" came last (27 Dec 2026)
 SNAPSHOT_LIMIT = 160
 GRID = 12  # more controls than this of one kind and size are a grid (a small month's days, a palette): listed last
 NEW_LISTED = 8  # controls that came up with a step, told to the model
@@ -603,9 +604,13 @@ class ScreenWorker:
         return f"{round(x)},{round(y)}"
 
     def controls(self, shot: Shot) -> tuple[str, dict[str, Element]]:
+        return self._lines(shot, self._rows(shot)[:CONTROLS_LISTED])
+
+    def _rows(self, shot: Shot) -> list[Element]:
+        """The window's controls that a step can be about, those that matter most first."""
         table = shot.table
         if table is None:
-            return "", {}
+            return []
         rows = []
         for e in table.elements:
             if e.secure or not e.enabled:
@@ -625,9 +630,11 @@ class ScreenWorker:
                 rank = 9
             return rank, _ROLE_ORDER.get(e.role, 6), e.rect[1], e.rect[0]
 
-        rows.sort(key=order)
+        return sorted(rows, key=order)
+
+    def _lines(self, shot: Shot, rows: list[Element]) -> tuple[str, dict[str, Element]]:
         lines, ids = [], {}
-        for e in rows[:CONTROLS_LISTED]:
+        for e in rows:
             cid = f"c{e.n}"
             ids[cid] = e
             name = one_line(e.name)[:60]
@@ -1010,21 +1017,25 @@ class ScreenWorker:
     # ------------------------------------------------------------ a control that is elsewhere, or an app that is slow
 
     async def _named(self, shot: Shot, ids: dict[str, Element]) -> tuple[str, dict[str, Element]]:
-        """The controls the job names that the list leaves out, as more lines for the screen model: scrolled out of
-        view, or far down a long list. Without them the model scrolls and looks, a reply each time."""
+        """What the list leaves out, as more lines for the screen model: the next controls of a window with many, and
+        those the job names that are scrolled out of view or far down a long list. Without them the model goes by the
+        picture alone, or scrolls and looks, a reply each time."""
         self._hidden = frozenset()
         find, table = getattr(self.elements, "named", None), shot.table
-        rest = "(The window has more controls than are listed here: look at the picture for them.)" \
-            if table is not None and (table.truncated or len(ids) >= CONTROLS_LISTED) else ""
+        rows = self._rows(shot)
+        end = CONTROLS_LISTED + MORE_LISTED
+        rest, past = self._lines(shot, rows[CONTROLS_LISTED:end])
+        if table is not None and (table.truncated or len(rows) > end):
+            rest += ("\n" if rest else "") + "(The window has more controls than are listed here: look at the picture for them.)"
         if not callable(find) or table is None or shot.window is None or not self._job_words:
-            return rest, {}
+            return rest, past
         words = sorted(self._job_words, key=lambda w: (-len(w), w))[:NAMED_WORDS]
         try:
             with self._timed("look"):
                 found = await look(find, shot.frame, shot.window.hwnd, words, limit_s=NAMED_S, name="named")
         except Exception:  # noqa: BLE001 - the list has to do
-            return rest, {}
-        listed = {_press_key(e) for e in ids.values()}
+            return rest, past
+        listed = {_press_key(e) for e in (*ids.values(), *past.values())}
         rows = []
         for e, hidden in found:
             says = set(re.findall(r"\w{3,}", consent.fold(e.name)))
@@ -1045,7 +1056,7 @@ class ScreenWorker:
         if out:
             lines.append("(Out of view means that the page has to be scrolled to it, so it is not in the picture. Use it "
                          "with the control function: Voxling scrolls it into view first.)")
-        return "\n".join([*lines, *([rest] if rest else [])]), more
+        return "\n".join([*lines, *([rest] if rest else [])]), {**past, **more}
 
     async def _bring(self, cid: str, shot: Shot, ids: dict[str, Element]) -> tuple[Shot, Element | None, str]:
         """Scroll a control into view: the window then, the control there, and why not ("" = it is there). The step on

@@ -348,6 +348,63 @@ def test_only_a_button_called_calendar_is_pressed_in_teams(sc):
     assert not step.fits(button(1, "Calendar", role="listitem")) and not step.fits(button(1, "Calendar sync, 3 pm"))
 
 
+# --------------------------------------------------------------------------- opening a folder in File Explorer
+
+
+def explorer(sc, tmp_path, monkeypatch, *, look=True):
+    """The Explorer part with the real gate and the real lookup of what a row opens, on a real folder in a temp folder. Only
+    the question "which folder does this window show?" is answered here."""
+    from voxling.win import desktop_view, what_opens
+
+    win = FakeWin(tmp_path)
+    check = sc.Check(win, tmp_path / "out.json", ("explorer",))
+    make = check.make_folder
+
+    def made():
+        folder = make()
+        win.opens = ("CabinetWClass", folder.name)
+        monkeypatch.setattr(what_opens, "_look", lambda hwnd, how: ([folder], [], []))
+        return folder
+
+    check.make_folder = made
+    monkeypatch.setattr(desktop_view, "_on_sta_thread", lambda work, _limit: work())
+    app, real = calculator(win)
+    app.els = [ours(button(1, check.row, 40, 100, 300, 30, role="listitem", actions=frozenset({"invoke", "select"})))]
+    title = [""]
+
+    def info(*_a):
+        return WindowInfo(hwnd=OURS, pid=1, app="explorer", title=title[0] or win.opens[1], rect=(0, 0, 800, 600))
+
+    app.on = {check.row: lambda: (title.__setitem__(0, check.row), setattr(app, "ink", 1))}
+    app.snapshot = lambda frame, hwnd=None, *, limit=160: ElementTable(elements=list(app.els), window=info(),
+                                                                       frame_seq=frame.seq if frame else 0)
+    real.shell.foreground = real.shell.window_info = real.shell.window_at = info
+    if look:
+        real.shell.what_opens = lambda window, how, texts: what_opens.what_opens(window, how, texts)
+    else:
+        real.shell.what_opens = lambda *_a: None
+    asyncio.run(check.run(lambda: real))
+    return app, check
+
+
+def test_opening_a_folder_that_was_named_asks_nothing(sc, tmp_path, monkeypatch):
+    app, check = explorer(sc, tmp_path, monkeypatch)
+    got = check.result["apps"]["explorer"]
+    assert got["as_asked"] and got["questions"] == 0 and app.pressed == [check.row], got
+    assert not list(tmp_path.glob("Voxling test*"))
+
+
+def test_a_row_that_cannot_be_looked_up_is_still_asked_about(sc, tmp_path, monkeypatch):
+    app, check = explorer(sc, tmp_path, monkeypatch, look=False)
+    got = check.result["apps"]["explorer"]
+    assert got["state"] == "declined" and got["asked_about"] == ["risk: system"] and app.pressed == []
+
+
+def test_only_the_rows_of_its_own_window_are_looked_up(sc):
+    front = sc.Front(SimpleNamespace(what_opens=lambda *_a: pytest.fail("another window was read")), guard(sc))
+    assert front.what_opens(WindowInfo(hwnd=THEIRS, app="explorer"), "row", ("x",)) is None
+
+
 # --------------------------------------------------------------------------- the made-up folder
 
 

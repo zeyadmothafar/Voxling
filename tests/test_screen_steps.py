@@ -319,6 +319,40 @@ def test_the_search_by_name_keeps_to_what_the_user_shares():
     assert scoped.named(None, 7, ["quiet"]) == []
 
 
+# --------------------------------------------------------------------------- a window with many controls
+
+
+def keypad(many=0):
+    """As the real Calculator is: 24 keys of one size, "=" the last of them, and some 30 other controls."""
+    keys = ["Percent", "Clear entry", "Clear", "Backspace", "Reciprocal", "Square", "Root", "Divide by", "Seven", "Eight", "Nine",
+            "Multiply by", "Four", "Five", "Six", "Minus", "One", "Two", "Three", "Plus", "Negative", "Zero", "Point", "Equals"]
+    others = [button(100 + i, f"Other {i}", 5 + 25 * (i % 30), 5 + 20 * (i // 30), 20 + i, 15) for i in range(30 + many)]
+    return App(*others, *(button(i + 1, k, 10 + 100 * (i % 4), 200 + 50 * (i // 4), 90, 45) for i, k in enumerate(keys)))
+
+
+def test_the_last_key_of_a_calculator_is_in_the_list():
+    app = keypad()
+    for name in ("Five", "Plus", "Seven", "Equals"):
+        app.on[name] = lambda: setattr(app, "ink", app.ink + 1)
+    w, _, _, client = make(app, [[press(14), press(20), press(9), press(24)], [DONE]])
+    assert run(w, "work out 5 + 7").state == "done"
+    assert app.pressed == ["Five", "Plus", "Seven", "Equals"]
+    assert 'c24 button "Equals"' in client.seen[0][0] and "more controls than are listed" not in client.seen[0][0]
+
+
+def test_a_window_with_very_many_controls_says_so_and_the_list_stays_short():
+    w, _, _, client = make(keypad(many=60), [[DONE]])
+    run(w, "work out 5 + 7")
+    said = client.seen[0][0]
+    assert said.count("[invoke]") == sw.CONTROLS_LISTED + sw.MORE_LISTED and "more controls than are listed" in said
+
+
+def test_the_quick_model_gets_the_list_it_was_measured_with():
+    w, *_ = make(keypad(), [])
+    shot = asyncio.run(w.shoot())
+    assert len(w.options(shot, w.controls(shot)[1])) == sw.CONTROLS_LISTED
+
+
 # --------------------------------------------------------------------------- a drawn surface
 
 

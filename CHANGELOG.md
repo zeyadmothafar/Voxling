@@ -17,6 +17,8 @@ draft releases only.
   clicking, and you name something that is further down a page or a long list, it
   now finds it at once and scrolls straight to it. Before, it scrolled, looked and
   thought again, up to its limit.
+- **Voxling knows more of the buttons in a crowded window.** It was told of 40 at
+  most, so the "=" of the Windows Calculator was missing. It is now told of 80.
 
 ### Fixed
 
