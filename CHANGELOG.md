@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-27
+
 ### Fixed
 
 - **"A short summary of each in a new Word document" makes one document.** Voxling
