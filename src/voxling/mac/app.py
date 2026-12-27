@@ -53,6 +53,18 @@ def doctor() -> int:
     return int(failed)
 
 
+def camera_way_loads() -> bool:
+    """Qt found macOS's own way to the camera and to video. No camera is looked for, so macOS asks nothing."""
+    if sys.platform != "darwin":
+        return True
+    from PySide6.QtMultimedia import QMediaFormat
+
+    if QMediaFormat().supportedVideoCodecs(QMediaFormat.ConversionMode.Decode):
+        return True
+    print("Qt's part for the camera did not load.")
+    return False
+
+
 def parts_work() -> bool:
     """What a window loads only when it is used is in the app too: the judge of coughs, guests, email drafts, the page
     reader, the summary writer and the Word files. Offline, with made-up people and nothing opened."""
@@ -67,6 +79,8 @@ def parts_work() -> bool:
     from . import plan, summaries
     from .jobs import match_local
 
+    if not camera_way_loads():
+        return False
     if make_judge() is None:
         print("The judge of coughs did not load.")
         return False
@@ -93,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--doctor", action="store_true", help="check installed components offline")
     group.add_argument("--smoke-test", action="store_true", help="construct and close the UI offline")
     args = parser.parse_args(argv)
-    os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")  # the camera through macOS itself: the app carries no FFmpeg
+    if sys.platform == "darwin":
+        os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")  # the camera through macOS itself: the app carries no FFmpeg
     if args.doctor:
         return doctor()
     if args.smoke_test:

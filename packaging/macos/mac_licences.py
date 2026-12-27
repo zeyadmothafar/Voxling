@@ -63,6 +63,8 @@ def shipped_packages(names) -> list[str]:
 
 
 def _licence_name(package: str) -> str:
+    if package == "pyinstaller":  # only its starter is in the app
+        return "GPL-2.0 with an exception that allows it in any program"
     about = importlib.metadata.metadata(package)
     named = about.get("License-Expression") or about.get("License") or ""
     if not named.strip() or len(named) > 60 or named == "UNKNOWN":
