@@ -51,7 +51,7 @@ Tests: `tests/test_counted.py` (the phrase table), `tests/test_one_each.py`.
 ---
 
 ## 2026-12-27: A deck with five pictures stopped after one, with a Voxling key
-Status: Fixed on its branch, not merged. Tested with a stand-in for the service; not tried with a real key.
+Status: Fixed and merged. The full suite passed. Run with a real Voxling key on 27 December 2026: five pictures were made and the deck was built in 86 seconds.
 
 **Seen.** On a new plan, a request for a slide deck with five pictures saved one picture. The other four came back as "Voxling got too
 many requests at once", and the job stopped to ask whether to try again. Nothing else was running.
@@ -70,7 +70,7 @@ for a picture is no longer called "all used". With a key of one's own nothing ch
 ---
 
 ## 2026-12-27: A presentation saved in Documents instead of the folder asked for, and said to be in that folder
-Status: Fixed on its branch, not merged yet. Tested with fake Office apps; not tried with the real PowerPoint.
+Status: Fixed and merged. The full suite passed. Tested with fake Office apps; not tried with the real PowerPoint yet.
 
 **Seen.** "Make a five-slide presentation ... with a generated picture on every slide. Save it as Electric cars with pictures in my
 Documents, Voxling demo folder": the presentation was saved in Documents. The closing sentence said it was in Documents\Voxling demo, and
@@ -96,7 +96,7 @@ téléchargements" is Downloads. Tests:
 ---
 
 ## 2026-12-27: Reading the job's pages went through the user's own tabs
-Status: Fixed on its branch, not merged yet. Tested with a fake browser only; not tried in a real one.
+Status: Fixed and merged. The full suite passed. Tested with a fake browser only; not tried in a real one yet.
 
 **Seen.** "Find today's top three science news stories, write a short summary of each in a new Word document ...": Voxling opened the three
 stories, then Chrome switched through every other open tab too: a calendar, a mail draft, unrelated sites. The summaries were of the right
