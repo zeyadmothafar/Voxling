@@ -396,6 +396,26 @@ def test_a_browser_that_is_on_no_list_is_known_by_its_files(mac, tmp_path, files
     assert covered(grab(), 250, 200) is bool(files)
 
 
+@pytest.mark.parametrize("searches", [True, False])
+def test_a_page_is_read_the_same_with_and_without_the_browsers_search(mac, searches):
+    mac.searches = searches
+    bank = Node("AXWebArea", (400, 100, 300, 80), text(), AXURL="https://www.paypal.com/pay")
+    advert = Node("AXWebArea", (400, 200, 300, 250), AXURL="https://ads.example.com/")
+    page = Node("AXWebArea", (0, 80, 800, 420), text(), Node("AXGroup", (0, 0, 9, 9), password((100, 100, 200, 30)), bank, advert),
+                field((100, 200, 200, 30), AXDescription="Card number"), field((100, 300, 200, 30), AXDescription="Name"),
+                AXURL="https://shop.example.com/")
+    mac.window(SAFARI, (0, 0, 800, 500), Node("AXToolbar", (0, 0, 800, 80), text()), page)
+    frame = grab()
+    assert covered(frame, 200, 115) and covered(frame, 200, 215) and covered(frame, 550, 140)
+    assert not covered(frame, 200, 315) and not covered(frame, 550, 300) and not covered(frame, 350, 400)
+
+
+def test_firefox_is_covered_whole(mac):
+    mac.app(OTHER, "Firefox", "org.mozilla.firefox")
+    mac.window(OTHER, (100, 100, 300, 200), text(), Node("AXWebArea", (100, 140, 300, 160), text(), AXURL="https://example.com/"))
+    assert covered(grab(), 250, 200)
+
+
 def test_a_site_installed_as_an_app_is_a_browser(mac):
     mac.app(OTHER, "Some Bank", "com.google.Chrome.app.abc", file="app_mode_loader")
     mac.window(OTHER, (100, 100, 300, 200), text())
@@ -412,9 +432,9 @@ def test_a_see_through_terminal_and_a_window_that_is_in_no_picture_hide_nothing(
     assert covered(frame, 200, 200) and covered(frame, 600, 200)
 
 
-def test_safaris_start_page_and_settings_are_no_web_pages(mac, monkeypatch):
+def test_safaris_start_page_is_no_web_page_to_wait_for(mac, monkeypatch):
     monkeypatch.setattr(screen_mask.time, "sleep", lambda _: pytest.fail("there is no page to wait for"))
-    mac.window(SAFARI, (0, 0, 800, 500), text())
+    mac.window(SAFARI, (0, 0, 800, 500), text(), Node("AXList", AXIdentifier="StartPageCollectionView"))
     assert untouched(grab())
 
 
@@ -517,8 +537,7 @@ def _always_changing(mac):
 
 
 def _page_not_there(mac):
-    mac.window(SAFARI, (100, 100, 300, 200), Node("AXToolbar", (100, 100, 300, 40), text()))[1].attributes[
-        "AXDocument"] = "https://example.com/"
+    mac.window(SAFARI, (100, 100, 300, 200), Node("AXToolbar", (100, 100, 300, 40), text()))
 
 
 def _page_without_address(mac):

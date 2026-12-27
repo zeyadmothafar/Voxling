@@ -19,6 +19,8 @@ When the Mac cannot tell
 * A window that could not be read whole is painted over whole: the app did not answer, there was no time left, it tells
   Accessibility nothing about what is in it, or a browser's page is not there yet. When such a window covers the whole
   screen there is no picture, and the reason names the app.
+* Firefox and the browsers made from it are painted over whole: on GitHub's Macs (tests/test_mac_real_screen.py) they
+  told Accessibility wrong places for a while and left fields out.
 * The windows are read before and after the picture. When something moved in between, the picture is taken again; when
   it still moves, the windows that changed are painted over whole.
 
@@ -90,12 +92,14 @@ _SYSTEM_IDS = frozenset({"com.apple.dock", "com.apple.controlcenter", "com.apple
 _STAGE_ID = "com.apple.windowmanager"  # Stage Manager: its strip shows small pictures of other windows
 _SETTINGS_ID = "com.apple.systempreferences"  # its Passwords page, before macOS had an app for it
 _BROWSERS = frozenset({"safari", "safari technology preview", "google chrome", "google chrome canary", "chromium",
-                       "microsoft edge", "firefox", "firefox developer edition", "brave browser", "opera", "vivaldi",
-                       "arc", "dia", "orion", "duckduckgo", "zen", "zen browser", "tor browser"})
+                       "microsoft edge", "brave browser", "opera", "vivaldi", "arc", "dia", "orion", "duckduckgo"})
 # Any other browser, and an app that is a web page, is known by its files: the program that draws its pages.
 _WEB_FILES = ("Contents/Frameworks/*Helper (Renderer).app", "Contents/Frameworks/*.framework/Versions/*/Helpers/*(Renderer).app",
-              "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/Chromium Embedded Framework.framework",
-              "Contents/MacOS/XUL")
+              "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/Chromium Embedded Framework.framework")
+_FIREFOX_FILE = "Contents/MacOS/XUL"  # Firefox and everything made from it
+_FIREFOX = frozenset({"firefox", "firefox developer edition", "firefox nightly", "zen", "zen browser", "tor browser",
+                      "librewolf", "waterfox"})
+_START_PAGE = "StartPageCollectionView"  # what Safari shows in place of a page; the name of a part of Safari itself
 _WEB_APP = "app_mode_loader"  # a site that Chrome or Edge installed as an app
 # Pages with no site of their own: a password manager in a browser's button or tab, and the browser's own passwords.
 _VAULT_EXTENSIONS = frozenset({
@@ -126,7 +130,7 @@ _ROWS = frozenset({"AXTable", "AXOutline", "AXBrowser", "AXList"})
 _ON_TOP = frozenset({"AXSheet", "AXPopover", "AXDrawer", "AXDialog", "AXWindow", "AXSystemDialog"})
 _NOTHING_THERE = frozenset({-25205, -25208, -25212})  # not supported, not implemented, no value: an answer, not a failure
 _GONE = -25202  # the control is no longer there: the window changed while it was read
-_PAST_THE_END = -25201
+_PAST_THE_END = -25201  # also what an empty list answers
 
 
 class MaskError(RuntimeError):
@@ -178,7 +182,6 @@ class _App:
     tops: list[tuple[Any, Rect]] | None = None  # its windows for Accessibility; None: not asked, or no answer
     asked: bool = False
     pages: bool = False  # what it shows is a web page
-    start_page: bool = False  # ...or a page of its own, and then it names no address (Safari)
     walks: dict[int, Any] = field(default_factory=dict)
 
 
@@ -361,7 +364,7 @@ class _Reader:
         found: list = []
         while True:
             status, page = self.ax.AXUIElementCopyAttributeValues(element, name, len(found), _PAGE, None)
-            if status in _NOTHING_THERE or (status == _PAST_THE_END and found):
+            if status in _NOTHING_THERE or status == _PAST_THE_END:
                 return found
             self._check(status)
             page = list(page or ())
@@ -392,8 +395,9 @@ class _Reader:
         """Find the app's windows. ``app.tops`` stays None when it does not answer."""
         app.asked = True
         try:
+            if app.names & _FIREFOX or app.path and os.path.exists(os.path.join(app.path, *_FIREFOX_FILE.split("/"))):
+                return
             app.pages = _shows_pages(app)
-            app.start_page = bool(app.names & {"safari", "safari technology preview"})
             element = self.ax.AXUIElementCreateApplication(pid)
             self._ask(element)
             if app.pages:
@@ -426,9 +430,8 @@ class _Reader:
         return app.walks[index]
 
     def _window(self, app: _App, top: Any, pid: int) -> _Walk:
-        # A window of a browser has to show a page, but for its dialogs and for Safari's own Start Page and settings.
-        needs_page = app.pages and self.value(top, "AXSubrole") in (None, "AXStandardWindow") and not (
-            app.start_page and not self.value(top, "AXDocument"))
+        # A window of a browser has to show a page, but for its dialogs.
+        needs_page = app.pages and self.value(top, "AXSubrole") in (None, "AXStandardWindow")
         for pause in (*_WARM_PAUSES, None):
             try:
                 walk = self._walk(top, app.pages)
@@ -464,9 +467,11 @@ class _Reader:
                 self._add(walk.on_top, element)
             if role in _LEAVES:
                 continue
+            if browser and not on_page and role == "AXList" and self.value(element, "AXIdentifier") == _START_PAGE:
+                walk.pages += 1
             kids = self._kids(element, role, kids, on_page)
             if role == "AXWebArea":
-                on_page = True
+                inside, on_page = on_page, True
                 address = str(self.value(element, "AXURL") or "")
                 if browser and not address:
                     raise _Unread  # it could be any page
@@ -475,7 +480,7 @@ class _Reader:
                     walk.pages += 1
                     continue
                 walk.pages += bool(kids)
-                if not kids and address != "about:blank":
+                if not kids and not inside and address != "about:blank":  # (an empty frame in a page is ordinary)
                     size = (self.rect(element) or (0, 0, 0, 0))[2:]
                     walk.empty_page |= size[0] > _PAGE_SIZE[0] and size[1] > _PAGE_SIZE[1]
                 fields = self.search(element, "AXTextFieldSearchKey") if kids else None
