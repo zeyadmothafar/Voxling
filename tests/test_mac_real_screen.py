@@ -46,6 +46,19 @@ _PAGE = """<!doctype html><title>Voxling mask page</title><body style="margin:0;
 <input type="password" style="position:absolute;left:40px;top:160px;width:260px;height:36px" value="made-up">"""
 
 
+# Every kind of secret field, with where it is; and fields that are none.
+_FORM = """<!doctype html><title>Voxling mask page</title><body style="margin:0;background:#fff">
+<style>.f{position:absolute;left:40px;width:260px;height:30px;box-sizing:border-box}</style>
+<input class=f style="top:20px" type=password value="made-up"><input class=f style="top:60px" aria-label="Password" value="shown">
+<input class=f style="top:100px" placeholder="Card number"><label for=pin style="position:absolute;left:340px;top:140px">PIN</label>
+<input class=f style="top:140px" id=pin><textarea class=f style="top:180px" aria-label="API key"></textarea>
+<div class=f style="top:220px" contenteditable role=textbox aria-label="Verification code">1</div>
+<input class=f style="top:260px" list=l aria-label="Security code"><datalist id=l><option>1</datalist>
+<iframe class=f style="top:300px;height:60px;border:0" srcdoc="<body style='margin:0'><input type=password value=made-up>"></iframe>
+<input class=f style="top:380px" aria-label="Name"><textarea class=f style="top:420px" aria-label="Message"></textarea>"""
+_SECRETS = 8
+
+
 @pytest.fixture(scope="module")
 def own_window():
     """A picture leaves out Voxling's own windows, and is refused when macOS does not list the app at all."""
@@ -198,6 +211,10 @@ def browser_showing(browser, tmp_path, html):
         return
     profile = tmp_path / "profile"
     profile.mkdir()
+    (profile / "user.js").write_text("".join(f'user_pref("{name}", {value});\n' for name, value in (
+        ("browser.aboutwelcome.enabled", "false"), ("browser.preonboarding.enabled", "false"),
+        ("termsofuse.bypassNotification", "true"), ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"),
+        ("browser.shell.checkDefaultBrowser", "false"))), encoding="utf-8")  # Firefox; a dialog of its own hides the page
     options = (["-no-remote", "-profile", str(profile)] if browser == "Firefox" else [
         "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--disable-sync",
         f"--user-data-dir={profile}"])
@@ -220,6 +237,28 @@ def test_a_large_page(own_window, tmp_path, browser):
     rows = "".join(f"<tr><td><a href='#{i}'>Message {i}</a></td><td>Someone</td><td>Words {i}</td></tr>" for i in range(700))
     with browser_showing(browser, tmp_path, f"{_PAGE}<table style='position:absolute;top:240px'>{rows}</table>"):
         check(wait_for("Voxling mask page"), (266, 42))
+
+
+@pytest.mark.parametrize("browser", ["Safari", *_PROGRAMS])
+def test_a_browsers_own_search_finds_what_reading_every_control_finds(own_window, tmp_path, browser, monkeypatch):
+    from voxling.mac import screen_mask
+
+    with browser_showing(browser, tmp_path, _FORM):
+        window = wait_for("Voxling mask page")
+        found = {}
+        for way in ("search", "every control", "search again"):
+            if way == "every control":
+                monkeypatch.setattr(screen_mask._Reader, "search", lambda *_: None)
+            reader = screen_mask._Reader(screen_mask._ax(), time.monotonic() + 10, set())
+            app = screen_mask._app_of(window)
+            reader.open(app, window.pid)
+            began = time.monotonic()
+            walk = reader.window(app, 0, window.pid)
+            found[way] = walk and sorted(walk.secret)
+            print(f"\n  {browser}, {way}: {time.monotonic() - began:.3f} s, {screen_mask._MAX_NODES - reader.left} controls", found[way])
+            monkeypatch.undo()
+        assert found["search"] == found["every control"] == found["search again"]
+        assert len(found["search"]) == _SECRETS
 
 
 def test_what_safaris_start_page_tells(own_window, tmp_path):
@@ -246,6 +285,9 @@ def test_what_safaris_start_page_tells(own_window, tmp_path):
                 names = ("AXRole", "AXSubrole", "AXIdentifier", "AXDescription", "AXURL")
                 values = [str(v)[:40] for v in reader.values(element, names) if v is not None and "AXValue" not in str(v)]
                 print("  " + "  " * depth, *values)
-                stack += [(kid, depth + 1) for kid in reversed(reader.children(element))]
+                try:
+                    stack += [(kid, depth + 1) for kid in reversed(reader.children(element))]
+                except screen_mask._Unread:
+                    print("  " + "  " * depth, "(does not name its parts)")
     finally:
         subprocess.run(["pkill", "-x", "Safari"], check=False, timeout=20)

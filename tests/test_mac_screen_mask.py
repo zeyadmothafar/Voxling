@@ -50,6 +50,7 @@ class FakeMac:
 
     def __init__(self):
         self.trusted = True
+        self.searches = True  # a browser finds the text fields of its page by itself
         self.rows, self.apps, self.trees = [], {}, {}
         self.asked, self.set = [], []
         self.displays = {d.id: d for d in (MAIN, LEFT)}
@@ -152,6 +153,19 @@ class FakeMac:
         if element.fails.get("AXRole"):
             return element.fails["AXRole"], None
         return 0, [value if not status else ("error", status) for status, value in answers]
+
+    def AXUIElementCopyParameterizedAttributeValue(self, page, name, asked, out):
+        assert name == "AXUIElementsForSearchPredicate" and asked["AXResultsLimit"] == -1
+        if not self.searches:
+            return -25213, None
+        wanted = {"AXTextFieldSearchKey": ("AXTextField", "AXTextArea", "AXComboBox"), "AXFrameSearchKey": ("AXWebArea",)}
+        found, stack = [], list(page.attributes["AXChildren"])
+        while stack:
+            node = stack.pop(0)
+            if node.attributes["AXRole"] in wanted[asked["AXSearchKey"]]:
+                found.append(node)
+            stack += node.attributes["AXChildren"]
+        return 0, found
 
     def AXValueGetValue(self, value, kind, out):
         noted = isinstance(value, tuple) and value[:1] == ("error",)

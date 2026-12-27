@@ -454,9 +454,7 @@ class _Reader:
             role, subrole, kids = self.values(element, ("AXRole", "AXSubrole", "AXChildren"))
             if not isinstance(role, str):
                 raise _Unread
-            if role in _FIELDS and not isinstance(subrole, str):
-                subrole = self.value(element, "AXSubrole")  # none, or no answer? only a password field has to say so
-            if role in _SECURE or subrole in _SECURE or role in _FIELDS and self._names_secret(element):
+            if self._is_secret(element, role, subrole):
                 self._add(walk.secret, element)
                 walk.content += 1
                 continue
@@ -480,8 +478,38 @@ class _Reader:
                 if not kids and address != "about:blank":
                     size = (self.rect(element) or (0, 0, 0, 0))[2:]
                     walk.empty_page |= size[0] > _PAGE_SIZE[0] and size[1] > _PAGE_SIZE[1]
+                fields = self.search(element, "AXTextFieldSearchKey") if kids else None
+                frames = self.search(element, "AXFrameSearchKey") if fields is not None else None
+                if frames is not None:
+                    # The browser named the page's text fields and the pages inside it: thousands of controls need no look.
+                    walk.content += 1
+                    for one in fields:
+                        self._ask(one)
+                        role, subrole = self.values(one, ("AXRole", "AXSubrole"))
+                        if not isinstance(role, str):
+                            raise _Unread
+                        if self._is_secret(one, role, subrole):
+                            self._add(walk.secret, one)
+                    for frame in frames:
+                        self._ask(frame)
+                        address = str(self.value(frame, "AXURL") or "")
+                        if address and self._private_page(frame, address):
+                            self._add(walk.secret, frame)
+                    continue
             stack += [(kid, depth + 1, on_page) for kid in kids]
         return walk
+
+    def _is_secret(self, element: Any, role: str, subrole: Any) -> bool:
+        if role in _FIELDS and not isinstance(subrole, str):
+            subrole = self.value(element, "AXSubrole")  # none, or no answer? only a password field has to say so
+        return role in _SECURE or subrole in _SECURE or role in _FIELDS and self._names_secret(element)
+
+    def search(self, page: Any, key: str) -> list | None:
+        """Everything of one kind on a web page, in one question (as VoiceOver asks it). None: this browser has no such
+        search, or did not answer, and the page has to be read control by control."""
+        status, found = self.ax.AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate", {
+            "AXSearchKey": key, "AXDirection": "AXDirectionNext", "AXResultsLimit": -1, "AXVisibleOnly": False}, None)
+        return None if status or found is None else list(found)
 
     def _add(self, places: list[Rect], element: Any) -> None:
         rect = self.rect(element)
