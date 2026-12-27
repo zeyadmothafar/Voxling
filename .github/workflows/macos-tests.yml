@@ -1,6 +1,6 @@
 # Runs the whole test suite on real Macs: Apple Silicon and Intel. What only Windows can run is skipped, each test with
 # its reason (tests/windows_only.py); the log ends with every reason and how many tests it holds back.
-# A runner has no microphone, no permission for the screen, Accessibility or Input Monitoring, and no signed-in apps:
+# A runner has no microphone, no permission for Input Monitoring and no signed-in apps:
 # docs/macos-preview.md lists what only somebody at a real Mac can check.
 name: Tests on macOS
 
@@ -44,15 +44,6 @@ jobs:
           python -m pip install --disable-pip-version-check -e ".[dev]"
           python -m pip check
 
-      # Opens a window, Safari and Chrome with a made-up password and checks that a picture of the screen hides it. It
-      # says so and stops there when the machine has not allowed the screen or Accessibility.
-      - name: Hide a password on this Mac's own screen
-        continue-on-error: true
-        timeout-minutes: 6
-        env:
-          VOXLING_REAL_SCREEN: "1"
-        run: python -u -m pytest -p no:cacheprovider -v -s -rs --tb=short -o faulthandler_timeout=75 tests/test_mac_real_screen.py
-
       - name: Run the tests
         run: python packaging/macos/run_tests.py
 
@@ -64,3 +55,34 @@ jobs:
           path: build/mac-tests
           if-no-files-found: ignore
           retention-days: 7
+
+  # Opens a window, Safari and Chrome with a made-up password and checks that a picture of the screen hides it. GitHub's
+  # Macs allow the screen and Accessibility; the tests say so and are skipped on one that does not.
+  screen:
+    name: Hide a password (${{ matrix.mac.name }})
+    runs-on: ${{ matrix.mac.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mac:
+          - {name: Apple Silicon, runner: macos-15, architecture: arm64}
+          - {name: Intel, runner: macos-15-intel, architecture: x64}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.mac.architecture }}
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -e ".[dev]"
+
+      - name: Hide a password on this Mac's own screen
+        timeout-minutes: 8
+        env:
+          VOXLING_REAL_SCREEN: "1"
+        run: python -u -m pytest -p no:cacheprovider -v -s -rs --tb=short -o faulthandler_timeout=75 tests/test_mac_real_screen.py
