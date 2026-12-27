@@ -126,6 +126,7 @@ with Steinberg's ASIO code. How to replace Qt in an installed Voxling is in
 
 ## Code signing
 
-Unsigned, Windows SmartScreen warns on download. See
-[docs/code-signing.md](../docs/code-signing.md) for what to buy and how to plug
-it into `build.ps1`.
+Off until the repository variable `SIGNING_ENABLED` is `true`. The release workflow
+then signs with Azure Artifact Signing (`sign.ps1`) and checks the result
+(`verify_signatures.ps1`, `smoke_test.ps1 -Signed`). See
+[docs/code-signing.md](../docs/code-signing.md) for the setup and what is left to do.

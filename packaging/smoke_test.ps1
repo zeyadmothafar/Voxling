@@ -16,6 +16,8 @@
   Installer (dist\Voxling-Setup-<version>.exe), unless -SkipInstaller:
     * silent install into a temporary folder: no shortcuts, no start with Windows, no launch
     * the files and the uninstall entry are there; the installed voxling-cli.exe answers
+    * with -Signed (the release workflow, when signing is on): the installed programs and the uninstaller,
+      which only exists once Setup has run, are properly signed
     * silent uninstall; then no files, no uninstall entry, no shortcut and no Run value remain
 
   Every profile and install folder is under -Work (default: %TEMP%\voxling-smoke), deleted at the end.
@@ -26,7 +28,8 @@ param(
     [string]$Frozen = "",
     [string]$Setup = "",
     [string]$Work = "",
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$Signed
 )
 
 $ErrorActionPreference = "Stop"
@@ -243,6 +246,13 @@ if (-not $SkipInstaller) {
     foreach ($f in @("LICENSE", "NOTICE")) {
         $copy = Join-Path $dir "_internal\voxling\$f"
         Check ((Test-Path $copy) -and (Get-FileHash $copy).Hash -eq (Get-FileHash (Join-Path $Root $f)).Hash) "installed: $f is the repository's, unchanged"
+    }
+    if ($Signed) {
+        $what = "installed: the programs and the uninstaller are signed"
+        try {
+            & (Join-Path $PSScriptRoot "verify_signatures.ps1") -Path @("Voxling.exe", "voxling-cli.exe", "unins000.exe" | ForEach-Object { Join-Path $dir $_ })
+            Check $true $what
+        } catch { Check $false "$what ($_)" }
     }
     $entry = Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue
     Check ($null -ne $entry -and $entry.DisplayVersion -eq $Version) "uninstall entry for Voxling $Version"

@@ -128,7 +128,8 @@ $frozenMB = [math]::Round(((Get-ChildItem $Frozen -Recurse -File | Measure-Objec
 Write-Host "Frozen app: $Frozen ($frozenMB MB)"
 
 # ---------------------------------------------------------------- signing (optional)
-# VOXLING_SIGN_COMMAND: a command with {file} where the file goes, for example
+# VOXLING_SIGN_COMMAND: a command with {file} where the file goes. The release workflow sets it to
+# packaging\sign.ps1 when signing is switched on; on your own PC it can be, for example
 #   signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a "{file}"
 $SignCommand = $env:VOXLING_SIGN_COMMAND
 if (-not $SignCommand) { $SignCommand = $env:VAYKE_SIGN_COMMAND }  # the name it had before Vayke became Voxling
@@ -159,8 +160,9 @@ $Iscc = @($candidates)[0]
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 $isccArgs = @("/Q", "/DAppVersion=$Version", "/DSourceDir=$Frozen", "/DOutputDir=$Dist")
 if ($SignCommand) {
-    # Inno Setup signs Setup and its uninstaller; $f is the file it hands over.
-    $isccArgs += @("/DSignSetup", ("/Svoxlingsign=" + $SignCommand.Replace('"{file}"', '$f').Replace("{file}", '$f')))
+    # Inno Setup signs the uninstaller while it compiles, then Setup itself. In its command, $f is the file it
+    # hands over (already in quotes) and $q is a quote: a real quote would not survive the command line.
+    $isccArgs += @("/DSignSetup", ("/Svoxlingsign=" + $SignCommand.Replace('"{file}"', '$f').Replace("{file}", '$f').Replace('"', '$q')))
 }
 $isccArgs += (Join-Path $PSScriptRoot "voxling.iss")
 Invoke-Checked $Iscc $isccArgs
