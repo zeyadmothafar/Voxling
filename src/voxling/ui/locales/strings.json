@@ -4216,42 +4216,42 @@
   },
   {
     "text": "Voxling saves into a folder, not straight onto \"{folder}\". Name a folder there.",
-    "where": "src/voxling/core/save_place.py:728, src/voxling/core/save_place.py:740",
+    "where": "src/voxling/core/save_place.py:761, src/voxling/core/save_place.py:773",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it is a Windows or program folder. Choose one of your own folders, such as Documents or the desktop.",
-    "where": "src/voxling/core/save_place.py:737, src/voxling/core/save_place.py:724",
+    "where": "src/voxling/core/save_place.py:770, src/voxling/core/save_place.py:757",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it belongs to Windows, another app or another user. Choose one of your own folders.",
-    "where": "src/voxling/core/save_place.py:743",
+    "where": "src/voxling/core/save_place.py:776",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "I could not find a folder called \"{name}\" on {drive}:. Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:857",
+    "where": "src/voxling/core/save_place.py:890",
     "note": "Placeholders {drive}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "I could not find a folder called \"{name}\". Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:859",
+    "where": "src/voxling/core/save_place.py:892",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find a free name next to \"{path}\".",
-    "where": "src/voxling/core/save_place.py:903, src/voxling/skills/clipboard.py:406",
+    "where": "src/voxling/core/save_place.py:936, src/voxling/skills/clipboard.py:406",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "It was saved in {folder}, not in {asked}.",
-    "where": "src/voxling/core/save_place.py:1324",
+    "where": "src/voxling/core/save_place.py:1357",
     "note": "after what Voxling did; {folder} and {asked} are folders, such as Documents\\Work Placeholders {asked}, {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "It was saved as {file} in {folder}.",
-    "where": "src/voxling/core/save_place.py:1325",
+    "where": "src/voxling/core/save_place.py:1358",
     "note": "after what Voxling did; {file} is a file name, {folder} a folder Placeholders {file}, {folder} are filled in by Voxling: keep them, you may move them."
   },
   {

@@ -279,13 +279,15 @@ _NEXT_RE = re.compile(  # "next to the Excel file": only as an answer ("next to 
     r"([^.,;!?]{1,60})")
 _NAMED_RES = (
     # "the Projects folder on D", "my School folder"
-    re.compile(r"(?:the |my |a |your )?([\w][\w .&'-]{0,40}?)\s+(?:sub-?)?(?:folder|directory)(?:\s+" + _DRIVE + r")?"),
+    re.compile(r"(?:the |my |a |your )?([\w][\w .&'-]{0,40}?)\s+(?:sub-?(?=(?:folder|directory)\b))?(?:folder|directory)(?:\s+" + _DRIVE + r")?"),
     # "the folder Projects on D", "folder called Projects", "مجلد المشاريع على القرص D", "la carpeta Proyectos en D"
     re.compile(r"(?:(?:the|a|my|el|la|mi|le|mon|de|het|mijn)\s+)?(?<!sub)(?<!sub-)" + _FOLDER_WORD +
                r"\s+(?:called |named |llamada |llamado |nomme |appele |genaamd |اسمه |باسم |يسمي )?"
                r"[\"']?([\w][\w .&'-]{0,40}?)[\"']?"
                r"(?:\s+" + _DRIVE + r"|(?=$|[.,;!?]|\s+(?:and|then|y|et|en|و)\s))"),
 )
+# The folder word before a known folder: "la carpeta de descargas", "le dossier téléchargements", "مجلد التنزيلات"
+_THE_FOLDER = r"(?:" + _FOLDER_WORD + r"\s+(?:(?:de|des|du|van|of)\s+)?" + _ARTICLE + ")?"
 _BARE_DRIVE = re.compile(r"(?:^|\s)" + _DRIVE)
 _NOT_NAMES = {fold(w) for w in (
     "same", "this", "that", "the", "a", "my", "your", "another", "other", "different", "current", "open", "new",
@@ -300,7 +302,7 @@ _KNOWN_ANY = "(?:" + "|".join(re.escape(w) for w in sorted(_KNOWN_LOOKUP, key=le
 _OF = r"(?:of|de|del|du|des|van|من)"
 # "in my Documents, |Voxling demo folder", "in Documents in the folder called |Work": the end of the text before a name
 _KNOWN_BEFORE = re.compile(
-    r"(?<!\w)" + _PREP + r"\s*" + _ARTICLE + "(" + _KNOWN_ANY + r")(?:\s+" + _FOLDER_WORD + r")?\s*[,،:]?\s*"
+    r"(?<!\w)" + _PREP + r"\s*" + _ARTICLE + _THE_FOLDER + "(" + _KNOWN_ANY + r")(?:\s+" + _FOLDER_WORD + r")?\s*[,،:]?\s*"
     r"(?:" + _PREP + r"\s+)?" + _ARTICLE + r"(?:" + _FOLDER_WORD +
     r"\s+(?:called |named |llamada |llamado |nomme |appele |genaamd |اسمه |باسم |يسمي )?)?[\"']?$")
 # "the Voxling demo folder| in my Documents": the start of the text after it
@@ -313,12 +315,21 @@ _KNOWN_PATH = re.compile(r"(?<![\w\\/])(" + _KNOWN_ANY + r")(?:\s+folder)?\s*[\\
 _NAME_ENDS = re.compile(r"\s+(?:as|under|called|named|with|como|llamad[oa]|sous|comme|als|genaamd|باسم)\s.*$")
 _OWN_FOLDER = {fold(w) for w in ("voxling", "voxling's", "vayke", "vayke's", "فوكسلينغ", "فايك")}
 
+# "in my Documents folder this time": the folder word is that of the known folder, and what follows it is no name
+_ITS_OWN_WORD = re.compile(_KNOWN_ANY + r"(?:(?<=folder)|\s+(?:folder|directory|map))\s+")
+# "on the desktop, in a separate folder", "una carpeta nueva": what kind of folder, not what it is called
+_KIND_OF_FOLDER = {fold(w) for w in (
+    "separate", "single", "own", "dedicated", "empty", "special", "new", "fresh", "nueva", "nuevo", "separada", "aparte",
+    "nouveau", "separe", "vide", "special", "nieuwe", "aparte", "lege", "جديد", "منفصل", "خاص", "واحد", "فارغ")}
+
 
 def _inside_of(t: str, start: int, end: int) -> str:
     """The known folder that the folder named at ``t[start:end]`` (its folder word included) is said to be in, or ""."""
+    if t[start:end].split()[0] in _KIND_OF_FOLDER:
+        return ""
     before = _KNOWN_BEFORE.search(t[:start])
     if before:
-        return _KNOWN_LOOKUP[before.group(1)]
+        return "" if _ITS_OWN_WORD.fullmatch(t[before.start(1):start]) else _KNOWN_LOOKUP[before.group(1)]
     after = _KNOWN_AFTER.match(t[end:])
     return _KNOWN_LOOKUP[after.group(1)] if after and not _COMES_FROM.search(t[:start]) else ""
 
@@ -342,6 +353,26 @@ def _known_paths(t: str, original: str) -> list[Place]:
     return out
 
 
+# What people add after a place, at the end of what they say about it: "in my Downloads folder this time", "carpeta
+# Trabajo por favor". It is no part of a folder's name.
+_SAID_AFTER = re.compile(r"(?:\s+(?:" + "|".join(sorted((re.escape(fold(w)) for w in (
+    "this time", "instead", "again", "please", "pls", "now", "right now", "for now", "too", "as well", "thanks", "thank you",
+    "esta vez", "en su lugar", "en cambio", "otra vez", "de nuevo", "por favor", "ahora", "también", "gracias",
+    "cette fois", "cette fois-ci", "à la place", "plutôt", "encore", "encore une fois", "à nouveau", "de nouveau",
+    "s'il te plaît", "s'il vous plaît", "stp", "svp", "maintenant", "aussi", "merci",
+    "deze keer", "dit keer", "in plaats daarvan", "opnieuw", "nog een keer", "weer", "alsjeblieft", "alstublieft", "aub",
+    "graag", "nu", "ook", "bedankt",
+    "هذه المرة", "هالمرة", "المرة دي", "المرة هاي", "بدلا من ذلك", "بدل ذلك", "بدالها", "مرة أخرى", "مرة ثانية", "مرة تانية",
+    "كمان مرة", "من جديد", "من فضلك", "لو سمحت", "الآن", "هلق", "دلوقتي", "أيضا", "كمان", "شكرا")), key=len, reverse=True))
+    + r"))+(?=\s*(?:$|[.,;!?،؛؟]|(?:and|then|but|y|pero|et|puis|mais|en|dan|maar|ثم)\s|و))")
+
+
+def _without_after(raw: str) -> str:
+    """``raw`` (as written) without such words at its end."""
+    m = _SAID_AFTER.search(" " + fold(raw))
+    return " ".join(raw.split()[:-len(m.group(0).split())]) if m and m.end() == len(fold(raw)) + 1 else raw
+
+
 def _named_value(raw: str) -> str:
     """A folder's name as the user said it, without a leading verb phrase ("save it in the Projects")."""
     name = raw.strip(" '\"")
@@ -363,7 +394,7 @@ def _known_in(text: str, *, bare: bool) -> list[str]:
         if bare:
             pattern = r"(?<!\w)" + w + r"(?!\w)"
         else:
-            pattern = (r"(?<!\w)" + _PREP + r"\s+" + _ARTICLE + w + r"(?:\s+" + _FOLDER_WORD + r")?(?!\w)|"
+            pattern = (r"(?<!\w)" + _PREP + r"\s+" + _ARTICLE + _THE_FOLDER + w + r"(?:\s+" + _FOLDER_WORD + r")?(?!\w)|"
                        r"(?<!\w)" + w + r"\s+" + _FOLDER_WORD + r"(?!\w)")
             if "\u0600" <= word[:1] <= "\u06ff":  # Arabic writes "on the" as a prefix: "عالتنزيلات", "للتنزيلات"
                 pattern += r"|(?<!\w)(?:عال|لل|بال|في ال)" + re.escape(word[2:] if word.startswith("ال") else word) \
@@ -385,6 +416,7 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
         return [Place(NO_FILE)]  # "don't save it (on the desktop)": no file, whatever place it names
     if answer and t.strip(" .,!?;:") in _NO_WORDS:
         return [Place(NO_FILE)]
+    t = _SAID_AFTER.sub(" ", t).strip()
     out: list[Place] = []
 
     def add(p: Place) -> None:
@@ -393,7 +425,7 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
 
     original = str(text or "")
     for m in _PATH_RE.finditer(original):
-        raw = _PATH_TAIL.sub("", m.group(1)).strip().rstrip(".")
+        raw = _without_after(_PATH_TAIL.sub("", m.group(1)).strip().rstrip(" .,;"))
         if len(raw) == 2:  # "D:" alone is a drive, handled below
             continue
         # In a request, "summarize D:\\docs\\report.pdf" names a file to read, not a place to save:
@@ -408,18 +440,19 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
         add(Place("same_as", _app_of(same.group(1))))
     known = _known_in(t, bare=False)
     within: list[Place] = []  # folders said to be in a known one: one place, not two
-    said_in = r"(?:^|(?<!\w)(?:to|in|into|as|under|at|save|store|put|في|الي|علي|en|a|como|dans|sous|vers|op|naar|als))\s*" \
-        + _ARTICLE + "$"
+    said_in = ("(?:^|" if answer else "(?:") + r"(?<!\w)(?:to|in|into|as|under|at|save|store|put|في|الي|علي|en|a|como|dans|sous|vers|op|naar|als)" \
+        r")\s*" + _ARTICLE + "$"
     for m, place in ((m, p) for m in _KNOWN_PATH.finditer(t) for p in _known_paths(m.group(0), original)[:1]):
         if re.search(said_in, t[:m.start()]) and place not in within:
             within.append(place)
     named: list[Place] = []
     for rx in _NAMED_RES:
         for m in rx.finditer(t):
-            raw, tail = m.group(1), _KNOWN_TAIL.match(m.group(1).strip(" '\""))
+            raw = m.group(1)  # (the folder word comes first in the second pattern: only there is a known folder after it)
+            tail = _KNOWN_TAIL.match(raw.strip(" '\"")) if rx is _NAMED_RES[1] else None
             if tail and not _COMES_FROM.search(t[:m.start()]):  # "dossier Travail dans mes documents"
                 name = _named_value(tail.group(1))
-                if name and fold(name) not in _NOT_NAMES - _OWN_FOLDER and fold(name) not in _KNOWN_LOOKUP \
+                if name and name.split()[0] not in _KIND_OF_FOLDER and fold(name) not in _NOT_NAMES - _OWN_FOLDER and fold(name) not in _KNOWN_LOOKUP \
                         and len(name.split()) <= 4:
                     within.append(Place("named", _spelled(name, original), inside=_KNOWN_LOOKUP[tail.group(2)]))
                     continue
@@ -808,7 +841,7 @@ def _inside(place: Place, ctx: Any, settings: Any) -> Path:
         try:
             folder = _named(part, "", ctx, base=folder)
         except NeedPlace:
-            short = _NAME_ENDS.sub("", part)  # "Documents/Work as Plan": the folder is Work
+            short = _NAME_ENDS.sub("", _PATH_TAIL.sub("", part))  # "Documents/Work as Plan", "carpeta Work por favor"
             if short == part:
                 if fold(part) in _OWN_FOLDER and _within(default_folder(settings, ctx), base):
                     return default_folder(settings, ctx)  # not made yet
