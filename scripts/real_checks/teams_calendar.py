@@ -65,6 +65,13 @@ that is the skill's to do, and what went wrong in a Teams that had just started.
 ``started``). With ``--no-calendar-first`` the skill leaves that out for this one event, as it did when an event came out three hours
 late: when that run is late and the plain one is not, that was the reason. ``put_right_from``: the hour the event had at first, when the skill itself moved it to the one asked for.
 
+``--start-ways`` (27 Dec 2026) settles what makes a new event keep its hour: for each way of ``START_WAYS`` one event of its own, each on
+another day from 14 days ahead on, at the same hour (``--hour``, else 17:00), is made, looked up at any hour of its day, and deleted.
+``start_ways`` has a line for each: the hour ``asked``, what the form showed at first (``form_first``) and right before Save (``form``),
+what the ``calendar`` shows, ``minutes_off``, ``deleted``, the time zones named in the form (offsets alone: ``zones``) and how long Teams
+had been open. The first event that comes out wrong is also opened once, its form is listed as ``--guest`` lists it (``*_edit``), and shut
+unchanged. A form that can't be shut ends the run. Quit Teams first.
+
 ``--guest`` (25 Dec 2026, for ``skills.teams_guests``) puts one step, ``app_guest``, between seeing the check's own event
 and deleting it: the event is opened, the controls of its page are listed (``page``), one made-up address at example.com
 that carries the run's own code is put in the attendees field by the skill's own code, what Teams shows for it is written
@@ -198,6 +205,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 BUDGET_S = 170.0  # no step starts after this
 HARD_S = 178.0  # the process ends here, whatever it is doing
+WAYS_BUDGET_S, WAYS_HARD_S = 345.0, 355.0  # the same for --start-ways, which makes one event after another
+# --start-ways: how a new event gets its start. "now": as the skill does it, Teams' link with the time and its offset (+03:00). "utc": the
+# link with the same moment in UTC (Z). "no_offset": the link with the time alone. "typed", "list", "write": the link has one hour later,
+# and the hour is then put in the form's field, by keys and Tab, picked in its list, or as the field's value. "wait": as now, and
+# Save five seconds later. "bare": the link has the name alone, and the day and the hour are put in. "now" comes once more at the
+# end: when it is right then and was not at first, how long Teams has been running decides, and not the way.
+START_WAYS = ("now", "utc", "no_offset", "typed", "list", "write", "wait", "bare", "now_again")
+WAIT_S = 5.0
+_ZONES = re.compile(r"(?<![A-Za-z])(?:UTC|GMT)(?![A-Za-z])\s*(?:([+\-\u2212\u2013])\s*(\d{1,2})(?::?(\d\d))?)?")
 DAYS_AHEAD = 14
 PREFIX = "Voxling test"
 AT = {"app": "19:00", "web": "21:00"}  # two times, should the first event still be there when the second is made
@@ -1725,7 +1741,11 @@ class Check:
                  calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False,
                  calendar_address: bool = False, calendar_ways: bool = False, keys: bool = False,
                  calendar_back: bool = False, guest: bool = False, probe_event: bool = False, move: bool = False, shut_left: bool = False,
-                 hour: str = "", calendar_first: bool = True) -> None:
+                 hour: str = "", calendar_first: bool = True, start_ways: bool = False) -> None:
+        if start_ways and (tuple(parts) != ("app",) or not hour or not calendar_first):
+            raise ValueError("start_ways: with an hour, in the Teams app only")
+        self.start_ways = start_ways
+        self.budget_s, self.hard_s = (WAYS_BUDGET_S, WAYS_HARD_S) if start_ways else (BUDGET_S, HARD_S)
         if hour and (tuple(parts) != ("app",) or probe or clean is not None or guest or move or watch
                      or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hour)):
             raise ValueError("hour: hh:mm, in the Teams app only, in a run that makes its own event and does nothing else with it")
@@ -1812,7 +1832,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 26, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 27, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -1829,7 +1849,7 @@ class Check:
     # -- the clock
 
     def left(self) -> float:
-        return BUDGET_S - (time.monotonic() - self.began)
+        return self.budget_s - (time.monotonic() - self.began)
 
     # -- text that may be written
 
@@ -3579,6 +3599,218 @@ async def run(check: Check) -> dict[str, Any]:
                 check.result.setdefault("left_open", []).append(MOVE_LEFT)
             return shut["state"] == "ok"
 
+        def zones(items: list[Any]) -> list[str]:
+            """The time zones that names on the page give, as offsets: never the names."""
+            out = set()
+            for text in (f"{getattr(i, 'name', '') or ''} {getattr(i, 'value', '') or ''}" for i in items):
+                for sign, hours, minutes in _ZONES.findall(text):
+                    out.add(f"{'+' if sign == '+' else '-'}{int(hours):02}:{minutes or '00'}" if hours else "+00:00")
+            return sorted(out)
+
+        async def way_make(way: str, line: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            """One event made in one way of ``START_WAYS``: the form opened by a link, its start put in where the way says so, read, and
+            saved only when its title is the check's own and it reads as asked."""
+            from voxling.skills import teams_guests as tg
+
+            stop = threading.Event()
+            target = datetime.combine(date.fromisoformat(ev["day"]), datetime.strptime(check.hour, "%H:%M").time())
+            linked = target + timedelta(hours=1 if way in ("typed", "list", "write") else 0)
+            hour = timedelta(hours=1)
+
+            def link() -> str:
+                zoned = events._Zoned(SimpleNamespace(start=linked, end=linked + hour), events.ZONE())
+                if way == "utc":
+                    zoned.iso = lambda i: zoned.items[i].toUTC().toString("yyyy-MM-ddTHH:mm:ss") + "Z"
+                elif way == "no_offset":
+                    zoned.iso = lambda i: zoned.items[i].toString("yyyy-MM-ddTHH:mm:ss")
+                elif way == "bare":
+                    zoned.iso = lambda _i: ""
+                return events.teams_link(title, zoned)
+
+            def go() -> tuple[str, dict[str, Any]]:
+                facts: dict[str, Any] = {"readings": []}
+                progid = str(events.TEAMS_APPS().new_progid or "")
+                was = ef.before(title, target)
+                was.stop = stop
+                if was.forms or not progid:
+                    return "failed", {**facts, "why": "a form was open already" if was.forms else "no new Teams"}
+                hands, began = tg.HANDS(), 0.0
+
+                def read() -> Any:
+                    """(window, its controls, the form with the check's own title), each new reading written down."""
+                    for w in app_windows():
+                        items = ef._controls(hands, w.hwnd, False, was)[0]
+                        form = ef.read(items, target.date())
+                        if form is not None and form.title_right(title) is True and form.starts:
+                            now = [form.start, form.ends[0] if form.ends else ""]
+                            if not facts["readings"] or facts["readings"][-1][1:] != now:
+                                facts["readings"].append([round(time.monotonic() - began, 1), *now])
+                            return w, items, form
+                    return None
+
+                def until(seconds: float, ready: Callable[[Any], bool]) -> Any:
+                    end, got = time.monotonic() + seconds, None
+                    while not stop.is_set():
+                        got = read()
+                        if (got is not None and ready(got)) or time.monotonic() >= end:
+                            break
+                        time.sleep(0.15)
+                    return got
+
+                try:
+                    front = find()  # what is there before the form: its own Close is told from that (``shut_own``)
+                    check.before_form = ch._Window.keys(hands.page(front.hwnd, page_only).items) if front is not None else None
+                    began = time.monotonic()
+                    ev["status"] = FORM
+                    if not events.OPEN_IN_TEAMS(link(), progid)[0]:
+                        ev["status"] = "not made"
+                        return "failed", {**facts, "why": "Windows did not open the link"}
+                    got = until(12.0, lambda _g: True)
+                    if got is None:
+                        return "failed", {**facts, "why": "no form with the check's title could be read"}
+                    window, items, form = got
+                    line["form_first"] = form.start
+                    why = ""
+                    if way == "wait":
+                        until(WAIT_S, lambda _g: False)
+                    elif way in ("typed", "list", "write", "bare"):
+                        old = datetime.combine(form.day or target.date(), datetime.strptime(form.start or "00:00", "%H:%M").time())
+                        check.move_open = {"title": title, "old": old, "start": target, "end": target + hour, "hwnd": window.hwnd}
+                        setter = ch._Window(hands, window.hwnd, {"day": old.date().isoformat(), "title": title, "at": f"{old:%H:%M}",
+                                                                 "minutes": 60}, False, stop=stop, seconds=14.0)
+                        try:
+                            if way == "bare":
+                                setter.set_day(target.date())
+                            clock = ch._form_fields(hands.fields(window.hwnd)).get("start time")
+                            text = ch._like(str(clock.value or ""), old, target, False) if clock is not None else ""
+                            if not text:
+                                why = "the start time's field could not be read"
+                            elif way == "write":
+                                hands.fill(clock, text)
+                                setter._leave(hands.fields(window.hwnd), clock)
+                            else:
+                                why = setter._put([("start time", target, text)], target, way != "list", "list+" if way == "list" else "tab+")
+                        except ch.Stuck as exc:
+                            why = str(exc)
+                        finally:
+                            check.move_open = {}
+                    if stop.is_set():
+                        return "stopped", {**facts, "why": "it was stopped"}
+                    got = until(2.0, lambda g: g[2].judge(title, target)[0] is True)
+                    if got is None:
+                        return "failed", {**facts, "why": check.scrub(why, 160) or "the form can't be read any more"}
+                    window, items, form = got
+                    line["form"], line["zones"] = form.start, zones(items)
+                    if form.judge(title, target)[0] is not True:
+                        return "failed", {**facts, "why": check.scrub(why, 160) or "the form does not read as asked"}
+                    if why:
+                        facts["said"] = check.scrub(why, 160)
+                    ready, no = ef._ready(hands, title, target, was, ef.APP)
+                    if len(ready) != 1:
+                        return "failed", {**facts, "why": f"no one form to save ({no or len(ready)})"}
+                    if hands.press(ready[0][3]) is False:
+                        return "failed", {**facts, "why": "Save could not be pressed"}
+                    ev["status"], ev["saved"] = SAVE_PRESSED, True
+                    closed = ef._closed(hands, window.hwnd, form, target.date(), 6.0, ef.APP, stop, was)
+                    return ("ok" if closed else "failed"), {**facts, "closed": closed}
+                finally:
+                    hands.close()
+
+            try:
+                return await asyncio.to_thread(go)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def way_edit() -> tuple[str, dict[str, Any]]:
+            """The form of an event that came out at another hour, opened, listed in kinds and known words, and shut unchanged."""
+            from voxling.skills import teams_guests as tg
+
+            stop = threading.Event()
+
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                start = datetime.fromisoformat(f"{ev['day']}T{ev['at']}")
+                hands = tg.HANDS()
+                check.move_open = {"title": title, "old": start, "start": start, "end": None, "hwnd": window.hwnd}
+                event = tg.Event(hands, window.hwnd, {"action": "change", "title": title, "day": ev["day"], "at": ev["at"], "which": "",
+                                                      "minutes": 60}, page_only, stop, seconds=16.0)
+                facts: dict[str, Any] = {}
+                try:
+                    try:
+                        event.opened()
+                    except ch.Stuck as exc:
+                        facts["why"] = check.scrub(exc, 160)
+                    facts["zones"] = zones(event.read() + list(hands.fields(window.hwnd)))
+                    facts["page"] = event_page_facts(hands, window.hwnd, page_only, page_words())
+                    check.before_form = event.form_before
+                    facts["left"] = check.scrub(tg._shut(event), 160)
+                    return "failed" if facts["left"] else "ok", facts
+                finally:
+                    check.move_open = {}
+                    hands.close()
+
+            try:
+                return await asyncio.to_thread(go)
+            except asyncio.CancelledError:
+                stop.set()
+                raise
+
+        async def start_ways() -> None:
+            nonlocal title, ev
+            lines = check.result["start_ways"] = []
+            listed, opened_at = False, time.monotonic()
+            keep = LIMITS["delete"] + LIMITS["gone"]
+            for n, way in enumerate(START_WAYS):
+                title = f"{PREFIX} {secrets.token_hex(3).upper()}"
+                ev = {"title": title, "day": (check.day + timedelta(days=n)).isoformat(), "at": check.hour, "where": app, "status": "not made"}
+                line: dict[str, Any] = {"way": way, "asked": check.hour, "form_first": "", "form": "", "calendar": "", "minutes_off": None,
+                                        "deleted": None, "teams_open_s": round(time.monotonic() - opened_at)}
+                check.events[f"{place} {way}"] = ev
+                lines.append(line)
+                made = await check.step(f"{place}_{way}", 40.0, lambda: way_make(way, line), keep=CLEANUP_S, whole=True)
+                if made["state"] == "skipped":
+                    line["why"] = "no time left for it"
+                    return
+                if not ev.get("saved"):
+                    line["why"] = made["facts"].get("why", "")
+                    if ev["status"] != "not made":
+                        if not await shut_own():
+                            return  # its form is still open, and named: nothing more is opened over it
+                        ev["status"] = "not made"
+                    continue
+                cc.KEEP_S = 0.0
+                ev["at"] = ""  # at any hour of its day
+                seen = (await check.step(f"{place}_{way}_look", LIMITS["look"], look(True, "found"), keep=keep))["facts"]
+                if seen.get("state") != "found" or not seen.get("at"):
+                    line["why"] = "the calendar did not show it" if seen.get("state") == "absent" else "the calendar could not be read"
+                    ev["at"] = "?"
+                    if made["state"] != "ok":
+                        return  # its form may still be open
+                    continue
+                ev["at"] = line["calendar"] = seen["at"]
+                a, b = (int(t[:2]) * 60 + int(t[3:]) for t in (check.hour, seen["at"]))
+                line["minutes_off"] = b - a
+                ev["status"] = "an event on the calendar"
+                if seen.get("copies") != 1 or seen.get("own_title") != 1:
+                    line["why"], line["deleted"] = "its title does not match exactly one event: nothing is deleted", False
+                    continue
+                if b != a and not listed:
+                    listed = True
+                    left = await check.step(f"{place}_{way}_edit", 24.0, way_edit, keep=keep)
+                    if left["state"] != "skipped" and left["facts"].get("left", "?") and not await shut_own():
+                        return
+                gone = await check.step(f"{place}_{way}_delete", LIMITS["delete"], delete, keep=LIMITS["gone"])
+                if gone["facts"].get("verified") is not True:
+                    gone = await check.step(f"{place}_{way}_gone", LIMITS["gone"], look(False, "absent"))
+                    line["deleted"] = gone["facts"].get("state") == "absent"
+                else:
+                    line["deleted"] = True
+                if line["deleted"]:
+                    ev["status"] = "gone"
+
         async def moves() -> bool:
             """Both moves, each with the check's own look after it. False when it is not known where the event is now."""
             began = date.fromisoformat(ev["day"])
@@ -3722,6 +3954,9 @@ async def run(check: Check) -> dict[str, Any]:
         if check.hour:  # the calendar is left to the skill; there has to be a way to it, to look the event up and delete it
             there = shown["facts"].get("calendar_buttons") or shown["facts"].get("view") not in (None, "", "none")
             opened = {"state": "ok" if there else "failed", "facts": {}}
+            if check.start_ways and there:
+                await start_ways()
+                return
         else:
             opened = await check.step(f"{place}_calendar", LIMITS["calendar"], calendar,
                                       keep=0.0 if clean or check.probe else CLEANUP_S)
@@ -3919,6 +4154,8 @@ def main(argv: list[str] | None = None) -> int:
                         "guests) and looked up, and what the form's day and time controls are made of is written in kinds")
     parser.add_argument("--hour", default="", help="with --only app: make the check's own event at this hour (hh:mm), read which hour "
                         "the calendar shows for it, and delete it. Quit Teams first")
+    parser.add_argument("--start-ways", action="store_true", help="with --only app: one event for each way a new event can get its start, "
+                        "each looked up and deleted, at --hour (17:00). Up to six minutes. Quit Teams first")
     parser.add_argument("--no-calendar-first", action="store_true", help="with --hour: the skill does not show the calendar before "
                         "it opens the form, as before 27 Dec 2026")
     parser.add_argument("--shut-left-form", action="store_true", help="with --only app: when the box with the day and the times "
@@ -3969,6 +4206,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--guest goes with --only app, in a run that makes its own event")
     if opts.shut_left_form and (parts != ("app",) or opts.probe or clean):
         parser.error("--shut-left-form goes with --only app, in a run that makes its own event")
+    if opts.start_ways:
+        if opts.no_calendar_first:
+            parser.error("--start-ways goes without --no-calendar-first")
+        opts.hour = opts.hour or "17:00"
     if opts.hour and (parts != ("app",) or opts.probe or clean or opts.watch or opts.guest or opts.move):
         parser.error("--hour goes with --only app, in a run that makes its own event, and not with --watch, --guest or --move")
     if opts.hour and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", opts.hour):
@@ -3987,7 +4228,10 @@ def main(argv: list[str] | None = None) -> int:
         if opts.shut_left_form:
             print("This run first shuts, without saving, a form that an earlier run of the check left open in Teams: only one whose "
                   "title is the check's own.")
-        if opts.hour:
+        if opts.start_ways:
+            print(f"This run makes {len(START_WAYS)} events of its own, one after the other, each on another day at {opts.hour} and each with its "
+                  "start set in another way, reads which hour the calendar shows, and deletes each. Quit Teams first: the check starts it.")
+        elif opts.hour:
             print(f"This run makes its own event at {opts.hour}, reads which hour the calendar shows for it, and deletes it. Quit Teams "
                   "first: the check starts it.")
         if opts.move:
@@ -4028,12 +4272,13 @@ def main(argv: list[str] | None = None) -> int:
                   calendar_link=opts.calendar_link, probe_new=opts.probe_new, from_another_view=opts.from_another_view,
                   calendar_address=opts.calendar_address, calendar_ways=opts.calendar_ways, keys=opts.keys,
                   calendar_back=opts.calendar_back, guest=opts.guest, probe_event=opts.probe_event, move=opts.move,
-                  shut_left=opts.shut_left_form, hour=opts.hour, calendar_first=not opts.no_calendar_first)
+                  shut_left=opts.shut_left_form, hour=opts.hour, calendar_first=not opts.no_calendar_first,
+                  start_ways=opts.start_ways)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing
-        time.sleep(max(0.0, HARD_S - (time.monotonic() - check.began)))
-        check.write("the clock: the process was ended after three minutes")
+        time.sleep(max(0.0, check.hard_s - (time.monotonic() - check.began)))
+        check.write("the clock: the process was ended after its time")
         os._exit(3)
 
     threading.Thread(target=clock, daemon=True).start()
