@@ -248,6 +248,30 @@ def test_the_calculator_part_works_it_out_closes_it_and_puts_the_old_window_back
     assert set(got["changes"]) == {"cannot tell"}
 
 
+def test_a_sum_in_digits_needs_no_reply_of_the_model(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    app, real = calculator(win)
+    check = sc.Check(win, tmp_path / "out.json", ("sum",))
+    assert asyncio.run(check.run(lambda: real)) == 0
+    got = check.result["apps"]["sum"]
+    assert app.pressed == ["Five", "Plus", "Seven", "Equals"] and got["as_asked"] and got["replies"] == 0, got
+    assert [s["step"] for s in got["steps"]] == ["5", "+", "7", "="] and not got["refused"]
+
+
+def test_the_display_page_is_opened_from_out_of_view(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    win.opens = ("ApplicationFrameWindow", "Settings")
+    app, real = calculator(win)
+    link = ours(button(9, "Advanced display settings", 40, 300, 200, 30, role="link"))
+    app.els, app.beyond = [ours(button(1, "Night light", 40, 100))], [link]
+    app.on = {"scroll": lambda: setattr(app, "els", [link]),
+              link.name: lambda: (setattr(app, "ink", 1), setattr(app, "els", [ours(button(2, "Refresh rate", 40, 100, role="text"))]))}
+    check = sc.Check(win, tmp_path / "out.json", ("display",))
+    assert asyncio.run(check.run(lambda: real)) == 0, check.result
+    got = check.result["apps"]["display"]
+    assert got["as_asked"] and got["scrolls"] == 0 and got["steps"][0]["found"] == "out of view" and win.started
+
+
 def test_a_result_that_never_shows_says_what_the_end_check_saw(sc, tmp_path):
     win = FakeWin(tmp_path)
     app, real = calculator(win)

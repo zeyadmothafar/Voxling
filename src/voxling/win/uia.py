@@ -111,6 +111,7 @@ GRID_ITEMS = 8  # items listed per data grid or table in the window (a spreadshe
 # for grids: a file list's or the desktop's items are what people ask for by name, and a name found in
 # the table resolves at once, while one left out needs the slower look at the picture.
 LIST_ITEMS = 30
+BEYOND_LOOKED_AT = 200  # the same without words: what else the window has out of view
 NAMED_LOOKED_AT = 60  # controls ``named`` looks at of those whose names hold a word
 NOTCH_PX = 100  # how far a page goes for one notch of the wheel
 
@@ -1791,7 +1792,8 @@ class UIAElements:
     def named(self, frame: Frame, hwnd: int, words: Sequence[str], limit: int = 8) -> list[tuple[Element, bool]]:
         """The window's controls whose names hold one of ``words``, those with the most first, wherever they are:
         (the control, is it out of view). For a thing a job names that a snapshot leaves out: it is scrolled out of view, or past the items
-        listed of a long list. Never a password field. Empty when nothing is found or the window can't be read."""
+        listed of a long list. Without ``words``: the controls out of view, those that come after what shows first.
+        Never a password field. Empty when nothing is found or the window can't be read."""
         try:
             return self._submit(lambda ctx: self._named(ctx, frame, int(hwnd), words, limit), 1.5)
         except Exception as exc:  # noqa: BLE001 - not known: the snapshot is what there is
@@ -1800,7 +1802,7 @@ class UIAElements:
 
     def _named(self, ctx: _Ctx, frame: Frame, hwnd: int, words: Sequence[str], limit: int) -> list[tuple[Element, bool]]:
         w32 = _w32()
-        if not words or not w32.is_window(hwnd) or w32.pid(hwnd) == os.getpid() or not w32.responsive(hwnd) \
+        if not w32.is_window(hwnd) or w32.pid(hwnd) == os.getpid() or not w32.responsive(hwnd) \
                 or self._still_blocked(ctx, hwnd):
             return []
         auto, any_case_part = ctx.auto, 1 | 2  # PropertyConditionFlags: IgnoreCase, MatchSubstring (Windows 10, 1809)
@@ -1808,14 +1810,18 @@ class UIAElements:
         for word in words:
             one = auto.CreatePropertyConditionEx(ctx.pid["Name"], word, any_case_part)
             cond = one if cond is None else auto.CreateOrCondition(cond, one)
+        if cond is None:
+            cond = auto.CreateNotCondition(auto.CreatePropertyCondition(ctx.pid["Name"], ""))
         found = auto.ElementFromHandle(hwnd).FindAllBuildCache(ctx.U.TreeScope_Descendants, cond, ctx.req_element)
         whole = (-(1 << 20), -(1 << 20), 1 << 20, 1 << 20)
         state = _WalkState(time.perf_counter() + 0.4, hidden=True)
         els = [found.GetElement(i) for i in range(min(found.Length if found else 0, NODE_CAP))]
+        if not words:
+            els = _beyond(els)
         parts = [w.lower() for w in words]
         # A word that every row has ("report") must not crowd out the one row that has the others too.
         hits = [sum(p in str(el.CachedName or "").lower() for p in parts) for el in els]
-        for i in sorted(range(len(els)), key=lambda i: (-hits[i], i))[:NAMED_LOOKED_AT]:
+        for i in sorted(range(len(els)), key=lambda i: (-hits[i], i))[:NAMED_LOOKED_AT if words else BEYOND_LOOKED_AT]:
             self._walk(ctx, _OnlyChild(els[i]), hwnd, 1, whole, state, descend=False)
         state.cands = [c for c in state.cands if c.role in _INTERACTIVE_ROLES and c.name and not c.secure and c.enabled]
         most = {c.name: sum(p in c.name.lower() for p in parts) for c in state.cands}
@@ -1823,6 +1829,9 @@ class UIAElements:
         table = self._build(ctx, state, [], frame, WindowInfo(hwnd=hwnd), limit, time.perf_counter() + 0.3)
         fx, fy, fw, fh = frame.region
         out = []
+        if not words:  # in the page's own order: the table's goes by places, which not every app gives
+            at = {c.name: i for i, c in reversed(list(enumerate(state.cands)))}
+            table.elements.sort(key=lambda e: at.get(e.name, len(at)))
         for e in table.elements:
             shows = _intersect((e.screen_rect[0], e.screen_rect[1], e.screen_rect[0] + e.screen_rect[2],
                                 e.screen_rect[1] + e.screen_rect[3]), (fx, fy, fx + fw, fy + fh))
@@ -2772,7 +2781,11 @@ class UIAElements:
                             box.listed += 1
 
                     if cand is not None:
-                        if not sized or vis is None or vis[2] - vis[0] < 3 or vis[3] - vis[1] < 3:
+                        if not sized and state.hidden and c.CachedIsOffscreen:
+                            vis = (0, 0, 0, 0)  # a XAML app (Settings) gives no place for what is scrolled out of view
+                        elif not sized or vis is None or vis[2] - vis[0] < 3 or vis[3] - vis[1] < 3:
+                            vis = None
+                        if vis is None:
                             cand = None  # nothing, or a sliver, of it shows
                         else:
                             if raw_name is None:
@@ -2900,7 +2913,7 @@ class UIAElements:
                     continue
                 elif cand.role == "button" and cand.ct in boxes:
                     continue  # a clickable box with no label: the model could not tell what it is
-            key = (cand.role, cand.name, cand.vis)
+            key = (cand.role, cand.name, cand.vis if cand.vis[2] else cand.order)  # without a place: each its own
             if key in seen:
                 continue
             seen.add(key)
@@ -3730,12 +3743,21 @@ class UIAElements:
         return self._finish(outcome, "uia-scroll", done, label)
 
 
+def _beyond(els: list[Any]) -> list[Any]:
+    """The controls of a window that are out of view: first those after the last one that shows, then those before."""
+    kinds = [_ROLE_BY_TYPE.get(el.CachedControlType, "") in _INTERACTIVE_ROLES for el in els]
+    last = max((i for i, el in enumerate(els) if kinds[i] and not el.CachedIsOffscreen), default=-1)
+    out = [i for i, el in enumerate(els) if kinds[i] and el.CachedIsOffscreen]
+    return [els[i] for i in sorted(out, key=lambda i: (i < last, i))]
+
+
 def _scroll_exactly(pattern: Any, el: Any, vertical: bool, notches: int) -> bool:
-    """Scroll a Chromium page by ``notches`` of the wheel, to a place worked out beforehand. Its small steps glide,
-    and one that comes while the last one still glides replaces it: of 15 sent for 5 notches two were left, 80 px
-    instead of 500 (measured in Chrome, 27 Dec 2026). False: not such a page, or it does not say where it is."""
+    """Scroll a Chromium or XAML page (Settings, store apps) by ``notches`` of the wheel, to a place worked out
+    beforehand. Its small steps glide, and one that comes while the last one still glides replaces it: of 15 sent for
+    5 notches two were left, 80 px instead of 500 (measured in Chrome, 27 Dec 2026), 40 to 80 px in a XAML page. False: not such a
+    page, or it does not say where it is."""
     try:
-        if str(el.CurrentFrameworkId or "") != "Chrome":
+        if str(el.CurrentFrameworkId or "") not in ("Chrome", "XAML"):
             return False
         r = el.CurrentBoundingRectangle
         shown = float(r.bottom - r.top if vertical else r.right - r.left)

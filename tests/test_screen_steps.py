@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw
 from tests.test_browser_tabs_real import ENABLED, HIDDEN_DESKTOP_FLAGS, _browsers
 from tests.test_screen_worker import Events, Input, Monitor, Script
 from voxling.brain import computer_use as cu
+from voxling.brain import keypad as sums
 from voxling.brain import screen_worker as sw
 from voxling.brain.computer_use import Action, ComputerUseError
 from voxling.brain.executor import Executor
@@ -316,6 +317,65 @@ def test_a_control_out_of_view_is_listed_and_scrolled_to_in_the_same_step():
     assert app.scrolled == ["Quiet hours"] and app.pressed == ["Quiet hours"] and len(client.seen) == 2
 
 
+def long_page(*names, asks=None):
+    app = App(button(1, "Other thing"))
+
+    def named(frame, hwnd, words, limit=8):
+        if asks is not None:
+            asks.append((tuple(words), limit))
+        return [] if words else [(button(20 + i, n, 100, 2000 + 40 * i), True) for i, n in enumerate(names)][:limit]
+
+    app.named = named
+    app.on["scroll"] = lambda: setattr(app, "els", [button(3, app.scrolled[-1], 100, 300)])
+    app.on["Advanced"] = lambda: setattr(app, "ink", 1)
+    return app
+
+
+SCROLL = Action("scroll", {"direction": "down", "magnitude_in_pixels": 500})
+
+
+def test_once_the_model_scrolls_it_hears_what_else_the_page_has(monkeypatch):
+    """The job says "refresh rate", the page "Advanced": six replies went into scrolling in Settings (27 Dec 2026)."""
+    asks = []
+    app = long_page("Advanced", "Remove", "Remove", asks=asks)
+    w, _, _, client = make(app, [[SCROLL], [FAR], [DONE]])
+    scrolled = w.do
+
+    async def do(a, shot, ids):
+        return (ActionResult(True, via="uia-scroll"), "") if a.name == "scroll" else await scrolled(a, shot, ids)
+
+    w.do = do
+    assert run(w, "open the refresh rate page").state == "done" and app.pressed == ["Advanced"]
+    assert "Advanced" not in client.seen[0][0]  # nothing more than before until it scrolls
+    assert 'c901 button "Advanced" out of view [invoke]' in client.seen[1][0]
+    assert "Remove" not in client.seen[1][0]  # two of one name could not be told apart
+    assert [a for a in asks if not a[0]] == [((), sw.BEYOND_LISTED)]
+
+
+def test_a_window_that_does_not_say_what_is_out_of_view_is_asked_once():
+    asks = []
+    w, *_ = make(long_page(asks=asks), [[SCROLL], [SCROLL], [SCROLL], [DONE]])
+
+    async def do(a, shot, ids):
+        return ActionResult(True, via="uia-scroll"), ""
+
+    w.do = do
+    run(w, "open the refresh rate page")
+    assert len([a for a in asks if not a[0]]) == 1
+
+
+def test_what_comes_after_the_part_in_view_is_listed_first():
+    from types import SimpleNamespace as S
+
+    from voxling.win import uia
+
+    def el(name, off, kind=uia.CT_BUTTON):
+        return S(CachedName=name, CachedIsOffscreen=off, CachedControlType=kind)
+
+    page = [el("a", 1), el("b", 0), el("c", 0), el("words", 1, uia.CT_TEXT), el("d", 1), el("e", 1)]
+    assert [e.CachedName for e in uia._beyond(page)] == ["d", "e", "a"]
+
+
 def test_after_the_scroll_two_of_that_name_are_left_to_the_model():
     app = far(twice=True)
     w, _, _, client = make(app, [[FAR], [DONE]])
@@ -509,6 +569,151 @@ def test_the_names_a_model_has_for_the_keys(said, key):
     assert sw._key_name(said) == sw._key_name(key)  # "Control_L" cost a step in a live run (27 Dec 2026)
 
 
+# --------------------------------------------------------------------------- a sum on a calculator's keys
+
+KEYS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Plus", "Minus", "Multiply by",
+        "Divide by", "Decimal separator", "Equals"]
+
+
+def calculator(at_first="0", wrong=0):
+    """It works, as the real one does: a display that says "Display is 58"."""
+    app = App(*(button(i + 1, k, 10 + 100 * (i % 4), 200 + 50 * (i // 4), 90, 45) for i, k in enumerate(KEYS)))
+    typed = []
+
+    def show(text):
+        app.ink += 1
+        app.els = [e for e in app.els if e.role != "text"] + [
+            button(40, f"Display is {text}", 10, 100, 300, 40, role="text", actions=frozenset())]
+
+    def pressed(key):
+        typed.append(".+-*/"[["Decimal separator", "Plus", "Minus", "Multiply by", "Divide by"].index(key)]
+                     if key not in KEYS[:10] and key != "Equals" else "" if key == "Equals" else str(KEYS.index(key)))
+        show(eval("".join(typed)) + wrong if key == "Equals" else "".join(typed))  # noqa: S307 - the test's own digits
+
+    show(at_first)
+    app.on = {k: lambda k=k: pressed(k) for k in KEYS}
+    return app
+
+
+class Asked:
+    """A decision model that must not be needed."""
+
+    failed = asked = 0
+
+    def backend(self):
+        return self
+
+    async def pick(self, *_a, **_k):
+        self.asked += 1
+        return sw.Pick(why="other")
+
+
+def test_a_sum_is_pressed_at_once_without_a_model_and_the_answer_is_told():
+    app = calculator()
+    w, _, _, client = make(app, [])
+    w.presser = Asked()
+    out = run(w, "Open the Calculator and work out 58 times 12")
+    assert app.pressed == ["Five", "Eight", "Multiply by", "One", "Two", "Equals"]
+    assert out.state == "done" and out.checked == "yes" and '"Display is 696"' in out.summary
+    assert client.seen == [] and w.presser.asked == 0
+
+
+def test_a_long_sum_is_not_cut_off():
+    app = calculator()
+    w, *_ = make(app, [])
+    assert run(w, "work out 12345 plus 67890").state == "done" and len(app.pressed) == 12
+
+
+def test_a_wrong_result_is_not_called_done():
+    app = calculator(wrong=1)
+    w, _, _, client = make(app, [[Action("finish", {"success": False, "summary": "It shows another number."})]])
+    assert run(w, "work out 5 + 7").state == "failed"
+    assert len(client.seen) == 1 and "does not show the result it expected" in client.seen[0][0]
+
+
+def test_the_end_check_still_has_the_last_word_on_a_sum():
+    app = calculator()
+    w, _, _, client = make(app, [[Action("finish", {"success": False, "summary": "No."})]], check="no")
+    assert run(w, "work out 5 + 7").state == "failed" and len(client.seen) == 1
+
+
+@pytest.mark.parametrize("change", ["begun", "a key less", "a key twice", "no keypad"])
+def test_a_calculator_that_is_not_ready_is_left_to_the_model(change):
+    app = calculator("5" if change == "begun" else "0")
+    if change == "a key less":
+        app.els = [e for e in app.els if e.name != "Seven"]
+    elif change == "a key twice":
+        app.els.append(button(60, "Seven", 600, 400))
+    elif change == "no keypad":
+        app.els = [button(1, "Save")]
+    w, _, _, client = make(app, [[Action("finish", {"success": False, "summary": "No."})]])
+    run(w, "work out 5 + 7")
+    assert app.pressed == [] and len(client.seen) == 1
+
+
+def test_a_longer_sum_goes_to_the_screen_model_first():
+    w, _, _, client = make(calculator(), [[DONE]])
+    w.presser = Asked()
+    run(w, "work out 5 + 7 + 9")
+    assert w.presser.asked == 0 and len(client.seen) == 1
+
+
+@pytest.mark.parametrize("job, want", [
+    ("what is 58 * 12?", 696), ("Give me 58 × 12", 696), ("work out 5 minus 7", -2), ("calcula 12 por 4", 48),
+    ("cuánto es 12 dividido por 4", 3), ("reken uit 12 keer 4", 48), ("combien font 5,5 fois 2", 11), ("احسب ٥٨ في ١٢", 696)])
+def test_a_sum_in_the_words_people_use(job, want):
+    assert sums.result(sums.the_sum(job)) == want
+
+
+@pytest.mark.parametrize("job", ["do not work out 5 + 7", "work out 58 times 12 then add 3", "5 + 7 + 9", "15 percent of 240",
+                                 "work out 1,234 times 2", "open the 12/27 file", "12/27/2026", "send 5 x 7 to Sara", "press 5"])
+def test_what_is_more_than_one_sum_is_none(job):
+    assert sums.the_sum(job) is None
+
+
+@pytest.mark.parametrize("text, is_696", [("Display is 696", True), ("Display is 69.6", False), ("Display is 6,960", False),
+                                          ("Display is 1696", False), ("Display is -696", False), ("696", True)])
+def test_the_result_is_that_very_number(text, is_696):
+    now = [button(1, text, role="text")]
+    assert bool(sums.shown(("58", "*", "12"), [], now)) is is_696
+    assert sums.shown(("58", "*", "12"), now, now) == ""  # it was there before
+
+
+def test_big_and_broken_numbers_are_read_as_a_display_writes_them():
+    def shows(what, text):
+        return bool(sums.shown(what, [], [button(1, text, role="text")]))
+
+    assert shows(("1234", "*", "1000"), "Display is 1,234,000") and shows(("1234", "*", "1000"), "Display is 1.234.000")
+    assert shows(("1", "/", "3"), "Display is 0.3333333333333333") and shows(("5", "/", "2"), "Display is 2,5")
+
+
+# --------------------------------------------------------------------------- the reader, on what a XAML app says
+
+
+def test_a_control_a_xaml_app_gives_no_place_for_is_found_by_name():
+    """Settings: what is scrolled out of view has the rectangle (0, 0, 0, 0), and Voxling left it out (27 Dec 2026)."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+
+    from voxling.win import uia
+
+    pid = defaultdict(lambda: "none", {"IsInvokePatternAvailable": "invoke"})
+    el = SimpleNamespace(
+        CachedControlType=uia.CT_HYPERLINK, CachedIsOffscreen=1, CachedName="Advanced display settings", CachedAutomationId="",
+        CachedBoundingRectangle=SimpleNamespace(left=0, top=0, right=0, bottom=0), CachedIsPassword=0, CachedHelpText="",
+        CachedFrameworkId="XAML", CachedIsEnabled=1, CachedHasKeyboardFocus=0, CachedIsKeyboardFocusable=1,
+        GetCachedPropertyValue=lambda what: what == "invoke")
+    ctx = SimpleNamespace(COMError=OSError, pid=pid, req_children=None)
+
+    def walk(hidden):
+        state = uia._WalkState(time.perf_counter() + 5, hidden=hidden)
+        uia.UIAElements._walk(SimpleNamespace(), ctx, uia._OnlyChild(el), 7, 1, (0, 0, 900, 700), state, descend=False)
+        return [(c.role, c.name) for c in state.cands]
+
+    assert walk(True) == [("link", "Advanced display settings")]
+    assert walk(False) == []  # a look lists what shows, as before
+
+
 # --------------------------------------------------------------------------- scrolling a page
 
 
@@ -531,11 +736,12 @@ class Box:
         self.CurrentFrameworkId = framework
 
 
-def test_a_page_moves_as_far_as_was_asked():
+@pytest.mark.parametrize("framework", ["Chrome", "XAML"])  # XAML: Settings and store apps
+def test_a_page_moves_as_far_as_was_asked(framework):
     from voxling.win.uia import _scroll_exactly
 
     page = Scroller()  # 600 px of 2400 show: 1800 px to scroll
-    assert _scroll_exactly(page, Box(), True, 5) and page.to[0] == -1.0
+    assert _scroll_exactly(page, Box(framework), True, 5) and page.to[0] == -1.0
     assert round((page.to[1] - 10.0) / 100 * 1800) == 500
     assert _scroll_exactly(page, Box(), True, 99) and page.to[1] == 100.0
     assert _scroll_exactly(page, Box(), True, -99) and page.to[1] == 0.0
@@ -571,6 +777,7 @@ def test_in_a_real_page_a_far_control_is_found_brought_and_never_a_password(tmp_
         desk.run([sys.executable, __file__, str(out), exe, str(tmp_path)], env=env, timeout_s=60)
     got = json.loads(out.read_text(encoding="utf-8"))
     assert got["first"] == ["Quiet hours report", True] and got["passwords"] == 0, got
+    assert "Quiet hours report" in got["rest"] and "Report 1" not in got["rest"] and not any("password" in n for n in got["rest"]), got
     assert got["brought"] is True and 450 <= got["moved"] <= 550, got
 
 
@@ -600,6 +807,7 @@ def _inner(out: Path, exe: str, tmp: Path) -> None:
             table = elements.snapshot(None, hwnd) if hwnd else table
         frame = Frame(jpeg=b"", width=window_rect(hwnd)[2], height=window_rect(hwnd)[3], region=window_rect(hwnd))
         found = elements.named(frame, hwnd, ["password", "report", "quiet", "hours"])
+        rest = [e.name for e, hidden in elements.named(frame, hwnd, (), 60) if hidden]
         page = next(e for e in table.elements if e.role == "document")
         top = next(e for e in table.elements if e.name == "Report 9").screen_rect[1]
         elements.act(page, "scroll", "down 5")
@@ -609,7 +817,7 @@ def _inner(out: Path, exe: str, tmp: Path) -> None:
         elements.act(found[0][0], "scroll", "")
         time.sleep(0.5)
         brought = any(e.name == "Quiet hours report" for e in elements.snapshot(frame, hwnd).elements)
-        out.write_text(json.dumps({"first": [found[0][0].name, found[0][1]], "moved": moved, "brought": brought,
+        out.write_text(json.dumps({"first": [found[0][0].name, found[0][1]], "moved": moved, "brought": brought, "rest": rest,
                                    "passwords": sum("password" in e.name.lower() for e, _hidden in found)}), encoding="utf-8")
     finally:
         subprocess.Popen(["taskkill", "/PID", str(browser.pid), "/T", "/F"], stdout=subprocess.DEVNULL)
