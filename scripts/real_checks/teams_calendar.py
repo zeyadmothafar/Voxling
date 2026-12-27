@@ -3569,7 +3569,8 @@ async def run(check: Check) -> dict[str, Any]:
             tried = await check.step(f"{place}_time_ways", LIMITS["time_ways"], time_ways, keep=LIMITS["delete"] + LIMITS["gone"], whole=True)
             check.move_open = {}
             if tried["state"] == "stopped":
-                tried["facts"].update(ways_facts)
+                # The step's own reason stands: its thread, on the way out, writes one of its own ("it was stopped").
+                tried["facts"] = {**ways_facts, **tried["facts"]}
                 check.time_ways, check.day_ways = tuple(ways_facts.get("keeps", ())), tuple(ways_facts.get("keeps_days", ()))
             if tried["state"] != "skipped" and not str(tried["facts"].get("form", "")).startswith(("shut", "not opened")):
                 if not await shut_own():  # also when the step was ended by the clock
