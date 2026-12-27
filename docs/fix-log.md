@@ -13,6 +13,28 @@ updated.
 
 ---
 
+## 2026-12-27: Some tests failed now and then on a slow or busy computer
+Status: Fixed. Tests and one real-check script; the app is unchanged.
+
+**Seen.** The 0.6.5 release build stopped once because of such a test, and several others failed once and passed when run alone.
+
+**Why.** Most raced a real clock: a short time limit, or a fixed pause after which something was taken to have happened.
+
+**Changed.** The tests now wait for the thing itself (a connection that is over, a read the test releases), or count time on a pretend
+clock. Where only a limit is left it is wider: an ordinary request 0.1 to 0.5 seconds, a real Office run 60 to 300 seconds, Office
+closing after a test 5 to 30 seconds. One race was in a real-check script (`scripts/real_checks/teams_calendar.py`): a step ended by its
+clock could be written down as "it was stopped". The clock's reason now stands.
+
+**Open, a real fault found on the way.** Very rarely, after a "yes" in a voice conversation, the result can be both said and written.
+The step approved ends before the app has noted that the model is waiting for it (`brain/live/session.py`, `step_over`). Not fixed.
+
+**Still unsteady under very heavy load.** Some Teams calendar tests that run a whole job with limits of a second or two, and one GPU
+picture test. The real Office test too: in 150 runs on a heavily loaded PC it failed 11 times, mostly because Office took longer than the
+app's own 45 seconds, or a new PowerPoint window was not made full size, or a window command could not be confirmed. The last two have not
+been looked into.
+
+---
+
 ## 2026-12-27: Slow and failed clicking in apps without a built-in skill
 Status: Fixed and tested on this PC with stand-in windows, not on GitHub yet. Not yet run in the real apps: `scripts/real_checks/screen_steps.py`
 is ready for that (it presses only named controls in windows it opens itself, and only while nobody uses the PC).
