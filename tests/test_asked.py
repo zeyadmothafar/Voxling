@@ -396,6 +396,17 @@ def test_there_are_enough_ordinary_requests():
 def test_an_ordinary_request_starts_at_once(monkeypatch, said, job):
     """Through the real session and tools, with no decision model: no question, no wait, the job's text unchanged."""
     model = ScriptModel([_done() for _ in said])
+    slept: list[float] = []
+
+    class Watched:  # ``asyncio`` as the check sees it: a wait for words still on their way is a sleep
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def sleep(self, seconds):
+            slept.append(seconds)
+            await asyncio.sleep(seconds)
+
+    monkeypatch.setattr(asked, "asyncio", Watched())
 
     async def main():
         h, _ = _brain(monkeypatch, model, {})
@@ -409,7 +420,9 @@ def test_an_ordinary_request_starts_at_once(monkeypatch, said, job):
             await _ended(h)
         await h.session.stop()
         what, _why, took = h.session.tools.asked.checks[-1]
-        assert what == RUN and took < 0.1
+        # 2 ms here, 115 ms once on GitHub's Intel Mac (27 Dec 2026). Waiting for words (``HEAR_S``, 1 s) or for the
+        # decision model (``DECIDE_S``, 1.2 s) would still be over this.
+        assert what == RUN and took < 0.5 and not slept
 
     live.run(main())
     assert job in json.loads(_requests(model)[-1])["parts"][0]["text"]
