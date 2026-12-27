@@ -281,8 +281,10 @@ def search():
 
 def test_a_call_brings_back_an_app_that_could_not_be_reached(app_server):
     server, mgr = app_server
+    from tests.test_connections import settled
+
     mgr.start()
-    assert state_is(mgr, M.CONNECTED)
+    assert state_is(mgr, M.CONNECTED) and settled(mgr)
     server.fail_opens = 99  # offline: the connection drops and every try fails
     mgr.connect("notion").result(5)
     assert state_is(mgr, M.ERROR)
@@ -345,9 +347,9 @@ def test_a_changed_server_does_not_keep_the_old_ones_tools(app_server):
     mgr.config.own = [ServerSpec("mine", "Mine", url="https://a.example/mcp", auth="none", curated=False)]
     mgr.config.enabled = {"mine": True}
     mgr.start()
-    from tests.test_connections import wait_for
+    from tests.test_connections import settled, wait_for
 
-    assert wait_for(lambda: mgr.status("mine").state == M.CONNECTED)
+    assert wait_for(lambda: mgr.status("mine").state == M.CONNECTED) and settled(mgr, "mine")
     mgr.config.own = [ServerSpec("mine", "Mine", url="https://b.example/mcp", auth="none", curated=False)]
     server.fail_opens = 99
     mgr.connect("mine").result(5)

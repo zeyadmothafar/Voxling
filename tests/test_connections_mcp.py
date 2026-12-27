@@ -245,7 +245,9 @@ def test_connect_and_disconnect_cleanly(stdio_notes, caplog):
 
     caplog.set_level(logging.INFO, logger="voxling.connections")
     mgr = stdio_notes
-    assert wait_for(lambda: mgr.status("notes").state == M.CONNECTED)
+    from tests.test_connections import settled
+
+    assert wait_for(lambda: mgr.status("notes").state == M.CONNECTED) and settled(mgr, "notes")
     mgr.connect("notes").result(30)  # restart: the old session is closed in the task that opened it
     assert wait_for(lambda: mgr.status("notes").state == M.CONNECTED)
     mgr.disconnect("notes").result(30)
