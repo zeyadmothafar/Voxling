@@ -88,8 +88,21 @@ class Links(Page):
         super()._store()
 
 
-def run(monkeypatch, tmp_path, window, **kw):
-    mod, app = load(), Both(window)
+class Quit(Both):
+    """A Teams that is not running until a link is handed to it."""
+
+    running = False
+
+    def list(self):
+        return super().list() if self.running else []
+
+    def open_link(self, uri, progid):
+        self.running = True
+        return super().open_link(uri, progid)
+
+
+def run(monkeypatch, tmp_path, window, app=Both, **kw):
+    mod, app = load(), app(window)
     for name in ("focused", "write_in", "enter_in", "inside", "patterns", "expand", "escape_in", "tab_in", "select", "dialogs"):
         setattr(app, name, getattr(window, name))
     wire(app, monkeypatch)
@@ -97,7 +110,7 @@ def run(monkeypatch, tmp_path, window, **kw):
     monkeypatch.setattr(mod, "WAIT_S", 0.1)
     check = mod.Check(tmp_path / "result.json", ("app",), today=TODAY, **{"hour": "17:00", "start_ways": True, **kw})
     result = asyncio.run(mod.run(check))
-    return result, {x["way"]: x for x in result["start_ways"]}
+    return result, {x["way"]: x for x in result.get("start_ways", [])}
 
 
 def test_each_way_makes_one_event_that_is_looked_up_and_deleted(monkeypatch, tmp_path):
@@ -149,3 +162,37 @@ def test_a_form_that_can_not_be_shut_ends_the_run(monkeypatch, tmp_path):
 def test_what_does_not_go_with_it(tmp_path, kw):
     with pytest.raises(ValueError):
         load().Check(tmp_path / "r.json", ("app",), today=TODAY, **{"hour": "17:00", "start_ways": True, **kw})
+
+
+TOMORROW = TODAY + timedelta(days=1)
+OLD = ("Voxling test", TOMORROW, 1200, 1260)
+
+
+def as_asked(monkeypatch, tmp_path, window, **kw):
+    result, ways = run(monkeypatch, tmp_path, window, Quit, start_ways=False, as_asked=True, **kw)
+    return result, ways, {s["step"]: s for s in result["steps"]}
+
+
+def test_the_users_own_request_is_done_again_and_an_older_event_is_not_taken_for_the_new_one(monkeypatch, tmp_path):
+    window = Links([THEIRS, OLD], hwnd=5, takes_calendar_link=True)
+    window.utc_for = ()
+    result, ways, by = as_asked(monkeypatch, tmp_path, window)
+    assert by["app_hour"]["facts"]["shown"] == "17:00" and by["app_hour"]["state"] == "ok" and not ways, by["app_hour"]
+    assert by["app_named"]["facts"]["at"] == {"Voxling test": ["20:00"], "Voxling": []}
+    assert [x[0][:16] for x in result["links"]] == [f"{TOMORROW}T17:00"]
+    assert window.entries == [THEIRS, OLD] and result["left_behind"] == [], window.entries
+
+
+def test_when_it_is_late_every_way_is_tried_on_that_day(monkeypatch, tmp_path):
+    window = Links([THEIRS], hwnd=5, takes_calendar_link=True)
+    result, ways, by = as_asked(monkeypatch, tmp_path, window)
+    assert by["app_hour"]["facts"].get("minutes_off") or by["app_hour"]["facts"].get("put_right_from"), by["app_hour"]
+    assert ways["now"]["minutes_off"] == 180 and ways["utc"]["minutes_off"] == 0
+    assert {x[0][:10] for x in result["links"] if x[0]} == {TOMORROW.isoformat()}
+    assert window.entries == [THEIRS] and result["left_behind"] == [], window.entries
+
+
+def test_a_teams_that_is_running_is_no_such_run(monkeypatch, tmp_path):
+    window = Links([THEIRS], hwnd=5)
+    result, _ways = run(monkeypatch, tmp_path, window, start_ways=False, as_asked=True)
+    assert [s["step"] for s in result["steps"]] == ["app_closed"] and window.links == [] and window.entries == [THEIRS]

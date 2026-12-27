@@ -65,6 +65,13 @@ that is the skill's to do, and what went wrong in a Teams that had just started.
 ``started``). With ``--no-calendar-first`` the skill leaves that out for this one event, as it did when an event came out three hours
 late: when that run is late and the plain one is not, that was the reason. ``put_right_from``: the hour the event had at first, when the skill itself moved it to the one asked for.
 
+``--as-asked`` (27 Dec 2026) does what the user did when an event asked for at 17:00 was told to be at 20:00: Teams is not running, the skill
+starts it itself (the check's own start hands it another link), and the event is for TOMORROW (``--hour``, else 17:00), not 14 days
+ahead. The event's title is the run's own, so an older event can't be taken for it: ``app_hour`` says which hour Teams gave it.
+``links`` has the start and the end that Teams' link carried. Once it is deleted, ``app_named`` reads (nothing is pressed) at which hours that day shows
+events called just "Voxling test" or "Voxling", and how many "+2 more" lines can hide others. Only when the event was late, every way of
+``--start-ways`` is tried on that same day. Should that day fold the event away, it can't be deleted: it is then named in ``left_behind``.
+
 ``--start-ways`` (27 Dec 2026) settles what makes a new event keep its hour: for each way of ``START_WAYS`` one event of its own, each on
 another day from 14 days ahead on, at the same hour (``--hour``, else 17:00), is made, looked up at any hour of its day, and deleted.
 ``start_ways`` has a line for each: the hour ``asked``, what the form showed at first (``form_first``) and right before Save (``form``),
@@ -200,6 +207,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -1741,11 +1749,15 @@ class Check:
                  calendar_link: bool = False, probe_new: bool = False, from_another_view: bool = False,
                  calendar_address: bool = False, calendar_ways: bool = False, keys: bool = False,
                  calendar_back: bool = False, guest: bool = False, probe_event: bool = False, move: bool = False, shut_left: bool = False,
-                 hour: str = "", calendar_first: bool = True, start_ways: bool = False) -> None:
+                 hour: str = "", calendar_first: bool = True, start_ways: bool = False,
+                 as_asked: bool = False) -> None:
+        if as_asked and (tuple(parts) != ("app",) or not hour or not calendar_first or start_ways or no_start):
+            raise ValueError("as_asked: with an hour, in the Teams app only, and not with start_ways or no_start")
+        self.as_asked = as_asked
         if start_ways and (tuple(parts) != ("app",) or not hour or not calendar_first):
             raise ValueError("start_ways: with an hour, in the Teams app only")
         self.start_ways = start_ways
-        self.budget_s, self.hard_s = (WAYS_BUDGET_S, WAYS_HARD_S) if start_ways else (BUDGET_S, HARD_S)
+        self.budget_s, self.hard_s = (WAYS_BUDGET_S, WAYS_HARD_S) if start_ways or as_asked else (BUDGET_S, HARD_S)
         if hour and (tuple(parts) != ("app",) or probe or clean is not None or guest or move or watch
                      or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hour)):
             raise ValueError("hour: hh:mm, in the Teams app only, in a run that makes its own event and does nothing else with it")
@@ -1817,7 +1829,7 @@ class Check:
         self.opened = 0  # tabs the check opened, with Teams' own address
         self.began = time.monotonic()
         self.today = today or date.today()
-        self.day = date.fromisoformat(clean["day"]) if clean else self.today + timedelta(days=DAYS_AHEAD)
+        self.day = date.fromisoformat(clean["day"]) if clean else self.today + timedelta(days=1 if as_asked else DAYS_AHEAD)
         self.tap = Tap()
         self.spent: dict[str, list] = {}  # what the skills' hands did in the step: [how often, seconds]
         self.acts: dict[str, int] = {}  # what went through to the app in the step: press, save (a press on Save), fill
@@ -1832,7 +1844,7 @@ class Check:
         self.events: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.result: dict[str, Any] = {
-            "check": "teams_calendar", "version": 27, "real": True, "commit": "", "parts": list(parts),
+            "check": "teams_calendar", "version": 28, "real": True, "commit": "", "parts": list(parts),
             "started": datetime.now().isoformat(timespec="seconds"), "day": self.day.isoformat(), "seconds": 0.0,
             "stopped": "", "windows": {}, "steps": [], "asked": self.asked, "refused": {}, "left_behind": [], "verdict": {}}
         if probe:
@@ -2142,6 +2154,8 @@ def _guard_and_time(check: Check) -> Callable[[], None]:
             check.refused[AFTER] += 1
             return False, "refused by the check"
         if "/l/meeting/new" in str(uri):
+            said = parse_qs(urlsplit(str(uri).replace("msteams:", "https://teams.microsoft.com", 1)).query)
+            check.result.setdefault("links", []).append([(said.get(key) or [""])[0][:32] for key in ("startTime", "endTime")])
             check.acts["form_link"] = check.acts.get("form_link", 0) + 1  # the app opens a form for it, with nothing pressed
         return in_teams(uri, progid)
 
@@ -3758,12 +3772,29 @@ async def run(check: Check) -> dict[str, Any]:
                 stop.set()
                 raise
 
+        async def named() -> tuple[str, dict[str, Any]]:
+            """At which hours the day shows events called just "Voxling test" or "Voxling", as an older run or a user's trial left
+            them. Days and times only, and one reading: nothing is pressed."""
+            def go() -> tuple[str, dict[str, Any]]:
+                window = find()
+                if window is None:
+                    return "failed", {"why": "no window of it is open"}
+                day, page = check.day, read_once(window)
+                view = None if page.error else cc.view_of(page, check.today)
+                if view is None:
+                    return "failed", {"why": "the calendar could not be read"}
+                return "ok", {"day": day.isoformat(), "entries": sum(1 for i in page.items if cc.is_entry(i)), "folds": cc.folds(page, day, True),
+                              "at": {name: sorted(at for d, at in cc.entries_of(page, view, name) if d == day) for name in (PREFIX, PREFIX.split()[0])}}
+
+            return await asyncio.to_thread(go)
+
         async def start_ways() -> None:
             nonlocal title, ev
             lines = check.result["start_ways"] = []
             listed, opened_at = False, time.monotonic()
             keep = LIMITS["delete"] + LIMITS["gone"]
             for n, way in enumerate(START_WAYS):
+                n = 0 if check.as_asked else n  # that very day: it can be the day that decides
                 title = f"{PREFIX} {secrets.token_hex(3).upper()}"
                 ev = {"title": title, "day": (check.day + timedelta(days=n)).isoformat(), "at": check.hour, "where": app, "status": "not made"}
                 line: dict[str, Any] = {"way": way, "asked": check.hour, "form_first": "", "form": "", "calendar": "", "minutes_off": None,
@@ -3917,7 +3948,14 @@ async def run(check: Check) -> dict[str, Any]:
         window = await asyncio.to_thread(find)
         check.result["windows"][place] = 0 if window is None else 1
         cc.KEEP_S = kept
-        began = await check.step(f"{place}_start", LIMITS["start"], start)
+        if check.as_asked:
+            async def closed() -> tuple[str, dict[str, Any]]:
+                runs = bool(await asyncio.to_thread(app_windows))
+                return ("failed", {"was_running": True, "why": "Teams is running: quit it first"}) if runs else ("ok", {"was_running": False})
+
+            began = await check.step(f"{place}_closed", LIMITS["start"], closed)
+        else:
+            began = await check.step(f"{place}_start", LIMITS["start"], start)
         if began["state"] != "ok":
             if began["state"] in ("blocked", "sign_in"):
                 check.result.setdefault("blocked", {})[place] = began["facts"].get("signs") or [began["state"]]
@@ -3925,7 +3963,10 @@ async def run(check: Check) -> dict[str, Any]:
         if check.probe_event:
             await check.step(f"{place}_event_page", LIMITS["event_page"], event_page)
             return  # nothing else is read, and nothing is pressed
-        shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
+        if check.as_asked:  # nothing of Teams is there to be read yet: the skill starts it
+            shown: dict[str, Any] = {"state": "ok", "facts": {"calendar_buttons": True}}
+        else:
+            shown = await check.step(f"{place}_controls", LIMITS["controls"], controls)
         if place == "app" and shown["state"] == "blocked" and (check.shut_left or A_DIALOG in shown["facts"].get("signs", [])):
             if (await check.step(f"{place}_dialog", LIMITS["dialog"], dialog))["state"] == "ok":
                 shown = await check.step(f"{place}_controls_again", LIMITS["controls"], controls)
@@ -3979,7 +4020,7 @@ async def run(check: Check) -> dict[str, Any]:
         if opened["state"] != "ok":
             check.result.setdefault("blocked", {})[place] = [NO_CALENDAR]
             return  # nothing is made that could not be looked up and deleted afterwards
-        made = await check.step(f"{place}_make", LIMITS["make"], make, keep=CLEANUP_S, whole=True)
+        made = await check.step(f"{place}_make", LIMITS["make"] + (START_S if check.as_asked else 0.0), make, keep=CLEANUP_S, whole=True)
         if made["facts"].get("said") is False:  # ended by the clock, or it raised: the acts say what may be there
             done = made.get("acts", {})
             ev["status"] = after(done.get("save", 0), done.get("press", 0), done.get("fill", 0), links=done.get("form_link", 0))
@@ -4025,7 +4066,7 @@ async def run(check: Check) -> dict[str, Any]:
                 return "ok" if asked == got else "failed", {"asked": check.hour, "shown": at, "minutes_off": got - asked, "put_right_from": ev.get("moved_from", ""),
                                                             "calendar_first": check.calendar_first}
 
-            await check.step(f"{place}_hour", 2.0, hour, keep=LIMITS["delete"] + LIMITS["gone"])
+            told_hour = await check.step(f"{place}_hour", 2.0, hour, keep=LIMITS["delete"] + LIMITS["gone"])
         facts = seen["facts"]
         if facts.get("state") == "absent":
             if ev["status"] != FORM:
@@ -4059,6 +4100,10 @@ async def run(check: Check) -> dict[str, Any]:
             after = gone["facts"].get("on_page")
             if isinstance(before, int) and isinstance(after, int):
                 gone["facts"]["others_changed"] = after != before - 1  # one event fewer on the page, and no other
+            if check.as_asked:
+                await check.step(f"{place}_named", LIMITS["look"], named)
+                if told_hour["facts"].get("minutes_off") or told_hour["facts"].get("put_right_from"):
+                    await start_ways()
         elif gone["facts"].get("state") == "found":
             ev["status"] = "an event on the calendar (Delete did not remove it)"
         else:
@@ -4156,6 +4201,8 @@ def main(argv: list[str] | None = None) -> int:
                         "the calendar shows for it, and delete it. Quit Teams first")
     parser.add_argument("--start-ways", action="store_true", help="with --only app: one event for each way a new event can get its start, "
                         "each looked up and deleted, at --hour (17:00). Up to six minutes. Quit Teams first")
+    parser.add_argument("--as-asked", action="store_true", help="with --only app: the skill itself starts Teams and makes the check's own event for "
+                        "TOMORROW at --hour (17:00); looked up and deleted; when it was late, --start-ways on that day. Quit Teams first")
     parser.add_argument("--no-calendar-first", action="store_true", help="with --hour: the skill does not show the calendar before "
                         "it opens the form, as before 27 Dec 2026")
     parser.add_argument("--shut-left-form", action="store_true", help="with --only app: when the box with the day and the times "
@@ -4206,9 +4253,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--guest goes with --only app, in a run that makes its own event")
     if opts.shut_left_form and (parts != ("app",) or opts.probe or clean):
         parser.error("--shut-left-form goes with --only app, in a run that makes its own event")
-    if opts.start_ways:
+    if opts.as_asked and (opts.start_ways or opts.no_start):
+        parser.error("--as-asked goes without --start-ways and --no-start")
+    if opts.start_ways or opts.as_asked:
         if opts.no_calendar_first:
-            parser.error("--start-ways goes without --no-calendar-first")
+            parser.error("--start-ways and --as-asked go without --no-calendar-first")
         opts.hour = opts.hour or "17:00"
     if opts.hour and (parts != ("app",) or opts.probe or clean or opts.watch or opts.guest or opts.move):
         parser.error("--hour goes with --only app, in a run that makes its own event, and not with --watch, --guest or --move")
@@ -4231,6 +4280,9 @@ def main(argv: list[str] | None = None) -> int:
         if opts.start_ways:
             print(f"This run makes {len(START_WAYS)} events of its own, one after the other, each on another day at {opts.hour} and each with its "
                   "start set in another way, reads which hour the calendar shows, and deletes each. Quit Teams first: the check starts it.")
+        elif opts.as_asked:
+            print(f"This run makes its own event for TOMORROW at {opts.hour} in a Teams that the skill starts itself, reads which hour the calendar "
+                  "shows for it, and deletes it. Only when it was late, it tries every way to set the start on that day. Quit Teams first.")
         elif opts.hour:
             print(f"This run makes its own event at {opts.hour}, reads which hour the calendar shows for it, and deletes it. Quit Teams "
                   "first: the check starts it.")
@@ -4273,7 +4325,7 @@ def main(argv: list[str] | None = None) -> int:
                   calendar_address=opts.calendar_address, calendar_ways=opts.calendar_ways, keys=opts.keys,
                   calendar_back=opts.calendar_back, guest=opts.guest, probe_event=opts.probe_event, move=opts.move,
                   shut_left=opts.shut_left_form, hour=opts.hour, calendar_first=not opts.no_calendar_first,
-                  start_ways=opts.start_ways)
+                  start_ways=opts.start_ways, as_asked=opts.as_asked)
     check.result["commit"] = _commit()
 
     def clock() -> None:  # the last word: three minutes, whatever a step is doing
