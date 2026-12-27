@@ -259,6 +259,17 @@ class ScopedElements(_Wrapper):
         region = tuple(frame.region) if frame is not None and getattr(frame, "region", None) else None
         return self._visible(table, region)
 
+    def named(self, frame: Any, hwnd: int, words: Any, limit: int = 8) -> list:
+        """``UIAElements.named``, for a window Voxling may see only. What lies under something masked is left out; what
+        is scrolled out of view lies under nothing."""
+        if not self._limited():
+            return self._inner.named(frame, hwnd, words, limit)
+        if not self._may_read(hwnd):
+            return []
+        found = self._inner.named(frame, hwnd, words, limit)
+        shown = self._visible(ElementTable(elements=[e for e, hidden in found if not hidden]), None).elements
+        return [(e, hidden) for e, hidden in found if hidden or any(e is s for s in shown)]
+
     def secret_areas(self, hwnd: int) -> Any:
         """Where a window has secret fields (``UIAElements.secret_areas``). A window Voxling may not see is
         not read at all: it is masked whole in every picture already."""

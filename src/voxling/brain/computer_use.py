@@ -22,6 +22,7 @@ Checked against each provider's documentation in December 2026.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import functools
 import json
@@ -123,13 +124,14 @@ class Picture:
     width: int
     height: int
     caption: str = ""
+    image: Any = None  # the same as pixels, where they are at hand: nothing has to be unpacked again
 
 
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
-def _light(png: bytes) -> tuple[bytes, str]:
+def _light(png: bytes, image: Any = None) -> tuple[bytes, str]:
     """The picture in the smaller of two forms (its bytes, its type): a window full of pictures or shadows is a few
     times smaller as JPEG, with every letter still sharp (no colour is thinned out), and less is sent each step."""
     from io import BytesIO
@@ -140,7 +142,7 @@ def _light(png: bytes) -> tuple[bytes, str]:
         return png, "image/png"
     try:
         out = BytesIO()
-        Image.open(BytesIO(png)).convert("RGB").save(out, "JPEG", quality=88, subsampling=0)
+        (image if image is not None else Image.open(BytesIO(png))).convert("RGB").save(out, "JPEG", quality=88, subsampling=0)
     except Exception:  # noqa: BLE001 - not a picture Pillow reads
         return png, "image/png"
     return (out.getvalue(), "image/jpeg") if out.tell() < 0.8 * len(png) else (png, "image/png")
@@ -206,7 +208,24 @@ def request_text(job: str, history: list[str], controls: str, note: str = "") ->
 
 
 class ComputerUseError(RuntimeError):
-    pass
+    """The screen model gave no reply. ``passing``: the connection broke or the service was busy for a moment, so
+    the same question may be asked once more."""
+
+    def __init__(self, message: str = "", *, passing: bool = False) -> None:
+        super().__init__(message)
+        self.passing = passing
+
+
+PASSING = frozenset({500, 502, 503, 504})  # answers of a service that is busy or restarting, not of a wrong request
+KEEPALIVE_S = 90.0  # an idle connection is kept this long: httpx closes it after 5 s, and quick steps take longer
+
+
+def _new_client() -> httpx.AsyncClient:
+    from ..core.private import httpx_guard
+
+    return httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
+                             limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=KEEPALIVE_S),
+                             event_hooks={"request": [httpx_guard]})
 
 
 FREE_KEY = N_("Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. "
@@ -257,10 +276,7 @@ class GeminiComputerUse:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            from ..core.private import httpx_guard
-
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
-                                             event_hooks={"request": [httpx_guard]})
+            self._client = _new_client()
         return self._client
 
     def body(self, text: str, pictures: list[Picture]) -> dict:
@@ -268,7 +284,7 @@ class GeminiComputerUse:
         for p in pictures:
             if p.caption:
                 content.append({"type": "text", "text": p.caption})
-            data, kind = _light(p.png)
+            data, kind = _light(p.png, p.image)
             content.append({"type": "image", "data": _b64(data), "mime_type": kind})
         tools: list[dict] = [{
             "type": "computer_use", "environment": "desktop",
@@ -307,12 +323,13 @@ class GeminiComputerUse:
     async def _next(self, text: str, pictures: list[Picture]) -> Turn:
         if self.free_key:
             return await self._plain_next(text, pictures)
-        body = self.body(hide_voxling_keys(text), pictures)
+        body = await asyncio.to_thread(self.body, hide_voxling_keys(text), pictures)  # it packs the pictures
         url = service.base(self.key, GEMINI_BASE, "v1") + "/interactions"  # a Voxling key: Voxling's service
         try:
             r = await self._http().post(url, headers={"x-goog-api-key": self.key}, json=body)
         except httpx.HTTPError as exc:
-            raise ComputerUseError(f"Google did not answer ({type(exc).__name__}).") from exc
+            raise ComputerUseError(f"Google did not answer ({type(exc).__name__}).",
+                                   passing=isinstance(exc, httpx.TransportError)) from exc
         if r.status_code == 400 and "thinking" in r.text.lower() and "generation_config" in body:
             self.thinking = ""  # this model has no such setting: its own way from now on
             body.pop("generation_config")
@@ -331,7 +348,8 @@ class GeminiComputerUse:
             self.free_key = True
             return await self._plain_next(text, pictures)
         if r.status_code != 200:
-            raise ComputerUseError(f"Google refused the request ({r.status_code}): {_short_error(r)}")
+            raise ComputerUseError(f"Google refused the request ({r.status_code}): {_short_error(r)}",
+                                   passing=r.status_code in PASSING)
         turn = self.parse(r.json(), pictures[0] if pictures else None)
         _book("gemini", self.model, turn.usage)
         return turn
@@ -413,10 +431,7 @@ class OpenAIComputerUse:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            from ..core.private import httpx_guard
-
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
-                                             event_hooks={"request": [httpx_guard]})
+            self._client = _new_client()
         return self._client
 
     def body(self, text: str, pictures: list[Picture]) -> dict:
@@ -437,9 +452,11 @@ class OpenAIComputerUse:
             r = await self._http().post(OPENAI_URL, headers={"Authorization": f"Bearer {self.key}"},
                                         json=self.body(text, pictures))
         except httpx.HTTPError as exc:
-            raise ComputerUseError(f"OpenAI did not answer ({type(exc).__name__}).") from exc
+            raise ComputerUseError(f"OpenAI did not answer ({type(exc).__name__}).",
+                                   passing=isinstance(exc, httpx.TransportError)) from exc
         if r.status_code != 200:
-            raise ComputerUseError(f"OpenAI refused the request ({r.status_code}): {_short_error(r)}")
+            raise ComputerUseError(f"OpenAI refused the request ({r.status_code}): {_short_error(r)}",
+                                   passing=r.status_code in PASSING)
         turn = self.parse(r.json())
         _book("openai", self.model, turn.usage)
         return turn

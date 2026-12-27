@@ -13,6 +13,47 @@ updated.
 
 ---
 
+## 2026-12-27: Slow and failed clicking in apps without a built-in skill
+Status: Fixed and tested on this PC with stand-in windows, not on GitHub yet. Not yet run in the real apps: `scripts/real_checks/screen_steps.py`
+is ready for that (it presses only named controls in windows it opens itself, and only while nobody uses the PC).
+
+**Seen.** On-screen jobs that take long or end without a result. Two jobs in the log of 25 Dec: 7 replies of the model took 32.8 s, so
+4.7 s each, against about 0.3 s for a look and 0.2 s or less for a press. So what counts is how many replies a job needs.
+
+**Why.** Measured with `scripts/screen_step_bench.py` (the real worker on made-up windows on a hidden desktop):
+1. A control out of view was left out of the list. The model scrolled and looked, one reply each time: 14 replies, and not found.
+2. "Nothing changed" was said after 0.35 s. An app that needs a second was pressed again ("New entry" twice). Real Teams needed 1.0 to 2.1 s.
+3. A control that moved while the model thought cost another reply, or, for a click on a place, the mouse hit what was there now.
+4. A press on a drawn surface went through accessibility, which says nothing of the place.
+5. One 503 answer of Google ended the job.
+6. In Chromium a scroll of 500 px moved a page 80 px.
+
+**Changed.** `brain/screen_worker.py`, `brain/computer_use.py`, `win/uia.py` (`named`, `_scroll_exactly`), `win/scoped.py`.
+- Controls the job names are looked up in the whole window and listed as "out of view". A step on one scrolls to it first. It is then judged
+  on what is on the screen, by the same gate and with the same question as any other. Password fields are never listed, and the limits of
+  what the user shares hold.
+- After a press that shows nothing Voxling waits up to 2 s for the first change, once for each control.
+- A control that moved is found again only when its kind and name are the only ones in the window, before and after, no question came up,
+  and its state is the same. Else the model decides. A click on a place is checked the same way.
+- A big drawn surface, or a control the model asks for again after a press that did nothing, gets the real mouse, through the gate. A
+  name that sends, deletes or pays is never clicked again by itself.
+- A reply that broke off (500, 502, 503, 504, a broken connection) is asked for once more, not with a Voxling key.
+- The connection to the model is kept for 90 s (it was closed after 5 s), and a picture is packed only when the model gets one.
+- A key the model calls "Control_L" is Ctrl.
+
+**Numbers** (stand-ins, the model played by rules, 4.7 s counted for a reply): switch far down 14 replies to 2, row 98 of 160 14 to 2, slow
+dialog 6 to 3, drawn time line 6 to 2. With the real model on the first three (19 calls, once each): before, none was done (one stopped at the
+run's limit of 6 calls); after, all three were, with 1, 2 and 2 replies.
+
+**Looked at, not changed.** The end check and the look before it, the questions, and the masking are as they were.
+
+**Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 5 runs of that job, on a fully loaded PC); the
+end check then does not call the job done.
+
+Tests: `tests/test_screen_steps.py`, `tests/test_real_check_screen_steps.py`.
+
+---
+
 ## 2026-12-27: One document with three summaries was refused as "one for each"
 Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
 
