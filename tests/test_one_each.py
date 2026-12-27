@@ -211,6 +211,69 @@ def test_everything_in_one_document_is_still_possible(world, request_):
     assert docs_on(world) == ["Top news"] and "count_short" not in out
 
 
+TECH_NEWS = ("Find today's top three technology news stories, write a short summary of each in a new Word document, save it as "
+             "Tech news in my Documents, Voxling demo folder, and leave it open.")
+
+
+@pytest.mark.parametrize("which", [range(2), range(3)], ids=["two-found", "all-three"])
+def test_a_short_summary_of_each_in_a_new_document_is_one_document(world, which):
+    """27 Dec 2026: refused twice ("3 documents are asked for, one for each, and this one holds 2 of them"), and nothing was made."""
+    (world.home / "Documents" / "Voxling demo").mkdir(parents=True)
+    world.runner.drafts = DraftTracker(TECH_NEWS)
+    do(world, "web.links", kind="articles", count=3)
+    do(world, "web.read", urls=[world.urls[i] for i in which])
+    out = do(world, "office.word_new", path="Documents\\Voxling demo\\Tech news.docx", **combined(which, title="Top Technology News"))
+    assert out["status"] == DONE, out
+    assert [p.name for p in world.home.rglob("*.docx")] == ["Tech news.docx"]
+    text = str(world.com.running[office.WORD].docs[0].Content.Text)
+    assert all(f"The {WORDS[i]} plan" in text for i in which)
+
+
+def test_the_job_of_the_27th_ends_with_its_one_document(world):
+    (world.home / "Documents" / "Voxling demo").mkdir(parents=True)
+    out, model = work(world, TECH_NEWS, [fcall("web.links", kind="articles", count=3)], reading(world, range(3)),
+                      [fcall("office.word_new", path="Documents\\Voxling demo\\Tech news.docx", **combined(range(3)))],
+                      finish("The three summaries are in Tech news."))
+    assert "ONE Word document that holds everything" in model.seen[0][0]["parts"][0]["text"]
+    assert out.outcome == "verified", job_worker.job_note(out)
+    assert [p.name for p in world.home.rglob("*.docx")] == ["Tech news.docx"] and not world.writer
+
+
+def test_a_refusal_that_was_only_worked_out_says_what_is_accepted(world):
+    """The owner's words mean six, but nobody said "separate": the way on is told, and the answer to the question counts."""
+    world.runner.drafts = DraftTracker(USER)
+    do(world, "web.links", kind="articles", count=6)
+    do(world, "web.read", urls=world.urls)
+    out = do(world, "office.word_new", path="Top news.docx", **combined())
+    assert out["status"] == REFUSED and "office.word_many once" in out["summary"]
+    question = "One Word document with all 6, or a separate one for each?"
+    assert question in out["summary"] and "do not send this again" in out["summary"]
+    typed = DraftTracker(f'{USER}\n(You asked: "{question}" The user answered: "one")')
+    for drafts in (world.runner.drafts.goes_on("all in one"), typed):
+        world.runner.drafts = drafts
+        assert "documents" not in drafts.asked and drafts.spread.kind == "one"
+    typed.did = [Step("web.links", {}, {"ok": True})]
+    assert do(world, "office.word_new", path=str(world.desktop / "All.docx"), **combined())["status"] == DONE
+    assert docs_on(world) == ["All"]
+
+
+def test_a_refusal_of_what_was_said_outright_asks_nothing(world):
+    world.runner.drafts = DraftTracker("Take the top six news articles and make a separate Word document for each on my desktop")
+    do(world, "web.links", kind="articles", count=6)
+    do(world, "web.read", urls=world.urls)
+    out = do(world, "office.word_new", path="Top news.docx", **combined())
+    assert out["status"] == REFUSED and "One Word document with all" not in out["summary"]
+
+
+def test_a_name_said_a_moment_later_makes_it_one(world):
+    first = DraftTracker(USER)
+    assert first.asked["documents"] == 6
+    assert "documents" not in first.goes_on("Save it as Top news").asked
+    assert first.goes_on("Save it on my desktop").asked["documents"] == 6
+    said = DraftTracker("Take the top six news articles and make a separate Word document for each")
+    assert said.goes_on("Save it as Top news").asked["documents"] == 6
+
+
 def test_a_change_of_mind_to_one_document_counts(world):
     world.runner.drafts = DraftTracker(USER)
     do(world, "web.links", kind="articles", count=6)
