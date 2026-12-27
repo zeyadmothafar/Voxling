@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-27: One document with three summaries was refused as "one for each"
-Status: Fixed on its branch, not merged yet. Tested with a fake Word and local pages; not tried in the real apps.
+Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
 
 **Seen.** "Find today's top three technology news stories, write a short summary of each in a new Word document, save it as Tech news in
 my Documents, Voxling demo folder, and leave it open." The one document that asks for was refused twice ("3 documents are asked for, one
