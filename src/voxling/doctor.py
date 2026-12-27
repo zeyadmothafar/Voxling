@@ -472,12 +472,12 @@ def _install(r: _Report) -> None:
     """The program's own files: translations, icons, licence files and (installed) where it keeps generated code."""
     from pathlib import Path
 
-    from .core.frozen import LICENCE_FILES, comtypes_cache_dir, install_dir, licence_text
+    from .core.frozen import comtypes_cache_dir, install_dir, lost_licences
 
     ui = Path(__file__).resolve().parent / "ui"
     lost = [name for name in ("locales/strings.json", "locales/ar.json", "assets/voxling-app.ico", "assets/voxling-mark.png")
             if not (ui / name).is_file()]
-    lost += [name for name in LICENCE_FILES if not licence_text(name)]
+    lost += lost_licences()
     if lost:
         r.fail("App files", "missing: " + ", ".join(lost), _how_to_reinstall())
     else:

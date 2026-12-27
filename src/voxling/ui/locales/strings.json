@@ -9962,12 +9962,12 @@
   },
   {
     "text": "Open-source notices",
-    "where": "src/voxling/ui/notices_window.py:32, src/voxling/ui/notices_window.py:50, src/voxling/ui/notices_window.py:40, src/voxling/ui/settings.py:2765",
+    "where": "src/voxling/ui/notices_window.py:35, src/voxling/ui/notices_window.py:53, src/voxling/ui/notices_window.py:43, src/voxling/ui/settings.py:2765",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. the texts of the licences of others' work in Voxling"
   },
   {
     "text": "The licence files are missing from this copy of Voxling. You can read them on the project page.",
-    "where": "src/voxling/ui/notices_window.py:53"
+    "where": "src/voxling/ui/notices_window.py:56"
   },
   {
     "text": "English",
@@ -13375,7 +13375,7 @@
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
-    "text": "Licences for the open-source work Voxling includes.",
+    "text": "Voxling includes Qt and PySide6, used under the LGPL, and other open-source work.",
     "where": "src/voxling/ui/settings.py:2765",
     "note": "Settings row: a title or its one-line description. the texts of the licences of others' work in Voxling"
   },

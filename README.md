@@ -556,5 +556,8 @@ setup, the tests and the safety rules. How the code fits together is in
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Notices for the open-source work Voxling builds on
-are in [NOTICE](NOTICE).
+Voxling's own code is MIT. See [LICENSE](LICENSE). The download also contains
+Python, Qt and other packages under their own open-source licences, and
+Microsoft's runtime files. Qt and PySide6 are used under the LGPL v3. [NOTICE](NOTICE)
+lists them all with their versions, says where Qt's source code is, and how to run
+Voxling with your own Qt. In the app: Settings > About > Open-source notices.

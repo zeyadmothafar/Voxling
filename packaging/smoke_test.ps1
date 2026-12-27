@@ -230,9 +230,16 @@ if (-not $SkipInstaller) {
     foreach ($f in @("Voxling.exe", "voxling-cli.exe", "unins000.exe", "_internal\voxling\ui\locales\ar.json", "_internal\voxling\ui\assets\voxling-app.ico",
                      "_internal\voxling\ui\assets\fonts\Tajawal-Regular.ttf", "_internal\voxling\ui\assets\fonts\Tajawal-Medium.ttf",
                      "_internal\voxling\ui\assets\fonts\Tajawal-Bold.ttf", "_internal\voxling\ui\assets\fonts\OFL.txt",
-                     "_internal\voxling\LICENSE", "_internal\voxling\NOTICE")) {
+                     "_internal\voxling\LICENSE", "_internal\voxling\NOTICE",
+                     "_internal\voxling\licences\LGPL-3.0.txt", "_internal\voxling\licences\GPL-3.0.txt",
+                     "_internal\voxling\licences\QT-THIRD-PARTY.txt", "_internal\voxling\licences\LIBRARIES.txt",
+                     "_internal\voxling\licences\PACKAGES.txt",
+                     # Qt in files of its own, which its user may replace (NOTICE, "Using your own Qt")
+                     "_internal\PySide6\Qt6Core.dll", "_internal\shiboken6\shiboken6.abi3.dll")) {
         Check (Test-Path (Join-Path $dir $f)) "installed: $f"
     }
+    $asio = @(Get-ChildItem -Path $dir -Recurse -Filter "*asio*.dll")
+    Check ($asio.Count -eq 0) "installed: no PortAudio file with ASIO code"
     foreach ($f in @("LICENSE", "NOTICE")) {
         $copy = Join-Path $dir "_internal\voxling\$f"
         Check ((Test-Path $copy) -and (Get-FileHash $copy).Hash -eq (Get-FileHash (Join-Path $Root $f)).Hash) "installed: $f is the repository's, unchanged"

@@ -1208,7 +1208,7 @@ def test_about_and_privacy_content(app, ctx, keep, home, tmp_path):
     keep(win)
     texts = " ".join(lab.text() for lab in win.findChildren(type(win.version)))
     assert "Version 0.1.0" in texts and "MIT" in texts
-    assert "Open-source notices" in texts and "Licences for the open-source work Voxling includes." in texts
+    assert "Open-source notices" in texts and "Voxling includes Qt and PySide6, used under the LGPL, and other open-source work." in texts
     assert "Freefall" not in texts, "other projects are named in the notices, not on the page"
     assert W.DISCLOSURE_TEXT in texts
     win.project_link.click()
