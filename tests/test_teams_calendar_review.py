@@ -26,6 +26,7 @@ from voxling.skills import event_form as ef
 from voxling.win import uia
 from voxling.win.uia import PageItems
 
+from tests import test_teams_calendar as teams_stand_in
 from tests.test_calendar_check import Calendar, at
 from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
 
@@ -824,13 +825,46 @@ class Leaves(Window):
         self.showing, self.dead_calendar = False, True
 
 
+class Ticks:
+    """A clock that moves only when the code waits or reads the window: how busy this PC is takes none of a look's
+    time."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def perf_counter(self) -> float:
+        self.now += 0.0001  # ``cc._pause`` spins on this one
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def on_ticks(monkeypatch) -> None:
+    """The look, the form and the stand-in window all go by one ``Ticks``."""
+    ticks = Ticks()
+    for module in (cc, ef, teams_stand_in):
+        monkeypatch.setattr(module, "time", ticks)
+
+    def wait(looker, seconds):
+        if looker.stop is not None and looker.stop.is_set():
+            raise cc._Stopped
+        ticks.sleep(seconds)
+
+    monkeypatch.setattr(cc._Looker, "wait", wait)
+
+
 def test_from_the_chat_the_turn_fits_into_the_first_look(clicks_on, monkeypatch, caplog):
     """The first wait took what the turn needed: an event that only shows once its week is drawn anew was found by
-    the third look. Times as in the app, a fifth of them."""
+    the third look. Times as in the app, a fifth of them, on a clock of its own (``Ticks``)."""
     for name, value in {"MOVE_S": 0.5, "SETTLE_S": 0.24, "FRESH_S": 1.0, "WAY_S": 0.3, "OPEN_S": 0.8}.items():
         monkeypatch.setattr(cc, name, value)
     monkeypatch.setattr(ef, "LOOK_S", 1.8)
-    window = Leaves(hwnd=5, kind="fields", shows_on_load=2, click_opens=True)
+    on_ticks(monkeypatch)
+    window = Leaves(hwnd=5, kind="fields", shows_on_load=2, click_opens=True, read_s=0.01)
     with caplog.at_level(logging.INFO, logger="voxling"):
         out = Desk(App(window), monkeypatch).say(app="teams")
     assert out["verified"] is True and out["data"]["saved"] is True, (out["summary"], looks(caplog))
