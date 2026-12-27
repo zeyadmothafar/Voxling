@@ -22,6 +22,12 @@ draft releases only.
 
 ### Fixed
 
+- **Voxling says so when your plan stops a job.** When the allowance was used up or
+  the plan was not active in the middle of a job, you could hear that a document
+  could not be saved or a result could not be checked. You now hear and read the
+  real reason, what was made and what is missing.
+- **Voxling can check its on-screen work with a Voxling key again.** Its second look
+  at the screen got no answer, so finished jobs ended with "could not verify".
 - **A slow app is no longer pressed twice.** When a window took a second or two to
   answer a press, Voxling took the press for one that did nothing and pressed
   again, which could make two of something. It now waits up to two seconds first.

@@ -13,6 +13,27 @@ updated.
 
 ---
 
+## 2026-12-27: With a Voxling key: checks without an answer, and the wrong reason when the plan stops a job
+Status: Fixed on its branch, not merged. Tested with stand-ins only; not tried with a real key or in the running app.
+
+**Seen.** In a voice conversation with a Voxling key, jobs that had worked ended with "Voxling could not verify". Later the plan refused
+a request in the middle of a job that was to save six summaries, and Voxling said that the documents could not be saved.
+
+**Why.** Two things.
+- The second look at the screen asked for a model by a name its maker has retired. The maker still answers to it, Voxling's service did
+  not. The log only said "ProviderError", so it looked like a passing fault.
+- The job worker was told the plan's reason, and dropped it for "could not reach its model". The look at the end of the job then found the
+  documents missing, and that was all the voice had to tell. A skill that asks a model by itself only saw that no answer came.
+
+**Changed.**
+- The checks ask for the model that took the retired one's place, for everybody. It is the one that answered before.
+- The log names the kind of such an error, its HTTP status and its code, never its text.
+- `core.service` remembers the last time the plan refused a request. The end of a job, the end of an on-screen job and every step of a
+  conversation look there first. The reason comes in the words the app already has, before what was made and what is missing, and it is
+  shown on the panel once. A job that worked after all says nothing of it, and a refusal that is not the plan's is not called one.
+
+Tests: `tests/test_plan_stops_say_why.py`.
+
 ## 2026-12-27: Some tests failed now and then on a slow or busy computer
 Status: Fixed. Tests and one real-check script; the app is unchanged.
 

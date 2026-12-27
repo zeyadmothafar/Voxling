@@ -171,7 +171,9 @@ async def _ask_vision(ask: AskVision | None, ev: Evidence) -> tuple[str, str] | 
     try:
         reply = await ask(_vision_messages(ev))
     except Exception as exc:  # noqa: BLE001 - CancelledError is not an Exception: it still propagates
-        log.warning("check: the vision model failed (%s)", type(exc).__name__)
+        from ..providers.base import error_kind
+
+        log.warning("check: the vision model failed (%s)", error_kind(exc))
         return None
     return parse_check(reply)
 

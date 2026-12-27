@@ -72,6 +72,7 @@ from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, Compu
 from ..win.handback import give_back, keeper_of
 from .executor import UNCHECKED, TurnContext
 from .stall import look, within
+from .providers.base import error_kind
 from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
 from .typed import AGAIN, Repeats, Typing, came_up, fold, offered
 
@@ -1916,7 +1917,7 @@ class ScreenWorker:
             with self._timed("check"):
                 return await checker(job, before, now, state)
         except Exception as exc:
-            log.info("screen job check failed: %s", type(exc).__name__)
+            log.info("screen job check failed: %s", error_kind(exc))
             return UNANSWERED, "the check did not answer"
 
 
@@ -2277,7 +2278,7 @@ def model_checker(make_provider: Callable[[str], Any], spec: str, effort: str = 
         try:
             return await slow(job, before, now, state, limit_s=SECOND_LOOK_S, tries=1)
         except Exception as exc:  # noqa: BLE001 - it had its chance to say otherwise
-            log.info("screen job: the second look did not answer (%s); the quick check's yes stands", type(exc).__name__)
+            log.info("screen job: the second look did not answer (%s); the quick check's yes stands", error_kind(exc))
             return "yes", ""
 
     check.slow = slow  # type: ignore[attr-defined]
@@ -2297,7 +2298,7 @@ async def decided_done(decider: Callable[[], Any], job: str, before: Shot, now: 
                       before=await asyncio.to_thread(_jpeg, before), state=state)
         got = await asyncio.wait_for(ask_decision(backend, ev), DECIDED_S)
     except Exception as exc:  # noqa: BLE001 - the slower check does it then
-        log.info("screen job: the quick check did not answer (%s)", type(exc).__name__)
+        log.info("screen job: the quick check did not answer (%s)", error_kind(exc))
         return None
     if got is None:
         return None

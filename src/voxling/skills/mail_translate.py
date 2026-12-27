@@ -94,7 +94,9 @@ async def translate(sources: Sequence[str], ctx: Any, language: str) -> list[str
                 except Unavailable:
                     return
                 except Exception as exc:  # noqa: BLE001 - one group failing never stops the others
-                    log.info("translating group %d failed: %s", n + 1, type(exc).__name__)
+                    from ..brain.providers.base import error_kind
+
+                    log.info("translating group %d failed: %s", n + 1, error_kind(exc))
                     got = None
                 finally:
                     try:

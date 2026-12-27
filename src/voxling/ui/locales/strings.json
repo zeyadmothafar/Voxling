@@ -66,7 +66,7 @@
   },
   {
     "text": "Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.",
-    "where": "src/voxling/brain/computer_use.py:212"
+    "where": "src/voxling/brain/computer_use.py:231"
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
@@ -79,7 +79,7 @@
   },
   {
     "text": "Try again in a moment.",
-    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:206, src/voxling/voice/stt.py:269, src/voxling/voice/stt.py:505",
+    "where": "src/voxling/brain/decide.py:270, src/voxling/brain/live/gemini.py:103, src/voxling/brain/live/openai_realtime.py:167, src/voxling/core/branding.py:104, src/voxling/core/service.py:207, src/voxling/voice/stt.py:269, src/voxling/voice/stt.py:505",
     "note": "Hint under a notice or an error: what the user can do about it. hint under an error in a conversation"
   },
   {
@@ -430,7 +430,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:1095, src/voxling/brain/executor.py:1113, src/voxling/brain/executor.py:1221, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:110, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:1095, src/voxling/brain/executor.py:1113, src/voxling/brain/executor.py:1221, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:116, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -550,12 +550,12 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:259, src/voxling/voice/stt.py:284",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:260, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Start the conversation again.",
-    "where": "src/voxling/brain/live/gemini.py:105, src/voxling/brain/live/openai_realtime.py:169, src/voxling/core/branding.py:100, src/voxling/core/service.py:249, src/voxling/core/service.py:251, src/voxling/core/service.py:253",
+    "where": "src/voxling/brain/live/gemini.py:105, src/voxling/brain/live/openai_realtime.py:169, src/voxling/core/branding.py:100, src/voxling/core/service.py:250, src/voxling/core/service.py:252, src/voxling/core/service.py:254",
     "note": "hint under an error in a conversation an error in a conversation"
   },
   {
@@ -1230,32 +1230,32 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1903",
+    "where": "src/voxling/brain/live/tools.py:1923",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2825, src/voxling/brain/live/tools.py:2913, src/voxling/brain/live/tools.py:2795",
+    "where": "src/voxling/brain/live/tools.py:2845, src/voxling/brain/live/tools.py:2933, src/voxling/brain/live/tools.py:2815",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:4496",
+    "where": "src/voxling/brain/live/tools.py:4516",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:4628",
+    "where": "src/voxling/brain/live/tools.py:4648",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4693, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4713, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:5230",
+    "where": "src/voxling/brain/live/tools.py:5250",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -2202,12 +2202,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/voxling/brain/screen_worker.py:111",
+    "where": "src/voxling/brain/screen_worker.py:117",
     "note": "a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:800",
+    "where": "src/voxling/brain/screen_worker.py:824",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -4256,159 +4256,159 @@
   },
   {
     "text": "Copy the whole key from your Voxling email and paste it in Settings > Your key.",
-    "where": "src/voxling/core/service.py:205",
+    "where": "src/voxling/core/service.py:206",
     "note": "a hint for a subscriber; keep \"Settings > Your key\" as the page is named"
   },
   {
     "text": "Voxling does not know this key.",
-    "where": "src/voxling/core/service.py:211",
+    "where": "src/voxling/core/service.py:212",
     "note": "a subscriber's Voxling key is wrong"
   },
   {
     "text": "Your Voxling plan is not active.",
-    "where": "src/voxling/core/service.py:214",
+    "where": "src/voxling/core/service.py:215",
     "note": "the subscription ended or a payment failed"
   },
   {
     "text": "Open Settings > Your key and press Manage subscription to see why.",
-    "where": "src/voxling/core/service.py:215",
+    "where": "src/voxling/core/service.py:216",
     "note": "\"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "You have used all of this month's Voxling allowance.",
-    "where": "src/voxling/core/service.py:217",
+    "where": "src/voxling/core/service.py:218",
     "note": "the plan's monthly allowance is used up"
   },
   {
     "text": "Settings > Your key shows the day it starts again. Manage subscription there has bigger plans.",
-    "where": "src/voxling/core/service.py:218",
+    "where": "src/voxling/core/service.py:219",
     "note": "\"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "You have used as much of your Voxling plan as you can in its first days.",
-    "where": "src/voxling/core/service.py:220",
+    "where": "src/voxling/core/service.py:221",
     "note": "in the first days of a new subscription only a part of the month can be used"
   },
   {
     "text": "Settings > Your key shows when the rest opens.",
-    "where": "src/voxling/core/service.py:221",
+    "where": "src/voxling/core/service.py:222",
     "note": "the rest of the month's allowance, which can be used after the first days"
   },
   {
     "text": "Voxling got too many requests at once.",
-    "where": "src/voxling/core/service.py:223",
+    "where": "src/voxling/core/service.py:224",
     "note": "an error for a subscriber"
   },
   {
     "text": "Too many conversations are open with your Voxling key.",
-    "where": "src/voxling/core/service.py:225",
+    "where": "src/voxling/core/service.py:226",
     "note": "an error for a subscriber: the same key is in use on several computers"
   },
   {
     "text": "End one on another computer, or wait a minute.",
-    "where": "src/voxling/core/service.py:226"
+    "where": "src/voxling/core/service.py:227"
   },
   {
     "text": "That was too much to send to Voxling at once.",
-    "where": "src/voxling/core/service.py:228",
+    "where": "src/voxling/core/service.py:229",
     "note": "an error for a subscriber"
   },
   {
     "text": "Try it in smaller parts.",
-    "where": "src/voxling/core/service.py:229"
+    "where": "src/voxling/core/service.py:230"
   },
   {
     "text": "Voxling's service cannot do this yet.",
-    "where": "src/voxling/core/service.py:231, src/voxling/core/service.py:234",
+    "where": "src/voxling/core/service.py:232, src/voxling/core/service.py:235",
     "note": "an error for a subscriber"
   },
   {
     "text": "Install the newest version of Voxling, then try again.",
-    "where": "src/voxling/core/service.py:232, src/voxling/core/service.py:235"
+    "where": "src/voxling/core/service.py:233, src/voxling/core/service.py:236"
   },
   {
     "text": "Voxling could not watch this video.",
-    "where": "src/voxling/core/service.py:237",
+    "where": "src/voxling/core/service.py:238",
     "note": "an error for a subscriber"
   },
   {
     "text": "It may be private, unlisted, age-restricted or live.",
-    "where": "src/voxling/core/service.py:238",
+    "where": "src/voxling/core/service.py:239",
     "note": "a video that could not be summarized"
   },
   {
     "text": "This video is too long to summarize.",
-    "where": "src/voxling/core/service.py:240",
+    "where": "src/voxling/core/service.py:241",
     "note": "an error for a subscriber"
   },
   {
     "text": "Voxling's service is busy right now.",
-    "where": "src/voxling/core/service.py:242",
+    "where": "src/voxling/core/service.py:243",
     "note": "an error for a subscriber"
   },
   {
     "text": "Voxling still holds the last connection.",
-    "where": "src/voxling/core/service.py:247",
+    "where": "src/voxling/core/service.py:248",
     "note": "a conversation could not go on after the connection dropped"
   },
   {
     "text": "Voxling could not continue the conversation.",
-    "where": "src/voxling/core/service.py:249",
+    "where": "src/voxling/core/service.py:250",
     "note": "an error in a conversation"
   },
   {
     "text": "The conversation was closed because nothing was said for two minutes.",
-    "where": "src/voxling/core/service.py:251",
+    "where": "src/voxling/core/service.py:252",
     "note": "an error in a conversation"
   },
   {
     "text": "The conversation ended unexpectedly.",
-    "where": "src/voxling/core/service.py:253",
+    "where": "src/voxling/core/service.py:254",
     "note": "an error in a conversation"
   },
   {
     "text": "Voxling is still busy with your other requests.",
-    "where": "src/voxling/core/service.py:256",
+    "where": "src/voxling/core/service.py:257",
     "note": "an error for a subscriber: other work with their key is going on"
   },
   {
     "text": "This is a Voxling key. Choose \"Voxling key\" under Service, then paste it there.",
-    "where": "src/voxling/core/service.py:257",
+    "where": "src/voxling/core/service.py:258",
     "note": "a Voxling key was pasted where another service's key goes; use the translations of \"Voxling key\" and \"Service\""
   },
   {
     "text": "Voxling could not reach its service.",
-    "where": "src/voxling/core/service.py:258",
+    "where": "src/voxling/core/service.py:259",
     "note": "an error for a subscriber: no connection"
   },
   {
     "text": "The rest opens on {when}.",
-    "where": "src/voxling/core/service.py:287",
+    "where": "src/voxling/core/service.py:288",
     "note": "the rest of the month's allowance, after the first days of a new plan; {when} is such as \"29 December 2026 at 15:05\" Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your plan ends on {when} and won't renew.",
-    "where": "src/voxling/core/service.py:292",
+    "where": "src/voxling/core/service.py:293",
     "note": "the user cancelled their subscription; {when} is such as \"29 December 2026 at 15:05\" Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "To keep it, open Settings > Your key and press Manage subscription.",
-    "where": "src/voxling/core/service.py:310",
+    "where": "src/voxling/core/service.py:311",
     "note": "A sentence shown on its own beside another one (a message and its hint). \"it\" is the user's plan, which they cancelled; \"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "We sent a link to the email address you subscribed with. It works for one hour.",
-    "where": "src/voxling/core/service.py:427",
+    "where": "src/voxling/core/service.py:451",
     "note": "after pressing \"Manage subscription\""
   },
   {
     "text": "The key is right, but your Voxling plan is not active. Manage subscription shows why.",
-    "where": "src/voxling/core/service.py:440",
+    "where": "src/voxling/core/service.py:464",
     "note": "\"Manage subscription\" is a button; use its translation"
   },
   {
     "text": "It works. Your plan is {plan}.",
-    "where": "src/voxling/core/service.py:441",
+    "where": "src/voxling/core/service.py:465",
     "note": "the result of checking a Voxling key; {plan} is a plan's name, such as Plus Placeholders {plan} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6084,46 +6084,46 @@
   },
   {
     "text": "Voxling can't make more pictures in the first days of your plan.",
-    "where": "src/voxling/skills/images.py:230",
-    "note": "A sentence shown on its own beside another one (a message and its hint). a new subscription, whose first days allow only a part of the month"
+    "where": "src/voxling/skills/images.py:235",
+    "note": "a new subscription, whose first days allow only a part of the month"
   },
   {
     "text": "There isn't enough of this month's Voxling allowance left to make a picture.",
-    "where": "src/voxling/skills/images.py:232",
-    "note": "A sentence shown on its own beside another one (a message and its hint). an error for a subscriber"
+    "where": "src/voxling/skills/images.py:237",
+    "note": "an error for a subscriber"
   },
   {
     "text": "{provider} denied image access. Check your API key and project permissions.",
-    "where": "src/voxling/skills/images.py:238",
+    "where": "src/voxling/skills/images.py:243",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} is out of quota or credit. Check your API plan and billing.",
-    "where": "src/voxling/skills/images.py:240",
+    "where": "src/voxling/skills/images.py:245",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The {provider} image model is unavailable to this API key.",
-    "where": "src/voxling/skills/images.py:242",
+    "where": "src/voxling/skills/images.py:247",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} declined the image request. Try revising the prompt.",
-    "where": "src/voxling/skills/images.py:244",
+    "where": "src/voxling/skills/images.py:249",
     "note": "Placeholders {provider} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{provider} could not complete image generation (HTTP {status}).",
-    "where": "src/voxling/skills/images.py:245",
+    "where": "src/voxling/skills/images.py:250",
     "note": "Placeholders {provider}, {status} are filled in by Voxling: keep them, you may move them. {status} is a number (an error code)."
   },
   {
     "text": "The image service took too long to respond. Check before requesting another image.",
-    "where": "src/voxling/skills/images.py:295"
+    "where": "src/voxling/skills/images.py:300"
   },
   {
     "text": "Voxling lost its connection to the image service. Check before requesting another image.",
-    "where": "src/voxling/skills/images.py:297"
+    "where": "src/voxling/skills/images.py:302"
   },
   {
     "text": "Windows did not say what is playing.",
