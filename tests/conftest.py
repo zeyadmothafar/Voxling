@@ -131,6 +131,17 @@ def _never_drive_the_real_paint(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_ask_the_real_explorer(monkeypatch):
+    """files.open looks for the File Explorer window of the folder it opened: tests see none, and wait for none,
+    unless they set their own."""
+    from voxling.skills import files
+
+    monkeypatch.setattr(files, "FOLDERS_SHOWN", lambda timeout_s: [])
+    monkeypatch.setattr(files, "FOLDER_SHOWN_S", 0.0)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _private_spending_ledger(tmp_path_factory):
     """Paid calls made in tests are booked in a throwaway ledger, never in the user's data folder."""
     from voxling.core import spending

@@ -13,6 +13,33 @@ updated.
 
 ---
 
+## 2026-12-27: A folder opened, and Voxling said it could not verify it
+Status: Fixed. Tested with stand-ins, not yet with the real File Explorer.
+
+**Seen.** "Open the folder ... in my downloads": the folder opened, and the voice said it had opened it but could not verify it.
+
+**Why.** Two things.
+1. `files.open` never looked. Windows answers "opened" at once, so the result carried the note every unproven change carries: "if you cannot
+   confirm it, say so". The voice did what the note says.
+2. Voxling then read it back by itself, 7 seconds later, and found the folder open. That only changed the sign beside the orb; the user was
+   not told.
+
+**Changed.**
+- `skills/files.py`: after opening a folder it looks until a File Explorer window shows that very folder, up to 4 s
+  (`win/desktop_view.explorer_folders`, which was there already). Not seen by then stays unconfirmed; it is never called a failure, and the
+  folder is not opened twice.
+- `skills/end_state.py`: the reading at the end asks Explorer the same question. It used to look for the folder's name in any window's title,
+  so another folder of that name, or a web page, passed.
+- `brain/live/session.py`: when the voice said it could not verify something, and a reading or a look proves it afterwards, the voice is told to
+  say so, once. The decision model is asked about such a doubt only when the words have one (five languages, `done_claim.may_doubt`), in the
+  question that is asked anyway. Where nothing proves it, the doubt stands, and it is no longer said a second time.
+
+**Not changed.** A file opened in its app has the proof it had: the reading at the end, by the window's title.
+
+Tests: `tests/test_open_folder_proof.py`.
+
+---
+
 ## 2026-12-27: Some tests failed now and then on a slow or busy computer
 Status: Fixed. Tests and one real-check script; the app is unchanged.
 

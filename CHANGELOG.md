@@ -22,6 +22,9 @@ draft releases only.
 
 ### Fixed
 
+- **A folder that opened is said to be open.** Voxling opened it and then said it
+  could not verify it. It now looks at which folder File Explorer shows. And when it
+  says it could not verify something and finds out later that it worked, it tells you.
 - **A slow app is no longer pressed twice.** When a window took a second or two to
   answer a press, Voxling took the press for one that did nothing and pressed
   again, which could make two of something. It now waits up to two seconds first.

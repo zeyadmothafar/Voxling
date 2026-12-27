@@ -303,6 +303,11 @@ def _names_window(name: str, window: dict[str, Any]) -> bool:
 
 
 async def _read_windows(step: Step, call: Any, _since: float) -> bool | None:
+    if step.name == "files.open" and step.data.get("kind") == "folder":
+        # A window with the folder's name in its title may show another folder of that name, or be a web page.
+        from . import files
+
+        return True if await asyncio.to_thread(files.folder_is_shown, str(step.data.get("path") or "")) else None
     out = await call("apps.list", {})
     if out is None or not out.ok or not isinstance(out.data.get("windows"), list):
         return None  # the windows could not be read: "not in the list" says nothing

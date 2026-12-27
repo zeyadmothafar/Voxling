@@ -682,6 +682,38 @@ def _open_windows(path: Path) -> tuple[bool, str]:
     return result.ok, result.detail
 
 
+def _explorer_folders(timeout_s: float) -> list[Path]:
+    from voxling.win.desktop_view import explorer_folders
+
+    return explorer_folders(timeout_s)
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    if _key(a) == _key(b):
+        return True
+    try:
+        return os.path.samefile(a, b)  # a link, a short name, a mapped drive
+    except (OSError, ValueError):
+        return False
+
+
+def folder_is_shown(path: Path | str) -> bool:
+    """Does a File Explorer window show this very folder now? Another folder of the same name does not count."""
+    return any(_same_folder(Path(path), shown) for shown in FOLDERS_SHOWN(3.0))
+
+
+def _folder_shown_check(path: Path) -> tuple[bool | None, str]:
+    """Windows answers "opened" before File Explorer has its window: look until it shows the folder. Not seen in time
+    proves nothing (a slow PC, another file manager), so that is None and never "it did not open"."""
+    until = time.monotonic() + FOLDER_SHOWN_S
+    while True:
+        if folder_is_shown(path):
+            return True, f'a File Explorer window shows the folder "{path.name or path}"'
+        if time.monotonic() >= until:
+            return None, ""
+        time.sleep(0.15)
+
+
 def _deck_in_front(path: Path, timeout: float = 8.0) -> bool:
     """ShellExecute can return several seconds before PowerPoint creates a window."""
     from .apps import backend
@@ -745,6 +777,8 @@ def _reveal_windows(path: Path) -> None:
 # Tests replace these; they are looked up at call time.
 RECYCLER: Callable[[list[Path]], None] = recycle_windows
 OPENER: Callable[[Path], tuple[bool, str]] = _open_windows
+FOLDERS_SHOWN: Callable[[float], list[Path]] = _explorer_folders  # the folders open in File Explorer windows
+FOLDER_SHOWN_S = 4.0  # how long a folder's window may take to show, before it stays unconfirmed
 REVEALER: Callable[[Path], None] = _reveal_windows
 
 
@@ -2527,6 +2561,8 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                "verified in front. Tell the user and do not open it again.", data)
         return SkillResult(True, f'Opened the {kind} "{path.name or path}".', data, verified=True,
                            seen=f'the presentation "{path.name}" is in front')
+    if kind == "folder":
+        return _verified(SkillResult(True, f'Opened the {kind} "{path.name or path}".', data), _folder_shown_check, path)
     return SkillResult(True, f'Opened the {kind} "{path.name or path}".', data)
 
 
