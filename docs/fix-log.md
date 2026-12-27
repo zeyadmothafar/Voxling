@@ -43,6 +43,126 @@ Planet" is read as no site named: the page in front is used when it has stories,
 
 Tests: `tests/test_news_source.py`.
 
+---
+
+## 2026-12-27: Three circles in Paint had lines across them the first time, and were called done
+Status: Fixed. Tested with a stand-in Paint, not yet with the real one.
+
+**Seen.** "Open Paint and draw three circles in different colors": the first picture had lines in it ("Why there are lines?") and was called done
+and checked. "Try again" asked for a yes although one had just been given, and came out right.
+
+**What the record says.** Both calls gave Paint three shapes. The shapes themselves (colours, places) are not kept in the log or the run record, so
+they are not known. In between, the PC was busy: reading the screen timed out while Paint was drawing.
+
+**Why.**
+1. Nothing looked at the canvas. "Checked" meant that every step had been sent to Paint, and the end check got one line: a picture with three circles.
+2. Two ways to such lines were found in the code. Which one it was that day is not proven.
+   - A brush chosen in Paint's menu can take effect after the Oval button on a busy PC. The circle is then pulled open with the brush, which
+     draws a line from corner to corner.
+   - The real pointer may move a few pixels while Voxling draws (that is not "taking over"). Paint then pulls the brush line to the pointer and back.
+3. The question: the second call cleared the canvas, and that asks whenever a picture is on it, also when it is Voxling's own.
+4. The failed call at 16:51:02 drew nothing: the voice tried a step of the job the worker was already doing, and was refused. The log called it "error".
+5. The skill that does not exist: the voice wrote a name that is not on the list. As a tool of its own such a name was put right ("draw_picture" is
+   draw.picture), through the skill tool it was not.
+
+**Changed.**
+- `win/paint.py`: the tool is chosen once more after each colour or size, when the menus are closed. At the end the canvas is read and compared with
+  what the steps should have made. Marks that belong to nothing, wrong colours and missing shapes count, how an edge runs does not. If it is not right,
+  it is painted over and drawn once more. Only its own area is painted over, never the user's picture round it.
+- `skills/draw.py`: a drawing in Paint is proved only by the canvas. If it is still wrong, the voice says so and offers to try again.
+- `skills/drawn.py` (new): the numbers, colours and places in the user's words (five languages, plain shapes) against the picture. What does not fit is
+  sent back before anything is drawn, once per request; at the end it counts as missing (`skills/end_state.py`), and the end check is told the colours.
+- The same kind of picture again, with nothing changed on the canvas since Voxling drew it, asks nothing. Anything else on it still asks.
+- `brain/live/tools.py`: a near name runs the skill it means; one that means none is answered at once and never reaches the skills. The refused try
+  of the voice is now `job_running` in the log.
+
+**Left open.** Pictures of objects (cars, houses) are not counted against the words. Windows 11's new Paint opens the finished picture, as before.
+
+Tests: `tests/test_paint_as_asked.py` (a stand-in Paint that turns the mouse messages into pixels). Without each fix its tests fail.
+
+---
+
+## 2026-12-27: A folder opened, and Voxling said it could not verify it
+Status: Fixed. Tested with stand-ins, not yet with the real File Explorer.
+
+**Seen.** "Open the folder ... in my downloads": the folder opened, and the voice said it had opened it but could not verify it.
+
+**Why.** Two things.
+1. `files.open` never looked. Windows answers "opened" at once, so the result carried the note every unproven change carries: "if you cannot
+   confirm it, say so". The voice did what the note says.
+2. Voxling then read it back by itself, 7 seconds later, and found the folder open. That only changed the sign beside the orb; the user was
+   not told.
+
+**Changed.**
+- `skills/files.py`: after opening a folder it looks until a File Explorer window shows that very folder, up to 4 s
+  (`win/desktop_view.explorer_folders`, which was there already). Not seen by then stays unconfirmed; it is never called a failure, and the
+  folder is not opened twice.
+- `skills/end_state.py`: the reading at the end asks Explorer the same question. It used to look for the folder's name in any window's title,
+  so another folder of that name, or a web page, passed.
+- `brain/live/session.py`: when the voice said it could not verify something, and a reading or a look proves it afterwards, the voice is told to
+  say so, once. The decision model is asked about such a doubt only when the words have one (five languages, `done_claim.may_doubt`), in the
+  question that is asked anyway. Where nothing proves it, the doubt stands, and it is no longer said a second time.
+
+**Not changed.** A file opened in its app has the proof it had: the reading at the end, by the window's title.
+
+Tests: `tests/test_open_folder_proof.py`.
+
+---
+
+## 2026-12-27: A Teams event was asked for twice, and came out three hours late
+Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not seen in the real Teams yet. The 124 test files that use the live
+voice code or make events: 9,407 passed, 1 failed, a test that opens the real Word while seven groups ran at once; its file passes alone, 92 of 92. The other files on Teams, guests and
+calendars passed too. The whole suite was not run on the branch.
+
+**Seen.** 27 Dec 2026, 16:52, in the app (`fc0b4ef`). An event for the next day at 17:00 was asked for, with its name. Voxling opened Teams, said that it needed the title, the day and
+the time, made the event after they were said again, and could "not verify" it. The calendar showed it at 20:00.
+
+**Why it asked again.** The service wrote down only the first half of the first request, which stopped before what was to be made. A job started on that half sentence, opened Teams, had nothing to create, and
+ended as failed. The voice model hears the user itself and can know more than that line; nothing used that.
+
+**Why it was late.** Teams had been started by that first job, 25 seconds before, and had not shown its calendar. The new event's form read 17:00, as asked, and Save went through. 20:00 is 17:00 in
+UTC on a PC three hours ahead. So it seems that Teams took the time before it had the account's time zone. This is concluded, not proven: in the real checks, every event made in a Teams that had just
+started came out right, and there the calendar had always been shown first. The skill saw the event at 20:00, could not tell it from an older one, and only said "not confirmed".
+
+**Changed.**
+- A request that stops in the middle ("... and then add", "... called", in five languages) starts no job. Its rest is waited for, 2.5 seconds, longer while the user speaks. If none comes, the voice model
+  is told to hand over what it heard itself, or to ask only for what is missing. It is told once for a line.
+- Before a new event's form is opened, a Teams that shows no calendar is taken to it, and the event's day is looked at. A Teams that is not running is started with its calendar first.
+- That look also says what was on that day before. An event of that name that then shows at another time is surely the new one, and is moved to the time asked.
+- Where that is not sure, nothing is moved: the user hears both times, the one asked for and the one the calendar shows, and is offered the move.
+- A calendar that did not open before the form is not tried again after Save.
+
+**What only the real Teams can show.** `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
+The same with `--no-calendar-first` leaves the new step out: if that one is late and the first is not, the reason above is right.
+
+**Tested.** `tests/test_request_cut_off.py`, `tests/test_event_form.py`, `tests/test_real_check_teams_hour.py`. Sixteen of the rules were each switched off in a copy: a test
+fails for every one, for two of them after a test was added.
+
+---
+
+---
+
+## 2026-12-27: With a Voxling key: checks without an answer, and the wrong reason when the plan stops a job
+Status: Fixed on its branch, not merged. Tested with stand-ins only; not tried with a real key or in the running app.
+
+**Seen.** In a voice conversation with a Voxling key, jobs that had worked ended with "Voxling could not verify". Later the plan refused
+a request in the middle of a job that was to save six summaries, and Voxling said that the documents could not be saved.
+
+**Why.** Two things.
+- The second look at the screen asked for a model by a name its maker has retired. The maker still answers to it, Voxling's service did
+  not. The log only said "ProviderError", so it looked like a passing fault.
+- The job worker was told the plan's reason, and dropped it for "could not reach its model". The look at the end of the job then found the
+  documents missing, and that was all the voice had to tell. A skill that asks a model by itself only saw that no answer came.
+
+**Changed.**
+- The checks ask for the model that took the retired one's place, for everybody. It is the one that answered before.
+- The log names the kind of such an error, its HTTP status and its code, never its text.
+- `core.service` remembers the last time the plan refused a request. The end of a job, the end of an on-screen job and every step of a
+  conversation look there first. The reason comes in the words the app already has, before what was made and what is missing, and it is
+  shown on the panel once. A job that worked after all says nothing of it, and a refusal that is not the plan's is not called one.
+
+Tests: `tests/test_plan_stops_say_why.py`.
+
 ## 2026-12-27: Some tests failed now and then on a slow or busy computer
 Status: Fixed. Tests and one real-check script; the app is unchanged.
 

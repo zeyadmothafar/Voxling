@@ -32,6 +32,26 @@ draft releases only.
   for stories on whatever page the browser showed, found none, and stopped. It now
   reads the site you name, and opens it when it has to. If you name none and the
   page in front has no news, Voxling asks once which site you want, and where to
+  save in the same question.
+- **Drawings in Paint come out as asked the first time.** Three circles could have
+  lines across them and still be called done. Voxling now looks at Paint's canvas when
+  it has drawn, draws it again if it is not right, and checks the number and colours
+  you asked for.
+- **A folder that opened is said to be open.** Voxling opened it and then said it
+  could not verify it. It now looks at which folder File Explorer shows. And when it
+  says it could not verify something and finds out later that it worked, it tells you.
+- **A new Teams event gets the time you asked for.** Right after Teams had started, an
+  event could be saved hours late. Voxling now shows the Teams calendar before it opens
+  the form. If an event still lands at another time, Voxling moves it, or tells you both
+  times when it cannot be sure which event is the new one.
+- **Half a sentence no longer starts a job.** When only the first half of a request had arrived, Voxling began with it and then
+  asked for everything again. It now waits for the rest.
+- **Voxling says so when your plan stops a job.** When the allowance was used up or
+  the plan was not active in the middle of a job, you could hear that a document
+  could not be saved or a result could not be checked. You now hear and read the
+  real reason, what was made and what is missing.
+- **Voxling can check its on-screen work with a Voxling key again.** Its second look
+  at the screen got no answer, so finished jobs ended with "could not verify".
   save in the same question. If it does not know the site you name, it says so
   and asks for the address.
 - **A slow app is no longer pressed twice.** When a window took a second or two to

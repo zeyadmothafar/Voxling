@@ -332,10 +332,14 @@ def test_a_picture_with_fewer_shapes_than_asked_is_not_done(home, no_paint):
 
 
 def test_a_whole_picture_drawn_live_is_verified(home, no_paint):
-    no_paint.report = live_paint.LiveReport(ok=True, ops=40, done=40, canvas=(400, 300), area=(0, 0, 400, 300))
+    no_paint.report = live_paint.LiveReport(ok=True, ops=40, done=40, canvas=(400, 300), area=(0, 0, 400, 300), as_planned=True)
     ctx = SkillContext(settings=None, home=home)
     r = run("draw.picture", {"shapes": _SHAPES, "width": 400, "height": 300}, ctx)
-    assert r.ok and r.verified is True and r.seen.endswith("Paint finished all 40 drawing steps")
+    assert r.ok and r.verified is True and "Paint finished all 40 drawing steps; Paint's canvas was looked at" in r.seen
+    for as_planned in (None, False):  # every step was sent, and the canvas does not show it: that proves nothing
+        no_paint.report = live_paint.LiveReport(ok=True, ops=40, done=40, canvas=(400, 300), area=(0, 0, 400, 300),
+                                                as_planned=as_planned, wrong="there are marks where nothing should be")
+        assert run("draw.picture", {"shapes": _SHAPES, "width": 400, "height": 300}, ctx).verified is None
     no_paint.report = live_paint.LiveReport(ok=True, ops=40, done=2, canvas=(400, 300), area=(0, 0, 400, 300))
     r = run("draw.picture", {"shapes": _SHAPES, "width": 400, "height": 300}, ctx)
     assert r.verified is False and r.seen == "Paint drew only 2 of 40 steps of the picture"

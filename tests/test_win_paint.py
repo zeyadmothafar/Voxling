@@ -175,7 +175,8 @@ def test_the_new_order_draws_the_same_picture():
 def test_a_brush_stroke_is_press_moves_with_the_button_flag_and_let_go():
     p, controls, poster = painter(geometry=Geometry(5, 7, 1.0))
     p.draw(Op("brush", RED, [(0, 0), (30, 0), (30, 4)], size=3))
-    assert controls.calls == [("tool", "brush"), ("size", 3), ("colour", 1, RED)]
+    # The tool is chosen again last: on a busy PC a menu's choice can arrive late and win over a tool chosen before it.
+    assert controls.calls == [("tool", "brush"), ("size", 3), ("colour", 1, RED), ("tool", "brush")]
     sent = poster.sent
     assert sent[0] == (WM_MOUSEMOVE, 0, 5, 7)  # to the start, no button
     assert sent[1] == (WM_LBUTTONDOWN, MK_LBUTTON, 5, 7)
@@ -211,10 +212,24 @@ def test_colours_are_only_set_when_they_change_and_either_button_is_used():
     assert right and poster.sent.count((WM_RBUTTONUP, 0, 14, 5)) == 1
 
 
+def test_the_tool_is_chosen_again_only_after_a_new_colour_or_size():
+    p, controls, _ = painter()
+    p.draw(Op("brush", RED, [(0, 0), (9, 0)], size=3))
+    controls.calls.clear()
+    p.draw(Op("brush", RED, [(0, 9), (9, 9)], size=3))
+    assert controls.calls == []  # nothing new: nothing is chosen at all
+    p.draw(Op("brush", RED, [(0, 9), (9, 9)], size=5))
+    assert controls.calls == [("size", 5), ("tool", "brush")]
+    controls.calls.clear()
+    p.draw(Op("rect", RED, [(10, 10), (50, 40)]))  # another tool, the colour is set already: chosen once
+    assert controls.calls.count(("tool", "rect")) == 1
+
+
 def test_a_filled_shape_is_a_free_form_selection_then_delete():
     p, controls, poster = painter()
     p.draw(Op("area", GREEN, [(0, 0), (40, 0), (40, 30), (0, 30)]))
-    assert controls.calls == [("tool", "area"), ("colour", 2, GREEN)]  # Delete fills with Color 2
+    # Delete fills with Color 2; after the colour's dialog the tool is chosen again (see the brush stroke above)
+    assert controls.calls == [("tool", "area"), ("colour", 2, GREEN), ("tool", "area")]
     (down, pts), = strokes(poster.sent)
     assert down == WM_LBUTTONDOWN and pts[0] == pts[-1] == (5, 5)  # around and back to the start
     assert {(45, 5), (45, 35), (5, 35)} <= set(pts)
@@ -236,7 +251,7 @@ def test_rectangles_are_settled_with_a_click_well_away_from_them():
 def test_text_rows_are_drawn_with_the_pencil():
     p, controls, poster = painter()
     p.draw(Op("pencil", INK, runs=[(10, 0, 5), (11, 2, 2)], size=1))
-    assert controls.calls == [("tool", "pencil"), ("size", 1), ("colour", 1, INK)]
+    assert controls.calls == [("tool", "pencil"), ("size", 1), ("colour", 1, INK), ("tool", "pencil")]  # again, last
     assert [s[1] for s in strokes(poster.sent)] == [[(5, 15), (10, 15)], [(7, 16)]]
 
 
