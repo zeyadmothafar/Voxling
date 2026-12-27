@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-27
+
 ### Changed
 
 - **On-screen jobs need fewer steps.** When Voxling works in an app by looking and
@@ -40,10 +42,9 @@ draft releases only.
 - **A folder that opened is said to be open.** Voxling opened it and then said it
   could not verify it. It now looks at which folder File Explorer shows. And when it
   says it could not verify something and finds out later that it worked, it tells you.
-- **A new Teams event gets the time you asked for.** Right after Teams had started, an
-  event could be saved hours late. Voxling now shows the Teams calendar before it opens
-  the form. If an event still lands at another time, Voxling moves it, or tells you both
-  times when it cannot be sure which event is the new one.
+- **An older Teams event is not taken for the new one.** When the calendar shows an event
+  of the same name at another time, Voxling moves it only if it surely was not there
+  before. Otherwise it tells you both times and leaves the event alone.
 - **Half a sentence no longer starts a job.** When only the first half of a request had arrived, Voxling began with it and then
   asked for everything again. It now waits for the rest.
 - **Voxling says so when your plan stops a job.** When the allowance was used up or

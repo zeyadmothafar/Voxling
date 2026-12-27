@@ -1098,7 +1098,8 @@ async def _after_save(app: str, state: str, saw: str, spot: list, title: str, wh
         data.pop("end", None)
         tried = f" Moving it did not work: {moved.summary}" if moved is not None else ""
         return SkillResult(False, f"NOT as asked: the event was asked for {spoken(when)}, but Teams has it on {landed} ({saw}), "
-                           f"and Voxling could not move it.{tried} Tell the user the day the calendar shows. To move it: "
+                           f"and Voxling could not move it.{tried} Tell the user plainly that the event is on {landed}, not at the "
+                           "time they asked for, and offer to move it. Only when they say yes: "
                            f'{NAME} with action="change", when="{day} {at}" and new_when="{when.start:%Y-%m-%d %H:%M}". Never '
                            "make it again.", data, verified=False, seen=saw, error=OTHER_DAY)
     if state == "other_time":

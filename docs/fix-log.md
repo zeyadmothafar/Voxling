@@ -34,6 +34,9 @@ is offered under the GPL only.
 
 **Left.** The other Mac packages are not locked. Replacing Qt inside the app, as `NOTICE` describes, was not tried on a Mac.
 
+**Also.** Four new tests of `main` only fit Windows and are named in `tests/windows_only.py`: three open a folder in File Explorer, one holds
+the reading of a slow Teams to a time limit.
+
 **Tests.** `tests/test_mac_packaging.py`, `tests/test_mac_app.py`, and the check of the built app in `packaging/macos/smoke_test.py`.
 
 ---
@@ -196,7 +199,8 @@ Tests: `tests/test_open_folder_proof.py`.
 ---
 
 ## 2026-12-27: A Teams event was asked for twice, and came out three hours late
-Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not seen in the real Teams yet. The 124 test files that use the live
+Status: The second request: fixed. The three hours: OPEN. The first explanation below did not hold, and it is not settled whether Teams saved the event late or Voxling took an older
+event for the new one. A run in the real Teams decides (`--as-asked`, below). The 124 test files that use the live
 voice code or make events: 9,407 passed, 1 failed, a test that opens the real Word while seven groups ran at once; its file passes alone, 92 of 92. The other files on Teams, guests and
 calendars passed too. The whole suite was not run on the branch.
 
@@ -210,7 +214,15 @@ ended as failed. The voice model hears the user itself and can know more than th
 UTC on a PC three hours ahead. So it seems that Teams took the time before it had the account's time zone. This is concluded, not proven: in the real checks, every event made in a Teams that had just
 started came out right, and there the calendar had always been shown first. The skill saw the event at 20:00, could not tell it from an older one, and only said "not confirmed".
 
+**That was not it (18:21 the same day).** With the calendar shown first, an event for the next day was again told to be at 20:00. Minutes later the real check made one at 17:00, in a Teams that
+had just been started, and it was right; that one was 14 days ahead. The log leaves two readings. Teams saved it late. Or the event at 20:00 was the one from 16:52: before the form there was
+no event of that name in the reading, but Teams was still loading then, four "+N more" on the day could hide some, and the look at the day had run out of time. After Save only one of that name was seen,
+where two late ones would have been two. Voxling called it the new one all the same, and opened it to move it.
+
 **Changed.**
+- An event of that name counts as the new one only if the reading before the form would have shown it: the look had come to its end, Teams had not just started, and no "+N more" on that day could
+  hide it. Else nothing is opened or moved, and the user hears both times. On a practice page the old rule moved an older event of the user's.
+- When a move does not work, the user hears the hour the event has, and the move is only offered. Why the form got stuck is in the log now.
 - A request that stops in the middle ("... and then add", "... called", in five languages) starts no job. Its rest is waited for, 2.5 seconds, longer while the user speaks. If none comes, the voice model
   is told to hand over what it heard itself, or to ask only for what is missing. It is told once for a line.
 - Before a new event's form is opened, a Teams that shows no calendar is taken to it, and the event's day is looked at. A Teams that is not running is started with its calendar first.
@@ -218,8 +230,14 @@ started came out right, and there the calendar had always been shown first. The 
 - Where that is not sure, nothing is moved: the user hears both times, the one asked for and the one the calendar shows, and is offered the move.
 - A calendar that did not open before the form is not tried again after Save.
 
-**What only the real Teams can show.** `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
+**What only the real Teams can show.** `python scripts/real_checks/teams_calendar.py --real --only app --as-asked`, with Teams quit before it, does the 18:21 request again: the skill starts Teams and
+makes an event for the next day at 17:00, under a title of its own. If it is right, the event at 20:00 was an older one. If it is late, the same run tries every way to set the start. `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
 The same with `--no-calendar-first` leaves the new step out: if that one is late and the first is not, the reason above is right.
+
+**The real runs (27 Dec 2026, 18:27 to 18:57, owner away).** Three events of the check's own, each read back and deleted: Teams six minutes old, 14 days ahead; Teams
+not running and started by the skill, for the next day (`--as-asked`); Teams not running, 14 days ahead, without the calendar first. All three stood at 17:00, as asked: the three hours were
+NOT REPRODUCED. That day showed one older event of the user's name at 20:00 and four "+N more" lines. So the second reading is the likelier one, and it is not proven: the user can look at
+that day in the Day view; an event at 17:00 there settles it.
 
 **Tested.** `tests/test_request_cut_off.py`, `tests/test_event_form.py`, `tests/test_real_check_teams_hour.py`. Sixteen of the rules were each switched off in a copy: a test
 fails for every one, for two of them after a test was added.

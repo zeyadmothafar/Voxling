@@ -7876,12 +7876,12 @@
   },
   {
     "text": "Open the meeting \"{title}\", {when}, with {people}",
-    "where": "src/voxling/skills/events.py:1429",
+    "where": "src/voxling/skills/events.py:1430",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1430",
+    "where": "src/voxling/skills/events.py:1431",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -10058,17 +10058,17 @@
   },
   {
     "text": "\"{title}\", {when}: Teams sends the change to {guests}.",
-    "where": "src/voxling/skills/teams_move.py:43",
+    "where": "src/voxling/skills/teams_move.py:44",
     "note": "a question before a calendar event is changed; {title} is the event, {guests} are names or email addresses Placeholders {guests}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{title}\", {when}: Teams sends the change to the other people in it.",
-    "where": "src/voxling/skills/teams_move.py:44",
+    "where": "src/voxling/skills/teams_move.py:45",
     "note": "the same question, when Voxling could not read who is in the event Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Someone else made this meeting, so only they can change it.",
-    "where": "src/voxling/skills/teams_move.py:45",
+    "where": "src/voxling/skills/teams_move.py:46",
     "note": "why a step did not work"
   },
   {

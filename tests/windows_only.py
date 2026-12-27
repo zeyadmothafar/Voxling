@@ -17,6 +17,7 @@ _SHELLS = "PowerShell, cmd and the names of Windows' own programs"
 _CLI = "command-line apps run in Windows Job Objects"
 _TIMING = "the Windows conversation reading the Windows screen while it works; its timing is made for Windows' clock"
 _CALENDARS = "reads a calendar through UI Automation; its waits are made for Windows' clock"
+_EXPLORER = "opens a folder in Windows File Explorer, with Windows' paths and its rules for what a row opens"
 _FONTS = "the layout of the Windows windows, measured in Windows' fonts"
 _OPEN_FILES = "asks through COM which files Word, Excel and PowerPoint have open"
 _OUTLOOK = "Outlook's object model, through COM"
@@ -93,6 +94,9 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
     "test_packaging.py": {
         "test_comtypes_code_is_generated_in_local_app_data": "comtypes, which only Windows has",
         "test_doctor_camera_line_opens_no_camera": "the Windows self-check; the Mac app has its own"},
+    "test_open_folder_proof.py": {"test_the_spelling_of_the_folder_does_not_matter": _PATHS},
+    "test_real_check_screen_steps.py": dict.fromkeys((
+        "test_a_folder_whose_title_comes_late_is_seen_to_be_open", "test_opening_a_folder_that_was_named_asks_nothing"), _EXPLORER),
     "test_rename_voxling.py": dict.fromkeys((
         "test_a_vayke_profile_moves_to_voxling_on_first_start", "test_an_amrak_profile_moves_too",
         "test_an_old_folder_that_comes_back_is_not_merged_again", "test_both_folders_merge_without_losing_anything",
@@ -120,6 +124,7 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
         "test_private_mode_never_uses_outlook": _OUTLOOK, "test_save_as_xlsx_csv_pdf_and_in_place": _PATHS,
         "test_save_risks": _FOLDERS},
     "test_teams_add_guest.py": {"test_keys_go_only_to_the_control_that_has_the_focus": _USER32},
+    "test_teams_calendar.py": {"test_a_slow_teams_still_answers_in_time": _CALENDARS},
     "test_teams_calendar_review.py": {
         "test_a_new_event_that_shows_behind_another_one_after_the_turn_is_found_in_the_first_look": _CALENDARS},
     "test_teams_calendar_second.py": dict.fromkeys((
