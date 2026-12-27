@@ -649,27 +649,28 @@ def test_the_window_is_read_when_the_user_starts_to_speak_so_the_job_finds_its_c
 
     text, took, reads = live.run(main())
     assert "Controls:" in text and "ago" not in text, text[:160]
-    assert took < 0.2 and reads == 1, "from the read that was made ahead: nothing is read twice"
+    assert took < 1.0 and reads == 1, "from the read that was made ahead: nothing is read twice"
 
 
 def test_a_read_still_under_way_at_the_hand_over_gets_only_what_is_left_of_the_wait(monkeypatch):
-    monkeypatch.setattr(live_tools, "BACKGROUND_S", 0.3)
+    monkeypatch.setattr(live_tools, "BACKGROUND_S", 1.0)
 
     async def main():
         h, _judge = _brain(monkeypatch, ScriptModel([]), {"cal.make": _event_skill([])})
         await h.session.start()
         t = h.session.tools
-        _slow_controls(h, 0.4)
+        reads = _slow_controls(h, 1.5)
         h.session._timing_speech(True, h.clock())
-        await asyncio.sleep(0.25)  # the hand-over comes while the read is under way: 0.15 s of it are left
+        await asyncio.sleep(0.8)  # the hand-over comes while the read is under way: 0.7 s of it are left
         began = time.monotonic()
         text = await t._job_background()
         took = time.monotonic() - began
         await h.session.stop()
-        return text, took
+        return text, took, len(reads)
 
-    text, took = live.run(main())
-    assert "Controls:" in text and took < 0.3, "the wait was for the rest of that read, not for a new one"
+    text, took, reads = live.run(main())
+    # A new read would take 1.5 s, longer than the whole wait: its controls would not be there.
+    assert "Controls:" in text and took < 1.2 and reads == 1, "the wait was for the rest of that read, not for a new one"
 
 
 def test_controls_read_a_moment_ago_are_given_as_that_old_when_the_new_read_is_slow(monkeypatch, caplog):

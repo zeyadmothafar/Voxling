@@ -13,6 +13,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -659,6 +660,16 @@ def test_the_worker_takes_the_pixels_and_reads_the_controls_meanwhile():
     cap_ = PixelCapture()
     worker = _worker(cap_)
     win = WindowInfo(hwnd=5, title="t", rect=(50, 20, 200, 150))
+    # The capture and the reading of the controls each wait for the other to be under way: one after the other never is.
+    both = threading.Barrier(2, timeout=10)
+    met: list[str] = []
+    for owner, name in ((cap_, "grab_image"), (worker.elements, "snapshot")):
+        def meet(*a, _real=getattr(owner, name), _name=name, **kw):
+            both.wait()
+            met.append(_name)
+            return _real(*a, **kw)
+
+        setattr(owner, name, meet)
     t0 = time.perf_counter()
     shot = asyncio.run(worker.shoot(win))
     took = time.perf_counter() - t0
@@ -666,7 +677,7 @@ def test_the_worker_takes_the_pixels_and_reads_the_controls_meanwhile():
     assert shot.frame.region == (50, 20, 200, 150) and shot.image.size == (200, 150)
     assert shot.frame.seq == 9 and shot.table.frame_seq == 9
     assert shot.png.startswith(b"\x89PNG")
-    assert took < 0.095, "the capture and the controls ran side by side"
+    assert sorted(met) == ["grab_image", "snapshot"] and took < 5.0, "the capture and the controls ran side by side"
 
 
 def test_settle_ends_once_the_window_changed_and_held_still(monkeypatch):
