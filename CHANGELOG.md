@@ -11,6 +11,13 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **The Windows download is ready to be signed.** Once signing is switched on, the
+  installer, the uninstaller and Voxling itself carry the publisher's name, and a
+  release stops if any signature is missing or wrong. It is off for now, so the
+  download is still unsigned.
+
 ## [0.6.5] - 2026-12-27
 
 ### Fixed

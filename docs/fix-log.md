@@ -13,6 +13,25 @@ updated.
 
 ---
 
+## 2026-12-27: Windows shows "Unknown publisher" for the download
+Status: Fixed in the build, not switched on: it waits for Microsoft's approval of the company and the steps in `docs/code-signing.md`.
+No real signature has been made yet. The scripts were run against stand-ins for GitHub, the download and `signtool`.
+
+**Seen.** The installer is not signed, so Windows shows "Unknown publisher" and SmartScreen's warning.
+
+**Why.** There was no signing account. The build could take a signing command, but nothing checked the result. The command also went to
+Inno Setup with real quotes in it, which can get lost on the way.
+
+**Changed.**
+- `release.yml`: signs only when the variable `SIGNING_ENABLED` is `true`, on a version tag or a manual run. The old secrets
+  `VOXLING_SIGN_COMMAND` and `VAYKE_SIGN_COMMAND` are no longer read there. Actions are pinned to exact commits.
+- `packaging/sign.ps1`: signs one file with Azure Artifact Signing. No stored password. GitHub's identity token lasts about five
+  minutes, so each file gets a fresh one.
+- `build.ps1`: quotes reach Inno Setup as `$q`. Inno Setup signs the uninstaller, then Setup. The checksum is taken after that.
+- `packaging/verify_signatures.ps1` and `smoke_test.ps1 -Signed`: every signed file, the uninstaller included, must be valid and
+  timestamped, or nothing is released.
+- `tests/test_code_signing.py` guards all of this.
+
 ## 2026-12-27: One document with three summaries was refused as "one for each"
 Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
 
