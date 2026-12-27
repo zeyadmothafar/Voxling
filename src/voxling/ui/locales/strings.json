@@ -550,7 +550,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:259, src/voxling/mac/jobs.py:303, src/voxling/mac/live.py:307, src/voxling/voice/stt.py:284",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:842, src/voxling/brain/live/session.py:838, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:259, src/voxling/mac/jobs.py:303, src/voxling/mac/live.py:308, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -925,7 +925,7 @@
   },
   {
     "text": "Voxling kept answering in the wrong language, so you didn't hear it.",
-    "where": "src/voxling/brain/live/session.py:2192, src/voxling/mac/live.py:51",
+    "where": "src/voxling/brain/live/session.py:2192, src/voxling/mac/live.py:52",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -945,7 +945,7 @@
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:3236, src/voxling/brain/live/session.py:3422, src/voxling/mac/live.py:50, src/voxling/ui/widgets.py:3774",
+    "where": "src/voxling/brain/live/session.py:3236, src/voxling/brain/live/session.py:3422, src/voxling/mac/live.py:51, src/voxling/ui/widgets.py:3774",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -4843,7 +4843,7 @@
   },
   {
     "text": "macOS could not share the screen. Try again.",
-    "where": "src/voxling/mac/capture.py:117, src/voxling/mac/capture.py:129, src/voxling/mac/capture.py:132, src/voxling/mac/capture.py:180, src/voxling/mac/capture.py:203, src/voxling/mac/capture.py:220, src/voxling/mac/capture.py:237, src/voxling/mac/capture.py:242, src/voxling/mac/capture.py:267, src/voxling/mac/capture.py:275, src/voxling/mac/capture.py:306, src/voxling/mac/find.py:322"
+    "where": "src/voxling/mac/capture.py:117, src/voxling/mac/capture.py:129, src/voxling/mac/capture.py:132, src/voxling/mac/capture.py:180, src/voxling/mac/capture.py:203, src/voxling/mac/capture.py:220, src/voxling/mac/capture.py:237, src/voxling/mac/capture.py:242, src/voxling/mac/capture.py:267, src/voxling/mac/capture.py:275, src/voxling/mac/capture.py:310, src/voxling/mac/find.py:322"
   },
   {
     "text": "The selected display is no longer available.",
@@ -4855,7 +4855,7 @@
   },
   {
     "text": "The display layout changed during capture.",
-    "where": "src/voxling/mac/capture.py:308"
+    "where": "src/voxling/mac/capture.py:312"
   },
   {
     "text": "Service reported an error.",
@@ -5694,7 +5694,7 @@
   },
   {
     "text": "macOS could not list windows on the screen.",
-    "where": "src/voxling/mac/find.py:74, src/voxling/mac/screen_mask.py:60"
+    "where": "src/voxling/mac/find.py:74, src/voxling/mac/screen_mask.py:67"
   },
   {
     "text": "Allow Voxling in System Settings under Privacy & Security, then Accessibility.",
@@ -5839,100 +5839,100 @@
   },
   {
     "text": "Conversation stopped.",
-    "where": "src/voxling/mac/live.py:49"
+    "where": "src/voxling/mac/live.py:50"
   },
   {
     "text": "I could not hear that. Please say it again.",
-    "where": "src/voxling/mac/live.py:52"
+    "where": "src/voxling/mac/live.py:53"
   },
   {
     "text": "The microphone is unavailable. Check System Settings > Sound > Input and Privacy & Security > Microphone, then start a new conversation.",
-    "where": "src/voxling/mac/live.py:56"
+    "where": "src/voxling/mac/live.py:57"
   },
   {
     "text": "The speakers are unavailable. Check System Settings > Sound > Output, then start a new conversation.",
-    "where": "src/voxling/mac/live.py:60"
+    "where": "src/voxling/mac/live.py:61"
   },
   {
     "text": "Choose Gemini or OpenAI for voice conversations.",
-    "where": "src/voxling/mac/live.py:182"
+    "where": "src/voxling/mac/live.py:183"
   },
   {
     "text": "Conversation ended.",
-    "where": "src/voxling/mac/live.py:183, src/voxling/mac/live.py:188, src/voxling/mac/live.py:222, src/voxling/mac/live.py:225, src/voxling/mac/live.py:228, src/voxling/mac/live.py:231, src/voxling/mac/live.py:249, src/voxling/mac/live.py:196, src/voxling/mac/live.py:873, src/voxling/mac/live.py:822"
+    "where": "src/voxling/mac/live.py:184, src/voxling/mac/live.py:189, src/voxling/mac/live.py:223, src/voxling/mac/live.py:226, src/voxling/mac/live.py:229, src/voxling/mac/live.py:232, src/voxling/mac/live.py:250, src/voxling/mac/live.py:197, src/voxling/mac/live.py:883, src/voxling/mac/live.py:832"
   },
   {
     "text": "Add a {service} API key before starting a conversation.",
-    "where": "src/voxling/mac/live.py:187",
+    "where": "src/voxling/mac/live.py:188",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Connecting to {service}.",
-    "where": "src/voxling/mac/live.py:204",
+    "where": "src/voxling/mac/live.py:205",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} stopped responding. Check your connection and try again.",
-    "where": "src/voxling/mac/live.py:227",
+    "where": "src/voxling/mac/live.py:228",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The conversation could not continue. Start a new conversation to try again.",
-    "where": "src/voxling/mac/live.py:230"
+    "where": "src/voxling/mac/live.py:231"
   },
   {
     "text": "Some conversation resources could not close promptly.",
-    "where": "src/voxling/mac/live.py:253"
+    "where": "src/voxling/mac/live.py:254"
   },
   {
     "text": "{service} took too long to connect.",
-    "where": "src/voxling/mac/live.py:306",
+    "where": "src/voxling/mac/live.py:307",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The audio devices took too long to open. Check System Settings > Sound.",
-    "where": "src/voxling/mac/live.py:316"
+    "where": "src/voxling/mac/live.py:317"
   },
   {
     "text": "Screen sharing is unavailable. Voice can continue.",
-    "where": "src/voxling/mac/live.py:401"
+    "where": "src/voxling/mac/live.py:402"
   },
   {
     "text": "Screen sharing stopped. Voice can continue.",
-    "where": "src/voxling/mac/live.py:411"
+    "where": "src/voxling/mac/live.py:418"
   },
   {
     "text": "The {service} connection closed.",
-    "where": "src/voxling/mac/live.py:719",
+    "where": "src/voxling/mac/live.py:729",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Estimated cost ${usd}",
-    "where": "src/voxling/mac/live.py:805",
+    "where": "src/voxling/mac/live.py:815",
     "note": "Placeholders {usd} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Conversation ended at the ${usd} estimated cost limit.",
-    "where": "src/voxling/mac/live.py:807",
+    "where": "src/voxling/mac/live.py:817",
     "note": "Placeholders {usd} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Reconnecting to {service}.",
-    "where": "src/voxling/mac/live.py:816",
+    "where": "src/voxling/mac/live.py:826",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Conversation ended at the time limit.",
-    "where": "src/voxling/mac/live.py:869"
+    "where": "src/voxling/mac/live.py:879"
   },
   {
     "text": "{service} did not reconnect. Check your connection and try again.",
-    "where": "src/voxling/mac/live.py:872",
+    "where": "src/voxling/mac/live.py:882",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Conversation ended after a period of quiet.",
-    "where": "src/voxling/mac/live.py:875"
+    "where": "src/voxling/mac/live.py:885"
   },
   {
     "text": "your mail app",
@@ -6478,15 +6478,20 @@
   },
   {
     "text": "Allow Voxling under Privacy & Security > Accessibility. It needs this to cover password fields before it takes a picture of the screen.",
-    "where": "src/voxling/mac/screen_mask.py:55"
+    "where": "src/voxling/mac/screen_mask.py:60"
   },
   {
     "text": "This window belongs to a password manager or a banking app, so Voxling takes no picture of it.",
-    "where": "src/voxling/mac/screen_mask.py:57"
+    "where": "src/voxling/mac/screen_mask.py:62"
   },
   {
     "text": "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.",
-    "where": "src/voxling/mac/screen_mask.py:58"
+    "where": "src/voxling/mac/screen_mask.py:63"
+  },
+  {
+    "text": "Voxling could not check the window of {app} for password fields. It covers the screen, so there is no picture of the screen.",
+    "where": "src/voxling/mac/screen_mask.py:65",
+    "note": "Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Allow Voxling under Privacy & Security > Input Monitoring to use global shortcuts.",

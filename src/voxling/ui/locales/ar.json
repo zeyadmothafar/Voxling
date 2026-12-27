@@ -2911,6 +2911,7 @@
   "Voxling could not check that it opened.": "تعذّر على Voxling التأكد من فتحه.",
   "Voxling could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "تعذّر على فوكسلينغ التحقق من حقول كلمات المرور في النافذة الأمامية، لذا لم ينظر إلى الشاشة. حاول مجددًا بعد قليل.",
   "Voxling could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "تعذّر على فوكسلينغ التحقق من حقول كلمات المرور في النافذة الأمامية، لذا لم يلتقط لقطة شاشة. حاول مجددًا بعد قليل.",
+  "Voxling could not check the window of {app} for password fields. It covers the screen, so there is no picture of the screen.": "لم يتمكن Voxling من فحص نافذة {app} بحثًا عن حقول كلمات المرور. وهي تغطي الشاشة، لذلك لا توجد صورة للشاشة.",
   "Voxling could not check these files first, so it asks.": "لم يستطع فوكسلينغ فحص هذه الملفات مسبقًا، لذلك يستأذنك.",
   "Voxling could not check this step for safety, so it did not do it.": "تعذّر على فوكسلينغ التحقق من أمان هذه الخطوة، لذلك لم ينفذها.",
   "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.": "لم يتمكن Voxling من فحص هذه النافذة بحثًا عن حقول كلمات المرور، لذلك لا يلتقط صورة لها. حاول مرة أخرى أو اختر نافذة أخرى.",

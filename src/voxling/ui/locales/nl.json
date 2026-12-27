@@ -2815,6 +2815,7 @@
   "Voxling could not check that it opened.": "Voxling kon niet controleren of het geopend is.",
   "Voxling could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "Voxling kon het venster op de voorgrond niet controleren op wachtwoordvelden en heeft dus niet naar het scherm gekeken. Probeer het zo meteen opnieuw.",
   "Voxling could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "Voxling kon het venster op de voorgrond niet controleren op wachtwoordvelden en heeft dus geen schermafbeelding gemaakt. Probeer het zo meteen opnieuw.",
+  "Voxling could not check the window of {app} for password fields. It covers the screen, so there is no picture of the screen.": "Voxling kon niet controleren of het venster van {app} wachtwoordvelden heeft. Het bedekt het scherm, dus er is geen afbeelding van het scherm.",
   "Voxling could not check these files first, so it asks.": "Voxling kon deze bestanden niet eerst controleren, dus het vraagt het.",
   "Voxling could not check this step for safety, so it did not do it.": "Voxling kon niet controleren of deze stap veilig was, dus het heeft hem niet gedaan.",
   "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.": "Voxling kon niet controleren of dit venster wachtwoordvelden heeft. Er wordt daarom geen afbeelding van gemaakt. Probeer het opnieuw of kies een ander venster.",

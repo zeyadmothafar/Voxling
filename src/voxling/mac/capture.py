@@ -282,7 +282,11 @@ class MacCapture:
         config.setHeight_(height)
         config.setShowsCursor_(False)
         if ref is not None:
-            config.setIgnoreShadowsSingleWindow_(True)  # so the picture is the window and nothing around it
+            # So the picture is the window and nothing around it: no shadow, no popover that reaches outside.
+            config.setIgnoreShadowsSingleWindow_(True)
+            alone = getattr(config, "setIncludeChildWindows_", None)  # macOS 14.2
+            if alone is not None:
+                alone(False)
         config.setColorSpaceName_(quartz.kCGColorSpaceSRGB)
         captured_at = 0.0
 

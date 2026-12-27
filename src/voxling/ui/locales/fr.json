@@ -2815,6 +2815,7 @@
   "Voxling could not check that it opened.": "Voxling n’a pas pu vérifier l’ouverture.",
   "Voxling could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "Voxling n'a pas pu vérifier les champs de mot de passe de la fenêtre au premier plan, il n'a donc pas regardé l'écran. Réessayez dans un instant.",
   "Voxling could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "Voxling n'a pas pu vérifier les champs de mot de passe de la fenêtre au premier plan, il n'a donc pas pris de capture d'écran. Réessayez dans un instant.",
+  "Voxling could not check the window of {app} for password fields. It covers the screen, so there is no picture of the screen.": "Voxling n’a pas pu vérifier si la fenêtre de {app} contient des champs de mot de passe. Elle couvre l’écran, il n’y a donc aucune image de l’écran.",
   "Voxling could not check these files first, so it asks.": "Voxling n’a pas pu vérifier ces fichiers avant, donc il demande.",
   "Voxling could not check this step for safety, so it did not do it.": "Voxling n’a pas pu vérifier que cette étape était sûre, donc il ne l’a pas faite.",
   "Voxling could not check this window for password fields, so it takes no picture of it. Try again or choose another window.": "Voxling n’a pas pu vérifier si cette fenêtre contient des champs de mot de passe. Il n’en prend donc aucune image. Réessayez ou choisissez une autre fenêtre.",

@@ -17,7 +17,8 @@ When the Mac cannot tell
 ------------------------
 * Without the Accessibility permission nothing can be checked: **no picture is taken** (``MaskError``).
 * A window that could not be read whole is painted over whole: the app did not answer, there was no time left, it tells
-  Accessibility nothing about what is in it, or a browser's page is not there yet.
+  Accessibility nothing about what is in it, or a browser's page is not there yet. When such a window covers the whole
+  screen there is no picture, and the reason names the app.
 * The windows are read before and after the picture. When something moved in between, the picture is taken again; when
   it still moves, the windows that changed are painted over whole.
 
@@ -28,6 +29,7 @@ need no arithmetic here. Nothing a field holds is ever asked for.
 """
 from __future__ import annotations
 
+import glob
 import math
 import os
 import re
@@ -39,7 +41,7 @@ from urllib.parse import urlsplit
 
 from ..core.access import BANKING_APPS, PASSWORD_MANAGERS, app_key, clip, subtract
 from ..core.secret_fields import looks_secret
-from ..core.text import N_
+from ..core.text import N_, fmt
 from ..core.types import Rect
 
 READ_S = 1.0  # one look at all the windows; what is not read by then is painted over
@@ -51,12 +53,17 @@ _PAGE = 256
 _CORNER = 26  # a window's corners are round: what is behind them shows
 _MAX_PIECES = 96
 _WARM_PAUSES = (0.1, 0.15, 0.25)  # a browser builds its page for Accessibility once somebody asks
+_SETTLE_S = 0.1  # browsers tell Accessibility a little late where a field has scrolled to
+_PAGE_SIZE = (200, 100)  # a page smaller than this may be empty
+_ALL_OF_IT = 0.9  # a window that hides this much of the screen and cannot be checked: no picture at all
 
 PERMISSION = N_("Allow Voxling under Privacy & Security > Accessibility. It needs this to cover password fields before "
                 "it takes a picture of the screen.")
 PRIVATE_WINDOW = N_("This window belongs to a password manager or a banking app, so Voxling takes no picture of it.")
 UNREAD_WINDOW = N_("Voxling could not check this window for password fields, so it takes no picture of it. "
                    "Try again or choose another window.")
+UNREAD_SCREEN = N_("Voxling could not check the window of {app} for password fields. It covers the screen, so there is no "
+                   "picture of the screen.")
 _NO_LIST = N_("macOS could not list windows on the screen.")
 #: for a model that gets such a picture
 HIDDEN_NOTE = ("Voxling covers password fields, password managers, banking apps and windows it cannot check with plain "
@@ -79,13 +86,32 @@ _PROMPT_IDS = ("com.apple.securityagent", "com.apple.loginwindow", "com.apple.lo
                "com.apple.authenticationservicescore", "com.apple.authkituiservice", "com.apple.safari.autofill")
 # The Dock, the menu bar and the like: they lie over the whole screen and hold no field.
 _SYSTEM_IDS = frozenset({"com.apple.dock", "com.apple.controlcenter", "com.apple.notificationcenterui",
-                         "com.apple.systemuiserver", "com.apple.windowmanager", "com.apple.wallpaper.agent"})
+                         "com.apple.systemuiserver", "com.apple.wallpaper.agent"})
+_STAGE_ID = "com.apple.windowmanager"  # Stage Manager: its strip shows small pictures of other windows
 _SETTINGS_ID = "com.apple.systempreferences"  # its Passwords page, before macOS had an app for it
 _BROWSERS = frozenset({"safari", "safari technology preview", "google chrome", "google chrome canary", "chromium",
                        "microsoft edge", "firefox", "firefox developer edition", "brave browser", "opera", "vivaldi",
                        "arc", "dia", "orion", "duckduckgo", "zen", "zen browser", "tor browser"})
-_WEB_FRAMEWORKS = ("Electron Framework.framework", "Chromium Embedded Framework.framework")
-_MENU_LAYERS = frozenset({101, 200})  # an open menu, a tooltip: no field in them
+# Any other browser, and an app that is a web page, is known by its files: the program that draws its pages.
+_WEB_FILES = ("Contents/Frameworks/*Helper (Renderer).app", "Contents/Frameworks/*.framework/Versions/*/Helpers/*(Renderer).app",
+              "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/Chromium Embedded Framework.framework",
+              "Contents/MacOS/XUL")
+_WEB_APP = "app_mode_loader"  # a site that Chrome or Edge installed as an app
+# Pages with no site of their own: a password manager in a browser's button or tab, and the browser's own passwords.
+_VAULT_EXTENSIONS = frozenset({
+    "nngceckbapebfimnlniiiahkandclblb", "jbkfoedolllekgbhcbcoahefnbanhhlh",  # Bitwarden
+    "aeblfdkhhhdcdjpifhhbdiojplfjncoa", "dppgmdbiimibapkepcbdbmkaabgiofem",  # 1Password
+    "hdokiejnpimakedhajhdlcegeplioahd", "bbcinlkgjjkejfdpemiealijmmooekmp",  # LastPass
+    "fdjamakpfbbddfjaooikfcpapjohcfmg", "oboonakemofpalcgghocfoadofidjkkk",  # Dashlane, KeePassXC
+    "eiaeiblijfjekdanodkjadfinkhbfgcd", "ghmbeldphafepmbegfdlkpapadhbakde",  # NordPass, Proton Pass
+    "bfogiafebfohielmmehodmfbbebbbpei", "kmcfomidfpdkfieipokbalgegidffkal",  # Keeper, Enpass
+    "pnlccmojcmeohlpggmfnbbiapkmbliob",  # RoboForm
+})
+_OWN_VAULT_PAGE = re.compile(r"password|wallet|logins|payment|autofill", re.IGNORECASE)
+# A terminal's background may be see-through, which macOS does not say: what is behind it can show.
+_SEE_THROUGH = frozenset({"terminal", "iterm", "iterm2", "ghostty", "kitty", "alacritty", "wezterm", "wezterm-gui", "warp",
+                          "hyper", "tabby", "rio"})
+_MENU_LAYERS = frozenset({101, 200})  # an open menu, a tooltip: no field in them, unless an app puts a window there
 _STATUS_LAYERS = frozenset({24, 25})  # the menu bar and its icons...
 _STATUS_HEIGHT = 44  # ...when they are no taller than this (a panel that hangs from an icon is)
 
@@ -93,7 +119,7 @@ _SECURE = frozenset({"AXSecureTextField", "AXPasswordField"})
 _FIELDS = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
 _LEAVES = frozenset({"AXStaticText", "AXImage", "AXButton", "AXCheckBox", "AXRadioButton", "AXScrollBar", "AXSplitter",
                      "AXValueIndicator", "AXListMarker", "AXTextField", "AXTextArea", "AXSearchField", "AXProgressIndicator",
-                     "AXBusyIndicator"})
+                     "AXBusyIndicator", "AXColumn"})  # (a table's columns hold the cells its rows hold)
 _BLANK_ROLES = frozenset({"AXGroup", "AXUnknown", "AXSplitGroup", "AXScrollArea", "AXLayoutArea", "AXScrollBar"})
 _TITLE_BUTTONS = frozenset({"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"})
 _ROWS = frozenset({"AXTable", "AXOutline", "AXBrowser", "AXList"})
@@ -152,6 +178,7 @@ class _App:
     tops: list[tuple[Any, Rect]] | None = None  # its windows for Accessibility; None: not asked, or no answer
     asked: bool = False
     pages: bool = False  # what it shows is a web page
+    start_page: bool = False  # ...or a page of its own, and then it names no address (Safari)
     walks: dict[int, Any] = field(default_factory=dict)
 
 
@@ -161,6 +188,7 @@ class _Walk:
     on_top: list[Rect] = field(default_factory=list)  # sheets and popovers, which macOS lists as windows of their own
     content: int = 0
     pages: int = 0
+    empty_page: bool = False  # one of its pages is not there yet
 
 
 def accessibility_ready() -> bool:
@@ -194,9 +222,11 @@ def _on_screen() -> list[Window]:
             raise MaskError(_NO_LIST)
         rect = _whole_points(*(float(bounds[key]) for key in ("X", "Y", "Width", "Height")))
         if rect is not None:
+            # A window that keeps itself out of pictures (sharing state 0) does not hide what is behind it in one.
+            solid = alpha >= 0.99 and row.get(cg.kCGWindowSharingState, 1) != 0
             found.append(Window(int(row.get(cg.kCGWindowNumber) or 0), int(pid), int(row.get(cg.kCGWindowLayer) or 0),
                                 rect, str(row.get(cg.kCGWindowOwnerName) or ""), str(row.get(cg.kCGWindowName) or ""),
-                                alpha >= 0.99))
+                                solid))
     return found
 
 
@@ -236,17 +266,18 @@ def _private(window: Window, app: _App) -> bool:
     return app.bundle_id == _SETTINGS_ID and looks_secret(window.title)
 
 
-def _fieldless(window: Window, app: _App) -> bool:
-    """Part of macOS or an open menu: neither read nor painted over."""
-    return (app.bundle_id in _SYSTEM_IDS or window.owner == "Window Server" or window.layer in _MENU_LAYERS
+def _fieldless(window: Window, app: _App, region: Rect) -> bool:
+    """Part of macOS, the menu bar and its icons: neither read nor painted over."""
+    if app.bundle_id == _STAGE_ID:
+        return window.rect[2] > region[2] / 2  # what it lays under the windows; its strip is small and is painted over
+    return (app.bundle_id in _SYSTEM_IDS or window.owner == "Window Server"
             or window.layer in _STATUS_LAYERS and window.rect[3] <= _STATUS_HEIGHT)
 
 
 def _shows_pages(app: _App) -> bool:
-    if app.names & _BROWSERS:
+    if app.names & _BROWSERS or _WEB_APP in app.names:
         return True
-    return bool(app.path) and any(
-        os.path.exists(os.path.join(app.path, "Contents", "Frameworks", name)) for name in _WEB_FRAMEWORKS)
+    return bool(app.path) and any(glob.glob(os.path.join(glob.escape(app.path), files)) for files in _WEB_FILES)
 
 
 def _whole_points(x: float, y: float, width: float, height: float) -> Rect | None:
@@ -285,9 +316,10 @@ def _hides(rect: Rect) -> list[Rect]:
 class _Reader:
     """Reads windows through Accessibility until the time is up."""
 
-    def __init__(self, ax: Any, deadline: float) -> None:
+    def __init__(self, ax: Any, deadline: float, awake: set[int]) -> None:
         self.ax = ax
         self.deadline = deadline
+        self.awake = awake  # the browsers that have shown a page to Accessibility: nothing to wait for any more
         self.left = _MAX_NODES
 
     # ---- one question to an app
@@ -322,11 +354,8 @@ class _Reader:
         """Among several attributes, one that failed comes back as a note of the error. "There is none" is no failure."""
         if value is None or isinstance(value, str):
             return False
-        try:
-            is_note, status = self.ax.AXValueGetValue(value, self.ax.kAXValueAXErrorType, None)
-        except Exception:  # noqa: BLE001 - some other kind of value
-            return False
-        return bool(is_note) and status not in _NOTHING_THERE
+        is_note, status = self.ax.AXValueGetValue(value, self.ax.kAXValueAXErrorType, None)
+        return not is_note or status not in _NOTHING_THERE  # what cannot be told apart counts as a failure
 
     def children(self, element: Any, name: str = "AXChildren", *, first_page: bool = False) -> list:
         found: list = []
@@ -362,8 +391,9 @@ class _Reader:
     def open(self, app: _App, pid: int) -> None:
         """Find the app's windows. ``app.tops`` stays None when it does not answer."""
         app.asked = True
-        app.pages = _shows_pages(app)
         try:
+            app.pages = _shows_pages(app)
+            app.start_page = bool(app.names & {"safari", "safari technology preview"})
             element = self.ax.AXUIElementCreateApplication(pid)
             self._ask(element)
             if app.pages:
@@ -381,13 +411,13 @@ class _Reader:
         except Exception:  # noqa: BLE001 - whatever went wrong, its windows are painted over
             app.tops = None
 
-    def window(self, app: _App, index: int) -> _Walk | None:
+    def window(self, app: _App, index: int, pid: int) -> _Walk | None:
         """What is in one of the app's windows; None when that could not be read whole."""
         if index not in app.walks:
             app.walks[index] = None
             for _ in range(2):
                 try:
-                    app.walks[index] = self._window(app, app.tops[index][0])
+                    app.walks[index] = self._window(app, app.tops[index][0], pid)
                 except _Changed:
                     continue  # a page that changes all the time gets a second chance
                 except Exception:  # noqa: BLE001 - whatever went wrong, the window is painted over
@@ -395,18 +425,22 @@ class _Reader:
                 break
         return app.walks[index]
 
-    def _window(self, app: _App, top: Any) -> _Walk:
-        dialog = app.pages and self.value(top, "AXSubrole") not in (None, "AXStandardWindow")
+    def _window(self, app: _App, top: Any, pid: int) -> _Walk:
+        # A window of a browser has to show a page, but for its dialogs and for Safari's own Start Page and settings.
+        needs_page = app.pages and self.value(top, "AXSubrole") in (None, "AXStandardWindow") and not (
+            app.start_page and not self.value(top, "AXDocument"))
         for pause in (*_WARM_PAUSES, None):
-            walk = self._walk(top)
-            if walk.content and (walk.pages or dialog or not app.pages):
+            walk = self._walk(top, app.pages)
+            if walk.content and not walk.empty_page and (walk.pages or not needs_page):
+                if walk.pages:
+                    self.awake.add(pid)
                 return walk
-            if not app.pages or pause is None or time.monotonic() + pause >= self.deadline:
+            if not app.pages or pid in self.awake or pause is None or time.monotonic() + pause >= self.deadline:
                 break
             time.sleep(pause)
         raise _Unread  # the page is not there yet, or the app tells nothing about its window
 
-    def _walk(self, top: Any) -> _Walk:
+    def _walk(self, top: Any, browser: bool) -> _Walk:
         walk = _Walk()
         stack = [(child, 1, False) for child in self.children(top)]
         while stack:
@@ -430,11 +464,17 @@ class _Reader:
             kids = self._kids(element, role, kids, on_page)
             if role == "AXWebArea":
                 on_page = True
-                if self._private_page(element):
+                address = str(self.value(element, "AXURL") or "")
+                if browser and not address:
+                    raise _Unread  # it could be any page
+                if self._private_page(element, address):
                     self._add(walk.secret, element)
                     walk.pages += 1
                     continue
                 walk.pages += bool(kids)
+                if not kids and address != "about:blank":
+                    size = (self.rect(element) or (0, 0, 0, 0))[2:]
+                    walk.empty_page |= size[0] > _PAGE_SIZE[0] and size[1] > _PAGE_SIZE[1]
             stack += [(kid, depth + 1, on_page) for kid in kids]
         return walk
 
@@ -466,17 +506,28 @@ class _Reader:
             raise _Unread
         # The words beside the field. Only those of a label are read, never what a field holds.
         caption = self.value(element, "AXTitleUIElement")
-        return (caption is not None and self.value(caption, "AXRole") == "AXStaticText"
-                and looks_secret(self.value(caption, "AXValue")))
+        if caption is None:
+            return False
+        self._ask(caption)
+        return self.value(caption, "AXRole") == "AXStaticText" and looks_secret(self.value(caption, "AXValue"))
 
-    def _private_page(self, element: Any) -> bool:
+    def _private_page(self, element: Any, address: str) -> bool:
         from ..skills.app_rules import vault_or_money_host
 
-        address = self.value(element, "AXURL")
         try:
-            return vault_or_money_host(urlsplit(str(address or "")).hostname or "")
+            parts = urlsplit(address)
+            scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
         except ValueError:
+            return True  # an address nobody can read: the safe side
+        if scheme in ("http", "https"):
+            return vault_or_money_host(host)
+        if scheme in ("", "file", "data", "blob"):
             return False
+        if scheme.endswith("-extension"):
+            title = str(self.value(element, "AXTitle") or self.value(element, "AXDescription") or "")
+            return host in _VAULT_EXTENSIONS or looks_secret(title) or any(
+                re.search(rf"\b{re.escape(name)}\b", title, re.IGNORECASE) for name in PASSWORD_MANAGERS.values())
+        return bool(_OWN_VAULT_PAGE.search(address))  # chrome://password-manager, edge://wallet, about:logins
 
 
 class ScreenMask:
@@ -484,6 +535,7 @@ class ScreenMask:
 
     def __init__(self) -> None:
         self._last: tuple[tuple, Look] | None = None
+        self._awake: set[int] = set()
 
     def around(self, take: Callable[[], Any], region: Rect, only: tuple[int, int] | None = None) -> tuple[Any, Look]:
         """The picture ``take`` makes and what to paint over in it. ``only``: (process, window) of a picture of one
@@ -496,6 +548,8 @@ class ScreenMask:
             before = self.look(region, only)
         while True:
             picture = take()
+            if before.paint:
+                time.sleep(_SETTLE_S)
             after = self.look(region, only)
             if before.windows == after.windows:
                 break
@@ -518,7 +572,7 @@ class ScreenMask:
             raise MaskError(UNREAD_WINDOW if only else _NO_LIST) from None
 
     def _look(self, windows: list[Window], region: Rect, only: tuple[int, int] | None, began: float) -> Look:
-        reader = _Reader(_ax(), began + READ_S)
+        reader = _Reader(_ax(), began + READ_S, self._awake)
         apps: dict[int, _App] = {}
         paint: list[Rect] = []
         seen, private, covers = [], set(), []
@@ -534,10 +588,15 @@ class ScreenMask:
                 if _private(window, app):
                     private.add(window.number)
                     whole, secret, is_known = True, (), False
-                elif _fieldless(window, app):
+                elif _fieldless(window, app, region):
                     whole, secret, is_known = None, (), False
                 else:
                     whole, secret, is_known = self._read(reader, app, window)
+                    if window.layer in _MENU_LAYERS and not is_known:
+                        whole = None  # a menu or a tooltip, not a window that an app keeps in front of everything
+                    elif whole and only is None and sum(w * h for _, _, w, h in _showing([here], covers)) >= (
+                            _ALL_OF_IT * region[2] * region[3]):
+                        raise MaskError(fmt(UNREAD_SCREEN, app=window.owner or window.title or "?"))
                 if whole is not None:
                     seen.append((window.number, window.rect, secret, whole))
                     parts = [window.rect] if whole else [part for r in secret if (part := clip(r, window.rect))]
@@ -547,7 +606,7 @@ class ScreenMask:
                 if only is None and window.solid:
                     if whole:
                         covers.append(window.rect)
-                    elif is_known and window.layer == 0:
+                    elif is_known and window.layer == 0 and not app.names & _SEE_THROUGH:
                         covers += _hides(window.rect)
             if only is not None and window.number == only[1]:
                 break  # the windows in front of it are its own sheets; the ones behind are not in the picture
@@ -562,7 +621,7 @@ class ScreenMask:
             return True, (), False
         same = [i for i, (_, rect) in enumerate(app.tops) if _near(rect, window.rect)]
         if same:
-            walks = [reader.window(app, i) for i in same]
+            walks = [reader.window(app, i, window.pid) for i in same]
             if None in walks:
                 return True, (), True
             return False, tuple(sorted({r for walk in walks for r in walk.secret})), True
@@ -570,7 +629,7 @@ class ScreenMask:
         for i, (_, rect) in enumerate(app.tops):
             if clip(rect, window.rect) is None:
                 continue
-            walk = reader.window(app, i)
+            walk = reader.window(app, i, window.pid)
             if walk is not None and any(_near(place, window.rect) for place in walk.on_top):
                 return False, tuple(sorted(set(walk.secret))), False
         return True, (), False

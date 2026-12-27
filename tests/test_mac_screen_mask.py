@@ -44,6 +44,7 @@ class FakeMac:
     kCGWindowListOptionOnScreenOnly, kCGWindowListExcludeDesktopElements, kCGNullWindowID = 1, 16, 0
     kCGWindowNumber, kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha = "number", "pid", "layer", "alpha"
     kCGWindowBounds, kCGWindowOwnerName, kCGWindowName = "bounds", "owner", "title"
+    kCGWindowSharingState = "sharing"
     kCGColorSpaceSRGB = "sRGB"
     kAXValueCGPointType, kAXValueCGSizeType, kAXValueAXErrorType = 1, 2, 5
 
@@ -356,6 +357,67 @@ def test_the_page_of_a_bank_or_password_site_is_covered(mac, address, hidden):
     assert covered(frame, 400, 300) is hidden and not covered(frame, 400, 40)
 
 
+@pytest.mark.parametrize("address, title, hidden", [
+    ("chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html", "", True),
+    ("moz-extension://0b1c/popup.html", "Bitwarden", True), ("chrome-extension://abcd/main.html", "Vivaldi", False),
+    ("chrome://password-manager/passwords", "", True), ("edge://wallet/passwords", "", True), ("about:logins", "", True),
+    ("chrome://settings/", "", False), ("https://example.com/passwords", "Passwords explained", False)])
+def test_a_password_manager_inside_a_browser_is_covered(mac, address, title, hidden):
+    mac.app(SAFARI, "Google Chrome")
+    page = Node("AXWebArea", (0, 80, 800, 420), text(), AXURL=address, AXTitle=title)
+    mac.window(SAFARI, (0, 0, 800, 500), Node("AXToolbar", (0, 0, 800, 80), text()), page)
+    assert covered(grab(), 400, 300) is hidden
+
+
+@pytest.mark.parametrize("files", [
+    "Contents/Frameworks/Google Chrome Beta Framework.framework/Versions/1/Helpers/Google Chrome Beta Helper (Renderer).app",
+    "Contents/Frameworks/Some Chat Helper (Renderer).app", "Contents/Frameworks/Electron Framework.framework",
+    "Contents/MacOS/XUL", ""])
+def test_a_browser_that_is_on_no_list_is_known_by_its_files(mac, tmp_path, files):
+    """Its frame is there, its page is not: the window is covered. With no such file it is an ordinary app."""
+    if files:
+        (tmp_path / files).mkdir(parents=True)
+    mac.app(OTHER, "Some App", "com.example.app", path=str(tmp_path))
+    mac.window(OTHER, (100, 100, 300, 200), text())
+    assert covered(grab(), 250, 200) is bool(files)
+
+
+def test_a_site_installed_as_an_app_is_a_browser(mac):
+    mac.app(OTHER, "Some Bank", "com.google.Chrome.app.abc", file="app_mode_loader")
+    mac.window(OTHER, (100, 100, 300, 200), text())
+    assert covered(grab(), 250, 200)
+
+
+def test_a_see_through_terminal_and_a_window_that_is_in_no_picture_hide_nothing(mac):
+    mac.app(OTHER, "Terminal", "com.apple.Terminal")
+    mac.window(OTHER, (0, 0, 400, 500), text())
+    mac.window(WORD, (400, 0, 400, 500), text())
+    mac.rows[-1]["sharing"] = 0
+    mac.window(VAULT, (100, 100, 600, 200), text())
+    frame = grab()
+    assert covered(frame, 200, 200) and covered(frame, 600, 200)
+
+
+def test_safaris_start_page_and_settings_are_no_web_pages(mac, monkeypatch):
+    monkeypatch.setattr(screen_mask.time, "sleep", lambda _: pytest.fail("there is no page to wait for"))
+    mac.window(SAFARI, (0, 0, 800, 500), text())
+    assert untouched(grab())
+
+
+def test_a_window_an_app_keeps_at_the_height_of_menus_is_read(mac):
+    mac.window(WORD, (100, 100, 300, 200), text(), password((120, 150, 200, 30)), layer=101)
+    frame = grab()
+    assert covered(frame, 200, 165) and not covered(frame, 200, 250)
+
+
+def test_the_small_pictures_of_stage_manager_are_covered(mac):
+    mac.app(OTHER, "WindowManager", "com.apple.WindowManager")
+    mac.window(OTHER, (0, 100, 150, 300), told=False)
+    mac.window(OTHER, (0, 0, 800, 500), told=False)
+    frame = grab()
+    assert covered(frame, 75, 200) and not covered(frame, 400, 200)
+
+
 def test_a_sheet_is_read_inside_its_window(mac):
     sheet = Node("AXSheet", (200, 100, 300, 150), text(), password((220, 150, 200, 30)))
     mac.window(WORD, (200, 100, 300, 150), told=False)
@@ -441,7 +503,18 @@ def _always_changing(mac):
 
 
 def _page_not_there(mac):
-    mac.window(SAFARI, (100, 100, 300, 200), Node("AXToolbar", (100, 100, 300, 40), text()))
+    mac.window(SAFARI, (100, 100, 300, 200), Node("AXToolbar", (100, 100, 300, 40), text()))[1].attributes[
+        "AXDocument"] = "https://example.com/"
+
+
+def _page_without_address(mac):
+    mac.window(SAFARI, (100, 100, 300, 200), text(), Node("AXWebArea", (100, 140, 300, 160), text()))
+
+
+def _one_page_of_two_empty(mac):
+    ready, empty = (Node("AXWebArea", (x, 140, 210, 160), *kids, AXURL="https://example.com/")
+                    for x, kids in ((100, [text()]), (190, [])))
+    mac.window(SAFARI, (100, 100, 300, 200), text(), ready, empty)
 
 
 def _page_empty(mac):
@@ -449,7 +522,8 @@ def _page_empty(mac):
 
 
 @pytest.mark.parametrize("scene", [_nothing_told, _empty, _no_answer, _app_hangs, _label_unknown, _subrole_unknown,
-                                   _field_has_no_place, _always_changing, _page_not_there, _page_empty])
+                                   _field_has_no_place, _always_changing, _page_not_there, _page_empty,
+                                   _page_without_address, _one_page_of_two_empty])
 def test_a_window_that_cannot_be_checked_is_covered_whole_and_the_others_are_not(mac, scene):
     scene(mac)
     mac.window(OTHER, (0, 0, 800, 500), text())
@@ -476,11 +550,19 @@ def test_a_page_that_is_built_only_when_asked_for_is_waited_for(mac, monkeypatch
     assert covered(frame, 200, 215) and not covered(frame, 400, 400)
 
 
-def test_an_app_built_on_a_browser_is_known_by_its_files(mac, tmp_path):
-    (tmp_path / "Contents" / "Frameworks" / "Electron Framework.framework").mkdir(parents=True)
-    mac.app(OTHER, "Some Chat", "com.example.chat", path=str(tmp_path))
-    mac.window(OTHER, (100, 100, 300, 200), text())  # its frame is there, its page is not
-    assert covered(grab(), 250, 200)
+def test_an_unknown_window_over_the_whole_screen_gives_no_picture_and_names_its_app(mac):
+    mac.app(OTHER, "Dimmer", "com.example.dimmer")
+    mac.window(OTHER, (0, 0, 800, 500), told=False)
+    mac.window(WORD, (50, 50, 600, 400), text())
+    with pytest.raises(capture.SecretsUnknown, match="could not check the window of Dimmer"):
+        grab()
+
+
+def test_a_note_that_is_no_known_error_counts_as_no_answer(mac, monkeypatch):
+    mac.window(WORD, (100, 100, 300, 200), text(), field((120, 120, 50, 20)))
+    real = mac.AXValueGetValue
+    monkeypatch.setattr(mac, "AXValueGetValue", lambda value, kind, out: real(value, kind, out) if kind != 5 else 1 / 0)
+    assert covered(grab(), 250, 250)
 
 
 # --------------------------------------------------------------------------- moving screens
@@ -624,6 +706,32 @@ def test_the_live_conversation_says_why_there_is_no_picture(mac):
         await one._send_screen(SimpleNamespace(max_fps=1), lambda: grab())
     asyncio.run(main())
     assert said == [("status", f"Screen sharing stopped. Voice can continue. {screen_mask.PERMISSION}")]
+
+
+def test_the_live_conversation_leaves_out_a_picture_it_cannot_have_and_goes_on(monkeypatch):
+    unknown, late = capture.SecretsUnknown("Dimmer covers the screen"), TimeoutError()
+    turns = [unknown, unknown, late, late, "picture", late, late, late, "never asked for"]
+    said, sent = [], []
+
+    async def look(*_, **__):
+        turn = turns.pop(0)
+        if isinstance(turn, Exception):
+            raise turn
+        return SimpleNamespace(jpeg=b"picture")
+
+    async def send(jpeg):
+        sent.append(jpeg)
+
+    async def main():
+        one = live.LiveGuide("key", lambda *event: said.append(event), None)
+        one._connected = True
+        await one._send_screen(SimpleNamespace(max_fps=1, send_frame=send), None)
+    monkeypatch.setattr(live, "look", look)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(live.asyncio, "sleep", lambda _: real_sleep(0))
+    asyncio.run(main())
+    assert sent == [b"picture"] and turns == ["never asked for"]
+    assert said == [("status", "Dimmer covers the screen"), ("status", "Screen sharing stopped. Voice can continue.")]
 
 
 def test_searching_the_screen_reads_the_painted_picture(mac, monkeypatch):

@@ -89,7 +89,7 @@ def wait_for(title, seconds=40.0):
 
 def check(window, size):
     """The password field is covered in a picture of the display and in one of the window, and only that."""
-    from voxling.mac import capture
+    from voxling.mac import capture, screen_mask
 
     backend = capture.MacCapture()
     display = backend.displays()[0]
@@ -103,6 +103,7 @@ def check(window, size):
           f"picture {frame.width}x{frame.height}")
     for number, rect, secret, whole in look.windows:
         print("  this window" if number == window.number else "  another window", rect, "covered whole" if whole else secret)
+    print("  on the screen:", [(w.owner, w.layer, w.rect, w.solid) for w in screen_mask._on_screen()])
     here = [w for w in look.windows if w[0] == window.number]
     assert here and not here[0][3], "the window could be read"
     assert len(here[0][2]) == 1, "it has one password field"

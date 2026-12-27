@@ -27,7 +27,7 @@ from ..voice.judge import make_judge
 from ..voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
 from .capture import SecretsUnknown
 from .plan import VOXLING, here, vendor as vendor_for
-from .screen_mask import HIDDEN_NOTE
+from .screen_mask import HIDDEN_NOTE, PERMISSION
 from .sounds import Sounds, asks
 
 SILENCE_S = 60.0
@@ -37,6 +37,7 @@ CONNECT_S = 15.0
 AUDIO_OPEN_S = 10.0
 CLEANUP_S = 3.0
 CAPTURE_S = 3.0
+SLOW_PICTURES = 3  # so many in a row that took longer end the sharing
 SEND_S = 3.0
 RECONNECT_S = 35.0  # a backstop: the backend gives up after 30 s and says why
 TRANSCRIPT_GAP_S = 0.75
@@ -401,16 +402,25 @@ class LiveGuide:
             self._on_event("status", N_("Screen sharing is unavailable. Voice can continue."))
             return
         previous = None
+        slow, told = 0, ""
         interval = 1.0 / fps
         while not self._stop_requested.is_set():
             if self._connected:
                 generation = self._connection_generation
                 try:
                     frame = await look(capture, limit_s=CAPTURE_S, name="mac-live-screen")
+                    slow, told = 0, ""
                 except Exception as error:
-                    stopped = N_("Screen sharing stopped. Voice can continue.")
-                    self._on_event("status", join(stopped, str(error)) if isinstance(error, SecretsUnknown) else stopped)
-                    return
+                    frame = None
+                    slow = slow + 1 if isinstance(error, TimeoutError) else 0
+                    hidden = str(error) if isinstance(error, SecretsUnknown) else ""
+                    if hidden == PERMISSION or not hidden and not 0 < slow < SLOW_PICTURES:
+                        stopped = N_("Screen sharing stopped. Voice can continue.")
+                        self._on_event("status", join(stopped, hidden) if hidden else stopped)
+                        return
+                    if hidden and hidden != told:  # this one is left out; the next one may be fine
+                        told = hidden
+                        self._on_event("status", hidden)
                 if (
                     frame and frame.jpeg and self._connected
                     and generation == self._connection_generation and not self._stop_requested.is_set()
