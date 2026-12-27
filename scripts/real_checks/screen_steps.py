@@ -4,8 +4,8 @@
     python scripts/real_checks/screen_steps.py --real                # runs it: only while the user is away
     python scripts/real_checks/screen_steps.py --real --only notepad,paint --out result.json
 
-It runs the real screen worker (its look, its list of controls, its safety gate, its wait for the window) on six apps, one
-after the other. The screen model is not asked: fixed rules say which control comes next (``Walk``), so a run makes **no
+It runs the real screen worker (its look, its list of controls, its safety gate, its wait for the window) in six apps, one
+after the other (Calculator and Settings twice). The screen model is not asked: fixed rules say which control comes next (``Walk``), so a run makes **no
 paid call** and sends nothing anywhere. What it tells is where the local time of a step goes in real apps, how a control was
 found (in the list, out of view, or after scrolling), and which steps failed. It does not tell how well the model chooses.
 
@@ -74,7 +74,7 @@ TICK_MS = 32  # Windows' ms count goes in steps of up to 16
 AWAY = "the user is back (the mouse or the keyboard was touched)"
 MOVED = "the mouse pointer moved while the check pressed something: the user may be back"
 OTHER = "another window came to the front"
-NAMES = ("notepad", "calculator", "paint", "explorer", "settings", "teams")
+NAMES = ("notepad", "calculator", "paint", "settings", "explorer", "sum", "display", "teams")
 
 PLAN = f"""Without --real nothing is touched. With --real, only while nobody uses the PC (no touch for {IDLE_S:.0f} s, not
 locked, nothing full screen), within three minutes, with no mouse, no keyboard and no paid call:
@@ -89,6 +89,9 @@ locked, nothing full screen), within three minutes, with no mouse, no keyboard a
               one by one. (Windows may go on naming the folder in Explorer's list of recent folders.)
   settings    opens Windows Settings; presses System, then About; reads that the page shows; closes it. No setting is
               changed. When Settings is open already, this part is not run.
+  sum         a new Calculator once more, with a job Voxling works out on the keys without a model ("5 plus 7"); closes it.
+  display     opens Windows Settings at its Display page, which is long; finds "Advanced display settings" further down,
+              presses it and reads that its page shows; closes it. No setting is changed. Not run when Settings is open.
   teams       only when Teams is running, with one window that is not minimised: presses its Calendar button and reads
               whether a calendar shows. No event, chat or mail is opened. Teams is left on its calendar, not on the view
               it had. When a form of an event is open in it, this part is not run.
@@ -187,6 +190,14 @@ def apps(folder: Path | None, row: str) -> dict[str, App]:
             P(("About",), (), "press", "", "About")),
             ("explorer.exe", "ms-settings:"), ("ApplicationFrameWindow",), ("Settings",), alone=True,
             shows=lambda t: _some(t, "device specifications", "windows specifications", "device name")),
+        "sum": App("Work out 5 plus 7 in the calculator.", (
+            P(("Five",), ("num5Button",), label="5"), P(("Plus",), ("plusButton",), label="+"),
+            P(("Seven",), ("num7Button",), label="7"), P(("Equals",), ("equalButton",), label="=")),
+            ("calc.exe",), ("ApplicationFrameWindow",), ("Calculator",), shows=_calculated),
+        "display": App("Open Advanced display settings.", (
+            P(("Advanced display settings", "Advanced display"), (), "press", "", "Advanced display settings"),),
+            ("explorer.exe", "ms-settings:display"), ("ApplicationFrameWindow",), ("Settings",), alone=True,
+            shows=lambda t: _some(t, "display information", "choose display", "refresh rate")),
         "teams": App("Open the calendar.", (
             P(("Calendar",), (), "press", "", "Calendar", ("button", "tab")),), (), ("TeamsWebView",),
                      shows=lambda t: _some(t, "new event", "new meeting", "work week", "today", "meet now")),

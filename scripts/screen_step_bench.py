@@ -8,13 +8,16 @@
 
 The real screen worker, executor, safety gate and UI Automation run against windows on a hidden desktop
 (``voxling.bench.desktop``): a page in the installed Chromium browser with a throwaway profile, served from 127.0.0.1,
-and two of the benchmark's drawn windows. Nothing of the user's screen, mouse, keyboard or browser profile is touched,
+two of the benchmark's drawn windows, and two made with the UI framework of Windows' Settings and Calculator
+(``xaml_standin.cs``, compiled into a temporary folder with the C# compiler that is part of Windows). Nothing of the user's screen, mouse, keyboard or browser profile is touched,
 and only the processes started here are stopped.
 
 **The model is played by fixed rules** (``Player``): it presses the control the job names when it is listed, scrolls
 when it is not, and clicks the same place once more when it hears that nothing changed. So the numbers say how many
 replies a job needs and what the local work costs. They do not say how clever the real model is. Its thinking time is
 not slept through: each reply counts as ``REPLY_S``, the middle of the replies in the log of 24 and 25 Dec 2026.
+
+In the two XAML jobs the quick decision model is played too: it knows the right press and takes ``DECISION_S``, really slept.
 
 **With ``--live N`` the real screen model of the saved Google key is asked** instead, at most N times in each job (N times
 the number of jobs in all; the check at the end is still played). It sees the made-up page only. ``model_s`` is its real time.
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 REPLY_S = 4.7  # seconds a reply of the screen model takes (log, 24 and 25 Dec 2026: 32.8 s for 7 replies)
+DECISION_S = 1.15  # the quick decision model (log, 27 Dec 2026: 1.06 to 1.27 s)
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-sync", "--window-position=0,0",
          "--force-device-scale-factor=1", "--window-size=1240,780", "--disable-features=CalculateNativeWinOcclusion",
          "--disable-backgrounding-occluded-windows")
@@ -153,6 +157,14 @@ JOBS: dict[str, dict[str, Any]] = {
               "want": ["Archive project", "Export"], "banner": True},
     "hiccup": {"shape": "ribbon", "say": "Press Freeze panes in the toolbar.", "press": ["Freeze panes"],
                "want": ["Freeze panes"], "refuse": 1},
+    "advanced": {"xaml": "settings", "say": "Open Advanced display settings.", "press": ["Advanced display settings"],
+                 "want": ["Advanced display settings"], "quick": 0},
+    # the job's words are not the control's: it takes scrolling
+    "scrolled": {"xaml": "settings", "say": "Open the refresh rate page.", "press": ["Advanced display settings"],
+                 "want": ["Advanced display settings"], "quick": 0},
+    "sum": {"xaml": "calculator", "say": "Work out 58 times 12.",
+            "press": ["Five", "Eight", "Multiply by", "One", "Two", "Equals"],
+            "want": ["Five", "Eight", "Multiply by", "One", "Two", "Equals"], "quick": 4},  # it named four of six
     # places in the drawn window, as shares of its width and height
     "menu": {"app": "menu", "points": [("View menu", 0.229, 0.084), ("Zoom 200%", 0.29, 0.247)]},
     "seek": {"app": "seek", "points": [("the time line, at minute 10", 0.5, 0.878)]},
@@ -227,6 +239,49 @@ class Player:
         return Turn(actions=actions)
 
 
+class Quick:
+    """The decision model, played: the job's next press, ``most`` times, and nothing it is sure of after that."""
+
+    def __init__(self, job: dict[str, Any], did: list[str]) -> None:
+        self.names, self.most, self.did, self.failed, self.asked, self.slept = job["press"], job["quick"], did, 0, 0, 0.0
+
+    def backend(self) -> Any:
+        return self
+
+    async def pick(self, _job: str, _history: Any, ids: Any, options: Any, _image: Any, _note: str = "") -> Any:
+        from voxling.brain.fast_press import Pick, press_for
+
+        self.asked += 1
+        await asyncio.sleep(DECISION_S)
+        at = len(self.did)
+        cid = next((c for c in options if at < min(self.most, len(self.names)) and ids[c].name == self.names[at]), "")
+        return Pick(element=ids[cid], cid=cid, action=press_for(ids[cid]), sure=0.95) if cid else Pick(why="other", sure=0.9)
+
+
+XAML_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<assemblyIdentity version="1.0.0.0" name="VoxlingStandIn"/><compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+<application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/><maxversiontested Id="10.0.18362.0"/></application>
+</compatibility></assembly>"""
+
+
+def xaml_exe(tmp: Path) -> str:
+    """The XAML stand-in, compiled into ``tmp``."""
+    root = Path(os.environ.get("WINDIR", "C:/Windows"))
+    net, meta = root / "Microsoft.NET/Framework64/v4.0.30319", root / "System32/WinMetadata"
+    (tmp / "standin.manifest").write_text(XAML_MANIFEST, encoding="utf-8")
+    refs = [meta / f"Windows.{n}.winmd" for n in ("UI.Xaml", "UI", "Foundation", "System")] + [
+        net / f"System.{n}.dll" for n in ("Runtime", "Runtime.WindowsRuntime", "Runtime.WindowsRuntime.UI.Xaml",
+                                          "Runtime.InteropServices.WindowsRuntime")]
+    exe = tmp / "standin.exe"
+    done = subprocess.run([str(net / "csc.exe"), "-nologo", "-platform:x64", f"-win32manifest:{tmp / 'standin.manifest'}",
+                           f"-out:{exe}", *(f"-r:{r}" for r in refs), str(Path(__file__).with_name("xaml_standin.cs"))],
+                          capture_output=True, text=True, creationflags=0x08000000)
+    if done.returncode:
+        raise RuntimeError(f"the XAML stand-in did not compile: {done.stdout[:300]}")
+    return str(exe)
+
+
 class Live:
     """The real screen model, counted: after ``most`` requests it is not asked again."""
 
@@ -273,8 +328,8 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
     windows, pointer = Windows(), Pointer()
     every = windows.list  # Windows puts its input language indicator (63 px) on the desktop once keys were typed there
     windows.list = lambda: [h for h in every() if min(window_rect(h)[2:]) > 100]  # type: ignore[method-assign]
-    app = None
-    site.did.clear()
+    app = xaml = None
+    site.did = []  # a list of this job's own: the browser's first page may still report to the last one
     site.banner = False
     try:
         if job.get("app"):
@@ -282,6 +337,18 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
             app.start(windows)
             passed = lambda: bool(BY_ID[job["app"]].check(app.state()))  # noqa: E731
             say, state = BY_ID[job["app"]].request, app.state
+        elif job.get("xaml"):
+            xaml = subprocess.Popen([xaml_exe(tmp), job["xaml"]], stdout=subprocess.PIPE, text=True)
+            windows.pids.add(xaml.pid)
+            windows.list = lambda: [h for h in every() if windows.info(h).title in ("Settings", "Calculator")]  # type: ignore
+            if xaml.stdout.readline().strip() != "ready":
+                raise RuntimeError("the XAML window did not open")
+            did: list[str] = []
+            threading.Thread(target=lambda: [did.append(line.strip()) for line in xaml.stdout], daemon=True).start()
+            await asyncio.sleep(1.5)
+            site.did = did
+            passed = lambda: did == job["want"]  # noqa: E731
+            say, state = job["say"], dict
         else:
             windows.pids.add(browser.pid)
             site.shape = f"{job.get('shape', name)}&{number}"
@@ -321,7 +388,7 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
 
         if callable(find):
             seen.named = named
-        if not job.get("app"):  # wait until the browser has built its tree, as it has in an app that is in use
+        if not job.get("app") and xaml is None:  # wait until the browser has built its tree, as it has in an app that is in use
             for _ in range(20):
                 table = snapshot(None, windows.list()[0]) if windows.list() else None
                 if table is not None and any(e.name in ("Tool 1", "New entry", "Option number 1", "Report 1000", "Export")
@@ -338,6 +405,9 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
 
         worker = ScreenWorker(executor=executor, capture=capture, elements=seen, shell=shell, settings=settings,
                               events=events, client=player, checker=check, max_turns=14)
+        quick = None
+        if xaml is not None and not live:
+            quick = worker.presser = Quick(job, site.did)
         steps: list[dict] = []
         do = worker.do
 
@@ -352,7 +422,7 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
         await asyncio.sleep(0.4)
         local = round(out.seconds - getattr(player, "model_s", 0.0), 2)
         want = job.get("want", [])
-        return {"job": name, "passed": passed(), "said": out.state, "replies": player.replies, "steps": len(steps),
+        return {"job": name, "passed": passed(), "said": out.state, "replies": player.replies, "decisions": quick.asked if quick else 0, "steps": len(steps),
                 "did": list(site.did), "extra": max(0, len(site.did) - len(want)) if want else 0,
                 "by_list": sum(s["by"] == "list" for s in steps), "by_picture": sum(s["by"] == "picture" for s in steps),
                 "failed": [s["error"] for s in steps if not s["ok"]], "asked": len(events.confirms), "local_s": local,
@@ -364,6 +434,8 @@ async def one(name: str, number: int, browser: Any, site: Site, tmp: Path, eleme
     finally:
         if app is not None:
             app.close()
+        if xaml is not None:
+            xaml.kill()
 
 
 async def inner(args: argparse.Namespace) -> int:
@@ -385,7 +457,7 @@ async def inner(args: argparse.Namespace) -> int:
     site = Site()
     tmp = Path(tempfile.mkdtemp(prefix="voxling-steps-"))
     browser = None
-    if args.exe:
+    if args.exe and any("xaml" not in JOBS[n] and "app" not in JOBS[n] for n in args.jobs.split(",")):
         private = ["--inprivate"] if "edge" in args.exe.lower() else []
         browser = subprocess.Popen([args.exe, f"--user-data-dir={tmp / 'profile'}", *FLAGS, *private, "--new-window",
                                     f"http://127.0.0.1:{site.port}/page?shape=blank&n=0"])

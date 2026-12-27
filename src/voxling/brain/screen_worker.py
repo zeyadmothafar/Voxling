@@ -71,6 +71,7 @@ from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, Compu
                            request_text)
 from ..win.handback import give_back, keeper_of
 from .executor import UNCHECKED, TurnContext
+from . import keypad
 from .stall import look, within
 from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
 from .typed import AGAIN, Repeats, Typing, came_up, fold, offered
@@ -406,6 +407,8 @@ class ScreenWorker:
         self._drawn: set[tuple] = set()  # surfaces an app draws on: only a real click says where
         self._model_next = False  # a quick press did not do what was expected: the screen model takes the next step
         self._hidden: frozenset[str] = frozenset()  # ids in the last list whose control is scrolled out of view
+        self._scrolling = False  # the last step was a scroll: something is being looked for
+        self._no_beyond = False  # this window does not say what it has out of view
         self._cold = 0  # times in a row the decision model named no control
         self._quick_row = 0  # quick presses in a row
         self._done_asked = False  # its "finished" was looked at once and was not so
@@ -701,6 +704,22 @@ class ScreenWorker:
             self._done_asked = True
             return Turn(actions=[Action(FINISH, {"success": True}, by=QUICK)])
         return None
+
+    def _sum(self, job: str, shot: Shot, ids: dict[str, Element]) -> Turn | None:
+        """The first turn of a job that is one sum on a calculator (``keypad``): its keys, then the look at the result.
+        None: a model takes the step. A longer sum is the screen model's from the start, which names all its keys in one
+        reply; the decision model needs a second or more for each."""
+        elements = _elements(shot)
+        what = keypad.the_sum(job)
+        keys = keypad.presses(what, elements) if what is not None else []
+        if not keys:
+            if len(re.findall(r"\d+", job)) > 1 and keypad.has_keys(elements):
+                self._model_next = True
+            return None
+        ids.update({f"c{e.n}": e for e in keys})
+        log.info("screen job: a sum on the window's keys, %d presses", len(keys))
+        return Turn(actions=[*(Action(CONTROL, {"id": f"c{e.n}", "action": "invoke"}, by=KEYS) for e in keys),
+                             Action(FINISH, {"success": True, "sum": what}, by=KEYS)])
 
     def _one_of_many(self, e: Element, shot: Shot) -> bool:
         """Do other controls of the window have this one's name (the "Remove" of every row)? Not when this one alone
@@ -1027,14 +1046,20 @@ class ScreenWorker:
         rest, past = self._lines(shot, rows[CONTROLS_LISTED:end])
         if table is not None and (table.truncated or len(rows) > end):
             rest += ("\n" if rest else "") + "(The window has more controls than are listed here: look at the picture for them.)"
-        if not callable(find) or table is None or shot.window is None or not self._job_words:
+        if not callable(find) or table is None or shot.window is None or not (self._job_words or self._scrolling):
             return rest, past
         words = sorted(self._job_words, key=lambda w: (-len(w), w))[:NAMED_WORDS]
+        found, others = [], []
         try:
             with self._timed("look"):
-                found = await look(find, shot.frame, shot.window.hwnd, words, limit_s=NAMED_S, name="named")
+                if words:
+                    found = await look(find, shot.frame, shot.window.hwnd, words, limit_s=NAMED_S, name="named")
+                if self._scrolling and not self._no_beyond:
+                    # The model is looking for something the job calls by another name: it hears what else the page has.
+                    others = await look(find, shot.frame, shot.window.hwnd, (), BEYOND_LISTED, limit_s=NAMED_S, name="named")
         except Exception:  # noqa: BLE001 - the list has to do
-            return rest, past
+            self._no_beyond = self._scrolling
+        self._no_beyond = self._no_beyond or (self._scrolling and not others)  # a window that does not say: not asked again
         listed = {_press_key(e) for e in (*ids.values(), *past.values())}
         rows = []
         for e, hidden in found:
@@ -1043,9 +1068,14 @@ class ScreenWorker:
             acts = set(e.actions) & _USEFUL
             if hits and acts and not e.secure and _press_key(e) not in listed and (hits > 1 or len(says) <= 3):
                 rows.append((-hits, len(says), e, hidden, acts))
-        rows.sort(key=lambda r: r[:2])
+        rows = sorted(rows, key=lambda r: r[:2])[:NAMED_LISTED]
+        have = {_press_key(r[2]) for r in rows} | listed
+        names = Counter((e.role, consent.fold(e.name)) for e in (*(e for e, _h in others), *_elements(shot)))
+        rows += [(0, 0, e, True, set(e.actions) & _USEFUL) for e, hidden in others
+                 if hidden and set(e.actions) & _USEFUL and not e.secure and _press_key(e) not in have
+                 and names[e.role, consent.fold(e.name)] == 1]  # one of many of that name could not be told apart there
         lines, more, out = [], {}, set()
-        for i, (_hits, _len, e, hidden, acts) in enumerate(rows[:NAMED_LISTED]):
+        for i, (_hits, _len, e, hidden, acts) in enumerate(rows):
             cid = f"c{NAMED_FROM + i}"
             more[cid] = e
             if hidden:
@@ -1518,9 +1548,9 @@ class ScreenWorker:
             log.info("screen job: %s after %d turns, %d actions, %.1f s", out.state, out.turns, out.actions,
                      out.seconds)
             spent, n = self.spent, self.counts
-            log.info("screen job: %d steps by the model in %d replies, %d quick of %d asked, %d own, %d not done "
-                     "again; model %.1f s, quick %.1f s, look %.1f s, settle %.1f s, check %.1f s, act %.1f s",
-                     n["model"], n["replies"], n["quick"], n["asked"], n["own"], self._circles, spent["model"],
+            log.info("screen job: %d steps by the model in %d replies, %d quick of %d asked, %d keys of a sum, %d own, "
+                     "%d not done again; model %.1f s, quick %.1f s, look %.1f s, settle %.1f s, check %.1f s, act %.1f s",
+                     n["model"], n["replies"], n["quick"], n["asked"], n["keys"], n["own"], self._circles, spent["model"],
                      spent["quick"], spent["look"], spent["settle"], spent["check"], spent["act"])
         await self._settle_handed(out)
         return out
@@ -1587,8 +1617,8 @@ class ScreenWorker:
             if stale >= STALE_NOTE:
                 notes.append(f"Your last {stale} steps changed nothing on the screen. Do not repeat them: try a "
                              "different way, or finish with success false.")
-            turn = None
-            if self._quick_now(stale, zoomed is not None):
+            turn = self._sum(job, shot, ids) if turn_no == 1 else None
+            if turn is None and self._quick_now(stale, zoomed is not None):
                 self.counts["asked"] += 1
                 with self._timed("quick"):
                     turn = await self._quick(job, history, shot, ids, " ".join(notes))
@@ -1611,7 +1641,9 @@ class ScreenWorker:
             changed_now = False
             look_again = False  # what the picture shows has moved: the next turn needs a new one
             before = shot
-            steps = turn.actions = list(turn.actions[:STEPS_A_REPLY])
+            if not any(a.by == KEYS for a in turn.actions):
+                turn.actions = list(turn.actions[:STEPS_A_REPLY])
+            steps = turn.actions
             planned: dict[int, Shot] = {}  # the look a step was planned on, where that is not this reply's own
             rest, self._rest = self._rest, None  # what the reply before left when a box's list had to be picked from
             for a in steps:  # (it grows when those steps go on after the pick)
@@ -1627,6 +1659,14 @@ class ScreenWorker:
                     # Always the window as it is now: the last look is a whole reply old when the model said "finished" in a
                     # reply of its own, and an app may have been done only after it (File Explorer, 27 Dec 2026).
                     shot = await self.shoot()
+                    if a.by == KEYS:
+                        seen_text = keypad.shown(a.args["sum"], _elements(first), _elements(shot))
+                        if not seen_text:  # not there yet, or another result: the screen model has a look
+                            history.append(f"{len(history) + 1}. (Voxling pressed these keys itself. The window does not "
+                                           "show the result it expected: look at it as it is now.)")
+                            self._model_next = look_again = True
+                            break
+                        summary = f'The window shows the result: "{seen_text}".'
                     answer, why = await self._check(job, first, shot, alone=a.by == QUICK)
                     look_again = answer != "yes"  # the check takes a moment too: the next reply gets a new look
                     if answer == UNANSWERED and a.by != QUICK:
@@ -1646,7 +1686,7 @@ class ScreenWorker:
                         # Said in the same reply as the last step, its summary was written before that step ran:
                         # what the check saw is what is true.
                         return WorkerOutcome(state="done", turns=turn_no, checked="yes",
-                                             summary=(why if why and (acted or a.by == QUICK) else summary)
+                                             summary=(why if why and a.by != KEYS and (acted or a.by == QUICK) else summary)
                                              or _AS_ASKED.format(job=job[:200]))
                     rejected += 1
                     history.append(f"{len(history) + 1}. finish(success) -> Voxling looked at the screen and it does "
@@ -1730,9 +1770,9 @@ class ScreenWorker:
                             result, extra = await self.do(_aimed(a, was, there), shot, ids)
                         extra += " (It had moved since the last look; Voxling found it again.)"
                         looked = False
-                self.counts["quick" if a.by == QUICK else "model"] += 1
+                self.counts["quick" if a.by == QUICK else "keys" if a.by == KEYS else "model"] += 1
                 if result.ok or result.error != "bad_command":
-                    log.info("screen job turn %d: %s%s %s", turn_no, a.name, " (quick)" if a.by == QUICK else "",
+                    log.info("screen job turn %d: %s%s %s", turn_no, a.name, f" ({a.by})" if a.by else "",
                              "ok" if result.ok else "raised" if result.sent else result.error)
                 else:  # which argument names came, never their values (nothing typed or seen is logged)
                     log.info("screen job turn %d: %s bad_command (arguments: %s)", turn_no, a.name,
@@ -1740,12 +1780,13 @@ class ScreenWorker:
                 # The app raised for a press it had: it is looked at like one that went through, and never pressed again unseen.
                 maybe = not result.ok and result.sent
                 acted = acted or result.ok or maybe
+                self._scrolling = a.name == "scroll" and result.ok
                 line = f"{len(history) + 1}. {self._step_text(a, seen)}"
                 self._last_press = _press_key(seen) if seen is not None and a.name in _CLICKS | {CONTROL} else None
                 if not result.ok and not maybe:
                     if not unseen:
                         self.repeats.did(sig, False)
-                    self._model_next = a.by == QUICK
+                    self._model_next = a.by in (QUICK, KEYS)
                     history.append(f"{line} -> did not work: {result.detail or result.error}")
                     look_again = result.error in ("stale_element", "paused") and not looked
                     if result.error in _ENDS:
@@ -1933,6 +1974,7 @@ AGAIN_S = 1.0  # before a question to the screen model that broke off is asked o
 NAMED_S = 1.5  # looking for the controls a job names outside the list: not found by then, the list has to do
 NAMED_WORDS = 6  # the job's longest words looked for
 NAMED_LISTED = 8
+BEYOND_LISTED = 60  # what else is out of view, once the model scrolls
 NAMED_FROM = 901  # their numbers in the list: past any of a snapshot
 UNANSWERED = "unanswered"  # ``_check``: nobody said yes, no or unsure
 QUICK_STANDS_AT = 0.90  # P(done) of the decision model that stands when the second look does not answer (24 done and
@@ -1946,6 +1988,7 @@ DECIDED_S = 3.0  # the decision model's part of the last check: no answer by the
 QUICK = "quick"  # ``Action.by``: the decision model chose this step
 MOVED_AT_ONCE = 12
 QUICK_FAILS = 2  # times in a row without an answer: it is not asked again in this job
+KEYS = "keys"  # the keys of a sum, which the job's own words name (``keypad``)
 QUICK_ROW = 8  # quick presses in a row before the screen model has a look at where the job is
 QUICK_COLD = 2  # times in a row it named no control: asked again only when something new came up
 _AS_ASKED = 'It is done as asked: "{job}".'

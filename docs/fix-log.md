@@ -82,6 +82,21 @@ In the third run Notepad was done and nothing was asked. Calculator and Explorer
 - Calculator: the check's fault. It looked for the display by its id, and a look keeps no id of a text, so it could never say yes.
 The result now says why a job ended and what each end check saw (signs and seconds, no text). To be run in the real apps once more.
 
+**The owner's test by voice, 27 Dec 2026, about 16:50.** Called slower than before. Two jobs, both reproduced with a window made with the UI
+framework of Settings and Calculator (XAML; `scripts/xaml_standin.cs`, on a hidden desktop):
+- Settings, "Advanced display": 53 s, six replies that only scrolled. The lookup by name did run, but a XAML app says of a control out of
+  view that it has no size, and Voxling leaves out what has no size. And of the small steps a scroll is made of, most were lost: 500 px
+  asked, 40 to 80 px moved. Both fixed in `win/uia.py`. New: once the model scrolls, it is told what else the page has out of view, for
+  a job that calls the thing by another name (not for passwords, and not for names that are there twice).
+- Calculator, 58 times 12: 22.5 s. The quick model named one key at a time, 1.1 s each, then the big model took over. New
+  (`brain/keypad.py`): when the job is one sum of two numbers and nothing else, every key is there exactly once and the display shows 0,
+  no model is asked for the keys. Each press goes through the same gate and look as before. The right result has to show, and the end check
+  still judges it. A longer sum goes to the big model from the start, which names all its keys in one reply.
+
+Numbers (4.7 s counted for a reply, 1.15 s for a quick decision; the end check is played and takes 0.2 s, a real one 1.5 to 3 s):
+Settings by its name: not done in 14 replies (87 s), now 2 replies (13 s). By another name: not done in 14 (87 s), now 3 (20 s). The sum:
+19.5 s, now 3.7 s. Not yet run in the real apps: `sum` and `display` in `scripts/real_checks/screen_steps.py` do that.
+
 **Looked at, not changed.** The end check and the look before it, the questions, and the masking are as they were.
 
 **Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 6 runs of that job, on a fully loaded PC); the
