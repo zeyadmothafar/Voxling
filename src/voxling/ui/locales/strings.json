@@ -66,7 +66,7 @@
   },
   {
     "text": "Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.",
-    "where": "src/voxling/brain/computer_use.py:212"
+    "where": "src/voxling/brain/computer_use.py:231"
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
@@ -430,7 +430,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:1095, src/voxling/brain/executor.py:1113, src/voxling/brain/executor.py:1221, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:110, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:1095, src/voxling/brain/executor.py:1113, src/voxling/brain/executor.py:1221, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:115, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -475,17 +475,17 @@
   },
   {
     "text": "Which one would you like?",
-    "where": "src/voxling/brain/live/asked.py:61",
+    "where": "src/voxling/brain/live/asked.py:63",
     "note": "beside the orb while Voxling offers the user two or three options and waits"
   },
   {
     "text": "Which news site should Voxling open?",
-    "where": "src/voxling/brain/live/asked.py:62",
+    "where": "src/voxling/brain/live/asked.py:64",
     "note": "beside the orb while Voxling waits for the user's choice of a news website"
   },
   {
     "text": "Which news site, and where should Voxling save the files?",
-    "where": "src/voxling/brain/live/asked.py:63",
+    "where": "src/voxling/brain/live/asked.py:65",
     "note": "beside the orb while Voxling waits for the user's choice of a news website and of a folder for the files it will make"
   },
   {
@@ -2202,12 +2202,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/voxling/brain/screen_worker.py:111",
+    "where": "src/voxling/brain/screen_worker.py:116",
     "note": "a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:800",
+    "where": "src/voxling/brain/screen_worker.py:823",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -5443,12 +5443,12 @@
   },
   {
     "text": "Open the meeting \"{title}\", {when}, with {people}",
-    "where": "src/voxling/skills/events.py:1417",
+    "where": "src/voxling/skills/events.py:1429",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Save \"{title}\", {when}, and invite {people}",
-    "where": "src/voxling/skills/events.py:1418",
+    "where": "src/voxling/skills/events.py:1430",
     "note": "Placeholders {people}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {

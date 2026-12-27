@@ -1043,7 +1043,7 @@ async def _teams(title: str, when: When, zoned: _Zoned, details: str, location: 
                            f"the user checks it and presses Send. Never press Send for them.{lost}" + say, data,
                            verified=True, seen=seen)
     if isinstance(was, event_form.Before):
-        was.until = started + TOTAL_S - 1.0  # what is left of the time goes to seeing the form close and the calendar
+        was.until = started + was.started_s + TOTAL_S - 1.0  # what is left of the time goes to seeing the form close and the calendar
     state, saw, *spot = await off_thread(TEAMS_SAVE, title, when.start, TEAMS_SAVE_WAIT_S, was)
     log.info("%s: Teams save: %s, %.1f s in all", NAME, state, time.monotonic() - started)
     return await _after_save("teams", state, saw, spot, title, when, minutes, echo, where, lost, guess, data, ctx, remember,
@@ -1079,7 +1079,8 @@ async def _after_save(app: str, state: str, saw: str, spot: list, title: str, wh
             remember(True, moved.seen)
             return SkillResult(True, f"Made the event {echo} in Teams{where}. Teams had put it on {landed}, so Voxling moved "
                                f"it and looked again: {moved.seen}. It has no attendees, so nothing was sent.{lost} Tell the "
-                               "user in one short sentence that it landed on the other day first and was moved." + say, data,
+                               f"user in one short sentence that it landed {'at another time' if day == when.start.date() else 'on the other day'} "
+                               "first and was moved." + say, data,
                                verified=True, seen=moved.seen)
         if moved is not None and moved.data.get("saved"):  # moved and saved, and then not seen where it should be
             for key in ("date", "weekday", "start", "end"):
@@ -1100,6 +1101,17 @@ async def _after_save(app: str, state: str, saw: str, spot: list, title: str, wh
                            f"and Voxling could not move it.{tried} Tell the user the day the calendar shows. To move it: "
                            f'{NAME} with action="change", when="{day} {at}" and new_when="{when.start:%Y-%m-%d %H:%M}". Never '
                            "make it again.", data, verified=False, seen=saw, error=OTHER_DAY)
+    if state == "other_time":
+        # The only one of that name that day is at another time: the new one, or one that was there before. Never moved
+        # without a word, and never told as only "not confirmed" (27 Dec 2026: 17:00 was asked for, and it stood at 20:00).
+        remember(True)
+        (day, at), = spot
+        return SkillResult(False, f"NOT seen at the time asked: Save was pressed for {echo} in Teams{where} and the form closed, but "
+                           f"{saw}. It is either the new event, which Teams put at another time, or one that was there before. "
+                           f"Tell the user both times plainly: they asked for {when.start:%H:%M}, and the calendar shows {at}. "
+                           f'Offer to move it; only when they say yes: {NAME} with action="change", when="{day} {at}" and '
+                           f'new_when="{when.start:%Y-%m-%d %H:%M}". Never make it again.{lost}', {**data, "shown": f"{day} {at}"},
+                           verified=False, seen=saw, error=OTHER_DAY)
     if state == "unseen":
         # The form closed, and there was no calendar to look in: one answer, and no second look for it.
         remember(True, looked={"when": time.monotonic(), "state": "unseen", "why": saw})

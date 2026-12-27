@@ -13,6 +13,37 @@ updated.
 
 ---
 
+## 2026-12-27: A Teams event was asked for twice, and came out three hours late
+Status: Fixed on practice pages, on the branch `claude/teams-add-guest-28dbba`; not seen in the real Teams yet. The 124 test files that use the live
+voice code or make events: 9,407 passed, 1 failed, a test that opens the real Word while seven groups ran at once; its file passes alone, 92 of 92. The other files on Teams, guests and
+calendars passed too. The whole suite was not run on the branch.
+
+**Seen.** 27 Dec 2026, 16:52, in the app (`fc0b4ef`). An event for the next day at 17:00 was asked for, with its name. Voxling opened Teams, said that it needed the title, the day and
+the time, made the event after they were said again, and could "not verify" it. The calendar showed it at 20:00.
+
+**Why it asked again.** The service wrote down only the first half of the first request, which stopped before what was to be made. A job started on that half sentence, opened Teams, had nothing to create, and
+ended as failed. The voice model hears the user itself and can know more than that line; nothing used that.
+
+**Why it was late.** Teams had been started by that first job, 25 seconds before, and had not shown its calendar. The new event's form read 17:00, as asked, and Save went through. 20:00 is 17:00 in
+UTC on a PC three hours ahead. So it seems that Teams took the time before it had the account's time zone. This is concluded, not proven: in the real checks, every event made in a Teams that had just
+started came out right, and there the calendar had always been shown first. The skill saw the event at 20:00, could not tell it from an older one, and only said "not confirmed".
+
+**Changed.**
+- A request that stops in the middle ("... and then add", "... called", in five languages) starts no job. Its rest is waited for, 2.5 seconds, longer while the user speaks. If none comes, the voice model
+  is told to hand over what it heard itself, or to ask only for what is missing. It is told once for a line.
+- Before a new event's form is opened, a Teams that shows no calendar is taken to it, and the event's day is looked at. A Teams that is not running is started with its calendar first.
+- That look also says what was on that day before. An event of that name that then shows at another time is surely the new one, and is moved to the time asked.
+- Where that is not sure, nothing is moved: the user hears both times, the one asked for and the one the calendar shows, and is offered the move.
+- A calendar that did not open before the form is not tried again after Save.
+
+**What only the real Teams can show.** `python scripts/real_checks/teams_calendar.py --real --only app --hour 17:00`, with Teams quit before it, makes one event, reads the hour the calendar shows and deletes it.
+The same with `--no-calendar-first` leaves the new step out: if that one is late and the first is not, the reason above is right.
+
+**Tested.** `tests/test_request_cut_off.py`, `tests/test_event_form.py`, `tests/test_real_check_teams_hour.py`. Sixteen of the rules were each switched off in a copy: a test
+fails for every one, for two of them after a test was added.
+
+---
+
 ## 2026-12-27: Some tests failed now and then on a slow or busy computer
 Status: Fixed. Tests and one real-check script; the app is unchanged.
 

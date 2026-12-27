@@ -22,6 +22,12 @@ draft releases only.
 
 ### Fixed
 
+- **A new Teams event gets the time you asked for.** Right after Teams had started, an
+  event could be saved hours late. Voxling now shows the Teams calendar before it opens
+  the form. If an event still lands at another time, Voxling moves it, or tells you both
+  times when it cannot be sure which event is the new one.
+- **Half a sentence no longer starts a job.** When only the first half of a request had arrived, Voxling began with it and then
+  asked for everything again. It now waits for the rest.
 - **A slow app is no longer pressed twice.** When a window took a second or two to
   answer a press, Voxling took the press for one that did nothing and pressed
   again, which could make two of something. It now waits up to two seconds first.

@@ -36,14 +36,17 @@ KINDS = ("fields", "button", "quick")
 class TeamsWindow(EventWindow):
     """One window. ``kind``: how its form shows the day; ``opens_on``: a day the form opens on whatever the link says;
     ``lands``: the day Teams puts the saved event on; ``picks``: the small month works; ``unread``: the day's button says
-    nothing known; ``replaces``: a link takes the place of a form that is open (else it is ignored)."""
+    nothing known; ``cold``: Teams has just started, and does not know the account's time zone until its calendar has shown: a new event's
+    form shows the time asked, and what is saved is so many minutes off (27 Dec 2026: 180); ``shifts``: always so many off;
+    ``replaces``: a link takes the place of a form that is open (else it is ignored)."""
 
     def __init__(self, entries=(), *, hwnd=5, kind="button", opens_on=None, lands=None, picks=True, unread=False, saves=True,
-                 replaces=True, dead_fields=False, takes_calendar_link=False, takes_view_links=(), **kw):
+                 replaces=True, dead_fields=False, takes_calendar_link=False, takes_view_links=(), cold=0, shifts=0, **kw):
         kw = {"view": "week", "at": date(2026, 12, 23), **kw}
         super().__init__(entries, **kw)
         self.hwnd, self.kind, self.opens_on, self.lands, self.picks = hwnd, kind, opens_on, lands, picks
         self.unread, self.saves, self.replaces, self.dead_fields = unread, saves, replaces, dead_fields
+        self.cold, self.shifts = cold, shifts
         self.new: dict[str, Any] | None = None
         self.month: date | None = None  # the small month that is open
         self.links: list[str] = []
@@ -76,6 +79,7 @@ class TeamsWindow(EventWindow):
         q = parse_qs(urlsplit(uri.replace("msteams:", "https://teams.microsoft.com", 1)).query)
         start, end = (datetime.fromisoformat(q[k][0]).replace(tzinfo=None) for k in ("startTime", "endTime"))
         self.guests_in = "attendees" in q
+        self.off = self.cold or self.shifts
         self.put(q["subject"][0], self.opens_on or start.date(), start.hour * 60 + start.minute, end.hour * 60 + end.minute)
 
     def _form(self) -> list[tuple]:
@@ -114,6 +118,8 @@ class TeamsWindow(EventWindow):
 
     def page(self, hwnd=0, page_only=False):
         if self.new is None:
+            if self.showing:
+                self.cold = 0
             out = super().page(hwnd, page_only)
             for i in out.items:
                 i.ref = (self, i.ref)
@@ -163,7 +169,8 @@ class TeamsWindow(EventWindow):
         f, self.new, self.month = self.new, None, None
         self.entries = [e for e in self.entries if e != f["editing"]]
         day = f["day"] if f["editing"] else self.lands or f["day"]
-        self.entries.append((f["title"], day, f["a"], f["b"]))
+        off = 0 if f["editing"] else getattr(self, "off", 0)
+        self.entries.append((f["title"], day, f["a"] + off, f["b"] + off))
         self.selected = None
 
     def fill(self, item, text):
