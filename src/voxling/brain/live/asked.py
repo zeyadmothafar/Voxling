@@ -1027,12 +1027,14 @@ class Asked:
         said = self.lines[-1].said if self.lines else ""
         before = skills.drafts
         if before.save.hear(text):  # "on the desktop": the same request goes on
+            before.said(text)  # "BBC, on the desktop" answers both halves of "which news site, and where?"
             work = self._work_of(before)
             if work is not None:
                 self._joined(work, ANSWERS, before.save.question or said, text, before)
             return True
         for work in reversed(self.works):  # ... also with another line said in between ("what's the weather?")
             if work.drafts is not before and not work.dropped and work.drafts.save.hear(text):
+                work.drafts.said(text)
                 self._joined(work, ANSWERS, work.drafts.save.question or said, text, work.drafts)
                 return True
         work, how = self._belongs(text, said)

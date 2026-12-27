@@ -13,6 +13,32 @@ updated.
 
 ---
 
+## 2026-12-27: The news job looked at the wrong page and never opened the news site
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the web, the browser and Word; not tried on a real news site.
+
+**Seen.** Asked for the top six articles on Yahoo News, a Word document each, Voxling said it could not save the summaries, without having opened
+the news. The browser showed a cloud console at the time: "0 articles of 12 link(s)".
+
+**Why.** The voice handed the job over as one step, `web.articles_to_docs` with a count. That skill reads the page in front unless its call
+has an address, and the call had none. The words "on Yahoo News" were in the request, but nothing turned them into a page, so it read the
+console, found no stories and stopped. The user was then asked where to save (the request named no place) and answered "on desktop". The next part
+of the job ended on a refused model call, which is not part of this fix.
+
+**Changed.**
+- `skills/news_sites.py` (new): the names people use for about 60 news sites, in five languages, and the front page of each; an address said in
+  the request counts too. "News about Reuters", "not Yahoo", "email it to CNN" and "my Yahoo mail" name no source. The newest line counts.
+- `web.articles_to_docs` reads the site that was named. If it is in front, it is used as it is. Else its page is fetched; when that gives too
+  few stories, the site is opened in the browser and read there (12 seconds at most). While the user is being asked something, nothing is opened.
+- With no site named, the page in front is looked at first. If it has no stories: the site used before in this conversation, else the one in the
+  saved preferences, else one question with two or three to choose from. When the place to save is not known either, both are one question, and
+  an answer such as "BBC, on the desktop" counts for both. There was no default site in the code, and none was added.
+- "On this page" still means the page in front, and a place that was named is not asked for again.
+- `web.links` on a page without stories tells the worker the address of the site that was named, instead of to ask which page.
+
+**Left open.** A site by a name that is not in the list ("Open Example News") is still looked for on the page in front only.
+
+Tests: `tests/test_news_source.py`.
+
 ## 2026-12-27: Some tests failed now and then on a slow or busy computer
 Status: Fixed. Tests and one real-check script; the app is unchanged.
 

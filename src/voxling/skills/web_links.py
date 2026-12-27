@@ -792,6 +792,14 @@ def _links(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if page.browser:
         data["browser"] = page.browser
     summary = _summary(page, chosen, kind, count, start, len(page.links))
+    if not chosen and kind == "articles" and not str(args.get("url") or args.get("tab") or "").strip():
+        from . import news_sites
+
+        meant = [u for u in news_sites.named([ctx.request, *ctx.lines]) if site_of(urlsplit(u).hostname or "") != site_of(
+            urlsplit(page.url).hostname or "")]
+        if meant:  # 27 Dec 2026: "on Yahoo News", with a cloud console in front
+            summary = (f"{short_address(page.url) or 'The page in front'} is not the site the user named, and has no news stories. Do not ask "
+                       f"which page: call this again with url {meant[0]}, and if that gives none, open it with web.open and call this without url.")
     if not chosen:
         return SkillResult(False, summary, data, error=NO_ARTICLES if kind == "articles" else NO_LINKS,
                            read_only=True)
