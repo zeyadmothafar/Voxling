@@ -11,6 +11,14 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **"A short summary of each in a new Word document" makes one document.** Voxling
+  took it for a separate document for each story, refused to put them together,
+  and ended without a document. One name for the file ("save it as Tech news")
+  also means one document now. "A document for each", "each in its own document"
+  and "six documents" still make one each.
+
 ## [0.6.4] - 2026-12-27
 
 ### Added

@@ -13,6 +13,41 @@ updated.
 
 ---
 
+## 2026-12-27: One document with three summaries was refused as "one for each"
+Status: Fixed on its branch, not merged yet. Tested with a fake Word and local pages; not tried in the real apps.
+
+**Seen.** "Find today's top three technology news stories, write a short summary of each in a new Word document, save it as Tech news in
+my Documents, Voxling demo folder, and leave it open." The one document that asks for was refused twice ("3 documents are asked for, one
+for each, and this one holds 2 of them"), and the job ended after 85 seconds with nothing made.
+
+**Why.**
+1. The rule for "a separate document for each article" (23 Dec) took any "each" before "a document" for one each. It did not look at what
+   is said of that document afterwards: one name, "save it", "leave it open".
+2. The refusal only said "make all 3 now". The job knew the user wanted one, so it sent one again and got the same answer.
+
+**Changed.**
+- `skills/counted.py`: "each in a document" is now marked as worked out, not said (`Spread.loose`), and the words around it can overrule it.
+  One name for the file ("save it as Tech news", "called Tech news") or "a summary of each in a new document" is ONE. Where it can be meant
+  both ways ("a summary of each in a Word document and leave it open", "summarize each story in a new document") nothing is counted and
+  nothing is refused: the model that plans the job decides, as it already did for "put them in a document". English, Arabic, Spanish,
+  French and Dutch.
+- What is said outright stays one each, whatever name follows: "a document for each", "each in its own / a separate document", "six
+  documents". So does the sentence of 23 Dec ("put summary for each one of them. In a Word document on my desktop").
+- The refusal of a count that was only worked out now also gives the way on: if the words ask for one document, ask "One Word document with
+  all 3, or a separate one for each?". The answer decides, also a bare "one" or "separate", and the call is accepted then. A name said
+  in a later line ("save it as Tech news") counts too.
+
+**Looked at, not changed.** `web.read` asked for a yes in the same job, and nobody answered in 30 seconds. Reading a public page does not ask
+by default. This address did: the job had clicked a search result, and the address of that page repeats words of its headline ("honor
+magic9 pro max"), which had been read before. No search or list of links had given the address, so the guard against text leaving in an
+address (`core/addresses.py`) asked, as it is built to. The page was open in the user's own browser already, so the question protected
+nothing here.
+
+**Left open.** A job for ONE document whose only `office.word_new` failed can still end as "verified, all of it is done": one document is not
+counted, and the failed step alone does not hold the job back. That was so before this change.
+
+Tests: `tests/test_counted.py` (the phrase table), `tests/test_one_each.py`.
+
 ## 2026-12-27: A cancelled plan still said "Resets on ..."
 Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
 
