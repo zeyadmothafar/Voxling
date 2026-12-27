@@ -47,7 +47,7 @@ run's limit of 6 calls); after, all three were, with 1, 2 and 2 replies.
 
 **Looked at, not changed.** The end check and the look before it, the questions, and the masking are as they were.
 
-**Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 5 runs of that job, on a fully loaded PC); the
+**Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 6 runs of that job, on a fully loaded PC); the
 end check then does not call the job done.
 
 Tests: `tests/test_screen_steps.py`, `tests/test_real_check_screen_steps.py`.
