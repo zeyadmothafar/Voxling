@@ -70,7 +70,7 @@ for a picture is no longer called "all used". With a key of one's own nothing ch
 ---
 
 ## 2026-12-27: A presentation saved in Documents instead of the folder asked for, and said to be in that folder
-Status: Fixed and merged. The full suite passed. Tested with fake Office apps; not tried with the real PowerPoint yet.
+Status: Fixed and merged. The full suite passed. Run in the real PowerPoint on 27 December 2026: "Save it as Cars test in my Documents, Voxling demo folder" saved the deck in that folder, and the closing sentence named it. Not yet run again with generated pictures saved first, which is how it was found.
 
 **Seen.** "Make a five-slide presentation ... with a generated picture on every slide. Save it as Electric cars with pictures in my
 Documents, Voxling demo folder": the presentation was saved in Documents. The closing sentence said it was in Documents\Voxling demo, and
@@ -96,7 +96,7 @@ téléchargements" is Downloads. Tests:
 ---
 
 ## 2026-12-27: Reading the job's pages went through the user's own tabs
-Status: Fixed and merged. The full suite passed. Tested with a fake browser only; not tried in a real one yet.
+Status: Fixed and merged. The full suite passed. Run in the real Chrome on 27 December 2026 with two of the user's own tabs open: only the search, the news site and the three stories came to the front, and the record says "Read 3 of 3 pages" (it was 10 of 10). Edge and Brave are not tried.
 
 **Seen.** "Find today's top three science news stories, write a short summary of each in a new Word document ...": Voxling opened the three
 stories, then Chrome switched through every other open tab too: a calendar, a mail draft, unrelated sites. The summaries were of the right
