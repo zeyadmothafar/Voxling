@@ -18,6 +18,13 @@ draft releases only.
   and ended without a document. One name for the file ("save it as Tech news")
   also means one document now. "A document for each", "each in its own document"
   and "six documents" still make one each.
+- **Several pictures at once work with a new Voxling plan.** Asking for a slide
+  deck with five pictures could make one and stop with "Voxling got too many
+  requests at once". With a Voxling key, pictures now take turns, and Voxling
+  waits and tries again by itself when your other work keeps it busy. A deck with
+  several pictures can take a minute or two longer. When there isn't enough of
+  your allowance left for a picture, Voxling says so, and no longer that you have
+  used all of it.
 
 ## [0.6.4] - 2026-12-27
 
