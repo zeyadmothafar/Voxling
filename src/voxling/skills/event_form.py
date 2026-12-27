@@ -424,6 +424,8 @@ class Before:
     first: date | None = None  # the days whose events were read
     last: date | None = None
     whole: bool = False  # events out of view were listed too
+    hidden: set[date] = field(default_factory=set)  # days on which a "+2 more" may have hidden an event
+    settled: bool = True  # False: Teams was still loading, or the look at the day did not come to an end
     calendar: bool = False  # a window showed its calendar
     looked: set[date] = field(default_factory=set)  # days looked through before, with no event of that name on them
     shut: str = ""  # its calendar did not open before the form, and why: it is not tried a second time after Save
@@ -444,6 +446,11 @@ class Before:
     def knows(self, day: date) -> bool:
         return self.first is not None and self.last is not None and self.first <= day <= self.last
 
+    def proves(self, day: date) -> bool:
+        """Would an event of that name on ``day`` have been read before? On 27 Dec 2026 the week was read while Teams was still
+        loading, with four "+2 more" on the day: an event at 20:00 that was not named then was taken for the new one."""
+        return self.knows(day) and self.settled and day not in self.hidden
+
 
 def before(subject: str, start: datetime, place: Place = APP) -> Before:
     """The event forms that are open in Teams, and the events called ``subject`` on the days its calendar shows. One
@@ -457,6 +464,8 @@ def before(subject: str, start: datetime, place: Place = APP) -> Before:
         out = _before(hands, subject, start, place)
         if not out.calendar and not out.forms:
             out = _calendar_first(hands, subject, start, place, out)
+        elif not running:
+            out.settled = False  # its calendar shows, and may still be fetching its events
         out.started_s = took
         return out
     finally:
@@ -497,6 +506,7 @@ def _calendar_first(hands: Any, subject: str, start: datetime, place: Place, was
     day, at = start.date(), f"{start:%H:%M}"
     found = cc.look(hands, windows[0].hwnd, subject, day, at, page_only=place.web, show=False, seconds=LOOK_S)
     out = _before(hands, subject, start, place)
+    out.settled = found.state in ("absent", "found", "other_time")
     if cc.reached(found):
         if found.state == "absent":
             out.looked.add(day)
@@ -528,6 +538,8 @@ def _before(hands: Any, subject: str, start: datetime, place: Place) -> Before:
                 out.first, out.last = view.first, view.last
                 out.entries = [(day, at) for day, at in named if day is not None]
                 out.whole = any(i.n in page.offscreen and cc.is_entry(i) for i in page.items)
+                week = [view.first + timedelta(days=n) for n in range((view.last - view.first).days + 1)]
+                out.hidden = {day for day in week if cc.folds(page, day, True)["on_day"]}
         except Exception as exc:  # noqa: BLE001 - a window that went away, or does not answer
             log.info("a Teams window could not be read before (%s)", type(exc).__name__)
     log.info("before the form: %d open form(s)%s, %d event(s) of that name on %s, read in %.1f s", len(out.forms),
@@ -838,7 +850,7 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
             # had one, and the answer was "could not be confirmed" with not a word of it.
             for spot in got.elsewhere:
                 if spot[0] is not None and spot not in was.entries:
-                    (new if was.whole and was.knows(spot[0]) else unsure).append(spot)
+                    (new if was.whole and was.proves(spot[0]) else unsure).append(spot)
             continue
         if got.state not in ("found", "other_time") or got.match is None:
             continue
@@ -852,7 +864,7 @@ def _strays(hands: Any, hwnd: int, subject: str, start: datetime, was: Before, p
         there = there or [(day, got.match.time)]
         for spot in dict.fromkeys(there):
             if there.count(spot) > was.entries.count(spot) and spot != (start.date(), f"{start:%H:%M}"):
-                (new if whole and was.knows(day) or day in was.looked else unsure).append(spot)
+                (new if whole and was.proves(day) or day in was.looked else unsure).append(spot)
     # One that the pages of its own day had, and that the look at its day found as well, is told once.
     new = list(dict.fromkeys(new))
     unsure = [spot for spot in dict.fromkeys(unsure) if spot not in new]
@@ -1181,7 +1193,7 @@ def _by_link(hands: Any, stop: threading.Event, tabs: list[Any], subject: str, s
         one = _before(hands, subject, start, Place(tab.hwnd))
         was.forms.update(one.forms)
         if not n:
-            was.entries, was.first, was.last, was.whole = one.entries, one.first, one.last, one.whole
+            was.entries, was.first, was.last, was.whole, was.hidden = one.entries, one.first, one.last, one.whole, one.hidden
     was.until, was.stop = until, stop
     if stop.is_set():
         return Web("stopped", how="link")

@@ -296,6 +296,7 @@ def test_what_the_look_before_the_form_leaves_known(monkeypatch, state, time, lo
     Desk(app, monkeypatch)
     was = ef._calendar_first(app, TITLE, START, ef.APP, ef.Before())
     assert was.looked == looked and was.entries == entries
+    assert was.settled is (state != "unknown")  # a look that came to no end proves nothing of what it did not name
 
 
 def test_an_event_at_another_time_that_may_be_older_is_told_with_both_times(monkeypatch):
@@ -346,6 +347,55 @@ def test_a_teams_that_does_not_start_is_given_the_events_link_as_before(monkeypa
     desk, links = not_running(monkeypatch, TeamsApp(TeamsWindow(kind="fields")), "event")
     out = desk.say(app="teams")
     assert links[:2] == ["calendar", "event"] and out["verified"] is True, (links, out)
+
+
+class StillLoading(TeamsWindow):
+    """Until the new event's form was opened, its calendar does not name an older event at 22:00 that is on that day; with ``folds``, it
+    has a "+1 more" there instead. The new event itself is not seen afterwards (it lands far away)."""
+
+    def __init__(self, entries, folds, **kw):
+        super().__init__(entries, kind="fields", lands=date(2027, 3, 1), **kw)
+        self.folds = folds
+
+    def page(self, hwnd=0, page_only=False):
+        out = super().page(hwnd, page_only)
+        if not self.links:
+            out.items = [i for i in out.items if TITLE not in i.name]
+            if self.folds:
+                out.items.append(Element(999, "button", "+1 more", rect=(0, 0, 0, 0), screen_rect=(0, 0, 0, 0), ref=(self, "more")))
+        return out
+
+
+@pytest.mark.parametrize("folds, runs", [(True, True), (False, False)])
+def test_an_older_event_the_first_reading_could_not_show_is_never_taken_for_the_new_one(monkeypatch, folds, runs):
+    """27 Dec 2026: the week was read before the form while Teams was loading, with "+N more" on the day. An event of that name at another
+    hour was then called the new one, told as that, and opened to be moved. It may be the user's own from before."""
+    old, other = at(FRIDAY, "22:00", "23:00"), at(FRIDAY, "01:00", "02:00", "Budget")
+    window = StillLoading([other, old], folds)
+    desk = Desk(TeamsApp(window), monkeypatch) if runs else not_running(monkeypatch, TeamsApp(window), "calendar")[0]
+    out = desk.say(app="teams")
+    assert old in window.entries and "Edit" not in window.pressed, (window.entries, window.pressed)
+    assert not out["ok"] and out["verified"] is False and "either the new event" in out["summary"], out
+    assert "asked for 19:00, and the calendar shows 22:00" in out["summary"] and "Only when they say yes" not in out["summary"]
+
+
+def test_nor_is_an_older_event_on_another_day_of_that_week(monkeypatch):
+    old, other = at(date(2026, 12, 24), "22:00", "23:00"), at(FRIDAY, "01:00", "02:00", "Budget")
+    window = StillLoading([other, old], True)
+    out = Desk(TeamsApp(window), monkeypatch).say(app="teams")
+    assert old in window.entries and "Edit" not in window.pressed and out.get("verified") is not True, (window.entries, out)
+
+
+def test_a_move_that_does_not_work_says_the_hour_and_moves_nothing_without_a_yes(monkeypatch):
+    async def none(*_a):
+        return None
+
+    window = TeamsWindow([at(FRIDAY, "01:00", "02:00", "Budget")], kind="fields", shifts=180)
+    desk = Desk(TeamsApp(window), monkeypatch)
+    monkeypatch.setattr(ch, "move_new", none)
+    out = desk.say()
+    assert not out["ok"] and "the event is on Friday 25 December 2026 at 22:00, not at the time they asked for" in out["summary"], out
+    assert "Only when they say yes" in out["summary"] and out["data"]["start"] == "22:00"
 
 
 def test_a_move_that_does_not_work_tells_the_day_the_calendar_shows(monkeypatch):
