@@ -739,7 +739,8 @@ def test_from_another_view_the_calendar_opens_and_goes_to_the_week_after(monkeyp
     with caplog.at_level(logging.INFO, logger="voxling"):
         out = desk.say()
     assert out["verified"] is True and out["data"]["saved"] is True, out
-    assert len(looks(caplog)) == 1 and "moves 1" in looks(caplog)[0] and "calendar_button True" in looks(caplog)[0]
+    # its day is looked at before the form (27 Dec 2026), which opens the calendar, and once after Save
+    assert len(looks(caplog)) == 2 and "moves 1" in looks(caplog)[0] and "calendar_button True" in looks(caplog)[0]
     assert window.at == date(2026, 12, 31)  # one week on from the day it showed
     # ... and a check right after tells what was seen, without another look
     reads = window.reads
@@ -1428,7 +1429,7 @@ def test_a_calendar_button_that_takes_the_press_and_does_nothing_is_clicked_and_
     assert window.pressed.count("Calendar") == 1 and window.clicked == ["Calendar"], (window.pressed, window.clicked)
     assert MADE in window.entries and window.pressed.count("Save") == 1
     look = looks(caplog)[0]
-    assert len(looks(caplog)) == 1 and "calendar_ways press:same+click:view" in look and "calendar_way click" in look, look
+    assert len(looks(caplog)) == 2 and "calendar_ways press:same+click:view" in look and "calendar_way click" in look, look
 
 
 def test_the_way_that_opened_the_calendar_comes_first_the_next_time(clicks_on, monkeypatch, caplog):
