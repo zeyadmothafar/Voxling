@@ -28,7 +28,9 @@ Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac ye
   address. When two have it, or none, it cannot tell them apart: it reads neither and says so. `docs/macos-preview.md` says this now.
 
 **Tests.** `tests/test_mac_drafts.py`, `tests/test_mac_pages.py`, `tests/test_mac_plan.py`; `tests/test_mac_imports.py` loads the new
-`skills/web_tabs.py` with no Windows module to be found.
+`skills/web_tabs.py` with no Windows module to be found. Three new tests of `tests/test_one_each.py` failed on GitHub's Macs: they
+save to `Documents\Voxling demo\Tech news.docx`, and only Windows takes such a path apart (`SkillContext.resolve_path`). No part of the
+Mac app calls that, so the tests now give the whole path on a Mac. On Windows they are as they were.
 
 ---
 
