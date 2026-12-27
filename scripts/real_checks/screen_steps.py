@@ -15,9 +15,11 @@ The user's limits, and how they are kept:
 
 * **Only while the user is away** (``Presence``): it does not start when the PC is locked, when a full-screen app or a
   presentation is on, or when the mouse or the keyboard was touched in the last two minutes. It looks again before every
-  look and every press; at the first touch it stops, and only closes what it opened.
+  look and every press; at the first touch it stops, and only closes what it opened. An input that Windows itself makes for
+  one of the check's presses is not taken for a touch (``Presence`` says how it is told; ``own_inputs`` counts them).
 * **No mouse and no keyboard.** The worker runs in the Background mode, which may never ask for them, and its input is
-  ``NoHands``, which refuses. A press goes through the app's accessibility, to one control.
+  ``NoHands``, which refuses. A press goes through the app's accessibility, to one control. (For an old menu Windows may
+  turn that press into a click of its own, and put the pointer back.)
 * **Only its own windows** (``Hands``): Notepad, Calculator, Paint, File Explorer and Settings are used in a window that was
   not there before. A Settings window that is open already is the user's: that part is not run. Teams is the one app used as
   it is found, and it is never started or closed.
@@ -66,7 +68,10 @@ REPLIES = 10  # the most turns of one app
 SCROLLS = 5  # looking for a control that is not listed
 ROWS = 60  # made-up folders
 LINE = "Voxling test line. It is not saved."
+OWN_MS = 300  # an input that Windows makes for a press can come so long after the press has returned
+TICK_MS = 32  # Windows' ms count goes in steps of up to 16
 AWAY = "the user is back (the mouse or the keyboard was touched)"
+MOVED = "the mouse pointer moved while the check pressed something: the user may be back"
 OTHER = "another window came to the front"
 NAMES = ("notepad", "calculator", "paint", "explorer", "settings", "teams")
 
@@ -184,6 +189,9 @@ class Win:
     def __init__(self) -> None:
         from ctypes import wintypes
 
+        from voxling.win.dpi import ensure_dpi_aware
+
+        ensure_dpi_aware()  # before the pointer's place is noted: its numbers change with it
         self.u, self.k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32")
         self.s, self.w = ctypes.WinDLL("shell32"), ctypes.WinDLL("wtsapi32")
         self.t = wintypes
@@ -205,8 +213,18 @@ class Win:
             raise Stop("Windows does not say when the PC was last used")
         return int(info.time)
 
+    def now(self) -> int:
+        """Windows' own ms count, the one ``last_input`` is given in."""
+        return int(self.k.GetTickCount())
+
+    def pointer(self) -> tuple[int, int]:
+        at = self.t.POINT()
+        if not self.u.GetPhysicalCursorPos(ctypes.byref(at)):  # the same numbers whatever the display scaling
+            raise Stop("Windows does not say where the mouse pointer is")
+        return at.x, at.y
+
     def idle_s(self) -> float:
-        return ((int(self.k.GetTickCount()) - self.last_input()) & 0xFFFFFFFF) / 1000.0
+        return ((self.now() - self.last_input()) & 0xFFFFFFFF) / 1000.0
 
     def locked(self) -> bool:
         """The input goes to another desktop than this one (the lock screen, a question of Windows as administrator)."""
@@ -279,11 +297,21 @@ class Win:
 
 
 class Presence:
-    """Is the user away, still?"""
+    """Is the user away, still?
+
+    Some presses of the check's own count as a touch for Windows: it sends a click itself when an old menu is pressed
+    through accessibility, and bringing a window to the front sends an empty event (first real run, 27 Dec 2026: the Help menu
+    of Notepad ended it). So an input is taken for the check's own when Windows dates it within one of the check's acts, or
+    ``OWN_MS`` after it, and the pointer is where it was: such a click is put back. Every other input is the user's. What
+    can't be told: a key pressed in that very moment, and never again; the next key or any move of the mouse ends the run."""
 
     def __init__(self, win: Any, idle_s: float = IDLE_S) -> None:
         self.win, self.idle_s = win, idle_s
         self.last = 0
+        self.pointer: Any = None  # where it was when the run began
+        self.began: int | None = None  # the check's last act, in Windows' ms: its start...
+        self.ended: int | None = None  # ...and its end (None = still under way)
+        self.own_inputs = 0  # how often Windows counted one of the check's acts as a touch
 
     def why_not(self) -> str:
         """Why the check may not start; "" = nobody is there."""
@@ -294,22 +322,44 @@ class Presence:
         idle = self.win.idle_s()
         if idle < self.idle_s:
             return f"the PC was used {idle:.0f} s ago ({self.idle_s:.0f} s without a touch are needed)"
-        self.last = self.win.last_input()
+        self.last, self.pointer = self.win.last_input(), self.win.pointer()
         return ""
 
+    def _by_the_check(self, at: int) -> bool:
+        """Does Windows date this input within the check's last act?"""
+        if self.began is None:
+            return False
+        end = self.win.now() if self.ended is None else (self.ended + OWN_MS) & 0xFFFFFFFF
+        start = (self.began - TICK_MS) & 0xFFFFFFFF
+        return (at - start) & 0xFFFFFFFF <= (end - start) & 0xFFFFFFFF  # the count starts again at 0 after 49 days
+
+    def _pointer_moved(self) -> bool:
+        for _ in range(6):  # Windows puts it back a moment after such a click
+            if self.win.pointer() == self.pointer:
+                return False
+            time.sleep(0.05)
+        return True
+
     def look(self) -> None:
-        if self.win.last_input() != self.last:
-            raise Stop(AWAY)
+        at = self.win.last_input()
+        if at != self.last:
+            if not self._by_the_check(at):
+                raise Stop(AWAY)
+            if self._pointer_moved():
+                raise Stop(MOVED)
+            self.last = at
+            self.own_inputs += 1
         if self.win.locked():
             raise Stop("the PC was locked")
 
     def own(self, act: Callable[[], Any]) -> Any:
-        """Bringing a window to the front makes Voxling's own empty input event: that one is not the user's touch."""
+        """One act of the check: what Windows counts as a touch while it lasts, or right after it, is not the user's."""
         self.look()
+        self.began, self.ended = self.win.now(), None
         try:
             return act()
         finally:
-            self.last = self.win.last_input()
+            self.ended = self.win.now()
 
 
 # --------------------------------------------------------------------------- what stands between the worker and the PC
@@ -434,7 +484,7 @@ class Hands:
         if why:
             self.guard.refused[why] += 1
             return ActionResult(False, error="refused", detail=why)
-        return self.real.act(element, action, text)
+        return self.guard.presence.own(lambda: self.real.act(element, action, text))
 
 
 class Eyes:
@@ -637,7 +687,7 @@ class Check:
         hwnd, why = await self.find(name, app)
         if not hwnd:
             return {"state": "not run", "why": why}
-        guard = Guard(self.win, self.presence)
+        guard, before = Guard(self.win, self.presence), self.presence.own_inputs
         guard.main, guard.steps = hwnd, app.steps
         opened_s = round(time.monotonic() - began, 2)
         try:
@@ -645,7 +695,8 @@ class Check:
                 return {"state": "not run", "why": "its window did not come to the front"}
             if name == "teams" and (why := _teams_busy(real.elements.snapshot(None, hwnd))):
                 return {"state": "not run", "why": why}
-            return {"opened_s": opened_s, **await self.work(name, app, guard, real)}
+            got = await self.work(name, app, guard, real)
+            return {"opened_s": opened_s, "own_inputs": self.presence.own_inputs - before, **got}
         finally:
             guard.over = True
             if app.open:

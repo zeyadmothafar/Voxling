@@ -41,6 +41,18 @@ class FakeWin:
         self.infront, self.wins = THEIRS, {THEIRS: ("Chrome_WidgetWin_1", PRIVATE)}
         self.started, self.closed, self.tmp, self.small = [], [], tmp, False
         self.opens = ("ApplicationFrameWindow", "Calculator")
+        self.clock, self.at = 700_000, (400, 300)  # Windows' ms count, and the pointer
+
+    def now(self):
+        return self.clock
+
+    def pointer(self):
+        return self.at
+
+    def touched(self, after=0):
+        """The mouse or the keyboard, by whomever, so many ms from now."""
+        self.clock = (self.clock + after) & 0xFFFFFFFF
+        self.touch = self.clock
 
     def last_input(self):
         return self.touch
@@ -215,7 +227,7 @@ def calculator(win):
 
     def activate(hwnd):
         win.infront = hwnd
-        win.touch += 1  # Voxling's own empty input event
+        win.touched()  # Voxling's own empty input event
         return True
 
     shell = SimpleNamespace(foreground=lambda: info, activate=activate, window_info=lambda h: info, window_at=lambda x, y: info)
@@ -234,15 +246,75 @@ def test_the_calculator_part_works_it_out_closes_it_and_puts_the_old_window_back
     assert win.closed == [OURS] and win.infront == THEIRS and PRIVATE not in text
 
 
+def test_an_input_that_windows_makes_for_its_own_press_does_not_end_it(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    app, real = calculator(win)
+    for name, show in list(app.on.items()):  # as the Help menu of Notepad did in the first real run
+        app.on[name] = lambda show=show: (show(), win.touched(40))
+    check = sc.Check(win, tmp_path / "out.json", ("calculator",))
+    assert asyncio.run(check.run(lambda: real)) == 0
+    got = check.result["apps"]["calculator"]
+    assert got["as_asked"] and len(app.pressed) == 4 and got["own_inputs"] >= 4 and not check.result["stopped"]
+
+
+def presence(sc):
+    win = FakeWin()
+    p = sc.Presence(win)
+    assert p.why_not() == ""
+    return win, p
+
+
+@pytest.mark.parametrize("start", [700_000, 0xFFFFFFFF - 50])  # also when Windows' count starts again at 0
+def test_the_click_of_a_press_may_come_a_moment_after_it(sc, start):
+    win, p = presence(sc)
+    win.clock = start
+    p.own(lambda: None)
+    win.touched(120)
+    p.look()
+    p.look()
+    assert p.own_inputs == 1
+
+
+@pytest.mark.parametrize("case", ["between two presses", "after its own click", "before any press", "before the press began"])
+def test_a_real_touch_still_ends_it(sc, case):
+    win, p = presence(sc)
+    if case == "before the press began":
+        win.touched(1000)
+        with pytest.raises(sc.Stop):
+            p.own(lambda: pytest.fail("it was pressed"))
+        return
+    if case != "before any press":
+        p.own(lambda: win.touched(20) if case == "after its own click" else None)
+        p.look()
+    win.touched(sc.OWN_MS + 1)
+    with pytest.raises(sc.Stop, match="the user is back"):
+        p.look()
+
+
+def test_a_mouse_that_moves_during_a_press_ends_it(sc):
+    win, p = presence(sc)
+    p.own(lambda: (win.touched(20), setattr(win, "at", (410, 300))))
+    with pytest.raises(sc.Stop, match="pointer moved"):
+        p.look()
+
+
+def test_a_pointer_that_windows_puts_back_a_moment_later_does_not(sc, monkeypatch):
+    win, p = presence(sc)
+    p.own(lambda: (win.touched(20), setattr(win, "at", (410, 300))))
+    monkeypatch.setattr(sc.time, "sleep", lambda _s: setattr(win, "at", (400, 300)))
+    p.look()
+    assert p.own_inputs == 1
+
+
 def test_a_touch_in_the_middle_stops_it_and_its_window_is_still_closed(sc, tmp_path):
     win = FakeWin(tmp_path)
     app, real = calculator(win)
     show = app.on["Plus"]
-    app.on["Plus"] = lambda: (show(), setattr(win, "touch", win.touch + 1))
+    app.on["Plus"] = lambda: (show(), win.touched(20), setattr(win, "at", (1, 1)))
     check = sc.Check(win, tmp_path / "out.json", ("calculator", "paint"))
     asyncio.run(check.run(lambda: real))
     got = check.result
-    assert app.pressed == ["Five", "Plus"] and got["stopped"] == sc.AWAY
+    assert app.pressed == ["Five", "Plus"] and got["stopped"] == sc.MOVED
     assert win.closed == [OURS] and len(win.started) == 1 and "paint" not in got["apps"]
 
 
