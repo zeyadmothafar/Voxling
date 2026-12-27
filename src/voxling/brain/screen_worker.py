@@ -1624,8 +1624,11 @@ class ScreenWorker:
                                              summary=summary or "Voxling could not do this on the screen.")
                     if acted:
                         await self._settle(shot, acted_at)
-                        shot = await self.shoot()
+                    # Always the window as it is now: the last look is a whole reply old when the model said "finished" in a
+                    # reply of its own, and an app may have been done only after it (File Explorer, 27 Dec 2026).
+                    shot = await self.shoot()
                     answer, why = await self._check(job, first, shot, alone=a.by == QUICK)
+                    look_again = answer != "yes"  # the check takes a moment too: the next reply gets a new look
                     if answer == UNANSWERED and a.by != QUICK:
                         # Nobody could say. "Not done yet" would be a guess, and the step after it could undo what was
                         # done (full screen pressed once more ends full screen).

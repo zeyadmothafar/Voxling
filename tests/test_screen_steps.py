@@ -170,6 +170,49 @@ def test_an_app_that_answers_at_once_is_not_waited_for():
     assert run(w).state == "done" and time.monotonic() - began < LATE_S
 
 
+def late_saver(seconds):
+    """Something shows at once, and that it is done only later: a folder that opens, a page that saves."""
+    app = App(button(1, "Save"))
+    app.on["Save"] = lambda: (setattr(app, "ink", 1), app.later(seconds, lambda: app.els.append(button(2, "Saved", 300, 300))))
+    return app
+
+
+def saved(took=0.0):
+    asked = []
+
+    async def check(_job, _before, now, _state):
+        asked.append(any(e.name == "Saved" for e in now.table.elements))
+        await asyncio.sleep(took)
+        return ("yes", "") if asked[-1] else ("no", "it does not show")
+
+    return check, asked
+
+
+class Slow(Script):
+    """A model that needs a moment, as the real one does."""
+
+    async def next(self, text, pictures):
+        if self.seen:
+            await asyncio.sleep(0.9)
+        return await super().next(text, pictures)
+
+
+def test_the_end_check_judges_the_window_as_it_is_when_the_model_says_done():
+    app = late_saver(0.8)  # while the model thinks
+    w, *_ = make(app, [])
+    w.client = Slow([[press(1)], [DONE]])
+    w.checker, asked = saved()
+    assert run(w).state == "done" and asked == [True] and app.pressed == ["Save"]
+
+
+def test_after_a_no_the_next_reply_gets_a_new_look():
+    app = late_saver(0.8)  # while the check runs
+    w, _, _, client = make(app, [[press(1)], [DONE], [DONE]])
+    w.checker, asked = saved(took=0.9)
+    assert run(w).state == "done" and asked == [False, True]
+    assert '"Saved"' not in client.seen[1][0] and '"Saved"' in client.seen[2][0]
+
+
 # --------------------------------------------------------------------------- a control that moved
 
 

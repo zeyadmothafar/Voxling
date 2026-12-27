@@ -65,6 +65,7 @@ APP_S = 40.0  # the most one app may take
 OPEN_S = 12.0  # so long a window may take to show
 CLOSE_S = 5.0
 REPLIES = 10  # the most turns of one app
+THINK_S = 1.0  # before the played model says "finished": the real one needs 3 to 6 s, in which a slow app gets done
 SCROLLS = 5  # looking for a control that is not listed
 ROWS = 60  # made-up folders
 LINE = "Voxling test line. It is not saved."
@@ -128,7 +129,7 @@ class App:
     windows: tuple[str, ...]  # classes its window can have
     titles: tuple[str, ...] = ()  # for a class that many apps share
     alone: bool = False  # one window for the whole PC: when it is open already it is the user's
-    shows: Callable[[Any], bool] = field(default=lambda table: True)
+    shows: Callable[[Any], dict[str, bool]] = field(default=dict)  # the signs that it worked: one is enough
 
 
 def plain(name: Any) -> str:
@@ -141,14 +142,27 @@ def _names(table: Any) -> list[str]:
     return [plain(e.name) for e in (table.elements if table is not None else ())]
 
 
-def _calculated(table: Any) -> bool:
-    return any(e.automation_id == "CalculatorResults" and re.search(r"(?<!\d)12(?!\d)", e.name or "")
-               for e in (table.elements if table is not None else ()))
+def _calculated(table: Any) -> dict[str, bool]:
+    """The display is a text, and of a text a look keeps no id (the third real run looked for one, 27 Dec 2026)."""
+    texts = [plain(e.name) for e in (table.elements if table is not None else ()) if e.role == "text"]
+    return {"display": "display is 12" in texts, "a text with 12": any(re.search(r"(?<![\d.,])12(?![\d.,])", t) for t in texts)}
 
 
-def _written(table: Any) -> bool:
-    return any(e.role in ("field", "document") and LINE in str(e.value or "")
-               for e in (table.elements if table is not None else ()))
+def _written(table: Any) -> dict[str, bool]:
+    return {"the line": any(e.role in ("field", "document") and LINE in str(e.value or "")
+                            for e in (table.elements if table is not None else ()))}
+
+
+def _opened(table: Any, row: str) -> dict[str, bool]:
+    """In the window's title, or in what names its place (the address bar), which holds the folder only once it is open."""
+    title = plain(table.window.title) if table is not None and table.window is not None else ""
+    place = [n for n in ([plain(e.name) for e in table.elements if e.role not in ("row", "listitem", "cell", "text", "field")]
+                         if table is not None else [])]
+    return {"title": plain(row) in title, "place": any(n == plain(row) or n.endswith("\\" + plain(row)) for n in place)}
+
+
+def _some(table: Any, *names: str) -> dict[str, bool]:
+    return {"a control of it": any(n in names for n in _names(table))}
 
 
 def apps(folder: Path | None, row: str) -> dict[str, App]:
@@ -164,19 +178,18 @@ def apps(folder: Path | None, row: str) -> dict[str, App]:
             ("calc.exe",), ("ApplicationFrameWindow",), ("Calculator",), shows=_calculated),
         "paint": App("Show the View tab and zoom in.", (
             P(("View",), (), "press", "", "View"), P(("Zoom in",), (), "press", "", "Zoom in")),
-            ("mspaint.exe",), ("MSPaintApp",), shows=lambda t: any("200%" in n for n in _names(t))),
+            ("mspaint.exe",), ("MSPaintApp",), shows=lambda t: {"200%": any("200%" in n for n in _names(t))}),
         "explorer": App(f"Open the folder {row}.", (P((row,), (), "open", "", "a folder far down"),),
                         ("explorer.exe", str(folder or "")), ("CabinetWClass",), (folder.name,) if folder else (),
-                        shows=lambda t: t is not None and t.window is not None and plain(row) in plain(t.window.title)),
+                        shows=lambda t: _opened(t, row)),
         "settings": App("Open System and then About.", (
             P(("System", "System - Display, sound, notifications, power"), (), "press", "", "System"),
             P(("About",), (), "press", "", "About")),
             ("explorer.exe", "ms-settings:"), ("ApplicationFrameWindow",), ("Settings",), alone=True,
-            shows=lambda t: any(n in ("device specifications", "windows specifications", "device name") for n in _names(t))),
+            shows=lambda t: _some(t, "device specifications", "windows specifications", "device name")),
         "teams": App("Open the calendar.", (
             P(("Calendar",), (), "press", "", "Calendar", ("button", "tab")),), (), ("TeamsWebView",),
-                     shows=lambda t: any(n in ("new event", "new meeting", "work week", "today", "meet now")
-                                         for n in _names(t))),
+                     shows=lambda t: _some(t, "new event", "new meeting", "work week", "today", "meet now")),
     }
 
 
@@ -492,6 +505,12 @@ class Eyes:
 
     def __init__(self, real: Any, guard: Guard) -> None:
         self.real, self.guard = real, guard
+        self.changes: Counter = Counter()  # what the waits for the window heard: "yes", "no", or "cannot tell"
+
+    def wait_change(self, *a: Any, **k: Any) -> Any:
+        got = self.real.wait_change(*a, **k)
+        self.changes["cannot tell" if got is None else "yes" if got else "no"] += 1
+        return got
 
     def grab(self, *a: Any, **k: Any) -> Any:
         self.guard.look()
@@ -502,7 +521,7 @@ class Eyes:
         return self.real.grab_image(*a, **k)
 
     def __getattr__(self, name: str) -> Any:
-        if name not in ("displays", "display_at", "cursor_pos", "wait_change"):
+        if name not in ("displays", "display_at", "cursor_pos"):
             raise AttributeError(name)
         return getattr(self.real, name)
 
@@ -579,6 +598,7 @@ class Walk:
         self.replies += 1
         steps = self.app.steps
         if self.at >= len(steps):
+            await asyncio.sleep(THINK_S)
             return finish(True, "Done.")
         table = self.hands.last
         known = {f"c{e.n}": e for e in (table.elements if table is not None else ())}
@@ -724,8 +744,14 @@ class Check:
                             monitor=NoMonitor(), gate=SafetyGate(confirmations=True), events=quiet)
         walk = Walk(app, hands)
 
+        ends: list[dict[str, Any]] = []
+        last = [time.monotonic()]  # when the last step was done
+
         async def seen(_job: str, _before: Any, now: Any, _state: str) -> tuple[str, str]:
-            return ("yes", "") if app.shows(now.table) else ("no", "it does not show")
+            signs = app.shows(now.table)
+            ends.append({"said": "yes" if any(signs.values()) else "no", "after_s": round(time.monotonic() - last[0], 2),
+                         "signs": signs})
+            return ("yes", "") if any(signs.values()) else ("no", "it does not show")
 
         worker = ScreenWorker(executor=executor, capture=eyes, elements=hands, shell=shell, settings=settings, events=quiet,
                               client=walk, checker=seen, max_turns=REPLIES)
@@ -736,13 +762,14 @@ class Check:
             at, began = walk.at, time.perf_counter()
             got = await do(action, shot, ids)
             walk.did(action, bool(got[0].ok))
+            last[0] = time.monotonic()
             steps.append({"step": app.steps[at].label if action.name == "control" and at < len(app.steps) else action.name,
                           "found": walk.found.get(at, "") if action.name == "control" else "",
                           "ok": bool(got[0].ok), "error": got[0].error or "", "act_s": round(time.perf_counter() - began, 3)})
             return got
 
         worker.do = spied  # type: ignore[method-assign]
-        state = "raised"
+        state, out = "raised", None
         try:
             out = await asyncio.wait_for(worker.run(app.say), APP_S)
             state = out.state
@@ -752,7 +779,10 @@ class Check:
             state = f"raised {type(exc).__name__}"
         if guard.stopped:
             state = "stopped"
+        backend = getattr(real.capture, "backend", None)
         return {"state": state, "why": guard.stopped, "as_asked": state == "done", "steps": steps, "replies": walk.replies,
+                "ended": out.ended if out is not None else "", "checked": out.checked if out is not None else "",
+                "end_checks": ends, "changes": dict(eyes.changes), "capture": backend() if callable(backend) else "",
                 "scrolls": walk.scrolls, "seconds": {k: round(v, 2) for k, v in worker.spent.items()},
                 "read_s": [round(r, 3) for r in hands.reads], "controls": hands.sizes, "questions": quiet.questions, "asked_about": quiet.about,
                 "refused": dict(guard.refused), "wanted_the_mouse": nohands.refused}

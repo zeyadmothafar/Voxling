@@ -206,8 +206,8 @@ def calculator(win):
     keys = {"num5Button": "Five", "plusButton": "Plus", "num7Button": "Seven", "equalButton": "Equals"}
     app = Window(*(ours(button(i, name, 40 + 90 * i, 300, 80, 40, automation_id=aid))
                    for i, (aid, name) in enumerate(keys.items(), start=1)))
-    app.els.append(ours(button(9, "Display is 0", 40, 100, 300, 40, role="text", actions=frozenset(),
-                               automation_id="CalculatorResults")))
+    app.els.append(ours(button(9, "Display is 0", 40, 100, 300, 40, role="text", actions=frozenset())))  # no id: as a look has it
+    app.wait_change = lambda *_a: None
     typed = []
 
     def show():
@@ -244,6 +244,29 @@ def test_the_calculator_part_works_it_out_closes_it_and_puts_the_old_window_back
     assert code == 0 and got["as_asked"] and app.pressed == ["Five", "Plus", "Seven", "Equals"], got
     assert [s["step"] for s in got["steps"]] == ["5", "+", "7", "="] and got["questions"] == got["wanted_the_mouse"] == 0
     assert win.closed == [OURS] and win.infront == THEIRS and PRIVATE not in text
+    assert (got["ended"], got["checked"]) == ("", "yes") and got["end_checks"][-1]["signs"]["display"] is True
+    assert set(got["changes"]) == {"cannot tell"}
+
+
+def test_a_result_that_never_shows_says_what_the_end_check_saw(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    app, real = calculator(win)
+    app.on["Equals"] = lambda: setattr(app, "ink", 9)  # the display stays at 7
+    check = sc.Check(win, tmp_path / "out.json", ("calculator",))
+    assert asyncio.run(check.run(lambda: real)) == 1
+    got = check.result["apps"]["calculator"]
+    assert got["state"] == "failed" and got["checked"] == "no" and len(got["end_checks"]) == 3
+    assert not any(any(e["signs"].values()) for e in got["end_checks"])
+
+
+@pytest.mark.parametrize("els, title, want", [
+    ([button(1, "Voxling row 45", role="listitem")], "Voxling test", {"title": False, "place": False}),  # not open yet
+    ([button(1, "Address: C:\\d\\Voxling row 45", role="tab")], "Voxling test", {"title": False, "place": True}),
+    ([], "Voxling row 45", {"title": True, "place": False}),
+])
+def test_an_open_folder_is_told_by_the_title_or_the_address(sc, els, title, want):
+    table = ElementTable(elements=els, window=WindowInfo(hwnd=OURS, title=title))
+    assert sc.apps(None, "Voxling row 45")["explorer"].shows(table) == want
 
 
 def test_an_input_that_windows_makes_for_its_own_press_does_not_end_it(sc, tmp_path):
@@ -351,7 +374,7 @@ def test_only_a_button_called_calendar_is_pressed_in_teams(sc):
 # --------------------------------------------------------------------------- opening a folder in File Explorer
 
 
-def explorer(sc, tmp_path, monkeypatch, *, look=True):
+def explorer(sc, tmp_path, monkeypatch, *, look=True, late=0.0):
     """The Explorer part with the real gate and the real lookup of what a row opens, on a real folder in a temp folder. Only
     the question "which folder does this window show?" is answered here."""
     from voxling.win import desktop_view, what_opens
@@ -375,9 +398,16 @@ def explorer(sc, tmp_path, monkeypatch, *, look=True):
     def info(*_a):
         return WindowInfo(hwnd=OURS, pid=1, app="explorer", title=title[0] or win.opens[1], rect=(0, 0, 800, 600))
 
-    app.on = {check.row: lambda: (title.__setitem__(0, check.row), setattr(app, "ink", 1))}
-    app.snapshot = lambda frame, hwnd=None, *, limit=160: ElementTable(elements=list(app.els), window=info(),
-                                                                       frame_seq=frame.seq if frame else 0)
+    def open_it():  # the rows go at once; the title comes when the folder has been read
+        app.ink, app.els = 1, [ours(button(2, "Up", 40, 40, 30, 30))]
+        app.later(late, lambda: title.__setitem__(0, check.row))
+
+    app.on = {check.row: open_it}
+    def snapshot(frame, hwnd=None, *, limit=160):
+        app.tick()
+        return ElementTable(elements=list(app.els), window=info(), frame_seq=frame.seq if frame else 0)
+
+    app.snapshot = snapshot
     real.shell.foreground = real.shell.window_info = real.shell.window_at = info
     if look:
         real.shell.what_opens = lambda window, how, texts: what_opens.what_opens(window, how, texts)
@@ -392,6 +422,12 @@ def test_opening_a_folder_that_was_named_asks_nothing(sc, tmp_path, monkeypatch)
     got = check.result["apps"]["explorer"]
     assert got["as_asked"] and got["questions"] == 0 and app.pressed == [check.row], got
     assert not list(tmp_path.glob("Voxling test*"))
+
+
+def test_a_folder_whose_title_comes_late_is_seen_to_be_open(sc, tmp_path, monkeypatch):
+    _app, check = explorer(sc, tmp_path, monkeypatch, late=0.45)  # after the look that follows the press
+    got = check.result["apps"]["explorer"]
+    assert got["as_asked"] and got["end_checks"][-1]["signs"]["title"], got
 
 
 def test_a_row_that_cannot_be_looked_up_is_still_asked_about(sc, tmp_path, monkeypatch):
