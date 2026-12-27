@@ -19,8 +19,8 @@ classifiers = [
 ]
 dependencies = [
   "PySide6-Essentials>=6.7; sys_platform != 'darwin'",
-  "PySide6-Essentials>=6.7,<6.12; sys_platform == 'darwin'",
-  "PySide6-Addons>=6.7,<6.12; sys_platform == 'darwin'",  # QtMultimedia for the camera
+  "PySide6-Essentials==6.11.3; sys_platform == 'darwin'",  # fixed: the Mac app names its source and notices
+  "PySide6-Addons==6.11.3; sys_platform == 'darwin'",  # QtMultimedia for the camera
   "anthropic>=2.0",
   "httpx>=0.27; sys_platform != 'darwin'",
   "httpx[socks]>=0.27; sys_platform == 'darwin'",

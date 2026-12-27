@@ -182,11 +182,13 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Safari links | Read stories and search results on a few real pages. Compare the listed addresses with the page. |
 | Documents | Open the exported copy in Word and in Pages. |
 | Languages | In all five languages look for cut-off text, Yes and No in the dialogs, and the right-to-left layout in Arabic. |
-| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
+| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Take a photo with the camera and with an iPhone as camera. Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
 | Providers and services | Test each provider with a disposable question, review the exact attachment, then test MCP refusal, reconnect, sign-out and read-only restrictions. |
 | Distribution | Verify Developer ID signature, notarization acceptance and stapling before external beta distribution. Keep signing material out of the repository. |
 
 ## Remaining gaps
+
+**The camera has never been tried on a Mac with one.** The app no longer carries FFmpeg, Qt's usual way to the camera, and uses macOS's own. GitHub's Macs have no camera: they only show that this part loads.
 
 The table at the top lists what the Mac does not have. A successful simulated test run does not establish that a feature works on a real Mac.
 

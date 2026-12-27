@@ -80,6 +80,22 @@ def test_doctor_tells_whether_the_licence_files_are_there(monkeypatch, capsys, l
     assert ("Missing        licence files    NOTICE" if lost else "Available      licence files") in said
 
 
+def test_the_licences_can_be_read_in_settings(panel, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit, QPushButton
+    from voxling.core import frozen
+    from voxling.mac import options
+
+    shown = []
+    monkeypatch.setattr(QDialog, "exec", lambda self: shown.append(self.findChild(QPlainTextEdit).toPlainText()))
+    texts = {**frozen.others_licences(), "PACKAGES.txt": "What this copy of Voxling contains"}
+    monkeypatch.setattr(frozen, "others_licences", lambda: dict(texts))
+    next(b for b in panel.options.findChildren(QPushButton) if b.text() == "Open-source notices").click()
+    text = shown[0]
+    assert text.index("What this copy of Voxling contains") < text.index("Freefall") < text.index("GNU LESSER GENERAL PUBLIC LICENSE")
+    monkeypatch.setattr(frozen, "licence_text", lambda name: "")
+    assert options.notices_text() == ""
+
+
 def test_smoke_does_not_require_a_key_or_hardware(qt, monkeypatch):
     monkeypatch.setattr(window, "KeychainStore", lambda: object())
     monkeypatch.setattr(window, "microphone_status", lambda: pytest.fail("Unexpected mic query"))

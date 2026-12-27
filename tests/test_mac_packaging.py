@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import importlib.metadata
 import os
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,6 +46,9 @@ def bundle(tmp_path):
     shutil.copytree(ROOT / "src/voxling/voice/models", resources / "voxling/voice/models")
     for name in frozen.LICENCE_FILES:
         shutil.copy(ROOT / name, resources / "voxling" / name)
+    (resources / "voxling/licences").mkdir()
+    for name in (*frozen.LICENCE_TEXTS, *frozen.BUILT_LICENCE_TEXTS):
+        (resources / "voxling/licences" / name).write_text("text", encoding="utf-8")
     return app
 
 
@@ -66,7 +72,8 @@ def test_mac_hardened_runtime_entitlements():
     }
 
 
-@pytest.mark.parametrize("resource", ["voxling/LICENSE", "voxling/NOTICE", "voxling/ui/assets/fonts/Tajawal-Regular.ttf",
+@pytest.mark.parametrize("resource", ["voxling/LICENSE", "voxling/NOTICE", "voxling/licences/LGPL-3.0.txt",
+                                      "voxling/licences/PACKAGES.txt", "voxling/ui/assets/fonts/Tajawal-Regular.ttf",
                                       "voxling/voice/models/silero_vad_16k.safetensors"])
 def test_mac_bundle_keeps_its_build_version_and_resources(bundle, resource):
     assert check_bundle(bundle) == bundle / "Contents" / "MacOS" / "Voxling"
@@ -88,6 +95,60 @@ def test_the_licence_files_are_where_the_app_reads_them(bundle, monkeypatch):
     (package / "NOTICE").write_text("another text", encoding="utf-8")
     with pytest.raises(ValueError, match="NOTICE"):
         check_bundle(bundle)
+
+
+@pytest.fixture(scope="module")
+def mac_licences():
+    return SimpleNamespace(**runpy.run_path(str(PACKAGING / "mac_licences.py")))
+
+
+def test_ffmpeg_and_the_gpl_only_keyboard_stay_out_of_the_mac_app(mac_licences, bundle):
+    lib, plugins = "PySide6/Qt/lib/", "PySide6/Qt/plugins/"
+    out = [plugins + "multimedia/libffmpegmediaplugin.dylib", lib + "libavcodec.61.dylib", "libswscale.8.dylib",
+           plugins + "platforminputcontexts/libqtvirtualkeyboardplugin.dylib", plugins + "imageformats/libqpdf.dylib",
+           lib + "QtVirtualKeyboard.framework/Versions/A/QtVirtualKeyboard", lib + "QtQuick.framework/Versions/Current", "QtQml"]
+    kept = [plugins + "multimedia/libdarwinmediaplugin.dylib", lib + "QtMultimedia.framework/Versions/A/QtMultimedia",
+            "PySide6/QtMultimedia.abi3.so", "PySide6/QtCore.abi3.so", "QtGui", plugins + "imageformats/libqjpeg.dylib",
+            "PIL/.dylibs/libavif.16.dylib", "Quartz/QuartzCore/_quartzcore.so", "PySide6/Qt/translations/qt_ar.qm"]
+    assert all(map(mac_licences.left_out, out)) and not any(map(mac_licences.left_out, kept))
+    assert mac_licences.unwanted_qt(kept) == []
+    assert mac_licences.unwanted_qt([*kept, lib + "QtCharts.framework/Versions/A/QtCharts"]) == ["charts"]
+    check_bundle(bundle)
+    library = bundle / "Contents" / "Frameworks" / lib / "libavcodec.61.dylib"
+    library.parent.mkdir(parents=True)
+    library.touch()
+    with pytest.raises(ValueError, match="libavcodec"):
+        check_bundle(bundle)
+
+
+def test_the_mac_app_says_what_is_in_it(mac_licences, tmp_path, monkeypatch):
+    """The packages of this very Python stand in for those of the build."""
+    real = importlib.metadata.version
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "6.11.3" if "pyside6" in name.lower() else real(name))
+    monkeypatch.setattr(mac_licences.licences, "_python_licence", lambda: "Python's own text")
+    monkeypatch.setitem(mac_licences.write_texts.__globals__, "shipped_packages", lambda names: ["httpx", "pillow", "pyside6-essentials"])
+    entries = mac_licences.write_texts(tmp_path, "9.9.9", ["httpx._api"], ["PIL/.dylibs/libtiff.6.dylib", "PySide6/Qt/lib/x.dylib"])
+    assert {Path(file).name for file, _folder in entries} == {*frozen.LICENCE_TEXTS, *frozen.BUILT_LICENCE_TEXTS}
+    assert {folder for _file, folder in entries} == {"voxling/licences"}
+    said = (tmp_path / "PACKAGES.txt").read_text(encoding="utf-8")
+    assert said.startswith("What this copy of Voxling 9.9.9 for Mac contains") and f"httpx {real('httpx')}" in " ".join(said.split())
+    assert "qtmultimedia-everywhere-src-6.11.3.tar.xz" in said and "FFmpeg" in said and "libtiff.6.dylib" in said and "x.dylib" not in said
+    assert "Python's own text" in said and "Encode OSS" in said
+    sound = (tmp_path / "LIBRARIES.txt").read_text(encoding="utf-8")
+    assert "Ross Bencina" in sound and "Mesa" not in sound and "WebRTC" not in sound
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "6.11.9")
+    with pytest.raises(SystemExit, match="qt_notices.py --mac"):
+        mac_licences.write_texts(tmp_path, "9.9.9", [], [])
+
+
+def test_the_mac_s_qt_notices_are_for_the_qt_it_is_built_with():
+    needs = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    versions = {n.split("==")[1].split(";")[0] for n in needs if n.startswith("PySide6") and "== 'darwin'" in n}
+    text = (PACKAGING / "QT-THIRD-PARTY.txt").read_text(encoding="utf-8")
+    assert len(versions) == 1 and text.startswith(f"Other people's code inside Qt {versions.pop()}\n")
+    assert "Signalsmith Stretch" in text and not re.search(r"[\w.+-]+@[\w-]+\.\w", text)
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "It has no FFmpeg" in notice[notice.index("The Mac preview\n"):]
 
 
 @pytest.mark.parametrize("feature", ["Microphone", "Camera", "AppleEvents"])

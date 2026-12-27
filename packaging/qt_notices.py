@@ -5,6 +5,9 @@ naming its licence file. Run this after PySide6 changes in requirements/lock.txt
 
     .venv\\Scripts\\python packaging\\qt_notices.py
 
+The Mac app has another version (pyproject.toml) and Qt's camera part: add ``--mac`` to write
+packaging/macos/QT-THIRD-PARTY.txt, which takes the place of the other file in that app.
+
 It reads the tag of the locked version from Qt's own mirror on GitHub. Only text files are fetched.
 """
 from __future__ import annotations
@@ -24,6 +27,10 @@ REPOSITORIES = ("qtbase", "qtsvg", "qtimageformats")  # what the shipped Qt file
 # Code for other systems, for Qt's tests and build, or for Qt modules Voxling does not ship. What only the Mac's Qt
 # contains (cocoa) stays in: the Mac app can carry the same file.
 LEFT_OUT = re.compile(r"android|gradle|wasm|wayland|/xcb|cmake|sqlite|dbus|testlib|testinternal|^tests/|^examples/|/jasper")
+MAC_TARGET = ROOT / "packaging" / "macos" / "QT-THIRD-PARTY.txt"
+MAC_REPOSITORIES = (*REPOSITORIES, "qtmultimedia")
+# The Mac app has QtDBus, and neither FFmpeg nor what only Qt's spatial audio uses.
+MAC_LEFT_OUT = re.compile(LEFT_OUT.pattern.replace("|dbus", "") + "|/ffmpeg|/eigen|/pffft|/resonance-audio")
 E_MAIL = re.compile(r"\s*[<(\[]?mailto:\S+|\s*[<(\[]?[\w.+-]+@[\w-]+(?:\.[\w-]+)+[>)\]]?")  # this repository holds nobody's address
 STANDARD_TEXTS = {"Apache-2.0": "LICENSES/Apache-2.0.txt", "Unicode-3.0": "LICENSES/Unicode-3.0.txt"}
 
@@ -31,6 +38,11 @@ STANDARD_TEXTS = {"Apache-2.0": "LICENSES/Apache-2.0.txt", "Unicode-3.0": "LICEN
 def locked_version() -> str:
     lock = (ROOT / "requirements" / "lock.txt").read_text(encoding="utf-8")
     return re.search(r"^pyside6-essentials==(\S+)", lock, re.M).group(1)
+
+
+def mac_version() -> str:
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    return re.search(r"PySide6-Addons==([\d.]+); sys_platform == 'darwin'", project).group(1)
 
 
 def _json(text: str) -> list[dict]:
@@ -45,7 +57,7 @@ def _lines(value) -> str:
     return "\n".join(value) if isinstance(value, list) else str(value or "")
 
 
-def collect(version: str) -> str:
+def collect(version: str, repositories=REPOSITORIES, left_out=LEFT_OUT) -> str:
     with httpx.Client(timeout=30, follow_redirects=True) as web, ThreadPoolExecutor(8) as pool:
         def raw(repo: str, path: str) -> str:
             r = web.get(f"https://raw.githubusercontent.com/qt/{repo}/v{version}/{path}")
@@ -53,14 +65,14 @@ def collect(version: str) -> str:
             return r.text
 
         entries: list[tuple[str, str, dict]] = []
-        for repo in REPOSITORIES:
+        for repo in repositories:
             r = web.get(f"https://api.github.com/repos/qt/{repo}/git/trees/v{version}", params={"recursive": "1"})
             r.raise_for_status()
             tree = r.json()
             if tree.get("truncated"):
                 raise SystemExit(f"GitHub shortened the file list of {repo}: notices could be missing.")
             files = [e["path"] for e in tree["tree"] if e["path"].endswith("qt_attribution.json")]
-            files = sorted(f for f in files if not LEFT_OUT.search(f))
+            files = sorted(f for f in files if not left_out.search(f))
             for path, text in zip(files, pool.map(lambda p, repo=repo: raw(repo, p), files)):
                 entries += [(repo, posixpath.dirname(path), entry) for entry in _json(text)]
 
@@ -83,7 +95,7 @@ def collect(version: str) -> str:
     out = [f"Other people's code inside Qt {version}",
            "=" * len(f"Other people's code inside Qt {version}"), "",
            "Made by packaging/qt_notices.py from the qt_attribution.json files in Qt's own source",
-           f"({', '.join(REPOSITORIES)}, tag v{version}). The parts come first, then the licence texts they name.",
+           f"({', '.join(repositories)}, tag v{version}). The parts come first, then the licence texts they name.",
            "A few parts are only in Qt for macOS. E-mail addresses are left out; the originals are at",
            f"https://github.com/qt/qtbase/tree/v{version}/src/3rdparty and in Qt's source archives (see NOTICE).", ""]
     out += ["\n\n".join(blocks), ""]
@@ -93,7 +105,9 @@ def collect(version: str) -> str:
 
 
 if __name__ == "__main__":
-    version = locked_version()
-    TARGET.write_text(collect(version), encoding="utf-8", newline="\n")
-    print(f"{TARGET.relative_to(ROOT)}: Qt {version}, {TARGET.stat().st_size:,} bytes")
+    mac = "--mac" in sys.argv[1:]
+    version, target = (mac_version(), MAC_TARGET) if mac else (locked_version(), TARGET)
+    text = collect(version, MAC_REPOSITORIES, MAC_LEFT_OUT) if mac else collect(version)
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{target.relative_to(ROOT)}: Qt {version}, {target.stat().st_size:,} bytes")
     sys.exit(0)

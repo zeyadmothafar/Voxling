@@ -16,6 +16,12 @@ The build creates `dist/macos/Voxling.app`, a versioned `Voxling-<version>-macos
 
 Run the packaged doctor interactively with `dist/macos/Voxling.app/Contents/MacOS/Voxling --doctor`. macOS asks for screen recording, Accessibility, microphone, camera, or Automation permission as you use the corresponding feature. To manage these permissions, open System Settings → Privacy & Security. The local and CI previews use ad-hoc signing. A downloaded preview can trigger a Gatekeeper warning, and ad-hoc builds can require you to grant permissions again after rebuilding.
 
+## Licences
+
+The build writes the licence texts of what is really in the app to `Contents/Resources/voxling/licences`, and a list with every version and the address of Qt's source at the top of `PACKAGES.txt` (`mac_licences.py`). Settings > Open-source notices shows them. The build stops when a package has no licence text, when Qt brings a module nobody decided on, or when FFmpeg or Qt's virtual keyboard (GPL only) would ship.
+
+Qt's version is fixed in `pyproject.toml` for the Mac. After changing it, run `python packaging/qt_notices.py --mac` and commit the new `QT-THIRD-PARTY.txt`. The other packages are not locked: the list in each app says what that build got.
+
 ## Developer ID signing and notarization
 
 On a Mac with a Developer ID Application certificate and its private key installed in Keychain, use the full identity name displayed by `security find-identity -v -p codesigning`. Set `VOXLING_MAC_NOTARY_PROFILE` to the name of an existing Keychain profile configured with `xcrun notarytool store-credentials` to submit the disk image to Apple. This requires Xcode command-line tools and access to Apple's notary service.

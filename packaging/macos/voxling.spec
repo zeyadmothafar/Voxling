@@ -2,6 +2,7 @@
 import os
 import platform
 import plistlib
+import sys
 import tomllib
 from pathlib import Path
 
@@ -9,6 +10,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 
 PACKAGING = Path(SPECPATH)
 ROOT = PACKAGING.parent.parent
+sys.path.insert(0, SPECPATH)
+import mac_licences  # packaging/macos/mac_licences.py
+sys.path.remove(SPECPATH)
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 SIGNING_IDENTITY = os.environ.get("VOXLING_MAC_SIGN_IDENTITY") or None
 
@@ -52,6 +56,17 @@ a = Analysis(
     datas=datas,
     excludes=["voxling.app", "voxling.doctor", "voxling.win", "voxling.bench", "pytest", "tkinter"],
 )
+# FFmpeg and Qt parts that must not ship, or that nothing uses. smoke_test.py checks that nothing left behind needs them.
+a.binaries = [entry for entry in a.binaries if not mac_licences.left_out(entry[0])]
+a.datas = [entry for entry in a.datas if not mac_licences.left_out(entry[0])]
+names = [entry[0] for entry in a.binaries + a.datas]
+extra_qt = mac_licences.unwanted_qt(names)
+if extra_qt:
+    raise SystemExit(f"Qt modules nobody decided on: {', '.join(extra_qt)}. Check their licence, then mac_licences.py.")
+# The licence texts of what is in this very app, with the list of it: Settings > Open-source notices shows them.
+texts = mac_licences.write_texts(Path(workpath) / "licences", VERSION, [entry[0] for entry in a.pure], names)
+a.datas += [(f"{folder}/{Path(file).name}", file, "DATA") for file, folder in texts]
+
 exe = EXE(
     PYZ(a.pure), a.scripts, [],
     name="Voxling",

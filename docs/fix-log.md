@@ -13,6 +13,31 @@ updated.
 
 ---
 
+## 2026-12-27: The Mac app did not carry the licences of what is in it
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for 0.6.6. The camera was not tried: GitHub's Macs have none.
+
+**Seen.** The licence check of the Windows download. On the Mac only `LICENSE` and `NOTICE` were in the app, and nothing in it showed them.
+
+**Why.** `NOTICE` and `requirements/lock.txt` describe Windows. The Mac has another Qt (6.11.3), PyObjC, packages that are not locked, and
+PySide6-Addons for the camera. That package brings FFmpeg (LGPL-2.1 or later) and makes PyInstaller take Qt's virtual keyboard along, which
+is offered under the GPL only.
+
+**What changed.**
+- `packaging/macos/mac_licences.py` is new. The build looks at what went into the app, writes the list with exact versions, Qt's source
+  addresses and all texts, and stops when a text is missing or an unknown Qt module turns up.
+- FFmpeg, Qt's virtual keyboard, its PDF reader and the Qt Quick parts only those need are left out. The camera uses macOS's own way
+  (`QT_MEDIA_BACKEND=darwin`). `smoke_test.py` looks at the built app: none of them is there, and no Qt file needs a missing one.
+- Settings > Open-source notices on the Mac shows the list and the texts. `--doctor` says when one is missing.
+- `packaging/macos/QT-THIRD-PARTY.txt` holds the notices inside the Mac's Qt, made by `packaging/qt_notices.py --mac`. Qt's version is fixed
+  in `pyproject.toml` for the Mac.
+- Shared with Windows: `packaging/licences.py` knows PySide6-Addons and gives PyObjC's packages their project's one text. Neither is on Windows.
+
+**Left.** The other Mac packages are not locked. Replacing Qt inside the app, as `NOTICE` describes, was not tried on a Mac.
+
+**Tests.** `tests/test_mac_packaging.py`, `tests/test_mac_app.py`, and the check of the built app in `packaging/macos/smoke_test.py`.
+
+---
+
 ## 2026-12-27: The Mac preview sent password fields, password managers and banking apps as they looked
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for the next version. Checked on GitHub's Macs with real windows; nobody has used it in daily work yet.
 

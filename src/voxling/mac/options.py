@@ -8,11 +8,12 @@ from functools import partial
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
-from ..core import spending
+from ..core import frozen, spending
 from ..core.text import N_
 from ..ui.i18n import tr
 from .control import ControlError, request_accessibility
@@ -32,6 +33,16 @@ DIALECTS = {
     "sudanese": N_("Sudanese Arabic"),
     "msa": N_("Modern Standard Arabic"),
 }
+
+
+def notices_text() -> str:
+    """What this copy contains first (the build writes it into PACKAGES.txt), then the notices and the other licences."""
+    texts = frozen.others_licences()
+    main = {name: frozen.licence_text(name) for name in ("NOTICE", "LICENSE")}
+    if not all(main.values()):
+        return ""
+    order = {name: texts.pop(name) for name in frozen.BUILT_LICENCE_TEXTS if name in texts} | main | texts
+    return "\n\n\n".join(f"{'#' * 78}\n{name}\n{'#' * 78}\n\n{text.strip()}" for name, text in order.items()) + "\n"
 
 
 class Options(QDialog):
@@ -159,7 +170,23 @@ class Options(QDialog):
         self.daily = limit(N_("Limits (USD)   Daily"), "spend_limit_day")
         self.monthly = limit(N_("Monthly"), "spend_limit_month")
         self.message = note("")
+        action(layout, N_("Open-source notices"), self._notices)
         action(layout, N_("Done"), self.accept)
+
+    def _notices(self):
+        """The licence texts, read-only. In English and left to right, whatever the interface language."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("Open-source notices"))
+        dialog.resize(720, 560)
+        text = QPlainTextEdit(notices_text() or tr("The licence files are missing from this copy of Voxling. "
+                                                   "You can read them on the project page."))
+        text.setReadOnly(True)
+        text.setLayoutDirection(Qt.LeftToRight)
+        text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))  # the lists line up with spaces
+        text.setAccessibleName(tr("Open-source notices"))
+        QVBoxLayout(dialog).addWidget(text)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _people(self):
         from .people import People

@@ -246,3 +246,23 @@ Files inside those packages, or added by the build:
   PyInstaller's starter         GPL-2.0 with an     Voxling.exe and voxling-cli.exe start with it; the
                                 exception           exception allows that under any licence
   Inno Setup                    Inno Setup License  the setup program and uninstaller
+
+
+The Mac preview
+---------------
+
+The lists above are about the Windows download. The Mac app has other files: another
+version of Qt and PySide6 (LGPL-3.0, as above) with Qt Multimedia for the camera, and
+PyObjC (MIT) and socksio (MIT) in place of the Windows packages. It has no FFmpeg, no
+OpenCV and no WebRTC audio processing.
+
+What one copy of the Mac app contains, with every version, the licence texts and where
+the source of its Qt is, was written down when it was built: Settings > Open-source
+notices, or PACKAGES.txt and the files beside it in
+Voxling.app/Contents/Resources/voxling/licences.
+
+Using your own Qt on a Mac: quit Voxling, put your files over the ones in
+Voxling.app/Contents/Frameworks/PySide6, then sign the app again on your own Mac,
+because macOS does not start an app whose files changed after it was signed:
+  codesign --force --deep --sign - /Applications/Voxling.app
+Your files must be built for your kind of Mac from the same Qt series.

@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 QT_MODULES = {"core", "gui", "widgets", "network", "svg"}  # LGPL-3.0, all of them; named in NOTICE
+QT_PACKAGES = ("pyside6-essentials", "pyside6-addons", "shiboken6")
 PORTAUDIO = "libportaudio64bit.dll"  # the one sounddevice loads in 64-bit Python (SD_ENABLE_ASIO is never set)
 
 _LICENCE_FILE = re.compile(r"licen[cs]e|copying|copyright|notice|patents", re.I)
@@ -53,6 +54,8 @@ def licence_texts(name: str) -> list[str]:
         path = Path(file.locate())
         if path.is_file() and (text := _read(path)) and text not in texts:
             texts.append(text)
+    if not texts and name.startswith("pyobjc-") and name != "pyobjc-framework-cocoa":  # one project, one licence (Mac only)
+        return licence_texts("pyobjc-framework-cocoa")
     return texts
 
 
@@ -61,7 +64,7 @@ def packages_text(names) -> str:
     shared: dict[str, list[str]] = {_python_licence(): [f"Python {sys.version.split()[0]}"]}
     for name in names:
         label = f"{name} {importlib.metadata.version(name)}"
-        if name in ("pyside6-essentials", "shiboken6"):
+        if name in QT_PACKAGES:
             continue  # LGPL-3.0.txt and GPL-3.0.txt, beside this file
         texts = licence_texts(name)
         if not texts:

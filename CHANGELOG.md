@@ -90,6 +90,10 @@ draft releases only.
   too. A window Voxling cannot check is covered whole, and Firefox always is.
   Sharing the screen on a Mac now needs the Accessibility permission as well:
   without it no picture is taken. Checked on GitHub's Macs, not in daily use yet.
+- **The Mac app carries the licences of what is in it.** Settings > Open-source
+  notices lists every part with its exact version, and shows the LGPL and GPL that
+  Qt is under. FFmpeg and parts of Qt that Voxling does not use are no longer in the
+  app; the camera goes through macOS itself.
 - **The Windows download is ready to be signed.** Once signing is switched on, the
   installer, the uninstaller and Voxling itself carry the publisher's name, and a
   release stops if any signature is missing or wrong. It is off for now, so the
