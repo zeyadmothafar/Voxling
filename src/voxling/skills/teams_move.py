@@ -20,6 +20,7 @@ Whatever does not read as it should ends it with nothing saved and the form shut
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections import Counter
@@ -167,7 +168,9 @@ async def change(plan: dict[str, Any], ctx: SkillContext, data: dict[str, Any]) 
                            "give one of them another name or time.", {**data, "reason": "copies"}, error=ch.NOT_CHANGED)
     began = time.monotonic()
     came = await ch._in_window(_fill(plan, start, title), tg.HANDS)
-    log.info("teams move: the form: %s in %.1f s; others in it: %s", came.state, time.monotonic() - began, came.form.others)
+    why = re.sub(re.escape(plan["title"]), "<title>", str(came.why or ""), flags=re.I) if came.state == "stuck" else ""
+    log.info("teams move: the form: %s in %.1f s; others in it: %s%s", came.state, time.monotonic() - began, came.form.others,
+             f"; {why[:200]}" if why else "")
     if came.state == "series":
         question = ch._late_question(plan, "series")
         ch._remember_question(ctx, action="change", app=plan["app"], title=plan["title"], kind="series", options=[ch._option(plan)],
