@@ -48,7 +48,7 @@ Tests: `tests/test_news_source.py`.
 ## 2026-12-27: Three circles in Paint had lines across them the first time, and were called done
 Status: Fixed. Tested with a stand-in Paint, not yet with the real one.
 
-**Seen.** "Open Paint and draw three circles in different colors": the first picture had lines in it ("Why there are lines?") and was called done
+**Seen.** "Open Paint and draw three circles in different colors": the first picture had lines in it and was called done
 and checked. "Try again" asked for a yes although one had just been given, and came out right.
 
 **What the record says.** Both calls gave Paint three shapes. The shapes themselves (colours, places) are not kept in the log or the run record, so

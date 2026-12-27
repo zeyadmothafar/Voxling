@@ -1,7 +1,7 @@
 """A drawing in Paint is what was asked, the first time, and "done" rests on the canvas.
 
 27 Dec 2026, "open Paint and draw three circles in different colors": every step had been sent to Paint, the picture was
-called done and checked, and the user asked "Why there are lines?". The second drawing asked for a yes and was right.
+called done and checked, and the user asked why it had lines. The second drawing asked for a yes and was right.
 Stand-ins only: ``FakePaint`` turns the mouse messages into pixels as Paint does; no window, no real Paint, no model."""
 from __future__ import annotations
 
