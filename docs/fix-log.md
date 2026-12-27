@@ -13,6 +13,43 @@ updated.
 
 ---
 
+## 2026-12-27: Three circles in Paint had lines across them the first time, and were called done
+Status: Fixed. Tested with a stand-in Paint, not yet with the real one.
+
+**Seen.** "Open Paint and draw three circles in different colors": the first picture had lines in it ("Why there are lines?") and was called done
+and checked. "Try again" asked for a yes although one had just been given, and came out right.
+
+**What the record says.** Both calls gave Paint three shapes. The shapes themselves (colours, places) are not kept in the log or the run record, so
+they are not known. In between, the PC was busy: reading the screen timed out while Paint was drawing.
+
+**Why.**
+1. Nothing looked at the canvas. "Checked" meant that every step had been sent to Paint, and the end check got one line: a picture with three circles.
+2. Two ways to such lines were found in the code. Which one it was that day is not proven.
+   - A brush chosen in Paint's menu can take effect after the Oval button on a busy PC. The circle is then pulled open with the brush, which
+     draws a line from corner to corner.
+   - The real pointer may move a few pixels while Voxling draws (that is not "taking over"). Paint then pulls the brush line to the pointer and back.
+3. The question: the second call cleared the canvas, and that asks whenever a picture is on it, also when it is Voxling's own.
+4. The failed call at 16:51:02 drew nothing: the voice tried a step of the job the worker was already doing, and was refused. The log called it "error".
+5. The skill that does not exist: the voice wrote a name that is not on the list. As a tool of its own such a name was put right ("draw_picture" is
+   draw.picture), through the skill tool it was not.
+
+**Changed.**
+- `win/paint.py`: the tool is chosen once more after each colour or size, when the menus are closed. At the end the canvas is read and compared with
+  what the steps should have made. Marks that belong to nothing, wrong colours and missing shapes count, how an edge runs does not. If it is not right,
+  it is painted over and drawn once more. Only its own area is painted over, never the user's picture round it.
+- `skills/draw.py`: a drawing in Paint is proved only by the canvas. If it is still wrong, the voice says so and offers to try again.
+- `skills/drawn.py` (new): the numbers, colours and places in the user's words (five languages, plain shapes) against the picture. What does not fit is
+  sent back before anything is drawn, once per request; at the end it counts as missing (`skills/end_state.py`), and the end check is told the colours.
+- The same kind of picture again, with nothing changed on the canvas since Voxling drew it, asks nothing. Anything else on it still asks.
+- `brain/live/tools.py`: a near name runs the skill it means; one that means none is answered at once and never reaches the skills. The refused try
+  of the voice is now `job_running` in the log.
+
+**Left open.** Pictures of objects (cars, houses) are not counted against the words. Windows 11's new Paint opens the finished picture, as before.
+
+Tests: `tests/test_paint_as_asked.py` (a stand-in Paint that turns the mouse messages into pixels). Without each fix its tests fail.
+
+---
+
 ## 2026-12-27: A folder opened, and Voxling said it could not verify it
 Status: Fixed. Tested with stand-ins, not yet with the real File Explorer.
 

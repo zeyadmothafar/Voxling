@@ -22,6 +22,10 @@ draft releases only.
 
 ### Fixed
 
+- **Drawings in Paint come out as asked the first time.** Three circles could have
+  lines across them and still be called done. Voxling now looks at Paint's canvas when
+  it has drawn, draws it again if it is not right, and checks the number and colours
+  you asked for.
 - **A folder that opened is said to be open.** Voxling opened it and then said it
   could not verify it. It now looks at which folder File Explorer shows. And when it
   says it could not verify something and finds out later that it worked, it tells you.

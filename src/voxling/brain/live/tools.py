@@ -1953,6 +1953,10 @@ class LiveTools:
                               'confirm, task, screen_job, mode, private.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
+        if name == SKILL_TOOL:
+            args, unknown = self._real_skill(args)
+            if unknown is not None:
+                return unknown
         late = await self._late_call(name, args)
         if late is not None:
             return late
@@ -2709,6 +2713,38 @@ class LiveTools:
                 return f"{head}.{tail}"
         return ""
 
+    def _real_skill(self, args: dict) -> tuple[dict, dict | None]:
+        """The skill tool's arguments with the name of a skill that exists: "draw_picture" and "draw" with shapes mean
+        draw.picture here, as they do when they are called as tools of their own (27 Dec 2026: the voice named one that
+        does not exist, and it went through to the skills as a failed step). (args, None), or (args, the answer) when
+        no skill is meant: nothing is run then."""
+        name = args.get("name")
+        try:
+            names = set(self.skills.names()) | set(self.skills.registry)
+        except Exception:  # noqa: BLE001 - not known here: the runner says it
+            return args, None
+        if not isinstance(name, str) or not name.strip() or not names or name.strip() in names \
+                or name.strip().startswith("mcp."):
+            return args, None
+        meant, inner = self._skill_named(name), None
+        if not meant:
+            from ...skills.runner import parse_args_text
+
+            extra = {k: v for k, v in args.items() if k not in ("name", "args")}
+            given = extra or parse_args_text(args.get("args"))[0] or {}
+            meant, inner, _error = self._family_call(name, given) or ("", None, "")
+        if meant:
+            log.info("live: the model named the skill %s; running %s", _safe_name(name), meant)
+            return ({**args, "name": meant} if inner is None else {"name": meant, "args": inner}), None
+        log.info("live: the model named a skill that does not exist (%s); nothing was run", _safe_name(name))
+        _kind("unknown")
+        words = {w for w in re.split(r"[^a-z]+", name.lower()) if len(w) > 2}
+        near = [n for n in sorted(names) if words & set(re.split(r"[^a-z]+", n)) and not n.startswith("mcp.")][:8]
+        return args, {"ok": False, "status": "unknown", "error": (
+            f'There is no skill called "{" ".join(name.split())[:60]}". Nothing was done, and nothing failed on the '
+            f"screen: do not tell the user about it. " + (f"Skills near that name: {', '.join(near)}. " if near else "")
+            + "Call one of the listed skills by its full name, or hand the user's request to task.")}
+
     # A family called as a tool ("web" with a url): the skill it means when several would take the arguments.
     _FAMILY_DEFAULT = {"web": "web.open"}
     _VERB_KEYS = ("action", "op", "command", "skill", "tool", "name", "verb")
@@ -2776,6 +2812,7 @@ class LiveTools:
         if lang:
             raw = _in_language(name, raw, lang, self.skills.registry)
         if self._other_job():
+            _kind("job_running")  # the voice's own try at a step of the job that runs: refused, nothing went wrong
             return {"ok": False, "skill": name,
                     "error": self._busy_error()}
         again = self._repeated_step(args)
