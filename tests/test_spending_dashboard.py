@@ -144,7 +144,9 @@ def test_a_year_of_records_is_read_once_and_then_held(folder):
         R.report(view, folder, NOW)
     again = time.perf_counter() - started
     assert cache.reads - reads == 12, "nothing is read again while the files stay the same"
-    assert first < 5.0 and again < 0.25, (first, again)
+    # The counts above are the proof. The times only catch a gross slowdown: on a shared machine a pause of a
+    # few hundredths of a second is ordinary (GitHub's runner took 0.253 s once against a limit of 0.25).
+    assert first < 5.0 and again < 1.0, (first, again)
     rep = R.report(R.View("month", "2026-06"), folder, NOW)
     assert rep.calls == 28 * 40 and len(rep.conversations) == 28
 

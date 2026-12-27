@@ -508,6 +508,9 @@ def test_the_childs_environment_names_the_exe_path_setting_once(monkeypatch):
 @windows_only
 def test_start_process_works_from_a_command(tmp_path, monkeypatch):
     monkeypatch.setenv("NODEFAULTCURRENTDIRECTORYINEXEPATH", "1")
-    res = cm.run_command("Start-Process -NoNewWindow -Wait -FilePath cmd.exe -ArgumentList '/c exit 0'",
-                         "powershell", str(tmp_path), 20)
+    # The child lives about a second: Windows PowerShell's "Start-Process -Wait" fails by itself ("the process
+    # has exited") when the program is gone before it starts to wait, which is not what this test is about.
+    res = cm.run_command(
+        "Start-Process -NoNewWindow -Wait -FilePath cmd.exe -ArgumentList '/c ping -n 2 127.0.0.1 >nul & exit 0'",
+        "powershell", str(tmp_path), 30)
     assert res["exit_code"] == 0, res["stderr"]
