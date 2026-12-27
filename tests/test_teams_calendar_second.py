@@ -22,7 +22,7 @@ from voxling.skills import events
 from tests.test_calendar_check import TITLE as CAL_TITLE
 from tests.test_calendar_check import TODAY as CAL_TODAY
 from tests.test_calendar_check import Calendar, at
-from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
+from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks, on_ticks  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -148,12 +148,13 @@ def slow_in_the_day_view(window, app, seconds):
     app.scroll = slow
 
 
-def test_a_look_that_ran_out_of_time_says_so_also_when_it_put_the_view_back():
+def test_a_look_that_ran_out_of_time_says_so_also_when_it_put_the_view_back(monkeypatch):
     """Putting the view back has time of its own, and "is the time over?" was asked after it: the look had 4 seconds
     again, was no longer "out of time", and who had asked took "not known" for "the calendar can't be read"."""
     third = at(DAY, "19:00", "20:00", "Standup")
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, day_button=True)
     app = App(window)
+    monkeypatch.setitem(globals(), "time", on_ticks(monkeypatch))
     slow_in_the_day_view(window, app, 2.3)  # past the end of the search, with some of the time kept back still there
     got = cc.look(app, 5, TITLE, DAY, "19:00", today=TODAY, seconds=3.0)
     assert got.state == "unknown" and got.facts.get("view_back") == "button" and window.view == "week", got  # it was put back
@@ -243,31 +244,34 @@ def test_a_day_view_that_shows_late_and_before_the_look_ends_is_put_back(monkeyp
 @pytest.mark.parametrize("read_s", [0.05, 0.2, 0.45])
 @pytest.mark.parametrize("fresh", [False, True])
 def test_a_look_is_back_inside_its_limit_however_long_a_reading_takes(monkeypatch, read_s, fresh):
-    """The review, with real waits: the first look after Save (9 s) took 10.3 / 10.8 / 14.5 s where a reading took
+    """The review, with its waits and readings counted on ``Ticks``: the first look after Save (9 s) took 10.3 / 10.8 / 14.5 s where a reading took
     0.3 / 0.5 / 1.6 s. Nothing is read now that would not be read by the time the look has to be back."""
     for name, value in {"MOVE_S": 0.5, "WAY_S": 0.3, "FRESH_S": 0.6, "SETTLE_S": 0.2, "READ_GAP_S": 0.03, "TIDY_S": 1.5}.items():
         monkeypatch.setattr(cc, name, value)
     third = at(DAY, "19:00", "20:00", "Standup")
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, dead_views=True,
                     read_s=read_s)
-    began = time.monotonic()
+    ticks = on_ticks(monkeypatch)
+    began = ticks.monotonic()
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=2.5, fresh=fresh)
-    took = time.monotonic() - began
+    took = ticks.monotonic() - began
     assert took <= 2.5 + 0.1, (took, got.facts)
     # ... and the calendar is as it was, or the answer says how it was left
     assert (window.view == "week" and not window.list_open) or "view" in got.aside, (window.view, window.list_open, got)
 
 
 def test_a_look_whose_time_is_over_reads_nothing_more_and_says_so(monkeypatch):
+    ticks = on_ticks(monkeypatch)
     window = Window([MADE], hwnd=5, kind="fields", read_s=0.3)
-    began = time.monotonic()
+    began = ticks.monotonic()
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=0.5)
-    assert time.monotonic() - began <= 0.6 and got.facts["reads"] == 1, got.facts
+    assert ticks.monotonic() - began <= 0.6 and got.facts["reads"] == 1, got.facts
     assert got.state == "unknown" and got.facts.get("out_of_time") is True, got
 
 
-def test_a_view_is_not_changed_without_the_time_to_put_it_back():
+def test_a_view_is_not_changed_without_the_time_to_put_it_back(monkeypatch):
     third = at(DAY, "19:00", "20:00", "Standup")
+    on_ticks(monkeypatch)
     window = Window([OTHER, third], hwnd=5, kind="fields", folds=True, heads=True, day_button=True)
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=0.9)  # putting back has a second at least
     assert got.facts["day_view"] == "no time for it" and "Day" not in window.pressed and window.view == "week", got
@@ -335,6 +339,7 @@ def test_on_a_calendar_slower_than_a_move_may_take_the_look_ends_on_the_asked_we
     asked one. The look waits for a press it has not seen, and brings the calendar back."""
     for name, value in {"MOVE_S": 0.4, "SETTLE_S": 0.05, "READ_GAP_S": 0.02}.items():
         monkeypatch.setattr(cc, name, value)
+    monkeypatch.setitem(globals(), "time", on_ticks(monkeypatch))
     window = Slow([MADE] if there else [OTHER], hwnd=5, kind="fields", delay=0.5)
     week = DAY - timedelta(days=DAY.weekday())
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, seconds=8.0)
@@ -608,13 +613,14 @@ def test_the_click_back_is_kept_while_the_look_is_in_the_view_it_set(clicks_on):
         assert looker.hit(looker.view.next, "click") is True and cc._REQUEST["sent"] == 4
 
 
-def test_a_wait_that_runs_out_of_the_looks_time_ends_as_not_seen():
+def test_a_wait_that_runs_out_of_the_looks_time_ends_as_not_seen(monkeypatch):
     """``until`` is asked "did it show?": with no time for one more reading the answer is no, not an error that
     ends the look before it could say what it had seen (a form that is open after Save, for one)."""
+    ticks = on_ticks(monkeypatch)
     window = Window([MADE], hwnd=5, kind="fields", read_s=0.2)
     looker = looker_on(App(window), seconds=0.5)
-    began = time.monotonic()
-    assert looker.until(lambda: False, 5.0) is False and time.monotonic() - began < 0.6
+    began = ticks.monotonic()
+    assert looker.until(lambda: False, 5.0) is False and ticks.monotonic() - began < 0.6
 
 
 def test_a_turn_away_whose_press_does_nothing_is_not_made_by_the_last_click(clicks_on):

@@ -26,9 +26,8 @@ from voxling.skills import event_form as ef
 from voxling.win import uia
 from voxling.win.uia import PageItems
 
-from tests import test_teams_calendar as teams_stand_in
 from tests.test_calendar_check import Calendar, at
-from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks  # noqa: F401
+from tests.test_teams_calendar import clicks_on, DAY, MADE, NOW, OTHER, TITLE, TODAY, WHEN, App, Desk, Window, fast, looks, on_ticks  # noqa: F401
 
 TEAMS_ID = "app-bar-ef56c0de-36fc-4ef8-b417-3d82ba9d073c"
 ASK = "is the dummy event on my Teams calendar?"
@@ -781,10 +780,11 @@ def test_without_a_turn_there_is_no_second_wait(monkeypatch):
     """A look with too little time for the turn: it waited the second half of ``FRESH_S`` all the same."""
     for name, value in {"FRESH_S": 1.6, "MOVE_S": 1.2, "SETTLE_S": 0.05}.items():  # a move may take longer than is left
         monkeypatch.setattr(cc, name, value)
+    ticks = on_ticks(monkeypatch)
     window = Window([OTHER], hwnd=5, kind="fields", at=DAY)
-    began = time.monotonic()
+    began = ticks.monotonic()
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, fresh=True, seconds=1.0)
-    assert time.monotonic() - began < 0.6 and got.facts["reloads"] == "no time", got
+    assert ticks.monotonic() - began < 0.6 and got.facts["reloads"] == "no time", got
     assert not any("next" in name or "previous" in name for name in window.pressed)  # and no turn without time for it
 
 
@@ -796,9 +796,10 @@ def test_a_day_button_that_does_nothing_costs_a_short_wait_for_each_way(monkeypa
     press = window.press
     window.press = lambda item: True if item.name == "Day" else press(item)
     window.click = lambda hwnd, item: True
-    began = time.monotonic()
+    ticks = on_ticks(monkeypatch)
+    began = ticks.monotonic()
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY)
-    assert got.state == "unknown" and got.facts["day_view"] == "button, no change" and time.monotonic() - began < 0.9, got
+    assert got.state == "unknown" and got.facts["day_view"] == "button, no change" and ticks.monotonic() - began < 0.9, got
 
 
 def test_the_first_wait_after_save_leaves_the_turn_its_time(monkeypatch):
@@ -825,38 +826,6 @@ class Leaves(Window):
         self.showing, self.dead_calendar = False, True
 
 
-class Ticks:
-    """A clock that moves only when the code waits or reads the window: how busy this PC is takes none of a look's
-    time."""
-
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def perf_counter(self) -> float:
-        self.now += 0.0001  # ``cc._pause`` spins on this one
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
-def on_ticks(monkeypatch) -> None:
-    """The look, the form and the stand-in window all go by one ``Ticks``."""
-    ticks = Ticks()
-    for module in (cc, ef, teams_stand_in):
-        monkeypatch.setattr(module, "time", ticks)
-
-    def wait(looker, seconds):
-        if looker.stop is not None and looker.stop.is_set():
-            raise cc._Stopped
-        ticks.sleep(seconds)
-
-    monkeypatch.setattr(cc._Looker, "wait", wait)
-
-
 def test_from_the_chat_the_turn_fits_into_the_first_look(clicks_on, monkeypatch, caplog):
     """The first wait took what the turn needed: an event that only shows once its week is drawn anew was found by
     the third look. Times as in the app, a fifth of them, on a clock of its own (``Ticks``)."""
@@ -877,17 +846,19 @@ def test_from_the_chat_the_turn_fits_into_the_first_look(clicks_on, monkeypatch,
 def test_a_fold_on_the_day_ends_the_first_wait_of_a_look_after_save(monkeypatch):
     """No waiting shows an event that is behind a fold: the Day view at once."""
     monkeypatch.setattr(cc, "FRESH_S", 3.0)
+    ticks = on_ticks(monkeypatch)
     window = Window([OTHER, MADE], hwnd=5, kind="fields", folds=True, heads=True, day_button=True)
-    began = time.monotonic()
+    began = ticks.monotonic()
     got = cc.look(App(window), 5, TITLE, DAY, "19:00", today=TODAY, fresh=True)
-    assert got.state == "found" and time.monotonic() - began < 1.0 and "reloads" not in got.facts, got
+    assert got.state == "found" and ticks.monotonic() - began < 1.0 and "reloads" not in got.facts, got
 
 
 def test_a_new_event_that_shows_behind_another_one_after_the_turn_is_found_in_the_first_look(monkeypatch, caplog):
     """The whole check on the stand-in page, with an earlier run's event at that very time: the new event showed once
     its week was drawn anew, folded behind the other one. The look scrolled through the week all the same, had no
     time left for the Day view, and the make took 23 s and three looks."""
-    window = Window([OTHER], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, shows_on_load=2)
+    on_ticks(monkeypatch)
+    window = Window([OTHER], hwnd=5, kind="fields", folds=True, heads=True, view_list=True, shows_on_load=2, read_s=0.01)
     folded = window._folded
     window._folded = lambda: {} if window.held is not None else folded()  # no "+1 more" for an event that does not show yet
     with caplog.at_level(logging.INFO, logger="voxling"):

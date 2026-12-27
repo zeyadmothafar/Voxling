@@ -67,6 +67,42 @@ def fast(monkeypatch):
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
 
 
+class Ticks:
+    """A clock that moves only when the code waits or reads the window: how busy this PC is takes none of a look's
+    time."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def perf_counter(self) -> float:
+        self.now += 0.0001  # ``cc._pause`` spins on this one
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def on_ticks(monkeypatch) -> Ticks:
+    """The look, the form and this stand-in window all go by one ``Ticks``. A test module with waits of its own puts it
+    in its ``time`` as well. For a look asked for directly: a whole job waits on threads, which this clock does not
+    move."""
+    ticks = Ticks()
+    for module in (cc, ef):
+        monkeypatch.setattr(module, "time", ticks)
+    monkeypatch.setitem(globals(), "time", ticks)
+
+    def wait(looker, seconds):
+        if looker.stop is not None and looker.stop.is_set():
+            raise cc._Stopped
+        ticks.sleep(seconds)
+
+    monkeypatch.setattr(cc._Looker, "wait", wait)
+    return ticks
+
+
 class Window(TeamsWindow):
     """Teams' window, or its page in a browser tab. ``dead_calendar``: the Calendar button takes the press and nothing
     happens; ``new_button``: the calendar's own button for a new event ("" = none); ``read_s``: how long one reading takes;
