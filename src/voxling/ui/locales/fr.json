@@ -885,6 +885,8 @@
   "It starts again on {date}.": "Il repart le {date}.",
   "It took longer than {minutes} minutes, so Voxling stopped it.": "Cela a pris plus de {minutes} minutes, alors Voxling l'a arrêté.",
   "It used the model {model}: the one it was set to isn't open to your account.": "Il a utilisé le modèle {model} : celui qui était réglé n'est pas ouvert à votre compte.",
+  "It was saved as {file} in {folder}.": "Enregistré sous le nom {file} dans {folder}.",
+  "It was saved in {folder}, not in {asked}.": "Enregistré dans {folder}, et non dans {asked}.",
   "It went under {chart}, so the charts don't overlap.": "Il a été placé sous {chart}, pour que les graphiques ne se chevauchent pas.",
   "It works.": "Ça fonctionne.",
   "It works. It answered in {ms} ms.": "Ça marche. Réponse en {ms} ms.",

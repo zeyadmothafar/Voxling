@@ -913,6 +913,8 @@
   "It starts again on {date}.": "يبدأ من جديد في {date}.",
   "It took longer than {minutes} minutes, so Voxling stopped it.": "استغرق أكثر من {minutes} دقيقة، لذلك أوقفه فوكسلينغ.",
   "It used the model {model}: the one it was set to isn't open to your account.": "استخدم النموذج {model}: فالنموذج المضبوط عليه غير متاح لحسابك.",
+  "It was saved as {file} in {folder}.": "حُفظ باسم {file} في {folder}.",
+  "It was saved in {folder}, not in {asked}.": "حُفظ في {folder}، وليس في {asked}.",
   "It went under {chart}, so the charts don't overlap.": "وُضع تحت {chart} حتى لا تتداخل المخططات.",
   "It works.": "المفتاح يعمل.",
   "It works. It answered in {ms} ms.": "يعمل. أجاب خلال {ms} مللي ثانية.",

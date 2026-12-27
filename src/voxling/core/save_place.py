@@ -15,7 +15,9 @@ A job (one user request: ``DraftTracker.save``) decides its folder once, and it 
    question, the model asks once, and the next call uses the answer;
 4. otherwise the folder from the settings.
 
-Every later file of the same job goes to the same folder, so a five-picture deck asks once. A file that
+Every later file of the same job goes to the same folder, so a five-picture deck asks once. One exception: a call
+that names a folder the user's own words name is used as given, whatever an earlier file settled ("in my Documents,
+Voxling demo folder": pictures went to Documents first, and the deck must still reach Voxling demo). A file that
 already exists is never replaced silently: the new one gets " (2)" (Office saves over an existing file the
 model named still ask, as before). Windows, program and other users' folders are refused with a plain
 sentence.
@@ -40,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
-from .text import N_, fmt
+from .text import N_, fmt, join
 
 log = logging.getLogger("voxling.save_place")
 
@@ -96,13 +98,15 @@ class Place:
     kind: ``default`` (the Voxling folder, "wherever you like"), ``known`` (``value`` = Desktop, Documents,
     Downloads, Pictures, Music or Videos), ``path`` (a folder written out), ``same_as`` (``value`` = excel,
     word, powerpoint, pdf or "" for "the same folder as that file"), ``here`` (the folder open in File
-    Explorer), ``named`` (``value`` = a folder's name, ``drive`` = its drive letter or ""), ``elsewhere``
+    Explorer), ``named`` (``value`` = a folder's name, ``drive`` = its drive letter or "", ``inside`` = the known
+    folder it is in: "in my Documents, Work folder", "Documents\\Work"), ``elsewhere``
     ("somewhere else": Voxling still needs the folder), ``none`` (``NO_FILE``: "don't save it").
     """
 
     kind: str
     value: str = ""
     drive: str = ""
+    inside: str = ""
 
 
 _KNOWN_WORDS: dict[str, tuple[str, ...]] = {
@@ -275,9 +279,9 @@ _NEXT_RE = re.compile(  # "next to the Excel file": only as an answer ("next to 
     r"([^.,;!?]{1,60})")
 _NAMED_RES = (
     # "the Projects folder on D", "my School folder"
-    re.compile(r"(?:the |my |a |your )?([\w][\w .&'-]{0,40}?)\s+(?:folder|directory)(?:\s+" + _DRIVE + r")?"),
+    re.compile(r"(?:the |my |a |your )?([\w][\w .&'-]{0,40}?)\s+(?:sub-?)?(?:folder|directory)(?:\s+" + _DRIVE + r")?"),
     # "the folder Projects on D", "folder called Projects", "مجلد المشاريع على القرص D", "la carpeta Proyectos en D"
-    re.compile(r"(?:(?:the|a|my|el|la|mi|le|mon|de|het|mijn)\s+)?" + _FOLDER_WORD +
+    re.compile(r"(?:(?:the|a|my|el|la|mi|le|mon|de|het|mijn)\s+)?(?<!sub)(?<!sub-)" + _FOLDER_WORD +
                r"\s+(?:called |named |llamada |llamado |nomme |appele |genaamd |اسمه |باسم |يسمي )?"
                r"[\"']?([\w][\w .&'-]{0,40}?)[\"']?"
                r"(?:\s+" + _DRIVE + r"|(?=$|[.,;!?]|\s+(?:and|then|y|et|en|و)\s))"),
@@ -290,6 +294,52 @@ _NOT_NAMES = {fold(w) for w in (
     "dezelfde", "huidige", "save", "it", "files", "file", "on", "in", "at", "to", "op", "en", "sur", "dans", "a",
     "naar", "في", "علي", "الى", "el", "la", "le", "de", "het",
 )}
+
+
+_KNOWN_ANY = "(?:" + "|".join(re.escape(w) for w in sorted(_KNOWN_LOOKUP, key=len, reverse=True)) + ")"
+_OF = r"(?:of|de|del|du|des|van|من)"
+# "in my Documents, |Voxling demo folder", "in Documents in the folder called |Work": the end of the text before a name
+_KNOWN_BEFORE = re.compile(
+    r"(?<!\w)" + _PREP + r"\s*" + _ARTICLE + "(" + _KNOWN_ANY + r")(?:\s+" + _FOLDER_WORD + r")?\s*[,،:]?\s*"
+    r"(?:" + _PREP + r"\s+)?" + _ARTICLE + r"(?:" + _FOLDER_WORD +
+    r"\s+(?:called |named |llamada |llamado |nomme |appele |genaamd |اسمه |باسم |يسمي )?)?[\"']?$")
+# "the Voxling demo folder| in my Documents": the start of the text after it
+_KNOWN_AFTER = re.compile(r"^[\"']?\s*,?\s*(?:" + _PREP + "|" + _OF + r")\s*" + _ARTICLE + "(" + _KNOWN_ANY + r")(?!\w)")
+_KNOWN_TAIL = re.compile(r"^(.+?)\s+(?:" + _PREP + "|" + _OF + r")\s*" + _ARTICLE + "(" + _KNOWN_ANY + r")$")
+# "the notes from the Cats folder on the desktop": where something comes from, not where it goes
+_COMES_FROM = re.compile(r"(?<!\w)(?:from|desde|depuis|vanuit|uit|من)\s+" + _ARTICLE + r"(?:" + _FOLDER_WORD + r"\s+)?$")
+# "save it in Documents\\Voxling demo", "to Documents > Work > 2026"
+_KNOWN_PATH = re.compile(r"(?<![\w\\/])(" + _KNOWN_ANY + r")(?:\s+folder)?\s*[\\/>]\s*([^\"<|?*:,;!\n،؛؟]+)")
+_NAME_ENDS = re.compile(r"\s+(?:as|under|called|named|with|como|llamad[oa]|sous|comme|als|genaamd|باسم)\s.*$")
+_OWN_FOLDER = {fold(w) for w in ("voxling", "voxling's", "vayke", "vayke's", "فوكسلينغ", "فايك")}
+
+
+def _inside_of(t: str, start: int, end: int) -> str:
+    """The known folder that the folder named at ``t[start:end]`` (its folder word included) is said to be in, or ""."""
+    before = _KNOWN_BEFORE.search(t[:start])
+    if before:
+        return _KNOWN_LOOKUP[before.group(1)]
+    after = _KNOWN_AFTER.match(t[end:])
+    return _KNOWN_LOOKUP[after.group(1)] if after and not _COMES_FROM.search(t[:start]) else ""
+
+
+def _spelled(name: str, original: str) -> str:
+    """``name`` (folded) as the user wrote it."""
+    m = re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", original, re.IGNORECASE)
+    return m.group(0) if m else name
+
+
+def _known_paths(t: str, original: str) -> list[Place]:
+    """Folders written as a path from a known one: "Documents\\Voxling demo", "Documents/Work/2026"."""
+    out: list[Place] = []
+    for m in _KNOWN_PATH.finditer(t):
+        rest = re.sub(r"\.(?=\s|$).*$", "", _PATH_TAIL.sub("", m.group(2))).strip(" '\"")
+        parts = [p.strip() for p in re.split(r"[\\/>]+", rest) if p.strip()]
+        if parts and re.search(r"\.[a-z][a-z0-9]{1,4}$", parts[-1]):
+            parts.pop()  # "Documents\Work\plan.docx": the file's own name
+        if parts and fold(parts[0]) not in _KNOWN_LOOKUP:  # "in pictures/photos" is two words for one folder
+            out.append(Place("named", "\\".join(_spelled(p, original) for p in parts), inside=_KNOWN_LOOKUP[m.group(1)]))
+    return out
 
 
 def _named_value(raw: str) -> str:
@@ -356,28 +406,57 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
     same = _SAME_RE.search(t) or (_NEXT_RE.search(t) if answer else None)
     if same:
         add(Place("same_as", _app_of(same.group(1))))
-    for name in _known_in(t, bare=False):
-        add(Place("known", name))
+    known = _known_in(t, bare=False)
+    within: list[Place] = []  # folders said to be in a known one: one place, not two
+    said_in = r"(?:^|(?<!\w)(?:to|in|into|as|under|at|save|store|put|في|الي|علي|en|a|como|dans|sous|vers|op|naar|als))\s*" \
+        + _ARTICLE + "$"
+    for m, place in ((m, p) for m in _KNOWN_PATH.finditer(t) for p in _known_paths(m.group(0), original)[:1]):
+        if re.search(said_in, t[:m.start()]) and place not in within:
+            within.append(place)
+    named: list[Place] = []
     for rx in _NAMED_RES:
         for m in rx.finditer(t):
-            name = _named_value(m.group(1))
+            raw, tail = m.group(1), _KNOWN_TAIL.match(m.group(1).strip(" '\""))
+            if tail and not _COMES_FROM.search(t[:m.start()]):  # "dossier Travail dans mes documents"
+                name = _named_value(tail.group(1))
+                if name and fold(name) not in _NOT_NAMES - _OWN_FOLDER and fold(name) not in _KNOWN_LOOKUP \
+                        and len(name.split()) <= 4:
+                    within.append(Place("named", _spelled(name, original), inside=_KNOWN_LOOKUP[tail.group(2)]))
+                    continue
+            name = _named_value(raw)
+            inside = _inside_of(t, t.rfind(name, 0, m.end(1)), m.end()) if name and not (
+                m.lastindex and m.lastindex >= 2 and m.group(2)) else ""
+            if inside and fold(name) in _OWN_FOLDER:  # "in my Documents, Voxling folder"
+                within.append(Place("named", _spelled(name, original), inside=inside))
+                continue
             drive = (m.group(2) or "").upper() if m.lastindex and m.lastindex >= 2 else ""
             if not name or fold(name) in _NOT_NAMES or fold(name) in _KNOWN_LOOKUP or _app_of(name) and same:
                 continue
             if len(name.split()) > 4 or fold(name.split()[-1]) in _NOT_NAMES:
                 continue  # "create a folder ...": "a" is no folder's name
-            spelled = re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", original, re.IGNORECASE)
-            add(Place("named", spelled.group(0) if spelled else name, drive))
+            if inside:
+                within.append(Place("named", _spelled(name, original), inside=inside))
+            else:
+                named.append(Place("named", _spelled(name, original), drive))
+    for place in within:
+        add(place)
+    for name in known:
+        if not any(p.inside == name for p in within):
+            add(Place("known", name))
+    for place in named:
+        add(place)
     if _find(t, _HERE_PHRASES) and (answer or re.search(r"(?<!\w)(?:save|put|keep|store|احفظ|حط|ضع|guarda|"
                                                          r"pon|enregistre|mets|range|sla|zet|bewaar)\b.*"
                                                          r"(?<!\w)(?:here|this folder|هنا|هذا المجلد|aqui|"
                                                          r"esta carpeta|ici|ce dossier|hier|deze map)(?!\w)", t)):
         add(Place("here"))
-    if _find(t, _DEFAULT_PHRASES if answer else _DEFAULT_IN_REQUEST):
+    if _find(t, _DEFAULT_PHRASES if answer else _DEFAULT_IN_REQUEST) and not any(
+            fold(p.value) in _OWN_FOLDER for p in within):
         add(Place("default"))
     if answer:
         for name in _known_in(t, bare=True):
-            add(Place("known", name))
+            if not any(p.inside == name for p in within):
+                add(Place("known", name))
         if _find(t, _ELSEWHERE_PHRASES) and not out:
             add(Place("elsewhere"))
         if not out:
@@ -439,7 +518,17 @@ def later_place(line: str) -> Place | None:
         if places[0].kind == NO_FILE or _PUTS.search(t) or (
                 not _ALREADY_THERE.search(t) and (asks_to_save(part) or len(t.split()) <= PLACE_WORDS)):
             found = places[0]  # the last one said counts
-    return found
+    return in_full(found, line)
+
+
+def in_full(place: Place | None, line: str) -> Place | None:
+    """``place``, read from one part of ``line``, with the folder it is in when the whole line says so: a comma parts
+    "in my Documents, Voxling demo folder"."""
+    if place is not None and not place.inside:
+        for p in understand(line):
+            if p.inside and (place == Place("known", p.inside) or place.kind == "named" and fold(place.value) == fold(p.value)):
+                return p
+    return place
 
 
 _TYPED_ANSWER = re.compile(r'\(You asked: ".*?" The user answered: "(.*)"\)\s*$', re.DOTALL)
@@ -463,6 +552,10 @@ class SaveJob:
     declined: int = 0  # times the user said "don't save it" to a file that can only be made as a file
     question: str = ""  # the question Voxling asked last
     said: bool = False  # the user's own words chose ``folder`` (not the folder from Settings)
+    named: list[Path] = field(default_factory=list)  # the folders the user's words name, once ``folder`` is settled
+    unfound: list[Place] = field(default_factory=list)  # places they name that Voxling could not find
+    words: str = ""  # the line that chose the place, when it came after the request ("" = the request itself)
+    given: dict[str, str] = field(default_factory=dict)  # a settled path -> the other path its call gave
     _places: list[Place] | None = None
 
     @property
@@ -502,12 +595,14 @@ class SaveJob:
         if place is None:
             return
         self.folder, self.heard, self.asked, self.said = None, place, False, False
+        self.words = line
         self.unanswered = self.declined = 0
 
     def again(self) -> "SaveJob":
         """The same request once more ("try again" after it seemed finished): what was settled for it holds."""
         return SaveJob(self.request, folder=self.folder, heard=self.heard, sources=list(self.sources),
-                       office_folders=dict(self.office_folders), declined=self.declined, said=self.said)
+                       office_folders=dict(self.office_folders), declined=self.declined, said=self.said,
+                       named=list(self.named), unfound=list(self.unfound), words=self.words)
 
     def places(self) -> list[Place]:
         """What the request said about where to save (a typed answer to the question counts)."""
@@ -531,8 +626,14 @@ class SaveJob:
         place = answer_of(text)
         if place is None:
             return False
-        self.heard = place
+        self.heard, self.words = place, text
         return True
+
+    def speaks_of(self, name: str) -> bool:
+        """Do the words that chose the place name a folder called ``name``?"""
+        typed = _TYPED_ANSWER.search(self.request or "")
+        said = fold(self.words or f"{self._own_words()} {typed.group(1) if typed else ''}")
+        return bool(fold(name)) and bool(re.search(r"(?<!\w)" + re.escape(fold(name)) + r"(?!\w)", said))
 
     def note_source(self, path: Any) -> None:
         try:
@@ -700,10 +801,28 @@ _SEARCH_BUDGET_S = 2.0
 DRIVE_ROOT: Callable[[str], Path] = lambda drive: Path(f"{drive}:\\")  # tests replace this
 
 
-def _named(name: str, drive: str, ctx: Any) -> Path:
-    """The user's folder called ``name`` (on ``drive``): a direct child first, then one level deeper."""
+def _inside(place: Place, ctx: Any, settings: Any) -> Path:
+    """The folder ``place.value`` in the known folder ``place.inside``; never another one of that name elsewhere."""
+    base = folder = Path(ctx.known_folder(place.inside))
+    for part in place.value.split("\\"):
+        try:
+            folder = _named(part, "", ctx, base=folder)
+        except NeedPlace:
+            short = _NAME_ENDS.sub("", part)  # "Documents/Work as Plan": the folder is Work
+            if short == part:
+                if fold(part) in _OWN_FOLDER and _within(default_folder(settings, ctx), base):
+                    return default_folder(settings, ctx)  # not made yet
+                raise
+            folder = _named(short, "", ctx, base=folder)
+    return folder
+
+
+def _named(name: str, drive: str, ctx: Any, *, base: Path | None = None) -> Path:
+    """The user's folder called ``name`` (on ``drive``, or in ``base``): a direct child first, then one level deeper."""
     want = fold(name)
-    if drive:
+    if base is not None:
+        roots = [base]
+    elif drive:
         roots = [DRIVE_ROOT(drive)]
     else:
         roots = []
@@ -766,7 +885,7 @@ def folder_for(place: Place, job: SaveJob, ctx: Any, settings: Any) -> Path:
             raise NeedPlace(WHICH_FOLDER)
         folder = Path(current)
     elif place.kind == "named":
-        folder = _named(place.value, place.drive, ctx)
+        folder = _inside(place, ctx, settings) if place.inside else _named(place.value, place.drive, ctx)
     else:
         raise NeedPlace(WHICH_FOLDER)
     check_folder(folder, ctx)
@@ -789,9 +908,40 @@ def _ask(job: SaveJob, question: str) -> NeedPlace:
     return NeedPlace(question)
 
 
+def _user_named(job: SaveJob, folder: Path, ctx: Any) -> bool:
+    """Do the user's own words name ``folder``, the one a call gave? Yes for a place they name, for a folder there is
+    inside such a place that their words name too ("in Documents in Voxling demo"), and for one Voxling could not find
+    by the name they gave."""
+    have, maybe = fold(folder.name), False
+    for p in job.unfound:
+        if p.kind != "named":
+            continue
+        root = Path(ctx.known_folder(p.inside)) if p.inside else None
+        there = root is None or _within(folder, root) or _within(folder, root.resolve())
+        want = fold(_NAME_ENDS.sub("", p.value.split("\\")[-1]))
+        if have == want and not there:
+            return False  # one of that name, in another place than they said
+        if there and (have == want or folder.is_dir() and re.search(r"(?<!\w)" + re.escape(want) + r"(?!\w)", have)):
+            maybe = True  # to be made, or there under a longer name ("the demo folder": Voxling demo)
+    if maybe:
+        return True
+    for base in job.named:
+        if _key(base) == _key(folder):
+            return True
+        root = next((r for r in (base, base.resolve()) if _within(folder, r)), None)
+        if root is not None and folder.is_dir() and all(
+                job.speaks_of(p) for p in Path(_key(folder)).relative_to(_key(root)).parts):
+            return True
+    return False
+
+
 def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | None, *, ask: bool) -> Path:
     """The job's folder, deciding it now when it is not settled yet (see the module docstring)."""
     if job.folder is not None:
+        if model_folder is not None and _key(model_folder) != _key(job.folder) and _user_named(job, model_folder, ctx):
+            # An earlier file of this request settled another folder; this call names one the user named: as given.
+            check_folder(model_folder, ctx)
+            job.folder = model_folder
         return job.folder
     if job.heard is not None and job.heard.kind == NO_FILE:
         job.heard, job.asked = None, False
@@ -803,6 +953,10 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
         except NeedPlace as exc:
             raise _ask(job, exc.question) from None
         job.asked, job.said = False, True
+        job.named, job.unfound = [job.folder], []
+        if model_folder is not None and _user_named(job, model_folder, ctx):
+            check_folder(model_folder, ctx)
+            job.folder = model_folder
         return job.folder
     elif job.waiting:
         # Called again while the question is still unanswered: nothing new from the user, so no new question
@@ -817,15 +971,26 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
         raise _ask(job, MUST_SAVE)
     places = [p for p in places if p.kind != NO_FILE]
     resolved: list[Path] = []
+    unfound: list[Place] = []
+    lost = ""  # the question about a folder that is not in the one the user named with it
     for place in places:
         try:
             folder = folder_for(place, job, ctx, settings)
         except NeedPlace as exc:
             if len(places) == 1 and model_folder is None:
                 raise _ask(job, exc.question) from None
+            unfound.append(place)
+            lost = lost or (exc.question if place.inside else "")
             continue
         if all(_key(folder) != _key(f) for f in resolved):
             resolved.append(folder)
+    job.named, job.unfound = resolved, unfound
+    if model_folder is not None and _user_named(job, model_folder, ctx):
+        check_folder(model_folder, ctx)
+        job.folder, job.said = model_folder, True
+        return job.folder
+    if lost:
+        raise _ask(job, lost)  # never another folder instead, and never the one around it
     if len(resolved) == 1:
         job.folder, job.said = resolved[0], True
         return job.folder
@@ -1032,7 +1197,29 @@ async def settle(name: str, args: dict, ctx: Any, *, settings: Any, mode: str) -
             pass  # the skill reports a folder it cannot use
     out = dict(args)
     out[saver.key] = str(target)
+    given = _given(ctx, args.get(saver.key), target, folder)
+    job.given.pop(_key(target), None)
+    if given is not None:
+        job.given[_key(target)] = str(given)
+        log.info("the file goes somewhere else than the call said")
     return out, None
+
+
+def _given(ctx: Any, raw: Any, target: Path, folder: Path) -> Path | None:
+    """The path the call gave, when the file goes somewhere else: another folder, or another name (" (2)")."""
+    text = str(raw or "").strip().strip("\"'")
+    if not text:
+        return None
+    parent, name = ntpath.split(text)
+    if target == folder:  # the skill names the files: only the folder counts
+        parent, name = (parent, "") if PureWindowsPath(name).suffix else (text, "")
+    try:
+        asked = Path(ctx.resolve_path(parent)) if parent else folder
+    except (ValueError, OSError):
+        return None
+    if name and name.casefold() not in (target.name.casefold(), target.stem.casefold()):
+        return asked / name
+    return (asked / target.name if name else asked) if _key(asked) != _key(folder) else None
 
 
 def note_result(name: str, args: Any, out: dict) -> None:
@@ -1060,3 +1247,79 @@ def saved_where(name: str, out: dict) -> str:
     value = data.get("path")
     return value if isinstance(value, str) else ""
 
+
+def asked_instead(args: Any, where: str) -> str:
+    """The path the call gave for the file now at ``where``, when it is another one ("" when it went where it said)."""
+    job = current_job()
+    if job is None or not where or not isinstance(args, dict):
+        return ""
+    return job.given.pop(_key(str(args.get("path") or "")), "") if args.get("path") else ""
+
+
+# =========================================================================== the place in the closing sentence
+
+
+def _folder_of(path: str) -> PureWindowsPath:
+    p = PureWindowsPath(path)
+    return p.parent if re.search(r"\.[a-z][a-z0-9]{1,4}$", p.name, re.IGNORECASE) else p
+
+
+def _shown(folder: PureWindowsPath, home: Any = None) -> str:
+    """``folder`` as people say it: "Documents\\Work", without the path to their own profile."""
+    root = PureWindowsPath(str(home or os.environ.get("USERPROFILE") or Path.home()))
+    try:
+        return str(folder.relative_to(root)) if folder != root else str(folder)
+    except ValueError:
+        return str(folder)
+
+
+def _spellings(folder: PureWindowsPath) -> list[str]:
+    """Patterns for ``folder`` in a sentence: the whole path, then its last parts, down to its own name."""
+    parts = [p.strip("\\/") for p in folder.parts]
+    return [r"\s*[\\/>]\s*".join(re.escape(p) for p in parts[i:]) for i in range(len(parts)) if all(parts[i:])]
+
+
+def note_place(elsewhere: list[tuple[str, str]], out: Any) -> None:
+    """Keep where a call's file went when that is not where the call said (``data.asked_path``), for ``true_place``."""
+    data = out.get("data") if isinstance(out, dict) and out.get("ok") else None
+    if not isinstance(data, dict) or not isinstance(data.get("saved_to"), str):
+        return
+    where, asked = data["saved_to"], str(data.get("asked_path") or "")
+    elsewhere[:] = [(a, w) for a, w in elsewhere if _key(a) != _key(where)]  # saved there after all
+    if asked and (asked, where) not in elsewhere:
+        elsewhere.append((asked, where))
+
+
+def true_place(text: str, elsewhere: list[tuple[str, str]], home: Any = None) -> str:
+    """The closing sentence with the places the files are really in. A model may write it together with the call that
+    saves, before it knows the result: 27 Dec 2026, "saved in Documents\\Voxling demo" for a deck in Documents. A folder
+    written out is put right, and a sentence that speaks of the wrong place or name gets the true one after it."""
+    out = str(text or "")
+    notes: list[tuple[str, dict[str, str]]] = []
+    for asked, where in elsewhere:
+        wrong, right = _folder_of(asked), _folder_of(where)
+        if _key(str(wrong)) != _key(str(right)):
+            bad, good = _spellings(wrong), _spellings(right)
+            ways = sorted([(p, False) for p in bad] + [(p, True) for p in good if p not in bad], key=lambda x: -len(x[0]))
+            rx = re.compile(r"(?<!\w)(?:" + "|".join(f"({p})" for p, _good in ways) + r")(?!\w)", re.IGNORECASE)
+            hits = [ways[m.lastindex - 1][1] for m in rx.finditer(out)]
+            if False not in hits:
+                continue
+            if True not in hits:
+                out = rx.sub(lambda m: _shown(right, home) if re.search(r"[\\/>]", m.group(0)) else m.group(0), out)
+            note = (IN_FOLDER, {"folder": _shown(right, home), "asked": _shown(wrong, home)})
+        else:
+            old, new = PureWindowsPath(asked).stem, PureWindowsPath(where)
+            if new.stem.casefold() in out.casefold() or not re.search(
+                    r"(?<!\w)" + re.escape(old) + r"(?!\w)", out, re.IGNORECASE):
+                continue
+            note = (AS_FILE, {"file": new.name, "folder": _shown(right, home)})
+        if note not in notes:
+            notes.append(note)
+    if not notes:
+        return text
+    return join(*([out] if out.strip() else []), *(fmt(template, **values) for template, values in notes))
+
+
+IN_FOLDER = N_("It was saved in {folder}, not in {asked}.")  # tr: after what Voxling did; {folder} and {asked} are folders, such as Documents\Work
+AS_FILE = N_("It was saved as {file} in {folder}.")  # tr: after what Voxling did; {file} is a file name, {folder} a folder

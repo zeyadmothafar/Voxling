@@ -11,6 +11,17 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A folder you name inside another is the folder used.** "In my Documents,
+  Voxling demo folder" was read as two places. When something else of the same
+  request was saved first, such as the pictures for a presentation, everything
+  went to Documents. It is now one place, for every kind of file, and a folder
+  that is not there is asked about.
+- **The closing sentence says where a file really is.** It could name the folder
+  that was asked for while the file was somewhere else. It is now compared with
+  where the file was saved, and says so plainly when the two differ.
+
 ## [0.6.4] - 2026-12-27
 
 ### Added

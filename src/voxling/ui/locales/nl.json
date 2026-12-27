@@ -885,6 +885,8 @@
   "It starts again on {date}.": "Het begint opnieuw op {date}.",
   "It took longer than {minutes} minutes, so Voxling stopped it.": "Het duurde langer dan {minutes} minuten, dus Voxling heeft het gestopt.",
   "It used the model {model}: the one it was set to isn't open to your account.": "Het gebruikte het model {model}: het ingestelde model is niet beschikbaar voor je account.",
+  "It was saved as {file} in {folder}.": "Opgeslagen als {file} in {folder}.",
+  "It was saved in {folder}, not in {asked}.": "Opgeslagen in {folder}, niet in {asked}.",
   "It went under {chart}, so the charts don't overlap.": "Hij staat nu onder {chart}, zodat de grafieken elkaar niet overlappen.",
   "It works.": "Het werkt.",
   "It works. It answered in {ms} ms.": "Het werkt. Antwoord in {ms} ms.",

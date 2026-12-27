@@ -1651,7 +1651,7 @@ def place_in_answer(answer: str) -> Any:
             continue
         places = [p for p in save_place.understand(part) if p.kind != save_place.NO_FILE]
         if places:
-            found = places[0]  # the last part that names one counts
+            found = save_place.in_full(places[0], answer)  # the last part that names one counts
             continue
         if len(rest.split()) > ONLY_PLACE_WORDS:
             continue

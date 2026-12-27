@@ -13,6 +13,28 @@ updated.
 
 ---
 
+## 2026-12-27: A presentation saved in Documents instead of the folder asked for, and said to be in that folder
+Status: Fixed on its branch, not merged yet. Tested with fake Office apps; not tried with the real PowerPoint.
+
+**Seen.** "Make a five-slide presentation ... with a generated picture on every slide. Save it as Electric cars with pictures in my
+Documents, Voxling demo folder": the presentation was saved in Documents. The closing sentence said it was in Documents\Voxling demo, and
+the result was marked checked. The night before, a request without pictures saved in the right folder.
+
+**Why.** PowerPoint did what it was told. Voxling reads the place from the user's words and keeps one folder for the whole request. It read
+two places here, Documents and Voxling demo. With no other hint it took the first, and the pictures, saved first without a folder of their
+own, settled the request on Documents. The presentation came with the right path, and that path was then changed to Documents. Without
+pictures the presentation is the first file, and its own path decides. Every saving skill goes through this, so Word, Excel, pictures and
+text files could go wrong the same way. A place written as `Documents\Voxling demo` was read as Documents alone.
+The sentence was wrong for another reason: the model wrote it in the same reply as the save, before the result came. The check only looked
+at whether the file was written where the save went, and nothing compared the sentence with that place.
+
+**Changed.** A folder said to be inside Documents, the desktop and so on is one place, in all five languages and when written as a path. When
+it is not there Voxling asks, and never takes the folder around it. A save whose path names a folder the user's words name is used as given,
+whatever an earlier file settled. The model's own idea of a folder still never wins over the user's words. When a file goes somewhere else
+than the step said, the result says so, the receipt names the true path, and the closing sentence is put right: "It was saved in Documents,
+not in ...". The same holds for a file that got " (2)" after its name, and for a job in a voice conversation. Tests:
+`tests/test_save_named_folder.py`.
+
 ## 2026-12-27: A cancelled plan still said "Resets on ..."
 Status: Fixed, merged for 0.6.4. Checked with a real cancelled plan on 27 December 2026: the page named the day and time it ends.
 
