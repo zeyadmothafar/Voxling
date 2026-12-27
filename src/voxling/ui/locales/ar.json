@@ -2572,6 +2572,7 @@
   "Voxling ran into a problem": "واجه فوكسلينغ مشكلة",
   "Voxling reached your daily spending limit of {limit}, so it does not start anything paid.": "بلغ فوكسلينغ حد الإنفاق اليومي البالغ {limit}، لذا لا يبدأ أي شيء مدفوع.",
   "Voxling reached your monthly spending limit of {limit}, so it does not start anything paid.": "بلغ فوكسلينغ حد الإنفاق الشهري البالغ {limit}، لذا لا يبدأ أي شيء مدفوع.",
+  "Voxling reads only the tabs it opened for this. To have it read yours, say \"my open tabs\".": "يقرأ فوكسلينغ فقط علامات التبويب التي فتحها لهذه المهمة. ليقرأ علاماتك أنت، قل «التبويبات المفتوحة عندي».",
   "Voxling removes its own voice from what your microphone hears, so you can talk over it.": "يزيل فوكسلينغ صوته مما يسمعه الميكروفون، فتستطيع أن تتكلم وهو يتكلم.",
   "Voxling runs a check after a command only when the check just reads (such as Test-Path or Get-ChildItem), so it will not run this one.": "لا يشغّل فوكسلينغ فحصًا بعد أمر إلا إذا كان الفحص يقرأ فقط (مثل Test-Path أو Get-ChildItem)، لذا لن يشغّل هذا الفحص.",
   "Voxling runs it hidden when you ask it something, and reads you its answer. Your question goes to {app}'s own service, with your account there.": "يشغّله فوكسلينغ في الخلفية عندما تسأله شيئًا، ويقرأ لك إجابته. يذهب سؤالك إلى خدمة {app} نفسها، بحسابك هناك.",

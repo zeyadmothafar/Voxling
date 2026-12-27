@@ -1,6 +1,6 @@
 """``web.read``: the main text of several web pages in one call.
 
-Pages are given as addresses (``urls``) or as "the open tabs" of the user's browser (``tabs``). Each page comes
+Pages are given as addresses (``urls``) or as "the tabs" (``tabs``): the ones this job opened. Each page comes
 back as its title, its site (host) and its main text, cleaned of menus, adverts, cookie banners and comments,
 capped at ``page_chars`` (about 8,000 characters; ``cut`` says when it was shortened). A job such as "summarise
 these five articles" is one call here instead of select-all, copy and a clipboard question for every page.
@@ -16,10 +16,16 @@ How a page is read:
    the page's UI Automation document (Text pattern). No key is pressed and nothing is copied, and the site is
    not asked again. A refused page that is not open in a tab is reported as not read; it is never retried.
 
-Tabs are listed through UI Automation (``list_tabs``): the tab strip's names, and each tab's address from the
+Which tabs may be looked at is decided first (``web_tabs.Reach``): the ones this conversation opened, or the user's
+own when their words are about their open tabs ("summarise my open tabs"), or the tab in front ("this page"). No other
+tab is selected or read, also when a page given by its address could not be fetched. A tab of the job that shows
+something else by now is left alone, and the result says so.
+
+Tabs are listed through UI Automation (``list_tabs``): the tab strip's names, and each such tab's address from the
 address bar (a tab that is not in front is selected for a moment, then the tab that was in front is selected
-again). The browser's own pages (new tab, settings) are left out, and so are mail, calendar and other signed-in
-sites (``browsers.SIGNED_IN_SITES``) and pages on this PC or the local network: those are read only when named.
+again); before a tab's text is read, the address bar must still show that address. The browser's own pages (new
+tab, settings) are left out, and so are mail, calendar and other signed-in sites (``browsers.SIGNED_IN_SITES``) and
+pages on this PC or the local network: those are read only when named.
 
 A page that sends the browser on with a ``<meta http-equiv="refresh">`` or a one-line script
 (``location.replace(...)``, as news aggregators' "read" links do) is followed there, like an HTTP redirect.
@@ -54,7 +60,7 @@ from urllib.parse import urljoin, urlsplit
 from voxling.core import access, net_guard, private
 from voxling.core.text import N_
 
-from . import app_rules, browsers
+from . import app_rules, browsers, web_tabs
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import Refused, is_local_address, normalize_url, stays_here
 
@@ -71,6 +77,7 @@ MAX_BYTES = 4_000_000  # of one page's HTML
 MAX_REDIRECTS = 6
 MIN_TEXT = 200  # less readable text than this: a sign-in, consent or empty page
 TAB_WAIT_S = 0.15  # after selecting a tab, before its address bar is read
+TAB_SHOWS_S = 1.0  # how long a selected tab may take to show its address before its text is read
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/131.0.0.0 Safari/537.36")
 HEADERS = {
@@ -94,6 +101,7 @@ LOCAL_NAME = ("its name leads to an address on this PC or the local network, so 
 
 NOTHING_TO_READ = N_("Say which pages to read: their addresses, or the tabs that are open.")  # tr: why a step did not work
 NO_TABS = N_("No browser tabs with web pages are open.")  # tr: why a step did not work
+NO_JOB_TABS = N_("Voxling reads only the tabs it opened for this. To have it read yours, say \"my open tabs\".")  # tr: why a step did not work
 NONE_READ = N_("Voxling could not read any of those pages.")  # tr: why a step did not work
 NO_SECTION = N_("That page has no section by that name.")  # tr: why a step did not work
 
@@ -713,6 +721,8 @@ class OpenTab:
     front: bool = False  # the tab in front in its window
     element: Any = field(default=None, repr=False)
     back: Any = field(default=None, repr=False)  # the tab that was in front in its window, to select again
+    mark: web_tabs.Mark | None = None  # which tab it is, whatever page it shows (None: unknown)
+    seen: bool = True  # its address was looked at (False: not one this job may visit)
 
 
 def _uia() -> Any:
@@ -779,10 +789,26 @@ def _select(uia: Any, element: Any) -> bool:
     return False
 
 
-def list_tabs(uia: Any) -> list[OpenTab]:
+def _mark(uia: Any, hwnd: int, element: Any) -> web_tabs.Mark | None:
+    read = getattr(uia, "element_id", None)
+    found = tuple(read(element) or ()) if callable(read) else ()
+    return (hwnd, found) if found else None
+
+
+def _front_place(uia: Any, hwnd: int, count: int) -> int:
+    """Which of a window's ``count`` tabs says it is in front, for a window whose title names none of them; -1: unknown."""
+    try:
+        place, tabs = uia.browser_tab_front(hwnd)
+        return place if tabs == count else -1
+    except Exception:  # noqa: BLE001 - it can't be told
+        return -1
+
+
+def list_tabs(uia: Any, reach: web_tabs.Reach | None = None) -> list[OpenTab]:
     """Every tab of every browser window, with its address. Selecting a tab that is not in front is the only way
-    UI Automation shows its address; the tab that was in front is selected again afterwards."""
-    tabs: list[OpenTab] = []
+    UI Automation shows its address; the tab that was in front is selected again afterwards. With ``reach``, only the
+    tabs it allows are selected: every other one but the tab in front has no address and ``seen`` False."""
+    strips: list[tuple[list[OpenTab], str]] = []
     for w in access.usable(WINDOWS()):
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
         if app not in BROWSER_APPS:
@@ -800,14 +826,28 @@ def list_tabs(uia: Any) -> list[OpenTab]:
             name = _tab_name(str(e.name)).casefold()
             if name and title.startswith(name) and len(name) > best:
                 front_i, best = i, len(name)
+        if front_i < 0 and reach is not None:
+            front_i = _front_place(uia, hwnd, len(strip))
         window_tabs = []
         for i, e in enumerate(strip):
-            window_tabs.append(OpenTab(hwnd, BROWSER_APPS[app], _tab_name(str(e.name)), "", i == front_i, e))
+            window_tabs.append(OpenTab(hwnd, BROWSER_APPS[app], _tab_name(str(e.name)), "", i == front_i, e,
+                                       mark=_mark(uia, hwnd, e)))
         if front_i >= 0:
             window_tabs[front_i].url = tab_url(shown)
+        strips.append((window_tabs, shown))
+        if reach is not None and reach.how == web_tabs.FRONT:
+            break  # the browser window in front is the one that is meant
+    if reach is not None:
+        reach.look(t.mark for window_tabs, _shown in strips for t in window_tabs)
+    tabs: list[OpenTab] = []
+    for window_tabs, shown in strips:
+        hwnd = window_tabs[0].hwnd
         moved = False
         for t in window_tabs:
             if t.front:
+                continue
+            if reach is not None and not reach.visits(t.mark, t.title):
+                t.seen = False
                 continue
             if not _select(uia, t.element):
                 continue
@@ -826,6 +866,18 @@ def list_tabs(uia: Any) -> list[OpenTab]:
     return tabs
 
 
+def _shows_it(uia: Any, tab: OpenTab) -> bool:
+    """Does the window show ``tab``'s page now? The user may have switched tabs since it was listed, and a selected tab
+    takes a moment: another page's text is never taken for this one's."""
+    deadline = time.monotonic() + TAB_SHOWS_S
+    while not _same_page(tab_url(_address(_elements(uia, tab.hwnd, 200))), tab.url):
+        if time.monotonic() >= deadline:
+            log.info("web.read: a tab no longer shows its page; not read")
+            return False
+        time.sleep(TAB_WAIT_S or 0.05)
+    return True
+
+
 def _tab_text(uia: Any, tab: OpenTab, limit: int) -> str:
     """The text the browser shows for ``tab``: selected for the read when it is not in front, then put back."""
     moved = False
@@ -835,7 +887,7 @@ def _tab_text(uia: Any, tab: OpenTab, limit: int) -> str:
         time.sleep(TAB_WAIT_S)
         moved = True
     try:
-        return str(uia.document_text(tab.hwnd, limit * 4) or "")
+        return str(uia.document_text(tab.hwnd, limit * 4) or "") if _shows_it(uia, tab) else ""
     except Exception:  # noqa: BLE001
         log.debug("the tab's text could not be read", exc_info=True)
         return ""
@@ -844,12 +896,7 @@ def _tab_text(uia: Any, tab: OpenTab, limit: int) -> str:
             _select(uia, tab.back)
 
 
-def _same_page(a: str, b: str) -> bool:
-    def key(u: str) -> str:
-        p = urlsplit(u)
-        host = (p.hostname or "").lower().removeprefix("www.")
-        return f"{host}{p.path.rstrip('/') or '/'}?{p.query}"
-    return bool(a and b) and key(a) == key(b)
+_same_page = web_tabs.same_page
 
 
 def _skipped_tab(tab: OpenTab) -> str:
@@ -1025,10 +1072,12 @@ def _tab_by_headline(tabs: list[OpenTab], headline: str, claimed: set[int]) -> O
 
 
 def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars: int = PAGE_CHARS,
-               local_ok: Iterable[str] = (), uia: Any = None, section: str = "") -> list[dict[str, Any]]:
+               local_ok: Iterable[str] = (), uia: Any = None, section: str = "",
+               ctx: SkillContext | None = None) -> list[dict[str, Any]]:
     """Read every page (blocking): ``urls`` (each may be "" when ``tabs`` gives the address), ``tabs`` the open
     tab of each one, when known. Pages that could not be fetched are read from their tab when there is one
-    (``uia`` is opened then, unless given). ``section``: only the part under that heading (``section_of``)."""
+    (``uia`` is opened then, unless given): one this conversation (``ctx``) opened, or the tab in front.
+    ``section``: only the part under that heading (``section_of``)."""
     items = [_Item(i + 1, u, tabs[i] if tabs and i < len(tabs) else None) for i, u in enumerate(urls)]
     allowed = frozenset() if isinstance(local_ok, bool) else frozenset(local_ok)
     client = _client(allowed)
@@ -1049,7 +1098,8 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
                     if lister is None:
                         lister = uia if uia is not None else UIA()
                         uia = lister
-                        open_tabs = list_tabs(lister)
+                        open_tabs = [t for t in list_tabs(lister, _reach_for(ctx, [
+                            p.url for p in pending if p.tab is None], hints)) if t.seen]
                     it.tab = next((t for t in open_tabs if _same_page(t.url, it.url)), None)
                     if it.tab is None and hints.get(it.url):
                         # A link that went through a redirect shows another address in its tab: its headline.
@@ -1088,6 +1138,11 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
     return [it.page for it in items]
 
 
+def _reach_for(ctx: SkillContext | None, urls: list[str], hints: dict[str, str]) -> web_tabs.Reach:
+    return web_tabs.reach_for(getattr(ctx, "opened_tabs", None), getattr(ctx, "request", "") or "", time.monotonic(),
+                              urls, hints)
+
+
 def _urls(args: dict[str, Any]) -> list[str]:
     raw = args.get("urls")
     if isinstance(raw, str):
@@ -1115,6 +1170,11 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     return Risk.safe()
 
 
+def _not_matched(n: int) -> str:
+    return (f" {n} page{'s' if n != 1 else ''} opened for this could not be matched to an open tab (closed, or it shows "
+            "another page now), so no tab was read for it: read it by its address (urls), or tell the user.") if n else ""
+
+
 def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_only: bool) -> str:
     good = [p for p in pages if p.get("text")]
     bad = [p for p in pages if not p.get("text")]
@@ -1131,6 +1191,9 @@ def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_
                          "memory.")
     if bad and good:
         parts.append("Tell the user which pages were not read (by headline or site), never pretend they were.")
+    if any(p.get("why") in (REFUSED, BUSY, TOO_LITTLE) and p.get("via") != "browser" for p in bad):
+        parts.append("A page its site would not hand out can be read from its tab: open it with web.open, then call "
+                     "web.read again with the same urls.")
     if any(p.get("via") == "browser" for p in good):
         parts.append("Pages with via browser were read from the open tab, since the site did not let Voxling fetch "
                      "them.")
@@ -1187,10 +1250,11 @@ def scroll_to(uia: Any, urls: list[str], heading: str, wait_s: float = 0.0) -> t
         time.sleep(0.4)
 
 
-def read_section(url: str, section: str, *, scroll: bool = False, wait_s: float = 0.0) -> dict[str, Any]:
+def read_section(url: str, section: str, *, scroll: bool = False, wait_s: float = 0.0,
+                 ctx: SkillContext | None = None) -> dict[str, Any]:
     """One page's ``section`` (blocking), for a skill that just opened the page (``web.search`` with open): the
     page's result as ``web.read`` gives it, with ``scrolled`` / ``not_scrolled`` when ``scroll``."""
-    page = read_pages([url], section=section)[0]
+    page = read_pages([url], section=section, ctx=ctx)[0]
     if scroll and page.get("section"):
         uia = UIA()
         try:
@@ -1206,6 +1270,13 @@ def read_section(url: str, section: str, *, scroll: bool = False, wait_s: float 
     return page
 
 
+def _no_job_tabs(lost: int = 0) -> SkillResult:
+    return SkillResult(False, "Not done: " + ("" if lost else "no tab was opened for this request. ")
+                       + "The user's own tabs were not looked at: that is only for a request about their open tabs. Read a "
+                       "page by its address (urls), or, if they do mean the tabs they have open, ask them." + _not_matched(lost),
+                       {"pages": []} | ({"not_matched": lost} if lost else {}), error=NO_JOB_TABS, read_only=True)
+
+
 def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     started = time.perf_counter()
     try:
@@ -1217,13 +1288,14 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     section = _section_arg(args)
     want_tabs = args.get("tabs") is True or (args.get("list_tabs") is True)
     if not raw and not want_tabs:
-        return SkillResult(False, "Not done: give urls (the pages' addresses) or tabs true (the open tabs).",
+        return SkillResult(False, "Not done: give urls (the pages' addresses) or tabs true (the tabs this job opened).",
                            {"pages": []}, error=NOTHING_TO_READ, read_only=True)
     urls: list[str] = []
     tabs: list[OpenTab] | None = None
     skipped: list[dict[str, Any]] = []
     pages: list[dict[str, Any]] = []
     uia = None
+    lost = 0  # pages this job opened whose tab was not found
     try:
         bad: dict[int, dict[str, Any]] = {}
         if raw:
@@ -1235,8 +1307,23 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 except Refused as exc:
                     bad[i] = {"n": 0, "url": str(u)[:200], "host": "", "ok": False, "why": exc.message}
         else:
+            now = time.monotonic()
+            reach = web_tabs.reach(ctx.opened_tabs, ctx.request, now)
+            if reach.how == web_tabs.NONE:
+                log.info("web.read: no tab was opened for this, and the request is not about the user's own")
+                return _no_job_tabs()
             uia = UIA()
-            found = list_tabs(uia)
+            every = list_tabs(uia, None if reach.how == web_tabs.ALL else reach)
+            if reach.how == web_tabs.JOB:
+                found = [t for t in every if t.seen and t.url and reach.ours(t.mark, t.url)]
+                lost = max(0, reach.pages - len(found))
+                log.info("web.read: %d of the %d tab(s) are this job's; the others were not looked at", len(found), len(every))
+                if not found:
+                    return _no_job_tabs(lost)
+            else:
+                found = every if reach.how == web_tabs.ALL else [t for t in every if t.front][:1]
+                web_tabs.note_listed(ctx.opened_tabs, ctx.request, now, (
+                    (t.url, t.mark) for t in found if not _skipped_tab(t)))
             usable: list[OpenTab] = []
             for t in found:
                 why = _skipped_tab(t)
@@ -1247,7 +1334,8 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if args.get("list_tabs") is True:
                 listing = [{"n": i + 1, "title": t.title, "url": t.url, "browser": t.browser}
                            for i, t in enumerate(usable[:30])]
-                return SkillResult(True, _summary(listing, skipped, True), {"tabs": listing, "left_out": len(skipped)},
+                return SkillResult(True, _summary(listing, skipped, True) + _not_matched(lost), {
+                    "tabs": listing, "left_out": len(skipped), **({"not_matched": lost} if lost else {})},
                                    read_only=True)
             if not usable:
                 return SkillResult(False, "Not done: no open tab shows a web page Voxling may read"
@@ -1260,7 +1348,7 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         # A local address the model named was already asked about (the risk check): only those hosts may be local.
         local_ok = local_hosts(urls) if raw else frozenset()
         read = read_pages(urls, tabs, page_chars=page_chars, local_ok=local_ok, uia=uia,
-                          section=section) if urls else []
+                          section=section, ctx=ctx) if urls else []
         for i in range(len(read) + len(bad)):
             pages.append(bad[i] if i in bad else read.pop(0))
     finally:
@@ -1291,10 +1379,12 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data: dict[str, Any] = {"pages": pages, "read": good, "not_read": len(pages) - good}
     if skipped:
         data["left_out"] = len(skipped)
+    if lost:
+        data["not_matched"] = lost
     if len(raw) > MAX_PAGES:
         data["more"] = f"Only the first {MAX_PAGES} addresses were read; call again for the rest."
     data.update(scrolled)
-    summary = _summary(pages, skipped, False)
+    summary = _summary(pages, skipped, False) + _not_matched(lost)
     if scrolled:
         summary += (f' The browser tab now shows the heading "{shown["section"]}".' if scrolled["scrolled"] else
                     f" The browser was not scrolled there ({scrolled['not_scrolled']}): say so, and answer from "
@@ -1326,19 +1416,20 @@ def _describe(a: dict[str, Any]) -> str:
         shown = ", ".join(short_address(u if "://" in u else f"https://{u}") for u in urls[:6])
         part = f' (the section "{_section_arg(a)[:60]}")' if _section_arg(a) else ""
         return f"Read {n} web page{'s' if n != 1 else ''}{part}: {shown}{', ...' if n > 6 else ''}."
-    return "Read the pages open in the browser's tabs."
+    return "Read the pages Voxling opened in the browser's tabs, or yours if you asked for them."
 
 
 _skill = FunctionSkill(
     "web.read",
-    "Read the main text of several web pages in one call: urls (their addresses) or tabs true (the pages open "
-    "in the browser). Returns each page's title, site and article text without menus or adverts. Never select "
+    "Read the main text of several web pages in one call: urls (their addresses) or tabs true (the tabs "
+    "this job opened). Returns each page's title, site and article text without menus or adverts. Never select "
     "and copy a page.",
     {"type": "object", "properties": {
         "urls": {"type": "array", "maxItems": MAX_PAGES, "items": {"type": "string", "minLength": 1, "maxLength": 2048},
                  "description": "The pages' addresses."},
-        "tabs": {"type": "boolean", "description": "true: read the pages open in the browser's tabs."},
-        "list_tabs": {"type": "boolean", "description": "true: only list the open tabs (title and address)."},
+        "tabs": {"type": "boolean", "description": "true: read the tabs this job opened; the user's own only when their "
+                                                   "request is about their open tabs."},
+        "list_tabs": {"type": "boolean", "description": "true: only list those tabs (title and address)."},
         "page_chars": {"type": "integer", "minimum": PAGE_CHARS_MIN, "maximum": PAGE_CHARS_MAX,
                        "description": f"Most characters of each page (default {PAGE_CHARS})."},
         "section": {"type": "string", "maxLength": 120,

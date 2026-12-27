@@ -11,6 +11,16 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Voxling no longer goes through your own browser tabs to read the pages it
+  opened.** Reading the pages of a job brought your other open tabs to the front,
+  one after another, and sent the text of those that were not mail, calendar, bank
+  or password sites to the AI model with the rest. Voxling now visits and reads only
+  the tabs it opened for the job. It reads yours when you ask for them ("summarise
+  my open tabs"), and "this page" is only the tab in front. A tab that no longer
+  shows the page Voxling opened is left alone, and it says so.
+
 ## [0.6.4] - 2026-12-27
 
 ### Added
