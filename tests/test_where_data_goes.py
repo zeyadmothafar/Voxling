@@ -3,8 +3,6 @@
 All fakes: no model, no server, no key store, nothing over the network."""
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from voxling.brain.live import job_worker
@@ -396,23 +394,36 @@ def test_connected_apps_are_not_pinged_or_reconnected_until_on_this_pc_only_ends
     server, secrets = FakeServer(), MemorySecretStore()
     Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20, "token_type": "Bearer"})
     mgr = m.ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+    # The manager asks ``_kept_here`` before every ping: how often it was told to hold back is counted, not timed.
+    kept, held, switch, at_the_switch = m._kept_here, [], [], []
+
+    def asked_first(spec):
+        if switch:  # on the manager's own thread, between two pings: none is under way when the mode starts
+            switch.clear()
+            private.start(local=True)
+            server.ping_fails = True
+            at_the_switch.append((server.opens, len(pings)))
+        answer = kept(spec)
+        if answer:
+            held.append(1)
+        return answer
+
+    monkeypatch.setattr(m, "_kept_here", asked_first)
     try:
         private.start(local=True)
         mgr.start()
         assert mgr.connect("notion").result(5) == private.BLOCKED  # said at once, not after a time limit
-        time.sleep(0.2)
+        assert wait_for(lambda: len(held) >= 6)  # it has looked again and again, and opened nothing
         assert server.opens == 0
         private.end()
         assert wait_for(lambda: mgr.status("notion").state == m.CONNECTED and pings)
-        private.start(local=True)
-        time.sleep(0.1)  # a ping under way when it started may finish
-        opens, asked = server.opens, len(pings)
-        server.ping_fails = True
-        time.sleep(0.3)
-        assert (server.opens, len(pings)) == (opens, asked)
+        before = len(held)
+        switch.append(True)
+        assert wait_for(lambda: len(held) >= before + 10)  # ten times a ping was due, and held back
+        assert (server.opens, len(pings)) == at_the_switch[0]
         server.ping_fails = False
         private.end()
-        assert wait_for(lambda: len(pings) > asked)
+        assert wait_for(lambda: len(pings) > at_the_switch[0][1])
         assert not any(pings)
     finally:
         mgr.shutdown()

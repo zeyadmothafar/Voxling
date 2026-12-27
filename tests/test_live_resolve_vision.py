@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import threading
 import time
 from types import SimpleNamespace
 
@@ -200,9 +201,12 @@ def test_arabic_descriptions_are_read_with_arabic_ocr():
 
 def test_a_stuck_ocr_does_not_hold_up_the_lookup(monkeypatch):
     monkeypatch.setattr(R, "OCR_TIMEOUT_S", 0.05)
+    let_go = threading.Event()
+    reads: list[int] = []
 
     def slow(image, languages=(), *, scale=None):
-        time.sleep(0.5)
+        reads.append(1)
+        let_go.wait(10)  # stuck until the lookup is back
         return OcrResult([], 1, 1, "")
 
     r, provider, _, _ = make(replies=["box 400 400 600 600"])
@@ -210,11 +214,15 @@ def test_a_stuck_ocr_does_not_hold_up_the_lookup(monkeypatch):
 
     async def main():
         started = time.perf_counter()
-        t = await r.resolve("the blue square", obs())
-        return t, time.perf_counter() - started
+        try:
+            t = await r.resolve("the blue square", obs())
+            return t, time.perf_counter() - started
+        finally:
+            let_go.set()
 
     t, took = run(main())
-    assert t.via == "model" and took < 0.4, "OCR is given up on, and not tried twice for one picture"
+    assert t.via == "model" and took < 5.0, "OCR is given up on, not waited for"
+    assert len(reads) == 1, "and not tried twice for one picture"
 
 
 # --------------------------------------------------------------------------- step 4: the vision model

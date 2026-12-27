@@ -353,13 +353,23 @@ def test_nothing_to_say_is_ignored(engines):
 
 
 def test_speak_never_blocks(engines):
+    rendered = threading.Event()
+
+    class Held(FakeSynth):
+        def synth(self, text):
+            rendered.wait(10)  # no sound is made until the test says so
+            return super().synth(text)
+
     player = FakePlayer(hold=True)
-    engine = engines([FakeSynth(delay=0.2)], player)
+    engine = engines([Held()], player)
     t0 = time.perf_counter()
     for i in range(20):
         engine.speak(f"This is sentence number {i} and it is long enough to stand alone.")
-    assert time.perf_counter() - t0 < 0.1
-    assert engine.speaking
+    took = time.perf_counter() - t0
+    speaking = engine.speaking
+    rendered.set()
+    assert took < 5.0, "speak() waited for no sound to be made: that takes 10 s here"
+    assert speaking
     engine.stop()
 
 
@@ -371,9 +381,9 @@ def test_stop_cuts_speech_at_once_and_drops_the_queue(engines):
     assert player.started.wait(5)
     t0 = time.perf_counter()
     engine.stop()
-    assert time.perf_counter() - t0 < 0.05  # stop() itself returns immediately
+    assert time.perf_counter() - t0 < 1.0  # stop() itself returns at once: the sound held here would never end
     assert engine.wait_idle(2)
-    assert time.perf_counter() - t0 < 0.5
+    assert time.perf_counter() - t0 < 2.5
     assert player.played == []
     assert len(player.cut) == 1 and "number 0" in player.cut[0]
     assert player.halts >= 1  # buffered audio was dropped too

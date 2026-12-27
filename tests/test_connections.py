@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -218,6 +219,7 @@ class FakeServer:
         self.ping_fails = False
         self.refused = False  # the app refuses the stored sign-in (401)
         self.open_delay = 0.0
+        self.hold = None  # a threading.Event: opening goes on only once it is set
         self.closed = 0
 
     def opener(self, spec, vault, interactive):
@@ -228,6 +230,8 @@ class FakeServer:
             server.opens += 1
             if server.open_delay:
                 await asyncio.sleep(server.open_delay)
+            while server.hold is not None and not server.hold.is_set():
+                await asyncio.sleep(0.005)
             if server.needs_sign_in and not interactive:
                 raise NeedsSignIn()
             if server.refused and not interactive:
@@ -266,6 +270,16 @@ def wait_for(cond, timeout=5.0):
             return True
         time.sleep(0.02)
     return False
+
+
+def settled(mgr, server_id="notion"):
+    """Wait until no connect is under way. ``CONNECTED`` shows a moment before the connect that made it is over, and a
+    ``connect`` asked for in that moment joins it instead of starting again."""
+    def over():
+        task = mgr._inflight.get(server_id)
+        return task is None or task.done()
+
+    return wait_for(over)
 
 
 def test_manager_connects_lists_tools_and_disconnects(fake):
@@ -386,7 +400,7 @@ def test_reconnects_after_a_failed_ping(fake, monkeypatch):
     server, mgr = fake
     from voxling.connections import manager as m
 
-    assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
+    assert wait_for(lambda: mgr.status("notion").state == CONNECTED) and settled(mgr)
     monkeypatch.setattr(m, "PING_EVERY_S", 0.05)
     server.ping_fails = True
     opens = server.opens
@@ -555,16 +569,18 @@ def test_concurrent_first_calls_share_one_connect():
 
 def test_a_connect_while_one_is_under_way_shares_it():
     server = FakeServer()
-    server.open_delay = 0.5
+    server.hold = threading.Event()
     secrets = MemorySecretStore()
     Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
     mgr = ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
     try:
         mgr.start()
-        time.sleep(0.2)
-        assert server.opens == 1 and mgr.status("notion").state != CONNECTED  # still opening
+        assert wait_for(lambda: server.opens == 1) and mgr.status("notion").state != CONNECTED  # still opening
         mgr.set_enabled("notion", True)  # the switch, while the first connect is under way
-        mgr.connect("notion").result(5)
+        again = mgr.connect("notion")
+        mgr._submit(asyncio.sleep(0)).result(5)  # both have been taken up by now
+        server.hold.set()
+        again.result(5)
         assert mgr.status("notion").state == CONNECTED and server.opens == 1 and server.closed == 0
     finally:
         mgr.shutdown()
@@ -710,6 +726,7 @@ def test_help_skill_shortens_a_long_schema_and_gives_one_argument_in_full(fake):
     from voxling.connections import skills as S
 
     server, mgr = fake
+    assert wait_for(lambda: mgr.status("notion").state == CONNECTED) and settled(mgr)
     server.tools.append({"name": "bulk_edit", "inputSchema": big_schema(40, 3), "description": "Edit. " * 500,
                          "annotations": {"readOnlyHint": False}})
     mgr.connect("notion").result(5)

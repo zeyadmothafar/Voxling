@@ -54,6 +54,19 @@ class SlowScan:
         return answer
 
 
+class HeldScan(SlowScan):
+    """A read that ends when the test sets ``release``: how busy this PC is cannot end it early."""
+
+    def __init__(self):
+        super().__init__(0.0)
+        self.release = threading.Event()
+
+    def __call__(self, hwnd):
+        answer = super().__call__(hwnd)
+        self.release.wait(10)
+        return answer
+
+
 def wait_for(cond, timeout=3.0):
     until = time.monotonic() + timeout
     while not cond():
@@ -80,16 +93,19 @@ def test_a_window_known_to_be_slow_is_waited_for_instead_of_skipped():
     """The cause of the blind VS Code: every new read of it ran past 0.6 s, so every picture after the
     read went stale was skipped again. A window whose read finished before gets a longer wait."""
     clock = SimpleNamespace(t=100.0)
-    scan = SlowScan(0.7)
+    scan = HeldScan()
     mask = SecretMask(Shell(VSCODE), scan, clock=lambda: clock.t)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)  # never read before: 0.6 s, skipped
+    time.sleep(1.1)  # with the 0.6 s above, a read that took long enough for the longest wait
+    scan.release.set()
     wait_for(lambda: mask.stats["reads"] == 1)
     assert 1.2 <= mask.budget(VSCODE.hwnd) <= secret_mask.SLOW_WAIT_S
     clock.t += 5.0  # the read is stale: the window is read again...
+    scan.delay = 0.8  # ... more slowly than a window never read is waited for
     started = time.monotonic()
     assert mask.areas(SCREEN) == [PASSWORD]  # ...and this time the picture waits for it
-    assert scan.calls == 2 and 0.6 < time.monotonic() - started < 1.5
+    assert scan.calls == 2 and 0.6 < time.monotonic() - started < 2.4  # back with the read, not at the end of the wait
 
 
 def test_the_wait_has_a_ceiling():
@@ -124,13 +140,14 @@ def test_another_title_is_read_again_even_from_the_same_window():
 
 
 def test_a_second_picture_waits_for_the_read_already_running():
-    scan = SlowScan(0.5)
+    scan = HeldScan()
     mask = SecretMask(Shell(VSCODE), scan, fresh_s=0.1, wait_s=0.05)
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
     time.sleep(0.2)  # older than fresh_s, still running
     with pytest.raises(SecretsUnknown):
         mask.areas(SCREEN)
+    scan.release.set()
     wait_for(lambda: mask.stats["reads"] >= 1)
     time.sleep(0.1)
     assert scan.calls == 1  # not a second read queued behind the first
