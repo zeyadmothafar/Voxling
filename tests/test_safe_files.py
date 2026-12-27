@@ -292,7 +292,10 @@ def test_a_crash_at_any_step_of_a_save_leaves_a_readable_file(kept, step, monkey
 
 
 def test_killed_while_saving_over_and_over(tmp_path):
-    code = ("import sys\nfrom voxling.core.config import Settings, save_settings\ni = 0\nprint('go', flush=True)\n"
+    # The first save is finished before "go": on a busy PC it can take longer than the shortest wait, and a kill before
+    # it leaves no file at all, which is not what is tested here.
+    code = ("import sys\nfrom voxling.core.config import Settings, save_settings\ni = 0\n"
+            "save_settings(Settings(spend_limit_day=1.0, onboarded=True))\nprint('go', flush=True)\n"
             "while True:\n    i += 1\n    save_settings(Settings(spend_limit_day=float(i % 90 + 1), onboarded=True))\n")
     for wait in (0.05, 0.12, 0.21):
         p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, env=dict(os.environ))
@@ -303,7 +306,15 @@ def test_killed_while_saving_over_and_over(tmp_path):
             p.kill()
             p.wait()
             p.stdout.close()
-        assert json.loads(settings_path().read_bytes())["onboarded"] is True
+        for _ in range(20):  # another program (a virus scanner) may hold the file for a moment after the kill
+            try:
+                raw = settings_path().read_bytes()
+                break
+            except PermissionError:
+                time.sleep(0.05)
+        else:
+            raw = settings_path().read_bytes()
+        assert json.loads(raw)["onboarded"] is True
         assert load_settings().spend_limit_day >= 1 and not _aside(settings_path())
 
 

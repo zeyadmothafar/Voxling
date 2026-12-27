@@ -23,6 +23,38 @@ draft releases only.
   in pictures of the screen: close them before you share the screen.
   `docs/macos-preview.md` lists what works.
 
+## [0.6.5] - 2026-12-27
+
+### Fixed
+
+- **"A short summary of each in a new Word document" makes one document.** Voxling
+  took it for a separate document for each story, refused to put them together,
+  and ended without a document. One name for the file ("save it as Tech news")
+  also means one document now. "A document for each", "each in its own document"
+  and "six documents" still make one each.
+- **Several pictures at once work with a new Voxling plan.** Asking for a slide
+  deck with five pictures could make one and stop with "Voxling got too many
+  requests at once". With a Voxling key, pictures now take turns, and Voxling
+  waits and tries again by itself when your other work keeps it busy. A deck with
+  several pictures can take a minute or two longer. When there isn't enough of
+  your allowance left for a picture, Voxling says so, and no longer that you have
+  used all of it.
+- **A folder you name inside another is the folder used.** "In my Documents,
+  Voxling demo folder" was read as two places. When something else of the same
+  request was saved first, such as the pictures for a presentation, everything
+  went to Documents. It is now one place, for every kind of file, and a folder
+  that is not there is asked about.
+- **The closing sentence says where a file really is.** It could name the folder
+  that was asked for while the file was somewhere else. It is now compared with
+  where the file was saved, and says so plainly when the two differ.
+- **Voxling no longer goes through your own browser tabs to read the pages it
+  opened.** Reading the pages of a job brought your other open tabs to the front,
+  one after another, and sent the text of those that were not mail, calendar, bank
+  or password sites to the AI model with the rest. Voxling now visits and reads only
+  the tabs it opened for the job. It reads yours when you ask for them ("summarise
+  my open tabs"), and "this page" is only the tab in front. A tab that no longer
+  shows the page Voxling opened is left alone, and it says so.
+
 ## [0.6.4] - 2026-12-27
 
 ### Added

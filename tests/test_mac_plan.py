@@ -395,3 +395,22 @@ def test_a_refusal_in_the_last_month_of_a_cancelled_plan_names_the_macs_buttons(
             shown = i18n.tr(text)
             assert i18n.tr(service.plan_ends(ends)) in shown and i18n.tr(KEEP) in shown and i18n.tr(KEEP) != KEEP, shown
         i18n.set_language("en")
+
+
+def test_a_picture_that_has_to_wait_or_does_not_fit_says_so(cloud, monkeypatch, qt):
+    """The Mac makes one picture at a time, and asks once."""
+    real, said = cloud._refusal, []
+    monkeypatch.setattr(cloud, "_refusal", lambda code: (lambda status, body, kind: (
+        status, {"error": {**body["error"], "reason": "room"}}, kind))(*real(code)))
+    for code, words in (("voxling_too_fast", "Voxling is still busy with your other requests."),
+                        ("voxling_allowance_used", "There isn't enough of this month's Voxling allowance left to make a picture.")):
+        cloud.refuse, before = code, len(cloud.seen)
+        with pytest.raises(generate.ImageGenerationError) as error:
+            generate.generate_image(KEY, "a boat", provider="voxling")
+        text = str(error.value)
+        assert words in text and "Settings > Your key" not in text and len(cloud.seen) == before + 1, text
+        said.append(text)
+    assert "Choose API key" in said[1]
+    for language in ("ar", "es", "fr", "nl"):
+        i18n.set_language(language)
+        assert all("still busy" not in i18n.tr(text) and "allowance left" not in i18n.tr(text) for text in said)

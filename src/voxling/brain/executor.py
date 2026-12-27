@@ -20,7 +20,7 @@ import contextvars
 import logging
 import sys
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol
 
 from ..core.commands import MOUSE, is_paste
@@ -106,6 +106,8 @@ class TurnContext:
     # for it already: a request only to copy never types or pastes anywhere (``core.safety.asks_only_to_copy``).
     request: str = ""
     copied: bool = False
+    # Files a skill saved somewhere else than its call said, as (asked, saved): ``core.save_place.true_place``.
+    elsewhere: list[tuple[str, str]] = field(default_factory=list)
     # While the user's touch has paused Voxling (``win.handback``): True, a step waits for "continue" (a
     # typed task, a screen job); False, it returns "paused" at once (the live model hears the user itself).
     wait_on_pause: bool = True

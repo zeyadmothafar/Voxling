@@ -1,6 +1,6 @@
 # Voxling for Mac
 
-**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.4 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.5 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
 **What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
@@ -26,7 +26,7 @@
 | Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people, subject and text you gave. You press Send. It does not read, change or translate emails, and attaches nothing. |
 | News stories and search results in new tabs | Works differently | Safari only, from the front page, read through Accessibility. You see every address before the tabs open. |
 | Summaries of news and web pages in Word | Works differently | Up to 10 pages: the stories of the page in front in Safari, that page itself, or addresses you give. After one yes, the provider you chose summarizes them and Voxling writes the Word files itself, one for all or one for each. Pages behind a sign-in are not read. |
-| Web pages to Word | Works differently | Safari only, and only pages that are already open. |
+| Web pages to Word | Works differently | Safari only, and only pages that are already open, by the exact address you give. No other tab's text is read. |
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
 | Clicking and typing in other apps | Works differently | One reviewed click on a named button, or one navigation key, at a time. No typing. |
 | Finding something on the screen | Works | Main display only. |
@@ -112,7 +112,7 @@ Type `open five new blank tabs in Safari` or `open https://example.com https://e
 
 ### Safari to Word
 
-Open up to ten pages in one Safari window. Select **Safari to Word**, paste their exact HTTPS addresses separated by spaces, choose a folder and review the list. Addresses with query strings or fragments are rejected. Only a single matching tab in the front Safari window qualifies for each address. Voxling reads the displayed text with Safari Automation. It never asks an AI service to summarize the page. Each new DOCX contains a title, source URL and up to 48,000 characters. Existing names are skipped. Stop prevents subsequent saves once the current operation finishes. Check the chosen folder for partial results. A cloud-synced folder may upload those documents.
+Open up to ten pages in one Safari window. Select **Safari to Word**, paste their exact HTTPS addresses separated by spaces, choose a folder and review the list. Addresses with query strings or fragments are rejected. Only a single matching tab in the front Safari window qualifies for each address. To find it, Voxling compares the addresses of that window's tabs on this Mac. It reads the title and text of the matching tab only, and never switches tabs. If two tabs show the same address, or none does, it cannot tell which one you mean: it reads neither and says so. Voxling reads the displayed text with Safari Automation. It never asks an AI service to summarize the page. Each new DOCX contains a title, source URL and up to 48,000 characters. Existing names are skipped. Stop prevents subsequent saves once the current operation finishes. Check the chosen folder for partial results. A cloud-synced folder may upload those documents.
 
 ### What leaves the Mac
 

@@ -16,7 +16,7 @@ from voxling.core.config import Settings
 from voxling.core.safety import SafetyGate
 from voxling.skills import apps, browsers, files, new_window, video, web, web_links, web_read, webmail  # noqa: F401
 from voxling.skills.base import REGISTRY, SkillResult
-from voxling.skills.runner import SkillRunner
+from voxling.skills.runner import DraftTracker, SkillRunner
 
 from tests.test_skills_apps import FakeBackend, W
 
@@ -49,8 +49,9 @@ class PC:
     def rules(self, **levels):
         self.settings.app_permissions = levels
 
-    def call(self, name, args=None, ask=None):
+    def call(self, name, args=None, ask=None, request=""):
         runner = SkillRunner(self.settings, gate=SafetyGate(access=self.access), registry=REGISTRY)
+        runner.drafts = DraftTracker(request)
         return asyncio.run(runner.call(name, dict(args or {}), mode="background", confirm=ask or Asker()))
 
 
@@ -245,7 +246,7 @@ def test_the_tab_list_leaves_out_a_blocked_browsers_windows(pc, monkeypatch):
     uia = Tabs()
     monkeypatch.setattr(web_read, "UIA", lambda: uia)
     pc.rules(chrome="block")
-    out = pc.call("web.read", {"list_tabs": True})
+    out = pc.call("web.read", {"list_tabs": True}, request="which tabs are open?")
     assert out["ok"] and [t["title"] for t in out["data"]["tabs"]] == ["Weather"] and 11 not in uia.read
     assert [w.app for w, _app in web_links._browser_windows()] == ["msedge"]
 
@@ -255,7 +256,7 @@ def test_ask_first_on_a_browser_asks_before_its_tabs_are_listed(pc, monkeypatch)
     monkeypatch.setattr(web_read, "UIA", lambda: uia)
     pc.rules(chrome="ask")
     ask = Asker()
-    out = pc.call("web.read", {"list_tabs": True}, ask)
+    out = pc.call("web.read", {"list_tabs": True}, ask, request="which tabs are open?")
     assert out["ok"] and len(out["data"]["tabs"]) == 2 and len(ask.requests) == 1
     uia.read.clear()
     assert pc.call("web.read", {"list_tabs": True}, Asker(answer=False))["status"] == "declined" and uia.read == []

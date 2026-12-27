@@ -1789,10 +1789,27 @@ class UIAElements:
         """The names of the tabs in browser window ``hwnd``'s own tab strip, in order (a tab's name is its page's
         title, or its address while it loads). The page itself is never entered, so tabs a web page draws are
         not counted. Raises ``UIAError`` when the window cannot be read."""
-        return self._submit(lambda ctx: self._browser_tabs(ctx, int(hwnd)), budget_s)
+        return self._submit(lambda ctx: [str(t.CachedName or "") for t in self._browser_tabs(ctx, int(hwnd))], budget_s)
+
+    def browser_tab_ids(self, hwnd: int, *, budget_s: float = 4.0) -> list[tuple[int, ...]]:
+        """Each tab's own id in browser window ``hwnd``'s tab strip, in order (its runtime id: the same as long as the
+        tab is open, whatever page it shows). No tab is selected and no page is entered. Raises ``UIAError`` when the
+        window cannot be read."""
+        return self._submit(lambda ctx: [tuple(t.GetRuntimeId() or ()) for t in self._browser_tabs(ctx, int(hwnd))],
+                            budget_s)
+
+    def element_id(self, element: Element) -> tuple[int, ...]:
+        """An element's runtime id, as ``browser_tab_ids`` gives a tab's; () when it can't be read."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return ()
+        try:
+            return tuple(self._submit(lambda ctx: ref.el.GetRuntimeId(), 3.0) or ())
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return ()
 
     @staticmethod
-    def _browser_tabs(ctx: _Ctx, hwnd: int, limit: int = 3000) -> list[str]:
+    def _browser_tabs(ctx: _Ctx, hwnd: int, limit: int = 3000) -> list[Any]:
         from collections import deque
 
         req = getattr(ctx, "_req_tabs", None)
@@ -1803,7 +1820,7 @@ class UIAElements:
         if not root:
             raise UIAError("The browser window is gone.")
         walker = ctx.walker
-        names: list[str] = []
+        tabs: list[Any] = []
         queue, seen = deque([root]), 0
         while queue and seen < limit:
             child = walker.GetFirstChildElementBuildCache(queue.popleft(), req)
@@ -1811,11 +1828,11 @@ class UIAElements:
                 seen += 1
                 ct = int(child.CachedControlType)
                 if ct == CT_TABITEM:
-                    names.append(str(child.CachedName or ""))
+                    tabs.append(child)
                 elif ct != CT_DOCUMENT:  # a page: its own tabs are not the browser's
                     queue.append(child)
                 child = walker.GetNextSiblingElementBuildCache(child, req)
-        return names
+        return tabs
 
     def browser_tab_front(self, hwnd: int, *, budget_s: float = 4.0) -> tuple[int, int]:
         """(which tab of browser window ``hwnd`` is in front, how many tabs it has): the place in the window's own tab

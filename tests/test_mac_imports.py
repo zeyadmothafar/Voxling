@@ -60,6 +60,9 @@ assert jobs.match_local(event).compose_url.endswith("add=sara@example.com")
 assert "view=cm" in jobs.match_local("email Sara about lunch in Gmail").url
 assert jobs.match_local("summarize the top 3 news stories into Word").count == 3
 summaries.fetch_pages(())
+from voxling.skills import web_tabs  # which tabs a job on Windows may look at
+assert web_tabs.reach([], "read this", 0.0).how == web_tabs.NONE
+assert not [name for name in sys.modules if name.startswith("voxling.win")]
 from voxling.mac import plan
 from voxling.ui import spending_window  # the plan's dates and percents
 assert plan.vendor("voxling", "vox_x") == "gemini" and plan.plan_words(None) == ""

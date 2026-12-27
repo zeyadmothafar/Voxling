@@ -10,16 +10,19 @@ import ntpath
 import os
 import tempfile
 import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path, PureWindowsPath
-from typing import Any, Iterable
+from typing import Any, Awaitable, Callable, Iterable, Sequence
 from uuid import uuid4
 
 import httpx
 from PIL import Image
 
-from voxling.brain.providers.base import error_detail, new_client, read_key
+from voxling.brain.providers.base import _retry_after, error_detail, new_client, read_key
 from voxling.brain.providers.catalog import split_spec
 from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from voxling.brain.providers.openai_provider import DEFAULT_BASE_URL as OPENAI_URL
@@ -42,6 +45,7 @@ _MAX_PIXELS = 8_294_400
 _BAD_PATH = N_("Choose an existing folder or a new .png file for the image.")
 _EXISTS = N_("An item already exists at the image path. Choose a different filename.")
 _SAVE_ERROR = N_("Voxling could not save the image there. Check the folder and its permissions.")
+_TOO_LONG = N_("The pictures took too long, so Voxling did not start the rest.")  # tr: one of several pictures that were asked for together
 _NO_IMAGE = N_("The image service returned no usable PNG.")
 _PRIVATE_PROMPT = N_("Remove private keys or numbers from the image prompt before sending it.")
 _PRIVATE_SAVE = N_("This conversation is private, so Voxling saves a picture only where you ask. "
@@ -49,7 +53,11 @@ _PRIVATE_SAVE = N_("This conversation is private, so Voxling saves a picture onl
 
 
 _FOLDER_LOCK = threading.Lock()
-MAX_IMAGES = 5  # one approval covers up to this many images, made at the same time
+MAX_IMAGES = 5  # one approval covers up to this many images
+# With a Voxling key the images of one approval take turns (``_in_turn``); with a key of one's own all are made at once.
+AT_ONCE = 2
+WAITS_S = (2.0, 4.0, 8.0, 15.0)  # before the same image is asked for again, when Voxling's service was busy with other work
+START_WITHIN_S = 240.0  # no image is begun later than this: those that are saved have to be reported in time
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,15 @@ class _Generation:
     @property
     def destination(self) -> Path:
         return self.destinations[0]
+
+
+class _ServiceRefused(Refused):
+    """Voxling's service made no picture. ``wait``: it surely counted nothing, may make it in a moment, and asks for this
+    many seconds before the next try. ``for_all``: any other picture would be refused too."""
+
+    def __init__(self, message: str, *, wait: float | None = None, for_all: bool = False) -> None:
+        super().__init__(message)
+        self.wait, self.for_all = wait, for_all
 
 
 def _no_key(provider: str) -> str:
@@ -205,12 +222,16 @@ def _describe(args: dict[str, Any]) -> str:
     return "Generate images and save them as PNG files."
 
 
-def _error(status: int, content: bytes, label: str) -> Refused:
+def _error(status: int, content: bytes, label: str, retry_after: float | None = None) -> Refused:
     ours = service.problem(content, status)
     if ours is not None:
-        if getattr(ours, "code", "") == "voxling_first_days":  # pictures stop before the rest does: that is not "all used"
-            return Refused(join(N_("Voxling can't make more pictures in the first days of your plan."), ours.hint))  # tr: a new subscription, whose first days allow only a part of the month
-        return Refused(service.sentence(ours))
+        code, for_all = getattr(ours, "code", ""), getattr(ours, "kind", "") in ("auth", "quota")
+        if code == "voxling_first_days":  # pictures stop before the rest does: that is not "all used"
+            return _ServiceRefused(join(N_("Voxling can't make more pictures in the first days of your plan."), ours.hint), for_all=True)  # tr: a new subscription, whose first days allow only a part of the month
+        if code == "voxling_allowance_used":  # the same at the end of a month
+            return _ServiceRefused(join(N_("There isn't enough of this month's Voxling allowance left to make a picture."), ours.hint), for_all=True)  # tr: an error for a subscriber
+        wait = (retry_after or 0.0) if code == "voxling_too_fast" else None
+        return _ServiceRefused(service.sentence(ours), wait=wait, for_all=for_all)
     detail, code = error_detail(content)
     reason = f"{code} {detail}".casefold()
     if status in (401, 403) or "api_key_invalid" in reason or "api key not valid" in reason:
@@ -259,12 +280,13 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
         body = {"model": model, "input": prompt, "store": False,
                 "response_format": {"type": "image", "mime_type": "image/png", "aspect_ratio": ratio,
                                     "image_size": "1K"}}
-    # One POST per approved call. A failed response can still correspond to a billable generation.
+    # One POST per approved image. A failed response can still correspond to a billable generation, so only ``_in_turn``
+    # asks again, and only after a refusal that surely counted nothing.
     content = bytearray()
     try:
         async with new_client() as client:
             async with client.stream("POST", url, headers=headers, json=body, timeout=_HTTP_TIMEOUT) as response:
-                status = response.status_code
+                status, retry_after = response.status_code, _retry_after(response.headers)
                 async for chunk in response.aiter_bytes():
                     if len(content) + len(chunk) > _MAX_RESPONSE_BYTES:
                         raise Refused(_NO_IMAGE)
@@ -274,7 +296,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
     except httpx.HTTPError:
         raise Refused(N_("Voxling lost its connection to the image service. Check before requesting another image.")) from None
     if not 200 <= status < 300:
-        raise _error(status, bytes(content), _label(provider, key))
+        raise _error(status, bytes(content), _label(provider, key), retry_after)
     _book(provider, model)
     try:
         payload = json.loads(content)
@@ -352,6 +374,52 @@ def _verified(result: SkillResult, paths: list[str], sizes: list[tuple[int, int]
     return result
 
 
+async def _in_turn(makes: Sequence[Callable[[], Awaitable[Any]]]) -> list[Any]:
+    """Make them a few at a time (AT_ONCE), and return each one's result or what went wrong, in order.
+
+    Voxling's service can refuse a picture only because others are still being made. Then one fewer is made at a time.
+    When none of ours is being made, something else keeps the key busy: that is waited for (WAITS_S)."""
+    results: list[Any] = [None] * len(makes)
+    left = deque(range(len(makes)))
+    began, workers = time.monotonic(), 0
+
+    def give_up(exc: Refused) -> None:
+        while left:
+            results[left.popleft()] = exc
+
+    async def worker() -> None:
+        nonlocal workers
+        workers += 1
+        waits = iter(WAITS_S)
+        try:
+            while left:
+                if time.monotonic() - began > START_WITHIN_S:
+                    return give_up(Refused(_TOO_LONG))
+                i = left.popleft()
+                try:
+                    results[i] = await makes[i]()
+                    waits = iter(WAITS_S)
+                except _ServiceRefused as exc:
+                    results[i] = exc
+                    if exc.wait is not None:
+                        left.appendleft(i)
+                        if workers > 1:
+                            return  # the other one goes on, and makes this picture too
+                        pause = next(waits, None)
+                        if pause is None:
+                            return give_up(exc)
+                        await asyncio.sleep(max(pause, min(exc.wait, WAITS_S[-1])))
+                    elif exc.for_all:
+                        give_up(exc)
+                except Exception as exc:  # noqa: BLE001 - told with the result; the others are still made
+                    results[i] = exc
+        finally:
+            workers -= 1
+
+    await asyncio.gather(*(worker() for _ in range(min(AT_ONCE, len(makes)))))
+    return results
+
+
 async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     try:
         plan = args.get("_generation") or await asyncio.to_thread(_plan, args, ctx)
@@ -371,9 +439,11 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         encoded = await _request(prompt, ratio, plan.provider, key)
         return await asyncio.to_thread(_save, encoded, plan, ctx, path)
 
-    # All at once: five images take about as long as one.
-    results = await asyncio.gather(*(one(p, d) for p, d in zip(plan.prompts, plan.destinations)),
-                                   return_exceptions=True)
+    if service.is_voxling_key(key):
+        results = await _in_turn([partial(one, p, d) for p, d in zip(plan.prompts, plan.destinations)])
+    else:  # all at once: five images take about as long as one
+        results = await asyncio.gather(*(one(p, d) for p, d in zip(plan.prompts, plan.destinations)),
+                                       return_exceptions=True)
     saved: list[str] = []
     sizes: list[tuple[int, int]] = []
     problems: list[str] = []
@@ -468,4 +538,5 @@ _SKILL = FunctionSkill(
     generate, describe_fn=_describe, risk_fn=_risk, prepare_fn=_prepare,
 )
 _SKILL.normalize = _normalize  # type: ignore[attr-defined]
+_SKILL.timeout_s = START_WITHIN_S + 200.0  # type: ignore[attr-defined] - pictures that take turns; the last one's own time (_HTTP_TIMEOUT)
 register(_SKILL)

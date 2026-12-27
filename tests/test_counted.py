@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import pytest
 
-from voxling.skills.counted import EACH, ONE, OPEN, Spread, items_asked, spread, told
+from voxling.skills.counted import EACH, ONE, OPEN, Spread, items_asked, names_one_file, one_or_each, spread, told
 
 USERS_OWN = ("I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a Word "
              "document on my desktop.")
+# 27 Dec 2026: one document with three summaries, refused twice as "3 documents are asked for".
+TECH_NEWS = ("Find today's top three technology news stories, write a short summary of each in a new Word document, save it as "
+             "Tech news in my Documents, Voxling demo folder, and leave it open.")
 
 TABLE: list[tuple[str, int | str | None]] = [
     # ------------------------------------------------------------------ English: one each
@@ -109,7 +112,58 @@ TABLE: list[tuple[str, int | str | None]] = [
 ]
 
 
-@pytest.mark.parametrize("text, wanted", TABLE)
+# "Each" near "a document", and what else is said of that document (27 Dec 2026).
+ONE_FILE: list[tuple[str, int | str | None]] = [
+    (TECH_NEWS, "one"),
+    # "a summary of each in a new / one / a single document"
+    ("Find the top three stories and write a short summary of each in a new Word document", "one"),
+    ("Write a short summary of each of the top three stories in a new Word document", "one"),
+    ("Find the top three stories and write a short summary of each in one Word document", "one"),
+    ("Find the top three stories and write a short summary of each in a single Word document", "one"),
+    ("Find the top three stories and put a summary of each, all in one document", "one"),
+    # one name for the file
+    ("Take the top three stories, put a summary for each one of them in a Word document called Tech news", "one"),
+    ("Take the top three stories, put a summary for each one of them. In a Word document. Save it as Tech news.", "one"),
+    ("Take the top three stories, write a summary of each and save it as Tech news in a Word document", "one"),
+    ("Summarize the top three stories, each in a Word document, and name it Tech news", "one"),
+    ("Take the top three stories, a summary of each in a Word document, save the document in my Documents as Tech news", "one"),
+    # said both ways, or not at all: the model decides
+    ("Take the top three stories, write a summary of each in a Word document and leave it open", None),
+    ("Take the top three stories, put a summary for each one of them in a Word document and save it on my desktop", None),
+    ("Summarize each of the top three stories in a new Word document", None),
+    ("Take the top three stories, a summary for each one of them. In a new Word document on my desktop", None),
+    # one each, whatever is said about names and saving
+    ("Write a summary of each of the top three stories, a document for each", 3),
+    ("Summarize the top three stories, a separate document for each, and save them on my desktop", 3),
+    ("Summarize the top three stories, each in its own document, and save it as Tech news", 3),
+    ("Summarize the top three stories, each in a separate document, and leave it open", 3),
+    ("Summarize the top three stories, each one in a new document", 3),
+    ("Summarize the top three stories, each in a Word document, and name it after the story", 3),
+    ("Summarize the top three stories, each in a Word document, and save it as its headline", 3),
+    ("Take the top three stories, a summary of each in a Word document called Story 1, Story 2 and Story 3", 3),
+    ("Summarize each of the top three stories and put it in a Word document", 3),
+    ("Take the top three stories, a summary for each one of them in a Word document, then make an Excel file and save it as Totals", 3),
+    ("Make three Word documents about cats", 3),
+    ("Read the six documents and make a shorter version of each in a new Word document", 6),
+    ("Take the top three stories and write a translation of each in a new Word document", 3),
+    ("Take the top six news articles, put a summary of each in a new Word document for each, and leave them open", 6),
+    # Spanish, French, Dutch, Arabic
+    ("Busca las tres noticias principales y escribe un breve resumen de cada una en un documento nuevo de Word", "one"),
+    ("Toma las tres noticias principales, pon un resumen de cada una de ellas en un documento de Word y guárdalo como Noticias", "one"),
+    ("Resume las tres noticias, cada una en su propio documento, y guárdalo como su título", 3),
+    ("Trouve les trois premiers articles et écris un court résumé de chacun dans un nouveau document Word", "one"),
+    ("Prends les trois premiers articles, un résumé pour chacun d'eux dans un document Word, et enregistre-le sous le nom Actualités", "one"),
+    ("Résume les trois articles, chacun dans un document séparé, et enregistre-le sous Actualités", 3),
+    ("Zoek de drie belangrijkste artikelen en schrijf een korte samenvatting van elk in een nieuw Word-document", "one"),
+    ("Pak de drie belangrijkste artikelen, een samenvatting van elk van hen in een Word-document, en sla het op als Nieuws", "one"),
+    ("Vat de drie artikelen samen, elk in een eigen document, en sla het op als Nieuws", 3),
+    ("خذ أهم ثلاث أخبار واكتب ملخص قصير لكل واحد منهم في مستند وورد جديد", "one"),
+    ("خذ أهم ثلاث أخبار وحط ملخص لكل واحد منهم في ملف وورد واحفظه باسم أخبار التقنية", "one"),
+    ("خذ أهم ثلاث أخبار، كل خبر في ملف وورد منفصل، واحفظه باسم الخبر", 3),
+]
+
+
+@pytest.mark.parametrize("text, wanted", TABLE + ONE_FILE)
 def test_one_document_each_or_one_for_all(text, wanted):
     got = items_asked(text).get("documents")
     said = spread(text).kind
@@ -119,6 +173,44 @@ def test_one_document_each_or_one_for_all(text, wanted):
         assert got is None and said != ONE, (got, said)
     else:
         assert got == wanted and said == EACH, (got, said)
+
+
+@pytest.mark.parametrize("text, loose", [
+    (USERS_OWN, True), ("Summarize the top 6 articles, each in a Word document", True),
+    ("Summarize the six articles, a separate document for each", False), ("Summarize the six articles, each in its own document", False),
+    ("Make six Word documents about cats", False), (TECH_NEWS, False)])
+def test_whether_one_each_was_said_or_only_worked_out(text, loose):
+    assert spread(text).loose is loose
+
+
+@pytest.mark.parametrize("answer, kind", [
+    ("one", ONE), ("One document", ONE), ("just one please", ONE), ("all in one", ONE), ("all three in one", ONE), ("one for all of them", ONE),
+    ("all together", ONE), ("en uno solo", ONE), ("un seul", ONE), ("alles in één", ONE), ("واحد فقط", ONE),
+    ("one for each", EACH), ("separate", EACH), ("three separate ones, one each", EACH), ("a separate document for each", EACH), ("three", EACH),
+    ("cada una en el suyo, por separado", EACH)])
+def test_the_answer_to_one_or_each_decides(answer, kind):
+    asked = ("Take the top three stories, put a summary for each one of them in a Word document\n(You asked: \"One Word document with all 3, or a "
+             f"separate one for each?\" The user answered: \"{answer}\")")
+    assert spread(asked).kind == kind, spread(asked)
+    assert spread(asked.casefold()).kind == kind
+    assert items_asked(asked).get("documents") == (3 if kind == EACH else None)
+
+
+@pytest.mark.parametrize("line", ["open the first one", "yes, all of them", "what is one plus one", "make it bold", "one document", ""])
+def test_other_lines_are_no_answer_to_it(line):
+    assert one_or_each(line) == OPEN
+
+
+def test_the_answer_to_another_question_leaves_the_count_alone():
+    asked = USERS_OWN + '\n(You asked: "Which site should the articles come from?" The user answered: "the first one")'
+    assert items_asked(asked)["documents"] == 6 and spread(asked).kind == EACH
+
+
+@pytest.mark.parametrize("line, wanted", [
+    ("Save it as Tech news", True), ("call it Tech news", True), ("save it on my desktop", False), ("save it as soon as you can", False),
+    ("save it as a Word document", False), ("save them as Tech news", False), ("name it after the story", False)])
+def test_one_name_for_one_document(line, wanted):
+    assert names_one_file(line) is wanted
 
 
 @pytest.mark.parametrize("text, more", [

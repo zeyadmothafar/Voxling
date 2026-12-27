@@ -6,6 +6,9 @@ each mention of a document, never the punctuation:
 
 * EACH: "a document for each", "each in a document", "separate documents", "six documents";
 * ONE: "one document", "the same document", "all of them in a document", "a document with the six summaries";
+* "each in a document" alone is only worked out, never said outright (``Spread.loose``). What else is said of that document
+  counts for more: one name for it ("save it as Tech news") or "a summary of each in a new document" is ONE, and "a summary of
+  each in a document, and leave it open" is open (27 Dec 2026: one document with three summaries was refused twice);
 * open: "put them in a document". Nothing is counted then, and the model decides;
 * there already: "attach all six documents", "a summary of the six documents", "translate six documents". What a request
   reads, attaches, sends, opens, moves or changes is not a thing to make (23 Dec 2026: an email with the six documents
@@ -17,7 +20,7 @@ the table in ``tests/test_counted.py``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .chart_wishes import fold
@@ -216,6 +219,48 @@ _HOLDS = re.compile(rf"^{_PLACE}(?: ,)?(?: (?:that|which|and|que|qui|dat|die))? 
                     r"contenga|tenga|incluya|avec|contenant|contient|met|bevat|waarin|فيه\w*|فيها|يحتوي\w*|يضم|يحوي|مع)(?!\w)(?P<rest>(?: \S+){0,8})")
 _ABOUT = re.compile(rf"^{_PLACE} (?:about|on|regarding|comparing|sobre|acerca|over|عن|حول) (?!{_THEM}\b|the (?:articles?|stories|news)|my (?:desk|doc|down)|"
                     r"el escritorio|mi escritorio|(?:het|mijn) bureau)\w+")
+# "A summary of each in a new document": one thing said about all of them, and the place it goes. A comma or a new sentence between
+# the two, or a verb ("and put it in"), and it is no longer one phrase. Short texts only: "a version (a translation) of each" is a
+# document of its own.
+_SHORT_TEXT = (r"(?:summar(?:y|ies)|overview|paragraph|sentence|line|note|description|resumen|parrafo|frase|nota|resume|paragraphe|phrase|note|"
+               r"samenvatting|alinea|zin|notitie|(?:ال)?(?:ملخص|فقره|جمله|نبذه)\w*)")
+_OF_EACH = re.compile(rf"(?<!\w){_SHORT_TEXT}(?: (?!(?:and|then|y|et)(?!\w)){_NO_MAKER}\w+){{0,3}}? (?:for|of|about|para|de|sobre|pour|van|voor|over|عن|من|(?=ل)) ?(?:{_ITEM})(?: (?!(?:and|then|y|et|puis|luego|daarna)(?!\w))"
+                      rf"{_NO_MAKER}\w+){{0,6}}?(?P<cut> ,)? \w+$")
+_NEW = re.compile(r"(?:brand )?new|nuev[oa]|nouveau|nouvel(?:le)?|nieuwe?|جديد\w*")
+_IT = (r"(?:it|this|that|the (?:\w+ )?(?:document|doc|file)|(?:el|este) (?:documento|archivo)|(?:le|ce) (?:document|fichier)|(?:het|dit) (?:\w+ )?(?:document|bestand)|"
+       r"(?:ال)?(?:مستند|ملف))")
+_SAVES = (rf"(?:sav(?:e|ing)|stor(?:e|ing)|keep(?:ing)?) {_IT}|(?:guard|grab|almacen)\w*(?:l[oa]| {_IT})|(?:enregistr|sauvegard)\w* (?:l[ea]|{_IT})|"
+          rf"(?:sla|bewaar) (?:{_IT}|het|hem)(?: op)?|[وف]?(?:احفظ|خزن|سيف)(?:ه|ها| {_IT})")
+_CALLS = (rf"(?:nam(?:e|ing)|call(?:ing)?|titl(?:e|ing)) {_IT}|(?:nombr|llam|titul)\w*l[oa]|(?:nomm|appel|intitul)\w* l[ea]|noem (?:het|hem|{_IT})|"
+          r"[وف]?سم[يو]?(?:ه|ها)")
+_CALLED = r"(?:called|named|titled|entitled|llamad[oa]|titulad[oa]|nommee?|appelee?|intitulee?|genaamd|getiteld|اسم(?:ه|ها)|بعنوان|باسم)"
+_AS = (r"(?:as|under|with the name|como|con el nombre(?: de)?|comme|sous(?: le nom(?: de)?)?|avec le nom|als|onder(?: de naam)?|met de naam|"
+       r"باسم|بعنوان|ك)")
+# ... and what is no one name for it: "save it as its headline", "as a Word document", "as soon as", "name it after the story"
+_NO_NAME = (r"(?!(?:(?:its?|each|every|their|whatever|after|by|with|a|an|one|word|docx?|documents?|pdf|text|html|soon|well|usual|separate|different|new|"
+            r"sus?|cada|una?|chaque|chacune?|son|sa|une|zijn|haar|elke?|ieder|een|كل|عنوان\w*|اسم\w*|ملف\w*|مستند\w*|وورد)|"
+            r"(?:the|el|la|le|de|het|l) (?:\w+ )?(?:headline|title|name|story|article|titulo|titular|nombre|titre|nom|titel|kop|naam))(?!\w))")
+_ONE_NAME = re.compile(rf"(?<!\w)(?:(?:{_SAVES})(?: (?!(?:and|then|as|y|et|و\w*)(?!\w))\w+){{0,6}}? {_AS}|(?:{_CALLS})(?: {_AS})?|{_CALLED}(?: {_AS})?) {_NO_NAME}"
+                       r"\w")
+_NUMBERED_NAMES = re.compile(r"(?<!\w)(\w+) (?:1|one)(?!\w).*(?<!\w)\1 (?:2|two)(?!\w)")  # "called Story 1, Story 2 and Story 3"
+_LEFT_AS_ONE = re.compile(rf"(?<!\w)(?:{_SAVES}|(?:leav(?:e|ing)|open|show|put|send) {_IT}|(?:dej|abr|muestr|pon)\w*l[oa]|(?:laiss|ouvr|montr|met)\w* l[ea]|"
+                          r"(?:laat|open|zet|toon) (?:het|hem)|[وف]?(?:خلي|اترك|افتح|حط|ضع)(?:ه|ها))(?!\w)")
+# From here on the words are about something else that is made.
+_NEXT_THING = re.compile(rf"(?<!\w)(?:{_CREATES}|another|otro|otra|autre|ander|excel|spreadsheet|workbook|powerpoint|presentation|presentacion|presentatie|pdf|"
+                         r"e ?mail|correo|courriel|اكسل|عرض|ايميل)(?!\w)")
+
+
+def _one_name(words: str) -> bool:
+    """One name for what is made ("save it as Tech news"), so there is one of it."""
+    named = _ONE_NAME.search(words)
+    return named is not None and not _NEXT_THING.search(words[:named.start()]) and not _NUMBERED_NAMES.search(words[named.start():])
+
+
+def names_one_file(text: Any) -> bool:
+    """Does a line give one name for the document it speaks of?"""
+    return _one_name(_words(text))
+
+
 _ASIDE = re.compile(r"(?:in|on|into|to|en|a|dans|sur|op|naar|as|at|with)")  # words before a mention that say nothing about it
 
 
@@ -242,11 +287,13 @@ _SUMMARISE = r"summari[sz]\w*|summary|summaries|resum\w*|samenvat\w*|vat \w+|\w*
 @dataclass(frozen=True)
 class Spread:
     """How a request spreads things over documents. ``n``: a number said for the documents themselves; ``also_one``: one
-    with everything is asked for too."""
+    with everything is asked for too; ``loose``: EACH was worked out from "each in a document", nobody said "separate" or a
+    number of documents, so the user may have meant one."""
 
     kind: str = OPEN
     n: int = 0
     also_one: bool = False
+    loose: bool = False
 
     def __bool__(self) -> bool:
         return self.kind != OPEN
@@ -259,6 +306,7 @@ class _Mention:
     more: bool = False  # "and one more document ..."
     at: int = 0
     weak: bool = False  # only "the documents": says there are several, not how many to make
+    loose: bool = False  # EACH, but only by "each" near "a document"
 
 
 def _last(text: str) -> str:
@@ -373,10 +421,26 @@ def _mention(words: str, start: int, end: int, many: bool, floor: int, noun: str
     if _ABOUT.match(after) and not close:
         return _Mention(OPEN, at=start)
     if near == "each":
-        return says(EACH)
+        return _each_near(" ".join(lead), before + after_words, after, says)
     if near in ("all", "six") and close:
         return says(ONE)
     return _Mention(OPEN, at=start)
+
+
+def _each_near(lead: str, around: list[str], after: str, says: Any) -> _Mention:
+    """"Each" stands before "a document", and nothing says outright whether each gets its own: what is said of that document."""
+    since = [m.end() for m in _ITEM_EACH.finditer(lead)][-1]
+    if _one_name(lead[since:] + " , " + after):
+        return says(ONE)
+    new = any(_NEW.fullmatch(w) for w in around[-6:])
+    phrase = _OF_EACH.search(lead)
+    if phrase is not None and new and not phrase["cut"]:
+        return says(ONE)  # "a short summary of each in a new document"
+    done = _LEFT_AS_ONE.search(after)
+    if phrase is not None and (new or done and not _NEXT_THING.search(after[:done.start()])) or new and re.search(
+            rf"(?<!\w)(?:{_SUMMARISE}) (?:{_ITEM})(?: (?!(?:and|then|y|et)(?!\w)){_NO_MAKER}\w+){{0,6}}$", lead):
+        return says(OPEN)  # it can be meant both ways
+    return replace(says(EACH), loose=True)
 
 
 def _nouns(words: str, one: str, many: str) -> list[tuple[int, int, bool]]:
@@ -391,27 +455,28 @@ def _read(words: str, one: str, many: str, opened: bool = False) -> tuple[Spread
     for start, end, plural in _nouns(words, one, many):
         found.append(_mention(words, start, end, plural, floor, words[start:end], opened))
         floor = end
-    kind, n, also, at = OPEN, 0, False, 0
+    kind, n, also, at, loose = OPEN, 0, False, 0, True
     for m in found:
         if m.kind in (None, OPEN):
             continue
         if m.kind == EACH:
             also = also or kind == ONE
-            kind, n = EACH, m.n or n
+            kind, n, loose = EACH, m.n or n, loose and m.loose
         elif kind == EACH and not _CORRECTS.search(words[at:m.at]) and (m.more or m.at - at > 0 and re.search(
                 r"(?<!\w)(?:and|also|then|plus|y|tambien|luego|et|aussi|puis|en|ook|daarna|و\w*|كمان|ثم)(?!\w)", words[at:m.at])):
             also = True
         else:
-            kind, n = ONE, 0
+            kind, n, loose = ONE, 0, True
         at = m.at
     also = also or kind == EACH and any(m.more for m in found)
+    loose = loose and kind == EACH
     if kind == OPEN and any(m.weak for m in found):  # "summarize each ..., and save the documents": several are to be made
         if _ITEM_EACH.search(words):
             kind = EACH
         elif re.search(rf"(?<!\w){_STORIES}(?!\w)", words):  # "summarize the six articles and save all six documents"
             n = max(m.n for m in found if m.weak)
             kind = EACH if n else OPEN
-    return Spread(kind, n, also and kind == EACH), found
+    return Spread(kind, n, also and kind == EACH, loose), found
 
 
 def _document_nouns(words: str) -> tuple[str, str]:
@@ -426,7 +491,40 @@ def _document_nouns(words: str) -> tuple[str, str]:
 _NOTES = re.compile(r"\((?:Said before it, oldest first|Voxling's voice heard this|Done for it already)\b.*?(?:\)(?=\s*(?:$|\(|\+ ))|$)", re.S | re.I)
 
 
+# The answer to a question of Voxling's, behind a typed request (``controller``): "(You asked: "…" The user answered: "…")".
+_ANSWERED = re.compile(r'\(You asked: "(?P<asked>[^()]*)" The user answered: "(?P<answer>[^()]*)"\)\s*$', re.I)
+_FILLERS = frozenset("yes no please just only in into for of with the them it all together everything put make a file files thanks "
+                     "si solo en para de con las los el la todo todas todos oui non juste seulement dans pour avec les le tout tous toutes "
+                     "ja nee alleen maar voor van met de het ze alles allemaal graag نعم لا بس فقط في من".split())
+_JUST_ONE = frozenset("un una uno une een eentje".split())  # "one" as an answer, "a" anywhere else
+
+
+def one_or_each(answer: Any) -> str:
+    """A few words that answer "one document with all of them, or one for each?" without naming a document: EACH, ONE or ""."""
+    text = fold(answer)
+    words = _ITEM_EACH.sub(" each ", text).replace(",", " ").split()
+    if not words or len(words) > 8 or any(not (w in _FILLERS or w == "each" or w in _JUST_ONE or _n(w) >= 2 or _SEPARATE.fullmatch(w)
+                                               or _SINGLE_ONE.fullmatch(w) or _ALL.fullmatch(w)) for w in words):
+        return OPEN  # it says something else too
+    if any(w == "each" or _SEPARATE.fullmatch(w) for w in words):
+        return EACH
+    if any(_SINGLE_ONE.fullmatch(w) or w in _JUST_ONE for w in words):
+        return ONE
+    return EACH if any(_n(w) >= 2 for w in words) and not _ALL.search(text) else OPEN
+
+
+def _answered(m: re.Match[str]) -> str:
+    """Asked "one document, or one for each?", the answer alone counts, and a bare "one" or "separate" gets the noun it was asked about."""
+    asked = fold(m["asked"])
+    if not (re.search(rf"(?<!\w)(?:{_DOC_ONE}|{_DOC_MANY})(?!\w)", asked) and any(map(_SINGLE_ONE.fullmatch, asked.split())) and (
+            _ITEM_EACH.search(asked) or any(_SEPARATE.fullmatch(w) or _n(w) >= 2 for w in asked.split()))):
+        return m[0]
+    kind = one_or_each(m["answer"]) or (ONE if _ALL.fullmatch(fold(m["answer"])) else OPEN)  # "all together"
+    return {EACH: ". A separate Word document for each", ONE: ". All of them in one Word document"}.get(kind, f'. {m["answer"]}')
+
+
 def _words(text: Any) -> str:
+    text = _ANSWERED.sub(_answered, str(text or ""))
     text = _NOTES.sub(" ", re.sub(r"https?://\S+", " ", str(text or ""))).replace("één", "1").replace("Eén", "1")
     return fold(text)
 

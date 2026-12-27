@@ -185,6 +185,8 @@ def test_the_mac_offers_a_planning_model_its_own_forms_and_no_windows_skill():
     ("summarize the top 3 news stories into Word", 3, False),
     ("Summarise the first five stories from this page into separate Word files.", 5, True),
     ("لخص أهم 3 أخبار في ملف وورد", 3, False),
+    ("summarize the top 3 news stories in a new Word document", 3, False),
+    ("summarize the top 3 news stories in a Word document for each", 3, True),
     ("summarize this page in Word", 0, False),
     ("لخص هذه الصفحة في ملف وورد", 0, False),
 ])
@@ -233,6 +235,17 @@ def test_one_file_or_one_for_each_and_what_was_not_read_is_named(world, tmp_path
     summaries.make(URLS, tmp_path, ctx, "English", True, lambda: False)
     summaries.make(URLS[:1], tmp_path, ctx, "English", True, lambda: False)  # nothing is written over
     assert {f.name for f in tmp_path.glob("Story*.docx")} == {"Story a.docx", "Story a 2.docx", "Story c.docx"}
+
+
+def test_a_page_its_site_refuses_is_not_looked_for_in_the_users_tabs(monkeypatch):
+    def refused(*args, **kwargs):
+        raise web_read.FetchFailed(web_read.REFUSED, status=403, fallback=True)
+
+    monkeypatch.setattr(web_read, "_fetch_page", refused)
+    for name in ("UIA", "WINDOWS", "list_tabs", "_uia"):
+        monkeypatch.setattr(web_read, name, lambda *a, **k: pytest.fail("the user's tabs were looked at"))
+    read = summaries.fetch_pages(URLS)
+    assert [page["why"] for page in read] == [web_read.REFUSED] * 3 and not any(page.get("text") for page in read)
 
 
 def test_nothing_is_sent_when_no_page_was_read_or_stop_was_pressed(world, tmp_path, monkeypatch):

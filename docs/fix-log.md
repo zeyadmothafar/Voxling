@@ -13,6 +13,134 @@ updated.
 
 ---
 
+## 2026-12-27: The Mac preview brought up to 0.6.5, and which Safari tabs it looks at
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `d7affae`, version 0.6.5, merged in).
+Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
+
+**Checked, for each of the four fixes of 0.6.5.**
+- *One document or one for each.* The Mac has its own reading of these words, and "in a new Word document" was one file there already.
+- *Pictures with a Voxling key.* The Mac makes one picture at a time, so none take turns. It does not try again by itself: it says that
+  Voxling is still busy with the other requests, and the user can ask again. When too little is left for a picture, it says that.
+- *A folder inside another.* On the Mac the user picks the folder in the system's own dialog, and the result names the saved files.
+- *Reading only the job's tabs.* The Mac never went through the user's tabs to read them. It has no tab strip to read and selects no
+  tab. Summaries read the page in front in Safari, or fetch addresses without the browser. **Safari to Word** compares the address of
+  each tab of the front Safari window with the ones the user gave, and reads the title and text of a tab only when exactly one has that
+  address. When two have it, or none, it cannot tell them apart: it reads neither and says so. `docs/macos-preview.md` says this now.
+
+**Tests.** `tests/test_mac_drafts.py`, `tests/test_mac_pages.py`, `tests/test_mac_plan.py`; `tests/test_mac_imports.py` loads the new
+`skills/web_tabs.py` with no Windows module to be found.
+
+---
+
+## 2026-12-27: One document with three summaries was refused as "one for each"
+Status: Fixed and merged. The full suite passed, and the same request was run in the real Chrome and Word on 27 December 2026: one document with three summaries, twice (technology and science stories).
+
+**Seen.** "Find today's top three technology news stories, write a short summary of each in a new Word document, save it as Tech news in
+my Documents, Voxling demo folder, and leave it open." The one document that asks for was refused twice ("3 documents are asked for, one
+for each, and this one holds 2 of them"), and the job ended after 85 seconds with nothing made.
+
+**Why.**
+1. The rule for "a separate document for each article" (23 Dec) took any "each" before "a document" for one each. It did not look at what
+   is said of that document afterwards: one name, "save it", "leave it open".
+2. The refusal only said "make all 3 now". The job knew the user wanted one, so it sent one again and got the same answer.
+
+**Changed.**
+- `skills/counted.py`: "each in a document" is now marked as worked out, not said (`Spread.loose`), and the words around it can overrule it.
+  One name for the file ("save it as Tech news", "called Tech news") or "a summary of each in a new document" is ONE. Where it can be meant
+  both ways ("a summary of each in a Word document and leave it open", "summarize each story in a new document") nothing is counted and
+  nothing is refused: the model that plans the job decides, as it already did for "put them in a document". English, Arabic, Spanish,
+  French and Dutch.
+- What is said outright stays one each, whatever name follows: "a document for each", "each in its own / a separate document", "six
+  documents". So does the sentence of 23 Dec ("put summary for each one of them. In a Word document on my desktop").
+- The refusal of a count that was only worked out now also gives the way on: if the words ask for one document, ask "One Word document with
+  all 3, or a separate one for each?". The answer decides, also a bare "one" or "separate", and the call is accepted then. A name said
+  in a later line ("save it as Tech news") counts too.
+
+**Looked at, not changed.** `web.read` asked for a yes in the same job, and nobody answered in 30 seconds. Reading a public page does not ask
+by default. This address did: the job had clicked a search result, and the address of that page repeats words of its headline ("honor
+magic9 pro max"), which had been read before. No search or list of links had given the address, so the guard against text leaving in an
+address (`core/addresses.py`) asked, as it is built to. The page was open in the user's own browser already, so the question protected
+nothing here.
+
+**Left open.** A job for ONE document whose only `office.word_new` failed can still end as "verified, all of it is done": one document is not
+counted, and the failed step alone does not hold the job back. That was so before this change.
+
+Tests: `tests/test_counted.py` (the phrase table), `tests/test_one_each.py`.
+
+---
+
+## 2026-12-27: A deck with five pictures stopped after one, with a Voxling key
+Status: Fixed and merged. The full suite passed. Run with a real Voxling key on 27 December 2026: five pictures were made and the deck was built in 86 seconds.
+
+**Seen.** On a new plan, a request for a slide deck with five pictures saved one picture. The other four came back as "Voxling got too
+many requests at once", and the job stopped to ask whether to try again. Nothing else was running.
+
+**Why.** Voxling asked for all five at the same moment. On a new or nearly used-up plan the service may accept only one or two pictures
+until those are done, and it refused the others. The app took that for a failure and did not ask again. Waiting alone would not have been
+enough: five pictures in turn can take longer than the 180 seconds a step could run, and then none of the saved ones is reported.
+
+**Changed.** With a Voxling key at most two pictures are made at a time, and one at a time after a refusal. When nothing of its own is being
+made, Voxling waits and asks again, four times at most, for about half a minute in all. Only a refusal that surely counted nothing is asked
+again. A refusal that holds for every picture (the allowance, the key) ends the batch at once. No picture is begun after four minutes, and
+the step may run long enough to report what was saved. When other work keeps the key busy, the words now say that, and too little allowance
+for a picture is no longer called "all used". With a key of one's own nothing changes: all are made at once. Tests:
+`tests/test_skills_images.py`, `tests/test_voxling_service.py`.
+
+---
+
+## 2026-12-27: A presentation saved in Documents instead of the folder asked for, and said to be in that folder
+Status: Fixed and merged. The full suite passed. Run in the real PowerPoint on 27 December 2026: "Save it as Cars test in my Documents, Voxling demo folder" saved the deck in that folder, and the closing sentence named it. Not yet run again with generated pictures saved first, which is how it was found.
+
+**Seen.** "Make a five-slide presentation ... with a generated picture on every slide. Save it as Electric cars with pictures in my
+Documents, Voxling demo folder": the presentation was saved in Documents. The closing sentence said it was in Documents\Voxling demo, and
+the result was marked checked. The night before, a request without pictures saved in the right folder.
+
+**Why.** PowerPoint did what it was told. Voxling reads the place from the user's words and keeps one folder for the whole request. It read
+two places here, Documents and Voxling demo. With no other hint it took the first, and the pictures, saved first without a folder of their
+own, settled the request on Documents. The presentation came with the right path, and that path was then changed to Documents. Without
+pictures the presentation is the first file, and its own path decides. Every saving skill goes through this, so Word, Excel, pictures and
+text files could go wrong the same way. A place written as `Documents\Voxling demo` was read as Documents alone.
+The sentence was wrong for another reason: the model wrote it in the same reply as the save, before the result came. The check only looked
+at whether the file was written where the save went, and nothing compared the sentence with that place.
+
+**Changed.** A folder said to be inside Documents, the desktop and so on is one place, in all five languages and when written as a path. When
+it is not there Voxling asks, and never takes the folder around it. A save whose path names a folder the user's words name is used as given,
+whatever an earlier file settled. The model's own idea of a folder still never wins over the user's words. When a file goes somewhere else
+than the step said, the result says so, the receipt names the true path, and the closing sentence is put right: "It was saved in Documents,
+not in ...". The same holds for a file that got " (2)" after its name, and for a job in a voice conversation. Words said after a place
+("in my Downloads folder this time", "instead", "por favor") are no part of a folder's name, and "la carpeta de descargas" or "le dossier
+téléchargements" is Downloads. Tests:
+`tests/test_save_named_folder.py`.
+
+---
+
+## 2026-12-27: Reading the job's pages went through the user's own tabs
+Status: Fixed and merged. The full suite passed. Run in the real Chrome on 27 December 2026 with two of the user's own tabs open: only the search, the news site and the three stories came to the front, and the record says "Read 3 of 3 pages" (it was 10 of 10). Edge and Brave are not tried.
+
+**Seen.** "Find today's top three science news stories, write a short summary of each in a new Word document ...": Voxling opened the three
+stories, then Chrome switched through every other open tab too: a calendar, a mail draft, unrelated sites. The summaries were of the right
+stories.
+
+**Why.** `web.read` with `tabs` meant every tab of every browser window. A tab's address shows only while it is in front, so each one was
+selected. Mail, calendar, bank and password sites and local pages were then left out, unread. Every other tab, up to ten, was read, and its
+title, address and text (up to 8,000 characters a page, 48,000 in all) went to the AI model: the run's record says "Read 10 of 10 pages",
+where the job had opened three. Some were also fetched again from their sites by address, without the user's sign-in. A read by address
+that a site refused also selected every tab, to look for the page, but read only a tab that showed it.
+
+The read by address had failed because the site answered 403 to anything that is not a browser. The ad-blocker notice over the page played
+no part. The pages were not open in a tab yet, so there was nothing to fall back to.
+
+**Changed.** `web.open` and `web.search` note which tabs they added (each tab's own id in its window, `skills/web_tabs.py`), in memory only.
+`web.read` selects and reads only those, and checks a tab's address again right before its text is read. The user's own tabs are gone
+through only when their words are about them ("my open tabs", "the pages I have open", in the five languages); "this page" is the tab in
+front. A tab that shows another site by now is skipped, and the result says how many were. When a site refuses, the model is told to open
+the pages with `web.open` and read the same addresses again. Tests: `tests/test_job_tabs.py`.
+
+**Still open.** That a tab keeps its id in real Chrome, Edge and Brave is checked by `tests/test_browser_tabs_real.py` (opt-in), which has
+not been run with this change. If it does not, tabs are told by name and address instead: more are skipped, none of the user's is read.
+
+---
+
 ## 2026-12-27: The Mac preview brought up to 0.6.4: a cancelled plan says when it ends there too
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `0f1e604`, version 0.6.4, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
@@ -64,7 +192,7 @@ itself takes almost 3 seconds to give. It now has 20.
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `0f1e604`, version 0.6.4,
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `d7affae`, version 0.6.5,
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.

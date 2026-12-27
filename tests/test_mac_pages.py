@@ -61,6 +61,14 @@ def test_safari_response_must_match_approved_address(monkeypatch):
     assert command[-1] == URL and URL not in command[-2]
 
 
+def test_only_the_one_matching_tab_is_read_and_no_tab_is_switched():
+    script = pages._READ
+    assert "currentTab" not in script and "activate" not in script and "doJavaScript" not in script
+    chosen = script.index("if (matches.length !== 1) return")  # two tabs with the address, or none: nothing is read
+    for read in (".name()", ".text()"):
+        assert script.index(read) > chosen, read
+
+
 def test_export_writes_only_plain_text_and_keeps_partial_results(tmp_path, monkeypatch):
     safari = Safari(monkeypatch, lambda url: None if url == OTHER else dict(
         title="../../<title>", url=URL, text="العربية\n<xml>&\0" + "a" * 48000, cut=False))

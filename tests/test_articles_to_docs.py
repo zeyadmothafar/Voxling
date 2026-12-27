@@ -139,8 +139,8 @@ def _reset_pages():
     Pages.hits.clear()
 
 
-def read(**args: Any) -> Any:
-    return web_read._read(args, SkillContext(settings=None))
+def read(request: str = "", **args: Any) -> Any:
+    return web_read._read(args, SkillContext(settings=None, request=request))
 
 
 # =========================================================================== reading pages
@@ -292,7 +292,7 @@ def test_the_open_tabs_are_listed_with_their_addresses_and_the_users_tab_goes_ba
     assert [t.url for t in tabs] == ["", f"{site}/a1", "https://mail.google.com/mail/u/0/#inbox", f"{site}/a2"]
     assert [t.front for t in tabs] == [False, True, False, False]
     assert uia.front == 1 and uia.selected[-1] == 1  # the tab the user had in front is in front again
-    out = read(list_tabs=True)
+    out = read("which tabs are open?", list_tabs=True)
     assert out.ok and [t["title"] for t in out.data["tabs"]] == ["Story 1 about the market", "Story 2 about the council"]
     assert out.data["left_out"] == 2 and "Nothing was read" in out.summary  # the browser's page and the mail
 
@@ -303,7 +303,7 @@ def test_reading_the_open_tabs_fetches_them_and_reads_a_refused_one_from_the_bro
                    ("Inbox - Gmail", "mail.google.com/mail/u/0/", "private mail text"),
                    ("Story 3 about the harbour", f"{host}/a3", "")], front=0)
     _browser(monkeypatch, uia)
-    out = read(tabs=True)
+    out = read("summarise my open tabs", tabs=True)
     assert out.ok and out.data["read"] == 3 and out.data["left_out"] == 1, out.summary
     pages = out.data["pages"]
     assert [p["via"] for p in pages] == ["web", "browser", "web"]

@@ -28,7 +28,7 @@ from typing import Any, Awaitable, Callable, Sequence
 
 import httpx
 
-from ...core import service
+from ...core import save_place, service
 from ...core.redact import json_for_model
 from ...core.types import Usage
 from ...skills import counted, end_state, one_each
@@ -890,7 +890,13 @@ class JobWorker:
                         if not ok and await self._heard_more():  # what was missing, they have just said
                             responses.append(self._go_on(call))
                             continue
-                        ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
+                        summary = str(args.get("summary") or "")[:800]
+                        if not declared:  # its own words, maybe written with the step that saved: the true place
+                            elsewhere: list[tuple[str, str]] = []
+                            for st in self._log:
+                                save_place.note_place(elsewhere, st.out)
+                            summary = str(save_place.true_place(summary, elsewhere))
+                        ended = JobOutcome("done" if ok else "failed", summary)
                         await self._look_at_end(ended)
                         held = await self._make_missing(ended, contents, call, responses)
                         if held is not None:
