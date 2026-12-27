@@ -286,6 +286,8 @@ _NAMED_RES = (
                r"[\"']?([\w][\w .&'-]{0,40}?)[\"']?"
                r"(?:\s+" + _DRIVE + r"|(?=$|[.,;!?]|\s+(?:and|then|y|et|en|و)\s))"),
 )
+# The folder word before a known folder: "la carpeta de descargas", "le dossier téléchargements", "مجلد التنزيلات"
+_THE_FOLDER = r"(?:" + _FOLDER_WORD + r"\s+(?:(?:de|des|du|van|of)\s+)?" + _ARTICLE + ")?"
 _BARE_DRIVE = re.compile(r"(?:^|\s)" + _DRIVE)
 _NOT_NAMES = {fold(w) for w in (
     "same", "this", "that", "the", "a", "my", "your", "another", "other", "different", "current", "open", "new",
@@ -300,7 +302,7 @@ _KNOWN_ANY = "(?:" + "|".join(re.escape(w) for w in sorted(_KNOWN_LOOKUP, key=le
 _OF = r"(?:of|de|del|du|des|van|من)"
 # "in my Documents, |Voxling demo folder", "in Documents in the folder called |Work": the end of the text before a name
 _KNOWN_BEFORE = re.compile(
-    r"(?<!\w)" + _PREP + r"\s*" + _ARTICLE + "(" + _KNOWN_ANY + r")(?:\s+" + _FOLDER_WORD + r")?\s*[,،:]?\s*"
+    r"(?<!\w)" + _PREP + r"\s*" + _ARTICLE + _THE_FOLDER + "(" + _KNOWN_ANY + r")(?:\s+" + _FOLDER_WORD + r")?\s*[,،:]?\s*"
     r"(?:" + _PREP + r"\s+)?" + _ARTICLE + r"(?:" + _FOLDER_WORD +
     r"\s+(?:called |named |llamada |llamado |nomme |appele |genaamd |اسمه |باسم |يسمي )?)?[\"']?$")
 # "the Voxling demo folder| in my Documents": the start of the text after it
@@ -351,6 +353,26 @@ def _known_paths(t: str, original: str) -> list[Place]:
     return out
 
 
+# What people add after a place, at the end of what they say about it: "in my Downloads folder this time", "carpeta
+# Trabajo por favor". It is no part of a folder's name.
+_SAID_AFTER = re.compile(r"(?:\s+(?:" + "|".join(sorted((re.escape(fold(w)) for w in (
+    "this time", "instead", "again", "please", "pls", "now", "right now", "for now", "too", "as well", "thanks", "thank you",
+    "esta vez", "en su lugar", "en cambio", "otra vez", "de nuevo", "por favor", "ahora", "también", "gracias",
+    "cette fois", "cette fois-ci", "à la place", "plutôt", "encore", "encore une fois", "à nouveau", "de nouveau",
+    "s'il te plaît", "s'il vous plaît", "stp", "svp", "maintenant", "aussi", "merci",
+    "deze keer", "dit keer", "in plaats daarvan", "opnieuw", "nog een keer", "weer", "alsjeblieft", "alstublieft", "aub",
+    "graag", "nu", "ook", "bedankt",
+    "هذه المرة", "هالمرة", "المرة دي", "المرة هاي", "بدلا من ذلك", "بدل ذلك", "بدالها", "مرة أخرى", "مرة ثانية", "مرة تانية",
+    "كمان مرة", "من جديد", "من فضلك", "لو سمحت", "الآن", "هلق", "دلوقتي", "أيضا", "كمان", "شكرا")), key=len, reverse=True))
+    + r"))+(?=\s*(?:$|[.,;!?،؛؟]|(?:and|then|but|y|pero|et|puis|mais|en|dan|maar|ثم)\s|و))")
+
+
+def _without_after(raw: str) -> str:
+    """``raw`` (as written) without such words at its end."""
+    m = _SAID_AFTER.search(" " + fold(raw))
+    return " ".join(raw.split()[:-len(m.group(0).split())]) if m and m.end() == len(fold(raw)) + 1 else raw
+
+
 def _named_value(raw: str) -> str:
     """A folder's name as the user said it, without a leading verb phrase ("save it in the Projects")."""
     name = raw.strip(" '\"")
@@ -372,7 +394,7 @@ def _known_in(text: str, *, bare: bool) -> list[str]:
         if bare:
             pattern = r"(?<!\w)" + w + r"(?!\w)"
         else:
-            pattern = (r"(?<!\w)" + _PREP + r"\s+" + _ARTICLE + w + r"(?:\s+" + _FOLDER_WORD + r")?(?!\w)|"
+            pattern = (r"(?<!\w)" + _PREP + r"\s+" + _ARTICLE + _THE_FOLDER + w + r"(?:\s+" + _FOLDER_WORD + r")?(?!\w)|"
                        r"(?<!\w)" + w + r"\s+" + _FOLDER_WORD + r"(?!\w)")
             if "\u0600" <= word[:1] <= "\u06ff":  # Arabic writes "on the" as a prefix: "عالتنزيلات", "للتنزيلات"
                 pattern += r"|(?<!\w)(?:عال|لل|بال|في ال)" + re.escape(word[2:] if word.startswith("ال") else word) \
@@ -394,6 +416,7 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
         return [Place(NO_FILE)]  # "don't save it (on the desktop)": no file, whatever place it names
     if answer and t.strip(" .,!?;:") in _NO_WORDS:
         return [Place(NO_FILE)]
+    t = _SAID_AFTER.sub(" ", t).strip()
     out: list[Place] = []
 
     def add(p: Place) -> None:
@@ -402,7 +425,7 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
 
     original = str(text or "")
     for m in _PATH_RE.finditer(original):
-        raw = _PATH_TAIL.sub("", m.group(1)).strip().rstrip(".")
+        raw = _without_after(_PATH_TAIL.sub("", m.group(1)).strip().rstrip(" .,;"))
         if len(raw) == 2:  # "D:" alone is a drive, handled below
             continue
         # In a request, "summarize D:\\docs\\report.pdf" names a file to read, not a place to save:

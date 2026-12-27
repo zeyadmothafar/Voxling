@@ -88,7 +88,9 @@ at whether the file was written where the save went, and nothing compared the se
 it is not there Voxling asks, and never takes the folder around it. A save whose path names a folder the user's words name is used as given,
 whatever an earlier file settled. The model's own idea of a folder still never wins over the user's words. When a file goes somewhere else
 than the step said, the result says so, the receipt names the true path, and the closing sentence is put right: "It was saved in Documents,
-not in ...". The same holds for a file that got " (2)" after its name, and for a job in a voice conversation. Tests:
+not in ...". The same holds for a file that got " (2)" after its name, and for a job in a voice conversation. Words said after a place
+("in my Downloads folder this time", "instead", "por favor") are no part of a folder's name, and "la carpeta de descargas" or "le dossier
+téléchargements" is Downloads. Tests:
 `tests/test_save_named_folder.py`.
 
 ---

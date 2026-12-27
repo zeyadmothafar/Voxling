@@ -148,6 +148,34 @@ def test_words_after_a_folder_that_are_no_name(words, known):
     assert places[0] == Place("known", known) and not any(p.inside for p in places)
 
 
+DOWNLOADS, IN = Place("known", "Downloads"), "Documents"
+AFTER = {
+    "en": (["this time", "instead", "again", "please", "now", "this time please"], [
+        ("save it in my Downloads folder {}", DOWNLOADS), ("save it in my Documents, Work folder {}", "Work"),
+        ("save it in my documents in the folder Work {}", "Work"), (r"save it in Documents\Work {}", "Work"),
+        (r"save it in D:\Work {}", Place("path", r"D:\Work"))]),
+    "es": (["esta vez", "en su lugar", "otra vez", "por favor", "ahora"], [
+        ("guárdalo en la carpeta de descargas {}", DOWNLOADS), ("guárdalo en mis documentos, carpeta Trabajo {}", "Trabajo")]),
+    "fr": (["cette fois", "à la place", "encore", "s'il te plaît", "maintenant"], [
+        ("enregistre-le dans le dossier téléchargements {}", DOWNLOADS),
+        ("enregistre-le dans mes documents, dossier Travail {}", "Travail")]),
+    "nl": (["deze keer", "in plaats daarvan", "opnieuw", "alsjeblieft", "nu"], [
+        ("zet het in de map downloads {}", DOWNLOADS), ("zet het in mijn downloads map {}", DOWNLOADS),
+        ("zet het in mijn documenten, map Werk {}", "Werk")]),
+    "ar": (["هذه المرة", "بدلا من ذلك", "مرة أخرى", "من فضلك", "الآن"], [
+        ("احفظه في مجلد التنزيلات {}", DOWNLOADS), ("احفظه في المستندات، مجلد العمل {}", "العمل")]),
+}
+
+
+@pytest.mark.parametrize("words, place", [
+    (sentence.format(after), Place("named", place, inside=IN) if isinstance(place, str) else place)
+    for afters, sentences in AFTER.values() for sentence, place in sentences for after in afters])
+def test_words_said_after_a_place_are_no_part_of_its_name(words, place):
+    assert understand(words) == [place]
+    assert understand(f"{words}, and open it") == [place]
+    assert later_place(words) == place
+
+
 def test_an_answer_and_a_later_line_name_it_too():
     assert answer_of("in my Documents, Voxling demo folder") == DEMO
     assert later_place("put them in my Documents, Voxling demo folder") == DEMO
