@@ -15,9 +15,11 @@ The user's limits, and how they are kept:
 
 * **Only while the user is away** (``Presence``): it does not start when the PC is locked, when a full-screen app or a
   presentation is on, or when the mouse or the keyboard was touched in the last two minutes. It looks again before every
-  look and every press; at the first touch it stops, and only closes what it opened.
+  look and every press; at the first touch it stops, and only closes what it opened. An input that Windows itself makes for
+  one of the check's presses is not taken for a touch (``Presence`` says how it is told; ``own_inputs`` counts them).
 * **No mouse and no keyboard.** The worker runs in the Background mode, which may never ask for them, and its input is
-  ``NoHands``, which refuses. A press goes through the app's accessibility, to one control.
+  ``NoHands``, which refuses. A press goes through the app's accessibility, to one control. (For an old menu Windows may
+  turn that press into a click of its own, and put the pointer back.)
 * **Only its own windows** (``Hands``): Notepad, Calculator, Paint, File Explorer and Settings are used in a window that was
   not there before. A Settings window that is open already is the user's: that part is not run. Teams is the one app used as
   it is found, and it is never started or closed.
@@ -63,10 +65,14 @@ APP_S = 40.0  # the most one app may take
 OPEN_S = 12.0  # so long a window may take to show
 CLOSE_S = 5.0
 REPLIES = 10  # the most turns of one app
+THINK_S = 1.0  # before the played model says "finished": the real one needs 3 to 6 s, in which a slow app gets done
 SCROLLS = 5  # looking for a control that is not listed
 ROWS = 60  # made-up folders
 LINE = "Voxling test line. It is not saved."
+OWN_MS = 300  # an input that Windows makes for a press can come so long after the press has returned
+TICK_MS = 32  # Windows' ms count goes in steps of up to 16
 AWAY = "the user is back (the mouse or the keyboard was touched)"
+MOVED = "the mouse pointer moved while the check pressed something: the user may be back"
 OTHER = "another window came to the front"
 NAMES = ("notepad", "calculator", "paint", "explorer", "settings", "teams")
 
@@ -123,7 +129,7 @@ class App:
     windows: tuple[str, ...]  # classes its window can have
     titles: tuple[str, ...] = ()  # for a class that many apps share
     alone: bool = False  # one window for the whole PC: when it is open already it is the user's
-    shows: Callable[[Any], bool] = field(default=lambda table: True)
+    shows: Callable[[Any], dict[str, bool]] = field(default=dict)  # the signs that it worked: one is enough
 
 
 def plain(name: Any) -> str:
@@ -136,14 +142,27 @@ def _names(table: Any) -> list[str]:
     return [plain(e.name) for e in (table.elements if table is not None else ())]
 
 
-def _calculated(table: Any) -> bool:
-    return any(e.automation_id == "CalculatorResults" and re.search(r"(?<!\d)12(?!\d)", e.name or "")
-               for e in (table.elements if table is not None else ()))
+def _calculated(table: Any) -> dict[str, bool]:
+    """The display is a text, and of a text a look keeps no id (the third real run looked for one, 27 Dec 2026)."""
+    texts = [plain(e.name) for e in (table.elements if table is not None else ()) if e.role == "text"]
+    return {"display": "display is 12" in texts, "a text with 12": any(re.search(r"(?<![\d.,])12(?![\d.,])", t) for t in texts)}
 
 
-def _written(table: Any) -> bool:
-    return any(e.role in ("field", "document") and LINE in str(e.value or "")
-               for e in (table.elements if table is not None else ()))
+def _written(table: Any) -> dict[str, bool]:
+    return {"the line": any(e.role in ("field", "document") and LINE in str(e.value or "")
+                            for e in (table.elements if table is not None else ()))}
+
+
+def _opened(table: Any, row: str) -> dict[str, bool]:
+    """In the window's title, or in what names its place (the address bar), which holds the folder only once it is open."""
+    title = plain(table.window.title) if table is not None and table.window is not None else ""
+    place = [n for n in ([plain(e.name) for e in table.elements if e.role not in ("row", "listitem", "cell", "text", "field")]
+                         if table is not None else [])]
+    return {"title": plain(row) in title, "place": any(n == plain(row) or n.endswith("\\" + plain(row)) for n in place)}
+
+
+def _some(table: Any, *names: str) -> dict[str, bool]:
+    return {"a control of it": any(n in names for n in _names(table))}
 
 
 def apps(folder: Path | None, row: str) -> dict[str, App]:
@@ -159,19 +178,18 @@ def apps(folder: Path | None, row: str) -> dict[str, App]:
             ("calc.exe",), ("ApplicationFrameWindow",), ("Calculator",), shows=_calculated),
         "paint": App("Show the View tab and zoom in.", (
             P(("View",), (), "press", "", "View"), P(("Zoom in",), (), "press", "", "Zoom in")),
-            ("mspaint.exe",), ("MSPaintApp",), shows=lambda t: any("200%" in n for n in _names(t))),
+            ("mspaint.exe",), ("MSPaintApp",), shows=lambda t: {"200%": any("200%" in n for n in _names(t))}),
         "explorer": App(f"Open the folder {row}.", (P((row,), (), "open", "", "a folder far down"),),
                         ("explorer.exe", str(folder or "")), ("CabinetWClass",), (folder.name,) if folder else (),
-                        shows=lambda t: t is not None and t.window is not None and plain(row) in plain(t.window.title)),
+                        shows=lambda t: _opened(t, row)),
         "settings": App("Open System and then About.", (
             P(("System", "System - Display, sound, notifications, power"), (), "press", "", "System"),
             P(("About",), (), "press", "", "About")),
             ("explorer.exe", "ms-settings:"), ("ApplicationFrameWindow",), ("Settings",), alone=True,
-            shows=lambda t: any(n in ("device specifications", "windows specifications", "device name") for n in _names(t))),
+            shows=lambda t: _some(t, "device specifications", "windows specifications", "device name")),
         "teams": App("Open the calendar.", (
             P(("Calendar",), (), "press", "", "Calendar", ("button", "tab")),), (), ("TeamsWebView",),
-                     shows=lambda t: any(n in ("new event", "new meeting", "work week", "today", "meet now")
-                                         for n in _names(t))),
+                     shows=lambda t: _some(t, "new event", "new meeting", "work week", "today", "meet now")),
     }
 
 
@@ -184,6 +202,9 @@ class Win:
     def __init__(self) -> None:
         from ctypes import wintypes
 
+        from voxling.win.dpi import ensure_dpi_aware
+
+        ensure_dpi_aware()  # before the pointer's place is noted: its numbers change with it
         self.u, self.k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32")
         self.s, self.w = ctypes.WinDLL("shell32"), ctypes.WinDLL("wtsapi32")
         self.t = wintypes
@@ -205,8 +226,18 @@ class Win:
             raise Stop("Windows does not say when the PC was last used")
         return int(info.time)
 
+    def now(self) -> int:
+        """Windows' own ms count, the one ``last_input`` is given in."""
+        return int(self.k.GetTickCount())
+
+    def pointer(self) -> tuple[int, int]:
+        at = self.t.POINT()
+        if not self.u.GetPhysicalCursorPos(ctypes.byref(at)):  # the same numbers whatever the display scaling
+            raise Stop("Windows does not say where the mouse pointer is")
+        return at.x, at.y
+
     def idle_s(self) -> float:
-        return ((int(self.k.GetTickCount()) - self.last_input()) & 0xFFFFFFFF) / 1000.0
+        return ((self.now() - self.last_input()) & 0xFFFFFFFF) / 1000.0
 
     def locked(self) -> bool:
         """The input goes to another desktop than this one (the lock screen, a question of Windows as administrator)."""
@@ -279,11 +310,21 @@ class Win:
 
 
 class Presence:
-    """Is the user away, still?"""
+    """Is the user away, still?
+
+    Some presses of the check's own count as a touch for Windows: it sends a click itself when an old menu is pressed
+    through accessibility, and bringing a window to the front sends an empty event (first real run, 27 Dec 2026: the Help menu
+    of Notepad ended it). So an input is taken for the check's own when Windows dates it within one of the check's acts, or
+    ``OWN_MS`` after it, and the pointer is where it was: such a click is put back. Every other input is the user's. What
+    can't be told: a key pressed in that very moment, and never again; the next key or any move of the mouse ends the run."""
 
     def __init__(self, win: Any, idle_s: float = IDLE_S) -> None:
         self.win, self.idle_s = win, idle_s
         self.last = 0
+        self.pointer: Any = None  # where it was when the run began
+        self.began: int | None = None  # the check's last act, in Windows' ms: its start...
+        self.ended: int | None = None  # ...and its end (None = still under way)
+        self.own_inputs = 0  # how often Windows counted one of the check's acts as a touch
 
     def why_not(self) -> str:
         """Why the check may not start; "" = nobody is there."""
@@ -294,22 +335,44 @@ class Presence:
         idle = self.win.idle_s()
         if idle < self.idle_s:
             return f"the PC was used {idle:.0f} s ago ({self.idle_s:.0f} s without a touch are needed)"
-        self.last = self.win.last_input()
+        self.last, self.pointer = self.win.last_input(), self.win.pointer()
         return ""
 
+    def _by_the_check(self, at: int) -> bool:
+        """Does Windows date this input within the check's last act?"""
+        if self.began is None:
+            return False
+        end = self.win.now() if self.ended is None else (self.ended + OWN_MS) & 0xFFFFFFFF
+        start = (self.began - TICK_MS) & 0xFFFFFFFF
+        return (at - start) & 0xFFFFFFFF <= (end - start) & 0xFFFFFFFF  # the count starts again at 0 after 49 days
+
+    def _pointer_moved(self) -> bool:
+        for _ in range(6):  # Windows puts it back a moment after such a click
+            if self.win.pointer() == self.pointer:
+                return False
+            time.sleep(0.05)
+        return True
+
     def look(self) -> None:
-        if self.win.last_input() != self.last:
-            raise Stop(AWAY)
+        at = self.win.last_input()
+        if at != self.last:
+            if not self._by_the_check(at):
+                raise Stop(AWAY)
+            if self._pointer_moved():
+                raise Stop(MOVED)
+            self.last = at
+            self.own_inputs += 1
         if self.win.locked():
             raise Stop("the PC was locked")
 
     def own(self, act: Callable[[], Any]) -> Any:
-        """Bringing a window to the front makes Voxling's own empty input event: that one is not the user's touch."""
+        """One act of the check: what Windows counts as a touch while it lasts, or right after it, is not the user's."""
         self.look()
+        self.began, self.ended = self.win.now(), None
         try:
             return act()
         finally:
-            self.last = self.win.last_input()
+            self.ended = self.win.now()
 
 
 # --------------------------------------------------------------------------- what stands between the worker and the PC
@@ -434,7 +497,7 @@ class Hands:
         if why:
             self.guard.refused[why] += 1
             return ActionResult(False, error="refused", detail=why)
-        return self.real.act(element, action, text)
+        return self.guard.presence.own(lambda: self.real.act(element, action, text))
 
 
 class Eyes:
@@ -442,6 +505,12 @@ class Eyes:
 
     def __init__(self, real: Any, guard: Guard) -> None:
         self.real, self.guard = real, guard
+        self.changes: Counter = Counter()  # what the waits for the window heard: "yes", "no", or "cannot tell"
+
+    def wait_change(self, *a: Any, **k: Any) -> Any:
+        got = self.real.wait_change(*a, **k)
+        self.changes["cannot tell" if got is None else "yes" if got else "no"] += 1
+        return got
 
     def grab(self, *a: Any, **k: Any) -> Any:
         self.guard.look()
@@ -452,7 +521,7 @@ class Eyes:
         return self.real.grab_image(*a, **k)
 
     def __getattr__(self, name: str) -> Any:
-        if name not in ("displays", "display_at", "cursor_pos", "wait_change"):
+        if name not in ("displays", "display_at", "cursor_pos"):
             raise AttributeError(name)
         return getattr(self.real, name)
 
@@ -476,6 +545,11 @@ class Front:
     def window_at(self, x: int, y: int) -> Any:
         return self.real.window_at(x, y)
 
+    def what_opens(self, window: Any, how: str, texts: tuple[str, ...]) -> Any:
+        """Is the row that a step opens a folder, a document or a program? Without this the gate can't tell and asks, which it
+        does not do for a user's folder (second real run, 27 Dec 2026). It only reads, and only the check's own window."""
+        return self.real.what_opens(window, how, texts) if self.guard.ours(int(getattr(window, "hwnd", 0) or 0)) else None
+
     def activate(self, hwnd: int) -> bool:
         return self.guard.win.front() == hwnd
 
@@ -485,9 +559,11 @@ class Quiet:
 
     def __init__(self) -> None:
         self.questions = 0
+        self.about: list[str] = []  # what kind of question: never its words
 
-    async def confirm(self, _request: dict) -> bool:
+    async def confirm(self, request: dict) -> bool:
         self.questions += 1
+        self.about.append(f"{request.get('kind') or '?'}: {request.get('risk') or '?'}")
         return False
 
     def __getattr__(self, _name: str) -> Any:
@@ -522,6 +598,7 @@ class Walk:
         self.replies += 1
         steps = self.app.steps
         if self.at >= len(steps):
+            await asyncio.sleep(THINK_S)
             return finish(True, "Done.")
         table = self.hands.last
         known = {f"c{e.n}": e for e in (table.elements if table is not None else ())}
@@ -637,7 +714,7 @@ class Check:
         hwnd, why = await self.find(name, app)
         if not hwnd:
             return {"state": "not run", "why": why}
-        guard = Guard(self.win, self.presence)
+        guard, before = Guard(self.win, self.presence), self.presence.own_inputs
         guard.main, guard.steps = hwnd, app.steps
         opened_s = round(time.monotonic() - began, 2)
         try:
@@ -645,7 +722,8 @@ class Check:
                 return {"state": "not run", "why": "its window did not come to the front"}
             if name == "teams" and (why := _teams_busy(real.elements.snapshot(None, hwnd))):
                 return {"state": "not run", "why": why}
-            return {"opened_s": opened_s, **await self.work(name, app, guard, real)}
+            got = await self.work(name, app, guard, real)
+            return {"opened_s": opened_s, "own_inputs": self.presence.own_inputs - before, **got}
         finally:
             guard.over = True
             if app.open:
@@ -666,8 +744,14 @@ class Check:
                             monitor=NoMonitor(), gate=SafetyGate(confirmations=True), events=quiet)
         walk = Walk(app, hands)
 
+        ends: list[dict[str, Any]] = []
+        last = [time.monotonic()]  # when the last step was done
+
         async def seen(_job: str, _before: Any, now: Any, _state: str) -> tuple[str, str]:
-            return ("yes", "") if app.shows(now.table) else ("no", "it does not show")
+            signs = app.shows(now.table)
+            ends.append({"said": "yes" if any(signs.values()) else "no", "after_s": round(time.monotonic() - last[0], 2),
+                         "signs": signs})
+            return ("yes", "") if any(signs.values()) else ("no", "it does not show")
 
         worker = ScreenWorker(executor=executor, capture=eyes, elements=hands, shell=shell, settings=settings, events=quiet,
                               client=walk, checker=seen, max_turns=REPLIES)
@@ -678,13 +762,14 @@ class Check:
             at, began = walk.at, time.perf_counter()
             got = await do(action, shot, ids)
             walk.did(action, bool(got[0].ok))
+            last[0] = time.monotonic()
             steps.append({"step": app.steps[at].label if action.name == "control" and at < len(app.steps) else action.name,
                           "found": walk.found.get(at, "") if action.name == "control" else "",
                           "ok": bool(got[0].ok), "error": got[0].error or "", "act_s": round(time.perf_counter() - began, 3)})
             return got
 
         worker.do = spied  # type: ignore[method-assign]
-        state = "raised"
+        state, out = "raised", None
         try:
             out = await asyncio.wait_for(worker.run(app.say), APP_S)
             state = out.state
@@ -694,9 +779,12 @@ class Check:
             state = f"raised {type(exc).__name__}"
         if guard.stopped:
             state = "stopped"
+        backend = getattr(real.capture, "backend", None)
         return {"state": state, "why": guard.stopped, "as_asked": state == "done", "steps": steps, "replies": walk.replies,
+                "ended": out.ended if out is not None else "", "checked": out.checked if out is not None else "",
+                "end_checks": ends, "changes": dict(eyes.changes), "capture": backend() if callable(backend) else "",
                 "scrolls": walk.scrolls, "seconds": {k: round(v, 2) for k, v in worker.spent.items()},
-                "read_s": [round(r, 3) for r in hands.reads], "controls": hands.sizes, "questions": quiet.questions,
+                "read_s": [round(r, 3) for r in hands.reads], "controls": hands.sizes, "questions": quiet.questions, "asked_about": quiet.about,
                 "refused": dict(guard.refused), "wanted_the_mouse": nohands.refused}
 
     def shut(self, name: str, hwnd: int, real: Any) -> None:

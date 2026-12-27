@@ -17,12 +17,17 @@ draft releases only.
   clicking, and you name something that is further down a page or a long list, it
   now finds it at once and scrolls straight to it. Before, it scrolled, looked and
   thought again, up to its limit.
+- **Voxling knows more of the buttons in a crowded window.** It was told of 40 at
+  most, so the "=" of the Windows Calculator was missing. It is now told of 80.
 
 ### Fixed
 
 - **A slow app is no longer pressed twice.** When a window took a second or two to
   answer a press, Voxling took the press for one that did nothing and pressed
   again, which could make two of something. It now waits up to two seconds first.
+- **A finished job is no longer called unfinished.** The check at the end could
+  look at a picture of the window from before the app was done. It now always
+  looks at the window as it is.
 - **A button that moved is found again.** When a page changed while Voxling was
   thinking, a click could land on the button's old place. Voxling now checks, and
   finds the button again when there is only one of that name.

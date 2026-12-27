@@ -41,6 +41,18 @@ class FakeWin:
         self.infront, self.wins = THEIRS, {THEIRS: ("Chrome_WidgetWin_1", PRIVATE)}
         self.started, self.closed, self.tmp, self.small = [], [], tmp, False
         self.opens = ("ApplicationFrameWindow", "Calculator")
+        self.clock, self.at = 700_000, (400, 300)  # Windows' ms count, and the pointer
+
+    def now(self):
+        return self.clock
+
+    def pointer(self):
+        return self.at
+
+    def touched(self, after=0):
+        """The mouse or the keyboard, by whomever, so many ms from now."""
+        self.clock = (self.clock + after) & 0xFFFFFFFF
+        self.touch = self.clock
 
     def last_input(self):
         return self.touch
@@ -194,8 +206,8 @@ def calculator(win):
     keys = {"num5Button": "Five", "plusButton": "Plus", "num7Button": "Seven", "equalButton": "Equals"}
     app = Window(*(ours(button(i, name, 40 + 90 * i, 300, 80, 40, automation_id=aid))
                    for i, (aid, name) in enumerate(keys.items(), start=1)))
-    app.els.append(ours(button(9, "Display is 0", 40, 100, 300, 40, role="text", actions=frozenset(),
-                               automation_id="CalculatorResults")))
+    app.els.append(ours(button(9, "Display is 0", 40, 100, 300, 40, role="text", actions=frozenset())))  # no id: as a look has it
+    app.wait_change = lambda *_a: None
     typed = []
 
     def show():
@@ -215,7 +227,7 @@ def calculator(win):
 
     def activate(hwnd):
         win.infront = hwnd
-        win.touch += 1  # Voxling's own empty input event
+        win.touched()  # Voxling's own empty input event
         return True
 
     shell = SimpleNamespace(foreground=lambda: info, activate=activate, window_info=lambda h: info, window_at=lambda x, y: info)
@@ -232,17 +244,100 @@ def test_the_calculator_part_works_it_out_closes_it_and_puts_the_old_window_back
     assert code == 0 and got["as_asked"] and app.pressed == ["Five", "Plus", "Seven", "Equals"], got
     assert [s["step"] for s in got["steps"]] == ["5", "+", "7", "="] and got["questions"] == got["wanted_the_mouse"] == 0
     assert win.closed == [OURS] and win.infront == THEIRS and PRIVATE not in text
+    assert (got["ended"], got["checked"]) == ("", "yes") and got["end_checks"][-1]["signs"]["display"] is True
+    assert set(got["changes"]) == {"cannot tell"}
+
+
+def test_a_result_that_never_shows_says_what_the_end_check_saw(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    app, real = calculator(win)
+    app.on["Equals"] = lambda: setattr(app, "ink", 9)  # the display stays at 7
+    check = sc.Check(win, tmp_path / "out.json", ("calculator",))
+    assert asyncio.run(check.run(lambda: real)) == 1
+    got = check.result["apps"]["calculator"]
+    assert got["state"] == "failed" and got["checked"] == "no" and len(got["end_checks"]) == 3
+    assert not any(any(e["signs"].values()) for e in got["end_checks"])
+
+
+@pytest.mark.parametrize("els, title, want", [
+    ([button(1, "Voxling row 45", role="listitem")], "Voxling test", {"title": False, "place": False}),  # not open yet
+    ([button(1, "Address: C:\\d\\Voxling row 45", role="tab")], "Voxling test", {"title": False, "place": True}),
+    ([], "Voxling row 45", {"title": True, "place": False}),
+])
+def test_an_open_folder_is_told_by_the_title_or_the_address(sc, els, title, want):
+    table = ElementTable(elements=els, window=WindowInfo(hwnd=OURS, title=title))
+    assert sc.apps(None, "Voxling row 45")["explorer"].shows(table) == want
+
+
+def test_an_input_that_windows_makes_for_its_own_press_does_not_end_it(sc, tmp_path):
+    win = FakeWin(tmp_path)
+    app, real = calculator(win)
+    for name, show in list(app.on.items()):  # as the Help menu of Notepad did in the first real run
+        app.on[name] = lambda show=show: (show(), win.touched(40))
+    check = sc.Check(win, tmp_path / "out.json", ("calculator",))
+    assert asyncio.run(check.run(lambda: real)) == 0
+    got = check.result["apps"]["calculator"]
+    assert got["as_asked"] and len(app.pressed) == 4 and got["own_inputs"] >= 4 and not check.result["stopped"]
+
+
+def presence(sc):
+    win = FakeWin()
+    p = sc.Presence(win)
+    assert p.why_not() == ""
+    return win, p
+
+
+@pytest.mark.parametrize("start", [700_000, 0xFFFFFFFF - 50])  # also when Windows' count starts again at 0
+def test_the_click_of_a_press_may_come_a_moment_after_it(sc, start):
+    win, p = presence(sc)
+    win.clock = start
+    p.own(lambda: None)
+    win.touched(120)
+    p.look()
+    p.look()
+    assert p.own_inputs == 1
+
+
+@pytest.mark.parametrize("case", ["between two presses", "after its own click", "before any press", "before the press began"])
+def test_a_real_touch_still_ends_it(sc, case):
+    win, p = presence(sc)
+    if case == "before the press began":
+        win.touched(1000)
+        with pytest.raises(sc.Stop):
+            p.own(lambda: pytest.fail("it was pressed"))
+        return
+    if case != "before any press":
+        p.own(lambda: win.touched(20) if case == "after its own click" else None)
+        p.look()
+    win.touched(sc.OWN_MS + 1)
+    with pytest.raises(sc.Stop, match="the user is back"):
+        p.look()
+
+
+def test_a_mouse_that_moves_during_a_press_ends_it(sc):
+    win, p = presence(sc)
+    p.own(lambda: (win.touched(20), setattr(win, "at", (410, 300))))
+    with pytest.raises(sc.Stop, match="pointer moved"):
+        p.look()
+
+
+def test_a_pointer_that_windows_puts_back_a_moment_later_does_not(sc, monkeypatch):
+    win, p = presence(sc)
+    p.own(lambda: (win.touched(20), setattr(win, "at", (410, 300))))
+    monkeypatch.setattr(sc.time, "sleep", lambda _s: setattr(win, "at", (400, 300)))
+    p.look()
+    assert p.own_inputs == 1
 
 
 def test_a_touch_in_the_middle_stops_it_and_its_window_is_still_closed(sc, tmp_path):
     win = FakeWin(tmp_path)
     app, real = calculator(win)
     show = app.on["Plus"]
-    app.on["Plus"] = lambda: (show(), setattr(win, "touch", win.touch + 1))
+    app.on["Plus"] = lambda: (show(), win.touched(20), setattr(win, "at", (1, 1)))
     check = sc.Check(win, tmp_path / "out.json", ("calculator", "paint"))
     asyncio.run(check.run(lambda: real))
     got = check.result
-    assert app.pressed == ["Five", "Plus"] and got["stopped"] == sc.AWAY
+    assert app.pressed == ["Five", "Plus"] and got["stopped"] == sc.MOVED
     assert win.closed == [OURS] and len(win.started) == 1 and "paint" not in got["apps"]
 
 
@@ -274,6 +369,76 @@ def test_only_a_button_called_calendar_is_pressed_in_teams(sc):
     step = sc.apps(None, "x")["teams"].steps[0]
     assert step.fits(button(1, "Calendar (Ctrl+Shift+3)")) and step.fits(button(1, "Calendar", role="tab"))
     assert not step.fits(button(1, "Calendar", role="listitem")) and not step.fits(button(1, "Calendar sync, 3 pm"))
+
+
+# --------------------------------------------------------------------------- opening a folder in File Explorer
+
+
+def explorer(sc, tmp_path, monkeypatch, *, look=True, late=0.0):
+    """The Explorer part with the real gate and the real lookup of what a row opens, on a real folder in a temp folder. Only
+    the question "which folder does this window show?" is answered here."""
+    from voxling.win import desktop_view, what_opens
+
+    win = FakeWin(tmp_path)
+    check = sc.Check(win, tmp_path / "out.json", ("explorer",))
+    make = check.make_folder
+
+    def made():
+        folder = make()
+        win.opens = ("CabinetWClass", folder.name)
+        monkeypatch.setattr(what_opens, "_look", lambda hwnd, how: ([folder], [], []))
+        return folder
+
+    check.make_folder = made
+    monkeypatch.setattr(desktop_view, "_on_sta_thread", lambda work, _limit: work())
+    app, real = calculator(win)
+    app.els = [ours(button(1, check.row, 40, 100, 300, 30, role="listitem", actions=frozenset({"invoke", "select"})))]
+    title = [""]
+
+    def info(*_a):
+        return WindowInfo(hwnd=OURS, pid=1, app="explorer", title=title[0] or win.opens[1], rect=(0, 0, 800, 600))
+
+    def open_it():  # the rows go at once; the title comes when the folder has been read
+        app.ink, app.els = 1, [ours(button(2, "Up", 40, 40, 30, 30))]
+        app.later(late, lambda: title.__setitem__(0, check.row))
+
+    app.on = {check.row: open_it}
+    def snapshot(frame, hwnd=None, *, limit=160):
+        app.tick()
+        return ElementTable(elements=list(app.els), window=info(), frame_seq=frame.seq if frame else 0)
+
+    app.snapshot = snapshot
+    real.shell.foreground = real.shell.window_info = real.shell.window_at = info
+    if look:
+        real.shell.what_opens = lambda window, how, texts: what_opens.what_opens(window, how, texts)
+    else:
+        real.shell.what_opens = lambda *_a: None
+    asyncio.run(check.run(lambda: real))
+    return app, check
+
+
+def test_opening_a_folder_that_was_named_asks_nothing(sc, tmp_path, monkeypatch):
+    app, check = explorer(sc, tmp_path, monkeypatch)
+    got = check.result["apps"]["explorer"]
+    assert got["as_asked"] and got["questions"] == 0 and app.pressed == [check.row], got
+    assert not list(tmp_path.glob("Voxling test*"))
+
+
+def test_a_folder_whose_title_comes_late_is_seen_to_be_open(sc, tmp_path, monkeypatch):
+    _app, check = explorer(sc, tmp_path, monkeypatch, late=0.45)  # after the look that follows the press
+    got = check.result["apps"]["explorer"]
+    assert got["as_asked"] and got["end_checks"][-1]["signs"]["title"], got
+
+
+def test_a_row_that_cannot_be_looked_up_is_still_asked_about(sc, tmp_path, monkeypatch):
+    app, check = explorer(sc, tmp_path, monkeypatch, look=False)
+    got = check.result["apps"]["explorer"]
+    assert got["state"] == "declined" and got["asked_about"] == ["risk: system"] and app.pressed == []
+
+
+def test_only_the_rows_of_its_own_window_are_looked_up(sc):
+    front = sc.Front(SimpleNamespace(what_opens=lambda *_a: pytest.fail("another window was read")), guard(sc))
+    assert front.what_opens(WindowInfo(hwnd=THEIRS, app="explorer"), "row", ("x",)) is None
 
 
 # --------------------------------------------------------------------------- the made-up folder

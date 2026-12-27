@@ -67,6 +67,21 @@ is ready for that (it presses only named controls in windows it opens itself, an
 dialog 6 to 3, drawn time line 6 to 2. With the real model on the first three (19 calls, once each): before, none was done (one stopped at the
 run's limit of 6 calls); after, all three were, with 1, 2 and 2 replies.
 
+**Real apps, 27 Dec 2026** (`scripts/real_checks/screen_steps.py`, two runs). Paint and Settings were done. The rest:
+- Calculator: "=" was not in the list. The app's own limit: the window has 58 controls, the list held 40, and keys of one size come
+  last. The screen model now gets 40 more, the quick model the same 40 as before.
+- File Explorer: opening the check's own folder asked a question. The check's fault: it hid from the gate the lookup that says what a row
+  opens (`win/what_opens.py`), and what can't be told is asked about. A user is not asked for a folder. Explorer names only the rows it
+  shows, so a folder far down still takes scrolling.
+- Notepad: the check took its own press of the Help menu for a touch of the user. The check's fault.
+In the third run Notepad was done and nothing was asked. Calculator and Explorer did every step and still ended as failed:
+- Explorer: the app's fault. When the model said "finished" in a reply of its own, the end check judged the last look, from 0.35 s after
+  the press, and after a "no" the same look again, three times in all. It now looks anew before each check and after each "no". The
+  check is not milder: it judges what is there now. Tested with a folder whose title comes late; that this is what the real Explorer
+  did is not proven.
+- Calculator: the check's fault. It looked for the display by its id, and a look keeps no id of a text, so it could never say yes.
+The result now says why a job ended and what each end check saw (signs and seconds, no text). To be run in the real apps once more.
+
 **Looked at, not changed.** The end check and the look before it, the questions, and the masking are as they were.
 
 **Left open.** A page that is redrawn in the very moment of a press can swallow it (seen once in 6 runs of that job, on a fully loaded PC); the
