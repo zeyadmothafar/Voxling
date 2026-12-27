@@ -93,7 +93,7 @@ class Child:
 
         self.job.close()
         self.wait(10)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30  # it ends when they are gone; a busy PC has taken more than 5 s
         while (left := self.office_pids()) and time.monotonic() < deadline:
             time.sleep(0.1)
         for pid in left:
