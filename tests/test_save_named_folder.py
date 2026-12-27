@@ -136,6 +136,18 @@ def test_two_places_stay_two():
     assert understand(r"summarize Documents\Work\report.docx") == []
 
 
+@pytest.mark.parametrize("words, known", [
+    ("try again and save them in my Downloads folder this time", "Downloads"),
+    ("make six documents in my Documents folder with a summary each", "Documents"),
+    ("zet het in mijn documenten map deze keer", "Documents"),
+    ("save them on my desktop in a separate folder", "Desktop"),
+    ("guárdalo en el escritorio en una carpeta nueva", "Desktop"),
+])
+def test_words_after_a_folder_that_are_no_name(words, known):
+    places = understand(words)
+    assert places[0] == Place("known", known) and not any(p.inside for p in places)
+
+
 def test_an_answer_and_a_later_line_name_it_too():
     assert answer_of("in my Documents, Voxling demo folder") == DEMO
     assert later_place("put them in my Documents, Voxling demo folder") == DEMO
@@ -179,6 +191,12 @@ def test_a_path_the_words_name_is_used_as_given_whatever_was_settled_first(home,
     _resolve(home, job, "", folder_only=True)
     assert _resolve(home, job, str(demo / "cars.pptx")) == demo / "cars.pptx"
     assert _resolve(home, SaveJob(words), str(demo / "cars.pptx")) == demo / "cars.pptx"
+
+
+def test_a_polite_word_is_no_part_of_the_name(home):
+    (home / "Documents" / "Trabajo").mkdir()
+    job = SaveJob("guárdalo en mis documentos, carpeta Trabajo por favor")
+    assert _resolve(home, job, "", folder_only=True) == home / "Documents" / "Trabajo"
 
 
 def test_a_folder_said_by_half_its_name_is_the_one_the_call_found(home):
