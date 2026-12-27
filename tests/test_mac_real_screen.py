@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -179,18 +180,72 @@ def test_a_window_of_another_app(own_window, monkeypatch):
         other.kill()
 
 
-@pytest.mark.parametrize("browser", ["Safari", "Google Chrome"])
-def test_a_page_in_a_browser(own_window, tmp_path, browser):
+_PROGRAMS = {"Google Chrome": "Google Chrome", "Microsoft Edge": "Microsoft Edge", "Firefox": "firefox"}
+
+
+@contextmanager
+def browser_showing(browser, tmp_path, html):
     if not Path("/Applications", f"{browser}.app").exists():
         pytest.skip(f"{browser} is not on this Mac")
     page = tmp_path / "page.html"
-    page.write_text(_PAGE, encoding="utf-8")
+    page.write_text(html, encoding="utf-8")
     if browser == "Safari":
         subprocess.run(["open", "-a", browser, str(page)], check=True, timeout=60)
-    else:
-        subprocess.run(["open", "-na", browser, "--args", "--no-first-run", "--no-default-browser-check",
-                        f"--user-data-dir={tmp_path / 'profile'}", page.as_uri()], check=True, timeout=60)
+        try:
+            yield
+        finally:
+            subprocess.run(["pkill", "-x", browser], check=False, timeout=20)
+        return
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    options = (["-no-remote", "-profile", str(profile)] if browser == "Firefox" else [
+        "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--disable-sync",
+        f"--user-data-dir={profile}"])
+    program = Path("/Applications", f"{browser}.app", "Contents", "MacOS", _PROGRAMS[browser])
+    running = subprocess.Popen([program, *options, page.as_uri()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        check(wait_for("Voxling mask page"), (266, 42))
+        yield
     finally:
-        subprocess.run(["pkill", "-x", browser], check=False, timeout=20)
+        running.kill()
+
+
+@pytest.mark.parametrize("browser", ["Safari", *_PROGRAMS])
+def test_a_page_in_a_browser(own_window, tmp_path, browser):
+    with browser_showing(browser, tmp_path, _PAGE):
+        check(wait_for("Voxling mask page"), (266, 42))
+
+
+@pytest.mark.parametrize("browser", ["Safari", "Google Chrome"])
+def test_a_large_page(own_window, tmp_path, browser):
+    rows = "".join(f"<tr><td><a href='#{i}'>Message {i}</a></td><td>Someone</td><td>Words {i}</td></tr>" for i in range(700))
+    with browser_showing(browser, tmp_path, f"{_PAGE}<table style='position:absolute;top:240px'>{rows}</table>"):
+        check(wait_for("Voxling mask page"), (266, 42))
+
+
+def test_what_safaris_start_page_tells(own_window, tmp_path):
+    """Only looks: how a Safari window with no web page in it can be told from one whose page is not there yet."""
+    from voxling.mac import screen_mask
+
+    subprocess.run(["open", "-a", "Safari"], check=True, timeout=60)
+    try:
+        spin(8)
+        for window in screen_mask._on_screen():
+            if window.owner != "Safari":
+                continue
+            print("\n  title", window.title, window.layer, window.rect)
+            explain(window)
+            reader = screen_mask._Reader(screen_mask._ax(), time.monotonic() + 20, set())
+            app = screen_mask._app_of(window)
+            reader.open(app, window.pid)
+            stack = [(top, 0) for top, _ in app.tops or ()]
+            for _ in range(90):
+                if not stack:
+                    break
+                element, depth = stack.pop()
+                reader._ask(element)
+                names = ("AXRole", "AXSubrole", "AXIdentifier", "AXDescription", "AXURL")
+                values = [str(v)[:40] for v in reader.values(element, names) if v is not None and "AXValue" not in str(v)]
+                print("  " + "  " * depth, *values)
+                stack += [(kid, depth + 1) for kid in reversed(reader.children(element))]
+    finally:
+        subprocess.run(["pkill", "-x", "Safari"], check=False, timeout=20)

@@ -430,7 +430,12 @@ class _Reader:
         needs_page = app.pages and self.value(top, "AXSubrole") in (None, "AXStandardWindow") and not (
             app.start_page and not self.value(top, "AXDocument"))
         for pause in (*_WARM_PAUSES, None):
-            walk = self._walk(top, app.pages)
+            try:
+                walk = self._walk(top, app.pages)
+            except _Unread:
+                if not app.pages or time.monotonic() >= self.deadline:
+                    raise
+                walk = _Walk()  # a browser asked for the first time may not answer yet
             if walk.content and not walk.empty_page and (walk.pages or not needs_page):
                 if walk.pages:
                     self.awake.add(pid)
