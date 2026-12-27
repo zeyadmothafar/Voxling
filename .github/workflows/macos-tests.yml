@@ -44,6 +44,15 @@ jobs:
           python -m pip install --disable-pip-version-check -e ".[dev]"
           python -m pip check
 
+      # Opens a window, Safari and Chrome with a made-up password and checks that a picture of the screen hides it. It
+      # says so and stops there when the machine has not allowed the screen or Accessibility.
+      - name: Hide a password on this Mac's own screen
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          VOXLING_REAL_SCREEN: "1"
+        run: python -m pytest -p no:cacheprovider -s -rs --tb=short tests/test_mac_real_screen.py
+
       - name: Run the tests
         run: python packaging/macos/run_tests.py
 

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from tests.mac_window import away
 from voxling import __main__ as entry
 from voxling.core.types import Display, Frame, ProviderError
-from voxling.mac import app, guide, jobs, window, work
+from voxling.mac import app, features, guide, jobs, window, work
 from voxling.ui import i18n
 
 
@@ -154,6 +154,13 @@ def test_screen_is_explicit_and_pinned_to_main_display(panel, qt, monkeypatch):
     panel.submit.click()
     assert not shared and panel.job is None  # no fallback on permission denial
     monkeypatch.setattr(window, "screen_allowed", lambda: True)
+    asked = []
+    monkeypatch.setattr(features, "accessibility_ready", lambda: False)
+    monkeypatch.setattr(features, "request_accessibility", lambda: asked.append(1))
+    panel.submit.click()  # nobody could say where a password field is: nothing is shared, and it says why
+    assert asked and not shared and panel.job is None and panel.share.isChecked()
+    assert panel.response.toPlainText() == features.PERMISSION
+    monkeypatch.setattr(features, "accessibility_ready", lambda: True)
     panel.submit.click()
     wait_for(qt, lambda: panel.job is None)
     assert shared == [frame] and not panel.share.isChecked()

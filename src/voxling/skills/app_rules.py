@@ -163,13 +163,18 @@ _BANK_HOST = re.compile(
 _NOT_A_BANK = re.compile(r"(?:^|\.)(?:worldbank|foodbank|databank|powerbank|wordbank)\.")
 
 
-def private_host(host: str) -> bool:
-    """Is this a site of the user's own mail, passwords or money, read only when the user names it?"""
+def vault_or_money_host(host: str) -> bool:
+    """Is this a site of the user's own passwords or money? (The Mac paints such a page over in its pictures.)"""
     from voxling.core.allow_all import MONEY, url_category
 
     host = (host or "").lower().rstrip(".")
     if not host:
         return False
-    return bool(_MAIL_HOST.search(host) or _VAULT_HOST.search(host)
-                or _BANK_HOST.search(host) and not _NOT_A_BANK.search(host)
+    return bool(_VAULT_HOST.search(host) or _BANK_HOST.search(host) and not _NOT_A_BANK.search(host)
                 or url_category(f"https://{host}/") == MONEY)
+
+
+def private_host(host: str) -> bool:
+    """Is this a site of the user's own mail, passwords or money, read only when the user names it?"""
+    host = (host or "").lower().rstrip(".")
+    return bool(host) and (bool(_MAIL_HOST.search(host)) or vault_or_money_host(host))

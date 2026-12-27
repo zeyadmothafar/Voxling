@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from voxling.core.types import CaptureBackend, Display, Frame
-from voxling.mac import capture
+from voxling.mac import capture, screen_mask
 
 
 class _Configuration:
@@ -32,6 +32,9 @@ class _Configuration:
 
     def setColorSpaceName_(self, value):
         self.color_space = value
+
+    def setIgnoreShadowsSingleWindow_(self, value):
+        self.ignores_shadow = value
 
 
 class _FakeMac:
@@ -138,6 +141,9 @@ def fake_mac(monkeypatch):
         SCStreamConfiguration=_Configuration,
         SCScreenshotManager=SimpleNamespace(captureImageWithFilter_configuration_completionHandler_=fake.screenshot),
     )
+    # Nothing to paint over here: test_mac_screen_mask.py has that.
+    monkeypatch.setattr(screen_mask.ScreenMask, "look", lambda *_: screen_mask.Look(
+        (), ((14, (30, 40, 900, 600), (), False),), 0.0))
     monkeypatch.setattr(capture, "_quartz", lambda: fake)
     monkeypatch.setattr(capture, "_capture_modules", lambda: (foundation, bridge, kit))
     return fake
@@ -241,6 +247,7 @@ def test_window_snapshot_excludes_self_and_rechecks_user_selection(fake_mac):
 
     def entry(app):
         return SimpleNamespace(windowID=lambda: 14, windowLayer=lambda: 0, title=lambda: title[0],
+                               frame=lambda: ((30, 40), (900, 600)),
                                isOnScreen=lambda: True, owningApplication=lambda: app)
 
     selected = entry(owner)

@@ -12,7 +12,8 @@ from voxling.core.redact import scrub
 from voxling.core.types import Display, Frame
 
 from ..core.text import N_, join
-from .capture import CaptureError, MacCapture, ScreenPermissionDenied
+from .capture import CaptureError, MacCapture, ScreenPermissionDenied, SecretsUnknown
+from .screen_mask import PERMISSION
 
 _AX_TIMEOUT = 0.15
 _AX_SECONDS = 2.0
@@ -342,6 +343,10 @@ def find_on_screen(
     try:
         frame = capture.grab(display, max_edge=_OCR_MAX_EDGE, quality=92)
         return _ocr_search(frame, pattern, pid, windows or [])
+    except SecretsUnknown as exc:  # nothing was searched, so "no match" would be wrong
+        error = str(exc)
+        # Without Accessibility both ways ask for it. This one says why.
+        raise FindError(join(error, ax_error) if ax_error and error != PERMISSION else error) from None
     except ScreenPermissionDenied as exc:
         error = str(exc)
     except FindError as exc:

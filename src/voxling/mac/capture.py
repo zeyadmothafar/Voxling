@@ -4,6 +4,9 @@ Quartz uses a desktop coordinate space in logical points, with (0, 0) at
 the top-left of the primary display. Display rectangles, cursor coordinates
 and Frame.region use that space. Captured images use backing pixels, capped
 at max_edge, and Frame maps between the two spaces.
+
+``MacCapture._snapshot`` is the only place that takes a picture of the screen, and nothing gets one before
+password fields, password managers and banking apps are painted over in it (``screen_mask``).
 """
 from __future__ import annotations
 
@@ -18,7 +21,9 @@ from dataclasses import dataclass
 
 from voxling.core.types import Display, Frame, Rect
 
+from ..core.paint import blank_image
 from ..core.text import N_
+from .screen_mask import PRIVATE_WINDOW, UNREAD_WINDOW, MaskError, ScreenMask
 
 _CALLBACK_TIMEOUT = 5.0
 _PERMISSION_MESSAGE = (
@@ -32,6 +37,10 @@ class CaptureError(RuntimeError):
 
 class ScreenPermissionDenied(PermissionError, CaptureError):
     """macOS has not granted permission to record the screen."""
+
+
+class SecretsUnknown(CaptureError):
+    """There is no picture, because what has to be painted over in it is not known or is all of it."""
 
 
 def _quartz():
@@ -109,7 +118,8 @@ def _capture_result(start):
     return result
 
 
-def _encode_image(native_image, quartz, foundation, *, quality: int):
+def _encode_image(native_image, quartz, foundation, *, quality: int, paint=(), region: Rect):
+    """``paint``: the places to paint over, in the points of ``region``, which is what the image shows."""
     from PIL import Image
 
     # Image I/O handles the native pixel layout and color profile.
@@ -123,7 +133,7 @@ def _encode_image(native_image, quartz, foundation, *, quality: int):
 
     output = io.BytesIO()
     with Image.open(io.BytesIO(bytes(data))) as image:
-        rgb = image.convert("RGB")
+        rgb = blank_image(image.convert("RGB"), paint, region)
         rgb.save(output, "JPEG", quality=max(1, min(95, int(quality))))
         thumb = rgb.convert("L").resize((Frame.THUMB_W, Frame.THUMB_H), Image.Resampling.BILINEAR)
         return output.getvalue(), rgb.width, rgb.height, thumb.tobytes()
@@ -161,6 +171,7 @@ class MacCapture:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._seq = 0
+        self._mask = ScreenMask()
 
     def displays(self) -> list[Display]:
         quartz = _quartz()
@@ -247,12 +258,17 @@ class MacCapture:
             if window is None:
                 raise CaptureError(N_("The window changed or closed. Select it again."))
             capture_filter = kit.SCContentFilter.alloc().initWithDesktopIndependentWindow_(window)
-            return self._snapshot(_quartz(), foundation, kit, capture_filter, None, 1600, 85)
+            (x, y), (width, height) = window.frame()
+            place = math.floor(x), math.floor(y), math.ceil(width), math.ceil(height)
+            return self._snapshot(_quartz(), foundation, kit, capture_filter, None, 1600, 85, ref=ref, place=place)
 
-    def _snapshot(self, quartz, foundation, kit, capture_filter, selected, max_edge, quality):
+    def _snapshot(self, quartz, foundation, kit, capture_filter, selected, max_edge, quality, *, ref=None, place=None):
         if capture_filter is None:
             raise CaptureError(N_("macOS could not share the screen. Try again."))
         width, height = capture_filter.contentRect().size
+        place = selected.rect if selected is not None else place
+        # A picture that holds more than the window (its shadow, say) would put every place in it off.
+        fits = abs(width - place[2]) <= 1 and abs(height - place[3]) <= 1
         scale = capture_filter.pointPixelScale()
         width, height = round(width * scale), round(height * scale)
         if min(width, height) <= 0:
@@ -265,15 +281,33 @@ class MacCapture:
         config.setWidth_(width)
         config.setHeight_(height)
         config.setShowsCursor_(False)
+        if ref is not None:
+            config.setIgnoreShadowsSingleWindow_(True)  # so the picture is the window and nothing around it
         config.setColorSpaceName_(quartz.kCGColorSpaceSRGB)
-        image = _capture_result(
-            partial(kit.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_,
-                    capture_filter, config),
-        )
-        captured_at = time.monotonic()
+        captured_at = 0.0
+
+        def take():
+            nonlocal captured_at
+            image = _capture_result(
+                partial(kit.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_,
+                        capture_filter, config),
+            )
+            captured_at = time.monotonic()
+            return image
+
+        try:
+            image, look = self._mask.around(take, place, (ref.pid, ref.number) if ref is not None else None)
+        except MaskError as exc:
+            raise SecretsUnknown(str(exc)) from None
+        if ref is not None and look.whole(ref.number):
+            raise SecretsUnknown(PRIVATE_WINDOW if ref.number in look.private else UNREAD_WINDOW)
+        if look.paint and not (fits and (ref is None or look.is_at(ref.number, place))):
+            raise SecretsUnknown(UNREAD_WINDOW if ref is not None else
+                                 N_("macOS could not share the screen. Try again."))
         if selected is not None and _bounds(quartz, selected.id) != selected.rect:
             raise CaptureError(N_("The display layout changed during capture."))
-        jpeg, width, height, thumb = _encode_image(image, quartz, foundation, quality=quality)
+        jpeg, width, height, thumb = _encode_image(image, quartz, foundation, quality=quality, paint=look.paint,
+                                                   region=place)
         self._seq += 1
         if selected is None:
             return Frame(jpeg, width, height, (0, 0, width, height), seq=self._seq, t=captured_at, thumb=thumb)

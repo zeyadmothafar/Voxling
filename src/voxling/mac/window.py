@@ -499,6 +499,8 @@ class Window(QWidget, Features):
             if not screen_allowed() and not request_screen_access():
                 self._say(N_("Allow Screen Recording in Privacy & Security and reopen Voxling."))
                 return
+            if not self._passwords_can_be_covered():
+                return
             try:
                 display = next(d for d in MacCapture().displays() if d.primary)
             except Exception:

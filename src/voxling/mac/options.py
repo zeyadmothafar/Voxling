@@ -88,8 +88,8 @@ class Options(QDialog):
                 self.say(N_("Shortcuts enabled for this session."))
 
         self.hotkeys = toggle(N_("Control + Option + Space for voice, Esc twice to stop"), shortcuts)
-        note(N_("Shortcuts require Input Monitoring. Control also needs Accessibility. "
-             "Use Screen Recording for local text recognition or screen sharing."))
+        note(N_("Shortcuts require Input Monitoring. Control needs Accessibility. Sharing the screen or a window and "
+                "finding text need Screen Recording and Accessibility, so that passwords can be covered."))
         row = QHBoxLayout()
         layout.addLayout(row)
         action(row, N_("Check Accessibility"), lambda: self.say(

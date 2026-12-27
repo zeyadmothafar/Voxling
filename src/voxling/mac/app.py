@@ -11,10 +11,11 @@ import sys
 # Resolve the lazy PyObjC symbols without opening devices or asking macOS for access.
 _REQUIRED = {
     "ScreenCaptureKit": ("SCScreenshotManager", "SCStreamConfiguration", "SCContentFilter", "SCShareableContent"),
-    "Quartz": ("CGEventPostToPid", "CGEventTapCreate", "CGPreflightScreenCaptureAccess",
+    "Quartz": ("CGEventPostToPid", "CGEventTapCreate", "CGPreflightScreenCaptureAccess", "CGWindowListCopyWindowInfo",
                "CGGetDisplaysWithPoint", "CGEventSourceCounterForEventType"),
     "ApplicationServices": ("AXUIElementCopyMultipleAttributeValues", "AXValueGetValue",
-                            "AXUIElementCopyElementAtPosition"),
+                            "AXUIElementCopyElementAtPosition", "AXUIElementCopyAttributeValues",
+                            "AXUIElementSetAttributeValue", "AXIsProcessTrusted"),
     "HIServices": ("AXIsProcessTrustedWithOptions", "kAXTrustedCheckOptionPrompt"),
     "Vision": ("VNRecognizeTextRequest", "VNImageRequestHandler"),
     "Security": ("SecItemCopyMatching", "SecItemUpdate"),

@@ -17,8 +17,8 @@ from .actions import MacActionError
 from .attachments import choose_image, take_photo
 from .browser import BrowserError, BrowserRequest, browser_request_targets, open_browser_tabs
 from .calendar_event import EventPlan
-from .capture import MacCapture, request_screen_access, screen_allowed
-from .control import ControlError, NativeControl
+from .capture import CaptureError, MacCapture, request_screen_access, screen_allowed
+from .control import ControlError, NativeControl, request_accessibility
 from .find import FindError, find_on_screen
 from .generate import ImageGenerationError, generate_image
 from .jobs import Plan, match_local, prepare_plan, run_step
@@ -27,6 +27,7 @@ from .options import Options
 from .pages import export_pages, page_urls
 from .orb import VoiceOrbController
 from .plan import cost
+from .screen_mask import PERMISSION, accessibility_ready
 from .shortcuts import GlobalShortcuts
 from .stories import Stories
 from .summaries import Summaries, context, make
@@ -401,12 +402,29 @@ class Features:
         limits = self.options.limits()
         return replace(self.saved, spend_limit_day=limits.spend_limit_day, spend_limit_month=limits.spend_limit_month)
 
+    def _passwords_can_be_covered(self):
+        """A picture of the screen needs Accessibility too: without it nobody can say where a password field is. The
+        user just asked for a picture, so macOS may show its question."""
+        if accessibility_ready():
+            return True
+        request_accessibility()
+        self._say(N_("Allow Accessibility in System Settings, then try again."), PERMISSION)
+        return False
+
     def _window_snapshot(self):
         if not screen_allowed() and not request_screen_access():
             self._say(N_("Allow Screen Recording and reopen Voxling."))
             return
+        if not self._passwords_can_be_covered():
+            return
         self.share.setChecked(False)
         capture = MacCapture()
+
+        def grab(ref):
+            try:
+                return capture.grab_window(ref)
+            except CaptureError as exc:
+                raise MacActionError(str(exc)) from None
 
         def select(refs):
             if not refs:
@@ -417,7 +435,7 @@ class Features:
                                                 labels, 0, False)
             if ok and choice in labels:
                 ref = refs[labels.index(choice)]
-                self._local_task(lambda: capture.grab_window(ref),
+                self._local_task(lambda: grab(ref),
                                  lambda frame: self._attach(lambda _: frame), N_("Capturing one window…"))
             else:
                 self._say(N_("Cancelled"))
