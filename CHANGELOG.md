@@ -28,6 +28,12 @@ draft releases only.
 
 ### Fixed
 
+- **"The top six news articles on Yahoo News" goes to Yahoo News.** Voxling looked
+  for stories on whatever page the browser showed, found none, and stopped. It now
+  reads the site you name, and opens it when it has to. If you name none and the
+  page in front has no news, Voxling asks once which site you want, and where to
+  save in the same question. If it does not know the site you name, it says so
+  and asks for the address.
 - **A slow app is no longer pressed twice.** When a window took a second or two to
   answer a press, Voxling took the press for one that did nothing and pressed
   again, which could make two of something. It now waits up to two seconds first.

@@ -60,6 +60,7 @@ PIECES_S = 4.0  # two lines this close with nothing said between them are one se
 
 WHICH_ONE = N_("Which one would you like?")  # tr: beside the orb while Voxling offers the user two or three options and waits
 WHICH_NEWS_SITE = N_("Which news site should Voxling open?")  # tr: beside the orb while Voxling waits for the user's choice of a news website
+UNKNOWN_NEWS_SITE = N_("Voxling does not know where {site} is. What is its web address, or which other news site should it open?")  # tr: {site} is the name of a news site as the user said it
 WHICH_SITE_AND_PLACE = N_("Which news site, and where should Voxling save the files?")  # tr: beside the orb while Voxling waits for the user's choice of a news website and of a folder for the files it will make
 
 
@@ -500,6 +501,17 @@ def news_without_site(line: str) -> bool:
     if _NAMED_NEWS.search(str(line or "")) or _YOU_PICK.search(folded) or _OWN_NEWS.search(folded):
         return False
     return bool(_OPENS.search(folded) or counts(folded) or about & {"tab", "document", "deck", "sheet", "mail"})
+
+
+def preferred_news(settings: Any, spec: str) -> list[str]:
+    """The lines of the saved preferences that name a news site. None at all unless ``memory.allowed`` lets the model ``spec``
+    be told of them: not with memory off, not with sharing off for an online model, never in a private conversation."""
+    from ..memory import allowed, read_preferences
+
+    if not allowed(settings, spec):
+        return []
+    return [line for line in read_preferences().splitlines()
+            if sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))]
 
 
 def is_news_page(title: str) -> bool:
@@ -1027,12 +1039,14 @@ class Asked:
         said = self.lines[-1].said if self.lines else ""
         before = skills.drafts
         if before.save.hear(text):  # "on the desktop": the same request goes on
+            before.said(text)  # "BBC, on the desktop" answers both halves of "which news site, and where?"
             work = self._work_of(before)
             if work is not None:
                 self._joined(work, ANSWERS, before.save.question or said, text, before)
             return True
         for work in reversed(self.works):  # ... also with another line said in between ("what's the weather?")
             if work.drafts is not before and not work.dropped and work.drafts.save.hear(text):
+                work.drafts.said(text)
                 self._joined(work, ANSWERS, work.drafts.save.question or said, text, work.drafts)
                 return True
         work, how = self._belongs(text, said)
@@ -1502,17 +1516,12 @@ class Asked:
 
     def _news_known(self) -> bool:
         """The news page to use is already in front, or the saved preferences name one."""
-        from ..memory import allowed, read_preferences
-
         try:
             if is_news_page(self._front_page()):
                 return True
         except Exception:  # noqa: BLE001 - a window that cannot be read is not a news page
             log.debug("asked: the window in front could not be read", exc_info=True)
-        if not allowed(self.tools.settings, self.tools.memory_spec()):
-            return False
-        return any(sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))
-                   for line in read_preferences().splitlines())
+        return bool(preferred_news(self.tools.settings, self.tools.memory_spec()))
 
     def options_note(self) -> str:
         """Good options for the request that waits, when Voxling knows some; for a correction (``done_claim``)."""

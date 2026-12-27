@@ -2523,6 +2523,7 @@
   "Voxling does not know the mode \"{mode}\", so it will not act.": "لا يعرف فوكسلينغ الوضع «{mode}»، لذا لن ينفّذ شيئًا.",
   "Voxling does not know the provider \"{vendor}\".": "لا يعرف فوكسلينغ الخدمة «{vendor}».",
   "Voxling does not know this key.": "لا يعرف فوكسلينغ هذا المفتاح.",
+  "Voxling does not know where {site} is. What is its web address, or which other news site should it open?": "لا يعرف فوكسلينغ أين يوجد {site}. ما عنوانه على الويب، أو أي موقع أخبار آخر يفتحه؟",
   "Voxling does not show it again.": "لن يعرضه فوكسلينغ مرة أخرى.",
   "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?": "لم يجد فوكسلينغ تطبيق تقويم على هذا الكمبيوتر. هل أضع الحدث في تقويم Google بدلًا من ذلك؟",
   "Voxling found no links on that page.": "لم يجد Voxling أي روابط في تلك الصفحة.",

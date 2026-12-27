@@ -2463,6 +2463,7 @@
   "Voxling does not know the mode \"{mode}\", so it will not act.": "Voxling no conoce el modo “{mode}”, así que no actuará.",
   "Voxling does not know the provider \"{vendor}\".": "Voxling no conoce el servicio “{vendor}”.",
   "Voxling does not know this key.": "Voxling no reconoce esta clave.",
+  "Voxling does not know where {site} is. What is its web address, or which other news site should it open?": "Voxling no sabe dónde está {site}. ¿Cuál es su dirección web, o qué otro sitio de noticias quieres que abra?",
   "Voxling does not show it again.": "Voxling no la vuelve a mostrar.",
   "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?": "Voxling no encontró ninguna aplicación de calendario en este PC. ¿Pongo el evento en Google Calendar?",
   "Voxling found no links on that page.": "Voxling no encontró ningún enlace en esa página.",
