@@ -35,7 +35,7 @@ from typing import Any
 from ...core import private, service
 from ...core.branding import is_subscriber
 from ...core.redact import scrub as _scrub
-from ...core.text import N_, clip, fmt
+from ...core.text import N_, clip, fmt, join
 from ...skills.calendar_event import editor_times
 from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff, one_line
@@ -1198,8 +1198,9 @@ def on_screen_text(obs: Observation) -> str:
 # that exposes nothing, a canvas, a video); find falls back to it before asking a model where
 # something is. OCR is ``voxling.win.ocr``, loaded on first use; without it all three work as before.
 
-CHECK_MODEL_GEMINI = "gemini:gemini-3.5-flash"  # check's model when the chat model is Gemini
-# Its thinking. Measured against Google on 24 synthetic checks, twice: low was right 48 of 48 times
+CHECK_MODEL_GEMINI = "gemini:gemini-3.6-flash"  # check's model when the chat model is Gemini
+# (gemini-3.5-flash until 27 Dec 2026: Google retired it and answers for it with this one, its successor.)
+# Its thinking. Measured against Google on 24 synthetic checks, twice, with the one before it: low was right 48 of 48 times
 # (median 1.7 s, p90 2.5 s); minimal answered faster (median 1.3 s) but stalled past the time limit
 # twice (p90 4.3 s). The Gemini adapter clamps minimal to low for this model anyway.
 CHECK_EFFORT = "low"
@@ -1722,6 +1723,7 @@ class LiveTools:
         self.records: list[TaskRecord] = []  # what each worker job made, newest last (``task_record``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
+        self._plan_shown: tuple[str, str] | None = None  # what the plan refused, as the panel shows it (``_plan_reason``)
         self._old_line: tuple[str, float] | None = None  # a line said before the open question, written out after it
         self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
@@ -1805,6 +1807,19 @@ class LiveTools:
             owed(note)
         self.h.note(note)
 
+    def _plan_reason(self, since: float) -> str:
+        """What the user's plan refused since then, in the words they read ("" when nothing). They see it on the panel too,
+        whatever the voice makes of it."""
+        stop = service.plan_stop(since)
+        if stop is None:
+            return ""
+        if stop != self._plan_shown:
+            self._plan_shown = stop
+            notice = getattr(getattr(self.h.deps, "events", None), "notice", None)
+            if callable(notice):
+                notice("error", *stop)
+        return str(join(*stop))
+
     def _rules_read(self) -> set[str]:
         """The topics whose rules the caller has: the job worker's own, or this conversation's. They shared one set,
         so only the first job of a conversation got the rules for emails (22 Dec 2026)."""
@@ -1829,6 +1844,11 @@ class LiveTools:
             out = again if again is not None else await self._call(name, args)
             if name in ("act", SKILL_TOOL) and not self._other_job() and not job_worker.IN_WORKER.get():
                 self.asked.step_ended(out)
+            if again is None and out is not None and "needs_confirmation" not in out and out.get("verified") is not True:
+                reason = self._plan_reason(started)
+                if reason:  # what the step says itself is only what came of it: "no answer", "not written"
+                    out = {**out, "plan_stopped": f"{reason} This is why the step did not work, or not all of it. Tell the "
+                                                  "user this reason, no other, and do not try it again."}
             if out is not None and "skill" in out:
                 out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
             elif out is not None:
@@ -5423,6 +5443,7 @@ class LiveTools:
         worker.earlier = list(work.steps)
         self._job_worker = worker
         rules = job_worker.RULES_READ.set(worker.rules_read)
+        began = time.perf_counter()
         out: job_worker.JobOutcome | None = None
         try:
             if resume is not None:
@@ -5454,6 +5475,10 @@ class LiveTools:
             job_worker.RULES_READ.reset(rules)
             job_worker.IN_WORKER.reset(token)
             self._release_pointer()
+        if out.outcome in ("failed", "incomplete", "not_verified"):
+            out.plan = self._plan_reason(began)
+            if out.plan and out.state != "done":
+                out.summary = out.plan  # what the next job, the history and "how did it go?" are told
         log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
                  out.outcome, out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens,
                  out.usage.input_tokens)
@@ -5664,6 +5689,7 @@ class LiveTools:
         work = self._screen_for
         IN_SCREEN.set(True)  # this task's own context: it ends with the job
         self._screen_asked = None
+        began = time.perf_counter()
         d = self.h.deps
         spec = self._check_spec()
         worker = ScreenWorker(
@@ -5703,6 +5729,9 @@ class LiveTools:
         self.screen_cost += cost_usd(out.model, out.usage)
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
+        if out.state == "failed" and (plan := self._plan_reason(began)):
+            rest = "" if summary in plan else f" {summary}"  # how far it came, which only its own words say
+            summary = f"The user's Voxling plan stopped it: {plan}{rest}"
         settled = getattr(out, "settled", None)
         self.screen_settles = getattr(out, "settles", None)
         if settled:  # a skill's step that did not get done there: the receipt has it as done, not as "not done"

@@ -819,6 +819,17 @@ class HttpProvider:
         # Pooled clients stay warm for the next task; close_shared_clients() ends them.
 
 
+def error_kind(exc: BaseException) -> str:
+    """What went wrong, for the log: the kind of error, its HTTP status and its code. Never its text, which may hold
+    something of the request."""
+    known = [type(exc).__name__]
+    status, code = getattr(exc, "status", None), str(getattr(exc, "code", "") or "")
+    if isinstance(status, int):
+        known.append(f"HTTP {status}")
+    known += [w for w in (str(getattr(exc, "kind", "") or ""), code) if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{1,48}", w)]
+    return ", ".join(known)
+
+
 def is_transient(err: ProviderError) -> bool:
     """Worth one retry before any text: connection trouble, 429, 5xx."""
     if not err.retryable:

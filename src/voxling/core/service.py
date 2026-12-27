@@ -27,6 +27,7 @@ import contextlib
 import json
 import logging
 import re
+import time
 from datetime import datetime
 from typing import Any, Iterator, Mapping
 from urllib.parse import urlsplit
@@ -319,8 +320,31 @@ def error(code: str, *, status: int | None = None, opens_at: datetime | None = N
 def problem(body: Any, status: int | None = None) -> ProviderError | None:
     """The error in an answer of the service; None when the answer is not the service's own refusal."""
     said = _refusal(body)
-    return error(str(said["code"]), status=status, opens_at=subscription.moment(said.get("opens_at")),
-                 reason=str(said.get("reason") or "")) if said else None
+    if not said:
+        return None
+    err = error(str(said["code"]), status=status, opens_at=subscription.moment(said.get("opens_at")),
+                reason=str(said.get("reason") or ""))
+    if str(said["code"]) in _PLAN_CHANGED:
+        note_stop(str(err), err.hint or "")
+    return err
+
+
+# The last time the plan itself refused a request: when, what happened, and what to do about it.
+_stop: tuple[float, str, str] | None = None
+
+
+def note_stop(message: str, hint: str = "") -> None:
+    """The plan refused a request (``problem`` notes it). What asked may know better words for it, and says them here."""
+    global _stop
+    _stop = (time.perf_counter(), message, hint)  # (time.monotonic takes steps of 16 ms here: longer than a short step)
+
+
+def plan_stop(since: float) -> tuple[str, str] | None:
+    """(what happened, what to do) when the plan refused a request at or after ``since`` (``time.perf_counter``).
+
+    Work in the background is made of many requests, and what asks one of them often only sees that no answer came: a
+    summary that was not written, a check nobody answered. Whoever tells the user how it ended asks here for the reason."""
+    return _stop[1:] if _stop is not None and _stop[0] >= since else None
 
 
 def may_send_again(key: Any, err: BaseException | None = None, code: str = "") -> bool:
