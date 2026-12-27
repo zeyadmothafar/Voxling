@@ -503,6 +503,20 @@ def asked_card(qapp):  # noqa: F811
     return c
 
 
+HELD_MS = 60_000  # longer than any test: the card's first moment ends when the test says so
+
+
+def first_moment_over(qapp, c, control):
+    """The card's first moment runs out now, on its own timer (set to ``HELD_MS``): how long a slow PC took to bring
+    the card up no longer ends it early."""
+    assert c._arming.isActive() and c._arming.interval() == HELD_MS
+    c._arming.setInterval(0)
+    end = time.monotonic() + 10.0
+    while not control.isEnabled() and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+
+
 def shut(c):
     c._answered = True
     c.close()
@@ -639,7 +653,7 @@ def page_like(cls, **kw):
 
 
 def test_yes_can_not_be_pressed_in_the_first_moment_of_a_card(qapp, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(ui, "ARM_MS", 250)
+    monkeypatch.setattr(ui, "ARM_MS", HELD_MS)
     c = asked_card(qapp)
     try:
         c.ask(question(guest(OMAR, OMAR, "given")))
@@ -648,10 +662,7 @@ def test_yes_can_not_be_pressed_in_the_first_moment_of_a_card(qapp, monkeypatch)
         c.yes.click()
         c._answer(True)  # ... and nothing else that approves gets through either
         assert c.said == []
-        end = time.monotonic() + 3.0
-        while not c.yes.isEnabled() and time.monotonic() < end:
-            qapp.processEvents()
-            time.sleep(0.01)
+        first_moment_over(qapp, c, c.yes)
         assert c.yes.isEnabled()
         c.yes.click()
         assert c.said == [("c-1", True)]

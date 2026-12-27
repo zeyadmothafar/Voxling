@@ -30,7 +30,8 @@ from tests.test_guest_card_ui import guest, question
 from tests.test_guests import INVITES, OMAR, SAID, SARA, change, fast, made, make, page_of, people, states, week_of  # noqa: F401
 from tests.test_guests_live import ARGS, _home, answers, nothing_with_guests, skills, talking  # noqa: F401
 from tests.test_guests_office import Asking
-from tests.test_guests_review import SIX, SIX_SAID, asked_card, no_outlook, shut  # noqa: F401
+from tests.test_guests_review import (HELD_MS, SIX, SIX_SAID, asked_card, first_moment_over, no_outlook,  # noqa: F401
+                                      shut)
 from tests.test_job_latency import _brain
 from tests.test_live_job_worker import ScriptModel
 from tests.test_live_tools import call_skill
@@ -663,7 +664,7 @@ def test_the_way_from_outlook_to_teams_says_why_and_names_the_address_from_the_c
 
 def test_a_person_can_not_be_chosen_in_the_first_moment_of_a_card(qapp, monkeypatch):  # noqa: F811
     """"Yes" was held for a moment, and the people to choose from were not: a click on its way elsewhere chose one."""
-    monkeypatch.setattr(ui, "ARM_MS", 250)
+    monkeypatch.setattr(ui, "ARM_MS", HELD_MS)
     c = asked_card(qapp)
     options = [{"name": "Sara Ahmed", "address": SARA, "source": "list"}, {"name": "Sara Khan", "address": "s.khan@example.com",
                                                                         "source": "list"}]
@@ -674,10 +675,7 @@ def test_a_person_can_not_be_chosen_in_the_first_moment_of_a_card(qapp, monkeypa
         assert not choice.isEnabled()
         choice.click()
         assert c.rows[0].address() == "" and c.answers() == {}
-        end = time.monotonic() + 3.0
-        while not choice.isEnabled() and time.monotonic() < end:
-            qapp.processEvents()
-            time.sleep(0.01)
+        first_moment_over(qapp, c, choice)
         choice.click()
         assert c.rows[0].address() == SARA
     finally:
