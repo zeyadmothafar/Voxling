@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -215,6 +216,13 @@ TECH_NEWS = ("Find today's top three technology news stories, write a short summ
              "Tech news in my Documents, Voxling demo folder, and leave it open.")
 
 
+def tech_news_path(w: Any) -> str:
+    """The path as the worker gave it. Only Windows takes a folder inside "Documents" written with backslashes apart
+    (``SkillContext.resolve_path``), and the Mac app has none of these skills: there the test gives the whole path."""
+    return "Documents\\Voxling demo\\Tech news.docx" if sys.platform == "win32" else str(
+        w.home / "Documents" / "Voxling demo" / "Tech news.docx")
+
+
 @pytest.mark.parametrize("which", [range(2), range(3)], ids=["two-found", "all-three"])
 def test_a_short_summary_of_each_in_a_new_document_is_one_document(world, which):
     """27 Dec 2026: refused twice ("3 documents are asked for, one for each, and this one holds 2 of them"), and nothing was made."""
@@ -222,7 +230,7 @@ def test_a_short_summary_of_each_in_a_new_document_is_one_document(world, which)
     world.runner.drafts = DraftTracker(TECH_NEWS)
     do(world, "web.links", kind="articles", count=3)
     do(world, "web.read", urls=[world.urls[i] for i in which])
-    out = do(world, "office.word_new", path="Documents\\Voxling demo\\Tech news.docx", **combined(which, title="Top Technology News"))
+    out = do(world, "office.word_new", path=tech_news_path(world), **combined(which, title="Top Technology News"))
     assert out["status"] == DONE, out
     assert [p.name for p in world.home.rglob("*.docx")] == ["Tech news.docx"]
     text = str(world.com.running[office.WORD].docs[0].Content.Text)
@@ -232,7 +240,7 @@ def test_a_short_summary_of_each_in_a_new_document_is_one_document(world, which)
 def test_the_job_of_the_27th_ends_with_its_one_document(world):
     (world.home / "Documents" / "Voxling demo").mkdir(parents=True)
     out, model = work(world, TECH_NEWS, [fcall("web.links", kind="articles", count=3)], reading(world, range(3)),
-                      [fcall("office.word_new", path="Documents\\Voxling demo\\Tech news.docx", **combined(range(3)))],
+                      [fcall("office.word_new", path=tech_news_path(world), **combined(range(3)))],
                       finish("The three summaries are in Tech news."))
     assert "ONE Word document that holds everything" in model.seen[0][0]["parts"][0]["text"]
     assert out.outcome == "verified", job_worker.job_note(out)
