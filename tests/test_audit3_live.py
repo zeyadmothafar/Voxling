@@ -123,7 +123,7 @@ def test_h5_a_whole_call_still_runs_once():
     assert [(c.call_id, c.args) for c in calls] == [("c1", {"command": "a"})]
 
 
-# --------------------------------------------------------------------------- f8e8d15: renewal note, failed responses
+# --------------------------------------------------------------------------- 0cf4f1b: renewal note, failed responses
 
 
 class _NoteFails(FakeSocket):
@@ -456,7 +456,7 @@ def test_h10_an_old_conversation_ending_late_never_turns_off_a_new_one():
     run(main())
 
 
-# --------------------------------------------------------------------------- section 4: 9ad09f3 regressions in session.py
+# --------------------------------------------------------------------------- section 4: aa9b489 regressions in session.py
 
 
 def test_s4_only_a_check_that_saw_it_done_verifies_a_change():
@@ -557,7 +557,7 @@ def test_s4_without_a_decision_model_the_chat_model_judges_a_done_claim():
     run(main())
 
 
-# --------------------------------------------------------------------------- section 4: f8e8d15 regressions
+# --------------------------------------------------------------------------- section 4: 0cf4f1b regressions
 
 
 def test_s4_the_users_input_wins_between_the_lines_of_one_act():

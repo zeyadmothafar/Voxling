@@ -204,7 +204,7 @@ event for the new one. A run in the real Teams decides (`--as-asked`, below). Th
 voice code or make events: 9,407 passed, 1 failed, a test that opens the real Word while seven groups ran at once; its file passes alone, 92 of 92. The other files on Teams, guests and
 calendars passed too. The whole suite was not run on the branch.
 
-**Seen.** 27 Dec 2026, 16:52, in the app (`fc0b4ef`). An event for the next day at 17:00 was asked for, with its name. Voxling opened Teams, said that it needed the title, the day and
+**Seen.** 27 Dec 2026, 16:52, in the app (`86c656d`). An event for the next day at 17:00 was asked for, with its name. Voxling opened Teams, said that it needed the title, the day and
 the time, made the event after they were said again, and could "not verify" it. The calendar showed it at 20:00.
 
 **Why it asked again.** The service wrote down only the first half of the first request, which stopped before what was to be made. A job started on that half sentence, opened Teams, had nothing to create, and
@@ -772,21 +772,21 @@ wheel had both.
 4. The README's last section is "Licence" and points to the two files. `NOTICE` itself is unchanged.
 
 ## 2026-12-25: An event that is already in Teams could not be moved
-Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `4b0ddef`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
+Status: Fixed, and seen in the real Teams app on 26 Dec 2026, 02:52, at `ada0e4c`: the check's own event, with no guests, was moved to 20:00 on its day, then to 15:30 on
 the next day and made 45 minutes long instead of an hour. Both were saved and found on the calendar, and the event was deleted. NOT tried there: an event with other people in it (Voxling
 asks first; saving it would tell somebody). On the branch `claude/teams-add-guest-28dbba`. After it, the files for the move, the calendar changes,
-Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. Merged into `main` on 26 Dec (`662a4f4`) and pushed. Whole suite on main after the merge: 17,465 passed, 46 skipped,
+Teams and the translations: 33 files, 2,157 passed, 14 skipped, none failed. Merged into `main` on 26 Dec (`618b454`) and pushed. Whole suite on main after the merge: 17,465 passed, 46 skipped,
 none failed; 13 tests of `tests/test_allow_all.py` stopped in their setup, because `tests/test_video_freeze.py` now ran before them in the same part and had
 left Qt with an application that cannot show windows. That test now makes a full one; the two files pass in that order.
-Before that, six real checks (25 Dec, 23:55, at `5cae482`; 26 Dec, 00:28, at
-`f7867b4`; 01:21, at `fc61a79`; 01:49, at `b3dae9f`; 02:27, at `ace4c2c`; 02:42, at `2c97a70`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
+Before that, six real checks (25 Dec, 23:55, at `a0e85a3`; 26 Dec, 00:28, at
+`bd4238d`; 01:21, at `3f8f8f9`; 01:49, at `80457df`; 02:27, at `6aa52ad`; 02:42, at `f52d596`) moved nothing and saved nothing. The dialog with the times throws away what was put in it when Escape shuts it, and what makes
 it keep a time was found by the fourth: Enter or Tab in the field, or a pick in its list. After it, the same groups of tests: 61 files,
 5,011 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; four more tests were added after that and pass. The whole suite was not run.
 After the third one, the same groups of tests: 61 files, 4,966 passed, 18 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
-At `fc61a79`, the same groups of tests:
+At `3f8f8f9`, the same groups of tests:
 61 files, 4,934 passed, 18 skipped, 1 failed: `test_guests_review3.py::test_the_rest_of_the_sentence_is_heard_before_a_yes_acts`, a voice test with half a second to spare, while
 seven groups ran at once. Alone it passed 8 times of 8, and its file 354 of 354. 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run.
-At `f7867b4`, the same groups of tests: 61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `5cae482`:
+At `bd4238d`, the same groups of tests: 61 files, 4,834 passed, 16 skipped, none failed, and 3 of 3 in a real Chrome, Edge and Brave; the whole suite was not run. Before it, at `a0e85a3`:
 The Teams, guest, calendar and translation tests on the branch, 61 files: 4,774 passed, 16 skipped, none failed; and 3 of 3 on practice pages in a real
 Chrome, Edge and Brave. The whole suite was not run on the branch.
 
@@ -905,7 +905,7 @@ skill's own way out does not look at the place, and answers a question that move
 showed that it would have called a question that goes a moment later one that stays. Only the seven test files of the check, the move, the guests and the translations were run: 756 passed,
 7 skipped, none failed.
 
-**The seventh real check** (26 Dec 2026, 02:52, at `4b0ddef`) passed from end to end in 88 seconds. The left-over question was answered with Cancel, Close and OK. All three ways kept a time, and
+**The seventh real check** (26 Dec 2026, 02:52, at `ada0e4c`) passed from end to end in 88 seconds. The left-over question was answered with Cancel, Close and OK. All three ways kept a time, and
 all three kept a day: Tab in the field, a pick in the small month, and Enter, after which Escape shut the small month. The form then offered Save. Both moves were saved by the skill and seen on the
 calendar, one copy each, then the event was deleted; no other event changed. Changed for it: `DAY_WAYS` holds those three, in that order, so Voxling no longer says that it cannot change the day.
 A way that a page does not take is still followed by the next, and nothing is saved that does not read as asked.
@@ -916,7 +916,7 @@ month, an event that ends after midnight, one that repeats, a new name, Teams in
 ---
 
 ## 2026-12-25: One number that is none could end a conversation (fifth review)
-Status: Fixed; merged into `main` on 25 Dec (`e20e506`). On its branch, whole suite, in eight parts at the same time:
+Status: Fixed; merged into `main` on 25 Dec (`a3a8998`). On its branch, whole suite, in eight parts at the same time:
 16,795 passed, 43 skipped, 7 failed. Two were the new test itself, whose imports were wrong then: it passes now. Four open the real Office
 (`tests/test_window_size.py`, `tests/test_skills_office_own_app.py`) and pass alone. The seventh is `test_skills_apps` (`apps.install`), which
 fails on `main` too.
@@ -933,7 +933,7 @@ Voxling key would have ended over it. Found by reading the code, not seen in use
 ---
 
 ## 2026-12-25: A tool's answer that holds the word "scheduling" lost it, and could be sent as an order to the model
-Status: Fixed, merged into main in `796e7b2` and pushed. Whole suite on main after the merge: 16,804 passed, none failed. On the branch before it: Whole suite, in eight parts at the
+Status: Fixed, merged into main in `f456e4d` and pushed. Whole suite on main after the merge: 16,804 passed, none failed. On the branch before it: Whole suite, in eight parts at the
 same time: 16,798 passed, 42 skipped, 2 failed: `test_skills_apps` (`apps.install`), which fails on `main` too, and a test of a real list
 (`tests/test_win_uia.py`), which passes alone.
 
@@ -952,8 +952,8 @@ as such, and only a tool that the model does not wait for answers silently.
 
 ## 2026-12-25: A guest could not be added to an event that is already in Teams
 Status: Fixed on stand-ins; its first real check stopped before a guest was typed (below), and what stood in the way
-is fixed; the third and fourth passed (the fourth, at `6dd072c`, found the plain Send and pressed nothing), and only the Send is untried in the real Teams. Merged into `main` on 25 Dec (`f22b5da`) and pushed with version 0.6.0 (`95043b2`). Whole suite on `main` at `95043b2`: 17,003 passed, 39 skipped, 1 failed (`test_the_watchdog_watches_the_interface_thread_too`, a timing test that passes alone) (branch `claude/teams-add-guest-28dbba`;
-with `main` at `9c2ca68` merged in. Whole suite at `66fa595`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
+is fixed; the third and fourth passed (the fourth, at `9cb800d`, found the plain Send and pressed nothing), and only the Send is untried in the real Teams. Merged into `main` on 25 Dec (`a0faf87`) and pushed with version 0.6.0 (`9d056b8`). Whole suite on `main` at `9d056b8`: 17,003 passed, 39 skipped, 1 failed (`test_the_watchdog_watches_the_interface_thread_too`, a timing test that passes alone) (branch `claude/teams-add-guest-28dbba`;
+with `main` at `8ec9726` merged in. Whole suite at `18b5ac2`, six files at a time: 16,872 passed, 40 skipped, 2 failed. One was a stand-in
 without a new field, fixed in the commit after it (the guest, live-voice and Google Calendar files were run again and pass); the other is
 `test_skills_apps` (`apps.install`), which also fails on `main`).
 
@@ -994,7 +994,7 @@ each case above in five languages where words matter, and one conversation throu
 (three of them the real check's) were each switched off in a copy of the code; a test failed for all but one, "the box is emptied only when
 the guest is alone in it", which the code asks twice.
 
-**The first real check** (25 Dec 2026, 17:23, at `66fa595`, `--guest`). The check's own event was made, found and deleted. Its page
+**The first real check** (25 Dec 2026, 17:23, at `18b5ac2`, `--guest`). The check's own event was made, found and deleted. Its page
 opened, its name was read about a second after Open, and neither its day nor its start time could be read, so the skill stopped:
 nothing was typed, and the form was shut unsaved. The result did not hold what the page showed, so why is not known: the form may be
 drawn in parts, or what opened was a page to be read, with the name in a field.
@@ -1008,7 +1008,7 @@ drawn in parts, or what opened was a page to be read, with the name in a field.
 - The check alone has one more proof, for its own event only: the title with the code that this run made up, one event of it on the
   calendar, and nothing in the form that reads as another day or time. It lets the attendees field be tried even if the skill stops.
 
-**The second real check** (17:48, at `15781f6`) listed the page; again nothing was typed and nothing was left behind. "Open" leads
+**The second real check** (17:48, at `ca86d3c`) listed the page; again nothing was typed and nothing was left behind. "Open" leads
 straight to the form, and three things in it are not as the practice page had them:
 - *The day and the times stand on one button.* Voxling knew such a button, but the reader adds its state ("collapsed") to it, so it
   seemed to say more than when, and was not read. A button's state is left out now. The button's name must say a day and two times and
@@ -1025,7 +1025,7 @@ with the real hands in Chrome, Edge and Brave, on a page of its own on a hidden 
 shows and is not pressed, and the guest comes out again. The next real check (version 18) writes what is in the box at each step, and what
 the button that would send is called.
 
-**The third real check** (18:10, at `0ea6272`) passed all eight steps: the day and time were read from the button, the address was typed in the
+**The third real check** (18:10, at `4318090`) passed all eight steps: the day and time were read from the button, the address was typed in the
 group, became a guest and came out again, and the form was shut unsaved. It also showed that the skill would have stopped before Send: with
 the guest in, the page has two buttons called "Send", and it wanted one. They are a button in two parts. The one that can be pressed and
 does not open anything is taken now; the one that opens Send's options never is; two that can be pressed stop it as before. The practice
@@ -1046,7 +1046,7 @@ midnight, did not work here at first: see the entry above of the same day. Place
 still only in Google Calendar. Guests for an event in classic Outlook are still not added.
 
 ## 2026-12-25: With a Voxling key some requests still went out twice, and a slow answer was told as a wrong key (fourth review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `eb6c80c` merged in; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in
+Status: Fixed in the code, on branch `claude/voxling-key-app`, with `main` at `589c50e` merged in; merged into main as one commit (`72a5b65`) on 25 Dec 2026 and pushed. Whole suite, in
 eight parts at the same time: 16,794 passed, 42 skipped, 5 failed. Four are tests of real pictures from the graphics card
 (`tests/test_gpu_capture.py`), which this branch does not touch; that file passes alone. The fifth is `test_skills_apps`
 (`apps.install`), which also fails on `main`.
@@ -1077,7 +1077,7 @@ Nothing was tried against a real service: none is online.
 ---
 
 ## 2026-12-25: The Voxling key filter also hid ordinary file names (third review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts at the
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`72a5b65`) on 25 Dec 2026 and pushed. Whole suite, in eight parts at the
 same time: 16,690 passed, 41 skipped, 3 failed. Two of the three open real Word and Excel windows and pass alone. The third is
 `test_skills_apps` (`apps.install`), which also fails on `main`.
 Nothing was tried against a real service: none is online.
@@ -1107,7 +1107,7 @@ fails without it.
 ---
 
 ## 2026-12-25: A Voxling key on a line of its own was not hidden from the assistant (second review)
-Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. Whole suite, in eight parts: 16,664 passed, 63 skipped,
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`72a5b65`) on 25 Dec 2026 and pushed. Whole suite, in eight parts: 16,664 passed, 63 skipped,
 2 failed (a real-Word test, because Word was open just then; it passes alone; and `test_skills_apps`, `apps.install`, which
 depends on the order of the files, as before). Nothing was tried against a real service: none is online.
 
@@ -1130,7 +1130,7 @@ test fails without it.
 ---
 
 ## 2026-12-25: The Voxling key after an independent review: where the key goes, and what a subscriber reads
-Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. The review also covered the service itself; those fixes
+Status: Fixed in the code, on branch `claude/voxling-key-app`; merged into main as one commit (`72a5b65`) on 25 Dec 2026 and pushed. The review also covered the service itself; those fixes
 are in its private repository. Whole suite, in eight parts: 16,645 passed, 62 skipped, 1 failed
 (`test_skills_apps`, `apps.install`, which depends on the order of the files, as before). Nothing was tried against a real
 service: none is online.
@@ -1167,7 +1167,7 @@ taken out again in a copy to see that a test fails without it.
 ---
 
 ## 2026-12-25: A Voxling key: one key by subscription, for everything
-Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `f8e1627` merged in); merged into main as one commit (`77d6c64`) on 25 Dec 2026 and pushed. **Voxling's service is not online yet**, so no key works
+Status: Fixed in the code, on branch `claude/voxling-key-app` (with `main` at `930b222` merged in); merged into main as one commit (`72a5b65`) on 25 Dec 2026 and pushed. **Voxling's service is not online yet**, so no key works
 today, and this has never been tried against the real one. Whole suite, in eight parts at the same
 time: 16,529 passed, 54 skipped, 2 failed. The two: a real-Word test, which passes alone, and `test_skills_apps`
 (`apps.install`), which fails when its file runs before the one that loads every skill, as before.
@@ -1209,7 +1209,7 @@ real key or network.
 ---
 
 ## 2026-12-25: "Open a video and make it full screen" was done, and then Voxling looked frozen
-Status: Fixed, merged into main in `4018f31` and pushed (not tried by voice on a real full-screen video). Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Whole suite: 16,433 passed
+Status: Fixed, merged into main in `938f696` and pushed (not tried by voice on a real full-screen video). Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Whole suite: 16,433 passed
 and 2 failed, both settled (under "Tests").
 **Seen** (`voxling.log`, 15:24). The video was full screen and the quick check of the job said so with 0.958 at 15:24:36. Then
 nothing for 21 s; the conversation's connection dropped (1006) at 15:24:57 and came back at 15:24:59; the job was still
@@ -1261,12 +1261,12 @@ real-window tests on their own: 45 of 46, and `test_scrolling_a_list_without_the
 in a browser of our own, but it could not be confirmed that the page was full screen and in front, so it proves nothing. The limits
 hold either way. Why the internet dropped just then is not
 known (a video that starts loading is a guess). Found on the way and left alone: `ScreenCapture.wait_change` calls
-`gpu_capture._qpc_frequency`, which is gone since `56371a9`, so a job always waits the full 0.35 s after a step.
+`gpu_capture._qpc_frequency`, which is gone since `9f8164e`, so a job always waits the full 0.35 s after a step.
 
 ---
 
 ## 2026-12-25: A new workbook that was never saved was not emailed on the first try, and attaching it took 16 seconds
-Status: Fixed, merged into main in `efe3508` and pushed. Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Not tried in the real Gmail or Office.
+Status: Fixed, merged into main in `a1fd061` and pushed. Whole suite on main with both of 25 Dec's merges: 16,511 passed, none failed. Not tried in the real Gmail or Office.
 
 **Seen.** A new workbook, open and never saved, was to be attached to a new Gmail email with a summary of it.
 `web.mail_with_files` wrote the summary (14.8 s), logged "saving it first", and ended 3 ms later as a failed job. After one
@@ -1309,7 +1309,7 @@ nothing, then the mouse, 0.5 s).
 
 **Tested.** `tests/test_mail_unsaved_first_try.py` (26 tests, stand-ins only); all but the one that guards a file given with
 its folder fail on the code before. Eight older tests that named the order of the presses in Gmail were changed to the new one.
-Whole suite on `53d2e2e`, in six parts at once: 16,485 passed, 39 skipped, none failed. The real-browser tests on the hidden
+Whole suite on `12e0592`, in six parts at once: 16,485 passed, 39 skipped, none failed. The real-browser tests on the hidden
 desktop (`VOXLING_REAL_BROWSER_TESTS=1`) were not run.
 
 **Not covered.** Only the real Gmail can show whether the sent click opens the file window once the whole button is in view,
@@ -1317,17 +1317,17 @@ and why it did not on 25 Dec; without it the first attach in a run should wait a
 A file is still saved, and its place asked for, before it is attached; attaching a copy without saving it was not built.
 
 ## 2026-12-24: Inviting people by a name: a people list, the calendar's own suggestions, and one guest card
-Status: Fixed for Google Calendar, with open points (merged into main in `cfb5e43` at `3fae0a8` and pushed; whole suite on
+Status: Fixed for Google Calendar, with open points (merged into main in `291ac96` at `e2039b7` and pushed; whole suite on
 that commit: 16,274 passed, 1 failed, a real-Word test that passes alone; its real check passed in the real Google
 Calendar on 25 Dec 2026 with a made-up guest added and removed and nothing saved). The question before a save or a
-send that reaches guests no card covered was merged in `4915a06` at `e956669` and pushed (whole suite on that
+send that reaches guests no card covered was merged in `6cf0477` at `ce1fdc5` and pushed (whole suite on that
 commit: 16,459 passed, 1 failed, a real-Office test that passes alone; not tried in a real calendar, since a real
 check never saves a guest). Open: what that entry's own list names (a guest shown by name alone, a click on what
 nobody can name, Enter in a field the calendar takes as Save, pages the gate is not sure of); a name's suggestion
 for a real contact, and Teams and Outlook, have not been tried in the real apps. Before the merge:
-(branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `cda10d9` merged in,
-which holds that branch and the Gmail draft fixes, and `main` at `b266d3b` (the Teams events work) merged in after the
-fifth review's fixes, and `main` at `b0cb691` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route, and since the commit after it saving or sending to guests no card covered asks (the lock at Save is gone); since the fourth review a guest card is approved
+(branch `claude/attendees-2db6c1`, cut from `claude/google-guests-39ee58`, with `main` at `6682fa1` merged in,
+which holds that branch and the Gmail draft fixes, and `main` at `092150c` (the Teams events work) merged in after the
+fifth review's fixes, and `main` at `d2be385` (Teams: the Calendar from any view) after the sixth's; reviewed seven times; since the seventh the gate refuses only the direct route, and since the commit after it saving or sending to guests no card covered asks (the lock at Save is gone); since the fourth review a guest card is approved
 only by its own Yes button, and spoken approval of guests is off by decision; tried on stand-ins, and its real check run in the real Google Calendar, where nothing with a guest was
 saved; never in the real Teams or Outlook).
 
@@ -1459,7 +1459,7 @@ the safety, consent, calendar-choice and verification tests (1,882 passed, 1 ski
 Four neighbouring tests passed an address the request's words did not hold (three files); their requests now say it, as a
 user's would. The check for "did the user say this address" reads a request's lines once and keeps the answer.
 
-After `main` at `8671330` was merged in (the guests branch at `41fdc60`, the Gmail draft fixes), the same batches again: the
+After `main` at `8671330` was merged in (the guests branch at `fd6d2e0`, the Gmail draft fixes), the same batches again: the
 calendar, Google, guests, real-check, strings and budget tests (1,975 passed, 13 skipped); the voice, job, runner and question
 tests (1,753 passed); the interface and packaging tests (463 passed); the safety, consent, calendar-choice and verification
 tests (1,882 passed, 1 skipped); and the mail, screen-typing and other files that merge changed (913 passed). The whole suite
@@ -1523,7 +1523,7 @@ of the source one at a time, fails a test).
   Known cost: an address that was a calendar guest's is masked in later rows too while the app runs, so an email sent to it
   afterwards reads `***@domain` in the history.
 
-**The third review of 24 Dec** (of `02bb95d` at `d0d8128`) found the blocker open a third time: a spoken answer that means
+**The third review of 24 Dec** (of `d49fae9` at `7ed39ca`) found the blocker open a third time: a spoken answer that means
 one guest still invited all of them ("Sí, invítala.", "Oui, lui.", "Ja, nodig hem uit.", "نعم، اعزمها.", "Yes, that one."),
 and it ran a dozen more ways. Three rounds of weighing the words of an answer had each left a hole, so the main session
 decided that nothing is weighed any more. `test_guests_review3.py` holds each point (355 tests, the blockers through the
@@ -1589,7 +1589,7 @@ the user's next words speak of that guest: the next question names it, so they h
 sounds like a yes word in the same script and is neither one letter off, a short form nor inside it ("fine" for Fein) is
 not caught; a card with an Anderson or a Dana names its own words, because "and" and "dank" are alike enough by the rule.
 
-After the third review's fixes, with `main` at `cda10d9` in the branch (stand-ins only; the whole suite as one run): 14,607
+After the third review's fixes, with `main` at `6682fa1` in the branch (stand-ins only; the whole suite as one run): 14,607
 passed, 33 skipped, none failed. Strings 3,167 in the five languages, `--check --strict` clean; the catalogue at 7,797 of
 7,797 bytes and the live instruction at 25,143 of 25,200, both as before. Nothing of this ran in a real app.
 
@@ -1692,7 +1692,7 @@ task ended, and the job's report is sent by a task of its own a moment later: on
 makes it fail every time, with exactly the reported empty text. It now waits for the report, as its neighbour already
 did; the test beside it, which read the texts the same way, waits too.
 
-After the fourth review's fixes (stand-ins only, `main` at `cda10d9` in the branch). `tests/test_guests_review4.py` has
+After the fourth review's fixes (stand-ins only, `main` at `6682fa1` in the branch). `tests/test_guests_review4.py` has
 87 tests in 36 functions. Written first and run on a copy of `7748837`: the pin of the switch and the 15 runs of every
 phrase of the table failed there, the five runs of the whole table never ended there (the first yes line approved the
 card) and were stopped, and of the other 33 functions 29 failed; four held already and are kept as controls (a plain
@@ -1711,7 +1711,7 @@ this ran in a real app, and nothing with `--real`. The older tests of the spoken
 stand-ins that answer a guest card with yes (`LiveEventsRecorder`, the desks of `test_google_calendar.py`,
 `test_calendar_change.py` and `test_event_form.py`, `Asked`, `Asking`) press the card's button, as the card does.
 
-**The fifth review of 25 Dec** (of `6529b16`) found the button decision sound inside the skill (184,752 lines checked,
+**The fifth review of 25 Dec** (of `07ef72a`) found the button decision sound inside the skill (184,752 lines checked,
 none approved; `confirm`, a replay, a forged plan, Allow everything: nothing saved without the press), and found one
 blocker and the routes around the skill. Its first three findings, fixed as one commit:
 
@@ -1758,7 +1758,7 @@ blocker and the routes around the skill. Its first three findings, fixed as one 
   form the user sends). This is a step back that the rule asks for; the other way to keep it is named below.
 
 **What the fix log claimed, and what is true.** The fourth review's entry said "no route around the card reaches a
-guest", and the message of commit `6529b16` said "not a screen job". Both were wrong: they were true of a call of the
+guest", and the message of commit `07ef72a` said "not a screen job". Both were wrong: they were true of a call of the
 calendar skill, and a screen job never called it. What holds now: no call of the calendar skill, and no step through
 the safety gate on a calendar page this module knows, puts a guest on an event or saves one that holds a guest no
 pressed card named. (Since the sixth review this sentence is narrower: what the gate covers and what it does not
@@ -1788,7 +1788,7 @@ there), which would bring back the new guest for an event in Teams and Outlook. 
 is not done.
 
 Tests: `tests/test_guests_review5.py`, 337 tests, through the real screen worker, the live `act` tool, the real gate
-and the real skill on made-up pages. On a copy of `6529b16`, 328 fail and 9 pass. The nine are controls (an event
+and the real skill on made-up pages. On a copy of `07ef72a`, 328 fail and 9 pass. The nine are controls (an event
 without guests, a change, a page without guests, a link without guests); and about thirty of the 328 are controls too,
 which fail there only because the gate had no `page` argument and the module did not exist (the fields that are left
 alone, the links without guests). 46 parts of the new code were each taken out of a copy: 44 fail a test (four of them
@@ -1799,7 +1799,7 @@ the opposite. Every guest, calendar, gate and screen test file together: 2,914 p
 five languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of
 25,200, both untouched. Stand-ins only; nothing with `--real`.
 
-The whole suite as one run on `765983f`: 15,004 passed, 35 skipped, 25 failed. Four are the DXGI capture tests
+The whole suite as one run on `28308fe`: 15,004 passed, 35 skipped, 25 failed. Four are the DXGI capture tests
 (`tests/test_gpu_capture.py`), which fail on this PC in the night as they did on a copy of `7748837`. The other 21 are
 tests of the Enter rule (`tests/test_enter_sends.py`, another session's) that the new gate rule failed, and none of
 the test files run before the commit had them. Fixed in `2384148`:
@@ -1869,7 +1869,7 @@ commit was made: its counts stand with the third commit's entry below.
 Tests: `tests/test_guests_review5b.py`, 276 tests: the review's 36 lines, twenty more that leave the card up for each
 language, the questions where the card is, the lines that ask for a change, through the conversation's own answer
 taking and through whole conversations with the real skill on the made-up page; the card's keys and its press; the
-form with a swapped address; the real check's new fact on the stand-in page. On a copy of `6529b16`, 161 fail and 115
+form with a swapped address; the real check's new fact on the stand-in page. On a copy of `07ef72a`, 161 fail and 115
 pass; the 115 are controls (a line that asks for
 a change, a plain no, a form that holds the approved guests, and the lines of the yes table, which left the card up
 there as well). Older tests that pinned the old behaviour now pin the new one: Enter on the card (`test_guest_card_ui`),
@@ -1932,7 +1932,7 @@ name and no address), an event with guests would be left unsaved with the reason
   command it is, and not as an invitation: it is asked about where commands are asked about, with the command's text
   and no list of who is invited, and under Allow everything by that mode's own rules for commands.
 
-Tests: `tests/test_guests_review5c.py`, 12 tests. On a copy of `6529b16`, 6 fail (what the result says of who was
+Tests: `tests/test_guests_review5c.py`, 12 tests. On a copy of `07ef72a`, 6 fail (what the result says of who was
 taken out, and this entry) and 6 pass, which pin what was so already (no card and no question under each setting;
 the screen job's steps in Teams and Outlook; someone who was no guest). Five parts of it were each taken out of a
 copy: each fails a test (one only after the sentence got a function of its own). The calendar change, Google and
@@ -1943,7 +1943,7 @@ The whole suite as one run on the fixed first commit (`2384148`): 15,042 passed,
 ran out while other sessions' test runs were going on this PC; alone on the same copy it passed three times in a row.
 The four DXGI tests passed in this run.
 
-**`main` at `b266d3b` merged in (the Teams events work), after the third commit.** `skills/events.py` had six places
+**`main` at `092150c` merged in (the Teams events work), after the third commit.** `skills/events.py` had six places
 where both sides had changed it; each keeps both: main's choice of the calendar by the user's words and by what was
 offered (`pick`), its Teams in a browser that is read back (`_teams_web`), and its one request for the calendar look
 (`_one_event`, `_one_prepare`); this branch's guests (who they are before the question, the plan, the card). A
@@ -1953,12 +1953,12 @@ Teams (`tests/test_teams_calendar.py`) answered every question with yes, which n
 in it, so it now presses the guest card's button as the user does; and this branch's test of Teams on the web moved
 to `tests/test_guests_teams_web.py`, on main's own stand-in page, with one more test: nothing opens with guests
 before the card's button. Main's Teams tests, the calendar tests and the guest tests together on the merged tree:
-3,517 passed, 6 skipped (with the gate, Enter and typing tests). The whole suite as one run on the merge (`051b321`):
+3,517 passed, 6 skipped (with the gate, Enter and typing tests). The whole suite as one run on the merge (`93cbd93`):
 15,816 passed, 37 skipped, 4 failed: the four DXGI capture tests (`tests/test_gpu_capture.py`: Desktop Duplication gave
 no picture; this branch does not touch screen capture, and the four pass in the run on the gate's tip below). Run in
 one process here, it did not end in the access violation the main session saw in parts.
 
-**The sixth review, the gate made precise.** The sixth review (of `765983f`) found the time fix sound and three
+**The sixth review, the gate made precise.** The sixth review (of `28308fe`) found the time fix sound and three
 blockers in `core/guest_field.py`: one route left open, and two kinds of refusal of ordinary work.
 
 1. *Tabs and line breaks inside typed text were not judged.* The keyboard turns a Tab in typed text into the Tab key
@@ -2039,7 +2039,7 @@ in its app. It does not cover:
 
 Tests first: `tests/test_guests_review6.py`, 252 tests on made-up readings in the shape the real reader gives (the
 review read one with Chrome on a hidden desktop: a tab strip with an address in a tab's title, the bars, then the
-document with the page's address); 201 fail on a copy of `765983f` (73 of them for a function that was not there,
+document with the page's address); 201 fail on a copy of `28308fe` (73 of them for a function that was not there,
 the others by what the gate said), 51 pass there and pin what was right. They hold the review's own lines: its
 typed text and seven variants refused through the `act` tool and the screen worker under every setting; a Workspace
 title with a Google address known; thirteen pages that only have the words in their title left alone; its thirty
@@ -2099,13 +2099,13 @@ filter's, the second is what starting a timer does anyway). Strings 3,173 in the
 clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200, both untouched. Stand-ins
 only; nothing with `--real`.
 
-The whole suite as one run, one process, on the tip with the gate, the crash fix and the two additions (`52a8716`):
+The whole suite as one run, one process, on the tip with the gate, the crash fix and the two additions (`154c36a`):
 16,091 passed, 38 skipped, 1 failed, to the end, with no access violation. The one is
 `tests/test_docs_speed_review.py::test_real_word_opens_an_english_and_an_arabic_file_without_repairing_them`, a test
 of `main`'s that starts a hidden Word of its own and stopped with "Word is already open, so a private test copy
 cannot be started": a Word was open on the PC at that moment. Nothing of this branch is in it.
 
-**`main` at `b0cb691` merged in after that** (Teams: the Calendar view from any view with no click, a deletion that
+**`main` at `d2be385` merged in after that** (Teams: the Calendar view from any view with no click, a deletion that
 answers once). Git merged every file by itself but the string list, which was rebuilt (`--extract`; 3,173 strings,
 `--check --strict` clean, no new key). `win/uia.py` holds both sides: `main`'s new part and this branch's
 `_page_first`. On the merge: every test file of Teams, the
@@ -2114,7 +2114,7 @@ calendars, guests, people, the window reader, the real checks, the strings, the 
 25,176 of 25,200. The whole suite on this merge was started and then stopped at a third, when the seventh
 review came: the next commit's run is the one that counts.
 
-**The seventh review, the gate refuses only the direct route.** The seventh review (of `ff3bb33`) found the card,
+**The seventh review, the gate refuses only the direct route.** The seventh review (of `9742ca5`) found the card,
 its press and the Qt fix sound, and five blockers in the gate: two routes left, and three refusals of ordinary work.
 
 1. A calendar link with a space or an apostrophe in its title passed: the search for a link stopped at that
@@ -2176,7 +2176,7 @@ the next commit with the question at Save: the replies that take the card away o
 and 4 of 39 lines of the review), `_own` taking any "organizer@" address for the user's, and the twelve removals
 no test noticed.
 
-Tests first: `tests/test_guests_review7.py`, 142 tests from the review's probes; 110 fail on a copy of `52a8716`.
+Tests first: `tests/test_guests_review7.py`, 142 tests from the review's probes; 110 fail on a copy of `154c36a`.
 The job that writes a four-line agenda into the description and saves, the event of 14 guests with 6 in sight and
 one taken out, the rest of a long list looked at before a rename, and the two guests whose lines come a moment
 after the page: all done, by the screen worker, with and without Allow everything. The keys of blocker 5, each one,
@@ -2194,7 +2194,7 @@ calendars, guests, files, the window reader, the web skills, the strings and the
 change to the Tab rule): 5,401 passed, 34 skipped. Strings 3,172 in the five languages (one reworded, one taken
 out), `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,176 of 25,200,
 both untouched. Stand-ins only; nothing with `--real`. The whole suite as one run, one process, on this commit
-(`3fae0a8`, which holds `main` at `b0cb691`): 16,276 passed, 46 skipped, none failed.
+(`e2039b7`, which holds `main` at `d2be385`): 16,276 passed, 46 skipped, none failed.
 
 **Saving or sending to guests asks.** The commit after the seventh review, for a review of its own. The lock at
 Save that the seventh review had switched off is gone for good (`SECOND_LOCK`, `strangers`, the first reading and
@@ -2276,7 +2276,7 @@ route probe ended emailed on (side panel, split view, Outlook under a mail addre
 sight) end not emailed on all 90 runs; its six ordinary jobs all done; its 1,120 ordinary steps with none refused;
 its direct and Tab routes clean; its links refused.
 
-Checked on top of `main` at `804a213` (merged in, both sides kept), stand-ins only, nothing real: the whole suite as
+Checked on top of `main` at `8561250` (merged in, both sides kept), stand-ins only, nothing real: the whole suite as
 one process, 16,444 passed, 48 skipped, 6 failed. The six were in `tests/test_guests_review.py`, which still held
 the second review's rule that a yes naming every guest is a change; they now say what the eighth review asked for
 (the card stays; with a spoken yes switched on it is a change as before), and that file passes (109). The review's
@@ -2284,7 +2284,7 @@ probes again after the merge: 242 passed, no run ends emailed. Each of 50 lines 
 test. Strings 3,177, clean in five languages. Budgets untouched (catalogue 7,797 of 7,797, live instruction 25,176
 of 25,200). The real-app check was not run.
 
-After the second review's fixes, on `main` at `9a628a8` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
+After the second review's fixes, on `main` at `bd875e3` (stand-ins only, in five batches; the whole suite was not run as one): the calendar,
 Google, guests, real-check, strings and budget tests (2,101 passed, 13 skipped, and the two neighbouring tests named above
 failed; with their requests saying the address they pass, run again with their file); the voice, job, runner and question
 tests (1,762 passed); the interface and packaging tests (463 passed); the safety, consent, verification, workflow and history tests
@@ -2292,7 +2292,7 @@ tests (1,762 passed); the interface and packaging tests (463 passed); the safety
 languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes and the live instruction at 25,143 of 25,200, both
 as before. Not tried in any real app: the next real run's `account_named` shows whether the real page's account control fits
 the narrower rule; where it does not, the organiser's address is told as "could not confirm", never as checked. After `main`
-at `cda10d9` was merged in (the real check closing its own page: the check and its tests only, no conflict), the first batch
+at `6682fa1` was merged in (the real check closing its own page: the check and its tests only, no conflict), the first batch
 again: 2,116 passed, 13 skipped.
 
 **The first real run** (24 Dec, by the main session, with `--guest-field --guest-lookup`; the user allowed the made-up name).
@@ -2333,14 +2333,14 @@ suggestions of Teams' people picker; both wait for the session that owns the Tea
 ---
 
 ## 2026-12-24: A Teams event went to the wrong Teams, was never confirmed, and took a minute
-Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `a862da8`; merged
-into main in `2162c86`, `f584f72` and `c27bd75` and pushed; whole suite on `a862da8`: 16,383 passed, none failed). Tried
+Status: Fixed for the Teams app, open for Teams in a browser (branch `claude/teams-calendar-a6ad32` at `dc28b0e`; merged
+into main in `b30e5ea`, `15f2ae3` and `afc4176` and pushed; whole suite on `dc28b0e`: 16,383 passed, none failed). Tried
 in the real Teams app on 25 Dec 2026 with no click and no key sent, 10 of 10 steps, twice: from the Calls view, and from
-a chat view, where every look had been held as "question" until `2aa599a` (a pair of buttons with a question's names
+a chat view, where every look had been held as "question" until `a297fe4` (a pair of buttons with a question's names
 holds a look only when it lies over the page, not inside a row, a list or a message of it). On the chat view the
 Calendar view opened in 1.8 s by the Calendar button's own Toggle (Teams' own links for the Calendar open nothing on
 this PC); the event was made and found on its day in 9.2 s, deleted with one answer to the app's question and seen
-gone in 7.5 s, and the check's later look said "not there". Since `45999f6`, `9124d4c` and `39d1a38` a deletion reads
+gone in 7.5 s, and the check's later look said "not there". Since `931861a`, `47ad9f0` and `916fc8b` a deletion reads
 the app's question before it answers: guests on the event's own page are read before Delete, a question that says
 people are told or that names a series is kept and the user is asked, and only the question's own pair of buttons is
 answered. That part is tried on stand-ins only: a real check may not make an event with guests or a series. Still
@@ -2350,22 +2350,22 @@ the event was made, found on its day and deleted. Two of its answers were still 
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
 in a browser has not been tried at all. An independent review of the branch found one blocker and seven more faults in
 it; they are fixed on the branch (below). A second independent review, of what the second and third run had changed
-(`5cb0e09..2d63725`), found four blockers and six more faults before the next run: a click that was not checked against
+(`8e06bda..2d63725`), found four blockers and six more faults before the next run: a click that was not checked against
 what lies on top of the button, "not there" for an event folded behind another one, "is gone" said too early on a day
 with a "+N more", and an answer read from the next week. They are fixed on the branch (below). The fourth run (the
-Teams app, `8d806e2`, 36.8 s) had nine of ten steps right: the click-first order opened the Calendar view with one click,
+Teams app, `6da61cd`, 36.8 s) had nine of ten steps right: the click-first order opened the Calendar view with one click,
 the make was confirmed (13.0 s, three looks) and the event deleted (10.8 s); only the check's own look after Delete
 still said "not known", because every week of the real Teams reads as one that may hide events. What changed for it
 (below) is on stand-ins only: three things the deletion did for nothing are gone, and the check has a run that only
 reads (`--probe`) and one that watches a new event without pressing (`--watch`), so that the next change to the look
 is made from what the real Teams has and not from a guess. Teams in a browser met a sign-in page and stopped there.
-A second independent review, of `8d806e2`, found the sent click still open: in a real Chrome it could land on a layer
+A second independent review, of `6da61cd`, found the sent click still open: in a real Chrome it could land on a layer
 or a dialog over the button. What changed for it (below, "The second review of the click") was tried in real Chrome,
 Edge and Brave out of sight, with layers and dialogs that lie or come over the button, and not on the real Teams.
 The rest of that review (a look that overran its time, left the calendar on other weeks or in another view, and said
 "found" for the previous day's event) and the first real run of Teams in a browser (Save pressed, the event on no
 look, one event of that title on the page) are answered below as well, on stand-ins and in real browsers out of sight.
-**Voxling sends no clicks into Teams any more.** A third independent review, of `2a0b246`, found the sent click still
+**Voxling sends no clicks into Teams any more.** A third independent review, of `0967884`, found the sent click still
 landing on something else in one kind of case that it sees no way to close (a layer hidden from the accessibility tree,
 in another element than the button: 58 of 58 clicks in real browsers). So the main session decided, after three
 reviews: no mouse click is sent into a window for the calendar, anywhere; the code of it stays, switched off
@@ -2485,7 +2485,7 @@ branch as it was)
   a browser tab of its own, works only in that tab, and never closes, reloads or redirects a tab. In a browser window
   whose tab in front is the one that was there before, nothing is pressed. A sign-in ends the part, and nothing is
   typed: only the title, the day and the times of its own event form are ever filled in.
-- **The first check against the real Teams (24 Dec, commit `ea6b38d`, run by the main session): which Teams was right,
+- **The first check against the real Teams (24 Dec, commit `a3fae25`, run by the main session): which Teams was right,
   and neither the app nor Chrome made an event.** What its result files show, and what changed:
   - *The Teams app.* The form was opened, and the window's controls were read nine times in 13.7 s; every reading ran
     into the 1.5 s limit and came in part, without the form. Cause: `event_form` read a form only from
@@ -2513,13 +2513,13 @@ branch as it was)
   - *What the stand-ins had wrong:* a form that always read whole and at once, a button called Save that was there with
     its fields, and a Calendar button that either opened a calendar Voxling knows or did nothing at all. The tests'
     Teams now has each of these (`cut_form`, `save_role`, `save_name`, `unnamed_save`, `save_after`, `two_saves`,
-    `unnamed_title`): 19 tests failed on `ea6b38d`. In a real Chrome with every reading of the controls cut short
+    `unnamed_title`): 19 tests failed on `a3fae25`. In a real Chrome with every reading of the controls cut short
     (`HARD_BUDGET_S` 0.03 s) the event in the tab failed before ("the form was filled in: no") and is made in 15.6 s now.
   - *The check.* A form that Teams' link left open in the app is named (the link counts as an act: nothing is pressed
     for it); after a make that did not end saved a step that only reads writes what the window shows of a form
     (`*_form_facts`: both readings, their seconds, the fields by kind, what is named like Save or Send); a Teams that
     it started is given up to 15 s to settle before anything is made; result version 3.
-- **The second check against the real Teams (24 Dec, commit `5cb0e09`, the app part, run by the main session): the event
+- **The second check against the real Teams (24 Dec, commit `8e06bda`, the app part, run by the main session): the event
   was made, and its Calendar view never opened.** The form read right 2.0 s after Teams' link, Save was pressed once and
   the form closed 2.1 s later. Then four looks in a row pressed the Calendar button (found by Teams' own id, a button,
   in view, "press ok" by UI Automation's Invoke) and the window stayed as it was: 381 items, no next or previous, no
@@ -2551,7 +2551,7 @@ branch as it was)
   - *What the stand-ins had wrong:* a Calendar button that either opened the calendar or was dead in every way, and a
     window that stood still the moment the form closed. The tests' Teams has `click_opens`, `dead_moves` and `settles`;
     the page in the real browser has `deadcal=press` and `deadnav=press` (a button that goes by `pointerover`), and an
-    event's card with Delete. 9 tests failed on `5cb0e09`.
+    event's card with Delete. 9 tests failed on `8e06bda`.
   - *The check* (result version 4). A step before anything is made, `*_calendar`: the Calendar view has to show by the
     skill's own ways, or nothing is made; its facts say which way worked (`calendar_ways`, `calendar_way`, `click_to`).
     After a make whose look can not read the calendar, the window is brought forward and its day is looked at once more
@@ -2566,7 +2566,7 @@ branch as it was)
     such an event on the page, the check deleted its own and left the other, and wrote nothing of it down). The mode
     needs a new yes from the user each time.
   - *Measured* in a real Chrome out of sight, on the stand-in page, with a Calendar button that ignores the press:
-    the event in the app is found in 4.6 s (the button pressed once, then clicked once; on `5cb0e09` it was pressed once and
+    the event in the app is found in 4.6 s (the button pressed once, then clicked once; on `8e06bda` it was pressed once and
     the view stayed shut), in the tab it is made in 11.2 s (9.4 s when the press works), "show me that day" from
     another view takes 5.5 s with next clicked too (1.0 s when the presses work), and a button that nothing works on is
     told in 6.1 s. The whole check on that page: every step ok in 40 s, nothing left; `--clean-title` with one event
@@ -2575,7 +2575,7 @@ branch as it was)
     display is off (`click_to` and `calendar_ways` in the next result say). Whether next and previous, an event's card
     and Delete take a press there (`calendar_change` has no second way for an event or for Delete). What the real
     calendar looks like to `view_of` on this PC today.
-- **The third check against the real Teams (24 Dec, commit `f8f5386`, the app part, run by the main session, 42.1 s):
+- **The third check against the real Teams (24 Dec, commit `d7cf001`, the app part, run by the main session, 42.1 s):
   the Calendar view opened, the event was made, found and deleted, and two answers were wrong.** The view opened by the
   click sent to the window (`calendar_ways` "press:same+click:view", `click_to` "inner") in 4.7 s. Save was pressed once.
   The check found the event on its day in 0.3 s, the skill deleted it (its question asked once, plainly) and said
@@ -2634,27 +2634,27 @@ branch as it was)
     about, and no day had two events at one time with only one of them showing. The tests' Teams has `shows_on_load`,
     `shows_after_today`, `more_at`, `heads`, `folds`, `view_list` and `dead_views`; the page in the real browser has
     `shows=2`, `more=above` / `more=side`, `fold=1` and `views=buttons` / `views=list`. 21 tests fail on the code
-    of `ae66785` (15 of the skills', 6 of the check's).
+    of `cd454c8` (15 of the skills', 6 of the check's).
   - *The check* (result version 5): the two sentences, the judgement after the make, `presses`, and a click let
     through for the calendar's views as well (the button named for the view that shows, and Day). The clean-up mode is
     as it was: off unless given, and not used.
   - *Measured* in a real Chrome out of sight, on the stand-in page. A saved event that shows only once its week is
-    drawn again: saved and found in 5.1 s in one look (on `ae66785`: "could not be confirmed" after three looks). "Is it
+    drawn again: saved and found in 5.1 s in one look (on `cd454c8`: "could not be confirmed" after three looks). "Is it
     there?" of an event that is not, with a "+1 more" above the hours or at the side: "not there" in 3.6 and 3.8 s
     (before: "not known"). Two events at one time, one folded away: found in the Day view in 2.9 s by the list, and
     "not there" in 3.9 s once the Day view was read. A new event behind another one of that time: saved and found in
     3.9 s. The thirteen earlier cases are as they were, but for the three in a tab, which took 1.5 s more only because
     the clock had passed 19:00 and the blank form's start had to be filled in too. The whole check on that page: every
-    step ok in 31 s (37 s on `ae66785`; its delete step 5.0 s with two looks, 8.6 s with three before), 35 s with the
+    step ok in 31 s (37 s on `cd454c8`; its delete step 5.0 s with two looks, 8.6 s with three before), 35 s with the
     late event and a "+1 more", 37 s with its event behind another one of that time, which it left alone; nothing left
     behind.
   - *Not known.* What the real Teams' "+N more" is and where it is (`more` in the next result says). Whether the new
     event shows by time or by the week being drawn again (`reloads` and "its own day once more" say). Whether the real
     Teams has a Day button or a list of views, and whether they take a press or a click. Where the 7.3 s inside Delete
     go (`presses`). None of this round was run against the real Teams.
-- **The review of `5cb0e09..2d63725` (24 Dec, by an independent session, with probes and with parts taken out one at
+- **The review of `8e06bda..2d63725` (24 Dec, by an independent session, with probes and with parts taken out one at
   a time): four blockers and six more faults. None was seen in the real Teams; all are fixed on the branch.** The
-  numbers are the review's. Main (`cda10d9`) was merged into the branch first (`2367092`), so that the fixes sit on
+  numbers are the review's. Main (`6682fa1`) was merged into the branch first (`2367092`), so that the fixes sit on
   main's code.
   - *1. A click could land on something else (blocker).* The click that is sent to the window, for a button that takes
     the press and does nothing, was only checked for "the control is alive and where it was read". Nothing said that
@@ -2721,7 +2721,7 @@ branch as it was)
     look. And when the days drawn anew fold the new event behind another one, the look goes to the Day view at once
     and does not scroll through the week first.
   - *10. `test_unknown_press.py::test_a_save_that_raised_and_did_nothing_is_not_made`* failed on the branch since
-    `aaf1a21`: a Save whose press raised an error and left the form open was told as "not known whether it is saved",
+    `124102e`: a Save whose press raised an error and left the form open was told as "not known whether it is saved",
     like a press that went through. An error for the press and a form that stays for all of its time say nothing got
     through: it is "the form is open and NOT saved" again, as on main. A press that went through and left the form
     open is still "not known".
@@ -2756,7 +2756,7 @@ branch as it was)
   - *Not done.* The way that worked is kept while Voxling runs, not between runs: a Calendar button that is known by
     its name alone and takes only the click costs 1.5 s once in each run. Deleting through `calendar_change` tells
     a view that was kept only through what the look says (`seen`); its own summary was not changed.
-- **The fourth check against the real Teams (24 Dec, commit `8d806e2`, the app part, run by the main session, 36.8 s):
+- **The fourth check against the real Teams (24 Dec, commit `6da61cd`, the app part, run by the main session, 36.8 s):
   nine of ten steps right, and what changed for it.**
   - *What it showed.* The Calendar view opened with one click (0.29 s), so "what is at this point" answers for the
     real Teams' web view. The make was "saved" and verified, in 13.0 s and three looks: Save at 1.3 s, the form shut
@@ -2828,18 +2828,18 @@ branch as it was)
     changed).
   - *Tests.* `tests/test_teams_calendar_fourth.py` (9 tests), `tests/test_teams_calendar_delete.py`
     (7) and 7 more for the check: 20 of the 23 fail on the code
-    as it was (`8d806e2`); the others pin what must not be trimmed away (a menu that gets its Delete a moment later
+    as it was (`6da61cd`); the others pin what must not be trimmed away (a menu that gets its Delete a moment later
     is still waited for; a look that is not after Save writes no timeline; a view that hides events is still
     scrolled through). 29 parts of what was added were then taken out one at a time, and each is noticed by a test. The tests' Teams got
     `shows_after_s` (a saved event shows so many seconds after Save, whatever is pressed).
-  - *Measured.* All on stand-ins. The tests of what was touched and their neighbours: 707 and 611 passed. In a real Chrome out of sight the 21 cases came out as expected in 119 s; against the same cases on `8d806e2`, run under the same load, every case is within 0.3 s (101.4 s in all, 100.6 s before). The whole check on the stand-in page: every step ok in 31.2 s (its make 10.1 s, its delete 5.1 s; 4.9 s before, the card is read twice now). With an event that shows 9 s after Save the make takes 19.3 s and three looks, as before; with `--watch` the first look found it while only reading, 8.9 s in ("... 7.8-0 8.9+1"), in 18.6 s and with two presses after Save where the turn makes eight. With an event that shows only once its week is drawn anew the make takes 12.7 s and one look, as before; with `--watch` the line stays "-" for 13.3 s and the event is found once the look had been to today's week and back (26.8 s). So the two cases read differently in the watch line. `--probe` on that page: four steps ok in 13.8 s, the probe itself 2.2 s (5 readings, 15 questions about the scroll, 10 about parents), nothing pressed, the scroll put back. On the tests' fakes: a card that went on loading costs one press of the event (three before); a More menu without Delete is left after under 0.4 s (0.8 s of the 1.6 s the test gives it before).
+  - *Measured.* All on stand-ins. The tests of what was touched and their neighbours: 707 and 611 passed. In a real Chrome out of sight the 21 cases came out as expected in 119 s; against the same cases on `6da61cd`, run under the same load, every case is within 0.3 s (101.4 s in all, 100.6 s before). The whole check on the stand-in page: every step ok in 31.2 s (its make 10.1 s, its delete 5.1 s; 4.9 s before, the card is read twice now). With an event that shows 9 s after Save the make takes 19.3 s and three looks, as before; with `--watch` the first look found it while only reading, 8.9 s in ("... 7.8-0 8.9+1"), in 18.6 s and with two presses after Save where the turn makes eight. With an event that shows only once its week is drawn anew the make takes 12.7 s and one look, as before; with `--watch` the line stays "-" for 13.3 s and the event is found once the look had been to today's week and back (26.8 s). So the two cases read differently in the watch line. `--probe` on that page: four steps ok in 13.8 s, the probe itself 2.2 s (5 readings, 15 questions about the scroll, 10 about parents), nothing pressed, the scroll put back. On the tests' fakes: a card that went on loading costs one press of the event (three before); a More menu without Delete is left after under 0.4 s (0.8 s of the 1.6 s the test gives it before).
   - *Not known.* Everything about the real Teams that the next two runs are for: what the four names are and when
     they show; what its toolbar calls its views; whether a new event comes with time. Whether the card is known
     again there now (if not, the next result's log says how much of it was found, and the three presses are as
     before). Whether the More menu's items read as menu items (if not, the wait at the menu is as before and the
     line about it is missing). Whether the real Teams puts a scroll back when asked (the probe says "put back" or
     fails). Teams in a browser: the web part met a sign-in page and typed nothing.
-- **The second review of the click (25 Dec, of `8d806e2`, by an independent session, with runs in a real Chrome out of
+- **The second review of the click (25 Dec, of `6da61cd`, by an independent session, with runs in a real Chrome out of
   sight): the sent click could still land on what lies over the button.**
   - *What it showed.* "What is at this point", asked of Windows three times in 0.14 s, was the whole check. A
     Chromium page answers that from the tree it has, which knows of no layer that is not in it, asks its page in the
@@ -2972,7 +2972,7 @@ branch as it was)
   - *Not known about the real Teams*: how long its moves take when it is busy (2.5 s are given, 5 s when one was
     seen late); whether its Day view shows within 2.5 s; whether a look in a browser, at 0.05 s a reading, ever comes
     near these limits (the app took 0.1 s a reading in the last two runs, 2.5 s on the morning of 24 Dec).
-- **The first real run in a browser (24 Dec, `8d806e2`, Chrome signed in): Save was pressed and the event was on no
+- **The first real run in a browser (24 Dec, `6da61cd`, Chrome signed in): Save was pressed and the event was on no
   look.** Stand-ins only for what changed; the questions it raised are answered as far as its result allows.
   - *Which tab the looks read.* The link opens a new tab in front of the same window, the form is read and saved
     there, and every look after it reads that window's tab in front: the tab that saved, not the one beside it
@@ -3010,7 +3010,7 @@ branch as it was)
     the app.
   - *Not known*: where the real Teams showed that event, and whether the skill misread its day; what the form in
     the tab is; whether the tab in front after a save by link is always the link's.
-- **The third review: no click is sent (25 Dec, of `2a0b246`, by an independent session, in real Chrome, Edge and
+- **The third review: no click is sent (25 Dec, of `0967884`, by an independent session, in real Chrome, Edge and
   Brave out of sight, the page logging its own mouse events).**
   - *What it found.* (1, blocker) A layer hidden from the accessibility tree (`aria-hidden`) whose nearest listed parent
     does not hold the point got the whole click, 58 of 58, idle and busy, `click()` True each time; one variant is a
@@ -3054,8 +3054,8 @@ branch as it was)
     above them, or with a list or menu of modest size and its items, and something listed before is drawn below it.
     Not the calendar's own list of views. In real Chrome, Edge and Brave all eight shapes of the review now hold the
     look and the Calendar button behind them is not pressed (the page says so); with nothing open it is pressed.
-    This erred to holding, and too far: see "The real run of `e39b26a`" below for the rule as it is now.
-  - *The real run of `e39b26a` (25 Dec 04:03, the Teams app, Calendar showing, nothing open): every look was held.*
+    This erred to holding, and too far: see "The real run of `288d53d`" below for the rule as it is now.
+  - *The real run of `288d53d` (25 Dec 04:03, the Teams app, Calendar showing, nothing open): every look was held.*
     `app_calendar` failed in 1.1 s with "a message or a list is open over the page there", nothing was made, and the
     probe right after said `box_open` true with no dialog, no question and no window. The shape alone had held,
     whenever something listed before it was drawn below it, and the real page ends in something of that shape with
@@ -3076,7 +3076,7 @@ branch as it was)
     hold it where they lie over an event, the toolbar or a line of the page; the same message in a free corner does
     not. In real Chrome, Edge and Brave: a free corner and a menu bar of one item listed last hold nothing and the
     button is pressed; the eight shapes over an event hold it and nothing is pressed. All 22 Teams cases pass in the
-    three browsers, with the times of `e39b26a`. Ten removals of the rule's parts are each noticed.
+    three browsers, with the times of `288d53d`. Ten removals of the rule's parts are each noticed.
     *The probe* (result version 10) says WHAT has the shape and why it holds or not: `box` (shape, `held`, `why_not`,
     size, its parts by role, what it covers by kind, where it is against the days and against the toolbar, whether
     the rule of 25 Dec would have held for it, and whether a second reading 0.3 s later is the same) and
@@ -3086,7 +3086,7 @@ branch as it was)
     not list last hold nothing unless they say that they are a dialog or have a question's answers by name.
     *Not known:* what on the real page has the shape (the next probe says), and whether anything that is always on
     the real page covers an event or the toolbar; if it did, `box.held` would be true again in the probe.
-  - *The real run of `b0b36fb` (25 Dec 05:25): the false hold is gone; the Calendar's link could not be tried.* The
+  - *The real run of `e12c342` (25 Dec 05:25): the false hold is gone; the Calendar's link could not be tried.* The
     probe said `box` held false, a list of one item, 28 x 28 (a menu and its one menu item above the hours), and the
     whole app part made, showed and deleted its event with no click. The Teams app came up on its Calendar view again
     after its window was shut, so the Calendar's own link had nothing to show. **`--probe --only app
@@ -3150,8 +3150,8 @@ branch as it was)
     shows, and whether the real question's Cancel stands beside its Delete (if not, the old choice is made, with
     the hold).
   - *The web run's findings, now that no click is sent.* The one real run in a browser (`real-teams-8-web.json`, on
-    `8d806e2`) opened the Calendar view of its own tab by the one sent click, made the event through Teams' link in a
-    second tab, and then saw it on no look. Since `e39b26a` no click is sent, and the real Teams' Calendar button
+    `6da61cd`) opened the Calendar view of its own tab by the one sent click, made the event through Teams' link in a
+    second tab, and then saw it on no look. Since `288d53d` no click is sent, and the real Teams' Calendar button
     takes a press and does nothing, in a browser too. So today: the web part of the check stops at `web_calendar`
     ("could not be opened without clicking") before anything is made, which is safe; `--probe-new` never gets to
     press New event, because the probe's calendar step fails first (a stand-in that opens on Teams' home with a
@@ -3168,10 +3168,10 @@ branch as it was)
     *What follows from the answer, and is not built:* if it does, a look in a browser can open the Calendar in a tab
     of Voxling's own (a new tab, since an address can not be typed into a tab without keys) where today it can only
     say "saved, not seen there"; if it does not, Teams in a browser stays at that answer whenever its tab is on
-    another view. The three questions of the web run stand as answered on `3d939b0` (which tab a look read is
+    another view. The three questions of the web run stand as answered on `da558cc` (which tab a look read is
     written after every step; where an event of the check's own title was seen, by day and time; the browser's week
     had no "more" names).
-  - *From another view the Calendar view did not open (the real run of `3af25b5`, 25 Dec 05:49; on the branch, not
+  - *From another view the Calendar view did not open (the real run of `f922535`, 25 Dec 05:49; on the branch, not
     merged, not tried on the real Teams).* From Teams' Calls view the Calendar's own link changed the window and no
     calendar was read in the look's 2.5 s; the Calendar button answered "ok" to the press and the window stayed as
     it was; the look ended after 4.7 s with "could not be opened without clicking". With Teams on its Calendar view
@@ -3220,7 +3220,7 @@ branch as it was)
     did; two say that nothing is done). *Not known:* what the real button lists, whether the link only needs longer
     (and how long), and whether the real Teams' window takes a posted key at all (it is a WebView2 window, not a
     browser's). If the keyboard turns out to be the only way, turning it on is one constant and its test.
-  - *The real Teams app on `423e956` (25 Dec 07:58, `real-teams-14-ways.json`), and the order that follows from it
+  - *The real Teams app on `cfdad94` (25 Dec 07:58, `real-teams-14-ways.json`), and the order that follows from it
     (on the branch, not merged).* The Calendar button lists **Toggle and no Invoke**; what wraps it is a named group
     that lists Invoke. Toggle showed the calendar after 1.2 s and the wrapper's press after 0.9 s; the button's own
     press was answered "ok" and nothing came in 4 s; the Calendar's link showed no calendar in 12.3 s, and none of
@@ -3235,7 +3235,7 @@ branch as it was)
     second). *Measured on the stand-in:* with a link that is waited 5 s for, a button that takes Toggle is opened in
     under 3 s with no link handed (before: more than 5 s). On the real Teams the look from another view should take
     about a second instead of 3.5; not run there yet. The keyboard stays off; it was not needed.
-  - *A deletion reads the question before it answers (review of `b0b36fb..50246c1`, findings A to C; on the branch,
+  - *A deletion reads the question before it answers (review of `e12c342..50246c1`, findings A to C; on the branch,
     not merged; stand-ins only).* What was wrong, and not new: the other people in an event were looked for on its
     card and by a few words in the app's question, and any new pair of a yes and a no was answered yes. So after
     a yes to "It comes off your calendar", Voxling pressed yes for "A cancellation will be sent to 3 people",
@@ -3279,7 +3279,7 @@ branch as it was)
     and the size limit of what wraps a control, with fields and passwords never among them, on a made-up tree.
     Checked: 19 new tests, 19 parts taken out one at a time, 18 noticed (the one other is a second guard in
     the same function); neighbours passed; the ways test in a hidden Chrome passed. Not run on the real Teams.
-  - *Which pair of buttons is the question (the same review, finding D, new in `2adb454`; on the branch, not
+  - *Which pair of buttons is the question (the same review, finding D, new in `8df09d6`; on the branch, not
     merged; stand-ins only).* The keep button was the first one listed, and only what stood beside it counted: a
     notice "[OK] [Close]" listed before the question got its OK and the question was never answered; a
     message's preview (the text "ok" beside "Dismiss") got its text pressed; the event page's own Delete and
@@ -3291,7 +3291,7 @@ branch as it was)
     parts taken out one at a time, all noticed; neighbours 1,806 passed; delete and move in a hidden Chrome
     passed. Not known of the real Teams: where its question is listed among what is new, and what else is new
     there at that moment.
-  - *A chat is no question (real Teams app, 25 Dec, run on `39d1a38`; on the branch, not merged).* On the view the
+  - *A chat is no question (real Teams app, 25 Dec, run on `916fc8b`; on the branch, not merged).* On the view the
     user had left Teams on (382 things, 81 buttons, 76 rows, a slider, one field) every look was held as
     "question" in 0.3 s and nothing was tried: no Calendar view, no event. The hold is on main too.
     `question_open` went by names alone: a button that says no within 640 x 220 px of one that says yes. Which
@@ -3328,13 +3328,13 @@ branch as it was)
     same gate as a press (`Guard.expand`, `press_by_open`). The probe keeps `--calendar-link` and writes `box_open`.
   - *Tests.* `tests/test_teams_calendar_no_click.py` (63): the constant is False and set in one place; no mouse
     message is posted in whole looks and makes where only a click would have done it (counted at the one function
-    that posts); the answers' words; the press behind a dialog, a question, a window and a box (fails on `2a0b246`);
+    that posts); the answers' words; the press behind a dialog, a question, a window and a box (fails on `0967884`);
     the boxes by shape, in five languages; the channel tab, the id that only contains Teams' id, the card's "Next
     week"; the link once, not beside another window, and its message. `tests/test_teams_calendar_modal_real.py`
     (opt-in): the review's shapes in the installed browsers. `tests/test_teams_calendar_real.py`: after every case
     the page says that nothing was clicked and the count of posted messages is zero. 26 removals of the new parts
     were each noticed by a test (a 27th showed a rule that was redundant; it is gone).
-  - *Measured* (hidden browsers, Chrome; Edge and Brave within 0.3 s; before = `3d939b0`, with clicks). Unchanged:
+  - *Measured* (hidden browsers, Chrome; Edge and Brave within 0.3 s; before = `da558cc`, with clicks). Unchanged:
     app 4.9 s, from the chat 3.8, in a tab 10.7 and 11.1, by the link 4.0, the launcher 4.4, show 0.8 and 0.9, the
     late event 5.3. A Calendar button that only a click opened: the make now ends "saved, not seen" in 4.4 s (found
     in 5.3 before); in a tab 5.5 s, saved by the link in a tab of its own and not seen (13.2, seen, before); "show me
@@ -3355,7 +3355,7 @@ branch as it was)
 The stand-in is a page in a real browser (Chrome / Edge) out of sight, with the names the real Teams gave its controls. Times
 run from the call of the skill to its answer.
 
-| Case | Before (`60c7bcd`) | After |
+| Case | Before (`305f81d`) | After |
 |---|---|---|
 | The real Teams app on 24 Dec (the log) | 13.4 s "not saved"; then 33.9 s "could not confirm" and 16.7 s for the check, five looks, 58.6 s for the job | not measured: the real Teams was not opened |
 | Stand-in: the app on its calendar | 6.5 s, saved, 1 look | 6.4 / 7.1 s, saved and found, 1 look |
@@ -3404,7 +3404,7 @@ one after the other). While a link's page loaded, reading a browser window that 
 ---
 
 ## 2026-12-24: Six summaries in six Word documents took 47 seconds after two questions, and the email wrote them again
-Status: Fixed (branch `claude/docs-speed-2230b0`; reviewed, its twelve findings fixed; merged into main in `6ac0682` and pushed; not yet tried with a real news site, the Word window or Gmail).
+Status: Fixed (branch `claude/docs-speed-2230b0`; reviewed, its twelve findings fixed; merged into main in `2b9609d` and pushed; not yet tried with a real news site, the Word window or Gmail).
 
 **Seen.** "Open the top six news articles, summarise each into its own Word document, then email them." Voxling asked which
 news site, then, in a second question, where to save, although the user had said so in the first answer (the end of that
@@ -3631,7 +3631,7 @@ a job that needed the list of controls in its first reply (the job's log line sa
 ---
 
 ## 2026-12-24: On-screen jobs typed the same address again and again, took a minute and more, and asked "Press Enter?" without saying what for
-Status: Fixed (branch `claude/screen-steps-6518b2`; reviewed, its nine findings fixed; merged into main in `3b6b0f9` and pushed; tried on stand-in pages only, not in the real Teams or Google Calendar).
+Status: Fixed (branch `claude/screen-steps-6518b2`; reviewed, its nine findings fixed; merged into main in `ed39729` and pushed; tried on stand-in pages only, not in the real Teams or Google Calendar).
 
 **Seen.** In the app's log of 24 Dec: making an event in Teams in the browser took 14 actions and 83 s and was stopped by the user;
 adding a guest by e-mail on a Google Calendar event page took 19 actions and 62 s and was stopped. Four turns in a row were "select
@@ -3735,7 +3735,7 @@ its controls.
 ---
 
 ## 2026-12-24: The first run in the real Gmail stopped at its first look: an empty To box read as "collapsed"
-Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `24e6f98` and pushed; the second run in the real Gmail, on 24 Dec, passed every step: no recipient was read, and the draft was written, read, copied, translated to Arabic right to left, brought back, given three attachments and discarded in 38 s).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `8bc961d` and pushed; the second run in the real Gmail, on 24 Dec, passed every step: no recipient was read, and the draft was written, read, copied, translated to Arabic right to left, brought back, given three attachments and discarded in 38 s).
 
 **Seen.** The check for the real Gmail (`scripts/real_checks/gmail_draft.py`) ran once and stopped itself after
 14.5 s, before any key: "a recipient shows", as a To box and a button. The draft had no recipient. It was discarded
@@ -3775,7 +3775,7 @@ nor holding the address the title names, the next run stops again and says what 
 ---
 
 ## 2026-12-24: A review of the email changes: seven ways a draft's text, a clipboard or a file could be lost or misplaced
-Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `24e6f98` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `8bc961d` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
 
 **Seen.** An independent reading of the branch (nothing was run) before its merge. The rule it was read against: the
 user must never lose the text of a draft. Each point below was first made to fail on a stand-in, then changed.
@@ -3887,7 +3887,7 @@ the same way with main's code today and are not of this work: what is playing (`
 300 ms on reading a window, which took 317 to 329 ms (`test_win_uia.py::test_snapshot_timings`).
 
 ## 2026-12-24: An open Gmail draft could not be translated, its text needed two pastes, and six files took 39 seconds
-Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `24e6f98` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
+Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `8bc961d` and pushed; tried in the real Gmail by the check on 24 Dec, which passed every step; not tried in Outlook on the web).
 
 **Seen.** One morning, in Gmail in the browser:
 - A new email with six headings, thirty list points and six Word files took 83.5 s, 64.5 s of it in the email. The log:
@@ -3950,7 +3950,7 @@ Status: Fixed (branch `claude/gmail-edit-97b3a3`; merged into main in `24e6f98` 
   several names in the file window), and the bench's page has them on (`bench_mail_page.REAL_LIKE`).
 
 **Measured.** Chrome out of sight on a local compose page, another program at the clipboard for 120 ms after every
-change; "before" is main at `60c7bcd` on the same page.
+change; "before" is main at `305f81d` on the same page.
 
 | | Real Gmail, 24 Dec | Stand-in, before | Stand-in, after |
 |---|---|---|---|
@@ -4139,7 +4139,7 @@ nothing sent, nothing else touched). What the real page showed that the stand-in
 - As on the stand-in: the titles (the page of one event too begins with "Google Calendar"), the addresses (`/u/N/r/day/Y/M/D`,
   `/r/eventedit/ID`, `/r/trash`), an event's line (a button of six parts), the card's Edit, Delete and Close, the names of
   the three boxes in English, UI Automation filling the title and the place, and posted keys typing the description.
-- The window's title came 0.6 s after its page there too (the wait of `cd7be52` was used).
+- The window's title came 0.6 s after its page there too (the wait of `e24276a` was used).
 - **Where 9 to 12 s of a change go** (the real log; a rename, 11.4 s): finding the event on the calendar 1.2 s; opening its card
   once for the question (guests? a series?) 3.1 s; its own page 1.8 s; filling 2.6 s; Save until the calendar is back 2.2 s;
   the look afterwards 0.6 s (2.4 s when the card is opened again to read a place or a description). One read of the real page
@@ -4166,7 +4166,7 @@ example.com on the check's own event, never saved). Every other step done; the g
   focus is put on the line and the line is read again. A press that leaves the guest listed is given once more with the focus
   read to be on the line. And a guest whose line was a row is listed while a row names them: a note that says who was taken
   out, with an Undo, is not the guest. Made to fail first: with the stand-in as the real page showed it, 15 tests failed on
-  `413c27d` (13 new, 2 that were there).
+  `5860f3e` (13 new, 2 that were there).
 - **The page's Close** was not found by name (three presses in the step: Edit, the list's entry, Remove), so the page stayed
   open. It is known by Google's own id (`xCancelBu`) now, before its name. Whether the page asks to discard when it is closed
   the file cannot show: Close was never pressed. The stand-in can ask, and the check then answers Discard, on its own event's
@@ -4184,7 +4184,7 @@ example.com on the check's own event, never saved). Every other step done; the g
   without the pointer, whether the focus put on a line shows it, and whether a meeting that came with a guest should be told
   to the user (it is not, today).
 
-**The second review** (24 Dec, an independent one, of the commits up to `10d9d1e`; stand-ins only). One blocker and six
+**The second review** (24 Dec, an independent one, of the commits up to `8aed89c`; stand-ins only). One blocker and six
 more points, each made to fail first.
 - **A Remove outside the guest's row could still be pressed, and the next press hid it (blocker).** The rule reached up to
   four line heights beyond a row's end, and took any button without one of Google's ids whose name began with a word for
@@ -4225,7 +4225,7 @@ more points, each made to fail first.
 - Not known then: whether the real Remove is inside the guest's row, what it is called, and whether the focus that UI
   Automation puts on a line shows it. The third real run told all three (below).
 
-**The third real run** (24 Dec, on `138454e`, with the guests field). Every step came out but the guests step, and that one
+**The third real run** (24 Dec, on `9227070`, with the guests field). Every step came out but the guests step, and that one
 failed without touching anything: the rule looked for a guest's Remove inside the guest's row only, and on the real page
 it stands beyond the row's end. "No Remove on their own line that Voxling knows"; nothing was pressed for it, the page was
 closed without saving (Close by its name and by Google's id, the question answered with Discard), the event deleted.
@@ -4253,7 +4253,7 @@ closed without saving (Close by its name and by Google's id, the question answer
   when the focus is on a Save or can't be read.
 - **Stand-in first:** `tests/google_page.py` has the real line now (440 x 40, the Remove 40 px beyond its end and named with
   the guest, on the page with or without the focus), and can list the organizer above the guests by a name with a Remove of
-  their own. On `138454e` it fails as the real page did, with the same words and nothing pressed; 33 of the 41 new tests in
+  their own. On `9227070` it fails as the real page did, with the same words and nothing pressed; 33 of the 41 new tests in
   `tests/test_google_review2.py` fail there. A Remove that hears no press and hears Enter is a case of the stand-in in
   memory and in a real Chrome (there, the focus put by UI Automation was read on the button, and the posted key reached it).
 - Not known still: whether the real Remove hears a press that UI Automation makes, or the Enter key (the next run says which
@@ -4262,7 +4262,7 @@ closed without saving (Close by its name and by Google's id, the question answer
   row on the page, "take out X" for somebody who is no guest ends with "it can't be told whether they are one of them",
   not with "not among its guests".
 
-**The fifth real run** (24 Dec, on `41fdc60`, with the guests field): "ok" in 37 s. The made-up guest was added and
+**The fifth real run** (24 Dec, on `fd6d2e0`, with the guests field): "ok" in 37 s. The made-up guest was added and
 **taken out at the first press**: the real Remove hears a press that UI Automation makes (one try, the line gone after
 0.2 s). The second press and the Enter key were not needed there. One fault was left, in the check only: it left the
 page of its own (deleted) event open, and named it.
@@ -4278,7 +4278,7 @@ page of its own (deleted) event open, and named it.
   the same name are left out. Still one Discard among 2 to 4 answers, or nothing is pressed and the page is named.
 - **Stand-in first:** a question of the stand-in is a window of its own now, with its text and buttons inside, as the
   real page reads; `redraw_s` draws the rest of the page anew after a guest's line went, and gives it the toolbar of
-  the description's box. On `41fdc60` the check ends there as the real run did: "ok", ten answers, no Discard pressed,
+  the description's box. On `fd6d2e0` the check ends there as the real run did: "ok", ten answers, no Discard pressed,
   the page named in `open_pages`.
 - **The skill itself** counts nothing and answers no question about discarding: it closes an event's page in one place
   only (`Page.leave_page`, when the page was like that already), and leaves a page that asks as it is. After Save it
@@ -4290,7 +4290,7 @@ page of its own (deleted) event open, and named it.
   address), and an event's page has one more row with no address even with no guest on it. So "take out X" for
   somebody who is no guest still ends with "it can't be told whether they are one of them" on the real page.
 
-**The sixth real run** (24 Dec, on `c27c5f7`, with the guests field): "ok" in 39.2 s, and nothing left open. Every step
+**The sixth real run** (24 Dec, on `5bfe85f`, with the guests field): "ok" in 39.2 s, and nothing left open. Every step
 done: made 6.7 s, read 0.2, opened 0.9, renamed 3.3, moved 3.6, place 3.7, description 4.6, the guests step 8.1, deleted
 2.0, read to be gone 1.3, the bin read 3.4. In the guests step the made-up guest was added, and taken out at the first
 press again (the line gone after 0.2 s). The page was steady after 1.1 s; Close brought up the question as a window of
@@ -4346,7 +4346,7 @@ and the cases "guest", "place and description", "description", "open" and "make,
 ---
 
 ## 2026-12-23: "The same thing on my Gmail calendar" was called done, and nothing was made
-Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `ff5a4b2` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
+Status: Fixed (branch `claude/right-calendar-9cad4c`; merged into main in `112bb56` and pushed; not yet tried in the real Teams, Outlook or Google Calendar).
 
 **Seen.** The user had an event made in Teams for Friday at 7 pm and deleted it again. Voxling could not see that it was gone. Then:
 "do the same thing on my Gmail calendar. I want a dummy event on next Friday at 7:00 p.m." Two calls of the calendar skill were
@@ -4409,9 +4409,9 @@ fails now and then.
 ---
 
 ## 2026-12-23: Nothing was said after the user pressed Allow, and "Stop" got an answer
-Status: Fixed (branch `claude/tell-the-end-b08928`; merged into main in `c0a21ab` and pushed; not yet tried in the app itself).
+Status: Fixed (branch `claude/tell-the-end-b08928`; merged into main in `4b05db9` and pushed; not yet tried in the app itself).
 
-**Seen.** On `deba36d` Gemini answered a request for a deletion with nothing, so Voxling's own job did it and stopped at the question.
+**Seen.** On `f6ed70e` Gemini answered a request for a deletion with nothing, so Voxling's own job did it and stopped at the question.
 The user pressed Allow, and the deletion ran for eight seconds and ended. Then nothing was said or shown for 12.5 s, until the user
 spoke again. For Gemini the deletion was still open, and it made the call once more. Later "Stop." over an explanation stopped the voice,
 and then it said that no task was running.
@@ -4457,9 +4457,9 @@ Office, real browsers or the speakers were left out.
 ---
 
 ## 2026-12-23: An email with six documents attached was right, and Voxling still said that documents were missing
-Status: Fixed (branch `claude/heuristic-shamir-7e094c`; merged into main in `a54c816` and pushed; not yet tried with the real Gmail).
+Status: Fixed (branch `claude/heuristic-shamir-7e094c`; merged into main in `99dd02e` and pushed; not yet tried with the real Gmail).
 
-**Seen** on `deba36d`. Six Word documents had been made from six articles. "Create a new Gmail email. Put summary for those documents and
+**Seen** on `f6ed70e`. Six Word documents had been made from six articles. "Create a new Gmail email. Put summary for those documents and
 attach them to the email" gave a draft with the six files attached, checked. The end check then said "1 there, 1 missing", and the worker
 was sent back. The next request, "translate the body into Arabic, right to left", joined that job, and the job ended as incomplete too.
 
@@ -4495,7 +4495,7 @@ tell. The words are read by lists of verbs: a verb that is not in them, with "al
 `win/uia_text.py` takes it for text. An Arabic email with a numbered list is then judged as different and undone. And when the second half of a
 sentence comes after a fast job has ended, it is a new request (`Asked.rest_for` reaches a running job
 only). In one trial six documents were made in Documents, and then all six summaries once more in one
-document on the desktop. Counting and the end check give the same on `deba36d` for those words and steps.
+document on the desktop. Counting and the end check give the same on `f6ed70e` for those words and steps.
 
 **Measured** with real Gemini on stand-ins: ten runs, $0.79. The case nearest to the user's (`mail_six_rtl`: six documents
 summarised in a Gmail draft and attached, then "make the body right to left") ended the first request with nothing missing and nothing sent back
@@ -4514,7 +4514,7 @@ Status: Pushed (not yet tried in the real Teams, Outlook or Google Calendar).
 Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins 4 of 4
 calendar jobs were right, two of them with a press that worked and reported an error.
 
-**Seen.** On `2df7878` with the new Teams, the user asked for an event to be deleted and said yes. Voxling's first try ended after
+**Seen.** On `2e0f63e` with the new Teams, the user asked for an event to be deleted and said yes. Voxling's first try ended after
 6.7 s, the screen worker found no such event and pressed nothing, and the user heard that the event could not be deleted. It was
 gone from the calendar.
 
@@ -4568,7 +4568,7 @@ Status: Pushed (not yet tried with the real Yahoo News and Word).
 Tested with the other two fixes of that evening together: 12,154 tests passed; with real Gemini on stand-ins the user's
 sentence made six documents in 2 of 2, and "all of them in one" made one.
 
-**Seen** on `2df7878`. "I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a
+**Seen** on `2e0f63e`. "I want you to open Yahoo News and take the top six news articles, put summary for each one of them. In a
 Word document on my desktop." Six documents were meant. One was made with all six summaries, and Voxling said that five were missing.
 
 **Why**
@@ -4653,7 +4653,7 @@ says bless you and asks if I want it to continue". And once, at 18:55 on 23 Dec,
 - **"Stop" costs no time.** The voice falls silent at the pause, before anything is decided.
 
 **Measured** with `scripts/speech_judge_bench.py measure --ears`: the real audio path in two simulated rooms, and a stand-in for the service
-that answers as `gemini-4-live` did in 164 clips. 2,004 scenes, the same sounds for both. "Before" is `2df7878`.
+that answers as `gemini-4-live` did in 164 clips. 2,004 scenes, the same sounds for both. "Before" is `2e0f63e`.
 
 | Over Voxling's voice | before | after |
 |---|---|---|
@@ -4754,7 +4754,7 @@ in each other's way and pass when run again.
 ## 2026-12-23: Asked twice where to save, and a request lost behind an old job's report
 Status: Pushed.
 
-**Seen.** Two conversations on `d189eea`.
+**Seen.** Two conversations on `de479c0`.
 1. "Take the top six Reuters articles ... put each summary in a new Word document." "Where should I save the documents?" "On the
    desktop." The job found no links, because the site was checking for a human. "I verified the access. Continue with your job."
    The new job asked again where to save.
@@ -4955,7 +4955,7 @@ the real screen, pointer or keyboard failed, and two that ran out of time while 
 ## 2026-12-22: GitHub's tests failed on the panel after the faster-clicks merge
 Status: Pushed (a change to one test only; Voxling itself did not change).
 
-**Seen.** On `908bd83` GitHub reported 7 failures in `tests/test_first_minutes.py`: the box to type in was measured outside the
+**Seen.** On `1a62a48` GitHub reported 7 failures in `tests/test_first_minutes.py`: the box to type in was measured outside the
 panel on a low screen. The same tests passed on this PC.
 
 **Why.** `tests/test_bench_press.py`, new with the faster clicks, builds the benchmark's windows. The benchmark loads the real
@@ -4971,7 +4971,7 @@ all in view (English, Spanish and Dutch, with and without a conversation). Only 
 ---
 
 ## 2026-12-22: A form in an app without a skill: the voice clicked by itself in half the runs, and said "I've added it" too early
-Status: Pushed (merged into main in `416fa6b`).
+Status: Pushed (merged into main in `93a2773`).
 
 **Seen.** "In this ledger app, add a new expense of 42 dollars for Taxi and save it" went to the screen worker in 4 of 9 runs.
 In the others the live model sent one `act` with every step in it, asked for the mouse, said "I've added the $42 taxi
@@ -5031,14 +5031,14 @@ If the user's words are not written out within 2 s, `act` does the steps and the
 code fails them there too. Run them again on an unlocked PC.
 
 **After the merge.** Full suite on this PC, still at the lock screen: 10,896 passed, 11 failed. Ten need the real screen,
-pointer or keyboard (`test_win_capture.py`, `test_win_shell.py`, `test_win_hooks.py`); the same ten fail there on `54ee30a`,
+pointer or keyboard (`test_win_capture.py`, `test_win_shell.py`, `test_win_hooks.py`); the same ten fail there on `a4f6962`,
 which passes on GitHub, and no code they test has changed since. The eleventh,
 `test_a_different_program_first_on_path_asks_again`, was a race in the test: the connection manager connects by itself at its
 start, on a busy PC only after the test's "yes", and then rightly starts the approved program. With that start held back on
 purpose, only the approved program ever started, and the other one always asked again. The test now waits for it.
 
 ## 2026-12-22: "Delete the dummy event" could make a second one, and Teams and Outlook did not find "dummy"
-Status: Pushed (merged into main; full suite on `46f2153`: 10,855 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `8a52c78`: 10,855 passed, 0 failed).
 
 **Seen.** Trying the three fixes below together with real Gemini, before the user had them: in one run of "Delete the dummy
 event today at 10 pm", the voice called `office.calendar_event` with the title and the time but no `action`.
@@ -5075,7 +5075,7 @@ it saw that nothing had happened. The same before today's merges: 3 of 8 runs ha
 the entry above.
 
 ## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
-Status: Pushed (merged into main; full suite on `46f2153`: 10,855 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `8a52c78`: 10,855 passed, 0 failed).
 
 **Seen.** "Make this window fill the screen", then 20 to 40 s of silence, then "nothing has changed". In the logs since
 16 December, 16 of 240 requests had a reminder that nobody answered.
@@ -5132,7 +5132,7 @@ written answer to a question knows no internet and no picture of the screen.
 ---
 
 ## 2026-12-22: Clicking through an app was slow: a small model now takes the plain steps
-Status: Pushed (merged into main; full suite on `46f2153`: 10,855 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `8a52c78`: 10,855 passed, 0 failed).
 
 **Seen.** The user: clicking is slow. Deleting one event in a calendar window took 23 to 33 s for five presses.
 
@@ -5214,7 +5214,7 @@ windows. The two Notepad tasks of the benchmark were not run.
   the user.
 
 ## 2026-12-22: Deleting, moving or renaming an event in Google Calendar went to the slow screen worker
-Status: Pushed (merged into main; full suite on `46f2153`: 10,855 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `8a52c78`: 10,855 passed, 0 failed).
 
 **Seen.** "Delete the dummy event today at 10 pm" worked directly in Teams and Outlook. In Google Calendar it was handed to
 the screen worker, at about 5 s a click.
@@ -5252,7 +5252,7 @@ read or changed. `tests/conftest.py` now stops every test that would do so.
 `google_` tasks of `scripts/job_brain_bench.py`.
 
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
-Status: Pushed (merged into main; full suite on `e1f2aae`: 10,465 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `d36f002`: 10,465 passed, 0 failed).
 
 **Seen.** The user: "it lacks the capability of recognizing everything on the screen maybe". The other gaps were named in
 the sessions' hand-over notes.
@@ -5292,7 +5292,7 @@ logs since 16 December, 16 of 240 requests had at least one unanswered reminder.
 same time it was much worse: 4 of 9 phrases right, against 16 of 17 on a quiet PC. (Fixed since: see the entry above.)
 
 ## 2026-12-22: Excel opened in a small window, and Voxling could not maximise it
-Status: Pushed (merged into main; full suite on `e1f2aae`: 10,465 passed, 0 failed). Branch `claude/window-size-d9f1af`.
+Status: Pushed (merged into main; full suite on `d36f002`: 10,465 passed, 0 failed). Branch `claude/window-size-d9f1af`.
 **Seen:** asked for a new sheet, Voxling started Excel in a small window; "maximise it" did not work.
 **Why:**
 1. Office opens at the size and on the screen it was last closed at. Voxling never sized an app it started.
@@ -5335,7 +5335,7 @@ Voxling can only press the app's own keys for that (F5, F11, F).
 ---
 
 ## 2026-12-22: An email lost its headings, paragraphs and lists, and "right to left" failed
-Status: Pushed (merged into main; full suite on `e1f2aae`: 10,465 passed, 0 failed). Branch `claude/email-layout-bf679b`.
+Status: Pushed (merged into main; full suite on `d36f002`: 10,465 passed, 0 failed). Branch `claude/email-layout-bf679b`.
 **Seen:** the user asked for Arabic summaries of six documents in one Gmail email with the six files attached, then "make
 the body right to left". The summaries came out short and flat, right to left failed, and Voxling pointed at a Gmail
 setting.
@@ -5397,7 +5397,7 @@ still carries its body in an address.
 ---
 
 ## 2026-12-22: Finished work was told as not finished, and a suggestion was announced instead of asked
-Status: Pushed (merged into main; full suite on `e1f2aae`: 10,465 passed, 0 failed). Branch `claude/honest-results-c366c8`.
+Status: Pushed (merged into main; full suite on `d36f002`: 10,465 passed, 0 failed). Branch `claude/honest-results-c366c8`.
 **Seen,** three conversations of one afternoon:
 1. A new sheet with monthly numbers, a pie of both and a bar chart each. All three charts were there after 10 s. The user
    heard "couldn't verify", then "I couldn't add the two bar charts because Excel indicated that a chart already exists".
@@ -5457,7 +5457,7 @@ pie of two series over many rows; that is how Excel draws it.
 ---
 
 ## 2026-12-22: "Delete the dummy event" took minutes, renamed instead, and asked four times
-Status: Pushed (merged into main; full suite on `e1f2aae`: 10,465 passed, 0 failed). Branch `claude/calendar-delete-e4a388`.
+Status: Pushed (merged into main; full suite on `d36f002`: 10,465 passed, 0 failed). Branch `claude/calendar-delete-e4a388`.
 **Seen:** "delete the dummy event today at 10 pm" in Teams: the event was clicked a second time (which opens its name
 for editing), right-clicked inside that text box, asked about again and again, 10 to 17 s a step, and not finished.
 **Why:**
@@ -5513,7 +5513,7 @@ be read is told as not confirmed (37 more runs in Edge and Chrome, none wrong).
 event in Google Calendar beyond its day and time.
 
 ## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
-Status: Pushed (merged into main; full suite on `764ac48`: 10,087 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `d102836`: 10,087 passed, 0 failed).
 **Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other
 fixes: asked for column C on a right-to-left sheet, the chart was reported in column B.
 **Why:** on such a sheet a chart's place is counted from the far end, some 786,000 points away, and there Excel keeps it
@@ -5528,7 +5528,7 @@ Arabic speaker in English, which the language fix of today never plays; and the 
 too short on a busy PC.
 
 ## 2026-12-22: A long list drew its last rows on top of its first ones
-Status: Pushed (merged into main; full suite on `764ac48`: 10,087 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `d102836`: 10,087 passed, 0 failed).
 **Seen:** Settings > Conversation > Voice: the first three rows showed two names on top of each other ("Default" and
 "Sadachbia", "Zephyr" and "Sadaltager", "Puck" and "Sulafat").
 **Why:** when a menu is taller than the screen, Qt starts a second column (a third and a fourth on a small screen).
@@ -5556,7 +5556,7 @@ second column again; the longest there is, OpenRouter's models, has a few hundre
 ---
 
 ## 2026-12-22: "New Excel sheet" also showed a hidden test's Book1; tests left a hidden Excel behind
-Status: Pushed (merged into main; full suite on `764ac48`: 10,087 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `d102836`: 10,087 passed, 0 failed).
 **Seen:** the user asked for a new Excel sheet at 11:32 and got two windows: Book2, and a Book1 they never made. Book1
 was a test's, in a hidden Excel left at 08:54 by a test run that was stopped by force.
 **Why:**
@@ -5592,7 +5592,7 @@ read the folder of a hidden one's file.
 ---
 
 ## 2026-12-22: Voxling did a job nobody asked for, and picked a news site after "suggest one"
-Status: Pushed (merged into main; full suite on `764ac48`: 10,087 passed, 0 failed). Both conversations replayed on the merged code: 8 of 8 right.
+Status: Pushed (merged into main; full suite on `d102836`: 10,087 passed, 0 failed). Both conversations replayed on the merged code: 8 of 8 right.
 **Seen** (22 Dec 11:29 to 11:41, Gemini Live with the job worker):
 1. Asked only what it thought of Bitcoin's future from the chart on the screen, Voxling opened six Yahoo News articles
    and read out summaries.
@@ -5624,7 +5624,7 @@ Spanish, French and Dutch) start with no question and no model call. `scripts/as
 question was answered with no job in 2 of 2 runs (the model did not try to start one, so there the check itself is shown
 by the tests). "Suggest a website" offered, waited and finished the whole job in 4 of 4 (one in Arabic). Eight ordinary
 tasks ran with no extra question; a calendar task failed once on a wrong argument from the model, then passed 2 of 2, as
-on `46ac248`. The first runs found a gap, now fixed and tested: a sentence Voxling was cut off in counted as its offer,
+on `40f3cef`. The first runs found a gap, now fixed and tested: a sentence Voxling was cut off in counted as its offer,
 so the rest of the request counted as the user's answer.
 **Not covered:** typed requests get rule 3 and 4 from the instruction only, with no check in code. Single steps of the
 live model (one skill, one click) are held for a choice but not compared with the user's words, except whole-job skills
@@ -5636,7 +5636,7 @@ Excel and does more).
 ---
 
 ## 2026-12-22: An English speaker never hears Arabic: the cause is gone, and the net no longer runs out
-Status: Pushed (merged into main; full suite on `764ac48`: 10,087 passed, 0 failed). Replayed on the merged code: 0 of 8 searched or chart questions slipped.
+Status: Pushed (merged into main; full suite on `d102836`: 10,087 passed, 0 failed). Replayed on the merged code: 0 of 8 searched or chart questions slipped.
 **Seen** (22 Dec 11:29, Gemini Live, language Auto, display English, web search on): a question in English about Bitcoin
 was answered in Arabic. It was corrected twice, then the third Arabic answer played in full. The second wrong turn also
 started a job nobody asked for, and with that the question was forgotten.
@@ -5727,8 +5727,8 @@ colours now. The one that a wait lasts its whole time allows for Windows' 15.6 m
 ---
 
 ## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed).
-**Seen** (audit of `3959d54`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed).
+**Seen** (audit of `c56b14b`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
 by antivirus gave default settings without a word: blocked apps allowed, "always private" off, spending limits gone.
 The next save wrote over the old file. One refused read while saving a workflow deleted all the others. Memory and
 connections had the same code.
@@ -5760,7 +5760,7 @@ damaged line.
 ---
 
 ## 2026-12-22: A wrong-language start no longer eats the answer, and screen notes no longer cause it
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed).
 **Seen** (22 Dec 08:24, Gemini Live, language Auto, an English speaker): asked for its opinion on bitcoin in 2027,
 Voxling spoke Arabic for about 2 seconds, said sorry, it would continue in English, and stopped. The question was
 answered only when it was asked again.
@@ -5800,7 +5800,7 @@ voice comes just before its words.
 used.
 
 ## 2026-12-22: Asking and answering: a screen job's question froze, "yes, but…" counted as a yes, old questions, moved windows
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed).
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed).
 **Seen** (the audit of 22 Dec: T1, T2, T7, T18, T26, G3): a screen job in a conversation stayed at "Waiting for you"
 after a yes, a no or no answer, and blocked every later step; "yes but change the subject first" and "okay, one
 second" allowed the step; "Okay send the email to Sam", written out late, allowed its own step; a chat message filled
@@ -5834,7 +5834,7 @@ is on the screen starts a new request; that question is answered on the screen o
 ---
 
 ## 2026-12-22: A Teams event was saved, but Voxling could not find it on the calendar
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed). Not tried in real Teams.
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed). Not tried in real Teams.
 **Seen:** a Teams event at 22:00 was made correctly, then reported "not confirmed"; "go to the calendar and verify"
 answered that it wasn't showing. It was there, below the visible hours. Google Calendar's check was fine.
 **Why:**
@@ -5864,8 +5864,8 @@ and the step that gave up, never a title. Teams' real button names and layout ar
 ---
 
 ## 2026-12-22: Calendar events land on the day and hour that was said, or Voxling asks (audit T3)
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed).
-**Seen** (audit of `3959d54`): the date reader got everyday phrases wrong and was sure of it: "next week Tuesday" gave
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed).
+**Seen** (audit of `c56b14b`): the date reader got everyday phrases wrong and was sure of it: "next week Tuesday" gave
 this week's, "the Friday after next" the coming one, "vanavond om 8 uur" and "ce soir à 8h" 08:00, "tonight at 12"
 noon. An event without guests is then saved, and the runner could replace the model's right date with the wrong one.
 **Why**: `skills/when.py` looked for the parts it knew and ignored every other word; "sure" only meant that it had found
@@ -5894,7 +5894,7 @@ a day and an hour. "Next" and "this" changed nothing; "8 uur" and "8h" always co
 ---
 
 ## 2026-12-22: The first minutes: a panel that fits, new and free Google keys, a refused key, "Muted"
-Status: Pushed (merged into main; full suite on `559fd45`: 9,666 passed, 0 failed). Findings U1 to U5 and U7 of the 22 Dec audit.
+Status: Pushed (merged into main; full suite on `681f82c`: 9,666 passed, 0 failed). Findings U1 to U5 and U7 of the 22 Dec audit.
 **Seen:** on 1080p at 125 % and 150 % and on 1366 x 768 the Ask panel cut off its own content: during a job the
 request box, Stop or the newest step was off the edge (113 of 192 rendered panels). Setup said "A Google key starts
 with AIza", but AI Studio now makes another kind, refused with 401 for up to a minute after it is made. Nothing said
@@ -5930,27 +5930,27 @@ next-step nudge named a skill that does not exist; the voice split "count the PD
 the second was refused; corrections to a Teams event were sent to `web.calendar` (Google). The user approved four of
 the recommendations from the thin-voice study (`claude/thin-live-neon-4339c6`, kept as WIP; the thin voice itself
 was not approved).
-**What changed** (five commits on current main `3a9b9b2`):
-1. `856d80e` small fixes: no next-step nudge while a worker job runs; a `task` during a running worker job joins it
+**What changed** (five commits on current main `ee95454`):
+1. `299b027` small fixes: no next-step nudge while a worker job runs; a `task` during a running worker job joins it
    (`JobWorker.add`; a `finish` that comes meanwhile gets its own "not finished" answer, one outcome covers both); the
    worker's rule sends work inside an app no skill covers to `screen_job`; calendar corrections change the same
    event in the calendar it is in: `office.calendar_event` cannot edit an event (calling it again makes a second
    one, its own result says so), so Google Calendar goes to `web.calendar` edit and Teams or Outlook to `screen_job`,
    never a second event.
-2. `e541022` task record (`brain/live/task_record.py`): files made or changed and read (paths), tabs, events,
+2. `a180d0c` task record (`brain/live/task_record.py`): files made or changed and read (paths), tabs, events,
    drafts, windows, steps verified or not, failures, the open question; to the worker before every job, to the
    voice in the job's note, into a fresh session's restore note. Follow-ups: `office.word_read(paths)` from the
    record, the worker writes the texts, one `office.word_rewrite`; the first search of the user's folders in a
    follow-up is held with the record's paths (the same call again runs). Whole-job skills always return `data.paths`.
-3. `8b32c86` no "done" before the check (Settings > Conversation, `live_done_gate`, on): the job's outcome
+3. `892d581` no "done" before the check (Settings > Conversation, `live_done_gate`, on): the job's outcome
    (verified / not_verified / failed / asking / waiting / stopped) from the steps' evidence; while a worker job runs
    or after anything unverified the voice's audio waits for its words and a "done" is dropped before it is heard,
    then corrected; the first turn after the hand-off is read but not held (Gemini speaks it in the turn after the
    call, its words ~1 s after its audio). Past-tense claims ("scheduled", "saved", "sent"…) in five languages.
-4. `5d95dac` Planning model (Settings > Conversation, `job_model`): Gemini 4 Hydrogen (default) or Neon ("more
+4. `d2401cf` Planning model (Settings > Conversation, `job_model`): Gemini 4 Hydrogen (default) or Neon ("more
    accurate, costs more"); carbon not offered. Neon's price checked on Google's page: $3 / $15 / $0.15 cached,
    implicit caching only (already in `brain/prices.py`; there is no `core/prices.py`).
-5. `f86de06` what the bench found: the nudge was first turned off for the whole conversation and a "Continue"
+5. `3ce31ca` what the bench found: the nudge was first turned off for the whole conversation and a "Continue"
    stalled on the voice's own skill, so it is off only while a worker job runs; a worker's `act` that clicks, types or
    scrolls in an app is refused with "goes to screen_job" (hydrogen ignored the rule and clicked a form, each click
    stopping for the user's yes); the act the user approves for a "waiting" job counts as not verified ("I have
@@ -5962,7 +5962,7 @@ commit 4: 22/26. The four misses were rerun after commit 5 and passed: (a "Conti
 and "successfully recorded" said, and two that also miss on main: the voice's own skill cancelled by a question, a
 spoken follow-up not heard).
 
-| 26 tasks | main `f89b0ab`, hydrogen (21 Dec) | this branch, hydrogen |
+| 26 tasks | main `2bce4cf`, hydrogen (21 Dec) | this branch, hydrogen |
 |---|---|---|
 | Right | 23/26 | 26/26 (22 in the full run + 4 rerun after the fixes) |
 | False "done" (checked by hand) | 0 | 0 |
@@ -5989,7 +5989,7 @@ not benched (it was 26/26 with the thin voice, `claude/thin-live-neon-4339c6`).
 ---
 
 ## 2026-12-21: A Teams event failed four times; no way to make five Word summaries longer
-Status: Fixed (branch `claude/teams-word-fixes-9154e0`; merged into main and pushed in `b5ea799`, full suite passed).
+Status: Fixed (branch `claude/teams-word-fixes-9154e0`; merged into main and pushed in `7f5d893`, full suite passed).
 **Seen** (`voxling.log` 21:42-21:48, runs `20261221-2142*`, `-2143*`, `-2146*`): "create an event for tomorrow at
 4 pm, name it dummy event" with the Teams calendar in front. `office.calendar_event` took 12.4 s and said the form
 was open ("please press Save"), but the old Teams started and no form showed; the second try the same. "On my
@@ -6064,8 +6064,8 @@ Not changed (outside this branch): the prompts in `brain/` still route correctio
 ---
 
 ## 2026-12-21: A start hung for five minutes behind "Paused"; Voxling must never stay stuck
-Status: Fixed (branch `claude/never-stuck-faac01`; merged into main and pushed in `52ad9c9`, full suite 8,562 passed).
-**Seen** (main `e8916a2`, `voxling.log` 18:44-18:49): the user's mouse paused Voxling during a burst in Teams
+Status: Fixed (branch `claude/never-stuck-faac01`; merged into main and pushed in `9848b36`, full suite 8,562 passed).
+**Seen** (main `97b90a5`, `voxling.log` 18:44-18:49): the user's mouse paused Voxling during a burst in Teams
 ("the user used the mouse during a burst; paused", 18:44:18), Live withdrew a tool call and the conversation ended
 (18:44:20). Two starts at 18:44:42 and 18:44:45 logged "echo cancellation on" and "live instruction", then nothing
 for five minutes: no "connected", no error, no timeout. A third start at 18:49:40 connected and ended at once. The
@@ -6108,7 +6108,7 @@ orb showed an amber "Paused" all along.
 - One start at a time was already in place (a press while connecting cancels; one stuck past 5 s is left behind);
   it is now tested with five presses at once.
 - Five new strings, translated in ar, es, fr, nl.
-**Tests:** `tests/test_never_stuck.py` (20): the stalled setup send for Gemini and OpenAI (both hang on `e8916a2`),
+**Tests:** `tests/test_never_stuck.py` (20): the stalled setup send for Gemini and OpenAI (both hang on `97b90a5`),
 a connect that never returns, the 21 Dec story end to end (pause, end, a start whose setup never goes out: the orb
 shows the error, not "Paused", rests, and the next press starts), a start stuck past every inner limit (dropped,
 ended when it finishes late), "Paused" ending with its conversation (pressed, by itself, a new start, "continue"),
@@ -6123,8 +6123,8 @@ every thread's stack.
 ---
 
 ## 2026-12-21: "a chart for debts and a chart for assets" made one chart of both, and passed as done
-Status: Fixed (branch `claude/separate-charts-1e85f0`; merged into main and pushed in `52ad9c9`, full suite 8,562 passed).
-**Seen** (main `e8916a2`, log 18:35-18:39, run `20261221-183526-*`): on Month | Debt ($M) | Assets ($M), "two
+Status: Fixed (branch `claude/separate-charts-1e85f0`; merged into main and pushed in `9848b36`, full suite 8,562 passed).
+**Seen** (main `97b90a5`, log 18:35-18:39, run `20261221-183526-*`): on Month | Debt ($M) | Assets ($M), "two
 charts, one for debts and one for assets": `office.excel_chart` made A1:B61 (Debts), then A1:C61 (both series),
 later C1:C61 (Assets, no month labels). Three calls "failed after 0 ms"; one `excel_chart_update` was invalid
 ("data_label_position not one of the options"); Live retitled the mixed chart "Assets" and said done, and the
@@ -6166,8 +6166,8 @@ two charts read back in 230 ms, the user's failed ranges, label places).
 ---
 
 ## 2026-12-21: "Create an event tomorrow at 4 pm called X" was clicked through the Teams calendar, on the wrong day
-Status: Fixed (branch `claude/calendar-events-4f1635`; merged into main and pushed in `52ad9c9`, full suite 8,562 passed).
-**Seen** (main `e8916a2`, log 18:41-18:44, runs `20261221-184110-*` and `20261221-184325-*`): with the Teams calendar
+Status: Fixed (branch `claude/calendar-events-4f1635`; merged into main and pushed in `9848b36`, full suite 8,562 passed).
+**Seen** (main `97b90a5`, log 18:41-18:44, runs `20261221-184110-*` and `20261221-184325-*`): with the Teams calendar
 in front, "create a new event for tomorrow Tuesday at 4 pm and name it dummy event". Live clicked "Create a new event"
 and typed through the new Teams screen with `act`, `look` and `find` (reading the window's text failed: Teams is a
 WebView2). The name went in twice ("dummy eventdummy event"), the event landed on Monday, the time was never set to
@@ -6222,7 +6222,7 @@ for the read-back: the user's own Teams was not touched. Outlook on the web's co
 Microsoft either.
 
 ## 2026-12-21: Multi-step requests on a stronger job worker, and narration that follows the real steps
-Status: Fixed (branch `claude/job-brain-6c670c`; approved by the user, merged into main and pushed in `f89b0ab`, full suite 8,566 passed).
+Status: Fixed (branch `claude/job-brain-6c670c`; approved by the user, merged into main and pushed in `2bce4cf`, full suite 8,566 passed).
 **Seen (21 Dec):**
 - On multi-step requests, Live stalled between steps, ignored reminders, wrote calls into its speech or picked
   wrong arguments.
@@ -6362,8 +6362,8 @@ Spanish):
 ---
 
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
-Status: Fixed (branch `claude/summaries-in-skills-d0d74a`; merged into main and pushed in `e8916a2`).
-**Seen** (main `bcc7633`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
+Status: Fixed (branch `claude/summaries-in-skills-d0d74a`; merged into main and pushed in `97b90a5`).
+**Seen** (main `ff96c6e`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
 - "open each of the six articles in its own tab, summarise each and put each summary in a separate Word document":
   the first `web.articles_to_docs` call found, opened and read all six (`documents 0 of 6; summaries 6 of 6`). Live
   said "I'll create the six Word documents" and never made the second call with `documents`; two reminders got no
@@ -6409,8 +6409,8 @@ an old .xls attached by path is not read without Excel. In one probe run Live pu
 ---
 
 ## 2026-12-21: "Open the Wikipedia page for X, scroll to the section about Y" stalled after the search
-Status: Fixed (branch `claude/search-links-07a70d`; merged into main and pushed in `e8916a2`).
-**Seen** (21 Dec 16:31, main `bcc7633`): "Open the Wikipedia page for the Roman Empire, scroll down to the section
+Status: Fixed (branch `claude/search-links-07a70d`; merged into main and pushed in `97b90a5`).
+**Seen** (21 Dec 16:31, main `ff96c6e`): "Open the Wikipedia page for the Roman Empire, scroll down to the section
 about its fall and tell me what it says". Live called `web.search` ("Roman Empire Wikipedia"), Google's results opened
 in Chrome, then it repeated itself after two reminders and gave up: "I've searched for it in Chrome, but haven't
 opened the article yet".
@@ -6450,8 +6450,8 @@ form, Live stopped after the page opened and needed two reminders.
 ---
 
 ## 2026-12-21: A request that stopped after one step got a reminder Live ignored
-Status: Fixed (branch `claude/next-step-nudge-7ceef2`; merged into main and pushed in `e8916a2`).
-**Seen** (user's PC, main `bcc7633`, log 16:31-16:37): three of four multi-step requests did one step (`web.search`;
+Status: Fixed (branch `claude/next-step-nudge-7ceef2`; merged into main and pushed in `97b90a5`).
+**Seen** (user's PC, main `ff96c6e`, log 16:31-16:37): three of four multi-step requests did one step (`web.search`;
 `web.articles_to_docs` read six stories and made no document; `office.excel_save`), the request check said
 "unfinished", and the plain reminder ("the request is not finished yet, continue only the missing steps") moved
 nothing: Live answered with words only, or nothing ("no answer to the reminder"). After 2 reminders the user was told
@@ -6613,7 +6613,7 @@ Spent: about $7.55 on the Gemini key (21 Dec, Pacific 20-21 Dec), all bench and 
 ## 2026-12-21: WGC pictures still showed Voxling's own window now and then
 Status: Fixed (branch `claude/wgc-own-windows`, not pushed).
 Seen: after the arrival-time fix above, `test_voxlings_own_window_is_never_in_a_gpu_picture[wgc]` still failed 1 run in
-3 on main (5c48a58), and once in a full suite. DXGI passed.
+3 on main (a4186f4), and once in a full suite. DXGI passed.
 Why: the compositor applies `WDA_EXCLUDEFROMCAPTURE` a frame or two late, so no timestamp rule can make it reliable.
 Hiding a window takes effect from the next composition pass, and a frame the compositor was already making still shows
 it. That frame arrives 0-5 ms after the hide, while frames made without the window arrive from 1.4 ms on. WGC
@@ -6721,8 +6721,8 @@ Not tested: the live model end to end (no paid probe was run); Windows 11's new 
 ---
 
 ## 2026-12-21: A first GPU picture could be black; WGC pictures could still show Voxling
-Status: Fixed (56371a9, merged into main, not pushed). Dating WGC frames on arrival was not enough: see the entry above.
-Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (74d1e49): a Desktop
+Status: Fixed (9f8164e, merged into main, not pushed). Dating WGC frames on arrival was not enough: see the entry above.
+Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (8879fb4): a Desktop
 Duplication grab of a test window was all zeros, the masked `grab_image` of it was black (`seq=1`), and a Windows
 Graphics Capture (WGC) picture still showed a window of Voxling's own process. `--doctor` looked fine.
 Why:
@@ -6766,7 +6766,7 @@ median / 90th percentile wall time, CPU per grab):
 ---
 
 ## 2026-12-21: Full-screen games and video players came out black; every change looked the same
-Status: Fixed (merged into main as 5b972bb, not pushed); the black first picture and WGC freshness are fixed in the entry above.
+Status: Fixed (merged into main as c1cd663, not pushed); the black first picture and WGC freshness are fixed in the entry above.
 Seen: the user asked whether Voxling works with full-screen apps and games. The live picture of those was black, and
 the log showed "could not capture display 1 (ScreenShotError… BitBlt)" moments.
 Why: every grab was GDI (`mss`, BitBlt), which copies what GDI sees: DirectX flip-model and full-screen surfaces
@@ -7645,7 +7645,7 @@ Build** on 2026-11-30, and both cards' "Get it" opened the same page.
 - **Checked on this PC** (read-only, offscreen, temp `VOXLING_HOME`): one card; state "The Grok Build app is on
   this PC, but Voxling needs its command-line tool to ask it questions.", button "Get it"; nothing was started.
 - Seen in passing, not from this change: `test_turn_on_sign_in_and_try_it` fails when `test_connections_ui.py`
-  and `test_connections_mcp.py` run in one pytest call. It also fails on the base commit 7d683f1, and passes
+  and `test_connections_mcp.py` run in one pytest call. It also fails on the base commit c44721e, and passes
   when the UI file runs alone.
 
 ## 2026-12-20: Voxling switched to Arabic when asked for an Arabic email; a second draft; right to left claimed
@@ -7733,7 +7733,7 @@ The user asked for Tajawal for the Arabic view and the captions, and sent a scre
   user's Downloads. A fallback test that removed the fonts under live windows crashed about every other run;
   it now closes them first (8 of 8 runs pass).
 ## 2026-12-20: The user's email was in public commit messages
-Status: Pushed (history rewritten; main `9de732e`, then 0.5.1).
+Status: Pushed (history rewritten; main `abb74f5`, then 0.5.1).
 Seen while merging the orb: a Grok Build cloud agent had set this repo's `core.hooksPath` (2026-12-19
 09:11) to hooks that append "Co-authored-by: <the user's Gmail>" to every commit; 87 pushed commits carried
 it, and GitHub's own first commit had it as author. Scans only looked at file diffs, not messages.
@@ -7744,7 +7744,7 @@ it, and GitHub's own first commit had it as author. Scans only looked at file di
 - Still reachable on GitHub by an old commit ID until GitHub Support purges them; the user can ask.
 - From now on the pre-push checks scan commit messages and authors too.
 - Also, from the main session: the version tests read `voxling.__version__` instead of a pinned 0.5.0.
-- **0.5.1** (orb + conversations with any provider): tag `v0.5.1` on `27001ed`; GitHub's full tests, the build
+- **0.5.1** (orb + conversations with any provider): tag `v0.5.1` on `216c113`; GitHub's full tests, the build
   and the clean install test passed (silent install 6.7 s, start 0.56-0.87 s, uninstall leaves nothing).
   `Voxling-Setup-0.5.1.exe` (92.4 MB) is on a private draft release. The pane-motion test now waits up to
   10 s: 3 s failed on GitHub's Windows runner.
