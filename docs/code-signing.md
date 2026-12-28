@@ -1,9 +1,10 @@
 # Signing the Windows download
 
-Voxling's installer is **not signed yet**. The build is ready to sign, using
-Microsoft's **Azure Artifact Signing** (formerly Trusted Signing).
-Signing stays off until the steps on this page are done. Until then every build
-works as before, unsigned.
+Voxling's installer is **signed from version 0.6.7** (28 December 2026), with
+Microsoft's **Azure Artifact Signing** (formerly Trusted Signing). Windows shows
+the publisher as IDEALYZE LLC. Earlier versions are unsigned.
+The steps on this page were done once; they stay here for whoever has to set
+signing up again, or switch it off.
 
 ## What signing changes for users
 
@@ -20,7 +21,7 @@ What gets signed: `Voxling.exe`, `voxling-cli.exe`, the installer, and the
 uninstaller inside it. Libraries made by others (Python, Qt and so on) are left
 as their makers shipped them: our signature would claim we made them.
 
-## Steps left, once Microsoft approves the company
+## The steps, once Microsoft approves the company
 
 Microsoft says validation takes from 1 to 30 business days. In the
 [Azure portal](https://portal.azure.com), open the signing account
@@ -115,8 +116,7 @@ message.
 3. Download **Voxling-Setup** from the same page, right-click the `.exe` >
    **Properties** > **Digital Signatures**. The company's name should be there.
 
-The next version tag then makes a signed draft release. After it is published,
-the README's sentence "The installer is not signed yet" should go.
+The next version tag then makes a signed draft release.
 
 ### When the first signed build fails
 

@@ -70,8 +70,10 @@ You need:
 1. Download **Voxling-Setup-*version*.exe** from the
    [latest release](https://github.com/zeyadmothafar/Voxling/releases/latest),
    or from [voxling.app](https://voxling.app).
-2. Open it. The installer is not signed yet, so Windows may say **"Windows
-   protected your PC"**. Choose **More info**, then **Run anyway**.
+2. Open it. The installer is signed, and Windows shows **IDEALYZE LLC** as its
+   publisher. A new version may still get the blue **"Windows protected your
+   PC"** notice until enough people have downloaded it: choose **More info**,
+   then **Run anyway**.
 3. Choose **Install**. Voxling installs for you only and never asks for
    administrator rights.
 4. Voxling starts and opens its setup. Later, start it from the Start menu.
