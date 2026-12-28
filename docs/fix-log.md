@@ -1283,7 +1283,7 @@ the safety, consent, calendar-choice and verification tests (1,882 passed, 1 ski
 Four neighbouring tests passed an address the request's words did not hold (three files); their requests now say it, as a
 user's would. The check for "did the user say this address" reads a request's lines once and keeps the answer.
 
-After `main` at `8671330` was merged in (the guests branch at `fd6d2e0`, the Gmail draft fixes), the same batches again: the
+After `main` at `ec7fc08` was merged in (the guests branch at `fd6d2e0`, the Gmail draft fixes), the same batches again: the
 calendar, Google, guests, real-check, strings and budget tests (1,975 passed, 13 skipped); the voice, job, runner and question
 tests (1,753 passed); the interface and packaging tests (463 passed); the safety, consent, calendar-choice and verification
 tests (1,882 passed, 1 skipped); and the mail, screen-typing and other files that merge changed (913 passed). The whole suite
@@ -1417,7 +1417,7 @@ After the third review's fixes, with `main` at `6682fa1` in the branch (stand-in
 passed, 33 skipped, none failed. Strings 3,167 in the five languages, `--check --strict` clean; the catalogue at 7,797 of
 7,797 bytes and the live instruction at 25,143 of 25,200, both as before. Nothing of this ran in a real app.
 
-**The fourth review of 25 Dec** (of `7748837`) still found five ways an event with guests is saved and emailed without a
+**The fourth review of 25 Dec** (of `f6b95a2`) still found five ways an event with guests is saved and emailed without a
 real yes to all of them: a guest called Ben ("ben" is a French filler, judged before the name rule: "Ben." left the card
 up and "Yes." invited both); lines of the table that mean a change or fewer guests (Arabic "أجل" is also "postpone" and
 "الاثنين" is Monday, "a las dos" is a clock time); a hold that looked only for speech begun after the yes was written
@@ -1517,7 +1517,7 @@ makes it fail every time, with exactly the reported empty text. It now waits for
 did; the test beside it, which read the texts the same way, waits too.
 
 After the fourth review's fixes (stand-ins only, `main` at `6682fa1` in the branch). `tests/test_guests_review4.py` has
-87 tests in 36 functions. Written first and run on a copy of `7748837`: the pin of the switch and the 15 runs of every
+87 tests in 36 functions. Written first and run on a copy of `f6b95a2`: the pin of the switch and the 15 runs of every
 phrase of the table failed there, the five runs of the whole table never ended there (the first yes line approved the
 card) and were stopped, and of the other 33 functions 29 failed; four held already and are kept as controls (a plain
 no, polite words alone, a step with no way to ask, `confirm` for a card that was answered). Each of 31 parts of the
@@ -1526,7 +1526,7 @@ approved is now held by a test). The whole suite as one run: 14,688 passed, 33 s
 the new rule reaching tests of other files (a stand-in that answered yes without the card's button in
 `tests/test_event_form.py`, and a question without a request in `tests/test_one_yes.py`): both fixed after that run,
 and every test file those two fixes can reach was run again on the final code (3,998 passed, 6 skipped, none failed).
-The other four are the DXGI tests of `tests/test_gpu_capture.py`, which fail the same way on a copy of `7748837` on
+The other four are the DXGI tests of `tests/test_gpu_capture.py`, which fail the same way on a copy of `f6b95a2` on
 this PC tonight (its GPU picture was not to be had; they passed in the run of the evening before), and have nothing
 to do with guests. The whole suite was not run a second time as one. Strings 3,166 in the five languages,
 `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes, the live instruction at 25,176 of 25,200. Nothing of
@@ -1624,9 +1624,9 @@ five languages, `--check --strict` clean; the catalogue at 7,797 of 7,797 bytes 
 25,200, both untouched. Stand-ins only; nothing with `--real`.
 
 The whole suite as one run on `28308fe`: 15,004 passed, 35 skipped, 25 failed. Four are the DXGI capture tests
-(`tests/test_gpu_capture.py`), which fail on this PC in the night as they did on a copy of `7748837`. The other 21 are
+(`tests/test_gpu_capture.py`), which fail on this PC in the night as they did on a copy of `f6b95a2`. The other 21 are
 tests of the Enter rule (`tests/test_enter_sends.py`, another session's) that the new gate rule failed, and none of
-the test files run before the commit had them. Fixed in `2384148`:
+the test files run before the commit had them. Fixed in `3e16955`:
 
 (The sixth review replaced what follows: no title tells a page any more, and no word in a name a field.)
 
@@ -1642,7 +1642,7 @@ the test files run before the commit had them. Fixed in `2384148`:
   attendees", "Add guests") was let through with no question. It is refused now, as typing there is, and those tests
   say so. The box is still a harmless one for the Enter rule itself.
 
-`tests/test_guests_review5.py` has 350 tests since then. The whole suite on `2384148` ran while the second
+`tests/test_guests_review5.py` has 350 tests since then. The whole suite on `3e16955` ran while the second
 commit was made: its counts stand with the third commit's entry below.
 
 **The fifth review, second commit (findings 4 to 7).**
@@ -1762,7 +1762,7 @@ the screen job's steps in Teams and Outlook; someone who was no guest). Five par
 copy: each fails a test (one only after the sentence got a function of its own). The calendar change, Google and
 guest test files together: 1,983 passed, 5 skipped. No new string for the interface; budgets untouched.
 
-The whole suite as one run on the fixed first commit (`2384148`): 15,042 passed, 33 skipped, 1 failed. The one is
+The whole suite as one run on the fixed first commit (`3e16955`): 15,042 passed, 33 skipped, 1 failed. The one is
 `tests/test_win_uia.py::test_a_hung_app_gives_a_clear_error_and_recovers`, a test of a made-up hung window whose wait
 ran out while other sessions' test runs were going on this PC; alone on the same copy it passed three times in a row.
 The four DXGI tests passed in this run.
@@ -2130,7 +2130,7 @@ Nothing was saved, the check's event was deleted and read as gone, and no page w
   to discard; Discard was known and pressed.
 - The step still counts as failed, for a reason that is not this branch's: the guest's own Remove was not taken. On the real
   page it is a button named with the whole address, at the row's height, 40 px beyond the row's end. That rule has since been
-  changed on the guests branch (the entry below; it is in this branch with `main` at `8671330`), and the main session reports
+  changed on the guests branch (the entry below; it is in this branch with `main` at `ec7fc08`), and the main session reports
   that in a later real run the guest was added and taken out at the first press.
 - Still not seen: how a line of the list reads for a name that exists. A made-up name has none and no check may type a real
   one, so only the user's own trial can show it.
@@ -2174,7 +2174,7 @@ the event was made, found on its day and deleted. Two of its answers were still 
 after Save and "not known" after Delete; what was changed for them (below) has not been tried on the real Teams. Teams
 in a browser has not been tried at all. An independent review of the branch found one blocker and seven more faults in
 it; they are fixed on the branch (below). A second independent review, of what the second and third run had changed
-(`8e06bda..2d63725`), found four blockers and six more faults before the next run: a click that was not checked against
+(`8e06bda..ecda673`), found four blockers and six more faults before the next run: a click that was not checked against
 what lies on top of the button, "not there" for an event folded behind another one, "is gone" said too early on a day
 with a "+N more", and an answer read from the next week. They are fixed on the branch (below). The fourth run (the
 Teams app, `6da61cd`, 36.8 s) had nine of ten steps right: the click-first order opened the Calendar view with one click,
@@ -2476,9 +2476,9 @@ branch as it was)
     event shows by time or by the week being drawn again (`reloads` and "its own day once more" say). Whether the real
     Teams has a Day button or a list of views, and whether they take a press or a click. Where the 7.3 s inside Delete
     go (`presses`). None of this round was run against the real Teams.
-- **The review of `8e06bda..2d63725` (24 Dec, by an independent session, with probes and with parts taken out one at
+- **The review of `8e06bda..ecda673` (24 Dec, by an independent session, with probes and with parts taken out one at
   a time): four blockers and six more faults. None was seen in the real Teams; all are fixed on the branch.** The
-  numbers are the review's. Main (`6682fa1`) was merged into the branch first (`2367092`), so that the fixes sit on
+  numbers are the review's. Main (`6682fa1`) was merged into the branch first (`55c3ba2`), so that the fixes sit on
   main's code.
   - *1. A click could land on something else (blocker).* The click that is sent to the window, for a button that takes
     the press and does nothing, was only checked for "the control is alive and where it was read". Nothing said that
@@ -2549,7 +2549,7 @@ branch as it was)
     like a press that went through. An error for the press and a form that stays for all of its time say nothing got
     through: it is "the form is open and NOT saved" again, as on main. A press that went through and left the form
     open is still "not known".
-  - *Tests.* `tests/test_teams_calendar_review.py`, 73 tests: 55 fail on the code as it was (`2367092`), and the other
+  - *Tests.* `tests/test_teams_calendar_review.py`, 73 tests: 55 fail on the code as it was (`55c3ba2`), and the other
     18 pin what held but no test noticed (the posted click on two windows of the test's own, far off every screen,
     never activated: the window that gets it, its place in it, its title bar, a minimised one). Seven older tests
     changed with the decisions (a fold beside the hours or in an event's box is "not known" now; with Teams' id no
@@ -3059,7 +3059,7 @@ branch as it was)
     second). *Measured on the stand-in:* with a link that is waited 5 s for, a button that takes Toggle is opened in
     under 3 s with no link handed (before: more than 5 s). On the real Teams the look from another view should take
     about a second instead of 3.5; not run there yet. The keyboard stays off; it was not needed.
-  - *A deletion reads the question before it answers (review of `e12c342..50246c1`, findings A to C; on the branch,
+  - *A deletion reads the question before it answers (review of `e12c342..cfdad94`, findings A to C; on the branch,
     not merged; stand-ins only).* What was wrong, and not new: the other people in an event were looked for on its
     card and by a few words in the app's question, and any new pair of a yes and a no was answered yes. So after
     a yes to "It comes off your calendar", Voxling pressed yes for "A cancellation will be sent to 3 people",
@@ -3305,7 +3305,7 @@ mode nothing tells the runner that a question was closed without an answer, so t
 ---
 
 ## 2026-12-24: Every job waited seconds before its first step and after its last; a dropped connection took 18 s
-Status: Fixed (branch `claude/job-latency-aea579`; reviewed, its ten findings fixed; merged into main in `7094834` and pushed; tried with real Gemini on stand-ins, not in the real apps).
+Status: Fixed (branch `claude/job-latency-aea579`; reviewed, its ten findings fixed; merged into main in `2870af6` and pushed; tried with real Gemini on stand-ins, not in the real apps).
 A review of the branch found two blockers and eight more points; all are fixed on the branch (see "After the review").
 
 **Seen.** In the voice test of 24 Dec the user said that everything was slow. The log of 08:55 to 09:08 (`python
@@ -3838,7 +3838,7 @@ with the undo step the run passed, the translation in 4.5 s and the way back in 
 of the check's stand-in on the real text model.
 
 ## 2026-12-24: A guest could not be added to a Google Calendar event, and a new event took 14 seconds
-Status: Fixed (branch `claude/google-guests-39ee58`; reviewed twice, its findings fixed; merged into main in `8671330` and pushed; the fifth run in the real Google Calendar, on 24 Dec, was ok in 37 s: an event made, opened, renamed, moved, given a place and a description and deleted, and a made-up guest added and taken out at the first press, with nothing saved. Not yet tried by voice, and never with a guest that is saved).
+Status: Fixed (branch `claude/google-guests-39ee58`; reviewed twice, its findings fixed; merged into main in `ec7fc08` and pushed; the fifth run in the real Google Calendar, on 24 Dec, was ok in 37 s: an event made, opened, renamed, moved, given a place and a description and deleted, and a made-up guest added and taken out at the first press, with nothing saved. Not yet tried by voice, and never with a guest that is saved).
 
 **Seen.** The user had an event made in Google Calendar: it worked, in 14.3 s. Then "open that calendar, open the event and add one
 new participant", with the address said aloud ("name at yahoo dot com"). The calendar skill failed in 0.09 s ("Voxling could not
@@ -5084,7 +5084,7 @@ the sessions' hand-over notes.
 **Why, and what changed**
 - **Text on the screen.** `look`, `find` and `check` are meant to read the window's text with Windows' own text
   recognition as well as its controls and its picture. They do so only with the real screen capture, and that test looked
-  at the class of the capture. Since 18 December (`8112852`, share only one window) the app wraps its capture, so the test
+  at the class of the capture. Since 18 December (`78a11ab`, share only one window) the app wraps its capture, so the test
   was never true and no text was read in the real app. The tests set the text reader themselves and did not notice. The
   test now looks inside the wrapper (`LiveTools._ocr_engine`). On drawn windows of 800 x 500 to 2560 x 1400 a reading
   takes 50 to 100 ms and finds 91 to 100% of the words.
@@ -7599,8 +7599,8 @@ Not done:
 ---
 
 ## 2026-12-20: Vayke is now Voxling (0.5.0)
-Status: Pushed (see the commit after `0b51859`).
-The user renamed the product to Voxling. Session rename-voxling (`0b51859`): package `voxling`, command
+Status: Pushed (see the commit after `57a1edc`).
+The user renamed the product to Voxling. Session rename-voxling (`57a1edc`): package `voxling`, command
 `voxling`, every UI string in five languages, the prompts, docs, and the installer (version 0.5.0).
 - **Existing users keep everything:** on first start `%APPDATA%\Vayke` and `%LOCALAPPDATA%\Vayke` become
   `Voxling` (files only copied when both exist, nothing overwritten, runs once); `Vayke:` keys in Credential
@@ -7617,17 +7617,17 @@ The user renamed the product to Voxling. Session rename-voxling (`0b51859`): pac
   the build and the clean install test passed, and the installer is on a private draft release, not published.
 
 ## 2026-12-19: The Voice page's speaking card, and connections that didn't work
-Status: Pushed (see the commit after `3cf8c20`).
+Status: Pushed (see the commit after `8f47987`).
 Seen: Settings > Voice showed "Speak with: Windows voices" to a Gemini user, with nothing saying what the card
 is for. On Connections, ChatGPT (Codex) ended with "exit code 1", Grok said "Not installed" although Grok
 Build is on the PC, the wording was too technical, and the online apps showed "needs an extra part of Voxling".
-- **Reading answers aloud** (session speaking-voice, `dbc5bbb`). The card only reads answers for typed
+- **Reading answers aloud** (session speaking-voice, `02b5e65`). The card only reads answers for typed
   requests and hold-to-talk; the conversation voice is on the Conversation page. It is now headed "Reading
   answers aloud", says so, and links there. New default "Same voice as conversations": Gemini text-to-speech
   (`gemini-3.8-flash-lite-tts`) with the conversation's voice, or OpenAI's for OpenAI users; a Windows voice
   reads any part the cloud voice can't. Existing settings still on the untouched "windows" default move to it;
   OpenAI, off, or a named Windows voice are kept. Live check with the user's key: English and Arabic worked.
-- **Connections** (session connections-simple, `65ea562`).
+- **Connections** (session connections-simple, `2cf7dfd`).
   - Codex: the user's own Codex config chose `gpt-6.2-sol`, which a ChatGPT sign-in may not use, and loaded
     plugins (a Canva one failed sign-in). Voxling now runs Codex without the user's config, rules and plugins
     (the sign-in still works) and retries once with an allowed model; the user's config is never edited.
@@ -7643,18 +7643,18 @@ Build is on the PC, the wording was too technical, and the online apps showed "n
   - Real checks: Codex and Antigravity answered through Voxling on this PC.
 
 ## 2026-12-19: Arabic replies to English, a 43-second silence, and a count stuck at 50
-Status: Pushed (`fe4d427`).
+Status: Pushed (`b446f08`).
 Seen (voxling.log 17:44-17:47): asked in English, Voxling answered the end of an Excel-to-Word job in Arabic.
 "Find number of my PDF files in downloads folder" was heard at once, but nothing happened for 43 s until the
 user asked what was happening; the answer then came in Arabic, and the number could only be 50.
-- **English is kept** (session keep-english, `2bf2b59`). A heard English line used to count for nothing,
+- **English is kept** (session keep-english, `965c1a8`). A heard English line used to count for nothing,
   because Gemini once wrote Arabic speech down as English, so nothing held the model to English and it drifted,
   most likely from the accent. Now, with the speech language on Auto, English heard while Voxling's display
   language is English, and with no Arabic line in the conversation, is kept like any other language: Voxling's
   notes, tool results and the no-reply reminder say to keep English, and short unclear lines ("what's
   happening") don't clear it. The instruction says an accent is not a language. An Arabic or other display,
   or an Arabic line heard earlier, keeps the old behaviour. 9 new tests; 876 live and language tests pass.
-- **Noise no longer holds a request** (session noise-stall, `6488827`). Room noise kept Gemini's speech
+- **Noise no longer holds a request** (session noise-stall, `64c4c46`). Room noise kept Gemini's speech
   detection and Voxling's local detector saying "speaking", so the turn never ended. Now, 2 s after a finished
   line with no reply begun (3 s for a slow speaker's next piece), Voxling ends the turn itself, once: Gemini gets
   `audioStreamEnd`, OpenAI a commit of its input. Noise goes out as silence until the reply starts (6 s at
@@ -7662,17 +7662,17 @@ user asked what was happening; the answer then came in Arabic, and the number co
   (was 15-30 s). Also fixed: in a quiet room the missing-reply reminder could never fire. 19 new tests; a live
   probe used generated noise. Not tried in the real room yet. With OpenAI, noise that holds its own detection
   on still blocks the final line, so this can't act there.
-- **True counts** (session count-files, `5056543`). The model searched "the folder open in Explorer", which
+- **True counts** (session count-files, `be82166`). The model searched "the folder open in Explorer", which
   walks that folder only and stopped at the default list of 50. `files.find` now returns `total`,
   `total_exact` and `subfolders` alongside the list, a `count` option for "how many" questions searches every
   folder (up to 10 s), and the reply says "at least" when it stopped early. Downloads here: 92 PDFs in the
   folder itself, 244 with subfolders, counted in about 1 s. Folder walks also skip files ruled out by name
   before reading them (a full count of Downloads went from 3.7 s to 0.7-1.4 s). 16 new tests.
-- Merging: the noise tests now accept the reminder's English note (`b0ddfaf`), and the attachment fix's
-  catalogue test checks the current budget, 6,905 bytes (`91378f4`).
+- Merging: the noise tests now accept the reminder's English note (`2c43f55`), and the attachment fix's
+  catalogue test checks the current budget, 6,905 bytes (`796dd5c`).
 
 ## 2026-12-19: Attaching a deck that is still open, and the slow way there
-Status: Pushed (`fe4d427`).
+Status: Pushed (`b446f08`).
 Seen (voxling.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
 `office.ppt_new` made the deck in 1.7 s but does not save it (it returns only "Presentation1"); the model
 then searched the disk with `files.find` (10 s, nothing found), tried keys, and on the next request
@@ -7711,28 +7711,28 @@ early (41% of turns, about 5.7 s each), wrong tool calls (72, about 3 s each) an
 Each fix was made in its own session and branch with tests written first; each branch passed the
 full suite on its own (one animation-timing test failed under load and passed alone), and the
 merged main passed again. None has been tried with the live voice model on the real PC yet.
-- **Talking less while working.** Status: Pushed, merged in `e1280f2`. The live prompt told the
+- **Talking less while working.** Status: Pushed, merged in `b3015cc`. The live prompt told the
   model to narrate every step, which likely drove the early stops, and the user found it talked too
   much. New setting "Talk while working" (Settings > Conversation, saved as `live_talk`): "A little"
   (default) says the plan in one sentence in the same reply as the first tool call, works quietly,
   speaks only before long steps, on problems, or to ask, then says the result; "A lot" keeps the old
   wording. The step text above the orb comes from the tool calls, so it still shows every step.
-- **Timing line per request.** Status: Pushed, merged in `4d7acdd`. `request timing:` in the
+- **Timing line per request.** Status: Pushed, merged in `c02e6c7`. `request timing:` in the
   `voxling.live` log, times and counts only (first audio, first tool, tools, invalid calls and
   retries, early stops, reminders, and how the time splits between tools, the user, audio and the
   model). `scripts/request_times.py` prints medians and 90th percentiles.
-- **Faster file search.** Status: Pushed, merged in `e211a93`. `files.find` asks the Windows Search
+- **Faster file search.** Status: Pushed, merged in `ba9b4c5`. `files.find` asks the Windows Search
   index first (`win/search_index.py`, read-only, about 1 s limit), then Desktop, Documents,
   Downloads, OneDrive, Pictures and the save folder, then the full walk, which is now about 4×
   faster. Every index hit is checked against the same rules as the walk. On this PC, name and type
   searches went from 8.7–10 s (some finding nothing) to 0.15–0.6 s.
-- **Slips in tool calls.** Status: Pushed, merged in `837e497`. Only slips whose meaning is certain
+- **Slips in tool calls.** Status: Pushed, merged in `97f6008`. Only slips whose meaning is certain
   are fixed, before the safety checks (one value for a list, exact numbers or true/false written as
   text, a one-item list for a value, known other names such as `file_path` for `path`), each with a
   note to the model and the log. Unknown fields are refused with the right names, never dropped.
   The log now names which field failed, never its value. The four most-failed skills got clearer
   descriptions.
-- **One step for common jobs.** Status: Pushed, merged in `c03dfdf`. New `skills/chains.py`:
+- **One step for common jobs.** Status: Pushed, merged in `506bf8f`. New `skills/chains.py`:
   `files.find_and_read`, `office.excel_to_word` and `web.mail_with_files`. Each step runs through the
   normal skill runner, so every check, question, save-place question and read-back is unchanged;
   "verified" only when every step was read back, and a failure names the step and what was done.
@@ -7742,7 +7742,7 @@ merged main passed again. None has been tried with the live voice model on the r
 Found by the user after round three: a new Word, Excel or PowerPoint file never reached a Gmail or
 Outlook draft. Fixed in its own session and branch with tests written first; the branch passed the
 full suite on its own, and the merged main passed again.
-- **Attaching a file Voxling just made.** Status: Pushed, merged in `cf656e9`. Two causes in the log.
+- **Attaching a file Voxling just made.** Status: Pushed, merged in `aeeddcb`. Two causes in the log.
   First (`reason=refused`): the new Word document was never saved, so the model named
   "Document2.docx", which isn't a file; it then spent 10 s in `files.find` and opened a second
   draft. Second (`no_dialog`): the paperclip was pressed while Gmail was still loading, and the
@@ -7764,46 +7764,46 @@ Found by the user after the Grok audit fixes. Each kind of fix was made in its o
 branch with tests written first; each branch passed the full suite on its own, and the merged main
 passed again. None has been re-tried on the user's real screen yet.
 - **Excel summary into a new Word document failed three times.** Status: Pushed, merged in
-  `19e3440`. The model used `office.word_replace` (replace text in an open document) for new text;
+  `5839551`. The model used `office.word_replace` (replace text in an open document) for new text;
   it refused at once and its message named no other skill. `office.word_new` is now the one skill for
   new text (title, headings, bullet points, optional save path), takes the argument shapes Gemini
   actually sends, sets Arabic paragraphs right to left, and every Office refusal names the skill to
   use instead. Workbooks can be found by their full path. Not yet tried with real Word, which was
   open during the work.
 - **Gmail: the file wasn't attached and its path went into To.** Status: Pushed, merged in
-  `495264f`. The Windows Open dialog's File name box ignores text set through UI Automation, so every
+  `4cc87cf`. The Windows Open dialog's File name box ignores text set through UI Automation, so every
   attach failed after about 8 s; the model then pasted the path where the cursor was. The path now
   goes into that dialog's own box by a Windows message and is read back; success needs the
   attachment chip in the email. Typing a file path into To, Cc, Bcc or Subject is refused by the
   safety check, even with Allow everything. A failed attach says so and offers the file's folder.
   Tried with real Chrome, Edge and Brave on a Gmail-like page, not a real Gmail account.
 - **Voxling couldn't see VS Code, and code wasn't saved the first time.** Status: Pushed, merged in
-  `1d736c6`. The password masking skipped every picture of a window whose controls took over 0.6 s
+  `01aadd2`. The password masking skipped every picture of a window whose controls took over 0.6 s
   to read (VS Code takes 0.4–0.9 s), and VS Code's page isn't built until something asks. Known
   windows now wait in proportion to their last read (0.6–2.5 s), a slow read keeps going and serves
   the next picture, Chromium windows are asked to build their page, and tools retry for up to 3 s.
   Masking is still fail-closed. A new `files.write_code` writes code to a file exactly and opens it
   in the editor, instead of typing it.
-- **Voxling saved files without asking where.** Status: Pushed, merged in `6691151`. Every skill that
+- **Voxling saved files without asking where.** Status: Pushed, merged in `459da41`. Every skill that
   makes a file goes through `core/save_place.py`: a place named in the request wins, otherwise Voxling
   asks once per request (all five languages), otherwise the folder in Settings → General → Saving
   files (Documents\Voxling by default; "Ask me where to save each time" is on by default). System
   folders are refused, existing files get " (2)", and the receipt has an Open folder button.
-- **Grok didn't work as a connection.** Status: Pushed, merged in `57c5dd2`. The Grok command-line
+- **Grok didn't work as a connection.** Status: Pushed, merged in `d5d3b54`. The Grok command-line
   tool was added as an app connection (MCP server), so it could never connect; the `grok` program
   isn't installed on this PC either. New connection kind "Command-line app", with ready-made Grok,
   ChatGPT (Codex) and Antigravity entries using each tool's read-only, non-interactive flags; runs
   hidden in a Job Object, asks once per program, and treats the answer as untrusted. The user's
   entry migrates. The Connections page has status, Try it, example phrases and a guided Add your
   own. Only `--help`/`--version` were run against the real tools.
-- **The orange lightning badge on the orb wasn't explained.** Status: Pushed, merged in `915bf2c`.
+- **The orange lightning badge on the orb wasn't explained.** Status: Pushed, merged in `41eb469`.
   It means Allow everything is on. Every badge now has a hover label, a screen-reader name and a
   click (Settings → Safety, or turn off private mode or the camera), and Help explains them.
-- **Voxling drifted into Egyptian Arabic after retries.** Status: Pushed, merged in `915bf2c`. Every
+- **Voxling drifted into Egyptian Arabic after retries.** Status: Pushed, merged in `41eb469`. Every
   reminder and tool result said only "Arabic", which the voice takes as Egyptian. The user's dialect
   is now detected from words only one dialect uses, named in every reminder and after reconnects,
   and kept for the conversation; when unsure Voxling uses Modern Standard Arabic.
-- **Tests read the user's real connections file.** Status: Pushed, in `cfe8cc6`. Every test now gets
+- **Tests read the user's real connections file.** Status: Pushed, in `0fb5cde`. Every test now gets
   a throwaway Voxling folder.
 
 ---
@@ -7812,40 +7812,40 @@ passed again. None has been re-tried on the user's real screen yet.
 Each kind of fix was made in its own session and branch with tests written first, each branch
 passed the full suite on its own, and the merged main passed again. None has been re-tried on the
 user's real screen yet.
-- **C1/M7: passwords could reach the model in live pictures.** Status: Pushed, merged in `3e903fc`.
+- **C1/M7: passwords could reach the model in live pictures.** Status: Pushed, merged in `3896e38`.
   Live frames were sent without masking password fields. Now every screen picture goes through one
   place (`win/scoped.py` with the new `win/secret_mask.py`) that paints over password boxes, boxes
   named password, PIN, code, CVV or card number (five languages), and Windows sign-in and UAC
   windows whole. When the window in front can't be checked within 0.6 s, no picture is taken.
   The camera is never masked.
-- **H1: "Ask before risky actions" off approved everything.** Status: Pushed, merged in `906927a`.
+- **H1: "Ask before risky actions" off approved everything.** Status: Pushed, merged in `43a6225`.
   With it off, money, passwords, personal data leaving the PC and security changes still ask, as
   with Allow everything.
 - **M4: spending limits let work through when the ledger couldn't be read.** Status: Pushed, merged
-  in `906927a`. Paid work now stops with a plain notice; local models are never blocked.
+  in `43a6225`. Paid work now stops with a plain notice; local models are never blocked.
 - **H5: a custom app connection could start a local program after a warning.** Status: Pushed,
-  merged in `906927a`. Voxling shows the program's full path, arguments and signature and asks once
+  merged in `43a6225`. Voxling shows the program's full path, arguments and signature and asks once
   for that exact program; one it can't find is refused. Programs that ran before ask once again.
-- **H2 (part): spotting money and sign-in pages.** Status: Pushed, merged in `906927a`. Wider
+- **H2 (part): spotting money and sign-in pages.** Status: Pushed, merged in `43a6225`. Wider
   checkout, payment, wallet and password-reset words in five languages (Arabic dialects included)
   and page addresses such as `/checkout`, `/login` and `/2fa`.
-- **M1-M3: command results overclaimed.** Status: Pushed, merged in `18a9f78`. Exit code 0 is no
+- **M1-M3: command results overclaimed.** Status: Pushed, merged in `6577b96`. Exit code 0 is no
   longer proof: a command that may change something ends "not confirmed" unless its own read-only
   check shows the change. After a timeout or stop, Voxling confirms every program it started has
   ended and says if any are still running. Hidden leftovers close when the command finishes;
   windows the command meant to open stay open. Also fixed: `Start-Process` failing when
   `NoDefaultCurrentDirectoryInExePath` was set.
-- **M5/M6/M9: setup, Settings and the README disagreed.** Status: Pushed, merged in `6300856`.
+- **M5/M6/M9: setup, Settings and the README disagreed.** Status: Pushed, merged in `9f5e3b8`.
   Voxling still starts in the background; setup asks how it should start (In the background,
   Practice, Show me how) and asks once whether it may use saved preferences and recent
   conversations, Yes suggested. Setup and Settings say history is kept as plain files in
   `%LOCALAPPDATA%\Voxling` and how to stop or clear it. The README matches. History is not
   encrypted yet.
 - **M8: each glass pane copied the screen up to 12 times a second.** Status: Pushed, merged in
-  `be664ea`. Panes that are close share one capture; a still background is read once a second;
+  `5383fee`. Panes that are close share one capture; a still background is read once a second;
   hidden, covered or locked panes read nothing. Measured: panel and resting orb 17.4 -> 6.9 ms of
   CPU per second, Settings + panel + tray + orb 45.1 -> 24.3, locked 18.8 -> 0.
-- **L3: package versions were only lower bounds.** Status: Pushed, merged in `be664ea`.
+- **L3: package versions were only lower bounds.** Status: Pushed, merged in `5383fee`.
   `requirements/lock.txt` (runtime and app connections) and `lock-dev.txt` (tests) pin exact
   versions with hashes; the installer build and GitHub's test run install from them.
 
@@ -7855,36 +7855,36 @@ its own; they were merged one at a time (both sides kept where two changed the s
 merged main passed the full suite again. None of these has been re-tried on the user's real screen
 yet.
 - **A job asked twice, a job that went silent, and a crash that closed the conversation.**
-  Status: Pushed, merged in `124a752`. Room noise could hold Voxling waiting for the user to finish
+  Status: Pushed, merged in `7b3578b`. Room noise could hold Voxling waiting for the user to finish
   speaking, so it never checked the unfinished job; it now gives up waiting after 15 seconds with
   no words. A step that needs the user's OK is now asked aloud at once and shown on the orb
   ("Waiting for your OK"). An error in a job is said aloud instead of ending the conversation. The
   log could not prove the noise cause for the silence before the image approval, so it is likely,
   not proven.
 - **"Sort by the second column" failed; the total row was missing.** Status: Pushed, merged in
-  `2c29ec6`. Sorting took the totals and formulas along with the data; it now finds the data rows,
+  `c3f03cc`. Sorting took the totals and formulas along with the data; it now finds the data rows,
   keeps the header on top and totals under, sorts by any column (number, header name or letter),
   and checks the order changed. A new skill adds a total row, and a new chart leaves it out.
-- **Private mode could not be left by voice.** Status: Pushed, merged in `d5bf389`. A `private`
+- **Private mode could not be left by voice.** Status: Pushed, merged in `5ff390b`. A `private`
   Live tool and many more ways of saying it in five languages, dialects included; a sentence that
   arrives in two pieces is judged as one.
 - **Voxling kept switching to English, could not be interrupted, and ended at the spending limit
-  without asking.** Status: Pushed, merged in `c22d6be`. A prompt told it to speak the app's
+  without asking.** Status: Pushed, merged in `82a40b4`. A prompt told it to speak the app's
   language even while the user spoke Arabic; it now follows the user's language and dialect,
   summaries included. Talking over Voxling stops it even when the whole answer has already arrived,
   and the echo guard no longer shuts out a soft voice. At a conversation limit, Voxling asks whether
   to raise it for this conversation.
 - **Brave was used without asking, and the Gmail attachment was missing; YouTube opened a new tab.**
-  Status: Pushed, merged in `fbca643`. The email link had made Windows ask which app to use, and the
+  Status: Pushed, merged in `a1f46f2`. The email link had made Windows ask which app to use, and the
   model picked Brave. Voxling now uses the browser the user names, else the default browser, and asks
   when unclear (Settings > General). Gmail and Outlook on the web get attachments without the
   mouse, and Voxling checks they attached; sending still asks. YouTube seeks in the tab already
   playing.
-- **Screenshots could not show Voxling's windows.** Status: Pushed, merged in `ebc202c`. Voxling hid
+- **Screenshots could not show Voxling's windows.** Status: Pushed, merged in `fa06e07`. Voxling hid
   its windows from every screen capture so its glass effect worked. Now they are hidden only from
   the pictures Voxling takes for the model; the user's screenshots show them. Settings > General >
   "Let screenshots show Voxling" turns this back off.
-- **Allow everything (expert).** Status: Pushed, merged in `1898d98`. A Settings > Safety option,
+- **Allow everything (expert).** Status: Pushed, merged in `b455c47`. A Settings > Safety option,
   turned on only by a deliberate confirmation (voice can only offer it), for this session or
   always, with a badge while it is on. Money and payments, passwords and codes, sending sensitive
   personal data and security changes still ask every time; Esc twice, blocked apps, one-window
@@ -7893,54 +7893,54 @@ yet.
 ## 2026-12-18: v0.4.0 (v0.3.0, Google Calendar and Tasks, is skipped for now)
 v0.3.0 needs a Google Cloud sign-in app registered and verified by the maintainer, so it waits.
 Each branch passed the full suite on its own with v0.2.0 merged in; the merged main passed again.
-- **Receipts and undo.** Status: Pushed, merged in `774fe4a`. Every job ends with a receipt (what
+- **Receipts and undo.** Status: Pushed, merged in `ca7ad32`. Every job ends with a receipt (what
   changed, checked or not; what was not done and why; where the result is). "Undo that" reverses
   the last job's file, desktop-layout, settings, window and Office changes; Office changes are
   restored from a copy taken just before, after asking. Tested with stand-ins only: not yet on a
   real desktop, Recycle Bin or Office document.
-- **Reusable voice workflows.** Status: Pushed, merged in `0ea16c0`. Save a job or a description
+- **Reusable voice workflows.** Status: Pushed, merged in `8161ca1`. Save a job or a description
   as a named workflow, run or rehearse it by voice in five languages, edit it in Settings >
   Workflows. Every step keeps the safety checks, per-app permissions and spending limits; nothing
   runs on a schedule.
-- **Private conversation mode.** Status: Pushed, merged in `183f7d7`. No history, memory, request
+- **Private conversation mode.** Status: Pushed, merged in `56205e9`. No history, memory, request
   text in logs or saved pictures; everything is forgotten when the conversation ends; "on this
-  PC only" refuses every online service. Merged with undo in `342cf91`: ending a private
+  PC only" refuses every online service. Merged with undo in `5decb23`: ending a private
   conversation also clears its undo and the Office copies kept for it.
 - **Version 0.4.0.** The version number, the changelog and the README now describe 0.4.0.
 
 ## 2026-12-18: v0.2.0, from the outside audit's roadmap
 Each branch passed the full suite on its own, was merged one at a time, and the merged main passed
 the full suite again. Where two branches changed the same lines, both changes were kept.
-- **Verified completion.** Status: Pushed, merged in `7c5d382`. "Done" only with evidence: skills
+- **Verified completion.** Status: Pushed, merged in `4f1d756`. "Done" only with evidence: skills
   read back what they changed (Office, files, system settings, media, drawing, windows, clipboard,
   images, commands); a "done" without evidence gets one quick screen check (1.6–3.1 s, about
   $0.001) or ends "Finished, not confirmed". Office read-backs tested with stand-ins only.
-- **Quick commands in every language.** Status: Pushed, merged in `f648c93`. Arabic (Modern
+- **Quick commands in every language.** Status: Pushed, merged in `425e611`. Arabic (Modern
   Standard plus Egyptian, Gulf and Levantine forms), Spanish, French and Dutch, matched all at once;
   a command word inside a longer request still goes to the model. Volume up, down and mute added.
-- **Share only one window, and per-app permissions.** Status: Pushed, merged in `daed4c6`. Other
+- **Share only one window, and per-app permissions.** Status: Pushed, merged in `8a7e44d`. Other
   windows, the taskbar and notifications are greyed out before any picture leaves the PC; actions
   outside the shared window are refused. Settings > Apps: Allowed, Ask first, Blocked, and Hide
   from Voxling. Not yet tried on a real screen.
-- **Cost display and spending limits.** Status: Pushed, merged in `7569505`. A local spending record
+- **Cost display and spending limits.** Status: Pushed, merged in `eaccd52`. A local spending record
   (amounts and token counts only), "≈ $0.04 so far" in the panel and on the orb, Settings >
   Spending with limits per conversation ($1 by default), per day and per month; a notice at 80%,
   a polite stop at 100%. Prices checked against the providers' pages on 2026-12-18.
 
 ## 2026-12-18: v0.1.1, trust fixes from the outside audit (ChatGPT)
 Each finding was reproduced with a test that failed on the old code first.
-- **Commands end everything they started.** Status: Pushed, merged in `62da876`. Every command runs
+- **Commands end everything they started.** Status: Pushed, merged in `3b632c3`. Every command runs
   in a Windows Job Object, so a timeout, a stop or Voxling quitting ends detached and orphaned
   programs too (`taskkill /T` missed them). Not covered: programs opened through Explorer, Office,
   WMI or scheduled tasks.
 - **Memory stays off the cloud, Practice saves nothing, honest run endings.** Status: Pushed, merged
-  in `2a855d9`. One gate (`memory.allowed`) decides what earlier requests and preferences any model
+  in `65729d0`. One gate (`memory.allowed`) decides what earlier requests and preferences any model
   may see; typed requests ignored "share with the model" before. Practice no longer saves
   preferences or settings. History records done, interrupted, failed, gave up or waiting.
-- **The whole test suite runs before any release.** Status: Pushed, merged in `91386cf`. New
+- **The whole test suite runs before any release.** Status: Pushed, merged in `fe87982`. New
   `tests.yml` runs every test on Windows on each push and pull request; `release.yml` builds only
   after it passes. Its first run on GitHub follows this push.
-- **App connections.** Status: Pushed, merged in `474dc4c`. Refused sign-ins show "Sign in again" or
+- **App connections.** Status: Pushed, merged in `d23a120`. Refused sign-ins show "Sign in again" or
   "Replace key"; every tool a server offers is reachable (the 80-tool limit is gone) while the prompt
   stays bounded; long schemas are shortened by structure and stay valid JSON; one connect per app.
   Not yet tried with real vendor accounts.
@@ -7948,22 +7948,22 @@ Each finding was reproduced with a test that failed on the old code first.
 ## 2026-12-18: Eight session branches merged into main
 Each branch was merged on its own, with the full test suite after each merge; every run passed.
 Where branches touched the same lines, both changes were kept.
-- **Windows installer and the GitHub path.** Status: Pushed, merged in `895e988`.
+- **Windows installer and the GitHub path.** Status: Pushed, merged in `92e5db6`.
   `Voxling-Setup-0.1.0.exe` (92.7 MB) installs and uninstalls silently with nothing left behind.
   Still needs: a code-signing certificate, and a first GitHub release (a `v0.1.0` tag makes a
   draft).
-- **First-run onboarding.** Status: Pushed, merged in `3986446`. Seven plain setup steps, "What
+- **First-run onboarding.** Status: Pushed, merged in `600b816`. Seven plain setup steps, "What
   can I say?" in the tray menu, and one-time tips.
-- **office.do: change anything in an open Office document.** Status: Pushed, merged in `d5e91c6`.
+- **office.do: change anything in an open Office document.** Status: Pushed, merged in `5b31b7d`.
   Gemini writes VBA-like steps, and each step is checked against strict rules before it runs.
   Chart titles, legends, axis titles and data labels stay with the chart skill; office.do does the
   rest. Added to the installer's list of skill modules.
-- **Screen worker.** Status: Pushed, merged in `6496fff`. A computer-use model takes on screen
+- **Screen worker.** Status: Pushed, merged in `c3897ca`. A computer-use model takes on screen
   jobs. On eight everyday tasks it passed 8 of 8, against 5 of 8 before (`python -m voxling.bench`).
-- **App connections (MCP).** Status: Pushed, merged in `6399924`. Todoist, Notion,
+- **App connections (MCP).** Status: Pushed, merged in `acf4c00`. Todoist, Notion,
   Jira/Confluence, Linear and GitHub. Tested against a stand-in server only. The MCP package is an
-  optional extra (`pip install -e .[connections]`). The installer includes it since `8611056`.
-- **Installer follow-ups.** Status: Pushed, merged in `8611056` (branch commit `ed34da6`).
+  optional extra (`pip install -e .[connections]`). The installer includes it since `12e3b31`.
+- **Installer follow-ups.** Status: Pushed, merged in `12e3b31` (branch commit `87205a0`).
   - App connections ship in the installed app; the doctor shows "App connections: available".
   - Starting Voxling while it runs opens the running copy's panel and quits. Setup still finds a
     running Voxling by the same mutex name.
@@ -7976,7 +7976,7 @@ Where branches touched the same lines, both changes were kept.
 
 ## 2026-12-17: Second outside audit (Gemini, round 2)
 The audit's claims are checked one by one: each is reproduced with a failing test before it's fixed.
-- **Security bypasses.** Status: Pushed, merged in `54318ed`.
+- **Security bypasses.** Status: Pushed, merged in `7452d1e`.
   Each finding has a test that failed first. Covers:
   - commands that slip past the read-only check: Unicode quotes, `%CD%` with `&` in the folder,
     secret reads, multi-line tricks;
@@ -7984,26 +7984,26 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - a Unicode space in link schemes;
   - zip bombs, unzipping secret files, Excel formulas that call out;
   - the order of link checks, and Practice mode resolving network shares.
-- **Privacy leaks.** Status: Pushed, merged in `c83b937`. 48 new
+- **Privacy leaks.** Status: Pushed, merged in `78e8c49`. 48 new
   tests, each failing on the old code. The camera is now off until the user allows it, and a badge
   shows when it is on. Covers:
   - camera consent and the camera light staying on;
   - OCR reading password fields, admin windows and Voxling's own windows;
   - YouTube summaries spending money without asking and going to Google whatever the provider;
   - screenshots and secrets reaching the wrong provider.
-- **Reliability.** Status: Pushed, merged in `74c70f8`. Two
+- **Reliability.** Status: Pushed, merged in `86980cd`. Two
   claims did not hold up as written: a skipped secret on a missing element, and responses queued
   on fatal errors. Paint now stops the moment the user touches the mouse or keyboard. Covers:
   - Paint's unconfirmed clear, missing stop checks and huge shapes;
   - OpenAI Realtime running half-received tool calls;
   - stuck confirmations and the lock;
-  - regressions from `b43f2bd` and `6a355c8`;
+  - regressions from `45777e8` and `ecd3087`;
   - the emergency-stop race;
   - a list of medium bugs.
-- **Packaged-build blockers.** Status: Pushed, merged in `895e988`. Fixed: skills vanished when
+- **Packaged-build blockers.** Status: Pushed, merged in `92e5db6`. Fixed: skills vanished when
   packaged, the desktop shortcut failed, and a write went into the read-only install folder. The
   packaged app loads all 99 skills and starts cleanly.
-- **Chart and slide bugs.** Status: Pushed, `be9febc`. All seven were real, and each has a test that
+- **Chart and slide bugs.** Status: Pushed, `27a4e65`. All seven were real, and each has a test that
   failed first:
   - a cell address such as `UP2` was read as the direction "up";
   - numbers in a move like `"right 2"` were ignored;
@@ -8027,7 +8027,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - It reads each change back and says where the title now is.
 - **Tested:** in a hidden real Excel, the title was centred to within 2 points. With Gemini against a
   stand-in Excel, all 3 runs worked ($0.10).
-- **Status:** Pushed, `be9febc`.
+- **Status:** Pushed, `27a4e65`.
 
 ## 2026-12-17: "Move the chart right" moved it up, then down, then not at all
 - **Seen:** a request to move a chart right moved it up and then down. In a later conversation it
@@ -8042,7 +8042,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - A drag that starts on an Excel chart is stopped (Excel's own hit test checks), and Gemini is
     given the exact chart-skill call instead.
   - When Excel is in front, Gemini is told that charts change through the chart skill.
-- **Status:** Pushed, `be9febc`.
+- **Status:** Pushed, `27a4e65`.
 
 ## 2026-12-17: The chart was moved and recoloured "done", but nothing changed
 - **Why:** there was no skill for changing an existing chart. Clicks on the ribbon went through but
@@ -8051,7 +8051,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - `office.excel_chart_update` changes a chart's place, size, colours, type, title, legend and
     labels, then reads the result back from Excel.
   - After a "done" that nothing confirmed, Voxling checks the screen once.
-- **Status:** Pushed, `b43f2bd`.
+- **Status:** Pushed, `45777e8`.
 
 ## 2026-12-17: Provider switch, Settings and Paint problems
 - **Seen:**
@@ -8061,7 +8061,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - Paint got a pasted picture instead of a drawing.
   - A paste that worked was reported as "stopped because the mouse moved".
   - "Make the images full screen" in slides did nothing but said it was done.
-- **Status:** Pushed, `6a355c8`.
+- **Status:** Pushed, `ecd3087`.
 
 ## 2026-12-17: Paint drawing, seeing the screen, YouTube
 - **Seen:**
@@ -8069,7 +8069,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - "Go to minute 10" on YouTube said done but didn't seek.
   - A YouTube summary opened a Google search first.
   - Buttons were found and results checked unreliably.
-- **Status:** Pushed, `4d794f0`.
+- **Status:** Pushed, `fcdcb2f`.
 
 ## 2026-12-17: Language, dialect and a deck with five pictures
 - **Seen:**
@@ -8077,35 +8077,35 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - It didn't follow the user's dialect.
   - A deck with 5 pictures got 1 picture, and the first try ended the conversation.
   - Plus the Gemini audit items.
-- **Status:** Pushed, `ed10ccf`.
+- **Status:** Pushed, `8dca4cd`.
 
 ## 2026-12-16: Settings crash "Internal C++ object (Combo) already deleted"
 - **Why:** a closed Settings window still reacted to mode changes.
-- **Status:** Pushed, `bab7eaf`.
+- **Status:** Pushed, `2ce431a`.
 
 ## 2026-12-16: An Arabic version made a new deck; the orange and black theme failed
-- **Status:** Pushed, `2bcd97f`. The same commit added image generation and on-PC memory.
+- **Status:** Pushed, `1410269`. The same commit added image generation and on-PC memory.
 
 ## 2026-12-16: PowerPoint, then summary, then Outlook draft stalled; captions stuttered; files not found
-- **Status:** Pushed in `c6539b7`, `76c9038` and `6ac5eac`.
+- **Status:** Pushed in `df536b5`, `c2e2c48` and `215adb6`.
 
 ## 2026-12-16: The bubble froze on "Right click Desktop"; desktop sort said done but wasn't
-- **Status:** Pushed, `f5b827e`.
+- **Status:** Pushed, `812b39a`.
 
 ## 2026-12-16: Run dialog errors; "Cancelled" after allowing the mouse
-- **Status:** Pushed, `facaea5`. The same commit added the background skills.
+- **Status:** Pushed, `d467450`. The same commit added the background skills.
 
 ## 2026-12-16: Slow acting, an Excel fill that froze, too sensitive to noise
-- **Status:** Pushed in `22a04dd` and `6118ee4`.
+- **Status:** Pushed in `3d56fd8` and `a611f18`.
 
 ## 2026-12-16: The orange pause stayed on the orb; actions were slow
-- **Status:** Pushed, `75ff974`.
+- **Status:** Pushed, `06a55af`.
 
 ## 2026-12-16: Asked for mouse permission too often
-- **Status:** Pushed, `11c786b`.
+- **Status:** Pushed, `06d4a82`.
 
 ## 2026-12-16: The bubble stayed after closing Voxling; "session not found" ended conversations
-- **Status:** Pushed, `29d0df4`.
+- **Status:** Pushed, `54025e6`.
 
 ## 2026-12-16: "I'm in guide mode, I can't do that"
-- **Status:** Pushed, `a580298`.
+- **Status:** Pushed, `44bdd83`.
