@@ -11,6 +11,16 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-28
+
+### Changed
+
+- **The Windows download is signed.** `Voxling.exe`, `voxling-cli.exe`, the installer and
+  the uninstaller carry a signature that names IDEALYZE LLC as the publisher, so Windows no
+  longer says "Unknown publisher" and can tell if a file was changed. Windows may still
+  show its blue "Windows protected your PC" notice for a new version until enough people
+  have downloaded it. Nothing else in the app changed since 0.6.6.
+
 ## [0.6.6] - 2026-12-27
 
 ### Changed
