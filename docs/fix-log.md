@@ -82,7 +82,7 @@ checked. The document said that these machines do not allow the screen and Acces
 ---
 
 ## 2026-12-27: The Mac preview brought up to 0.6.5, and which Safari tabs it looks at
-Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `d7affae`, version 0.6.5, merged in).
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `08f3be0`, version 0.6.5, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Checked, for each of the four fixes of 0.6.5.**
@@ -517,7 +517,7 @@ not been run with this change. If it does not, tabs are told by name and address
 ---
 
 ## 2026-12-27: The Mac preview brought up to 0.6.4: a cancelled plan says when it ends there too
-Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `0f1e604`, version 0.6.4, merged in).
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `d72f85e`, version 0.6.4, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Seen.** The Mac has its own plan window (**API key**, with **Voxling** chosen). It would have gone on saying "Resets on ..." for a
@@ -544,7 +544,7 @@ new value, and this app works as before when it is not there. Tests: `tests/test
 ---
 
 ## 2026-12-26: The Mac preview brought up to 0.6.3, and what it does not paint over
-Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `27da7cf`, version 0.6.3, merged in).
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`, with `main` at `a23722a`, version 0.6.3, merged in).
 Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Seen.**
@@ -567,7 +567,7 @@ itself takes almost 3 seconds to give. It now has 20.
 ---
 
 ## 2026-12-25: The Mac preview brought up to date with three days of Windows fixes
-Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `d7affae`, version 0.6.5,
+Status: Pushed to `macos/preview` only, not merged into main (branch `claude/mac-version-08bfcf`, with `main` at `08f3be0`, version 0.6.5,
 merged in). Tested with stand-ins and on GitHub's Macs. Nobody has tried it on a real Mac yet.
 
 **Asked.** The Mac version in step with the Windows fixes, tested as far as GitHub's Macs allow, and an installable build.
