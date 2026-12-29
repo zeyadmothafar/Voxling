@@ -8,12 +8,13 @@ import pytest
 
 from tests.test_calendar_check import at
 from tests.test_real_check_teams_calendar import DAY, THEIRS, TODAY, Both, fast, load, wire  # noqa: F401
-from tests.test_teams_calendar import Window
+from tests.test_teams_calendar import Window, on_ticks
 from voxling.skills import event_form as ef
 from voxling.skills import teams_guests as tg
 
 
 def run(monkeypatch, tmp_path, window, **kw):
+    on_ticks(monkeypatch)  # the short limits of ``fast`` are for waits: a slow computer is not to run out of them by reading
     mod, app = load(), Both(window)
     wire(app, monkeypatch)
     monkeypatch.setattr(tg, "HANDS", lambda: app)

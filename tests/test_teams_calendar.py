@@ -72,7 +72,9 @@ class Ticks:
     time."""
 
     def __init__(self) -> None:
-        self.now = 1000.0
+        # From this computer's own clock: a whole job's limit is set by it (``events``), and on one that has only just
+        # started, as GitHub's Macs have, 1000 was after that limit before the job began.
+        self.now = time.monotonic()
 
     def monotonic(self) -> float:
         return self.now

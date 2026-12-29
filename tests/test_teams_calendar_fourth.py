@@ -22,7 +22,7 @@ from voxling.win import uia
 from tests.test_calendar_check import LATE as LATE_TODAY
 from tests.test_calendar_check import TODAY as CC_TODAY
 from tests.test_calendar_check import Calendar
-from tests.test_teams_calendar import DAY, MADE, OTHER, TITLE, TODAY, App, Desk, Window, fast, looks  # noqa: F401
+from tests.test_teams_calendar import DAY, MADE, OTHER, TITLE, TODAY, App, Desk, Window, fast, looks, on_ticks  # noqa: F401
 
 
 def watches(caplog) -> list[str]:
@@ -135,6 +135,7 @@ def test_its_own_day_once_more_waits_for_an_event_that_comes_with_time(monkeypat
     for module, values in ((cc, {"FRESH_S": 0.8, "SETTLE_S": 0.05, "MOVE_S": 0.2}), (ef, {"LOOK_S": 1.2, "AGAIN_S": 2.5})):
         for name, value in values.items():
             monkeypatch.setattr(module, name, value)
+    on_ticks(monkeypatch)
     window = Window([OTHER], hwnd=5, kind="fields", shows_after_s=1.6)  # the first look has 1.2 s, the last one 2.5 s
     with caplog.at_level(logging.INFO, logger="voxling"):
         out = Desk(App(window), monkeypatch).say(app="teams")
