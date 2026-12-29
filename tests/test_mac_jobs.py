@@ -66,7 +66,7 @@ def asked(monkeypatch):
         reply = seen.answers.pop(0) if seen.answers else True
         return QMessageBox.Yes if (reply() if callable(reply) else reply) else QMessageBox.No
 
-    monkeypatch.setattr(QMessageBox, "exec", answer)
+    monkeypatch.setattr(window.Card, "exec", answer)
     return seen
 
 

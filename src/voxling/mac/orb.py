@@ -31,6 +31,7 @@ _STATES = {
     "acting": (N_("Working"), "acting"),
     "reconnecting": (N_("Reconnecting"), "reconnecting"),
     "stopping": (N_("Stopping"), "reconnecting"),
+    "waiting": (N_("Waiting for your yes"), "paused"),  # a card with Yes and No is open in the window
     "error": (N_("Voice unavailable"), "error"),
 }
 _ALIASES = {
@@ -43,7 +44,7 @@ _ALIASES = {
     "working": "processing",
 }
 _ACTIVE = _STATES.keys() - {"idle", "error"}
-_SHOW_STATUS = {"reconnecting", "stopping", "error"}
+_SHOW_STATUS = {"reconnecting", "stopping", "waiting", "error"}
 _COMPACT_WIDTH = 128
 _ORB_FROM_RIGHT = 46
 
@@ -74,6 +75,68 @@ def _watch_accessibility(panel: _VoicePanel) -> None:
         NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, None, NSOperationQueue.mainQueue(), changed
     )
     panel.destroyed.connect(lambda: center.removeObserver_(observer))
+
+
+def _show(model: OrbModel, visual: str, label: str, now: float) -> None:
+    """Waiting for the user is a state of the task, every other one a state of the voice."""
+    waiting = visual == "paused"
+    model.set_task("paused" if waiting else "idle", label if waiting else "", now)
+    model.set_live("off" if waiting else visual, label, now)
+
+
+class OrbFace(QWidget):
+    """The orb inside the window: the same drop, in the same state, as the floating one."""
+
+    def __init__(self, side: int = 48, *, lit: bool = False):
+        """``lit``: the resting drop keeps its colour, where it is large and nothing else says Voxling is there."""
+        super().__init__()
+        self._lit = lit
+        self.state = "idle"
+        self._model = OrbModel()
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._model.set_home((0, 0), 0)
+        self._model.presence.set(1.0)
+        self._animation = QTimer(self, singleShot=True)
+        self._animation.timeout.connect(self._sync)
+        self.set_side(side)
+
+    def set_side(self, side: int) -> None:
+        self.setFixedSize(side, side)
+
+    def set_state(self, state: str) -> None:
+        self.state = state
+        label, visual = _STATES[state]
+        _show(self._model, visual, label, self._clock.elapsed())
+        self._sync()
+
+    def _sync(self) -> None:
+        self._model.animate = not _reduce_motion()
+        wake = self._model.advance(self._clock.elapsed())
+        self.update()
+        if self.isVisible() and self._model.animate and wake is not None:
+            self._animation.start(max(16, round(wake)))
+        else:
+            self._animation.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync()
+
+    def hideEvent(self, event):
+        self._animation.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event):
+        with QPainter(self) as painter:
+            painter.translate(QRectF(self.rect()).center())
+            scale = self.width() / 78  # the room the drop and its shadow need at their own size
+            painter.scale(scale, scale)
+            frame = self._model.frame(self._clock.elapsed())
+            if self._lit:
+                frame = frame._replace(energy=max(frame.energy, 0.8))
+            paint_orb(painter, frame, _LOCAL,
+                      dark=system_palette().name == "dark")
 
 
 class _OrbButton(QPushButton):
@@ -180,7 +243,7 @@ class _CaptionLabel(QLabel):
         self.setAccessibleName(tr("Live captions"))
         self.setTextFormat(Qt.TextFormat.PlainText)
         font = self.font()
-        font.setPointSizeF(11)
+        font.setPixelSize(14)
         font.setWeight(QFont.Weight.Medium)
         self.setFont(font)
 
@@ -243,9 +306,9 @@ class _VoicePanel(QWidget):
 
     def _refresh_palette(self):
         self._palette = system_palette()
-        self.heading.setStyleSheet(f"color: {self._palette.text}; font-size: 12pt; font-weight: 600;")
+        self.heading.setStyleSheet(f"color: {self._palette.text}; font-size: 15px; font-weight: 600;")
         muted = theme.TEXT_MUTED_ON_GLASS[self._palette.name]
-        self.status.setStyleSheet(f"color: {muted}; font-size: 9.5pt; font-weight: 500;")
+        self.status.setStyleSheet(f"color: {muted}; font-size: 12.5px; font-weight: 500;")
         self.update()
         for widget in (self.orb, self.voice, self.caption):
             widget.update()
@@ -262,8 +325,8 @@ class _VoicePanel(QWidget):
         label, visual = _STATES[state]
         self.status.setText(tr(label))
         self.orb.setAccessibleDescription(tr(label))
-        self.orb.setToolTip(f"{label} · Open Voxling · Drag to move")
-        self._model.set_live(visual, label, self._clock.elapsed())
+        self.orb.setToolTip(f"{tr(label)} · {tr('Open Voxling · Drag to move')}")
+        _show(self._model, visual, label, self._clock.elapsed())
         self._sync_animation()
 
     def show_caption(self, text: str):
@@ -370,6 +433,10 @@ class VoiceOrbController(QObject):
         self._start.setText(tr("Start voice"))
         self._stop.setText(tr("Stop voice"))
         self._quit.setText(tr("Quit Voxling"))
+        self._panel.orb.setAccessibleName(tr("Open Voxling"))
+        self._panel.caption.setAccessibleName(tr("Live captions"))
+        self._panel.setAccessibleName(tr("Voxling floating voice controls"))
+        self._panel.setWindowTitle(tr("Voxling voice controls"))
         self._panel.set_status(self._panel.state)
         self._refresh_actions()
 

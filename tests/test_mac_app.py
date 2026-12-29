@@ -107,13 +107,13 @@ def test_local_only_with_approval(panel, qt, monkeypatch):
     monkeypatch.setattr(jobs, "is_open", lambda action: True)
     panel.store = object()
     panel.examples[-1].click()
-    assert panel.submit.text() == "Review"
+    assert panel.asks.isVisible() and "asks for your Yes" in panel.asks.text() and panel.submit.accessibleName() == "Send"
     panel.share.setChecked(True)
     monkeypatch.setattr(jobs, "perform_action", lambda action: calls.append(action.title) or "Opened.")
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.No)
     panel.submit.click()
     assert not calls and panel.job is None and not panel.share.isChecked()
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
     panel.submit.click()
     wait_for(qt, lambda: panel.job is None)
     assert calls == ["Open Calculator"] and panel.response.toPlainText() == "Calculator is open."
@@ -280,7 +280,7 @@ def test_voice_only_offers_final_user_commands_and_waits_for_approval(panel, qt,
             stopped.set()
     monkeypatch.setattr(jobs, "perform_action", lambda action: actions.append(action.title) or "OK")
     monkeypatch.setattr(jobs, "is_open", lambda action: True)
-    monkeypatch.setattr(QMessageBox, "exec", confirm)
+    monkeypatch.setattr(window.Card, "exec", confirm)
     monkeypatch.setattr(live, "LiveGuide", Guide)
     monkeypatch.setattr(window, "microphone_status", lambda: "allowed")
     panel.talk.click()
