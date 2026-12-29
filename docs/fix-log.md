@@ -23,16 +23,18 @@ Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tes
 **Why.**
 - *Safari.* No password showed: the window was painted over whole. It had just started, and its first answers took 0.76 s. A look has one
   second and needs another 0.25 s to be sure of a new page, so it covered the window. 0.01 s later the same window was read right. The check
-  looked once only, and its message read as the opposite.
+  looked once only, and its message read as the opposite. In a second run Safari listed no windows at all for Accessibility until some seconds
+  after its page had come, and stayed covered whole for that long.
 - *From the chat.* The test's pretend clock began at 1000 s, but the job's limit is set by the computer's own clock, which counts from its
   start. On a Mac started less than about 16 minutes before, the time was up before the job began.
 - *Three hours late.* The waits are shortened for the test, to a second for a whole look, and counted in real time. Where every wait wakes up
   30 ms late, that second is over in the middle of the second look.
 
 **What changed.**
-- `tests/test_mac_real_screen.py`: a window may be covered whole at the first look, and has to be read at the second. New: pictures from the
-  moment Safari, Chrome, Edge and Firefox start, with a brightly coloured password field. Not one may show that colour, and a picture with
-  nothing painted over has to.
+- `tests/test_mac_real_screen.py`: a window has to be read within 20 seconds, and every look until then has to cover it whole. New: pictures
+  from the moment Safari, Chrome, Edge and Firefox start, with a brightly coloured password field. Not one may show the field, neither where it
+  is at the end nor anywhere before, and a picture with nothing painted over has to show it. The first form of this test counted pixels of the
+  colour and took icons and the wallpaper for the field. The pictures of a failed check are kept for a week.
 - The pretend clock (`Ticks` in `tests/test_teams_calendar.py`) begins at the computer's own time. The two whole jobs with short limits
   (`test_real_check_teams_hour.py`, one test in `test_teams_calendar_fourth.py`) go by it.
 
