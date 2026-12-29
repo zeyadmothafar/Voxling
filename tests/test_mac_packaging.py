@@ -46,6 +46,8 @@ def bundle(tmp_path):
     shutil.copytree(ROOT / "src/voxling/voice/models", resources / "voxling/voice/models")
     for name in frozen.LICENCE_FILES:
         shutil.copy(ROOT / name, resources / "voxling" / name)
+    (resources / "certifi").mkdir()
+    (resources / "certifi/cacert.pem").touch()
     (resources / "voxling/licences").mkdir()
     for name in (*frozen.LICENCE_TEXTS, *frozen.BUILT_LICENCE_TEXTS):
         (resources / "voxling/licences" / name).write_text("text", encoding="utf-8")

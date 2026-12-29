@@ -7,6 +7,7 @@ import os
 import platform
 import sys
 
+from . import PREVIEW
 
 # Resolve the lazy PyObjC symbols without opening devices or asking macOS for access.
 _REQUIRED = {
@@ -24,7 +25,7 @@ _REQUIRED = {
 
 
 def doctor() -> int:
-    print(f"Voxling Mac preview   {platform.machine()}   macOS {platform.mac_ver()[0] or 'unavailable'}")
+    print(f"Voxling Mac preview {PREVIEW}   {platform.machine()}   macOS {platform.mac_ver()[0] or 'unavailable'}")
     if sys.platform != "darwin" or int(platform.mac_ver()[0].split(".")[0] or 0) < 14:
         print("Requires macOS 14 or later.")
         return 1
@@ -78,7 +79,15 @@ def parts_work() -> bool:
     from ..core import subscription
     from . import plan, summaries
     from .jobs import match_local
+    from .trust import context
 
+    if not context().get_ca_certs():
+        print("The list of certificates for voice did not load.")
+        return False
+    if sys.platform == "darwin":
+        import sounddevice  # the microphone and the speakers; loading it opens neither
+
+        sounddevice.get_portaudio_version()
     if not camera_way_loads():
         return False
     if make_judge() is None:
@@ -101,16 +110,58 @@ def parts_work() -> bool:
         return summaries._save(Path(folder), "Summary", [(summary, "https://example.com/")]).is_file()
 
 
+def voice_check() -> int:
+    """Knock at Voxling's voice service the way "Start voice" does, with a made-up key: it must answer that it does not know
+    the key. No microphone is opened and no key is read."""
+    import asyncio
+    import logging
+    import ssl
+
+    from ..brain.live import gemini
+    from ..core import service
+    from . import live
+    from .trust import context
+
+    logging.basicConfig(level=logging.WARNING, format="  %(message)s")
+    key = "vox_" + "0" * 40
+    paths = ssl.get_default_verify_paths()
+    print(f"Voxling Mac preview {PREVIEW}   {platform.machine()}   macOS {platform.mac_ver()[0] or 'unavailable'}")
+    print(f"OpenSSL's own certificates: {paths.cafile or paths.capath or f'none at {paths.openssl_cafile}'}")
+    print(f"Certificates in the app: {len(context().get_ca_certs())}")
+
+    async def without() -> str:
+        """The connection as it was before the app brought its certificates to it."""
+        try:
+            socket = await gemini.ws_connect(gemini.live_url(service.base(key)), additional_headers={"x-goog-api-key": key},
+                                             open_timeout=15)
+            await socket.close()
+            return "opened"
+        except Exception as exc:  # noqa: BLE001 - its kind is the answer
+            return type(exc).__name__
+
+    print(f"Without them: {asyncio.run(without())}")
+    events: list[tuple[str, str]] = []
+    asyncio.run(live.LiveGuide(key, lambda *event: events.append(event), provider="voxling").run())
+    said = " ".join(text for kind, text in events if kind == "error")
+    print(f"With them: {said or 'no answer'}")
+    refused = said.startswith(service.PROBLEMS["voxling_key_unknown"][0])
+    print("The voice service answered." if refused else "The voice service did not answer as it should.")
+    return 0 if refused else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Voxling for macOS")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--doctor", action="store_true", help="check installed components offline")
     group.add_argument("--smoke-test", action="store_true", help="construct and close the UI offline")
+    group.add_argument("--voice-check", action="store_true", help="ask Voxling's voice service for an answer, with a made-up key")
     args = parser.parse_args(argv)
     if sys.platform == "darwin":
         os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")  # the camera through macOS itself: the app carries no FFmpeg
     if args.doctor:
         return doctor()
+    if args.voice_check:
+        return voice_check()
     if args.smoke_test:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     elif sys.platform != "darwin" or int(platform.mac_ver()[0].split(".")[0] or 0) < 14:

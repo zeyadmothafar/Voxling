@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+import re
 import time
 
 from ..core.text import N_, fmt, marked
@@ -173,11 +174,19 @@ _CREATE_IN = {
 }
 
 
+_BREAKS = re.compile(r"\s*[\t\n\v\f\r\x85\u2028\u2029]\s*")
+_MARKS = re.compile("[\u061c\u200b\u200e\u200f\u202a-\u202c\u2060\u2066-\u2069\ufeff]")
+
+
+def one_line(text: str) -> str:
+    """``text`` as the one-line field shows it. Text pasted from a document or a table keeps its line breaks, which the
+    field draws as spaces, and the invisible marks around English words in an Arabic page."""
+    return _BREAKS.sub(" ", _MARKS.sub("", text)).strip()
+
+
 def match_action(text: str) -> MacAction | None:
     """Match one complete command without importing any native frameworks."""
-    if len(text.splitlines()) != 1:
-        return None
-
+    text = one_line(text)
     command = " ".join(text.casefold().translate(_ARABIC_MARKS).split())
     verb, _, target = command.rstrip(".!?؟").partition(" ")
     if verb in {"ouvre", "ouvrir", "abre", "abrir"}:

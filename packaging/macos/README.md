@@ -14,6 +14,8 @@ The build creates `dist/macos/Voxling.app`, a versioned `Voxling-<version>-macos
 
 `python packaging/macos/run_tests.py` runs the whole test suite on a Mac, each file in its own process. Tests that only Windows can run are listed in `tests/windows_only.py` with their reason.
 
+`python packaging/macos/voice_check.py dist/macos/Voxling.app` lets the built app reach Voxling's voice service with a made-up key, as on a Mac that has no Python. It needs the internet. `Voxling --voice-check` does the same without hiding this Mac's own certificates.
+
 Run the packaged doctor interactively with `dist/macos/Voxling.app/Contents/MacOS/Voxling --doctor`. macOS asks for screen recording, Accessibility, microphone, camera, or Automation permission as you use the corresponding feature. To manage these permissions, open System Settings → Privacy & Security. The local and CI previews use ad-hoc signing. A downloaded preview can trigger a Gatekeeper warning, and ad-hoc builds can require you to grant permissions again after rebuilding.
 
 ## Licences

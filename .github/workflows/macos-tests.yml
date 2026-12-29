@@ -28,6 +28,7 @@ jobs:
         mac:
           - {name: Apple Silicon, runner: macos-15, architecture: arm64, machine: arm64}
           - {name: Intel, runner: macos-15-intel, architecture: x64, machine: x86_64}
+          - {name: macOS 26, runner: macos-26, architecture: arm64, machine: arm64}  # what the first tester has
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mac-tests-${{ matrix.mac.machine }}
+          name: mac-tests-${{ matrix.mac.runner }}
           path: build/mac-tests
           if-no-files-found: ignore
           retention-days: 7
@@ -68,6 +69,7 @@ jobs:
         mac:
           - {name: Apple Silicon, runner: macos-15, architecture: arm64}
           - {name: Intel, runner: macos-15-intel, architecture: x64}
+          - {name: macOS 26, runner: macos-26, architecture: arm64}
     steps:
       - uses: actions/checkout@v7
         with:

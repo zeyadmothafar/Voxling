@@ -58,6 +58,11 @@ jobs:
           cd dist/macos
           shasum -a 256 -c Voxling-*-macos-${{ matrix.mac.machine }}.dmg.sha256
 
+      # With a made-up key: the service must refuse it. No real key is on these machines.
+      - name: Reach Voxling's voice service from the built app
+        timeout-minutes: 8
+        run: python -u packaging/macos/voice_check.py dist/macos/Voxling.app
+
       - name: Keep the preview disk image
         uses: actions/upload-artifact@v7
         with:
@@ -68,3 +73,40 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  # The images are built on macOS 15. Testers have macOS 26: the same image starts there and reaches the voice service.
+  newest:
+    name: image on macOS 26 (${{ matrix.mac.name }})
+    needs: preview
+    runs-on: ${{ matrix.mac.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mac:
+          - {name: Apple Silicon, runner: macos-26, architecture: arm64, machine: arm64}
+          - {name: Intel, runner: macos-26-intel, architecture: x64, machine: x86_64}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.mac.architecture }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Voxling-macOS-${{ matrix.mac.machine }}-preview
+          path: image
+
+      - name: Start the app that is in the image, and reach the voice service
+        run: |
+          sw_vers
+          (cd image && shasum -a 256 -c *.sha256)
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/voxling" image/*.dmg
+          ditto "$RUNNER_TEMP/voxling/Voxling.app" "$RUNNER_TEMP/Voxling.app"
+          hdiutil detach "$RUNNER_TEMP/voxling" -force || true
+          python -u packaging/macos/smoke_test.py "$RUNNER_TEMP/Voxling.app"
+          python -u packaging/macos/voice_check.py "$RUNNER_TEMP/Voxling.app"

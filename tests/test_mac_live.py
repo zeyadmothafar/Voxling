@@ -83,6 +83,7 @@ def test_read_only_voice_turn_and_interruption(monkeypatch):
         assert not h.speaker.started
         task = asyncio.create_task(guide.run())
         await h.listening()
+        assert callable(h.config.pop("connect"))  # tests/test_mac_voice_route.py
         assert h.config == {"api_key": KEY, "language": "fr-FR", "web_search": False}
         assert h.backend.tools == []
         assert "Speak French for the whole conversation" in h.backend.system
@@ -349,6 +350,7 @@ def test_openai_reconnect_restores_language_and_never_replays_disconnected_audio
     monkeypatch.setattr(live, "GeminiLiveBackend", lambda **kwargs: pytest.fail("Sent voice to Gemini"))
 
     def openai(**kwargs):
+        assert callable(kwargs.pop("connect"))
         assert kwargs == {"api_key": KEY, "language": "en"}
         return h.backend
 

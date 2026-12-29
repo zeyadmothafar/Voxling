@@ -36,6 +36,7 @@ def check_bundle(bundle: Path) -> Path:
     resources = contents / "Resources"
     packaged_files = [Path(info["CFBundleIconFile"]), *(Path("voxling") / name for name in LICENCE_FILES),
                       *(Path("voxling/licences") / name for name in LICENCE_TEXTS),
+                      Path("certifi/cacert.pem"),
                       *(p.relative_to(ROOT / "src") for p in (ROOT / "src/voxling/voice/models").iterdir() if p.is_file())]
     ui = ROOT / "src" / "voxling" / "ui"
     packaged_files.extend(

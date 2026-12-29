@@ -13,6 +13,56 @@ updated.
 
 ---
 
+## 2026-12-29: Voice never started in the installed Mac app
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for Mac preview 2 of 0.6.7. Not tried on a real Mac yet.
+
+**Seen.** The first test on a real Mac (Apple Silicon, macOS 26), with a Voxling key: "Could not complete the request. The connection to
+Voxling's service was lost." In English and in Arabic, and the Arabic window showed it in English. Typed questions and pictures worked.
+
+**Why.**
+- *The certificates.* Typed questions go through `httpx`, which brings the list of `certifi`. Voice is a WebSocket, which trusts the list at
+  the place OpenSSL was built for: inside `/Library/Frameworks/Python.framework`. GitHub's Macs have that Python, a user's Mac does not.
+  There every certificate was refused (`SSLCertVerificationError`), with a Gemini or OpenAI key too. Windows has its own store.
+- *The words.* Everything that kept the connection from opening was told as a lost connection. The message and its hint were put together as
+  plain text, so the catalogue did not know the whole.
+
+**What changed.**
+- `mac/trust.py` is new: voice trusts what the Mac's OpenSSL trusts and the list of `certifi`. `mac/live.py` hands it to all three voices.
+- A certificate that cannot be checked, a service that cannot be reached, a refused key, a used-up plan and a microphone that does not open
+  each say what they are, in the window's language. "Listening…" and "Speaking…" are translated too.
+- `Voxling --voice-check` knocks at the real service with a made-up key. `packaging/macos/voice_check.py` runs it from the built app without
+  access to the build machine's Python, and also makes the connection the old way, which must fail there. It runs for both images, on
+  macOS 15 and 26.
+
+**Left.** A spoken conversation with a real key on a real Mac. Nothing on GitHub has a real key or a microphone.
+
+**Tests.** `tests/test_mac_voice_route.py`, `tests/test_mac_live.py`, `tests/test_mac_packaging.py`.
+
+---
+
+## 2026-12-29: The Mac app refused the calendar sentence of its own guide
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for Mac preview 2 of 0.6.7.
+
+**Seen.** The same test. `schedule an event tomorrow at 4pm in Google Calendar called Review` gave "Enter one calendar request on a single
+line." On the screen it was one line.
+
+**Why.** Typed, that sentence was read correctly. The message only comes when a line break or another hidden character is in the text. A
+one-line field keeps a pasted line break and draws it as a space. Which character it was cannot be seen in the picture. Apart from that,
+a time after the title was not understood.
+
+**What changed.**
+- `one_line` in `mac/actions.py`: every typed command is read as the field shows it. Line breaks count as spaces, and the invisible marks
+  around English words in an Arabic page are dropped. Marks that turn the order of the letters around are still refused.
+- `mac/calendar_event.py`: the calendar and the time may stand before or after the title, or before the whole request. A day or an hour
+  belongs to the title when it was said before it already. Messages for a missing title, day, hour or calendar.
+- Not changed: with no calendar named, the yes makes an `.ics` file and shows it in Finder. Voxling saves nothing in Apple Calendar.
+
+**Left.** The command around the title is still in English only.
+
+**Tests.** `tests/test_mac_calendar_words.py`.
+
+---
+
 ## 2026-12-27: The Mac app did not carry the licences of what is in it
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for 0.6.6. The camera was not tried: GitHub's Macs have none.
 

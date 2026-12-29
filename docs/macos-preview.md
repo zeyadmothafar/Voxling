@@ -1,8 +1,8 @@
 # Voxling for Mac
 
-**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.5 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
+**Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.7 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
-**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display. Nobody has yet used this version on a real Mac. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
+**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display, on macOS 15 and macOS 26. It also knocks at Voxling's real voice service with a made-up key, without the certificates a build machine has, and must be told that the key is unknown. One person has tried the first preview on a real Mac ([what they found](#first-test-on-a-real-mac)). The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
 **Pictures of the screen cover passwords.** Voxling paints over password fields, password managers and banking apps before a picture of the main display or of a window goes anywhere, as on Windows. [What is covered and what is not](#what-is-covered-in-pictures-of-the-screen) has the details. GitHub's Macs check it with real windows and made-up passwords in Safari, Chrome and Edge. Nobody has used it in daily work yet, so still close sensitive content before you share the screen.
 
@@ -34,7 +34,7 @@
 | Creating images | Works | Preview first, then save as PNG. |
 | App connections (Todoist, Notion, Jira and Confluence, Linear, GitHub) | Works differently | Reading only, one reviewed request at a time. No custom servers. |
 | Both kinds of Google key, free and paid keys explained | Works | Kept in macOS Keychain. |
-| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan, how much of the month is used and, in the first days of a new plan, how much can be used for now and when the rest opens. For a cancelled plan it shows the day and time the plan ends. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. Voxling's service is not online yet. |
+| A Voxling key: one key for everything | Works differently | Choose **Voxling** in the list of services, then **API key**. Voxling checks the key before it keeps it in Keychain, and shows the plan, how much of the month is used and, in the first days of a new plan, how much can be used for now and when the rest opens. For a cancelled plan it shows the day and time the plan ends. The key goes to Voxling's own service only, and no other key is used in its place. Keys of your own can stay saved: the list decides which one is used. |
 | Damaged settings file restored from its copy | Works | Voxling says so when it starts. |
 | Daily and monthly spending limits | Works | Saved between starts. They count for keys of your own. A Voxling plan has its monthly allowance instead. |
 | Interface in English, Arabic, Spanish, French and Dutch | Works | The same catalogues as Windows. Commands are recognized in fewer forms than on Windows. |
@@ -86,7 +86,7 @@ For a job in your own words choose **Plan a job**. The words go to the planning 
 
 ### Calendar drafts
 
-Type `schedule an event tomorrow at 4pm called Review`. Add `in Google Calendar`, `in Outlook.com`, `in Outlook on the web` or `in Teams` for another calendar. The review shows the exact day and time. It says so when you did not mention morning or afternoon and when Voxling worked the day out from your words. If the day or time is unclear, Voxling asks and does nothing. For Apple Calendar it makes an `.ics` file to import. For the others it opens a form you save yourself. Add places and repeats in the draft.
+Type `schedule an event tomorrow at 4pm called Review`. Add `in Google Calendar`, `in Outlook.com`, `in Outlook on the web` or `in Teams` for another calendar. The review shows the exact day and time. It says so when you did not mention morning or afternoon and when Voxling worked the day out from your words. If the day or time is unclear, Voxling asks and does nothing. The calendar and the time may also come after the title: `schedule an event called Review tomorrow at 4pm in Google Calendar`. Put a title that ends in a time or a calendar in quotation marks. Without a calendar's name it is Apple Calendar: after your yes Voxling makes an `.ics` file and shows it in Finder. The event is in your calendar only when you open that file and add it. For the others it opens a form you save yourself. Add places and repeats in the draft.
 
 Guests: `schedule a meeting with Sara and omar@example.com tomorrow at 4pm in Google Calendar called Review`, or `... called Review and invite Sara`. Add the people you invite under Settings > **Your people**. The list is kept on this Mac only.
 
@@ -170,7 +170,7 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 |---|---|
 | Packaging | On a clean profile, on an Apple Silicon and on an Intel Mac, mount the DMG, verify its checksum, launch the app and confirm no first-launch device prompts. |
 | Keychain and billing | Save, replace, relaunch and remove test keys. Deny Keychain access. Verify there is no plaintext fallback. Check the cost record and both limits. |
-| Voxling key | When the service is online: paste a wrong key, then the right one. Check the plan, quit and start again: Voxling should be selected, with no Keychain question before you send something. Ask, talk, plan a job, make an image and a summary. Remove the key. |
+| Voxling key | Paste a wrong key, then the right one. Check the plan, quit and start again: Voxling should be selected, with no Keychain question before you send something. Ask, talk, plan a job, make an image and a summary. Remove the key. |
 | Capture | Deny access, then allow it. Check Retina scaling, a secondary display, an occluded window and a closed target. Verify Voxling and unrelated windows stay out of the chosen snapshot. |
 | Covered passwords | With made-up passwords only. In Safari, Chrome, Firefox and a few ordinary apps open a sign-in form, share the screen, and look at the preview of the one-window snapshot: the field is grey and the rest is there. Show the password with the eye button. Scroll during a live conversation. Put a password manager in front, then half behind another window. Repeat on a Retina and on a second display. Take Accessibility away: no picture is taken. Open Mission Control during a live conversation. Note every window that turns grey for no reason, how long a picture takes with a large mailbox in front, and whether apps such as VS Code behave differently once Voxling has read their windows. |
 | Input | Reject and approve one benign click. Change focus, move the target or take over the mouse before dispatch. Check duplicate labels, secure fields and permission revocation. |
@@ -182,9 +182,21 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Safari links | Read stories and search results on a few real pages. Compare the listed addresses with the page. |
 | Documents | Open the exported copy in Word and in Pages. |
 | Languages | In all five languages look for cut-off text, Yes and No in the dialogs, and the right-to-left layout in Arabic. |
+| Voice with a Voxling key | Start voice in English and in Arabic and ask a question. This has not worked on a real Mac yet. If it fails, note the exact sentence and run `/Applications/Voxling.app/Contents/MacOS/Voxling --voice-check` in Terminal: it needs no key and shows none. |
 | Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Take a photo with the camera and with an iPhone as camera. Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
 | Providers and services | Test each provider with a disposable question, review the exact attachment, then test MCP refusal, reconnect, sign-out and read-only restrictions. |
 | Distribution | Verify Developer ID signature, notarization acceptance and stapling before external beta distribution. Keep signing material out of the repository. |
+
+## First test on a real Mac
+
+On 29 December 2026 one person tried the first 0.6.7 preview on an Apple Silicon MacBook Air with macOS 26, with a Voxling key.
+
+- Worked: opening two apps in one job, a question about the shared screen, and a Safari page summarized in Word.
+- Voice did not start, in English and in Arabic: "The connection to Voxling's service was lost." The app trusted no certificates for voice on a Mac without the Python it was built with. Typed questions bring their own. Preview 2 uses the same ones for voice.
+- A pasted calendar sentence was refused, because of a line break that the field does not show. Preview 2 reads it, and takes time, title and calendar in any order.
+- They found the window hard to use.
+
+Preview 2 has not been tried on a real Mac yet.
 
 ## Remaining gaps
 

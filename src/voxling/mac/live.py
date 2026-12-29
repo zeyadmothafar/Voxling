@@ -10,6 +10,7 @@ from typing import Callable
 
 from ..brain.live import keep_language
 from ..brain.live.base import LiveBackend, LiveUsage
+from ..brain.live import gemini, openai_realtime
 from ..brain.live.gemini import GeminiLiveBackend, language_code as gemini_language_code
 from ..brain.live.openai_realtime import OpenAIRealtimeBackend
 from ..brain.live.prompt import (
@@ -18,7 +19,7 @@ from ..brain.live.prompt import (
 )
 from ..brain.live.spoken import SpokenWords
 from ..brain.stall import look, run_blocking, within
-from ..core import spending
+from ..core import service as voxling_service, spending
 from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt, join
 from ..core.types import Frame, ProviderError
@@ -29,6 +30,7 @@ from .capture import SecretsUnknown
 from .plan import VOXLING, here, vendor as vendor_for
 from .screen_mask import HIDDEN_NOTE, PERMISSION
 from .sounds import Sounds, asks
+from .trust import checked
 
 SILENCE_S = 60.0
 DURATION_S = 600.0
@@ -204,10 +206,13 @@ class LiveGuide:
 
         self._on_event("status", fmt("Connecting to {service}.", service=self._service))
         if engine == "openai":
-            backend = OpenAIRealtimeBackend(api_key=self._key, language=self._language_code)
+            backend = OpenAIRealtimeBackend(
+                api_key=self._key, language=self._language_code, connect=checked(openai_realtime.ws_connect, self._service)
+            )
         else:
             backend = GeminiLiveBackend(
-                api_key=self._key, language=gemini_language_code(self._language_code), web_search=False
+                api_key=self._key, language=gemini_language_code(self._language_code), web_search=False,
+                connect=checked(gemini.ws_connect, self._service),
             )
         mic = MicStream(on_error=self._on_mic_error)
         speaker = SpeakerStream()
@@ -307,6 +312,10 @@ class LiveGuide:
                 fmt("{service} took too long to connect.", service=self._service),
                 hint=N_("Check your internet connection and try again."),
             ) from exc
+        except ProviderError as exc:
+            if self._provider == VOXLING and getattr(exc, "kind", "") == "network":  # nothing was open yet that could be lost
+                raise ProviderError(voxling_service.UNREACHABLE[0], hint=voxling_service.UNREACHABLE[1]) from exc
+            raise
         if self._stop_requested.is_set():
             return STOPPED
         try:
@@ -432,10 +441,11 @@ class LiveGuide:
             await asyncio.sleep(interval)
 
     def _provider_error(self, message: str, hint: str = "") -> None:
-        error = scrub(" ".join(part for part in (message, here(hint)) if part))
+        error = join(message, here(hint)) if message and hint else message or here(hint)  # each part is translated on its own
+        error = scrub(error)
         if self._key:
             error = error.replace(self._key, "[redacted]")
-        self._on_event("error", error or f"The {self._service} connection hit a problem.")
+        self._on_event("error", error or fmt("The {service} connection closed.", service=self._service))
 
     def _reply_code(self) -> str:
         code = self._asked_language or self._language_code
@@ -741,7 +751,7 @@ class LiveGuide:
     def _spoke(self) -> None:
         if not self._speaking:
             self._speaking = True
-            self._on_event("status", "Speaking…")
+            self._on_event("status", N_("Speaking…"))
 
     async def _handle(self, event, backend: LiveBackend, speaker: SpeakerStream, now: float) -> str:
         """One event from the service. Returns why the conversation ends, or nothing."""
@@ -805,7 +815,7 @@ class LiveGuide:
             if self._turn_over(now, interrupted) and self._connected:
                 note = keep_language.answer_note(self._question, self._reply_language())
                 await within(backend.send_text(note), SEND_S)
-            self._on_event("status", "Listening…")
+            self._on_event("status", N_("Listening…"))
         elif kind == "usage" and event.usage is not None:
             cost = event.usage.cost_usd()
             self._book_usage(backend, event.usage, cost)
@@ -838,7 +848,7 @@ class LiveGuide:
         self._connected = True
         self._disconnected_at = None
         self._last_activity = now
-        self._on_event("status", "Listening…")
+        self._on_event("status", N_("Listening…"))
         if restoring and self._question:
             self._reply_at, self._nudged = now, False
         if self._renewing:  # started again with the language pinned: the user's question once more

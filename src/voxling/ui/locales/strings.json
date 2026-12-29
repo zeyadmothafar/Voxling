@@ -18,11 +18,11 @@
   },
   {
     "text": "Your settings file was damaged, so Voxling reset it.",
-    "where": "src/voxling/app.py:144, src/voxling/mac/window.py:47"
+    "where": "src/voxling/app.py:144, src/voxling/mac/window.py:48"
   },
   {
     "text": "Another program is using your settings file, so Voxling started with new settings for now.",
-    "where": "src/voxling/app.py:145, src/voxling/mac/window.py:49"
+    "where": "src/voxling/app.py:145, src/voxling/mac/window.py:50"
   },
   {
     "text": "Another program is using the file with your connected apps, so they are off for now.",
@@ -30,7 +30,7 @@
   },
   {
     "text": "Your settings file was damaged. Voxling restored your settings from its copy.",
-    "where": "src/voxling/app.py:149, src/voxling/mac/window.py:48"
+    "where": "src/voxling/app.py:149, src/voxling/mac/window.py:49"
   },
   {
     "text": "The file with your workflows was damaged and there was no copy to restore, so your list of workflows is empty.",
@@ -42,11 +42,11 @@
   },
   {
     "text": "The file with your people list was damaged and there was no copy to restore, so the list is empty.",
-    "where": "src/voxling/app.py:154, src/voxling/mac/window.py:51"
+    "where": "src/voxling/app.py:154, src/voxling/mac/window.py:52"
   },
   {
     "text": "The file with your people list was damaged. Voxling restored it from its copy.",
-    "where": "src/voxling/app.py:156, src/voxling/mac/window.py:53"
+    "where": "src/voxling/app.py:156, src/voxling/mac/window.py:54"
   },
   {
     "text": "The file with your saved preferences was damaged and there was no copy to restore, so Voxling's memory is empty.",
@@ -555,7 +555,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:848, src/voxling/brain/live/session.py:844, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:260, src/voxling/mac/jobs.py:303, src/voxling/mac/live.py:308, src/voxling/voice/stt.py:284",
+    "where": "src/voxling/brain/live/gemini.py:104, src/voxling/brain/live/openai_realtime.py:168, src/voxling/brain/live/session.py:848, src/voxling/brain/live/session.py:844, src/voxling/controller.py:1409, src/voxling/core/branding.py:96, src/voxling/core/service.py:260, src/voxling/mac/jobs.py:311, src/voxling/mac/live.py:313, src/voxling/voice/stt.py:284",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -930,7 +930,7 @@
   },
   {
     "text": "Voxling kept answering in the wrong language, so you didn't hear it.",
-    "where": "src/voxling/brain/live/session.py:2198, src/voxling/mac/live.py:52",
+    "where": "src/voxling/brain/live/session.py:2198, src/voxling/mac/live.py:54",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -950,7 +950,7 @@
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:3242, src/voxling/brain/live/session.py:3428, src/voxling/mac/live.py:51, src/voxling/ui/widgets.py:3774",
+    "where": "src/voxling/brain/live/session.py:3242, src/voxling/brain/live/session.py:3428, src/voxling/mac/live.py:53, src/voxling/ui/widgets.py:3774",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -1405,7 +1405,7 @@
   },
   {
     "text": "Stopped",
-    "where": "src/voxling/brain/loop.py:461, src/voxling/brain/workflows.py:1263, src/voxling/controller.py:1095, src/voxling/mac/window.py:640",
+    "where": "src/voxling/brain/loop.py:461, src/voxling/brain/workflows.py:1263, src/voxling/controller.py:1095, src/voxling/mac/window.py:641",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
@@ -3032,7 +3032,7 @@
   },
   {
     "text": "Practice",
-    "where": "src/voxling/controller.py:204, src/voxling/mac/features.py:45, src/voxling/mac/features.py:262, src/voxling/mac/window.py:432, src/voxling/ui/widgets.py:81, src/voxling/ui/workflows_page.py:182",
+    "where": "src/voxling/controller.py:204, src/voxling/mac/features.py:45, src/voxling/mac/features.py:262, src/voxling/mac/window.py:433, src/voxling/ui/widgets.py:81, src/voxling/ui/workflows_page.py:182",
     "note": "Button label: keep it short. button that rehearses a workflow: shows each step, changes nothing"
   },
   {
@@ -3748,7 +3748,7 @@
   },
   {
     "text": "Save",
-    "where": "src/voxling/core/instant.py:670, src/voxling/mac/window.py:390, src/voxling/ui/connections_page.py:298, src/voxling/ui/connections_page.py:693, src/voxling/ui/people_page.py:98, src/voxling/ui/widgets.py:3490, src/voxling/ui/workflows_page.py:105",
+    "where": "src/voxling/core/instant.py:670, src/voxling/mac/window.py:391, src/voxling/ui/connections_page.py:298, src/voxling/ui/connections_page.py:693, src/voxling/ui/people_page.py:98, src/voxling/ui/widgets.py:3490, src/voxling/ui/workflows_page.py:105",
     "note": "Button label: keep it short. button that saves a connection of the user's own saves a workflow"
   },
   {
@@ -4523,65 +4523,65 @@
   },
   {
     "text": "a Pages document",
-    "where": "src/voxling/mac/actions.py:29"
-  },
-  {
-    "text": "a Numbers spreadsheet",
     "where": "src/voxling/mac/actions.py:30"
   },
   {
-    "text": "a Keynote presentation",
+    "text": "a Numbers spreadsheet",
     "where": "src/voxling/mac/actions.py:31"
   },
   {
-    "text": "a Word document",
+    "text": "a Keynote presentation",
     "where": "src/voxling/mac/actions.py:32"
   },
   {
-    "text": "an Excel workbook",
+    "text": "a Word document",
     "where": "src/voxling/mac/actions.py:33"
   },
   {
-    "text": "a PowerPoint presentation",
+    "text": "an Excel workbook",
     "where": "src/voxling/mac/actions.py:34"
   },
   {
-    "text": "a local draft note in Notes",
+    "text": "a PowerPoint presentation",
     "where": "src/voxling/mac/actions.py:35"
   },
   {
+    "text": "a local draft note in Notes",
+    "where": "src/voxling/mac/actions.py:36"
+  },
+  {
     "text": "Create {thing}",
-    "where": "src/voxling/mac/actions.py:40",
+    "where": "src/voxling/mac/actions.py:41",
     "note": "Placeholders {thing} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open {name}",
-    "where": "src/voxling/mac/actions.py:41",
+    "where": "src/voxling/mac/actions.py:42",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not open {name}.",
-    "where": "src/voxling/mac/actions.py:210",
+    "where": "src/voxling/mac/actions.py:219",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not create {thing}.",
-    "where": "src/voxling/mac/actions.py:213",
+    "where": "src/voxling/mac/actions.py:222",
     "note": "Placeholders {thing} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "macOS accepted the request to open {name}.",
-    "where": "src/voxling/mac/actions.py:216",
+    "where": "src/voxling/mac/actions.py:225",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is unavailable on this Mac.",
-    "where": "src/voxling/mac/actions.py:270",
+    "where": "src/voxling/mac/actions.py:279",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Created {thing}.",
-    "where": "src/voxling/mac/actions.py:273",
+    "where": "src/voxling/mac/actions.py:282",
     "note": "Placeholders {thing} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4622,7 +4622,7 @@
   },
   {
     "text": "Cancel",
-    "where": "src/voxling/mac/attachments.py:60, src/voxling/mac/window.py:389, src/voxling/ui/allow_all_dialog.py:113, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2609, src/voxling/ui/widgets.py:3491, src/voxling/ui/workflows_page.py:106",
+    "where": "src/voxling/mac/attachments.py:60, src/voxling/mac/window.py:390, src/voxling/ui/allow_all_dialog.py:113, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/people_page.py:99, src/voxling/ui/settings.py:2609, src/voxling/ui/widgets.py:3491, src/voxling/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
@@ -4712,126 +4712,134 @@
   },
   {
     "text": "Outlook on the web (work or school)",
-    "where": "src/voxling/mac/calendar_event.py:60, src/voxling/mac/mail.py:26"
+    "where": "src/voxling/mac/calendar_event.py:62, src/voxling/mac/mail.py:26"
   },
   {
     "text": "Microsoft Teams via its web link",
-    "where": "src/voxling/mac/calendar_event.py:62"
+    "where": "src/voxling/mac/calendar_event.py:64"
+  },
+  {
+    "text": "Give a single event in Mac local time. Add guests or other details in the calendar draft.",
+    "where": "src/voxling/mac/calendar_event.py:98"
+  },
+  {
+    "text": "Name all the guests in one place.",
+    "where": "src/voxling/mac/calendar_event.py:99"
+  },
+  {
+    "text": "Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.",
+    "where": "src/voxling/mac/calendar_event.py:100"
+  },
+  {
+    "text": "Choose one calendar by name, such as Apple Calendar or Google Calendar.",
+    "where": "src/voxling/mac/calendar_event.py:101"
+  },
+  {
+    "text": "What time does the event start? Add it to your request, for example “at 4pm”.",
+    "where": "src/voxling/mac/calendar_event.py:102"
   },
   {
     "text": "Prepare a draft of “{title}” for {calendar}",
-    "where": "src/voxling/mac/calendar_event.py:101",
+    "where": "src/voxling/mac/calendar_event.py:125",
     "note": "Placeholders {calendar}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open a draft of “{title}” in {calendar}",
-    "where": "src/voxling/mac/calendar_event.py:102",
+    "where": "src/voxling/mac/calendar_event.py:126",
     "note": "Placeholders {calendar}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Close the quotation marks around the event title.",
-    "where": "src/voxling/mac/calendar_event.py:126"
+    "where": "src/voxling/mac/calendar_event.py:193"
   },
   {
     "text": "Use a quoted title and add guests or other details in the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:140"
-  },
-  {
-    "text": "Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.",
-    "where": "src/voxling/mac/calendar_event.py:142"
+    "where": "src/voxling/mac/calendar_event.py:222"
   },
   {
     "text": "Give the event a title from 1 to 255 characters.",
-    "where": "src/voxling/mac/calendar_event.py:146"
-  },
-  {
-    "text": "Name all the guests in one place.",
-    "where": "src/voxling/mac/calendar_event.py:152"
-  },
-  {
-    "text": "Choose one calendar by name, such as Apple Calendar or Google Calendar.",
-    "where": "src/voxling/mac/calendar_event.py:156"
+    "where": "src/voxling/mac/calendar_event.py:228"
   },
   {
     "text": "Name Outlook on the web for a work or school account, or Outlook.com for a personal account.",
-    "where": "src/voxling/mac/calendar_event.py:159"
+    "where": "src/voxling/mac/calendar_event.py:241"
   },
   {
-    "text": "Enter one calendar request on a single line.",
-    "where": "src/voxling/mac/calendar_event.py:174"
+    "text": "Keep the calendar request under 600 characters.",
+    "where": "src/voxling/mac/calendar_event.py:256"
+  },
+  {
+    "text": "The request holds hidden characters. Type it again instead of pasting it.",
+    "where": "src/voxling/mac/calendar_event.py:258"
   },
   {
     "text": "Give one start time or one time range.",
-    "where": "src/voxling/mac/calendar_event.py:181"
-  },
-  {
-    "text": "Give a single event in Mac local time. Add guests or other details in the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:183"
+    "where": "src/voxling/mac/calendar_event.py:267"
   },
   {
     "text": "Check the Mac's time zone in System Settings.",
-    "where": "src/voxling/mac/calendar_event.py:201"
+    "where": "src/voxling/mac/calendar_event.py:287"
   },
   {
     "text": "Choose a start and end time in order across the clock change.",
-    "where": "src/voxling/mac/calendar_event.py:210"
+    "where": "src/voxling/mac/calendar_event.py:297"
   },
   {
     "text": "{start} to {end} ({zone})",
-    "where": "src/voxling/mac/calendar_event.py:212",
+    "where": "src/voxling/mac/calendar_event.py:299",
     "note": "Placeholders {end}, {start}, {zone} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You did not say morning or afternoon. Check the time.",
-    "where": "src/voxling/mac/calendar_event.py:214"
+    "where": "src/voxling/mac/calendar_event.py:301"
   },
   {
     "text": "Voxling worked the day out from your words. Check it.",
-    "where": "src/voxling/mac/calendar_event.py:216"
+    "where": "src/voxling/mac/calendar_event.py:303"
   },
   {
     "text": "An Apple Calendar draft holds no guests. Add them in the event yourself: {people}.",
-    "where": "src/voxling/mac/calendar_event.py:218",
+    "where": "src/voxling/mac/calendar_event.py:305",
     "note": "Placeholders {people} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Guests: {people}",
-    "where": "src/voxling/mac/calendar_event.py:220",
+    "where": "src/voxling/mac/calendar_event.py:307",
     "note": "Placeholders {people} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling invites nobody. The draft opens with these guests, and they are invited when you save or send it.",
-    "where": "src/voxling/mac/calendar_event.py:221"
+    "where": "src/voxling/mac/calendar_event.py:308"
   },
   {
     "text": "The new Teams app is unavailable as the Teams link handler. To open a web link, request Microsoft Teams on the web.",
-    "where": "src/voxling/mac/calendar_event.py:287"
+    "where": "src/voxling/mac/calendar_event.py:374"
   },
   {
     "text": "Choose a calendar draft to review.",
-    "where": "src/voxling/mac/calendar_event.py:295"
+    "where": "src/voxling/mac/calendar_event.py:382"
   },
   {
     "text": "Could not write the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:302"
+    "where": "src/voxling/mac/calendar_event.py:389"
   },
   {
     "text": "Prepared a calendar draft: {path}. Nothing is in your calendar yet. In Calendar, choose File > Import and pick a calendar.",
-    "where": "src/voxling/mac/calendar_event.py:307",
+    "where": "src/voxling/mac/calendar_event.py:394",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The calendar link is invalid.",
-    "where": "src/voxling/mac/calendar_event.py:315"
+    "where": "src/voxling/mac/calendar_event.py:402"
   },
   {
     "text": "Could not open the draft link for {calendar}.",
-    "where": "src/voxling/mac/calendar_event.py:323",
+    "where": "src/voxling/mac/calendar_event.py:410",
     "note": "Placeholders {calendar} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Opened the draft link for {calendar}. Nothing is saved yet. Check the title and time in the form, then save it yourself.",
-    "where": "src/voxling/mac/calendar_event.py:324",
+    "where": "src/voxling/mac/calendar_event.py:411",
     "note": "Placeholders {calendar} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5140,7 +5148,7 @@
   },
   {
     "text": "Documents",
-    "where": "src/voxling/mac/documents.py:352, src/voxling/mac/window.py:161"
+    "where": "src/voxling/mac/documents.py:352, src/voxling/mac/window.py:162"
   },
   {
     "text": "Choose a Word, Excel or PowerPoint file.",
@@ -5324,7 +5332,7 @@
   },
   {
     "text": "Ready",
-    "where": "src/voxling/mac/features.py:119, src/voxling/mac/orb.py:25, src/voxling/mac/window.py:245, src/voxling/ui/connections_page.py:83",
+    "where": "src/voxling/mac/features.py:119, src/voxling/mac/orb.py:25, src/voxling/mac/window.py:246, src/voxling/ui/connections_page.py:83",
     "note": "state of an AI app such as Grok: turned on and ready to ask"
   },
   {
@@ -5370,7 +5378,7 @@
   },
   {
     "text": "Cancelled",
-    "where": "src/voxling/mac/features.py:214, src/voxling/mac/features.py:374, src/voxling/mac/features.py:546, src/voxling/mac/features.py:555, src/voxling/mac/features.py:651, src/voxling/mac/features.py:441, src/voxling/mac/window.py:679"
+    "where": "src/voxling/mac/features.py:214, src/voxling/mac/features.py:374, src/voxling/mac/features.py:546, src/voxling/mac/features.py:555, src/voxling/mac/features.py:651, src/voxling/mac/features.py:441, src/voxling/mac/window.py:680"
   },
   {
     "text": "Reading the page in Safari…",
@@ -5393,7 +5401,7 @@
   },
   {
     "text": "Nothing ran.",
-    "where": "src/voxling/mac/features.py:259, src/voxling/mac/jobs.py:271",
+    "where": "src/voxling/mac/features.py:259, src/voxling/mac/jobs.py:279",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
@@ -5424,7 +5432,7 @@
   },
   {
     "text": "Check Safari request",
-    "where": "src/voxling/mac/features.py:291, src/voxling/mac/features.py:232, src/voxling/mac/features.py:249, src/voxling/mac/window.py:426"
+    "where": "src/voxling/mac/features.py:291, src/voxling/mac/features.py:232, src/voxling/mac/features.py:249, src/voxling/mac/window.py:427"
   },
   {
     "text": "Asking {service} for a plan…",
@@ -5511,7 +5519,7 @@
   },
   {
     "text": "Allow Screen Recording and reopen Voxling.",
-    "where": "src/voxling/mac/features.py:416, src/voxling/mac/window.py:317"
+    "where": "src/voxling/mac/features.py:416, src/voxling/mac/window.py:318"
   },
   {
     "text": "No shareable windows",
@@ -5519,7 +5527,7 @@
   },
   {
     "text": "One window",
-    "where": "src/voxling/mac/features.py:434, src/voxling/mac/window.py:229"
+    "where": "src/voxling/mac/features.py:434, src/voxling/mac/window.py:230"
   },
   {
     "text": "Preview a snapshot locally",
@@ -5788,156 +5796,164 @@
   },
   {
     "text": "Choose up to {n} steps.",
-    "where": "src/voxling/mac/jobs.py:111",
+    "where": "src/voxling/mac/jobs.py:119",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling did not recognize every step, so nothing ran. Try separate commands, or Plan a job.",
-    "where": "src/voxling/mac/jobs.py:114"
+    "where": "src/voxling/mac/jobs.py:122"
   },
   {
     "text": "Choose up to {n} tabs in one job.",
-    "where": "src/voxling/mac/jobs.py:121",
+    "where": "src/voxling/mac/jobs.py:129",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{name} is open.",
-    "where": "src/voxling/mac/jobs.py:139",
+    "where": "src/voxling/mac/jobs.py:147",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling could not check that it opened.",
-    "where": "src/voxling/mac/jobs.py:140",
+    "where": "src/voxling/mac/jobs.py:148",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Voxling could not tell whether this step worked. Check the app.",
-    "where": "src/voxling/mac/jobs.py:144"
+    "where": "src/voxling/mac/jobs.py:152"
   },
   {
     "text": "Add an API key to plan a job.",
-    "where": "src/voxling/mac/jobs.py:224"
+    "where": "src/voxling/mac/jobs.py:232"
   },
   {
     "text": "Describe the job in a few sentences.",
-    "where": "src/voxling/mac/jobs.py:226"
+    "where": "src/voxling/mac/jobs.py:234"
   },
   {
     "text": "Remove private keys or numbers before sending.",
-    "where": "src/voxling/mac/jobs.py:233, src/voxling/mac/window.py:490"
+    "where": "src/voxling/mac/jobs.py:241, src/voxling/mac/window.py:491"
   },
   {
     "text": "Planning took too long. Nothing ran. Please try again.",
-    "where": "src/voxling/mac/jobs.py:269"
+    "where": "src/voxling/mac/jobs.py:277"
   },
   {
     "text": "Voxling could not prepare a plan. Nothing ran.",
-    "where": "src/voxling/mac/jobs.py:273"
+    "where": "src/voxling/mac/jobs.py:281"
   },
   {
     "text": "Stopped. Nothing ran.",
-    "where": "src/voxling/mac/jobs.py:282"
+    "where": "src/voxling/mac/jobs.py:290"
   },
   {
     "text": "Voxling cannot do every part of this job on a Mac, so nothing ran. It can open apps, folders and web addresses, create empty documents, and prepare calendar events and email drafts.",
-    "where": "src/voxling/mac/jobs.py:284"
+    "where": "src/voxling/mac/jobs.py:292"
   },
   {
     "text": "Conversation stopped.",
-    "where": "src/voxling/mac/live.py:50"
+    "where": "src/voxling/mac/live.py:52"
   },
   {
     "text": "I could not hear that. Please say it again.",
-    "where": "src/voxling/mac/live.py:53"
+    "where": "src/voxling/mac/live.py:55"
   },
   {
     "text": "The microphone is unavailable. Check System Settings > Sound > Input and Privacy & Security > Microphone, then start a new conversation.",
-    "where": "src/voxling/mac/live.py:57"
+    "where": "src/voxling/mac/live.py:59"
   },
   {
     "text": "The speakers are unavailable. Check System Settings > Sound > Output, then start a new conversation.",
-    "where": "src/voxling/mac/live.py:61"
+    "where": "src/voxling/mac/live.py:63"
   },
   {
     "text": "Choose Gemini or OpenAI for voice conversations.",
-    "where": "src/voxling/mac/live.py:183"
+    "where": "src/voxling/mac/live.py:185"
   },
   {
     "text": "Conversation ended.",
-    "where": "src/voxling/mac/live.py:184, src/voxling/mac/live.py:189, src/voxling/mac/live.py:223, src/voxling/mac/live.py:226, src/voxling/mac/live.py:229, src/voxling/mac/live.py:232, src/voxling/mac/live.py:250, src/voxling/mac/live.py:197, src/voxling/mac/live.py:883, src/voxling/mac/live.py:832"
+    "where": "src/voxling/mac/live.py:186, src/voxling/mac/live.py:191, src/voxling/mac/live.py:228, src/voxling/mac/live.py:231, src/voxling/mac/live.py:234, src/voxling/mac/live.py:237, src/voxling/mac/live.py:255, src/voxling/mac/live.py:199, src/voxling/mac/live.py:893, src/voxling/mac/live.py:842"
   },
   {
     "text": "Add a {service} API key before starting a conversation.",
-    "where": "src/voxling/mac/live.py:188",
+    "where": "src/voxling/mac/live.py:190",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Connecting to {service}.",
-    "where": "src/voxling/mac/live.py:205",
+    "where": "src/voxling/mac/live.py:207",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} stopped responding. Check your connection and try again.",
-    "where": "src/voxling/mac/live.py:228",
+    "where": "src/voxling/mac/live.py:233",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The conversation could not continue. Start a new conversation to try again.",
-    "where": "src/voxling/mac/live.py:231"
+    "where": "src/voxling/mac/live.py:236"
   },
   {
     "text": "Some conversation resources could not close promptly.",
-    "where": "src/voxling/mac/live.py:254"
+    "where": "src/voxling/mac/live.py:259"
   },
   {
     "text": "{service} took too long to connect.",
-    "where": "src/voxling/mac/live.py:307",
+    "where": "src/voxling/mac/live.py:312",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The audio devices took too long to open. Check System Settings > Sound.",
-    "where": "src/voxling/mac/live.py:317"
+    "where": "src/voxling/mac/live.py:326"
   },
   {
     "text": "Screen sharing is unavailable. Voice can continue.",
-    "where": "src/voxling/mac/live.py:402"
+    "where": "src/voxling/mac/live.py:411"
   },
   {
     "text": "Screen sharing stopped. Voice can continue.",
-    "where": "src/voxling/mac/live.py:418"
+    "where": "src/voxling/mac/live.py:427"
   },
   {
     "text": "The {service} connection closed.",
-    "where": "src/voxling/mac/live.py:729",
+    "where": "src/voxling/mac/live.py:739, src/voxling/mac/live.py:448",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
+    "text": "Speaking…",
+    "where": "src/voxling/mac/live.py:754"
+  },
+  {
     "text": "Estimated cost ${usd}",
-    "where": "src/voxling/mac/live.py:815",
+    "where": "src/voxling/mac/live.py:825",
     "note": "Placeholders {usd} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Conversation ended at the ${usd} estimated cost limit.",
-    "where": "src/voxling/mac/live.py:817",
+    "where": "src/voxling/mac/live.py:827",
     "note": "Placeholders {usd} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Reconnecting to {service}.",
-    "where": "src/voxling/mac/live.py:826",
+    "where": "src/voxling/mac/live.py:836",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
+    "text": "Listening…",
+    "where": "src/voxling/mac/live.py:851, src/voxling/mac/live.py:818"
+  },
+  {
     "text": "Conversation ended at the time limit.",
-    "where": "src/voxling/mac/live.py:879"
+    "where": "src/voxling/mac/live.py:889"
   },
   {
     "text": "{service} did not reconnect. Check your connection and try again.",
-    "where": "src/voxling/mac/live.py:882",
+    "where": "src/voxling/mac/live.py:892",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Conversation ended after a period of quiet.",
-    "where": "src/voxling/mac/live.py:885"
+    "where": "src/voxling/mac/live.py:895"
   },
   {
     "text": "your mail app",
@@ -6218,7 +6234,7 @@
   },
   {
     "text": "Start voice",
-    "where": "src/voxling/mac/orb.py:144, src/voxling/mac/orb.py:370, src/voxling/mac/window.py:213"
+    "where": "src/voxling/mac/orb.py:144, src/voxling/mac/orb.py:370, src/voxling/mac/window.py:214"
   },
   {
     "text": "Live captions",
@@ -6385,7 +6401,7 @@
   },
   {
     "text": "Could not update Keychain. Check access and try again.",
-    "where": "src/voxling/mac/plan.py:29, src/voxling/mac/window.py:370"
+    "where": "src/voxling/mac/plan.py:29, src/voxling/mac/window.py:371"
   },
   {
     "text": "Copy the whole key from your Voxling email, then choose API key and paste it.",
@@ -6447,7 +6463,7 @@
   },
   {
     "text": "Paste a new key",
-    "where": "src/voxling/mac/plan.py:134, src/voxling/mac/window.py:355"
+    "where": "src/voxling/mac/plan.py:134, src/voxling/mac/window.py:356"
   },
   {
     "text": "Open voxling.app",
@@ -6460,7 +6476,7 @@
   },
   {
     "text": "Remove key",
-    "where": "src/voxling/mac/plan.py:145, src/voxling/mac/window.py:387"
+    "where": "src/voxling/mac/plan.py:145, src/voxling/mac/window.py:388"
   },
   {
     "text": "Check and save",
@@ -6659,271 +6675,280 @@
     "where": "src/voxling/mac/tasks.py:35"
   },
   {
+    "text": "Check this Mac's date and time, and any VPN or web filter, then try again.",
+    "where": "src/voxling/mac/trust.py:15"
+  },
+  {
+    "text": "The secure connection to {service} could not be checked.",
+    "where": "src/voxling/mac/trust.py:36",
+    "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
+  },
+  {
     "text": "Google makes two kinds of key, and both work here: one starts with AIza, the newer one with AQ.",
-    "where": "src/voxling/mac/window.py:39"
+    "where": "src/voxling/mac/window.py:40"
   },
   {
     "text": "A free key costs nothing. If you turn on billing for it, you pay Google for every conversation and job, and Google no longer uses what Voxling sends to improve its products.",
-    "where": "src/voxling/mac/window.py:41, src/voxling/ui/onboarding.py:87"
+    "where": "src/voxling/mac/window.py:42, src/voxling/ui/onboarding.py:87"
   },
   {
     "text": "OpenAI has no free key: you pay OpenAI for every conversation, question and image.",
-    "where": "src/voxling/mac/window.py:43"
+    "where": "src/voxling/mac/window.py:44"
   },
   {
     "text": "Check your spending limits in Settings.",
-    "where": "src/voxling/mac/window.py:56"
-  },
-  {
-    "text": "Nothing is lost. Quit Voxling and start it again.",
     "where": "src/voxling/mac/window.py:57"
   },
   {
-    "text": "Voxling for Mac",
-    "where": "src/voxling/mac/window.py:117"
+    "text": "Nothing is lost. Quit Voxling and start it again.",
+    "where": "src/voxling/mac/window.py:58"
   },
   {
-    "text": "Mac preview  ·  {version}",
-    "where": "src/voxling/mac/window.py:156",
-    "note": "Placeholders {version} are filled in by Voxling: keep them, you may move them."
+    "text": "Voxling for Mac",
+    "where": "src/voxling/mac/window.py:118"
+  },
+  {
+    "text": "Mac preview {n}  ·  {version}",
+    "where": "src/voxling/mac/window.py:157",
+    "note": "Placeholders {n}, {version} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "API key",
-    "where": "src/voxling/mac/window.py:159"
+    "where": "src/voxling/mac/window.py:160"
   },
   {
     "text": "Apps",
-    "where": "src/voxling/mac/window.py:160, src/voxling/ui/settings.py:42, src/voxling/ui/settings.py:1847",
+    "where": "src/voxling/mac/window.py:161, src/voxling/ui/settings.py:42, src/voxling/ui/settings.py:1847",
     "note": "settings page name in the side rail: where Voxling may act and look, app by app Page title or the lead sentence under it."
   },
   {
     "text": "Settings",
-    "where": "src/voxling/mac/window.py:162, src/voxling/mac/window.py:311, src/voxling/ui/connections_page.py:642, src/voxling/ui/panel.py:1240, src/voxling/ui/settings.py:354, src/voxling/ui/tray.py:266",
+    "where": "src/voxling/mac/window.py:163, src/voxling/mac/window.py:312, src/voxling/ui/connections_page.py:642, src/voxling/ui/panel.py:1240, src/voxling/ui/settings.py:354, src/voxling/ui/tray.py:266",
     "note": "Button label: keep it short. button that shows a connection's settings Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
   },
   {
     "text": "Task mode",
-    "where": "src/voxling/mac/window.py:170"
+    "where": "src/voxling/mac/window.py:171"
   },
   {
     "text": "Provider for voice, text and images",
-    "where": "src/voxling/mac/window.py:173"
+    "where": "src/voxling/mac/window.py:174"
   },
   {
     "text": "Image aspect ratio",
-    "where": "src/voxling/mac/window.py:176"
+    "where": "src/voxling/mac/window.py:177"
   },
   {
     "text": "Voxling response",
-    "where": "src/voxling/mac/window.py:185"
+    "where": "src/voxling/mac/window.py:186"
   },
   {
     "text": "Save PNG",
-    "where": "src/voxling/mac/window.py:195"
+    "where": "src/voxling/mac/window.py:196"
   },
   {
     "text": "Question or command",
-    "where": "src/voxling/mac/window.py:202"
+    "where": "src/voxling/mac/window.py:203"
   },
   {
     "text": "Language for questions and voice",
-    "where": "src/voxling/mac/window.py:215"
+    "where": "src/voxling/mac/window.py:216"
   },
   {
     "text": "Stop",
-    "where": "src/voxling/mac/window.py:221, src/voxling/ui/panel.py:753, src/voxling/ui/tray.py:260, src/voxling/ui/tray.py:296",
+    "where": "src/voxling/mac/window.py:222, src/voxling/ui/panel.py:753, src/voxling/ui/tray.py:260, src/voxling/ui/tray.py:296",
     "note": "Button label: keep it short. a short button that stops the task Menu item. menu item; stops what Voxling is doing"
   },
   {
     "text": "Share main display",
-    "where": "src/voxling/mac/window.py:227"
+    "where": "src/voxling/mac/window.py:228"
   },
   {
     "text": "Camera",
-    "where": "src/voxling/mac/window.py:230, src/voxling/ui/settings.py:2052",
+    "where": "src/voxling/mac/window.py:231, src/voxling/ui/settings.py:2052",
     "note": "Heading of a group of settings."
   },
   {
     "text": "What would you like to do?",
-    "where": "src/voxling/mac/window.py:274"
+    "where": "src/voxling/mac/window.py:275"
   },
   {
     "text": "Choose a local command below and review it before it runs.",
-    "where": "src/voxling/mac/window.py:276",
-    "note": "A sentence shown on its own beside another one (a message and its hint)."
-  },
-  {
-    "text": "Add an API key for voice or text help. To show one app, choose One window and review the snapshot first.",
     "where": "src/voxling/mac/window.py:277",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
+    "text": "Add an API key for voice or text help. To show one app, choose One window and review the snapshot first.",
+    "where": "src/voxling/mac/window.py:278",
+    "note": "A sentence shown on its own beside another one (a message and its hint)."
+  },
+  {
     "text": "Voxling could not save your settings.",
-    "where": "src/voxling/mac/window.py:303"
+    "where": "src/voxling/mac/window.py:304"
   },
   {
     "text": "Screen Recording is ready.",
-    "where": "src/voxling/mac/window.py:316"
+    "where": "src/voxling/mac/window.py:317"
   },
   {
     "text": "Key saved in Keychain",
-    "where": "src/voxling/mac/window.py:333, src/voxling/mac/window.py:373"
+    "where": "src/voxling/mac/window.py:334, src/voxling/mac/window.py:374"
   },
   {
     "text": "Key removed",
-    "where": "src/voxling/mac/window.py:333, src/voxling/mac/window.py:373"
+    "where": "src/voxling/mac/window.py:334, src/voxling/mac/window.py:374"
   },
   {
     "text": "{service} key",
-    "where": "src/voxling/mac/window.py:342",
+    "where": "src/voxling/mac/window.py:343",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Save your {service} API key in macOS Keychain. Local commands work without a key.",
-    "where": "src/voxling/mac/window.py:346",
+    "where": "src/voxling/mac/window.py:347",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Open Google AI Studio",
-    "where": "src/voxling/mac/window.py:351, src/voxling/ui/onboarding.py:422, src/voxling/ui/onboarding.py:1169",
+    "where": "src/voxling/mac/window.py:352, src/voxling/ui/onboarding.py:422, src/voxling/ui/onboarding.py:1169",
     "note": "Button label: keep it short. Google AI Studio is the name of Google's page; keep it"
   },
   {
     "text": "{service} API key",
-    "where": "src/voxling/mac/window.py:356",
+    "where": "src/voxling/mac/window.py:357",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "This does not look like a whole {service} key. You can still save it.",
-    "where": "src/voxling/mac/window.py:384",
+    "where": "src/voxling/mac/window.py:385",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "No matching app command",
-    "where": "src/voxling/mac/window.py:414"
-  },
-  {
-    "text": "Nothing was sent. Try “Open Calendar” or “New Excel workbook”.",
     "where": "src/voxling/mac/window.py:415"
   },
   {
+    "text": "Nothing was sent. Try “Open Calendar” or “New Excel workbook”.",
+    "where": "src/voxling/mac/window.py:416"
+  },
+  {
     "text": "Check your request",
-    "where": "src/voxling/mac/window.py:429"
+    "where": "src/voxling/mac/window.py:430"
   },
   {
     "text": "No matching local command. Nothing was sent or run.",
-    "where": "src/voxling/mac/window.py:432"
+    "where": "src/voxling/mac/window.py:433"
   },
   {
     "text": "Ending voice before review…",
-    "where": "src/voxling/mac/window.py:444"
+    "where": "src/voxling/mac/window.py:445"
   },
   {
     "text": "Waiting for microphone permission…",
-    "where": "src/voxling/mac/window.py:455"
+    "where": "src/voxling/mac/window.py:456"
   },
   {
     "text": "Allow Microphone in System Settings → Privacy & Security.",
-    "where": "src/voxling/mac/window.py:466"
+    "where": "src/voxling/mac/window.py:467"
   },
   {
     "text": "Keychain is unavailable. Check access and try again.",
-    "where": "src/voxling/mac/window.py:478"
+    "where": "src/voxling/mac/window.py:479"
   },
   {
     "text": "Add a {service} key.",
-    "where": "src/voxling/mac/window.py:481",
+    "where": "src/voxling/mac/window.py:482",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Allow Screen Recording in Privacy & Security and reopen Voxling.",
-    "where": "src/voxling/mac/window.py:500"
+    "where": "src/voxling/mac/window.py:501"
   },
   {
     "text": "Cannot identify the main display. Nothing was shared.",
-    "where": "src/voxling/mac/window.py:507"
+    "where": "src/voxling/mac/window.py:508"
   },
   {
     "text": "Connecting to {service}…",
-    "where": "src/voxling/mac/window.py:516",
-    "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
-  },
-  {
-    "text": "Waiting for {service}…",
     "where": "src/voxling/mac/window.py:517",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
+    "text": "Waiting for {service}…",
+    "where": "src/voxling/mac/window.py:518",
+    "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
+  },
+  {
     "text": "Starting voice…",
-    "where": "src/voxling/mac/window.py:522"
+    "where": "src/voxling/mac/window.py:523"
   },
   {
     "text": "Asking {service}…",
-    "where": "src/voxling/mac/window.py:522",
+    "where": "src/voxling/mac/window.py:523",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Live microphone audio and repeated frames of the main display go to {p}.",
-    "where": "src/voxling/mac/window.py:524",
-    "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Live microphone audio goes to {p}.",
     "where": "src/voxling/mac/window.py:525",
     "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Live microphone audio goes to {p}.",
+    "where": "src/voxling/mac/window.py:526",
+    "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Your question and one screenshot go to {p}.",
-    "where": "src/voxling/mac/window.py:527",
+    "where": "src/voxling/mac/window.py:528",
     "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your question and your image go to {p}.",
-    "where": "src/voxling/mac/window.py:529",
+    "where": "src/voxling/mac/window.py:530",
     "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your question goes to {p}.",
-    "where": "src/voxling/mac/window.py:531",
+    "where": "src/voxling/mac/window.py:532",
     "note": "Placeholders {p} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Press Stop or Esc in this window to end.",
-    "where": "src/voxling/mac/window.py:532"
+    "where": "src/voxling/mac/window.py:533"
   },
   {
     "text": "Could not complete the request",
-    "where": "src/voxling/mac/window.py:571"
+    "where": "src/voxling/mac/window.py:572"
   },
   {
     "text": "End voice and review “{title}”",
-    "where": "src/voxling/mac/window.py:615",
+    "where": "src/voxling/mac/window.py:616",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Google is still switching this key on. Wait a minute and try again.",
-    "where": "src/voxling/mac/window.py:624"
+    "where": "src/voxling/mac/window.py:625"
   },
   {
     "text": "Answer from {service}",
-    "where": "src/voxling/mac/window.py:635",
+    "where": "src/voxling/mac/window.py:636",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Stopped waiting. Check the destination app.",
-    "where": "src/voxling/mac/window.py:640"
+    "where": "src/voxling/mac/window.py:641"
   },
   {
     "text": "Ask a new question or try one of the commands below.",
-    "where": "src/voxling/mac/window.py:655"
+    "where": "src/voxling/mac/window.py:656"
   },
   {
     "text": "Waiting for the current operation to end…",
-    "where": "src/voxling/mac/window.py:682"
+    "where": "src/voxling/mac/window.py:683"
   },
   {
     "text": "Stopping…",
-    "where": "src/voxling/mac/window.py:682, src/voxling/ui/open_models_guide.py:558, src/voxling/ui/open_models_guide.py:575",
+    "where": "src/voxling/mac/window.py:683, src/voxling/ui/open_models_guide.py:558, src/voxling/ui/open_models_guide.py:575",
     "note": "a download is being stopped"
   },
   {

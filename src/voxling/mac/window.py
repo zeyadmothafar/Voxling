@@ -20,6 +20,7 @@ from ..core.text import N_, fmt, join
 from ..ui import i18n
 from ..ui.first_run import GOOGLE_KEY_URL, looks_like_key, may_be_switching_on
 from ..ui.i18n import tr
+from . import PREVIEW
 from .actions import MacActionError, match_action
 from .browser import BrowserError
 from .capture import MacCapture, request_screen_access, screen_allowed
@@ -153,7 +154,7 @@ class Window(QWidget, Features):
         brand.setSpacing(0)
         brand.addWidget(label("Voxling", "brand"))
         version = label("", "sub")
-        put(version.setText, fmt("Mac preview  ·  {version}", version=__version__))
+        put(version.setText, fmt("Mac preview {n}  ·  {version}", n=PREVIEW, version=__version__))
         brand.addWidget(version)
         header.addLayout(brand, 1)
         self.keys = press(N_("API key"), lambda: self._key_dialog())

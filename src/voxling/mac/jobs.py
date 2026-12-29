@@ -21,7 +21,7 @@ from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt, fmt_n, join
 from ..core.types import ChatMessage, ProviderError
 from ..ui.first_run import GOOGLE_KEY_HINT, KEY_HELP
-from .actions import MacAction, MacActionError, is_open, match_action, perform_action
+from .actions import MacAction, MacActionError, is_open, match_action, one_line, perform_action
 from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
 from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
 from .mail import MailDraft, match_mail, perform_mail
@@ -85,6 +85,14 @@ def match_step(text: str, said: str = "") -> Step | None:
 
 def match_local(text: str, *, can_resume: bool = False) -> Request | None:
     """The Mac request in ``text``, or None: then it is a question for the assistant."""
+    if len(text.split("\n")) > 1:  # one command on each line; else the line breaks only came along with a pasted sentence
+        try:
+            chain = local_plan(text)
+        except MacActionError:
+            chain = None
+        if chain is not None:
+            return chain
+    text = one_line(text)
     found = match_action(text) or match_event(text) or match_mail(text) or match_summaries(text) or match_links(text)
     if found is not None:
         return found

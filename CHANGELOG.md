@@ -11,6 +11,17 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mac preview 2: voice connects.** Voice did not start in the installed Mac app, with
+  any key: "The connection to Voxling's service was lost." The app now brings the
+  certificates that voice needs, as it already did for typed questions. A service that
+  cannot be reached, a refused key, a used-up plan and a microphone that does not open
+  each have their own message, in the language of the window.
+- **Mac preview 2: calendar sentences.** A sentence pasted with a line break in it is
+  read. Time, title and calendar can come in any order, and when something is missing
+  Voxling says what. The window shows which preview it is.
+
 ## [0.6.7] - 2026-12-28
 
 ### Changed
