@@ -20,3 +20,14 @@ vayke-memory.json*
 
 # Private documents dropped into the project folder (audits, business plans): never commit them
 /*.pdf
+
+# Videos, pictures and working folders kept beside the code: never commit them
+/*.mp4
+/*.png
+/teaser/
+/demo-recording/
+/tester-kit/
+
+# The design tool's settings for this PC
+/.impeccable/config.json
+/.impeccable/hook.cache.json
