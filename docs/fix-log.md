@@ -38,6 +38,13 @@ Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tes
 - The pretend clock (`Ticks` in `tests/test_teams_calendar.py`) begins at the computer's own time. The two whole jobs with short limits
   (`test_real_check_teams_hour.py`, one test in `test_teams_calendar_fourth.py`) go by it.
 
+**Left.** On macOS 26 a browser that has just started can stay covered whole for a while. Seen on GitHub's Macs: Safari on Apple Silicon
+(Chrome and Edge were read at the first look there), and Chrome and Edge on Intel, for more than 20 seconds each (Safari was read at the first
+look there). Their windows were on the screen, and Accessibility had none to tell about. In the same Intel job Chrome and Edge, started again,
+were read right with only the password field covered. Why is not known, and neither is whether it happens on a Mac somebody uses. The masking
+was not loosened for it, so "Hide a password (macOS 26 Intel)" is red: 17 passed, 2 failed (run 52550230293). The Apple Silicon jobs of the new
+check have not run: GitHub had no machine for them on 29 December.
+
 **Tests.** Both Teams failures were made to happen on this PC first (a clock that says 900 s; waits that end 30 ms late) and are gone with the
 change. With the app's code broken on purpose the changed tests still fail.
 
