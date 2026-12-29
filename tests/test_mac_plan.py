@@ -304,7 +304,7 @@ def test_a_plan_has_no_limits_in_dollars_and_says_what_a_request_uses(panel, mon
     assert panel._key("voxling") == KEY
     assert "Voxling allowance" in panel.notice.text() and "API charges" not in panel.notice.text()
     asked = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda box: asked.append(box.text()) or QMessageBox.No)
     panel._generate("a boat")
     assert "Voxling" in asked[0] and "allowance" in asked[0] and "API charges" not in asked[0]
 

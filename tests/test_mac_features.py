@@ -64,10 +64,10 @@ def test_practice_does_not_use_keychain_or_launch_apps(panel, monkeypatch):
 def test_automation_runs_only_after_review(panel, monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "perform_action", lambda a: calls.append(a.title) or "Created")
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.No)
     submit(panel, "Assistant", "new Excel workbook")
     assert not calls
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
     submit(panel, "Assistant", "new Excel workbook")
     assert len(calls) == 1 and panel.response.toPlainText() == "Created"
 
@@ -93,7 +93,7 @@ def test_review_rechecks_target_and_never_clicks_ocr(panel, monkeypatch, change)
         return result
 
     monkeypatch.setattr(features, "find_on_screen", search)
-    monkeypatch.setattr(QMessageBox, "exec", lambda _: QMessageBox.No if change == "cancelled" else QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda _: QMessageBox.No if change == "cancelled" else QMessageBox.Yes)
     submit(panel, "Control", "Library")
     assert clicks == ([(target, 100, 200)] if change == "same" else [])
     assert lookups == [("Library", target.pid, True)] * (1 if change in {"ocr", "cancelled"} else 2)
@@ -142,10 +142,10 @@ def test_generation_requires_approval_and_manual_save(panel, monkeypatch, tmp_pa
     png = io.BytesIO()
     Image.new("RGB", (4, 4)).save(png, "PNG")
     monkeypatch.setattr(features, "generate_image", lambda key, prompt, **kwargs: png.getvalue())
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.No)
     submit(panel, "Create image", "mountain")
     assert panel.generated is None
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
     submit(panel, "Create image", "mountain")
     dest = tmp_path / "result.png"
     assert not dest.exists() and panel.save_image.isVisible()
@@ -244,11 +244,11 @@ def test_reviewed_safari_batch_continues_only_missing_panel(panel, monkeypatch):
         return BrowserResult(1, 1, (), "Verified remaining tab.")
 
     monkeypatch.setattr(features, "open_browser_tabs", run)
-    monkeypatch.setattr(QMessageBox, "exec", lambda _: QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda _: QMessageBox.No)
     submit(panel, "Practice", "open 2 tabs")
     submit(panel, "Assistant", "open 2 tabs")
     assert not calls
-    monkeypatch.setattr(QMessageBox, "exec", lambda _: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda _: QMessageBox.Yes)
     submit(panel, "Assistant", "open https://one.example https://two.example")
     assert panel.status.text() == "Check Safari"
     submit(panel, "Assistant", "continue")
@@ -288,7 +288,7 @@ def test_selected_provider_is_used_for_voice(panel, monkeypatch):
 
 def test_scope_and_key_for_image_generation(panel, monkeypatch):
     calls = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
     monkeypatch.setattr(features, "generate_image",
                         lambda key, prompt, **kwargs: calls.append((key, kwargs)) or b"image")
     panel.mode.setCurrentText("Create image")
@@ -325,10 +325,10 @@ def test_safari_export_requires_explicit_approval_and_never_uses_ai(panel, monke
     monkeypatch.setattr(features, "export_pages",
                         lambda urls, folder, stop: calls.append((urls, folder, stop())) or "Saved 1 of 1")
     monkeypatch.setattr(features.QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
-    monkeypatch.setattr(QMessageBox, "exec", lambda *_: QMessageBox.No)
+    monkeypatch.setattr(window.Card, "exec", lambda *_: QMessageBox.No)
     submit(panel, "Safari to Word", "https://example.com")
     assert not calls and not panel.share.isEnabled() and not panel.talk.isEnabled()
-    monkeypatch.setattr(QMessageBox, "exec", lambda *_: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *_: QMessageBox.Yes)
     submit(panel, "Safari to Word", "https://example.com?token=private")
     assert not calls
     submit(panel, "Safari to Word", "https://example.com")
@@ -348,7 +348,7 @@ def test_stop_during_an_export_still_says_what_was_saved(panel, monkeypatch, tmp
 
     monkeypatch.setattr(features, "export_pages", export)
     monkeypatch.setattr(features.QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
-    monkeypatch.setattr(QMessageBox, "exec", lambda *_: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *_: QMessageBox.Yes)
     panel.mode.setCurrentText("Safari to Word")
     panel.input.setText("https://example.com https://example.org")
     panel.submit.click()
