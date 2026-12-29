@@ -38,6 +38,16 @@ Windows is unchanged.
   user's words. A sentence around OpenAI's tool call put the call on the screen instead of running it. One form of Markdown got a picture past the
   filter; the view now loads nothing at all.
 
+**The first build of it failed on GitHub's Mac** (`0f1b97e7`, run 52583961722), in three tests and not in the app.
+- Two tests took the names Terminal and Music for apps that are not there. A real Mac has them. One of the two had no stand-in for opening an
+  installed app, so it really opened Music on GitHub's Mac. Now every Mac test sees no installed app unless it makes some, and
+  `tests/mac_guard.py` refuses whatever a test would open for real and fails that test.
+- One test sent its answer before the conversation had read the call it belongs to. Its helper looked at the queue too early.
+- Decided at the same time: Terminal and the Mac's other tools open at once, since only the app itself is opened. An app that may start working
+  as soon as it opens (a script or Automator app, an installer or uninstaller, Migration Assistant) is asked about first.
+
+"Hide a password (macOS 26 Intel)" was red again for Chrome and Edge, as described further down under "Left": covered whole, no password shown.
+
 ---
 
 ## 2026-12-29: Mac preview 2 on a real Mac: the assistant explained instead of acting

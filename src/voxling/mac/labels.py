@@ -71,6 +71,9 @@ _OWN = {
         "Voxling onthoudt dit gesprek totdat je het wist."),
     "Do these {n} steps?": (
         "هل تريد تنفيذ هذه الخطوات ({n})؟", "¿Hacer estos {n} pasos?", "Exécuter ces {n} étapes ?", "Deze {n} stappen uitvoeren?"),
+    "This app may start working as soon as it opens.": (
+        "قد يبدأ هذا التطبيق العمل بمجرد فتحه.", "Esta app puede empezar a actuar en cuanto se abra.",
+        "Cette app peut se mettre à agir dès son ouverture.", "Deze app kan meteen iets gaan doen als hij opent."),
     "Voxling cannot see what it did. Look at the app.": (
         "لا يستطيع فوكسلينغ رؤية ما حدث. انظر إلى التطبيق.", "Voxling no puede ver el resultado. Mira la app.",
         "Voxling ne peut pas voir le résultat. Regardez l’app.", "Voxling kan niet zien wat er gebeurde. Kijk in de app."),

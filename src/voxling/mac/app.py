@@ -100,7 +100,7 @@ def parts_work() -> bool:
     # The assistant's tools, and the report a tester can copy.
     if tools.needs_yes(tools.read("open_app", {"app": "Notes"}, "")) or f"Mac preview {PREVIEW}" not in logs.diagnostics():
         return False
-    if Path("/System/Applications").is_dir() and getattr(apps.find("Text Edit"), "bundle_id", "") != "com.apple.TextEdit":
+    if apps._roots()[0].is_dir() and getattr(apps.find("Text Edit"), "bundle_id", "") != "com.apple.TextEdit":
         print("The installed apps could not be read.")
         return False
     # A made-up plan: nothing is asked, and no key is read.

@@ -89,6 +89,22 @@ def _never_the_real_environment(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_this_macs_own_apps(request, tmp_path_factory, monkeypatch):
+    """The Mac tests run on real Macs too, where a name finds a real app and opens it. They see no installed app unless
+    they make some (tests/test_mac_apps.py, ``folder``), and what they would open is refused and fails the test.
+    tests/test_mac_real_screen.py opens its own browsers on purpose."""
+    if not request.node.path.name.startswith("test_mac_") or request.node.path.name == "test_mac_real_screen.py":
+        yield
+        return
+    from tests import mac_guard
+
+    tried: list[str] = []
+    mac_guard.shut(monkeypatch, tmp_path_factory.mktemp("no-apps"), tried)
+    yield
+    assert not tried, f"this test opened something for real: {tried}"
+
+
+@pytest.fixture(autouse=True)
 def _screen_capture_through_gdi():
     """Tests capture through GDI (mss), which most of them replace with a made-up screen; the GPU paths
     (win.gpu_capture) read the real compositor and are tested on windows the tests make, by tests that

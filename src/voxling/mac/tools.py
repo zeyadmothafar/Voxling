@@ -293,9 +293,9 @@ _AT_ONCE = frozenset({*APPS.values(), *FOLDERS.values(), *DOCUMENTS.values()})
 
 def needs_yes(request: object, said: str = "") -> bool:
     """Opening an app or a folder, a new empty document, one empty tab and a page whose address the user just said run
-    at once. Everything else waits for the user's yes."""
+    at once. Everything else waits for the user's yes, an app that works by itself when it opens too."""
     if isinstance(request, InstalledApp):
-        return False
+        return request.acts
     if isinstance(request, MacAction):
         return request not in _AT_ONCE
     if isinstance(request, BrowserRequest) and not request.is_resume and len(request.targets) == 1:

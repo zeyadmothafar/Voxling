@@ -43,7 +43,7 @@ def test_a_call_becomes_the_request_a_typed_command_has(name, args, wanted):
 
 
 @pytest.mark.parametrize("name, args", [
-    ("open_app", {"app": "Terminal"}), ("open_app", {"app": "/bin/sh"}), ("open_app", {}), ("open_app", None), ("open_app", []),
+    ("open_app", {"app": "No Such App"}), ("open_app", {"app": "/bin/sh"}), ("open_app", {}), ("open_app", None), ("open_app", []),
     ("open_app", {"app": ["Safari"]}), ("open_folder", {"folder": "/etc"}), ("new_document", {"kind": "script"}),
     ("open_web_pages", {"addresses": ["file:///etc/hosts"]}), ("open_web_pages", {"addresses": []}),
     ("open_web_pages", {"addresses": ["https://user:pass@example.com"]}), ("open_page_links", {"what": "stories", "count": 0}),

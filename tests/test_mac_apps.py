@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 import plistlib
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from tests import mac_guard
 from voxling.mac import apps, jobs, tools
 from voxling.mac.actions import MacAction, MacActionError
 
@@ -170,10 +172,60 @@ def test_a_bundle_that_was_swapped_or_removed_is_not_opened(mac, native):
     assert not result.ok and "unavailable" in result.text and native == []
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="reads the apps of a real Mac")
-def test_a_real_mac_has_its_own_apps():
-    assert apps.find("Apple TV").bundle_id == "com.apple.TV"
-    assert apps.find("Text Edit").path == "/System/Applications/TextEdit.app"
-    assert apps.find("terminal").path == "/System/Applications/Utilities/Terminal.app"
-    assert apps.find("Safari") is MacAction.SAFARI
-    assert all(Path(app.path).is_dir() for app in apps.installed())
+@pytest.mark.parametrize("name", [
+    "Terminal", "Script Editor", "Automator", "Shortcuts", "Keychain Access", "Disk Utility", "System Settings", "Activity Monitor"])
+def test_the_macs_own_tools_open_at_once(monkeypatch, tmp_path, name):
+    """Opening one shows its window and does nothing: no tool types into it, and nothing but the app itself is handed over."""
+    folder(monkeypatch, tmp_path, {f"System/Utilities/{name}": "com.apple." + name.replace(" ", "")})
+    assert tools.read("open_app", {"app": name}, "").value == name
+    assert not tools.needs_yes(apps.find(name))
+
+
+@pytest.mark.parametrize("name, made, inside", [
+    ("Shut Down", {"CFBundleExecutable": "applet"}, None), ("Sort Files", {"CFBundleExecutable": "droplet"}, None),
+    ("Empty Folder", {"CFBundleExecutable": "Automator Application Stub"}, None),
+    ("Rename", {}, ("Contents/document.wflow", b"x")), ("Tidy Up", {}, ("Contents/Resources/Scripts/main.scpt", b"x")),
+    ("Backup", {}, ("Contents/MacOS/run", b"#!/bin/sh\n")), ("Uninstall Example", {}, None), ("Example Installer", {}, None),
+    ("Migration Assistant", {"bundle_id": "com.apple.MigrateAssistant"}, None),
+])
+def test_an_app_that_works_as_soon_as_it_opens_is_asked_about(monkeypatch, tmp_path, name, made, inside):
+    folder(monkeypatch, tmp_path, {f"Apps/{name}": {"bundle_id": "com.example.x", **made}})
+    if inside is not None:
+        path = tmp_path / "Apps" / f"{name}.app" / inside[0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(inside[1])
+        apps._read.cache_clear()
+    app = tools.read("open_app", {"app": name}, f"open {name}")
+    assert app.value == name and tools.needs_yes(app, f"open {name}")
+
+
+def test_a_compiled_program_is_no_script(monkeypatch, tmp_path):
+    folder(monkeypatch, tmp_path, {"Apps/Installed Fonts Viewer": "com.example.f", "Apps/Notebook": "com.example.n"})
+    program = tmp_path / "Apps" / "Notebook.app" / "Contents" / "MacOS" / "run"
+    program.parent.mkdir()
+    program.write_bytes(b"\xcf\xfa\xed\xfe")
+    assert not tools.needs_yes(apps.find("Notebook")) and not tools.needs_yes(apps.find("Installed Fonts Viewer"))
+
+
+# --------------------------------------------------------------------------- the guard of the tests themselves
+
+
+def test_these_tests_see_no_app_of_the_machine_they_run_on():
+    assert apps.installed() == () and not any(root.exists() for root in apps._roots())
+
+
+def test_nothing_is_opened_on_the_machine_the_tests_run_on(monkeypatch, tmp_path):
+    """The real part of a Mac is played here, so the guard is proved on every system."""
+    opened, tried = [], []
+    space = SimpleNamespace(openURL_=opened.append, frontmostApplication=lambda: "Finder")
+    kit = SimpleNamespace(NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: space), NSScreen="screen")
+    monkeypatch.setattr(mac_guard, "appkit", lambda: kit)
+    mac_guard.shut(monkeypatch, tmp_path, tried)
+    from AppKit import NSScreen, NSWorkspace
+
+    assert NSScreen == "screen" and NSWorkspace.sharedWorkspace().frontmostApplication() == "Finder"
+    for opening in (lambda: NSWorkspace.sharedWorkspace().openURL_("x"), lambda: subprocess.run(["/usr/bin/open", "x"]),
+                    lambda: subprocess.run(["/usr/bin/osascript", "-e", "beep"])):
+        with pytest.raises(mac_guard.Refused):
+            opening()
+    assert len(tried) == 3 and not opened

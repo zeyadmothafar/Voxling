@@ -76,11 +76,17 @@ class Talk:
 
     def on_loop(self, fn, *args):
         """Run ``fn`` on the conversation's thread, after everything that was pushed."""
-        until(lambda: not self.backend._queue.qsize())
-        done = []
-        self.w.job._loop.call_soon_threadsafe(lambda: done.append(fn(*args)))
-        until(lambda: done)
-        return done[0]
+        async def after():
+            while self.backend._queue.qsize():
+                await asyncio.sleep(0)
+            for _ in range(20):  # the last event is taken off the queue before it is handled
+                await asyncio.sleep(0)
+            return fn(*args)
+
+        # Asked for on the same thread, after the pushes: looking at the queue from here can find it empty before they arrive.
+        done = asyncio.run_coroutine_threadsafe(after(), self.w.job._loop)
+        until(done.done)
+        return done.result()
 
     def user(self, line):
         self.push(LiveEvent("activity", active=True), LiveEvent("activity", active=False),
@@ -141,6 +147,19 @@ def test_any_installed_app_opens_at_once(talk, monkeypatch, tmp_path):
     talk.call("open_app", app="Apple TV")
     assert talk.result() == {"ok": True, "checked": True, "result": "TV is open."}
     assert talk.w.ran == [str(tmp_path / "System" / "TV.app")] and not talk.w.card.isVisible() and talk.on
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_an_app_that_works_by_itself_waits_for_the_yes(talk, monkeypatch, tmp_path, yes):
+    folder(monkeypatch, tmp_path, {"Apps/Shut Down": {"bundle_id": "com.example.x", "CFBundleExecutable": "applet"}})
+    monkeypatch.setattr(jobs, "open_installed", lambda app: talk.w.ran.append(app.value) or "macOS took the request.")
+    talk.user("open Shut Down")
+    talk.call("open_app", app="Shut Down")
+    assert "as soon as it opens" in talk.asked()["details"]
+    talk.user("yes" if yes else "no")
+    until(lambda: not talk.w.card.isVisible())
+    talk.settled()
+    assert talk.w.ran == (["Shut Down"] if yes else [])
 
 
 def test_the_model_has_the_tools_and_never_hears_of_a_review(talk, monkeypatch, tmp_path):

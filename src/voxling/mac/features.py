@@ -277,7 +277,8 @@ class Features:
             return fmt("{title}?", title=step.title), join(*step.details, sep="\n")
         if isinstance(step, BrowserRequest):
             return fmt("{title}?", title=step.title), _numbered(step.targets)
-        return fmt("{title} on this Mac?", title=step.title), ""
+        return fmt("{title} on this Mac?", title=step.title), own(
+            "This app may start working as soon as it opens.") if getattr(step, "acts", False) else ""
 
     def _runs_at_once(self, step):
         """What only opens something runs without a question, as when the assistant is asked for it."""

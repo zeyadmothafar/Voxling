@@ -26,6 +26,12 @@ _SMALL = frozenset({"the", "app", "application", "for", "mac", "macos", "desktop
 _OPEN = re.compile(r"(?:open(?:\s+the)?|ouvre|ouvrir|abre|abrir|افتح|إفتح)\s+(.+?)[.!?؟]*", re.I)
 _LISTED = {**{bundle_id: action for action, (bundle_id, _path) in actions._SYSTEM_APPS.items()},
            **{bundle_id: action for action, bundle_id in actions._REGISTERED_APPS.items()}}
+# An app that is only a script around somebody's commands (Script Editor, Automator) runs them when it opens. An installer or a
+# remover may begin its work, and Apple's Migration Assistant closes every other app.
+_SCRIPTS = ("Contents/document.wflow", "Contents/Resources/Scripts/main.scpt", "Contents/Resources/Scripts/main.scptd",
+            "Contents/Resources/Scripts/main.js", "Contents/Resources/script")
+_CHANGES = re.compile(r"\b(?:un|de|re)?install(?:er)?\b|\bremover?\b", re.I)
+_WORKS_AT_ONCE = frozenset({"com.apple.MigrateAssistant"})
 APPS = {action.value: action for action in _LISTED.values()}
 
 
@@ -37,6 +43,7 @@ class InstalledApp:
     path: str
     bundle_id: str
     names: tuple[str, ...] = field(default=(), compare=False)  # what the bundle calls itself
+    acts: bool = field(default=False, compare=False)  # it may do something as soon as it opens: the user is asked first
 
     uses_automation = False
 
@@ -70,8 +77,22 @@ def _read(path: str, _changed: int) -> InstalledApp | None:
             return None
         names = tuple(name for key in ("CFBundleDisplayName", "CFBundleName")
                       if isinstance(name := info.get(key), str) and name.strip())
-        return InstalledApp(bundle.stem, path, bundle_id, names)
+        return InstalledApp(bundle.stem, path, bundle_id, names, _acts(bundle, info, names))
     return None
+
+
+def _acts(bundle: Path, info: dict, names: tuple[str, ...]) -> bool:
+    """Whether opening it can be more than a window: seen from the bundle, so an app that hides it is not found out."""
+    program = str(info["CFBundleExecutable"])
+    if program.casefold().endswith(("applet", "droplet", "application stub")) or info["CFBundleIdentifier"] in _WORKS_AT_ONCE:
+        return True
+    if any(_CHANGES.search(name) for name in (bundle.stem, *names)) or any((bundle / part).exists() for part in _SCRIPTS):
+        return True
+    try:
+        with open(bundle / "Contents" / "MacOS" / Path(program).name, "rb") as file:
+            return file.read(2) == b"#!"
+    except OSError:
+        return False
 
 
 def _look(path: Path, read=_read) -> InstalledApp | None:

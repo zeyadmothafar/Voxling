@@ -86,6 +86,7 @@ Say or type it in your own words, in any of the five languages. Spelling slips d
 | Open an address you just gave, or the home page of a few well-known sites, such as YouTube or Google, by name | Summarize web pages in a Word file |
 | | Click one button or press one navigation key in the app in front |
 | | Do two to eight steps in a row, with one yes for all of them |
+| | Open an app that may start working as soon as it opens: a script or Automator app, an installer or uninstaller, or Migration Assistant |
 
 The model only fills in the blanks. Voxling checks every request against the same lists as a typed command, refuses anything else, and tells the assistant what really happened. The assistant cannot say yes for you. Guests and people you write to must be ones you named yourself. Any other web page is asked about first.
 
@@ -93,7 +94,7 @@ The model only fills in the blanks. Voxling checks every request against the sam
 
 One limit remains: Voxling knows that the voice asked a question after the window showed it, but it cannot prove that the voice described it well. The window is what counts: it shows exactly what your yes would do. Look at it before you agree to anything that matters.
 
-An app counts as installed when it is in Applications, in the system's Applications folder, in the Applications folder of your home, or one folder deeper, such as Utilities. The name is only compared with the apps found there: a path, an address or a command is refused. When two apps fit, or the name is only close to one, the assistant asks which you mean.
+An app counts as installed when it is in Applications, in the system's Applications folder, in the Applications folder of your home, or one folder deeper, such as Utilities. The name is only compared with the apps found there: a path, an address or a command is refused. Only the app itself is opened: no document, address or command goes along with it, and nothing is typed into it. So Terminal, Script Editor or Disk Utility open at once like any other app. Voxling asks first about an app that is a script or an Automator workflow, has "install", "uninstall" or "remove" in its name, or is Migration Assistant. Other apps can also do something when they open, such as connect or play, and Voxling cannot see that beforehand. When two apps fit, or the name is only close to one, the assistant asks which you mean.
 
 Opening is all it does with an app. It cannot type into apps, sign in anywhere, send, play media, change settings, manage files or search the web. It says so in one sentence.
 
@@ -179,7 +180,7 @@ One function takes every picture of the screen: the one with a typed question, t
 
 - **Without the Accessibility permission no picture is taken.** Voxling asks for the permission and says why. Screen Recording alone is no longer enough, also for **Find on screen**.
 - **A window that cannot be read whole is covered whole:** the app does not answer, one second was not enough for all the windows, or the app tells Accessibility nothing about what it shows, as games and some apps that draw everything themselves do. A browser window is covered until its page can be read: just after a browser has started, the first picture may show it grey, or there is no picture and Voxling asks you to try again. You will sometimes see a grey area where nothing secret was.
-- **Known limit on macOS 26: a browser that has just started can stay grey for longer.** On GitHub's Macs with macOS 26 this happened once each to Safari, Chrome and Edge, for more than 20 seconds in Chrome and Edge: the window was on the screen, but macOS told Accessibility of none. No password showed. Started again, Chrome and Edge were read at once. If a browser stays grey, quit it and open it again.
+- **Known limit on macOS 26: a browser that has just started can stay grey for longer.** On GitHub's Macs with macOS 26 this happened once to Safari, and in two of two runs on Intel to Chrome and Edge, there for more than 20 seconds: the window was on the screen, but macOS told Accessibility of none. No password showed. Started again, Chrome and Edge were read at once. If a browser stays grey, quit it and open it again.
 - **Firefox and browsers made from it are always covered whole.** On GitHub's Macs Firefox told Accessibility wrong places for its fields at first and left some out. Use Safari, Chrome or Edge when Voxling should see a page.
 - **When a window that cannot be checked covers nearly the whole screen, no picture is taken.** Voxling names the app. A live conversation goes on, and the next picture is tried a second later.
 - **When something moves while the picture is taken, it is taken again.** If it still moves, the windows that changed are covered whole.
