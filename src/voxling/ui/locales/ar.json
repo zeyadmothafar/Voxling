@@ -455,6 +455,7 @@
   "Checks use Groq's vision model too, and each one is paid like a step.": "عمليات التحقق تستخدم نموذج الرؤية في Groq أيضًا، وكل واحدة تُحسب مثل خطوة.",
   "Chinese": "الصينية",
   "Choose 1 to 10 open Safari pages.": "اختر من 1 إلى 10 صفحات مفتوحة في Safari.",
+  "Choose API key and paste the key again.": "اختر «مفتاح API» والصق المفتاح مرة أخرى.",
   "Choose API key and press Manage subscription to see why.": "اختر «مفتاح API» واضغط على «إدارة الاشتراك» لمعرفة السبب.",
   "Choose API key to check your Voxling key.": "اختر «مفتاح API» للتحقق من مفتاح فوكسلينغ.",
   "Choose API key to see the day it starts again.": "اختر «مفتاح API» لمعرفة اليوم الذي يبدأ فيه من جديد.",

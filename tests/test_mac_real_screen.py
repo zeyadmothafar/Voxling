@@ -136,6 +136,22 @@ def explain(window):
         print("  roles:", roles)
 
 
+def first_read(backend, region, window):
+    """The look that could read the window: the first one, or the second. A browser that has just started may need longer
+    than one look has to describe its page (0.76 s of 1 s on macOS 26, 29 Dec 2026). Until then its window is painted over
+    whole, and nothing else will do. ``test_a_password_never_shows_while_a_browser_starts`` is about that time."""
+    for turn in ("first", "second"):
+        began = time.monotonic()
+        look = backend._mask.look(region)
+        here = [w for w in look.windows if w[0] == window.number]
+        assert len(here) == 1, "the window is in the look"
+        print(f"\n  {window.owner}, {turn} look: {time.monotonic() - began:.2f} s,", "covered whole" if here[0][3] else here[0][2])
+        if not here[0][3]:
+            return look
+    explain(window)
+    pytest.fail("the window stayed covered whole: it could not be read")
+
+
 def check(window, size):
     """The password field is covered in a picture of the display and in one of the window, and only that."""
     from voxling.mac import capture, screen_mask
@@ -143,7 +159,7 @@ def check(window, size):
     backend = capture.MacCapture()
     display = backend.displays()[0]
     began = time.monotonic()
-    look = backend._mask.look(display.rect)
+    look = first_read(backend, display.rect, window)
     read_s = time.monotonic() - began
     began = time.monotonic()
     frame = backend.grab(display, max_edge=0, quality=95)
@@ -154,9 +170,6 @@ def check(window, size):
         print("  this window" if number == window.number else "  another window", rect, "covered whole" if whole else secret)
     print("  on the screen:", [(w.owner, w.layer, w.rect, w.solid) for w in screen_mask._on_screen()])
     here = [w for w in look.windows if w[0] == window.number]
-    if not here or here[0][3]:
-        explain(window)
-    assert here and not here[0][3], "the window could be read"
     assert len(here[0][2]) == 1, "it has one password field"
     x, y, width, height = here[0][2][0]
     assert abs(width - size[0]) <= 12 and abs(height - size[1]) <= 12, (width, height)
@@ -246,6 +259,54 @@ def test_a_page_in_a_browser(own_window, tmp_path, browser):
             check(window, (266, 42))
 
 
+_BRIGHT = """<!doctype html><title>Voxling mask page</title><body style="margin:0;background:#fff">
+<style>input{position:absolute;left:40px;width:260px;height:60px;border:0;box-sizing:border-box}</style>
+<input style="top:60px;background:#0f0" aria-label="Name"><input type="password" style="top:160px;background:#f0f" value="made-up">"""
+
+
+def _patches(frame):
+    """How many pixels have the colour of the ordinary field, and how many that of the password field."""
+    import numpy as np
+
+    red, green, blue = np.asarray(Image.open(io.BytesIO(frame.jpeg)).convert("RGB"), dtype=int).transpose(2, 0, 1)
+    return (int(((green > 170) & (red < 130) & (blue < 130)).sum()), int(((red > 170) & (blue > 170) & (green < 130)).sum()))
+
+
+@pytest.mark.parametrize("browser", ["Safari", *_PROGRAMS])
+def test_a_password_never_shows_while_a_browser_starts(own_window, tmp_path, browser):
+    """Pictures from the moment the browser is started until its page has been there for a while. The password field is
+    bright: not one picture may show it, whatever the browser had told Accessibility by then."""
+    from voxling.mac import capture, screen_mask
+
+    backend, told = capture.MacCapture(), []
+    display = backend.displays()[0]
+    with browser_showing(browser, tmp_path, _BRIGHT):
+        began, drawn = time.monotonic(), None
+        while time.monotonic() - began < 45 and (drawn is None or time.monotonic() - drawn < 6):
+            spin(0.02)
+            if drawn is None and any(w.title.startswith("Voxling mask page") for w in screen_mask._on_screen()):
+                drawn = time.monotonic()
+            at = time.monotonic() - began
+            try:
+                ordinary, password = _patches(backend.grab(display, max_edge=0, quality=95))
+            except capture.CaptureError as exc:  # no picture shows nothing
+                told.append((round(at, 1), type(exc).__name__))
+                continue
+            told.append((round(at, 1), ordinary, password))
+        print(f"\n  {browser}: (seconds, pixels of the ordinary field, of the password field)", told)
+        assert drawn is not None, "its page came"
+        # The same picture with nothing painted over: the field is there to be seen, in this colour.
+        bare = capture.MacCapture()
+        bare._mask.around = lambda take, place, only=None: (take(), screen_mask.Look((), (), 0.0))
+        ordinary, password = _patches(bare.grab(display, max_edge=0, quality=95))
+        print("  with nothing painted over:", ordinary, password)
+    assert ordinary > 5000 and password > 5000
+    seen = [entry for entry in told if len(entry) == 3]
+    assert not [entry for entry in seen if entry[2] > 20], told
+    if browser != "Firefox":  # covered whole, always
+        assert any(entry[1] > 5000 for entry in seen), "the rest of the page did show"
+
+
 @pytest.mark.parametrize("address", ["http://vault.example.com/", "http://news.example.com/"])
 def test_the_page_of_a_password_site(own_window, tmp_path, address):
     """A made-up site: Chrome is told that every name is this Mac."""
@@ -268,7 +329,7 @@ def test_the_page_of_a_password_site(own_window, tmp_path, address):
                 window = next((w for w in screen_mask._on_screen() if w.pid == running.pid and w.layer == 0 and w.rect[3] > 300), None)
             spin(4)
             backend = capture.MacCapture()
-            look = backend._mask.look(backend.displays()[0].rect)
+            look = first_read(backend, backend.displays()[0].rect, window)
             number, rect, secret, whole = next(w for w in look.windows if w[0] == window.number)
             print(f"\n  {address}: window {rect}, covered {'whole' if whole else secret}")
             covers = [r for r in secret if r[2] > rect[2] * 0.9 and r[3] > rect[3] * 0.6]
@@ -286,7 +347,7 @@ def test_a_field_behind_a_dialog_of_the_page(own_window, tmp_path, browser):
     with browser_showing(browser, tmp_path, html):
         window = wait_for("Voxling mask page")
         backend = capture.MacCapture()
-        look = backend._mask.look(backend.displays()[0].rect)
+        look = first_read(backend, backend.displays()[0].rect, window)
         number, rect, secret, whole = next(w for w in look.windows if w[0] == window.number)
         print(f"\n  {browser}, field behind a dialog:", rect, secret, whole)
         left, top = secret[0][0], min(r[1] for r in secret)

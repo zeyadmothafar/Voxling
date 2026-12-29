@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QAbstractSpinBox, QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
 from ..core import frozen, spending
@@ -162,6 +162,7 @@ class Options(QDialog):
             box.setRange(0, spending.MAX_LIMIT_USD)
             put(box.setSpecialValueText, N_("Off"))
             box.setPrefix("$")
+            box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)  # typed, or the up and down keys
             box.setValue(getattr(window.saved, name))
             box.valueChanged.connect(lambda value: self._change(**{name: value}))
             row.addWidget(box)

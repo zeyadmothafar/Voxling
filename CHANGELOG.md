@@ -11,6 +11,13 @@ draft releases only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Mac preview 2: a new window.** The first time, Voxling leads you through the key and
+  the permissions. After that the window starts with talking, shows the questions and
+  answers as a conversation, and asks for your Yes in a card of its own. When something
+  goes wrong it says why and offers what helps.
+
 ### Fixed
 
 - **Mac preview 2: voice connects.** Voice did not start in the installed Mac app, with

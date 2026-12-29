@@ -42,6 +42,11 @@ _HERE = {
         N_("To keep it, choose API key and press Manage subscription."),  # tr: "it" is the user's plan, which they cancelled; "API key" and "Manage subscription" are buttons; use their translations
     branding.KEY[1]: N_("Choose API key to check your Voxling key."),  # tr: "API key" is a button; use its translation
     branding.ALLOWANCE[1]: N_("Choose API key to see the day it starts again."),  # tr: "API key" is a button; use its translation
+    # A conversation with a Google or OpenAI key of one's own. The Mac has no choice of models.
+    **dict.fromkeys(("Check the Gemini key in Settings > Your key.", "Check the OpenAI key in Settings > Your key."),
+                    N_("Choose API key and paste the key again.")),  # tr: "API key" is a button; use its translation
+    **dict.fromkeys(("Pick another live model in Settings > Your key.", "Pick another conversation model in Settings > Your key."),
+                    service.PROBLEMS["voxling_not_offered"][1]),
 }
 
 

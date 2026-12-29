@@ -13,6 +13,34 @@ updated.
 
 ---
 
+## 2026-12-29: Two test jobs on GitHub's Macs were red: a covered browser and two Teams tests
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tests only. The tests are shared with Windows; the app is unchanged.
+
+**Seen.** "Hide a password (macOS 26)" failed for Safari with "the window could be read". On Apple Silicon
+`test_without_the_calendar_first_it_is_three_hours_late_and_still_deleted` failed twice in a row, and
+`test_from_the_chat_the_turn_fits_into_the_first_look` failed beside other files and passed alone.
+
+**Why.**
+- *Safari.* No password showed: the window was painted over whole. It had just started, and its first answers took 0.76 s. A look has one
+  second and needs another 0.25 s to be sure of a new page, so it covered the window. 0.01 s later the same window was read right. The check
+  looked once only, and its message read as the opposite.
+- *From the chat.* The test's pretend clock began at 1000 s, but the job's limit is set by the computer's own clock, which counts from its
+  start. On a Mac started less than about 16 minutes before, the time was up before the job began.
+- *Three hours late.* The waits are shortened for the test, to a second for a whole look, and counted in real time. Where every wait wakes up
+  30 ms late, that second is over in the middle of the second look.
+
+**What changed.**
+- `tests/test_mac_real_screen.py`: a window may be covered whole at the first look, and has to be read at the second. New: pictures from the
+  moment Safari, Chrome, Edge and Firefox start, with a brightly coloured password field. Not one may show that colour, and a picture with
+  nothing painted over has to.
+- The pretend clock (`Ticks` in `tests/test_teams_calendar.py`) begins at the computer's own time. The two whole jobs with short limits
+  (`test_real_check_teams_hour.py`, one test in `test_teams_calendar_fourth.py`) go by it.
+
+**Tests.** Both Teams failures were made to happen on this PC first (a clock that says 900 s; waits that end 30 ms late) and are gone with the
+change. With the app's code broken on purpose the changed tests still fail.
+
+---
+
 ## 2026-12-29: Voice never started in the installed Mac app
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`), for Mac preview 2 of 0.6.7. Not tried on a real Mac yet.
 

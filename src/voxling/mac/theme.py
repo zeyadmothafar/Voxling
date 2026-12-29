@@ -164,13 +164,16 @@ QPushButton#maker:hover {{ background: {ink.hover}; }}
 QPushButton#maker:checked {{ background: {ink.raised}; border: 2px solid {ink.ring}; font-weight: 600; padding: 5px 13px; }}
 QPushButton#maker:focus {{ border: 2px solid {ink.text}; padding: 5px 13px; }}
 
-QLineEdit, QTextEdit, QPlainTextEdit {{
+QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox {{
     border: 1px solid {ink.line}; border-radius: 11px; background: {ink.panel}; padding: 7px 12px;
     selection-background-color: {ink.fill[0]}; selection-color: {ink.on_fill};
 }}
 QLineEdit {{ min-height: 20px; lineedit-password-character: 8226; }}
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {{ border: 2px solid {ink.ring}; padding: 6px 11px; }}
 QLineEdit:disabled {{ color: {ink.muted}; }}
+QAbstractSpinBox {{ padding: 5px 10px; min-height: 20px; }}
+QAbstractSpinBox:focus {{ border: 2px solid {ink.ring}; padding: 4px 9px; }}
+QAbstractSpinBox QLineEdit, QAbstractSpinBox QLineEdit:focus {{ border: none; background: transparent; padding: 0; }}
 QFrame#composer {{ background: {ink.panel}; border: 1px solid {ink.line}; border-radius: 18px; }}
 QFrame#composer[active="true"] {{ border: 1px solid {ink.ring}; }}
 QFrame#composer QLineEdit, QFrame#composer QLineEdit:focus {{

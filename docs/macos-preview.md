@@ -66,8 +66,10 @@ The MCP SDK is included by default. The doctor checks imports offline. The smoke
 
 ## First five minutes
 
+Without a saved key Voxling begins with three steps: your Voxling key or a key of your own, what macOS has to allow with the reason for each, and quitting once so that Screen Recording works. **Not now** skips the key. After that the window opens with **Start talking**, three commands to try and a line to type in. **Task** below that line switches between the tasks named here.
+
 1. Choose **Practice** and type `new Excel workbook`. The preview explains what would happen without opening Excel, looking up a key or sending a request.
-2. Choose **Assistant** and try `Open Notes`. Review the request, decline it once, then approve it. Try `افتح الحاسبة`, `Ouvre Notes`, `Abre Descargas` or `Open Rekenmachine`. For unrecognized text the button names the cloud provider. Check the button before submitting anything private.
+2. Choose **Assistant** and try `Open Notes`. Review the request, decline it once, then approve it. Try `افتح الحاسبة`, `Ouvre Notes`, `Abre Descargas` or `Open Rekenmachine`. The line under the field says whether a request stays on your Mac or goes to a service. Check it before you send anything private.
 3. Open an ordinary Mac app with a visible button. Move Voxling away from that button. Choose **Find on screen** and type its label. A ring highlights a local Accessibility or Apple Vision match on the main display. The pointer never clicks in this mode.
 4. Try **Control** on a harmless button. Check the target app, process and label. A click requires approval and a second matching Accessibility search. Ambiguous, changed, occluded and OCR-only matches cannot authorize clicks. Navigation commands include `page down`, `page up`, `back`, `forward`, `next field`, `previous field`, `escape`, `home` and `end`. Each approval covers one gesture. Voxling checks app identity and focus. The destination app determines the actual effect.
 5. Return to **Assistant**. Select Gemini, OpenAI or Voxling, then choose **API key** to save or remove that service's key in macOS Keychain. The selection also determines which provider handles live voice and image creation. The interface, the example commands and the replies support English, Arabic, French, Spanish and Dutch, and your choice is kept. Arabic switches the layout to right-to-left. macOS writes its own permission prompts in the language of the Mac.
@@ -147,7 +149,7 @@ One function takes every picture of the screen: the one with a typed question, t
 **When the Mac cannot tell, it covers more.**
 
 - **Without the Accessibility permission no picture is taken.** Voxling asks for the permission and says why. Screen Recording alone is no longer enough, also for **Find on screen**.
-- **A window that cannot be read whole is covered whole:** the app does not answer, one second was not enough for all the windows, or the app tells Accessibility nothing about what it shows, as games and some apps that draw everything themselves do. A browser window is covered until its page can be read. You will sometimes see a grey area where nothing secret was.
+- **A window that cannot be read whole is covered whole:** the app does not answer, one second was not enough for all the windows, or the app tells Accessibility nothing about what it shows, as games and some apps that draw everything themselves do. A browser window is covered until its page can be read: just after a browser has started, the first picture may show it grey, or there is no picture and Voxling asks you to try again. You will sometimes see a grey area where nothing secret was.
 - **Firefox and browsers made from it are always covered whole.** On GitHub's Macs Firefox told Accessibility wrong places for its fields at first and left some out. Use Safari, Chrome or Edge when Voxling should see a page.
 - **When a window that cannot be checked covers nearly the whole screen, no picture is taken.** Voxling names the app. A live conversation goes on, and the next picture is tried a second later.
 - **When something moves while the picture is taken, it is taken again.** If it still moves, the windows that changed are covered whole.
@@ -182,7 +184,8 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Safari links | Read stories and search results on a few real pages. Compare the listed addresses with the page. |
 | Documents | Open the exported copy in Word and in Pages. |
 | Languages | In all five languages look for cut-off text, Yes and No in the dialogs, and the right-to-left layout in Arabic. |
-| Voice with a Voxling key | Start voice in English and in Arabic and ask a question. This has not worked on a real Mac yet. If it fails, note the exact sentence and run `/Applications/Voxling.app/Contents/MacOS/Voxling --voice-check` in Terminal: it needs no key and shows none. |
+| First steps | Remove every saved key, quit and open Voxling again. Paste the key, press **Allow** for each permission, quit when Voxling says so and open it again: the key and the permissions are still there. |
+| Voice with a Voxling key | Press **Start talking** in English and in Arabic and ask a question. This has not worked on a real Mac yet. If it fails, note the exact sentence and run `/Applications/Voxling.app/Contents/MacOS/Voxling --voice-check` in Terminal: it needs no key and shows none. |
 | Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Take a photo with the camera and with an iPhone as camera. Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
 | Providers and services | Test each provider with a disposable question, review the exact attachment, then test MCP refusal, reconnect, sign-out and read-only restrictions. |
 | Distribution | Verify Developer ID signature, notarization acceptance and stapling before external beta distribution. Keep signing material out of the repository. |
@@ -194,7 +197,7 @@ On 29 December 2026 one person tried the first 0.6.7 preview on an Apple Silicon
 - Worked: opening two apps in one job, a question about the shared screen, and a Safari page summarized in Word.
 - Voice did not start, in English and in Arabic: "The connection to Voxling's service was lost." The app trusted no certificates for voice on a Mac without the Python it was built with. Typed questions bring their own. Preview 2 uses the same ones for voice.
 - A pasted calendar sentence was refused, because of a line break that the field does not show. Preview 2 reads it, and takes time, title and calendar in any order.
-- They found the window hard to use.
+- They found the window hard to use. Preview 2 has a new one.
 
 Preview 2 has not been tried on a real Mac yet.
 
@@ -206,4 +209,4 @@ The table at the top lists what the Mac does not have. A successful simulated te
 
 **What a GitHub Mac cannot show.** It has no microphone or loudspeaker, no permission for Input Monitoring, nobody to answer a permission prompt, no Retina or second display, no signed-in Safari, calendar or mail, and no Gatekeeper check of a downloaded app. Those are the rows of the checklist above.
 
-[One workflow](../.github/workflows/macos-tests.yml) runs the whole test suite on an Apple Silicon and an Intel Mac, and checks on the screen of each that made-up passwords are covered. [The other](../.github/workflows/macos.yml) builds and checks a disk image on each and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.
+[One workflow](../.github/workflows/macos-tests.yml) runs the whole test suite on an Apple Silicon and an Intel Mac with macOS 15 and on an Apple Silicon Mac with macOS 26. On the screen of each it checks that made-up passwords are covered, from the moment a browser starts. [The other](../.github/workflows/macos.yml) builds and checks a disk image on each and keeps it and its SHA-256 checksum for seven days. It does not publish a release. The development DMG uses ad-hoc signing. [Build instructions](../packaging/macos/README.md) also cover optional local signing and notarization.
