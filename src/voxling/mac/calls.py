@@ -34,6 +34,7 @@ from .calendar_event import EventQuestion
 from .control import ControlError
 from .jobs import Plan, StepResult, run_step
 from .labels import own
+from .logs import Plain
 from .plan import cost
 from .stories import Stories
 from .summaries import Summaries, context, make
@@ -88,10 +89,10 @@ class Calls(QObject):
         self._approved: deque[tuple[Call, _Job, str]] = deque()  # a yes that came while something else ran
         self._call: Call | None = None  # the one being worked on
         self._asked: tuple[Call, _Job] | None = None  # the question on the card
-        self._armed = False  # the next line of the user answers it
-        self._agreed = False  # they said yes, but after other words
-        self._confirm: Call | None = None  # the model waits for the result
-        self._moved = False  # the user said something else since the question
+        self._number = 0  # ... which one: a new number each time the voice is to ask
+        self._moved = False  # the user said something else since: a yes counts when it was asked again
+        self._unsure = 0  # how often a yes to it could not be told for sure
+        self._confirm: list[Call] = []  # the model waits for the result
         self._news: tuple[Call, dict, str] | None = None  # what came of the last question, until the model knows
         self._push = False  # ... and it is told even when the model does not ask
         self._began = 0.0
@@ -105,6 +106,11 @@ class Calls(QObject):
     @property
     def asking(self) -> bool:
         return self._asked is not None
+
+    @property
+    def number(self) -> int:
+        """The question on the window, 0 when there is none."""
+        return self._number if self._asked is not None else 0
 
     @property
     def busy(self) -> bool:
@@ -122,6 +128,7 @@ class Calls(QObject):
         for call in list(self._waiting):
             if call.id in ids:
                 self._waiting.remove(call)
+        self._confirm = [call for call in self._confirm if call.id not in ids]
         if self._call is not None and self._call.id in ids:
             self._call.gone = True
 
@@ -136,7 +143,7 @@ class Calls(QObject):
             asked.reply(NOT_NOW)
         if self._call is not None:
             self._call.over = True
-        self._confirm = self._news = None
+        self._confirm, self._news = [], None
         self._push = False
         self._late.stop()
         self._slow.stop()
@@ -168,13 +175,8 @@ class Calls(QObject):
             self._refuse(call, "This call could not be read.")
             return
         if self._asked is not None and self._asked[1].request == request:
-            again = self._asked[1]
-            if self._agreed:  # the user's yes came first, and this is what the card shows
-                self._take_back()
-                self._run(call, again, "")
-            else:
-                self._asked = (call, again)
-                self._ask_model(call, again)
+            self._asked = (call, self._asked[1])
+            self._ask_model(call, self._asked[1])
             return
         try:
             self._prepare(call, request)
@@ -189,7 +191,7 @@ class Calls(QObject):
     def _answer(self, call: Call, result: dict) -> None:
         if not call.gone:
             call.reply(result)
-        elif call.tell is not None:
+        elif call.tell is not None and "result" in result:
             call.tell(result, "")
 
     def _done(self) -> None:
@@ -198,7 +200,7 @@ class Calls(QObject):
 
     def _log(self, call: Call, outcome: str) -> None:
         """As on Windows: which tool, how long and how it ended. Never the words in it."""
-        log.info("tool %s: %s in %.1f s", call.name if call.name in tools.NAMES else "unknown", outcome,
+        log.info("tool %s: %s in %.1f s", Plain(call.name if call.name in tools.NAMES else "unknown"), Plain(outcome),
                  time.monotonic() - self._began)
 
     # ------------------------------------------------------------------ getting it ready
@@ -304,7 +306,7 @@ class Calls(QObject):
         return StepResult(join(N_("Input sent"), own("Voxling cannot see what it did. Look at the app."), sep=". "), True, False)
 
     def _ready(self, call: Call, job: _Job) -> None:
-        if call.over:
+        if call.over or call.gone:  # nobody waits for it any more, and nothing has run
             self.window.marker.hide()
             self._done()
         elif tools.needs_yes(job.request, call.said):
@@ -321,23 +323,32 @@ class Calls(QObject):
                                    "this tool again. For several things together, use several_steps.")
                 return
             self._take_back()
-        self._asked = (call, job)
+        self._asked, self._unsure = (call, job), 0
         self._log(call, "asks")
         self.window._show_question(job.question, job.details, self._pressed, call.talks)
         if call.talks:
             self._ask_model(call, job)
 
-    def _ask_model(self, call: Call, job: _Job) -> None:
-        self._armed, self._agreed, self._moved = True, False, False
-        self._news = None
+    def _ask_model(self, call: Call, job: _Job, why: str = "") -> None:
+        """The voice is to ask the question, from the start. Only a yes after that counts (``LiveGuide._question_now``)."""
+        self._number += 1
+        self._moved = False
         self._expires.start(int(ASK_S * 1000))
-        self._answer(call, {"ok": False, "status": "needs_yes", "question": str(job.question), "details": str(job.details)})
-        self._done()
+        self.window._waits(True)
+        told = {"ok": False, "status": "needs_yes", "question": str(job.question), "details": str(job.details)}
+        if why:
+            told["error"] = why
+        if self._news is not None:  # what came of the question before this one
+            told["earlier_result"], self._news, self._push = self._news[1], None, False
+            self._late.stop()
+        self._answer(call, told)
+        if self._call is call:
+            self._done()
 
     def _take_back(self) -> Call | None:
         """Take the question off the window. Nothing runs."""
         asked, self._asked = self._asked, None
-        self._armed = self._agreed = self._moved = False
+        self._moved = False
         self._expires.stop()
         if asked is None:
             return None
@@ -347,24 +358,29 @@ class Calls(QObject):
             self._call = None
         return asked[0]
 
-    def heard(self, line: str, sure: bool = True) -> None:
-        """A whole line of the user's. ``sure`` False: it may be Voxling's own voice, which never agrees to anything."""
+    def heard(self, line: str, sure: bool = True, answers: str = "") -> None:
+        """A whole line of the user's. ``answers``: which question it can answer (``LiveGuide._question_now``): "7 asked"
+        when it began after the voice had asked question 7, "7" when that was only on the screen, "" when that is not known.
+        ``sure`` False: it may be Voxling's own voice.
+
+        A yes counts only for the very question the user had just heard to its end. A no may come sooner."""
         if self._asked is None:
             return
+        number, _, asked = answers.partition(" ")
+        if number and number != str(self._number):
+            return  # begun before this question: about something else, or the request itself, written down late
         kind = answer_kind(line, str(self._asked[1].question))
-        if kind == YES:
-            if sure and self._armed:
-                self._settle(True, "said")
-            elif sure:
-                self._agreed = self._moved = True
-        elif kind == NO:
+        if kind == NO:
             self._settle(False, "said")
-        elif kind == CHANGED:
+        elif not sure or not number:
+            return
+        elif asked and not self._moved and kind == YES:
+            self._settle(True, "said")
+        elif asked and not self._moved and kind == CHANGED:
             call = self._take_back()
             self._keep(call, {"ok": False, "status": "changed", "error": "Not run: the user wants it different. Call the "
                               "tool again with the change."})
-        elif sure:
-            self._armed = self._agreed = False
+        elif kind != YES:
             self._moved = True
 
     def _pressed(self, yes: bool) -> None:
@@ -378,7 +394,7 @@ class Calls(QObject):
     def _keep(self, call: Call, result: dict, how: str = "", push: bool = False) -> None:
         """What came of a question. ``push``: the model is told now; else it finds it when it calls ``confirm``."""
         self._news, self._push = (call, result, how), push
-        if push or self._confirm is not None:
+        if push or self._confirm:
             self._tell()
 
     def _settle(self, yes: bool, how: str) -> None:
@@ -407,7 +423,7 @@ class Calls(QObject):
             self._tell()  # an earlier result that still waited
         self.window._cancel.clear()
         self.window._show_working()
-        if not job.before():
+        if not job.before() or call.over:  # the folder was chosen after the conversation had ended
             self._ended(call, StepResult(N_("Cancelled"), False, False), how)
             return
         self._work(job.work, lambda value: self._ended(call, job.end(value), how),
@@ -435,15 +451,15 @@ class Calls(QObject):
     def _wants_result(self, call: Call) -> None:
         """The model's ``confirm``."""
         if self._news is not None:
-            self._confirm = call
+            self._confirm.append(call)
             self._tell()
-        elif self._agreed:
-            call.reply({"ok": False, "error": "The user said something else after the question. Call the tool once more with "
-                                              "exactly what they want now."})
         elif self._asked is not None:
-            call.reply({"ok": False, "status": "needs_yes", "error": "The user has not agreed yet. Nothing ran."})
+            self._unsure += 1
+            self._ask_model(call, self._asked[1], "Nothing ran: Voxling has heard no sure yes to this question. Ask it once more, as "
+                            "a whole question, and wait for the answer." + (
+                                " Tell them that they can also press Yes in the Voxling window." if self._unsure > 1 else ""))
         elif self._call is not None or self._approved:
-            self._confirm = call
+            self._confirm.append(call)
             self._slow.start(int(RUNNING_S * 1000))
         else:
             call.reply({"ok": False, "error": "Nothing waits for an answer. Its result was already told."})
@@ -451,20 +467,20 @@ class Calls(QObject):
     def _tell(self) -> None:
         news, self._news = self._news, None
         push, self._push = self._push, False
-        confirm, self._confirm = self._confirm, None
+        waiting, self._confirm = self._confirm, []
         self._late.stop()
         self._slow.stop()
         if news is None:
             return
         call, result, how = news
-        if confirm is not None:
+        for confirm in waiting:
             confirm.reply(result)
-        elif push and call.tell is not None:
+        if not waiting and push and call.tell is not None:
             call.tell(result, how)
 
     def _still_running(self) -> None:
-        confirm, self._confirm = self._confirm, None
-        if confirm is not None:
+        waiting, self._confirm = self._confirm, []
+        for confirm in waiting:
             confirm.reply({"ok": False, "status": "running", "result": "It is still running. Voxling tells you when it ends."})
 
     def _work(self, fn: Callable[[], object], then: Callable[[object], None], failed: Callable[[str], None]) -> None:

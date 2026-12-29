@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageB
 from ..core.text import N_, fmt, fmt_n, join, marked
 from ..ui.i18n import tr
 from .actions import MacActionError, match_action
+from .apps import match_app
 from .attachments import choose_image, take_photo
 from .browser import BrowserError, BrowserRequest, browser_request_targets, open_browser_tabs
 from .calendar_event import EventPlan
@@ -24,6 +25,7 @@ from .find import FindError, find_on_screen
 from .generate import ImageGenerationError, generate_image
 from .jobs import Plan, match_local, prepare_plan, run_step
 from .labels import own, shown
+from .logs import Plain
 from .mail import MailDraft
 from .options import Options
 from .pages import export_pages, page_urls
@@ -284,7 +286,7 @@ class Features:
     def _at_once(self, text, mode):
         """The same about words that are still being typed."""
         try:
-            found = match_action(text) if mode == "Local apps" else (
+            found = match_action(text) or match_app(text) if mode == "Local apps" else (
                 match_local(text, can_resume=self._browser_result is not None) if mode == "Assistant" else None)
         except (BrowserError, MacActionError):
             return False
@@ -296,7 +298,7 @@ class Features:
             self._local_task(lambda: run_step(step), self._acted, N_("Waiting for the app…"), partial=True)
 
     def _acted(self, result):
-        log.info("local command: %s", "ok" if result.verified else "ok, not checked" if result.ok else "failed")
+        log.info("local command: %s", Plain("ok" if result.verified else "ok, not checked" if result.ok else "failed"))
         self._say(N_("Done") if result.verified else N_("Check the app"), result.text)
 
     # ----------------------------------------------------------------------- jobs of several steps

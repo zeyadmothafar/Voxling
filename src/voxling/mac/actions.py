@@ -235,10 +235,14 @@ def perform_action(action: MacAction) -> str:
     raise MacActionError(failure)
 
 
-def is_open(action: MacAction, wait_s: float = 6.0) -> bool:
+def _bundle_id(action: MacAction) -> str | None:
+    return _SYSTEM_APPS[action][0] if action in _SYSTEM_APPS else _REGISTERED_APPS.get(action)
+
+
+def is_open(action, wait_s: float = 6.0) -> bool:
     """Whether the app is running now: macOS taking the request is no proof that it opened. A folder has no such
-    check. Runs on a worker."""
-    bundle_id = _SYSTEM_APPS[action][0] if action in _SYSTEM_APPS else _REGISTERED_APPS.get(action)
+    check. ``action`` can also be an installed app (``apps.InstalledApp``). Runs on a worker."""
+    bundle_id = getattr(action, "bundle_id", None) or _bundle_id(action)
     if bundle_id is None:
         return False
     try:
@@ -288,6 +292,8 @@ def _open_native(action: MacAction) -> bool:
     workspace = NSWorkspace.sharedWorkspace()
     if action in _SYSTEM_APPS or action in _REGISTERED_APPS:
         url = _app_url(workspace, action)
+        if url is None:
+            raise MacActionError(fmt("{name} is unavailable on this Mac.", name=action.value))
         return bool(url is not None and workspace.openURL_(url))
 
     from Foundation import (

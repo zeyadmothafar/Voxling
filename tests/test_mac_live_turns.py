@@ -506,3 +506,63 @@ def test_a_call_waits_for_the_words_it_answers(talk, monkeypatch):
 
 def test_the_quiet_limit_is_two_minutes():
     assert live.SILENCE_S == 120
+
+
+def test_a_call_waits_for_words_that_have_not_begun_to_come(talk, monkeypatch):
+    calls, order = [], []
+    with_tools(monkeypatch, calls)
+
+    async def steps(h, guide):
+        emit = guide._on_event
+        guide._on_event = lambda *event: (order.append(event[0]), emit(*event))
+        guide._on_call = lambda *call: order.append("call")
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("activity", active=False))
+        h.backend.push(FakeLiveBackend.tool_call("c1", "open_app", app="Notes"))
+        await settled(h)
+        assert "call" not in order
+        h.backend.push(said("Open Notes"))
+        await until(lambda: "call" in order)
+
+    talk(steps)
+    assert "final_input" in order[:order.index("call")]
+
+
+@pytest.mark.parametrize("after, counts", [(.0, False), (.12, True)])
+def test_a_line_counts_as_an_answer_a_moment_after_the_question_was_heard(talk, monkeypatch, after, counts):
+    """Until then a sound can be the end of Voxling's own voice: this Mac app has no echo cancellation yet."""
+    monkeypatch.setattr(live, "OWN_VOICE_S", .08)
+
+    async def steps(h, guide):
+        guide.wait_for_user(True, 7)
+        await asyncio.sleep(.01)
+        guide._open_calls["c1"] = True
+        guide._answer_call("c1", "new_note", {"ok": False, "status": "needs_yes"})
+        h.speaker.is_playing = True
+        for event in (reply("Shall I create a note?"), LiveEvent("audio", audio=b"one"), LiveEvent("turn_complete")):
+            h.backend.push(event)
+        await settled(h)
+        await asyncio.sleep(.06)
+        h.speaker.is_playing = False
+        await asyncio.sleep(after)
+        h.backend.push(LiveEvent("activity", active=True))
+        h.backend.push(LiveEvent("activity", active=False))
+        h.backend.push(said("okay"))
+        await until(lambda: [e for e in h.events if e[0] == "answers"])
+        assert ("answers", "7 asked" if counts else "7") in h.events
+
+    talk(steps)
+
+
+def test_a_failure_that_passes_ends_nothing_and_one_that_does_not_is_said(talk):
+    async def steps(h, guide):
+        h.backend.push(LiveEvent("error", text="It has trouble.", retryable=True))
+        await until(lambda: ("trouble", "It has trouble.") in h.events)
+        h.backend.push(reply("Here I am."))
+        await settled(h)
+        assert not [event for event in h.events if event[0] == "error"]
+        h.backend.push(LiveEvent("error", text="It is gone.", retryable=True))
+        h.backend.push(LiveEvent("closed"))
+        await until(lambda: ("error", "It is gone.") in h.events)
+
+    talk(steps)

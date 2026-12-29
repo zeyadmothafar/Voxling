@@ -115,3 +115,40 @@ def test_settings_fit_on_a_small_macbook(home, language):
         w.options.hide()
         i18n.set_language("en")
         away(w)
+
+
+def lines(home):
+    for handler in logging.getLogger("voxling").handlers:
+        handler.flush()
+    return logs.path().read_text("utf-8")
+
+
+def test_the_log_holds_no_text_that_may_be_somebodys_words(home):
+    """The lines come from code the Mac shares with Windows, so the Mac's file decides what it keeps."""
+    shared = logging.getLogger("voxling.brain.live.job_worker")
+    before = list(logging.getLogger("voxling").handlers)
+    logs.start()
+    try:
+        shared.warning("worker: the service said %s", "invalid_request_error 429: 'meet Sara at the clinic'")
+        shared.info("device %s, %d ms", "Sara's AirPods", 40)
+        try:
+            try:
+                raise ValueError("clinic at noon")
+            except ValueError as inner:
+                raise RuntimeError("Sara: rate_limit_exceeded") from inner
+        except RuntimeError:
+            shared.warning("it failed", exc_info=True)
+        text = lines(home)
+    finally:
+        for handler in [h for h in logging.getLogger("voxling").handlers if h not in before]:
+            logging.getLogger("voxling").removeHandler(handler)
+            handler.close()
+    assert "Sara" not in text and "clinic" not in text and "AirPods" not in text
+    assert "device [text], 40 ms" in text and "RuntimeError (rate_limit_exceeded)" in text and "ValueError (no code)" in text
+    assert "test_mac_logs.py" in text  # where it happened stays
+    assert "Sara" not in logs.diagnostics() and "clinic" not in logs.diagnostics()
+
+
+def test_what_the_service_answered_is_logged_by_its_codes():
+    assert logs.codes("Error 429 rate_limit_exceeded: the words 'my secret plan 2026'") == "429 rate_limit_exceeded"
+    assert logs.codes("nothing to see") == "no code"

@@ -22,6 +22,7 @@ from ..core.text import N_, fmt, fmt_n, join
 from ..core.types import ChatMessage, ProviderError
 from ..ui.first_run import GOOGLE_KEY_HINT, KEY_HELP
 from .actions import MacAction, MacActionError, is_open, match_action, one_line, perform_action
+from .apps import InstalledApp, match_app, open_installed
 from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
 from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
 from .mail import MailDraft, match_mail, perform_mail
@@ -37,7 +38,7 @@ _SEPARATOR = re.compile(r"\s*(?:[;；\n]|[,،]?\s+(?:and then|then|ثم|بعده
                         r"\s+(?:and|et|y|en)\s+(?=open |new |ouvre |abre |nouveau |nuevo |nieuw )|"
                         r"\s+و(?=افتح|أفتح))\s*", re.I)
 
-Step = MacAction | BrowserRequest | EventPlan | MailDraft
+Step = MacAction | InstalledApp | BrowserRequest | EventPlan | MailDraft
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,9 @@ def match_step(text: str, said: str = "") -> Step | None:
         step = match_browser_request(text)
     except BrowserError as exc:
         raise MacActionError(str(exc)) from None
-    return None if step is None or step.is_resume else step
+    if step is None:
+        return match_app(text)
+    return None if step.is_resume else step
 
 
 def match_local(text: str, *, can_resume: bool = False) -> Request | None:
@@ -104,7 +107,7 @@ def match_local(text: str, *, can_resume: bool = False) -> Request | None:
             raise
         return plan
     if browser is None:
-        return local_plan(text)
+        return match_app(text) or local_plan(text)
     if browser.is_resume and not can_resume and text.strip().casefold().rstrip(".!?") == "continue":
         return None  # with no tabs waiting, "continue" is only a word
     return browser
@@ -140,7 +143,7 @@ def run_step(step: Step) -> StepResult:
             return StepResult(perform_event(step), True, False)  # a draft: the user still has to save it
         if isinstance(step, MailDraft):
             return StepResult(perform_mail(step), True, False)  # a draft: the user still has to send it
-        text = perform_action(step)
+        text = open_installed(step) if isinstance(step, InstalledApp) else perform_action(step)
         if step.uses_automation:
             return StepResult(text, True, True)  # the app itself answered that it made it
         if is_open(step):
@@ -160,7 +163,7 @@ _RULE = f"""\
 You prepare a plan for Voxling on a Mac. Nothing runs from your answer: the user approves each step.
 Call propose with ALL steps of the request in order, then call finish with ok true. Every step is one command in one \
 of these forms, in English:
-- open X, where X is one of: {_APPS}
+- open X, where X is one of: {_APPS}; or another app the user named, by its own name in the Applications folder
 - new X, where X is one of: Word document, Excel workbook, PowerPoint presentation, Pages document, Numbers \
 spreadsheet, Keynote presentation, note (each is created empty)
 - open N new tabs in Safari

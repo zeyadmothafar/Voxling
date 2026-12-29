@@ -190,7 +190,7 @@ def test_rejects_missing_or_unexpected_apple_bundle(native, bundle_id):
     if bundle_id is not None:
         app_ids[path] = bundle_id
 
-    with pytest.raises(MacActionError, match=r"^Could not open Calculator\.$"):
+    with pytest.raises(MacActionError, match=r"^Calculator is unavailable on this Mac\.$"):
         perform_action(MacAction.CALCULATOR)
     assert workspace.opened_apps == []
 
@@ -255,7 +255,7 @@ def test_missing_app_does_not_start_automation(monkeypatch, native):
 
     with pytest.raises(MacActionError, match=r"Microsoft Word is unavailable"):
         perform_action(MacAction.NEW_WORD_DOCUMENT)
-    with pytest.raises(MacActionError, match=r"Could not open Microsoft Word"):
+    with pytest.raises(MacActionError, match=r"Microsoft Word is unavailable"):
         perform_action(MacAction.WORD)
 
 

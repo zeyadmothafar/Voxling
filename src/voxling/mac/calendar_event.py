@@ -270,6 +270,13 @@ def match_event(text: str, said: str = "") -> EventPlan | None:
     return make_event(subject, timing, destination, names, said or text)
 
 
+_AND = frozenset({"and", "et", "y", "e", "en", "و", "&"})
+
+
+def _names_in(text: str) -> set[str]:
+    return {word for each in re.split(r"[\s,;،؛]+", text.casefold()) if (word := each.strip(".!?؟:\"'“”«»()"))}
+
+
 def make_event(subject: str, timing: str, destination: str, names: str, said: str) -> EventPlan:
     """The draft of one event. ``timing``: a day and a time in words or as 2026-12-30 16:00. Every guest in ``names`` must
     stand in ``said``, the user's own words."""
@@ -280,6 +287,11 @@ def make_event(subject: str, timing: str, destination: str, names: str, said: st
         raise MacActionError(N_("Give one start time or one time range."))
     if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
         raise MacActionError(ONE_EVENT)
+    if names and destination == "apple":  # shown for the user to add: only what they said, and all of it to be seen
+        spoken = _names_in(said)
+        spoken |= {word[1:] for word in spoken if word[0] == "و"}  # "and" is written onto the name in Arabic
+        if any(unicodedata.category(c)[0] == "C" for c in names) or _names_in(names) - spoken - _AND:
+            raise MacActionError("guests must be names or addresses exactly as the user gave them. Ask who to invite.")
     guests = find_people(names, said) if names and destination != "apple" else ()
     invited = [address for _name, address in guests] or None
 

@@ -14,6 +14,7 @@ from ..core.types import Display, Frame, ProviderError
 from .capture import CaptureError, MacCapture
 from .guide import GUIDANCE_PROVIDERS, ask
 from .live import CAPTURE_S, LIVE_PROVIDERS
+from .logs import Plain, codes
 
 log = logging.getLogger("voxling.mac.work")
 
@@ -80,9 +81,9 @@ class Request(QThread):
         if self._guide is not None:
             self._guide.tell(result, how)
 
-    def wait_for_user(self, waits: bool) -> None:
+    def wait_for_user(self, waits: bool, question: int = 0) -> None:
         if self._guide is not None:
-            self._guide.wait_for_user(waits)
+            self._guide.wait_for_user(waits, question)
 
     def _result(self, call_id: str, result: dict) -> None:
         future = self._results.pop(call_id, None)
@@ -105,7 +106,7 @@ class Request(QThread):
             key = self._key.strip()
             if key:
                 message = message.replace(key, "[redacted]")
-            log.warning("the request failed: %s", message)
+            log.warning("the request failed: %s", Plain(f"{type(error).__name__} {codes(message)}"))
             self.update.emit("error", message)
         except TimeoutError:
             log.warning("no answer in time")

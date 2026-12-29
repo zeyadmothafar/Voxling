@@ -77,7 +77,7 @@ def parts_work() -> bool:
     from ..skills import summarize
     from ..voice.judge import make_judge
     from ..core import subscription
-    from . import logs, plan, summaries, tools
+    from . import apps, logs, plan, summaries, tools
     from .jobs import match_local
     from .trust import context
 
@@ -99,6 +99,9 @@ def parts_work() -> bool:
         return False
     # The assistant's tools, and the report a tester can copy.
     if tools.needs_yes(tools.read("open_app", {"app": "Notes"}, "")) or f"Mac preview {PREVIEW}" not in logs.diagnostics():
+        return False
+    if Path("/System/Applications").is_dir() and getattr(apps.find("Text Edit"), "bundle_id", "") != "com.apple.TextEdit":
+        print("The installed apps could not be read.")
         return False
     # A made-up plan: nothing is asked, and no key is read.
     store = type("NoKeys", (), {"get": lambda self, name: "vox_none" if name == plan.VOXLING else None})()

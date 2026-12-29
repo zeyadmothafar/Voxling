@@ -14,11 +14,11 @@ draft releases only.
 ### Changed
 
 - **Mac preview 3: ask in your own words, and Voxling does it.** Voice and typed requests
-  now open apps, folders and web pages, make new documents, prepare calendar events and
-  emails as drafts, summarize pages in Word, click a button, and do several steps in a
-  row, in all five languages. Opening something happens at once. Before anything else
-  Voxling asks, and you say "yes" or press the button. The conversation goes on either
-  way. What it cannot do on a Mac it says in one sentence.
+  now open any installed app by its name, folders and web pages, make new documents,
+  prepare calendar events and emails as drafts, summarize pages in Word, click a button,
+  and do several steps in a row, in all five languages. Opening something happens at once.
+  Before anything else Voxling asks, and you say "yes" or press the button. A spoken yes
+  counts only after the voice has asked that question. The conversation goes on either way. What it cannot do on a Mac it says in one sentence.
 - **Mac preview 3: the assistant remembers what you typed** until you clear the
   conversation, and its written answers show bold words, lists and code properly.
 - **Mac preview 3: a log file.** Settings has "Show log in Finder" and "Copy

@@ -475,3 +475,14 @@ def _fits(make, language):
     for item in (*w.examples, w.talk, w.share, w.mode, w.provider, w.pictures, w.keys, w.settings, w.documents, w.apps):
         if item.isVisible():
             assert item.width() >= item.sizeHint().width(), (language, item.text() if hasattr(item, "text") else item)
+
+
+@pytest.mark.parametrize("text", ["![!](x)[b](url)", "![a](https://example.com/p.png)", "![[a]](https://example.com/p.png)", "![a\\]](https://example.com/p.png)",
+                                  "[![a](b)](https://example.com/p.png)", "![r][1]\n\n[1]: https://example.com/p.png", "!\u200b[a](https://example.com/p)",
+                                  "![x\ny](https://example.com/p.png)"])
+def test_an_answer_never_fetches_a_picture(make, text):
+    w = make()
+    w.response.setMarkdown(f"Before {text} after")
+    words = w.response._reply.words
+    assert "<img" not in words.document().toHtml() and words.loadResource(2, "https://example.com/p.png") is None
+    assert "Before" in words.toPlainText() and "after" in words.toPlainText()

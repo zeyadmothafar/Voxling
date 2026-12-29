@@ -13,6 +13,33 @@ updated.
 
 ---
 
+## 2026-12-29: Mac preview 3, read by someone else before it was published
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tested with stand-ins on this PC. Not tried on a real Mac yet.
+Windows is unchanged.
+
+**Seen.** Nobody ran into these: they were found by reading the first commit of preview 3 (`ee530490`), and each has a test that fails on it.
+
+**Why and what changed.**
+- *Words from before the question could approve it.* A line was compared with the open question without asking when it was spoken, so the request
+  itself, written down late, or an "okay" while Voxling still worked was a yes. Now every question has a number, and `mac/live.py` notes at the
+  first sound of each line which question was open and whether the voice had asked it to the end. A yes counts for that question only, not over
+  the voice nor within 0.4 seconds after it, and not when the beginning was not heard. When unsure Voxling asks again. A no counts always.
+- *An old yes could run a later call.* It was kept "for the same call again". It is not kept any more.
+- *A site could open without a question though nobody named it.* One word of the address was enough. Now the whole address or host must be in the
+  user's last two lines, or it is the home page of one of eleven well-known sites in a list in `mac/tools.py`. The rest is asked about.
+- *After a passing failure of the service the window heard nothing more.* Such a failure is now a note, and an error only when it ends the talk.
+- *The assistant could click "Move to Trash", "OK" or "Allow".* `mac/tools.py` has its own list in five languages on top of the shared one. A
+  button that only says OK, yes or continue is refused always, since Voxling cannot tell what it agrees to.
+- *A result could get lost* when the service took back its `confirm`, sent two, or asked something new first. Each `confirm` gets the result, and
+  otherwise it is told or goes along with the next question. A call that was taken back before it ran does not run.
+- *Words could reach the log* inside an error, a provider's answer or the name of headphones. The Mac's file now leaves out every text that Mac
+  code did not mark as its own, and the message of every error.
+- *Smaller ones.* A folder chosen after the conversation ended started the summaries. Guests of an Apple Calendar draft were not compared with the
+  user's words. A sentence around OpenAI's tool call put the call on the screen instead of running it. One form of Markdown got a picture past the
+  filter; the view now loads nothing at all.
+
+---
+
 ## 2026-12-29: Mac preview 2 on a real Mac: the assistant explained instead of acting
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tested with stand-ins on this PC and on GitHub's Macs. Not tried on a
 real Mac yet.
@@ -36,9 +63,11 @@ the marks of Markdown. There was no log file.
 - `mac/tools.py`: 12 tools, and `confirm` in a conversation. A call becomes the same request as a typed command, through the same lists and
   checks, or it is refused with a reason. Names and addresses must stand in the user's own last lines. A click never goes to a button that
   sends, pays, deletes or signs in.
+- `mac/apps.py`: any installed app opens by its name, not only the 14 listed ones. The name is compared with the app bundles found in the
+  Mac's app folders, and the bundle that was found is opened after it is read once more. A path or a command is refused. Two apps that fit, or a
+  name that is only close, are asked about. A maker counts: "Google Calendar" does not open Apple's Calendar.
 - `mac/calls.py`: runs them one at a time and returns what really happened. Apps, folders, empty documents, and a page the user named open at
-  once. The rest waits for a yes by voice or button while the conversation goes on. The model cannot give the yes, an echo cannot, and a yes
-  after other words needs the question again.
+  once. The rest waits for a yes by voice or button while the conversation goes on. The model cannot give the yes, and an echo cannot.
 - `mac/live.py`: new instruction; an answer has a number, so it is written once; a line that repeats what Voxling is saying is left out; two
   minutes of quiet, not counted while an answer is due, a tool runs or a question waits.
 - `mac/guide.py`: typed requests use the same tools and the earlier turns. Exact commands still run without a key and without the network.

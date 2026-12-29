@@ -565,10 +565,21 @@ class Words(QTextEdit):
                 self._script(text)
                 self.document().setDefaultFont(self.font())
                 self.document().setMarkdown(_PICTURE.sub(r"\1", text), _MARKDOWN)
+                self._drop_pictures()
         elif text != self.toPlainText() or self._shown:
             self._shown = ""
             self._script(text)
             self.setPlainText(text)
+
+    def loadResource(self, _kind, _name):
+        """Nothing is fetched or read for an answer, whatever its Markdown asks for."""
+        return None
+
+    def _drop_pictures(self) -> None:
+        cursor = self.document().find("\ufffc")
+        while not cursor.isNull():
+            cursor.removeSelectedText()
+            cursor = self.document().find("\ufffc")
 
     def _script(self, text: str) -> None:
         arabic = any("\u0600" <= c <= "\u06ff" for c in text)

@@ -27,7 +27,7 @@ from ..core.types import ChatMessage, Frame, ProviderError
 from .jobs import _refusal
 from .plan import VOXLING, told, vendor
 from .screen_mask import HIDDEN_NOTE
-from .tools import TYPED_PROMPT, specs
+from .tools import NAMES, TYPED_PROMPT, specs
 
 
 GUIDANCE_PROVIDERS = {"gemini": "Gemini", "openai": "OpenAI", "voxling": "Voxling"}
@@ -238,14 +238,13 @@ class _OpenAITools:
 
 
 def _json_call(raw: str) -> dict | None:
-    """The tool call an answer is, when all of it is one."""
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
-    if not text.startswith("{"):
-        return None
-    try:
-        call = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
-        return None
-    return {"name": call["tool"], "args": call.get("args") if isinstance(call.get("args"), dict) else {}}
+    """The tool call in an answer, also when the model wrote a sentence around it. The checks and the user's yes come after."""
+    for found in re.finditer(r"\{(?=\s*\"(?:tool|args)\"\s*:)", raw):
+        try:
+            call, _ = json.JSONDecoder().raw_decode(raw, found.start())
+        except ValueError:
+            continue
+        if isinstance(call.get("tool"), str) and (
+                raw[:found.start()].strip() in ("", "```", "```json") or call["tool"] in NAMES and "args" in call):
+            return {"name": call["tool"], "args": call.get("args") if isinstance(call.get("args"), dict) else {}}
+    return None

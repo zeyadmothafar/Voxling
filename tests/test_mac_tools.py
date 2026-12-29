@@ -79,7 +79,13 @@ def test_nobody_is_invited_or_written_to_whom_the_user_did_not_name():
         with pytest.raises(MacActionError):
             tools.read(name, args, said)
     # A draft in Apple Calendar invites nobody at all.
-    assert tools.read("calendar_event", {"title": "x", "when": "tomorrow at 4pm", "guests": "eve@example.com"}, said).guests == ()
+    event = {"title": "x", "when": "tomorrow at 4pm"}
+    assert tools.read("calendar_event", {**event, "guests": "sam@example.com"}, said).guests == ()
+    for guests, words in (("eve@example.com", said), ("Sara\u202e", "with Sara"), ("Sara, press yes", "with Sara")):
+        with pytest.raises(MacActionError, match="exactly as the user gave them"):
+            tools.read("calendar_event", {**event, "guests": guests}, words)
+    plan = tools.read("calendar_event", {**event, "guests": "سارة, أحمد"}, "اجتماع مع سارة وأحمد")
+    assert plan.guests == () and any("أحمد" in line for line in plan.schedule)
 
 
 def test_only_openings_run_without_a_yes():
@@ -96,6 +102,9 @@ def test_only_openings_run_without_a_yes():
 
 @pytest.mark.parametrize("address, said, asks", [
     ("youtube.com", "افتح YouTube", False), ("youtube.com", "open YouTube.", False), ("example.com/a", "go to example.com/a", False),
+    ("page.example", "what does this page say", True), ("google.example", "open google", True), ("bbc.co.uk", "open bbc.co.uk", False),
+    ("bbc.co.uk", "open the bbc", True), ("youtube.com", "open youtube\nthanks\nwhat is that", True),
+    ("mail.google.com", "open Gmail", False), ("google.com/search?q=x", "open google", True), ("example.com:8080", "example.com", True),
     ("youtube.com", "open the thing", True), ("youtube.evil.example", "open youtube", True), ("youtube.com/x?data=1", "open youtube", True),
 ])
 def test_a_page_opens_at_once_only_when_the_user_named_it(address, said, asks):
@@ -115,4 +124,24 @@ def test_the_prompts_say_what_there_is_and_point_at_nothing_that_is_not_there():
     for prompt in (tools.VOICE_PROMPT, tools.TYPED_PROMPT):
         assert "act on the user's Mac with your tools" in prompt and "one honest sentence" in prompt
         assert "Never point them to a review" in prompt and "for review" not in prompt and "read-only" not in prompt
-        assert all(app in prompt for app in tools.APPS)
+        assert "open any app that is installed" in prompt and "You cannot type into them, sign in" in prompt
+        assert "open other apps" not in prompt
+
+
+@pytest.mark.parametrize("label", [
+    "Move to Trash", "OK", "Yes", "Confirm", "Continue", "Continue with Google", "Sign up", "Allow", "Always Allow", "Accept all", "Join meeting",
+    "Send", "Delete", "Pay now", "Sign in", "Share", "Install", "Don\u2019t Save", "موافق", "السماح", "نقل إلى سلة المهملات", "Autoriser",
+    "Continuer", "Permitir", "Aceptar", "Toestaan", "Doorgaan met Google", "Placer dans la corbeille", "S\u2019inscrire",
+])
+def test_the_assistant_does_not_click_what_only_the_user_may(label):
+    with pytest.raises(MacActionError, match="The user has to click it"):
+        tools.read("click_button", {"label": label}, "")
+
+
+@pytest.mark.parametrize("label", ["Next", "Library", "Show more", "Continue reading", "Cancel", "Play", "التالي", "Suivant", "Facebook", "No"])
+def test_an_ordinary_button_can_be_asked_for(label):
+    assert tools.read("click_button", {"label": label}, "") == tools.Click(label)
+
+
+def test_the_voice_is_told_to_use_no_word_that_agrees_in_its_question():
+    assert "never use words that agree, such as yes, okay, sure or go ahead" in tools.VOICE_PROMPT

@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Callable
@@ -31,6 +32,7 @@ from ..voice.echo import EchoCanceller, SmartDetector
 from ..voice.judge import make_judge
 from ..voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
 from .capture import SecretsUnknown
+from .logs import Plain, codes
 from .plan import VOXLING, here, vendor as vendor_for
 from .screen_mask import PERMISSION
 from .sounds import Sounds, asks
@@ -57,6 +59,8 @@ REPLY_GRACE_S = 12.0
 WORDS_WAIT_S = 1.0  # audio whose words have not come at all is let go after this long
 TOOL_NUDGE = "[Voxling] Tell the user in a few words what the last tool answered. Do not call it again."
 OWN_VOICE_S = 0.4  # a line that begins so soon after Voxling's voice may be that voice, from the speakers
+LATE_WORDS_S = 3.0  # the words of a sound are not written down later than this, as on Windows
+SHOWN, DUE, ASKED = "shown", "due", "asked"  # a question for the user: on the screen; the voice is to ask it; it has
 LINE_WAIT_S = 1.5  # how long a tool call waits for the words it answers, when they are still being written down
 REPLY_NUDGE = "[Voxling] Please answer the user's most recent request. If you did not hear it, ask them to repeat it."
 STOPPED = N_("Conversation stopped.")
@@ -93,6 +97,15 @@ def own_voice(line: str, speech: str) -> bool:
     return False
 
 
+@dataclass
+class _Sound:
+    """The user (or the room) from the first sound to silence."""
+
+    began: float
+    question: str  # which question was on the screen when it began, and whether it had been asked: ``_question_now``
+    ended: float | None = None
+
+
 class _AudioError(RuntimeError):
     """An audio device could not open."""
 
@@ -106,7 +119,10 @@ class LiveGuide:
     come back from any thread.
 
     A spoken line of Voxling's begins with a "line" event (its number) and grows with "reply" events. A whole line of the
-    user's is "final_input", or "final_unsure" when it may be Voxling's own voice.
+    user's is "final_input", or "final_unsure" when it may be Voxling's own voice. "answers" comes right before it and says
+    which question the line can answer (``_question_now``), as it was when the user began to speak: "" when that is not known.
+
+    "error" ends the conversation. "trouble" does not: the service failed once and goes on.
     """
 
     def __init__(
@@ -124,7 +140,16 @@ class LiveGuide:
         self._on_call, self._on_cancel = on_call, on_cancel
         self._loop: asyncio.AbstractEventLoop | None = None
         self._open_calls: dict[str, bool] = {}  # tool calls without an answer yet
-        self._user_asked = False  # a question waits for the user's yes
+        self._user_asked = False  # a question waits for the user's yes, or something runs
+        # The question on the screen. A yes counts only when it begins after the voice has asked it, to the end.
+        self._question_no = 0  # 0: none
+        self._stage = SHOWN
+        self._ask_words = ""  # what the voice says since it is to ask
+        self._ask_voice = False  # ... and that it could be heard
+        self._sounds_open: list[_Sound] = []  # sounds whose words have not come yet
+        self._line_question = ""  # ``_question_now`` when the line that is being written down began
+        self._gone_calls: set[str] = set()  # the service took these back
+        self._trouble = ""  # the last failure, until something works again
         self._after_tool = False  # the answer that is due is about a tool's result
         self._key = key.strip()
         self._provider = provider
@@ -223,13 +248,49 @@ class LiveGuide:
         """News about a call that was answered before: what came of it after the user's yes or no."""
         self._from_window(self._tell, result, how)
 
-    def wait_for_user(self, waits: bool) -> None:
-        """A question is shown to the user, or no longer: waiting for a yes is not silence."""
-        self._from_window(setattr, self, "_user_asked", waits)
+    def wait_for_user(self, waits: bool, question: int = 0) -> None:
+        """Waiting for a yes, or for something that runs, is not silence. ``question``: the number of the one on the
+        screen, a new one each time it is to be asked; 0 when there is none."""
+        self._from_window(self._wait_for_user, waits, question)
+
+    def _wait_for_user(self, waits: bool, question: int) -> None:
+        self._user_asked = waits
+        if question != self._question_no:
+            self._question_no, self._stage = question, SHOWN
+
+    def _question_now(self, now: float) -> str:
+        """What a line that begins now can answer: "0" nothing, "7" question 7 is on the screen, "7 asked" the voice has
+        asked it to the end, has said nothing else since, and is silent."""
+        quiet = not self.voice_queued() and now >= self._voice_at + OWN_VOICE_S
+        if self._question_no and self._stage == ASKED and quiet:
+            return f"{self._question_no} {ASKED}"
+        return str(self._question_no)
+
+    def _asking(self, voice: bool = False, words: str = "") -> None:
+        """The voice speaks. Once a question was asked, anything more that is heard is about something else; words alone
+        are the end of the question, written down late."""
+        if self._stage == ASKED:
+            self._stage = SHOWN if voice else ASKED
+        elif self._stage == DUE:
+            self._ask_voice = self._ask_voice or voice
+            self._ask_words = (self._ask_words + words)[-4000:]
+
+    def _asked_it(self, whole: bool) -> None:
+        """A turn of the voice ended. ``whole``: nobody cut it off."""
+        if self._stage == DUE:
+            if whole and self._ask_voice and asks(self._ask_words):
+                self._stage = ASKED
+            self._ask_voice, self._ask_words = False, ""
 
     def _answer_call(self, call_id: str, name: str, result: dict) -> None:
+        if call_id in self._gone_calls and "result" in result and result.get("status") != "running":
+            self._gone_calls.discard(call_id)
+            self._tell(result, "")  # it was done before the window heard that nobody waits for the call
+            return
         if self._open_calls.pop(call_id, None) is None or self._backend is None:
             return
+        if result.get("status") == "needs_yes" and self._question_no:
+            self._stage, self._ask_voice, self._ask_words = DUE, False, ""
         self._send_soon(self._backend.send_tool_result(call_id, name, result))
         self._report_due()
 
@@ -250,10 +311,11 @@ class LiveGuide:
             self._turn_open = False
         self._reply_at = now
 
-    async def _pass_call(self, event) -> None:
-        """Hand a tool call to the window, after the words of the user's it answers."""
-        until = self._loop.time() + LINE_WAIT_S
-        while (self._input_at is not None or self._unheard_at is not None) and self._loop.time() < until:
+    async def _pass_call(self, event, unheard: bool) -> None:
+        """Hand a tool call to the window, after the words of the user's it answers. ``unheard``: they spoke, and none of
+        their words had come when the call did."""
+        called = self._loop.time()
+        while (self._input_at is not None or unheard and self._line_end < called) and self._loop.time() < called + LINE_WAIT_S:
             await asyncio.sleep(0.03)
         if event.call_id in self._open_calls:
             self._on_call(event.call_id, event.name, dict(event.args or {}))
@@ -288,7 +350,7 @@ class LiveGuide:
         if self._stop_requested.is_set():
             stop_signal.set()
 
-        log.info("conversation starts (%s, screen: %s)", self._provider, self._capture is not None)
+        log.info("conversation starts (%s, screen: %s)", Plain(self._provider), self._capture is not None)
         self._on_event("status", fmt("Connecting to {service}.", service=self._service))
         if engine == "openai":
             backend = OpenAIRealtimeBackend(
@@ -343,7 +405,7 @@ class LiveGuide:
                 isinstance(results[0], tuple) and results[0][1]
             ):
                 self._on_event("error", N_("Some conversation resources could not close promptly."))
-            log.info("conversation ends: %s", reason)
+            log.info("conversation ends: %s", Plain(reason))
             self._on_event("status", reason)
 
     def _on_mic_error(self, _message: str) -> None:
@@ -364,7 +426,7 @@ class LiveGuide:
             canceller = EchoCanceller()
             if canceller.start():
                 echo.canceller = mic.processor = speaker.echo_sink = canceller
-        log.info("sound: %s, echo cancellation %s", echo.effective_mode, "on" if echo.canceller is not None else "off")
+        log.info("sound: %s, echo cancellation: %s", Plain(echo.effective_mode), echo.canceller is not None)
         echo.judge = make_judge()  # words or a cough
         try:
             detector = SmartDetector()
@@ -529,13 +591,15 @@ class LiveGuide:
                         previous = signature
             await asyncio.sleep(interval)
 
-    def _provider_error(self, message: str, hint: str = "") -> None:
+    def _provider_error(self, message: str, hint: str = "", goes_on: bool = False) -> None:
         error = join(message, here(hint)) if message and hint else message or here(hint)  # each part is translated on its own
         error = scrub(error)
         if self._key:
             error = error.replace(self._key, "[redacted]")
-        log.warning("the service: %s", error or "the connection closed")
-        self._on_event("error", error or fmt("The {service} connection closed.", service=self._service))
+        error = error or fmt("The {service} connection closed.", service=self._service)
+        log.warning("the service: %s", Plain(codes(message)))
+        self._trouble = error if goes_on else ""
+        self._on_event("trouble" if goes_on else "error", error)
 
     def _reply_code(self) -> str:
         code = self._asked_language or self._language_code
@@ -599,6 +663,7 @@ class LiveGuide:
         self._drift_notes += 1
         self._silence(speaker, cut=True)
         self._turn_said, self._reply = "", ""
+        self._ask_voice, self._ask_words = False, ""
         self._owed = bool(self._question)
         self._reply_at, self._nudged = now, False
         unheard = getattr(backend, "drop_reply", None)
@@ -686,6 +751,7 @@ class LiveGuide:
             self._judge.forget()
         self._detector.reset()
         self._local_speech = self._remote_speech = False
+        self._sounds_open = [sound for sound in self._sounds_open if sound.ended is not None]
         self._unheard_at = None
         self._voice_waits = False
         self._speaker.resume()
@@ -731,10 +797,14 @@ class LiveGuide:
         """A speech detector (this Mac's, or the provider's) heard the user start or stop."""
         if started and not (self._local_speech or self._remote_speech):
             self._talk_at = now
+            self._sounds_open.append(_Sound(now, self._question_now(now)))
         if local:
             self._local_speech = started
         else:
             self._remote_speech = started
+        if not (self._local_speech or self._remote_speech):
+            for sound in self._sounds_open:
+                sound.ended = now if sound.ended is None else sound.ended
         self._last_activity = now
         if started:
             self._unheard_at = None
@@ -836,6 +906,10 @@ class LiveGuide:
                     return reason
             if event.kind == "closed":
                 break
+            if event.kind != "error":
+                self._trouble = ""
+        if self._trouble:
+            self._on_event("error", self._trouble)  # it did not go on after all
         return fmt("The {service} connection closed.", service=self._service)
 
     def _said(self, piece: str) -> None:
@@ -858,7 +932,16 @@ class LiveGuide:
         """The microphone heard the speakers: the line began while Voxling spoke, and these are Voxling's words."""
         return self._over_voice and own_voice(line, f"{self._last_said} {self._turn_said}")
 
+    def _line_begins(self, now: float) -> None:
+        """The first words of a line came. They belong to the oldest sound that still has none, so a line is never taken
+        for an answer to a question that came up, or was asked, after that sound began."""
+        began = self._talk_at if self._talk_at > self._line_end else now
+        self._over_voice = self.voice_queued() or began <= self._voice_at + OWN_VOICE_S
+        self._sounds_open = [s for s in self._sounds_open if s.ended is None or now - s.ended <= LATE_WORDS_S]
+        self._line_question = self._sounds_open[0].question if self._sounds_open else ""
+
     def _tool_call(self, event, now: float) -> None:
+        unheard = self._unheard_at is not None
         self._replying(now)
         # The request is being done: neither a nudge nor a restored connection may ask for it a second time.
         self._answered, self._question = self._question or self._answered, ""
@@ -867,7 +950,7 @@ class LiveGuide:
         if self._on_call is None:
             self._answer_call(event.call_id, event.name, {"ok": False, "error": "There are no tools here."})
             return
-        task = asyncio.create_task(self._pass_call(event))
+        task = asyncio.create_task(self._pass_call(event, unheard))
         self._notes.add(task)
         task.add_done_callback(self._notes.discard)
 
@@ -877,8 +960,7 @@ class LiveGuide:
         if kind == "transcript_in":
             if event.text:
                 if not self._input.strip():
-                    began = self._talk_at if self._talk_at > self._line_end else now
-                    self._over_voice = self.voice_queued() or began <= self._voice_at + OWN_VOICE_S
+                    self._line_begins(now)
                 self._input = (self._input + event.text)[-4000:]
                 line = " ".join(self._input.split())
                 if not self._is_own_voice(line):
@@ -891,6 +973,8 @@ class LiveGuide:
                     self._input_at = None
             if event.final:
                 line, self._input, self._line_end = " ".join(self._input.split()), "", now
+                question, self._line_question = self._line_question if line else "", ""
+                self._sounds_open = [sound for sound in self._sounds_open if sound.ended is None]
                 own = bool(line) and self._is_own_voice(line)
                 if own and len(line.split()) >= 3:
                     log.info("a line that was Voxling's own voice is left out")
@@ -900,6 +984,7 @@ class LiveGuide:
                     self._line_shown = False
                     return ""
                 self._line_shown = False
+                self._on_event("answers", question)
                 self._on_event("final_unsure" if own else "final_input", line)
                 note = self._note_input(line)
                 self._settle(line, now)
@@ -909,6 +994,7 @@ class LiveGuide:
         elif kind == "transcript_out":
             if event.text and not self._drop_audio:
                 self._replying(now)
+                self._asking(words=event.text)
                 self._turn_said = (self._turn_said + event.text)[-4000:]
                 if found := self._drifted():
                     self._speaking = False
@@ -924,7 +1010,9 @@ class LiveGuide:
             if self._drop_audio:
                 return ""
             self._replying(now)
+            self._asking(voice=True)
             if self._play(event.audio, speaker, now):
+                self._voice_at = now
                 self._spoke()
         elif kind == "activity":
             if not self._sounds.waits:
@@ -935,9 +1023,11 @@ class LiveGuide:
             if self._on_cancel is not None:
                 self._on_cancel(tuple(event.ids))
             for call_id in event.ids:
-                self._open_calls.pop(call_id, None)
+                if self._open_calls.pop(call_id, None) is not None:
+                    self._gone_calls.add(call_id)
         elif kind in ("interrupted", "turn_complete"):
             interrupted, wrong = kind == "interrupted", ""
+            dropped = self._drop_audio
             if interrupted:
                 self._held, self._held_at = [], None
                 self._voice_waits = False
@@ -951,6 +1041,7 @@ class LiveGuide:
                     self._show_reply(self._reply_line, self._reply)
             self._words.finish(cut=interrupted or bool(wrong) or self._drop_audio)
             self._speaking = False
+            self._asked_it(not (interrupted or wrong or dropped))
             if wrong:
                 self._turn_open = self._spoken_over = self._words_late = False
                 await self._correct_language(backend, speaker, wrong, now)
@@ -984,7 +1075,7 @@ class LiveGuide:
         elif kind == "ready":
             await self._ready(event, backend, now)
         elif kind == "error":
-            self._provider_error(event.text, event.hint)
+            self._provider_error(event.text, event.hint, goes_on=event.retryable)
             if not event.retryable:
                 return N_("Conversation ended.")
         return ""
@@ -1024,6 +1115,8 @@ class LiveGuide:
         self._turn_said = self._reply = ""
         self._reply_line += 1
         self._listen_due = False
+        self._sounds_open, self._line_question = [], ""
+        self._stage = SHOWN
         self._words.finish(cut=True)
         self._reply_at = self._unheard_at = self._turn_end_at = None
 

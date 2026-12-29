@@ -1,18 +1,23 @@
 """The log file of the Mac app, and the short report a tester can copy.
 
-The file is written by the rules of the Windows app (``voxling.app``): keys and tokens are scrubbed from every line, and what
-the user says or types is not logged. The report goes further and leaves out every text put into a line.
+Keys and tokens are scrubbed from every line, as on Windows. The Mac's file is stricter in one way: a text that is put into a
+line or stands in an error (a provider's answer, the name of somebody's headphones) is left out, because this app shares its
+logging code with the Windows app and cannot promise that none of them holds the user's words. Only numbers, error codes and
+what Mac code marks as its own wording (``Plain``) are kept.
 """
 from __future__ import annotations
 
 import collections
+import copy
 import logging
 import logging.handlers
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import threading
+import traceback
 
 from .. import __version__
 from ..core.private import PrivateLogFormatter
@@ -28,6 +33,55 @@ def path() -> Path:
     return Path.home() / "Library" / "Logs" / "Voxling" / "voxling.log"
 
 
+class Plain(str):
+    """Voxling's own wording, or codes: fit for the log. Never what somebody said, typed or named, or a provider's text."""
+
+
+_CODES = re.compile(r"(?<![\w.])(?:[45]\d\d|10[01]\d|[a-z]{2,}(?:_[a-z]{2,})+)(?![\w.])")
+
+
+def codes(text: object) -> str:
+    """What helps to find a fault in a provider's answer, without its words: 429, 1008, rate_limit_exceeded."""
+    return " ".join(dict.fromkeys(_CODES.findall(str(text))[:6])) or "no code"
+
+
+def _arg(value: object) -> object:
+    if isinstance(value, (bool, int, float, Plain)) or value is None:
+        return value
+    if isinstance(value, BaseException):
+        return f"[{type(value).__name__}: {codes(value)}]"
+    return "[text]"
+
+
+def _bare(record: logging.LogRecord) -> tuple[str, tuple]:
+    args = record.args if isinstance(record.args, tuple) else (record.args,) if record.args else ()
+    return str(record.msg), tuple(map(_arg, args))
+
+
+class LogFormatter(PrivateLogFormatter):
+    """A line without the texts put into it, and an error by its kind and its place in the code."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        record = copy.copy(record)
+        record.msg, record.args = _bare(record)
+        record.exc_text = None
+        try:
+            record.getMessage()
+        except (TypeError, ValueError, KeyError):  # a line that wants a number where a text stood
+            record.args = ()
+        return super().format(record)
+
+    def formatException(self, ei) -> str:
+        lines, error, seen = [], ei[1], set()
+        while error is not None and id(error) not in seen and len(seen) < 5:
+            seen.add(id(error))
+            where = traceback.extract_tb(error.__traceback__)
+            lines.append("\n".join([f"{type(error).__name__} ({codes(error)})",
+                                    *(f"  {Path(at.filename).name}:{at.lineno} in {at.name}" for at in where[-15:])]))
+            error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+        return "\nafter ".join(lines) or "no error"
+
+
 class _Recent(logging.Handler):
     """The last problems, as their fixed wording and numbers."""
 
@@ -37,10 +91,9 @@ class _Recent(logging.Handler):
         self._when = logging.Formatter()
 
     def emit(self, record: logging.LogRecord) -> None:
-        text = str(record.msg)
-        args = record.args if isinstance(record.args, tuple) else (record.args,) if record.args else ()
+        text, args = _bare(record)
         try:
-            text = text % tuple(a if isinstance(a, (int, float)) else "[text]" for a in args) if args else text
+            text = text % args if args else text
         except (TypeError, ValueError, KeyError):
             pass
         if record.exc_info and record.exc_info[0] is not None:
@@ -62,10 +115,11 @@ def start() -> None:
     except OSError:
         pass
     else:
-        file.setFormatter(PrivateLogFormatter(_FORMAT))
+        file.setFormatter(LogFormatter(_FORMAT))
         root.addHandler(file)
     _watch_errors()
-    log.info("Voxling %s, Mac preview %d, macOS %s, %s", __version__, PREVIEW, platform.mac_ver()[0] or "?", platform.machine())
+    log.info("Voxling %s, Mac preview %d, macOS %s, %s", Plain(__version__), PREVIEW, Plain(platform.mac_ver()[0] or "?"),
+             Plain(platform.machine()))
 
 
 def _watch_errors() -> None:
@@ -78,7 +132,7 @@ def _watch_errors() -> None:
 
     def on_thread_error(args) -> None:
         if args.exc_type is not SystemExit:
-            log.error("unhandled error on thread %s", getattr(args.thread, "name", "?"),
+            log.error("unhandled error on a thread",
                       exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
     sys.excepthook = on_error

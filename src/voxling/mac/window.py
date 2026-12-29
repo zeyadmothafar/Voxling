@@ -28,6 +28,7 @@ from ..ui.first_run import GOOGLE_KEY_URL, key_problem, looks_like_key, may_be_s
 from ..ui.i18n import tr
 from . import PREVIEW
 from .actions import MacActionError, match_action
+from .apps import match_app
 from .browser import BrowserError
 from .calls import Call, Calls
 from .capture import MacCapture, request_screen_access, screen_allowed
@@ -556,6 +557,7 @@ class Window(QWidget, Features):
         self._status_said = N_("Ready")
         self._heard = self._reply = ""
         self._working = self._hearing = False
+        self._answers = ""
         self._troubled = False  # the last status is a problem
         self._keyless = False  # Keychain holds no key at all, as far as it was asked
         self._met = self._told_past = False
@@ -1198,7 +1200,7 @@ class Window(QWidget, Features):
         elif mode == "Plan a job":
             self._plan(text)
         elif mode == "Local apps":
-            action = match_action(text)
+            action = match_action(text) or match_app(text)
             if action is None:
                 self._say(N_("No matching app command"),
                           N_("Nothing was sent. Try “Open Calendar” or “New Excel workbook”."))
@@ -1289,7 +1291,7 @@ class Window(QWidget, Features):
         self._live = question is None
         self._cancel.clear()
         self._error = False
-        self._heard = self._reply = ""
+        self._heard = self._reply = self._answers = ""
         self._hearing = False
         if self._past_with != code:  # another service does not get what was said to this one
             self._past.clear()
@@ -1440,7 +1442,13 @@ class Window(QWidget, Features):
                 self._say(N_("Thinking"))
             if kind == "final_input" and text:
                 self._said.append(text)
-            self.calls.heard(text, kind == "final_input")
+            self.calls.heard(text, kind == "final_input", self._answers)
+            self._answers = ""
+        elif kind == "answers":
+            self._answers = text  # which question the next line can answer
+        elif kind == "trouble":  # the service failed once; the conversation goes on
+            self.response.set_waiting("")
+            self.response.note(self._explained(text))
         elif kind == "unheard":
             self.response.take_back()  # it was Voxling's own voice
             self._hearing = False
@@ -1499,7 +1507,7 @@ class Window(QWidget, Features):
 
     def _waits(self, value):
         if self.job is not None and not self._local:
-            self.job.wait_for_user(value)
+            self.job.wait_for_user(value, self.calls.number)
 
     def _show_question(self, text, details, then, talks):
         """Ask inside the conversation. The window goes on, and so does the voice."""
