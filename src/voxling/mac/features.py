@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+import logging
 from pathlib import Path
 import threading
 import unicodedata
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageB
 
 from ..core.text import N_, fmt, fmt_n, join, marked
 from ..ui.i18n import tr
-from .actions import MacActionError
+from .actions import MacActionError, match_action
 from .attachments import choose_image, take_photo
 from .browser import BrowserError, BrowserRequest, browser_request_targets, open_browser_tabs
 from .calendar_event import EventPlan
@@ -22,6 +23,7 @@ from .control import ControlError, NativeControl, request_accessibility
 from .find import FindError, find_on_screen
 from .generate import ImageGenerationError, generate_image
 from .jobs import Plan, match_local, prepare_plan, run_step
+from .labels import own, shown
 from .mail import MailDraft
 from .options import Options
 from .pages import export_pages, page_urls
@@ -32,6 +34,9 @@ from .shortcuts import GlobalShortcuts
 from .stories import Stories
 from .summaries import Summaries, context, make
 from .tasks import LocalTask
+from .tools import needs_yes
+
+log = logging.getLogger("voxling.mac.features")
 
 NAVIGATION = {
     "back": "back", "forward": "forward", "next field": "tab_next",
@@ -41,7 +46,7 @@ NAVIGATION = {
 
 # mode -> (what to type, what it does, the button, the note under it)
 MODES = {
-    N_("Assistant"): (N_("Type a question or local command"), "", "", ""),
+    N_("Assistant"): (own("Ask a question, or say what to do"), "", "", ""),
     N_("Practice"): (N_("Type an app command"), N_("Try “new Word document”. Nothing runs in Practice."), N_("Preview"),
                      N_("Offline rehearsal. No actions, provider requests or history.")),
     N_("Plan a job"): (N_("Describe a job of several steps"),
@@ -166,7 +171,7 @@ class Features:
         self.submit.setText(title)
         self.notice.setText(note)
         self.photo.setText(tr("Remove image") if self.attachment else tr("Attach photo"))
-        self.input.setPlaceholderText(tr(hint))
+        self.input.setPlaceholderText(shown(hint))
         if not self.job and not self._pending:
             self.share.setEnabled(assistant and self.attachment is None)
             self.snapshot.setEnabled(assistant and self.attachment is None)
@@ -258,7 +263,8 @@ class Features:
         elif isinstance(request, Plan):
             text = join(request.title, _numbered(request.details), N_("Nothing ran."), sep="\n\n")
         else:
-            text = fmt("Would run after approval: {title}.", title=request.title)
+            text = (fmt("Would run after approval: {title}.", title=request.title) if needs_yes(request) else
+                    own("Would run at once: {title}.", title=request.title))
         self._say(N_("Practice"), text)
 
     def _question(self, step):
@@ -271,12 +277,26 @@ class Features:
             return fmt("{title}?", title=step.title), _numbered(step.targets)
         return fmt("{title} on this Mac?", title=step.title), ""
 
+    def _runs_at_once(self, step):
+        """What only opens something runs without a question, as when the assistant is asked for it."""
+        return not needs_yes(step, self._said[-1] if self._said else "")
+
+    def _at_once(self, text, mode):
+        """The same about words that are still being typed."""
+        try:
+            found = match_action(text) if mode == "Local apps" else (
+                match_local(text, can_resume=self._browser_result is not None) if mode == "Assistant" else None)
+        except (BrowserError, MacActionError):
+            return False
+        return found is not None and not needs_yes(found, text)
+
     def _approve(self, step):
-        if self._confirm(N_("Local action"), *self._question(step)):
+        if self._runs_at_once(step) or self._confirm(N_("Local action"), *self._question(step)):
             self.input.clear()
             self._local_task(lambda: run_step(step), self._acted, N_("Waiting for the app…"), partial=True)
 
     def _acted(self, result):
+        log.info("local command: %s", "ok" if result.verified else "ok, not checked" if result.ok else "failed")
         self._say(N_("Done") if result.verified else N_("Check the app"), result.text)
 
     # ----------------------------------------------------------------------- jobs of several steps
@@ -499,7 +519,6 @@ class Features:
         self._local = True
         self._next = None
         self._result = then
-        self._review = self._proposal = None
         self.job = LocalTask(operation, partial=partial)
         self.job.result.connect(self._local_result)
         self.job.update.connect(self._event)
@@ -515,9 +534,9 @@ class Features:
     def _review_browser(self, request, *, text=None, lines=None):
         previous = self._browser_result if request.is_resume else None
         targets = browser_request_targets(request, previous)
-        if not self._confirm(N_("Review Safari tabs"), text or fmt("{title}?", title=request.title),
-                             _numbered(lines or targets),
-                             N_("Expand details to inspect the full list of destinations.")):
+        if not (self._runs_at_once(request) or self._confirm(
+                N_("Review Safari tabs"), text or fmt("{title}?", title=request.title), _numbered(lines or targets),
+                N_("Expand details to inspect the full list of destinations."))):
             return
         self._browser_result = None
         self.input.clear()

@@ -371,3 +371,138 @@ def test_stop_from_several_threads_ends_once(talk):
     h = talk(steps)
     assert h.events.count(("status", live.STOPPED)) == 1
     assert KEY not in str(h.events)
+
+
+# --------------------------------------------------------------------------- Voxling's own voice, tools and quiet
+
+
+@pytest.mark.parametrize("line, own", [
+    ("Shall I open the calendar now?", True), ("shall I open the calender now", True), ("the calendar now", True),
+    ("yes", False), ("open the calendar tomorrow and call it lunch", False), ("", False), ("نعم", False)])
+def test_what_counts_as_voxlings_own_words(line, own):
+    assert live.own_voice(line, "I can do that. Shall I open the calendar now?") is own
+
+
+def test_the_speakers_in_the_microphone_are_not_the_user(talk):
+    """The first Mac run: a question Voxling had just asked stood there as the user's words."""
+    async def steps(h, guide):
+        h.speaker.is_playing = True
+        h.backend.push(reply("Shall I open the calendar now?"))
+        h.backend.push(said("shall I open the calendar now"))
+        await settled(h)
+        h.speaker.is_playing = False
+        assert not [event for event in h.events if event[0] in ("heard", "final_input", "final_unsure")]
+        await asyncio.sleep(live.OWN_VOICE_S + .1)
+        h.backend.push(said("shall I open the calendar now"))  # well after it: somebody repeats the question
+        await until(lambda: ("final_input", "shall I open the calendar now") in h.events)
+
+    talk(steps)
+
+
+def test_other_words_over_the_voice_are_the_users(talk):
+    async def steps(h, guide):
+        h.speaker.is_playing = True
+        h.backend.push(reply("Shall I open the calendar now?"))
+        h.backend.push(said("no wait make it tomorrow"))
+        await until(lambda: ("final_input", "no wait make it tomorrow") in h.events)
+        h.speaker.is_playing = False
+
+    talk(steps)
+
+
+def test_each_spoken_line_begins_once(talk):
+    async def steps(h, guide):
+        for text in ("It is in the Dock.", "Anything else?"):
+            h.backend.push(LiveEvent("audio", audio=b"voice"))
+            h.backend.push(reply(text))
+            h.backend.push(LiveEvent("turn_complete"))
+            await until(lambda: any(event[0] == "reply" and event[1].endswith(text) for event in h.events))
+        lines = [event for event in h.events if event[0] == "line"]
+        assert len(lines) == len(set(lines)) == 2
+
+    talk(steps)
+
+
+def test_listening_is_said_once_the_voice_was_heard(talk):
+    async def steps(h, guide):
+        h.speaker.is_playing = True
+        h.backend.push(LiveEvent("audio", audio=b"voice"))
+        h.backend.push(reply("It is in the Dock."))
+        h.backend.push(LiveEvent("turn_complete"))
+        await settled(h)
+        before = h.events.count(("status", "Listening…"))
+        await asyncio.sleep(.1)
+        assert h.events.count(("status", "Listening…")) == before == 1
+        h.speaker.is_playing = False
+        await until(lambda: h.events.count(("status", "Listening…")) == 2)
+
+    talk(steps)
+
+
+def with_tools(monkeypatch, guide_events):
+    made = Harness.guide
+
+    def build(self, **kwargs):
+        guide = made(self, **kwargs)
+        guide._on_call = lambda *call: guide_events.append(call)
+        return guide
+
+    monkeypatch.setattr(Harness, "guide", build)
+
+
+def test_a_tool_that_runs_and_a_question_that_waits_are_not_quiet(talk, monkeypatch):
+    monkeypatch.setattr(live, "SILENCE_S", .15)
+    calls = []
+    with_tools(monkeypatch, calls)
+
+    async def steps(h, guide):
+        h.backend.push(FakeLiveBackend.tool_call("c1", "open_app", app="Notes"))
+        await until(lambda: calls)
+        await asyncio.sleep(.3)
+        assert not guide._stop_requested.is_set() and not h.backend.texts  # no nudge while it runs
+        guide.wait_for_user(True)
+        guide.answer_call("c1", "open_app", {"ok": True})
+        h.backend.push(LiveEvent("transcript_out", text="Done."))
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(.35)
+        assert not guide._stop_requested.is_set()
+        guide.wait_for_user(False)
+        await until(lambda: h.events[-1][1].startswith("Conversation ended after a period of quiet"))
+
+    talk(steps)
+
+
+def test_a_result_nobody_speaks_about_is_asked_for_once(talk, monkeypatch):
+    calls = []
+    with_tools(monkeypatch, calls)
+
+    async def steps(h, guide):
+        h.backend.push(said("Open Notes"))
+        h.backend.push(FakeLiveBackend.tool_call("c1", "open_app", app="Notes"))
+        await until(lambda: calls)
+        guide.answer_call("c1", "open_app", {"ok": True})
+        await until(lambda: h.backend.texts)
+        assert h.backend.texts == [live.TOOL_NUDGE]  # and not the request again, which would run it twice
+
+    talk(steps)
+
+
+def test_a_call_waits_for_the_words_it_answers(talk, monkeypatch):
+    calls = []
+    with_tools(monkeypatch, calls)
+    order = []
+
+    async def steps(h, guide):
+        emit = guide._on_event
+        guide._on_event = lambda *event: (order.append(event[0]), emit(*event))
+        guide._on_call = lambda *call: order.append("call")
+        h.backend.push(said("Open Notes", final=False))
+        h.backend.push(FakeLiveBackend.tool_call("c1", "open_app", app="Notes"))
+        await until(lambda: "call" in order)
+
+    talk(steps)
+    assert "heard" in order[:order.index("call")]
+
+
+def test_the_quiet_limit_is_two_minutes():
+    assert live.SILENCE_S == 120

@@ -260,13 +260,6 @@ def match_event(text: str, said: str = "") -> EventPlan | None:
     if request["app"]:
         before = f"{before} in {request['app']}"
     subject, timing, destination, names = _extract(text[request.end():], before)
-    clocks = list(_CLOCK.finditer(timing))
-    if len(clocks) > 2 or (
-        len(clocks) == 2 and not _RANGE_JOIN.fullmatch(timing[clocks[0].end():clocks[1].start()])
-    ):
-        raise MacActionError(N_("Give one start time or one time range."))
-    if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
-        raise MacActionError(ONE_EVENT)
     if said:
         words = " ".join(said.casefold().split())
         spoken = set(_WORDS.findall(words))
@@ -274,7 +267,20 @@ def match_event(text: str, said: str = "") -> EventPlan | None:
             raise MacActionError("The title must be the user's own words.")
         if any(w not in spoken and w not in _SMALL_WORDS for w in _WORDS.findall(timing.casefold())):
             raise MacActionError("The day and the time must be the user's own words, copied.")
-    guests = find_people(names, said or text) if names and destination != "apple" else ()
+    return make_event(subject, timing, destination, names, said or text)
+
+
+def make_event(subject: str, timing: str, destination: str, names: str, said: str) -> EventPlan:
+    """The draft of one event. ``timing``: a day and a time in words or as 2026-12-30 16:00. Every guest in ``names`` must
+    stand in ``said``, the user's own words."""
+    clocks = list(_CLOCK.finditer(timing))
+    if len(clocks) > 2 or (
+        len(clocks) == 2 and not _RANGE_JOIN.fullmatch(timing[clocks[0].end():clocks[1].start()])
+    ):
+        raise MacActionError(N_("Give one start time or one time range."))
+    if _UNSUPPORTED.search(timing) or re.search(r"\b(?:with|at)\s+[\w.+-]+@", timing, re.I):
+        raise MacActionError(ONE_EVENT)
+    guests = find_people(names, said) if names and destination != "apple" else ()
     invited = [address for _name, address in guests] or None
 
     # Reuse the Windows skill's pure date/offset and link builders. Its launch, save and UI paths stay unused.

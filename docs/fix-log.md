@@ -13,6 +13,40 @@ updated.
 
 ---
 
+## 2026-12-29: Mac preview 2 on a real Mac: the assistant explained instead of acting
+Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tested with stand-ins on this PC and on GitHub's Macs. Not tried on a
+real Mac yet.
+
+**Seen.** On a MacBook with macOS 26 voice connected, but asked in ordinary words it said how to do things and named a review that was not
+there. Opening anything meant ending the voice. Every spoken answer stood in the window twice. A line of Voxling's own stood there as the
+user's. Voice ended itself several times, once in the middle of an exchange. Typed requests needed the exact words, had no memory, and showed
+the marks of Markdown. There was no log file.
+
+**Why.**
+- *Not acting.* The instruction said the assistant was read-only, and it had no tools. An action came only from a final line that was word for
+  word a typed command, and the button for it ended the voice.
+- *Twice.* The service says a turn is over when the last sound was sent, seconds before it has been heard. The window took that as the end of
+  the answer, so the words that were still being spoken began a second one.
+- *The wrong speaker.* No label was mixed up: the line came from the service's transcript of the microphone. The echo canceller is in the
+  Windows app only, so the Mac's microphone can hear its own speakers. That is the likely cause; it cannot be proved without a log.
+- *Quiet.* The limit was 60 seconds since the last word or sound. An answer that was due or a review that waited did not count as activity.
+- *Typed.* Each question went out alone, to a model without tools, and the answer was shown as plain text.
+
+**What changed.**
+- `mac/tools.py`: 12 tools, and `confirm` in a conversation. A call becomes the same request as a typed command, through the same lists and
+  checks, or it is refused with a reason. Names and addresses must stand in the user's own last lines. A click never goes to a button that
+  sends, pays, deletes or signs in.
+- `mac/calls.py`: runs them one at a time and returns what really happened. Apps, folders, empty documents, and a page the user named open at
+  once. The rest waits for a yes by voice or button while the conversation goes on. The model cannot give the yes, an echo cannot, and a yes
+  after other words needs the question again.
+- `mac/live.py`: new instruction; an answer has a number, so it is written once; a line that repeats what Voxling is saying is left out; two
+  minutes of quiet, not counted while an answer is due, a tool runs or a question waits.
+- `mac/guide.py`: typed requests use the same tools and the earlier turns. Exact commands still run without a key and without the network.
+- `mac/logs.py`: `~/Library/Logs/Voxling/voxling.log` with the rules of the Windows log, and the two buttons in Settings.
+
+**Left.** An echo canceller for the Mac: the package has no ready build for the app's Python there. Voice does not know what was typed before
+it, and the other way round.
+
 ## 2026-12-29: Two test jobs on GitHub's Macs were red: a covered browser and two Teams tests
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tests only. The tests are shared with Windows; the app is unchanged.
 

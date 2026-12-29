@@ -325,46 +325,6 @@ def test_plan_mode_needs_no_model_for_known_commands(panel, monkeypatch, ran, as
     assert ran == ["Open Notes", "Open Safari"]
 
 
-# --------------------------------------------------------------------------- a spoken yes
-
-
-def voice(panel, monkeypatch):
-    panel.job = SimpleNamespace(stopped=False, stop=lambda: setattr(panel.job, "stopped", True))
-    panel._live, panel._error = True, False
-    panel._heard = panel._reply = ""
-    monkeypatch.setattr(panel, "shutdown", lambda: None)
-
-
-@pytest.mark.parametrize("answer, ends", [("yes", True), ("Yes please.", True), ("نعم", True), ("oui", True), ("no", False),
-                                          ("yes but wait", False), ("what does it do?", False), ("okay so", False)])
-def test_only_a_plain_yes_opens_the_review(panel, monkeypatch, ran, answer, ends):
-    voice(panel, monkeypatch)
-    try:
-        panel._event("heard", "Open Notes")
-        panel._event("final_input", "Open Notes")
-        assert panel.voice_action.isVisible()
-        panel._event("reply", "I can offer that for review.")
-        panel._event("heard", answer)
-        panel._event("final_input", answer)
-        assert panel.job.stopped is ends and (panel._review is MacAction.NOTES) is ends
-        assert not ran  # the review dialog still has to be answered
-    finally:
-        panel.job = panel._review = None
-
-
-def test_a_yes_later_in_the_talk_is_no_answer(panel, monkeypatch):
-    voice(panel, monkeypatch)
-    try:
-        for line in ("Open Notes", "what is the weather like", "yes"):
-            panel._event("heard", line)
-            panel._event("final_input", line)
-        assert not panel.job.stopped
-        panel._event("reply", "Open Calculator")  # a model's words are never a request
-        assert panel._proposal is None
-    finally:
-        panel.job = None
-
-
 # --------------------------------------------------------------------------- documents, keys, settings, languages
 
 

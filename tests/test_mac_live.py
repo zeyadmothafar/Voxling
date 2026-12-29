@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import threading
 
 import pytest
@@ -86,6 +87,7 @@ def test_read_only_voice_turn_and_interruption(monkeypatch):
         assert callable(h.config.pop("connect"))  # tests/test_mac_voice_route.py
         assert h.config == {"api_key": KEY, "language": "fr-FR", "web_search": False}
         assert h.backend.tools == []
+        assert f"{datetime.now():%A %d %B %Y}" in h.backend.system  # "tomorrow" means nothing without it
         assert "Speak French for the whole conversation" in h.backend.system
         h.mic.feed(PCM)
         await until(lambda: h.backend.audio == [PCM])
@@ -105,7 +107,9 @@ def test_read_only_voice_turn_and_interruption(monkeypatch):
         assert ("reply", "Dans le menu.") in h.events
         assert h.speaker.played == [b"voice"]
         assert h.backend.frames == []
-        assert h.backend.tool_results == []
+        # Nobody here can run a tool, so nothing ran, and the model hears that.
+        await until(lambda: h.backend.tool_results)
+        assert h.backend.result("forged")["ok"] is False
         thread = threading.Thread(target=guide.stop)
         thread.start()
         await asyncio.wait_for(task, timeout=1)

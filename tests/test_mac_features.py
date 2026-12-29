@@ -61,15 +61,18 @@ def test_practice_does_not_use_keychain_or_launch_apps(panel, monkeypatch):
         assert panel.job is None
 
 
-def test_automation_runs_only_after_review(panel, monkeypatch):
+def test_a_note_is_saved_only_after_a_yes_and_an_empty_file_opens_at_once(panel, monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "perform_action", lambda a: calls.append(a.title) or "Created")
     monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.No)
-    submit(panel, "Assistant", "new Excel workbook")
+    submit(panel, "Assistant", "new note")
     assert not calls
     monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
-    submit(panel, "Assistant", "new Excel workbook")
+    submit(panel, "Assistant", "new note")
     assert len(calls) == 1 and panel.response.toPlainText() == "Created"
+    monkeypatch.setattr(window.Card, "exec", lambda *args: pytest.fail("an empty document is not asked about"))
+    submit(panel, "Assistant", "new Excel workbook")
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("change", ["same", "moved", "ocr", "cancelled", "takeover"])
@@ -131,6 +134,7 @@ def test_typed_provider_context_and_image_are_one_shot(panel, monkeypatch):
     assert not panel.share.isEnabled() and not panel.talk.isEnabled()
     submit(panel, "Assistant", "Explain this")
     assert sent[0][0:2] == ("fake-openai", None)
+    assert callable(sent[0][2].pop("use")) and sent[0][2].pop("past") == ()
     assert sent[0][2] == dict(provider="openai", language="Arabic", attachment=frame, context="Keep replies short")
     assert panel.attachment is None and panel.share.isEnabled() and panel.talk.isEnabled()
     assert not panel.options.include.isChecked()

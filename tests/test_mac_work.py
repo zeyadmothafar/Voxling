@@ -23,6 +23,7 @@ def test_typed_worker_passes_only_explicit_request_data(monkeypatch):
     )
     request.answer.connect(answers.append)
     request.run()
+    assert received[0][1].pop("past") == () and callable(received[0][1].pop("use"))
     assert received == [
         (("test-key", "What is this?", None),
          {"provider": "openai", "language": "ar", "context": "My preference", "attachment": ATTACHMENT})

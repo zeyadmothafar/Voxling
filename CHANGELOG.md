@@ -13,6 +13,16 @@ draft releases only.
 
 ### Changed
 
+- **Mac preview 3: ask in your own words, and Voxling does it.** Voice and typed requests
+  now open apps, folders and web pages, make new documents, prepare calendar events and
+  emails as drafts, summarize pages in Word, click a button, and do several steps in a
+  row, in all five languages. Opening something happens at once. Before anything else
+  Voxling asks, and you say "yes" or press the button. The conversation goes on either
+  way. What it cannot do on a Mac it says in one sentence.
+- **Mac preview 3: the assistant remembers what you typed** until you clear the
+  conversation, and its written answers show bold words, lists and code properly.
+- **Mac preview 3: a log file.** Settings has "Show log in Finder" and "Copy
+  diagnostics". Neither holds your keys, or what you say or type.
 - **Mac preview 2: a new window.** The first time, Voxling leads you through the key and
   the permissions. After that the window starts with talking, shows the questions and
   answers as a conversation, and asks for your Yes in a card of its own. When something
@@ -20,6 +30,10 @@ draft releases only.
 
 ### Fixed
 
+- **Mac preview 3: cleaner conversations.** A spoken answer is written once, not twice.
+  A line that is only Voxling's own voice from the speakers no longer shows as yours, and
+  it never counts as a "yes". Voice ends after two quiet minutes instead of one, and not
+  while an answer is due, something runs or a question waits for you.
 - **Mac preview 2: voice connects.** Voice did not start in the installed Mac app, with
   any key: "The connection to Voxling's service was lost." The app now brings the
   certificates that voice needs, as it already did for typed questions. A service that

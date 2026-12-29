@@ -77,7 +77,7 @@ def parts_work() -> bool:
     from ..skills import summarize
     from ..voice.judge import make_judge
     from ..core import subscription
-    from . import plan, summaries
+    from . import logs, plan, summaries, tools
     from .jobs import match_local
     from .trust import context
 
@@ -96,6 +96,9 @@ def parts_work() -> bool:
     event = match_local("schedule a meeting with sam@example.com tomorrow at 4pm in Google Calendar called Review")
     draft = match_local("email sam@example.com about lunch in Gmail")
     if not event.compose_url.endswith("add=sam@example.com") or "su=lunch" not in draft.url:
+        return False
+    # The assistant's tools, and the report a tester can copy.
+    if tools.needs_yes(tools.read("open_app", {"app": "Notes"}, "")) or f"Mac preview {PREVIEW}" not in logs.diagnostics():
         return False
     # A made-up plan: nothing is asked, and no key is read.
     store = type("NoKeys", (), {"get": lambda self, name: "vox_none" if name == plan.VOXLING else None})()
@@ -175,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.smoke_test:
         window = Window()
     else:
+        from . import logs
+
+        logs.start()  # not in the checks: they leave nothing behind
         from ..core.config import load_settings
 
         from ..core import service, subscription

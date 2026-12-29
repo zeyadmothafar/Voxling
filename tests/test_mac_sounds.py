@@ -239,7 +239,7 @@ def test_the_caption_shows_only_the_words_that_were_heard():
     guide = live.LiveGuide("k", lambda *event: shown.append(event))
     guide._show_words(0, "The Dock is here.", 8, False)
     guide._show_words(0, "The Dock is here.", 17, True)
-    assert shown == [("reply", "The Dock"), ("reply", "The Dock is here.")]
+    assert shown == [("line", "0"), ("reply", "The Dock"), ("reply", "The Dock is here.")]
     guide._show_words(-1, "", 0, True)  # it went wrong: whole sentences again
     assert not guide._words.follows
 

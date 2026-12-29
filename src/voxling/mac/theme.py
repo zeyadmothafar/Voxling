@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QEvent, QEventLoop, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTextOption,
+    QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTextDocument, QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea,
@@ -537,6 +538,10 @@ class Flow(QWidget):
         return super().event(event)
 
 
+_MARKDOWN = QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
+_PICTURE = re.compile(r"!\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?")
+
+
 class Words(QTextEdit):
     """Text to read, select and copy: as tall as it needs, each paragraph in the direction of its own language."""
 
@@ -550,15 +555,27 @@ class Words(QTextEdit):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.document().setDocumentMargin(0)
         self.viewport().setAutoFillBackground(False)
+        self._shown = ""  # the Markdown on show
 
-    def set_words(self, text: str) -> None:
-        if text != self.toPlainText():
-            arabic = any("\u0600" <= c <= "\u06ff" for c in text)
-            if bool(self.property("script")) != arabic:
-                self.setProperty("script", "arabic" if arabic else None)
-                self.style().unpolish(self)
-                self.style().polish(self)
+    def set_words(self, text: str, rich: bool = False) -> None:
+        """``rich``: Markdown, as a model writes it. No HTML, no pictures and nothing to click in it."""
+        if rich:
+            if text != self._shown:
+                self._shown = text
+                self._script(text)
+                self.document().setDefaultFont(self.font())
+                self.document().setMarkdown(_PICTURE.sub(r"\1", text), _MARKDOWN)
+        elif text != self.toPlainText() or self._shown:
+            self._shown = ""
+            self._script(text)
             self.setPlainText(text)
+
+    def _script(self, text: str) -> None:
+        arabic = any("\u0600" <= c <= "\u06ff" for c in text)
+        if bool(self.property("script")) != arabic:
+            self.setProperty("script", "arabic" if arabic else None)
+            self.style().unpolish(self)
+            self.style().polish(self)
 
     def fit(self, limit: int) -> int:
         """Take the width the text needs, at most ``limit``; returns it."""
@@ -616,6 +633,7 @@ class _Turn(QWidget):
         self.setObjectName("clear")
         self.kind = kind
         self.source, self.heading_source, self.said = "", "", False  # said: words of a person or a model, never translated
+        self.rich = False  # ... in Markdown
         self.actions: list[tuple[str, object]] = []
         whole = QVBoxLayout(self)
         whole.setContentsMargins(0, 0, 0, 0)
@@ -652,8 +670,8 @@ class _Turn(QWidget):
             whole.addWidget(self.frame, 0, side)
         self.retranslate()
 
-    def set(self, text: str, *, heading: str = "", said: bool = False) -> None:
-        self.source, self.heading_source, self.said = text, heading, said
+    def set(self, text: str, *, heading: str = "", said: bool = False, rich: bool = False) -> None:
+        self.source, self.heading_source, self.said, self.rich = text, heading, said, rich
         self.retranslate()
 
     def set_actions(self, actions) -> None:
@@ -666,7 +684,7 @@ class _Turn(QWidget):
 
     def retranslate(self) -> None:
         self.who.setText(shown(own("You")) if self.kind == "you" else "Voxling")
-        self.words.set_words(self.source if self.said else shown(self.source))
+        self.words.set_words(self.source if self.said else shown(self.source), self.rich)
         self.words.setVisible(bool(self.source))
         self.words.setAccessibleName(tr("Voxling response") if self.kind != "you" else self.who.text())
         self.heading.setText(shown(self.heading_source))
@@ -701,6 +719,7 @@ class Conversation(QScrollArea):
         self._turns: list[QWidget] = []
         self._reply: _Turn | None = None
         self._mine: _Turn | None = None
+        self._line: _Turn | None = None  # what Voxling is saying aloud
         self._waiting = label("", "note")
         self._waiting.hide()
         self.forget = button("", self.cleared.emit, kind="ghost")
@@ -746,7 +765,34 @@ class Conversation(QScrollArea):
         self._mine.set(text, said=True)
         self._fit(self._mine)
 
-    def say(self, text: str, *, heading: str = "", problem: bool = False, actions=(), said: bool = False) -> None:
+    def take_back(self) -> None:
+        """Those were not the user's words."""
+        if self._mine is not None:
+            self._drop(self._mine)
+            self._mine = None
+
+    def begin_line(self) -> None:
+        """Voxling begins to say something new."""
+        self._line = None
+
+    def speak(self, text: str) -> None:
+        """What Voxling has said of its line so far. The line stays one, also when the user speaks in between."""
+        if self._line is None or self._line not in self._turns:
+            self._reply = None
+            self.say(text, said=True)
+            self._line = self._reply
+        else:
+            self._line.set(text, said=True)
+            self._fit(self._line)
+
+    def note(self, text: str) -> None:
+        """What an approved request did, in Voxling's own words, apart from what the assistant says about it."""
+        self._reply = None
+        self.say(text)
+        self._reply = None
+
+    def say(self, text: str, *, heading: str = "", problem: bool = False, actions=(), said: bool = False,
+            rich: bool = False) -> None:
         kind = "problem" if problem else "voxling"
         if self._reply is not None and (self._reply.kind != kind or problem):
             if self._reply.kind == "problem":  # settled, or replaced by the newer one
@@ -755,7 +801,7 @@ class Conversation(QScrollArea):
         if self._reply is None:
             self._reply = _Turn(kind)
             self._add(self._reply)
-        self._reply.set(text, heading=heading, said=said)
+        self._reply.set(text, heading=heading, said=said, rich=rich)
         if actions:
             self._reply.set_actions(actions)
         self._fit(self._reply)
@@ -763,6 +809,10 @@ class Conversation(QScrollArea):
     def setPlainText(self, text: str) -> None:
         """Voxling's words exactly as they are: an answer, or something already translated."""
         self.say(text, said=True)
+
+    def setMarkdown(self, text: str) -> None:
+        """A model's written answer: bold words, lists and code as they are meant."""
+        self.say(text, said=True, rich=True)
 
     def toPlainText(self) -> str:
         return self._reply.words.toPlainText() if self._reply is not None else ""
@@ -789,7 +839,7 @@ class Conversation(QScrollArea):
     def reset(self) -> None:
         for item in list(self._turns):
             self._drop(item)
-        self._reply = self._mine = None
+        self._reply = self._mine = self._line = None
         self.set_waiting("")
 
     def _drop(self, item: QWidget) -> None:
@@ -836,6 +886,7 @@ class Card(QFrame):
         self.setObjectName("card")
         self._answer = QMessageBox.StandardButton.No
         self._loop: QEventLoop | None = None
+        self._then = None  # who gets the answer of a question that does not hold up the window
         form = QVBoxLayout(self)
         form.setContentsMargins(20, 18, 20, 16)
         form.setSpacing(10)
@@ -867,12 +918,13 @@ class Card(QFrame):
         form.addLayout(row)
         self.hide()
 
-    def ask(self, text: str, details: str = "") -> None:
-        """Both already in the window's language."""
+    def ask(self, text: str, details: str = "", *, talks: bool = False) -> None:
+        """Both already in the window's language. ``talks``: a conversation is on, where a spoken yes is one too."""
         self._text.setText(text)
         self._details.set_words(details)
         self._area.setVisible(bool(details))
-        self._note.setText(shown(own("Nothing happens until you click Yes.")))
+        self._note.setText(shown(own("Say “yes” or press the button. The conversation goes on.") if talks else
+                                 own("Nothing happens until you click Yes.")))
         self._no.setText(tr("No"))
         self._yes.setText(tr("Yes"))
         self.setAccessibleName(text)
@@ -905,6 +957,19 @@ class Card(QFrame):
         self.hide()
         return self._answer
 
+    def open(self, then) -> None:
+        """Show the question and go on; ``then(yes)`` gets the button that was pressed."""
+        self._then = then
+        self.show()
+        self._fit()
+        self._no.setFocus()
+
+    def take_back(self) -> None:
+        """Hide a question nobody has to answer any more."""
+        if self._then is not None:
+            self._then = None
+            self.hide()
+
     def _accept(self) -> None:
         self._close(QMessageBox.StandardButton.Yes)
 
@@ -915,6 +980,10 @@ class Card(QFrame):
         if self._loop is not None and self._loop.isRunning():
             self._answer = answer
             self._loop.quit()
+        elif self._then is not None:
+            then, self._then = self._then, None
+            self.hide()
+            then(answer == QMessageBox.StandardButton.Yes)
 
     def _fit(self) -> None:
         """The details as tall as they are, up to what the window has room for; then they scroll."""

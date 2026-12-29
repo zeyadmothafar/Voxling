@@ -8,7 +8,7 @@ from functools import partial
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 from ..core import frozen, spending
 from ..core.text import N_
 from ..ui.i18n import tr
+from . import logs
 from .control import ControlError, request_accessibility
 from .guide import MAX_CONTEXT_LENGTH
+from .labels import own, shown
 from .plan import VOXLING
 from .shortcuts import input_monitoring_allowed, request_input_monitoring
 
@@ -52,7 +54,7 @@ class Options(QDialog):
         self._change = window._save
         self._chosen = lambda: window.provider.currentData()
         put(self.setWindowTitle, N_("Voxling settings"))
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(640)  # wide enough that all of it fits on a 13-inch MacBook's screen
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
@@ -107,11 +109,12 @@ class Options(QDialog):
             N_("Accessibility is ready.") if request_accessibility() else
             N_("Allow Accessibility in System Settings, then try again.")))
         action(row, N_("Check Screen Recording"), window.request_capture)
-        note(N_("Say a name instead of an address in calendar and email drafts."))
         row = QHBoxLayout()
         layout.addLayout(row)
+        about = note(N_("Say a name instead of an address in calendar and email drafts."))
+        layout.removeWidget(about)
+        row.addWidget(about, 1)
         action(row, N_("Your people"), self._people)
-        row.addStretch()
         note(N_("Arabic voice dialect"))
         self.dialect = QComboBox()
         for code, title in DIALECTS.items():
@@ -171,7 +174,12 @@ class Options(QDialog):
         self.daily = limit(N_("Limits (USD)   Daily"), "spend_limit_day")
         self.monthly = limit(N_("Monthly"), "spend_limit_month")
         self.message = note("")
-        action(layout, N_("Open-source notices"), self._notices)
+        note(own("If something goes wrong, the log says what Voxling did. It never holds your keys or what you say or type."))
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        action(row, own("Show log in Finder"), lambda: logs.show_in_finder() or self.say(own("There is no log yet.")))
+        action(row, own("Copy diagnostics"), self._copy_diagnostics)
+        action(row, N_("Open-source notices"), self._notices)
         action(layout, N_("Done"), self.accept)
 
     def _notices(self):
@@ -189,6 +197,10 @@ class Options(QDialog):
         dialog.exec()
         dialog.deleteLater()
 
+    def _copy_diagnostics(self):
+        QGuiApplication.clipboard().setText(logs.diagnostics(str(self._chosen() or "")))
+        self.say(own("Copied. It holds versions, permissions and the last problems, and nothing you said or typed."))
+
     def _people(self):
         from .people import People
 
@@ -197,7 +209,7 @@ class Options(QDialog):
         dialog.deleteLater()
 
     def say(self, text):
-        self.message.setText(tr(text))
+        self.message.setText(shown(text))
 
     def showEvent(self, event):
         super().showEvent(event)

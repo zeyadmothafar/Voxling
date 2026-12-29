@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from tests.mac_window import away
 from voxling import __main__ as entry
@@ -102,22 +102,19 @@ def test_smoke_does_not_require_a_key_or_hardware(qt, monkeypatch):
     assert app.main(["--smoke-test"]) == 0
 
 
-def test_local_only_with_approval(panel, qt, monkeypatch):
+def test_an_app_opens_at_once_and_nothing_leaves_the_mac(panel, qt, monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "is_open", lambda action: True)
     panel.store = object()
     panel.examples[-1].click()
-    assert panel.asks.isVisible() and "asks for your Yes" in panel.asks.text() and panel.submit.accessibleName() == "Send"
+    assert not panel.asks.isVisible() and "stays on your Mac" in panel.notice.text()
     panel.share.setChecked(True)
     monkeypatch.setattr(jobs, "perform_action", lambda action: calls.append(action.title) or "Opened.")
-    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.No)
-    panel.submit.click()
-    assert not calls and panel.job is None and not panel.share.isChecked()
-    monkeypatch.setattr(window.Card, "exec", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(window.Card, "exec", lambda *args: pytest.fail("opening an app is not asked about"))
     panel.submit.click()
     wait_for(qt, lambda: panel.job is None)
     assert calls == ["Open Calculator"] and panel.response.toPlainText() == "Calculator is open."
-    assert panel.status.text() == "Done"
+    assert panel.status.text() == "Done" and not panel.share.isChecked()
 
 
 def test_cancelled_microphone_request_does_not_start_voice(panel, monkeypatch):
@@ -257,42 +254,3 @@ def test_single_turn_uses_shared_provider_and_disposes_client(monkeypatch):
     out = asyncio.run(guide.ask("fake-test-key", "Where?", Frame(b"jpeg", 100, 100, (0, 0, 100, 100))))
     assert out.text == "Use the menu." and out.point == (25, 50)
     assert events[-1] == "closed"
-
-
-
-@pytest.mark.parametrize("consent", [True, False])
-def test_voice_only_offers_final_user_commands_and_waits_for_approval(panel, qt, monkeypatch, consent):
-    from voxling.mac import live
-    stopped = threading.Event()
-    actions = []
-    def confirm(*args):
-        assert stopped.is_set() and panel.job is None
-        return QMessageBox.Yes if consent else QMessageBox.No
-    class Guide:
-        def __init__(self, **kwargs):
-            self.emit = kwargs["on_event"]
-        async def run(self):
-            for _ in range(400):
-                if stopped.is_set():
-                    return
-                await asyncio.sleep(.01)
-        def stop(self):
-            stopped.set()
-    monkeypatch.setattr(jobs, "perform_action", lambda action: actions.append(action.title) or "OK")
-    monkeypatch.setattr(jobs, "is_open", lambda action: True)
-    monkeypatch.setattr(window.Card, "exec", confirm)
-    monkeypatch.setattr(live, "LiveGuide", Guide)
-    monkeypatch.setattr(window, "microphone_status", lambda: "allowed")
-    panel.talk.click()
-    wait_for(qt, lambda: panel.job._cancel is not None)
-    panel._event("reply", "Open Notes")
-    panel._event("heard", "Open Notes")
-    assert not panel.voice_action.isVisible()
-    panel._event("final_input", "Open Notes")
-    assert panel.voice_action.isVisible() and not actions
-    panel._event("heard", "Actually, wait")
-    assert not panel.voice_action.isVisible()
-    panel._event("final_input", "Open Calculator")
-    panel.voice_action.click()
-    wait_for(qt, lambda: panel.job is None)
-    assert actions == (["Open Calculator"] if consent else [])

@@ -209,13 +209,14 @@ def test_both_sides_of_a_conversation_are_kept(make):
     w._busy(True)
     states = []
     for kind, text in (("status", "Listening…"), ("heard", "What is"), ("heard", "What is this?"),
-                       ("final_input", "What is this?"), ("status", "Speaking…"), ("reply", "A map"), ("reply", "A map."),
-                       ("status", "Listening…"), ("heard", "Thanks"), ("final_input", "Thanks"), ("reply", "You're welcome.")):
+                       ("final_input", "What is this?"), ("status", "Speaking…"), ("line", "0"), ("reply", "A map"),
+                       ("reply", "A map."), ("status", "Listening…"), ("heard", "Thanks"), ("final_input", "Thanks"), ("line", "1"),
+                       ("reply", "You're welcome.")):
         w._event(kind, text)
         states.append(w.face.state)
     turns = [(t.kind, t.words.toPlainText()) for t in w.response._turns]
     assert turns == [("you", "What is this?"), ("voxling", "A map."), ("you", "Thanks"), ("voxling", "You're welcome.")]
-    assert states[:6] == ["listening", "hearing", "hearing", "processing", "speaking", "speaking"]
+    assert states[:7] == ["listening", "hearing", "hearing", "processing", "speaking", "speaking", "speaking"]
     assert w.response.isVisible() and not w.hero.isVisible() and w.stop_button.isVisible() and not w.talk.isVisible()
     w.job = None
     w._busy(False)
@@ -233,13 +234,49 @@ def test_a_secret_typed_by_mistake_is_not_repeated(make, monkeypatch):
     assert w.job is None and "private" in w.status.text()
 
 
-def test_send_never_changes_and_a_command_says_that_voxling_asks(make):
+@pytest.mark.parametrize("between", [("status", "Listening…"), ("heard", "hm"), ("final_input", "hm")])
+def test_a_reply_is_written_once_whatever_comes_between_its_words(make, between):
+    """The first Mac run: every spoken answer stood there twice, once cut short."""
+    w = make()
+    w.job = SimpleNamespace(stopped=False, stop=lambda: None, wait=lambda: None, wait_for_user=lambda value: None)
+    w._live = True
+    for kind, text in (("heard", "Where is it?"), ("final_input", "Where is it?"), ("line", "0"), ("reply", "It is"), between,
+                       ("reply", "It is in the Dock.")):
+        w._event(kind, text)
+    assert [t.words.toPlainText() for t in w.response._turns if t.kind == "voxling"] == ["It is in the Dock."]
+    w.job = None
+
+
+def test_words_that_were_voxlings_own_voice_are_taken_back(make):
+    w = make()
+    w.job = SimpleNamespace(stopped=False, stop=lambda: None, wait=lambda: None)
+    w._live = True
+    for kind, text in (("line", "0"), ("reply", "Shall I open it now?"), ("heard", "Shall I"), ("unheard", "")):
+        w._event(kind, text)
+    assert [(t.kind, t.words.toPlainText()) for t in w.response._turns] == [("voxling", "Shall I open it now?")]
+    w.job = None
+
+
+def test_a_written_answer_shows_bold_words_lists_and_code(make):
+    w = make()
+    w.response.setMarkdown("Press **Save**:\n\n- one\n- `two`\n\n![x](file:///etc/hosts) <b>raw</b>")
+    text = w.response.toPlainText()
+    assert "Press Save:" in text and "**" not in text and "`" not in text and "- one" not in text and "<b>raw</b>" in text
+    words = w.response._reply.words
+    words.selectAll()
+    assert "font-weight" in words.toHtml() and "<img" not in words.toHtml()
+    w.response.setPlainText("5 * 3 * 2 = 30")  # plain again: nothing is read as Markdown
+    assert w.response.toPlainText() == "5 * 3 * 2 = 30"
+
+
+def test_send_never_changes_and_a_command_says_when_voxling_asks(make):
     w = make()
     names = set()
-    for text, local in (("", False), ("What is this?", False), ("Open Notes", True)):
+    for text, local, asks in (("", False, False), ("What is this?", False, False), ("Open Notes", True, False),
+                              ("New note", True, True)):
         w.input.setText(text)
         names.add((w.submit.text(), w.submit.accessibleName()))
-        assert w.asks.isVisible() is local and w.submit.isEnabled() is bool(text)
+        assert w.asks.isVisible() is asks and w.submit.isEnabled() is bool(text)
         assert (w.where.name == "lock") is local and ("stays on your Mac" in w.notice.text()) is local
     assert names == {("", "Send")}
 

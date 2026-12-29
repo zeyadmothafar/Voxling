@@ -2,7 +2,7 @@
 
 **Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.7 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
-**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display, on macOS 15 and macOS 26. It also knocks at Voxling's real voice service with a made-up key, without the certificates a build machine has, and must be told that the key is unknown. One person has tried the first preview on a real Mac ([what they found](#first-test-on-a-real-mac)). The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
+**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display, on macOS 15 and macOS 26. It also knocks at Voxling's real voice service with a made-up key, without the certificates a build machine has, and must be told that the key is unknown. One person has tried the first two previews on a real Mac ([what they found](#tests-on-a-real-mac)). Preview 3 has not been tried on one yet. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
 **Pictures of the screen cover passwords.** Voxling paints over password fields, password managers and banking apps before a picture of the main display or of a window goes anywhere, as on Windows. [What is covered and what is not](#what-is-covered-in-pictures-of-the-screen) has the details. GitHub's Macs check it with real windows and made-up passwords in Safari, Chrome and Edge. Nobody has used it in daily work yet, so still close sensitive content before you share the screen.
 
@@ -10,25 +10,25 @@
 
 | Windows ability | On the Mac | Notes |
 |---|---|---|
-| Typed questions, a photo, the camera, one window, the main display | Works | One request at a time. No conversation history is attached. |
-| Voice conversation (Gemini Live, OpenAI Realtime) | Works differently | You can talk, interrupt and share the display. The voice guide only explains: it has no tools and does nothing by itself. A command you say is offered for review. A plain "yes" right after that offer ends the voice and opens the review, and the review still asks before anything runs. |
-| A permission question said aloud by Voxling itself | Not on Mac | The question is only shown, never spoken, and only its Yes button allows anything. A spoken "yes" can open the review but cannot answer it, so no voice on the Mac is used. |
+| Typed questions, a photo, the camera, one window, the main display | Works | One request at a time. The assistant remembers what you typed and its answers until **Clear conversation**, and it acts with the same tools as voice. |
+| Voice conversation (Gemini Live, OpenAI Realtime) | Works differently | You can talk, interrupt and share the display, and ask in your own words for [what the assistant can do](#what-the-assistant-can-do). It opens apps, folders and empty documents at once. Before anything else it asks, aloud and in the window, and a spoken "yes" or the button counts. The conversation goes on either way. |
+| A permission question said aloud by Voxling itself | Not on Mac | In a conversation the assistant asks aloud. Outside one the question is only shown, and only its Yes button allows anything. |
 | A cough, a sneeze or a laugh does not end an answer | Works | The same judge of sounds as on Windows. The voice pauses, and goes on when there were no words. |
 | Answers only in your language | Works | An answer that comes in another language is not played. Voxling asks for it again, starts the conversation again with the language fixed, and tells you if that fails too. |
 | Captions that follow the voice | Works | The words appear as they are spoken, in the window and beside the orb. |
-| Echo cancellation | Works differently | The Windows echo canceller is not available. The Mac uses the simpler echo rules. Headphones give the best result. |
-| Opening apps and folders, new empty documents | Works | Each needs a yes. "Open" means Voxling saw the app running. When it cannot check, it says so. |
-| Jobs of several steps | Works differently | Chain commands with "then", or choose **Plan a job** and let the planning model write the steps. A step can only be one of the commands listed below. You approve each step before it runs, and the job stops at the first no or failure. It can open an email draft with your own words, but it writes no text itself, and it cannot send, edit or read content. |
+| Echo cancellation | Works differently | The Windows echo canceller is not available. The Mac uses the simpler echo rules, and leaves out a line that only repeats what Voxling is saying. Headphones give the best result. |
+| Opening apps and folders, new empty documents | Works | Without a question. A new note asks first, because Notes saves it. "Open" means Voxling saw the app running. When it cannot check, it says so. |
+| Jobs of several steps | Works differently | Ask the assistant for several things together and answer one question for all of them, chain commands with "then", or choose **Plan a job** and let the planning model write the steps. A step can only be one of the commands listed below. In a typed chain and in **Plan a job** you approve each step before it runs. The job stops at the first no or failure. It cannot send, edit or read content. |
 | "Done" only after a check | Works | A job is called done only when every step was checked. Otherwise the window says **Check the app**. |
 | Only a plain yes counts as a yes | Works | The same rules as on Windows, in five languages. |
-| Calendar events | Works differently | Voxling prepares a draft with the exact day and time. You save it yourself, and Voxling never says it is in your calendar. The command around the title and time is in English. Changing, checking or deleting events that exist is not on the Mac. |
+| Calendar events | Works differently | Voxling prepares a draft with the exact day and time. You save it yourself, and Voxling never says it is in your calendar. Ask the assistant in any of the five languages; the typed command that works without a key is in English. Changing, checking or deleting events that exist is not on the Mac. |
 | Guests by name | Works differently | From your people list (Settings > **Your people**) or an address you give. A name that fits two people, or nobody, is asked about. The review shows every address, and only its Yes button goes on. Voxling puts the guests in a Google Calendar, Outlook or Teams draft and you save or send it. It does not look names up in the calendar's own suggestions, and Apple Calendar drafts take no guests. |
-| Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people, subject and text you gave. You press Send. It does not read, change or translate emails, and attaches nothing. |
+| Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people you named. The assistant can write the subject and the text; you see every word before the draft opens. You press Send. It does not read, change or translate emails, and attaches nothing. |
 | News stories and search results in new tabs | Works differently | Safari only, from the front page, read through Accessibility. You see every address before the tabs open. |
 | Summaries of news and web pages in Word | Works differently | Up to 10 pages: the stories of the page in front in Safari, that page itself, or addresses you give. After one yes, the provider you chose summarizes them and Voxling writes the Word files itself, one for all or one for each. Pages behind a sign-in are not read. |
 | Web pages to Word | Works differently | Safari only, and only pages that are already open, by the exact address you give. No other tab's text is read. |
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
-| Clicking and typing in other apps | Works differently | One reviewed click on a named button, or one navigation key, at a time. No typing. |
+| Clicking and typing in other apps | Works differently | One click on a named button, or one navigation key, at a time, each after your yes. The assistant clicks nothing that sends, pays, deletes or signs in, and no password field. No typing. |
 | Finding something on the screen | Works | Main display only. |
 | Password fields, password managers and banking apps painted over in pictures of the screen | Works differently | The same words and lists as on Windows. The Mac checks every window that shows, not only the one in front. A window it cannot check is covered whole, and Firefox always is. Without the Accessibility permission no picture is taken. |
 | Creating images | Works | Preview first, then save as PNG. |
@@ -41,10 +41,10 @@
 | Floating orb, captions, global shortcuts | Works differently | Off until you turn them on, and off again after you quit. |
 | Installing programs, terminal commands, file search and file changes | Not on Mac | |
 | Reading and sending email, Teams and WhatsApp messages | Not on Mac | |
-| The Windows skills (Windows UI Automation, the Teams app, Office itself, Paint, fast clicks on the screen) | Not on Mac | They are not in the Mac app and are never offered to a model there. A planning model on the Mac knows only the forms listed below. |
+| The Windows skills (Windows UI Automation, the Teams app, Office itself, Paint, fast clicks on the screen) | Not on Mac | They are not in the Mac app and are never offered to a model there. |
 | Charts, tables and edits inside Office | Not on Mac | |
 | Workflows, personal memory, history, receipts and undo | Not on Mac | Short preferences can be kept in Keychain and added to one question. |
-| Private mode, blocked apps, Allow everything | Not on Mac | Every action needs its own yes. |
+| Private mode, blocked apps, Allow everything | Not on Mac | Everything but opening asks for a yes, and nothing turns that off. |
 | Claude, Grok and other providers | Not on Mac | Gemini, OpenAI and a Voxling key only. |
 | Automatic updates | Not on Mac | |
 
@@ -69,12 +69,31 @@ The MCP SDK is included by default. The doctor checks imports offline. The smoke
 Without a saved key Voxling begins with three steps: your Voxling key or a key of your own, what macOS has to allow with the reason for each, and quitting once so that Screen Recording works. **Not now** skips the key. After that the window opens with **Start talking**, three commands to try and a line to type in. **Task** below that line switches between the tasks named here.
 
 1. Choose **Practice** and type `new Excel workbook`. The preview explains what would happen without opening Excel, looking up a key or sending a request.
-2. Choose **Assistant** and try `Open Notes`. Review the request, decline it once, then approve it. Try `افتح الحاسبة`, `Ouvre Notes`, `Abre Descargas` or `Open Rekenmachine`. The line under the field says whether a request stays on your Mac or goes to a service. Check it before you send anything private.
+2. Choose **Assistant** and try `Open Notes`: it opens at once. Type `new note`, decline it once, then approve it. Try `افتح الحاسبة`, `Ouvre Notes`, `Abre Descargas` or `Open Rekenmachine`. The line under the field says whether a request stays on your Mac or goes to a service. Check it before you send anything private.
 3. Open an ordinary Mac app with a visible button. Move Voxling away from that button. Choose **Find on screen** and type its label. A ring highlights a local Accessibility or Apple Vision match on the main display. The pointer never clicks in this mode.
 4. Try **Control** on a harmless button. Check the target app, process and label. A click requires approval and a second matching Accessibility search. Ambiguous, changed, occluded and OCR-only matches cannot authorize clicks. Navigation commands include `page down`, `page up`, `back`, `forward`, `next field`, `previous field`, `escape`, `home` and `end`. Each approval covers one gesture. Voxling checks app identity and focus. The destination app determines the actual effect.
 5. Return to **Assistant**. Select Gemini, OpenAI or Voxling, then choose **API key** to save or remove that service's key in macOS Keychain. The selection also determines which provider handles live voice and image creation. The interface, the example commands and the replies support English, Arabic, French, Spanish and Dutch, and your choice is kept. Arabic switches the layout to right-to-left. macOS writes its own permission prompts in the language of the Mac.
 
+### What the assistant can do
+
+Say or type it in your own words, in any of the five languages. Spelling slips do not matter.
+
+| At once | After your yes |
+|---|---|
+| Open Calculator, Notes, Finder, Safari, Mail, Calendar, Reminders, Outlook, Pages, Numbers, Keynote, Word, Excel or PowerPoint | Create a draft note |
+| Open Downloads or Documents | Open other web pages, several pages, news stories or search results |
+| Create an empty Word, Excel, PowerPoint, Pages, Numbers or Keynote document | Prepare a calendar event or an email as a draft |
+| Open an address you gave, or the home page of a site you named | Summarize web pages in a Word file |
+| | Click one button or press one navigation key in the app in front |
+| | Do two to eight steps in a row, with one yes for all of them |
+
+The model only fills in the blanks. Voxling checks every request against the same lists as a typed command, refuses anything else, and tells the assistant what really happened. The assistant cannot say yes for you. Guests and people you write to must be ones you named yourself. In a conversation a "yes" counts right after the question. After other words Voxling asks again, and after two minutes without an answer it takes the question back.
+
+It cannot open other apps, type into apps, sign in anywhere, send, play media, change settings, manage files or search the web. It says so in one sentence.
+
 ### What runs locally
+
+These typed commands work without a key.
 
 Use `open` with Calculator, Notes, Finder, Safari, Mail, Calendar, Reminders, Pages, Numbers, Keynote, Microsoft Word, Excel, PowerPoint, Outlook, Downloads or Documents. Registered apps must be installed. Local creation supports `new Word document`, `new Excel workbook`, `new PowerPoint presentation`, `new Pages document`, `new Numbers spreadsheet`, `new Keynote presentation` and `new note`.
 
@@ -84,7 +103,7 @@ Creation uses fixed Apple Events scripts. The destination app may activate or di
 
 Type a chain such as `open Notes then new Word document then open https://example.com`. It needs no key and nothing leaves the Mac. If one part is unknown, nothing runs.
 
-For a job in your own words choose **Plan a job**. The words go to the planning model of the selected provider, and nothing else does. It answers with up to eight steps. Voxling accepts a step only when it is one of the commands above, a Safari tab or a calendar draft, and only opens addresses that you wrote. Every step then waits for your yes. Choose No or press Stop to end the job. The window shows which steps ran.
+For a job in your own words ask the assistant, or choose **Plan a job** to approve every step by itself. With **Plan a job** the words go to the planning model of the selected provider, and nothing else does. It answers with up to eight steps. Voxling accepts a step only when it is one of the commands above, a Safari tab or a calendar draft, and only opens addresses that you wrote. Every step then waits for your yes. Choose No or press Stop to end the job. The window shows which steps ran.
 
 ### Calendar drafts
 
@@ -120,19 +139,23 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 
 | Choice | What happens |
 |---|---|
-| Typed question | The selected provider receives the question. No automatic conversation history is attached. Settings can save short preferences to Keychain. Load or type preferences and check **Include once** for one typed request. |
+| Typed question | The selected provider receives the question. The earlier typed questions and answers of the conversation go along, until **Clear conversation** or another service is chosen. Commands that stay on the Mac do not. When the assistant uses a tool, the result goes back to the provider too, such as the address or time in it. Settings can save short preferences to Keychain. Load or type preferences and check **Include once** for one typed request. |
 | Main display | One screenshot accompanies a typed request. A live conversation can send changing frames up to once per second. Capture excludes Voxling or fails. Sharing resets after the request. Password fields, password managers, banking apps and windows that could not be checked are painted over first. |
 | One window | Select a visible window for an isolated snapshot. Password fields in it are painted over. A window of a password manager or a banking app, or one that could not be checked, is refused with the reason. Inspect the preview before asking. If the selected window changes or disappears during selection, choose it again. There is no whole-screen fallback. |
 | Photo or camera | One re-encoded image accompanies a typed question. The camera runs during local preview. The camera, file and single-window options use one attachment slot and disable voice and full-display sharing while attached. |
 | Plan a job | The selected provider receives the words of the job. |
 | Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
 | Guests and email drafts | The calendar or mail service you chose receives the names, addresses and words of the draft when it opens. |
-| Voice | The selected provider receives live audio including spoken commands. A final recognized command offers to end voice for separate review. Model replies cannot issue commands. The preview ends after 60 quiet seconds, 10 minutes total or, with a key of your own, an estimated USD 1 of reported usage. |
+| Voice | The selected provider receives live audio including spoken commands. It can ask for the tools above, and it receives their results and the details of a question. A conversation ends after two quiet minutes, 10 minutes total or, with a key of your own, an estimated USD 1 of reported usage. An answer that is due, something that runs and a question that waits for your yes are not quiet. |
 | Voxling key | With **Voxling** selected, everything in this table that goes to the selected provider goes to Voxling's service, `api.voxling.app`. The key check and the plan ask that service too. |
 | Create image | Select an aspect ratio and review the request. After approval the selected provider receives the prompt. Preview the image in memory. Choose **Save PNG** to write it to a path you select. Cancelling an already submitted request may still incur a charge. |
 | Apps | Manually connect to Todoist, Notion, Jira and Confluence, Linear or GitHub. The first four use browser sign-in. GitHub uses a personal access token. The app stores sign-in details in Keychain. Choose a tool marked read-only that also passes Voxling's policy and review its JSON arguments. They go to that service. Results are displayed as text and never forwarded automatically to a model. Use **Sign out** to forget the connection. |
 
 Settings shows estimated AI spending today and this month. Daily and monthly limits are saved. If a configured limit is reached or cannot be checked, new paid requests are blocked. Late reports and active calls can exceed limits. Provider invoices are authoritative. The shared ledger stores model names, timestamps, token counts when available and estimated amounts under `~/Library/Application Support/Voxling/data/spending`. The Mac UI keeps transcripts and screen images in memory. A provider may retain data according to its own terms.
+
+### The log
+
+Voxling writes what it does to `~/Library/Logs/Voxling/voxling.log`, by the same rules as on Windows: when a conversation starts and ends, which tool ran and how it ended, and what went wrong. Keys are taken out of every line, and what you say or type is not logged. The file keeps about 3 MB. Settings has **Show log in Finder**, and **Copy diagnostics** for a short report: the version, macOS, the chip, the permissions and the last problems, without any text put into them.
 
 ### What is covered in pictures of the screen
 
@@ -186,12 +209,13 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Documents | Open the exported copy in Word and in Pages. |
 | Languages | In all five languages look for cut-off text, Yes and No in the dialogs, and the right-to-left layout in Arabic. |
 | First steps | Remove every saved key, quit and open Voxling again. Paste the key, press **Allow** for each permission, quit when Voxling says so and open it again: the key and the permissions are still there. |
-| Voice with a Voxling key | Press **Start talking** in English and in Arabic and ask a question. This has not worked on a real Mac yet. If it fails, note the exact sentence and run `/Applications/Voxling.app/Contents/MacOS/Voxling --voice-check` in Terminal: it needs no key and shows none. |
-| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Say a command and then "yes". Take a photo with the camera and with an iPhone as camera. Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
+| Voice with a Voxling key | Press **Start talking** in English and in Arabic and ask a question. Preview 2 connected on a real Mac. If it fails, note the exact sentence and run `/Applications/Voxling.app/Contents/MacOS/Voxling --voice-check` in Terminal: it needs no key and shows none. |
+| Voice and camera | Talk, interrupt and let it answer, with the speakers and with headphones. Cough and laugh while it speaks: it should pause and go on. Check that the captions keep pace with the voice. Ask for an app in your own words: it opens and the voice goes on. Ask for a calendar event, say "yes" once and press No once. Leave a question open for a minute: the voice must still be there. With the speakers, check that no line of Voxling's own shows as yours. Take a photo with the camera and with an iPhone as camera. Exercise denial, device disconnect, interruption during playback, network loss, double Esc, Stop and Cmd+Q. Verify microphone and camera indicators turn off. |
 | Providers and services | Test each provider with a disposable question, review the exact attachment, then test MCP refusal, reconnect, sign-out and read-only restrictions. |
+| Log | In Settings press **Show log in Finder** and **Copy diagnostics**. Read both: no key and none of your words. |
 | Distribution | Verify Developer ID signature, notarization acceptance and stapling before external beta distribution. Keep signing material out of the repository. |
 
-## First test on a real Mac
+## Tests on a real Mac
 
 On 29 December 2026 one person tried the first 0.6.7 preview on an Apple Silicon MacBook Air with macOS 26, with a Voxling key.
 
@@ -200,7 +224,15 @@ On 29 December 2026 one person tried the first 0.6.7 preview on an Apple Silicon
 - A pasted calendar sentence was refused, because of a line break that the field does not show. Preview 2 reads it, and takes time, title and calendar in any order.
 - They found the window hard to use. Preview 2 has a new one.
 
-Preview 2 has not been tried on a real Mac yet.
+Later that day they tried preview 2 on a MacBook with macOS 26 and a Voxling key.
+
+- Worked: voice connects, the window, the orb and its captions, and opening Safari by voice.
+- Voice explained how to do things instead of doing them, and named a review that was not there. Preview 3 acts, and the review is gone.
+- Every spoken answer stood in the window twice, and once a line of Voxling's own stood there as the user's. Preview 3 writes an answer once and leaves such a line out.
+- Voice ended by itself after a quiet minute, also while something was still due. Preview 3 waits two minutes and does not count that time.
+- Typed requests needed the exact words, forgot the question before, and showed the marks of the formatting. Preview 3 changes all three.
+
+Preview 3 has not been tried on a real Mac yet.
 
 ## Remaining gaps
 

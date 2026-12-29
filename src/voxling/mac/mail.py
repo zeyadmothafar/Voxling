@@ -1,7 +1,8 @@
 """Open an email draft: the recipients, the subject and the text the user gave, and nothing else.
 
 A draft opens in the Mac's own mail app, in Gmail or in Outlook on the web, through the address each of them has for
-it. Voxling never sends: the user presses Send. The words of the email are the user's own; a longer text is written there.
+it. Voxling never sends: the user presses Send. In a typed command the words of the email are the user's own; a longer text
+is written there.
 """
 from __future__ import annotations
 
@@ -88,14 +89,27 @@ def match_mail(text: str, said: str = "") -> MailDraft | None:
         if any(guest.options or guest.address for guest in guests.resolve(names.strip(" ,.!?"), lines=(text,))):
             raise
         return None
-    if len(subject) > 255:
-        raise MacActionError(N_("This is too long for a draft link. Open the draft first and write the text there."))
     if any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in subject + words):
         raise MacActionError(N_("Enter the email request on a single line."))
     if said:
         folded = " ".join(said.casefold().split())
         if any(" ".join(part.casefold().split()) not in folded for part in (subject, words)):
             raise MacActionError("The subject and the text must be the user's own words.")
+    return _draft(people, subject, words, service)
+
+
+def make_draft(names: str, subject: str, words: str, service: str, said: str) -> MailDraft:
+    """The draft an assistant asked for. Everyone in ``names`` must stand in ``said``, the user's own words. The subject and
+    the text may be the assistant's: the user reads both before the draft opens, and sends it themselves."""
+    subject, words = " ".join(subject.split()), "\n".join(" ".join(line.split()) for line in words.strip().splitlines())
+    if any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} or c in "\u202d\u202e" for c in subject + words.replace("\n", "")):
+        raise MacActionError("The subject or the text holds hidden characters.")
+    return _draft(find_people(names, said), subject, words, service)
+
+
+def _draft(people, subject: str, words: str, service: str) -> MailDraft:
+    if len(subject) > 255:
+        raise MacActionError(N_("This is too long for a draft link. Open the draft first and write the text there."))
     return MailDraft(people, subject, words, service, _link(service, [a for _n, a in people], subject, words))
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import logging
 from pathlib import Path
 import threading
@@ -15,7 +16,6 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..brain.live.answers import NO, YES, answer_kind
 from ..brain.providers import close_shared_clients, info, make_provider
 from ..core import safe_file, service
 from ..core import text as sentences
@@ -29,6 +29,7 @@ from ..ui.i18n import tr
 from . import PREVIEW
 from .actions import MacActionError, match_action
 from .browser import BrowserError
+from .calls import Call, Calls
 from .capture import MacCapture, request_screen_access, screen_allowed
 from .control import request_accessibility
 from .credentials import KeychainStore
@@ -547,19 +548,23 @@ class Window(QWidget, Features):
         self._closing = False
         self._generation = 0
         self._live = self._error = False
-        self._proposal = self._offered = self._review = None
+        self._said: deque[str] = deque(maxlen=6)  # the user's own last lines
+        self._past: list[tuple[str, str]] = []  # typed questions and their answers, until the conversation is cleared
+        self._past_with = ""  # ... and the service that has them
+        self._question_sent = ""
         self._new_key = ("", 0.0)
         self._status_said = N_("Ready")
         self._heard = self._reply = ""
-        self._working = self._hearing = self._turn_over = False
+        self._working = self._hearing = False
         self._troubled = False  # the last status is a problem
         self._keyless = False  # Keychain holds no key at all, as far as it was asked
-        self._met = self._told_alone = False
+        self._met = self._told_past = False
         self._again = None  # does the last thing asked once more
         self._talking: bool | None = None  # whether the window shows the conversation; None before it is laid out
         self.permission_result.connect(self._permission_ready)
         self.marker = Highlight()
         self._init_features()
+        self.calls = Calls(self)
         Roomy(self.options)
         self._build()
         self.resize(690, 760)
@@ -646,17 +651,6 @@ class Window(QWidget, Features):
         self.response.cleared.connect(self._forget)
         layout.addWidget(self.response, 1)
 
-        self.offer = QFrame()
-        self.offer.setObjectName("card")
-        offer = QHBoxLayout(self.offer)
-        offer.setContentsMargins(18, 12, 14, 12)
-        hint = label("")
-        put(hint.setText, own("Say “yes”, or press the button."))
-        offer.addWidget(hint, 1)
-        self.voice_action = button("", self._review_voice, True)
-        offer.addWidget(self.voice_action)
-        self.offer.hide()
-        layout.addWidget(self.offer)
         self.card = Card()
         layout.addWidget(self.card)
         self.save_image = press(N_("Save PNG"), self._save_image)
@@ -975,6 +969,9 @@ class Window(QWidget, Features):
         self.save_image.hide()
         self.generated = None
         self._again = None
+        self._past.clear()
+        self._said.clear()
+        self._told_past = False
         self._met = True
         self._welcome()
         self._say(N_("Ready"))
@@ -1000,8 +997,8 @@ class Window(QWidget, Features):
         elif self._met:
             lead = N_("Ask a new question or try one of the commands below.")
         else:
-            lead = own("Ask out loud, or type below. Voxling asks for your Yes before it opens or changes anything on your "
-                       "Mac.")
+            lead = own("Ask out loud, or type below, in your own words. Voxling opens apps and folders at once, and asks for "
+                       "your Yes before anything else on your Mac.")
         self.lead.setFixedWidth(470)
         self.lead.setText(shown(lead))
         self.lead.setFixedHeight(self.lead.heightForWidth(self.lead.width()))
@@ -1185,12 +1182,13 @@ class Window(QWidget, Features):
 
     def _submit(self):
         text = self.input.text().strip()
-        if self.job or self._pending or not text:
+        if self.job or self._pending or self.calls.busy or not text:
             return
         mode = self.mode.currentData()
         self._again = lambda: self._ask_again(text, mode)
         self.response.set_waiting("")
         self.response.ask(scrub(text))  # a secret typed by mistake does not stay on the screen
+        self._said.append(text)
         if mode in ("Find on screen", "Control"):
             self._find(text, mode == "Control")
         elif mode == "Safari to Word":
@@ -1224,16 +1222,6 @@ class Window(QWidget, Features):
             else:
                 self._browser_result = None
                 self._begin(text)
-
-    def _review_voice(self):
-        # Stop audio and screen sharing before opening another app. A user
-        # click only requests review. Execution requires a separate yes.
-        if self.job and self._live and self._proposal and not self.job.stopped:
-            self._review = self._proposal
-            self.offer.hide()
-            self.stop_button.setEnabled(False)
-            self._say(N_("Ending voice before review…"))
-            self.job.stop()
 
     def _voice(self):
         if self.job or self._pending or self.mode.currentData() != "Assistant" or self.attachment:
@@ -1299,10 +1287,16 @@ class Window(QWidget, Features):
                 return
         self.marker.hide()
         self._live = question is None
-        self._proposal = self._offered = self._review = None
+        self._cancel.clear()
         self._error = False
         self._heard = self._reply = ""
-        self._hearing = self._turn_over = False
+        self._hearing = False
+        if self._past_with != code:  # another service does not get what was said to this one
+            self._past.clear()
+            self._past_with = code
+        self._question_sent = question or ""
+        if self._live:
+            self._said.clear()
         self.usage.clear()
         self.response.clear()
         waiting = (fmt("Connecting to {service}…", service=self._service) if self._live
@@ -1332,11 +1326,13 @@ class Window(QWidget, Features):
         context = self.options.context.text() if self.options.include.isChecked() and not self._live else ""
         self.job = Request(key, question, display, self.language.currentData(), provider=code,
                            dialect=self.options.dialect.currentData(), context=context,
-                           attachment=self.attachment)
+                           attachment=self.attachment, past=() if self._live else tuple(self._past))
         self.attachment = None
         self.attached.hide()
         self.job.update.connect(self._event)
         self.job.answer.connect(self._answer)
+        self.job.called.connect(self._called)
+        self.job.dropped.connect(self.calls.cancel)
         self.job.finished.connect(self._finished)
         self.job.start()
 
@@ -1368,10 +1364,12 @@ class Window(QWidget, Features):
         super()._update_label()
         self.submit.setText("")
         mode = self.mode.currentData()
-        local, summarizes = (self._local_kind(self.input.text().strip()) if mode == "Assistant" else
+        text = self.input.text().strip()
+        local, summarizes = (self._local_kind(text) if mode == "Assistant" else
                              (mode not in ("Create image", "Plan a job"), False))
         self.where.show_as("lock" if local and not summarizes else "out")
-        self.asks.setVisible(local and not summarizes and mode not in ("Practice", "Find on screen"))
+        self.asks.setVisible(local and not summarizes and mode not in ("Practice", "Find on screen")
+                             and not self._at_once(text, mode))
         self.attached.setVisible(self.attachment is not None)
         if not self._working:
             self.submit.setEnabled(bool(self.input.text().strip()))
@@ -1381,6 +1379,8 @@ class Window(QWidget, Features):
         self.marker.hide()
         self._clear_media()
         self.input.clear()
+        self._past.clear()
+        self._told_past = False
         self._browser_result = self.generated = self._again = None
         self.save_image.hide()
         self.usage.clear()
@@ -1429,16 +1429,23 @@ class Window(QWidget, Features):
             return
         if kind == "error":
             self._error = True
-            self._drop_proposal()
+            self.calls.close()
             self._say(FAILED, self._explained(text))
         elif self._error:
             return
-        elif kind == "final_input" and self._live:
+        elif kind in ("final_input", "final_unsure") and self._live:
             self._hearing = False
             if self.face.state == "hearing":
                 self._show_state("processing")
                 self._say(N_("Thinking"))
-            self._final_words(text)
+            if kind == "final_input" and text:
+                self._said.append(text)
+            self.calls.heard(text, kind == "final_input")
+        elif kind == "unheard":
+            self.response.take_back()  # it was Voxling's own voice
+            self._hearing = False
+        elif kind == "line":
+            self.response.begin_line()
         elif kind == "usage":
             self.usage.setText(tr(text))
             self.usage.show()
@@ -1450,19 +1457,17 @@ class Window(QWidget, Features):
             if kind == "heard":
                 self._was_heard(text)
             else:
-                if self._turn_over:
-                    self.response.clear()  # another answer, although nothing was heard before it
-                    self._turn_over = False
                 self._reply = text
-                self.response.setPlainText(text)
+                self.response.speak(text)
 
     def _status_event(self, text):
         bare = text.rstrip(".…")
         state = VOICE_STATES.get(bare)
         if state is not None:
-            self._show_state(state)
-            self._turn_over = self._turn_over or state == "listening" and bool(self._reply)
             self.response.set_waiting("")
+            if state == "listening" and self.calls.asking:
+                state, bare = "waiting", N_("Waiting for your yes")
+            self._show_state(state)
             self._say(bare)
             return
         for word in ("Connecting", "Reconnecting"):
@@ -1471,44 +1476,69 @@ class Window(QWidget, Features):
         self._say(text)
 
     def _was_heard(self, text):
-        self._offered = self._proposal or self._offered
-        self._drop_proposal()
         if self._hearing and (not self._reply or text.startswith(self._heard[:12])):
             self.response.correct(text)
         else:
             self.response.ask(text)
             self._reply = ""
-            self._turn_over = False
         self._hearing = True
         self._heard = text
         if self.face.state == "listening":
             self._show_state("hearing")
             self._say(N_("Hearing you"))
 
-    def _drop_proposal(self):
-        self._proposal = None
-        self.offer.hide()
+    # ------------------------------------------------------------------------------- what the assistant asks for
 
-    def _final_words(self, text):
-        """A whole line of the user's, as the provider heard it. A request in it is offered for review; a plain yes
-        in the very next line is the same as a click on that offer. Neither runs anything."""
-        offered, self._offered = self._proposal or self._offered, None
-        self._drop_proposal()
-        kind = answer_kind(text, str(offered.title)) if offered is not None else None
-        if kind == YES:
-            self._proposal = offered
-            self._review_voice()
+    def _called(self, call_id, name, args):
+        """A tool call of the running conversation or request (``calls``)."""
+        job = self.job
+        if job is None or job.stopped or self.sender() not in (None, job):
             return
-        if kind == NO:
-            return
-        try:
-            self._proposal = match_local(text, can_resume=self._browser_result is not None)
-        except (BrowserError, MacActionError) as exc:
-            self._say(N_("Check your request"), str(exc))
-            return
-        if self._proposal is not None:
-            self.voice_action.setText(tr("End voice and review “{title}”", title=shown(self._proposal.title)))
-            self.offer.show()
+        self.calls.take(Call(call_id, name, args, lambda result: job.answer_call(call_id, name, result),
+                             job.tell if self._live else None, "\n".join(self._said)))
+
+    def _waits(self, value):
+        if self.job is not None and not self._local:
+            self.job.wait_for_user(value)
+
+    def _show_question(self, text, details, then, talks):
+        """Ask inside the conversation. The window goes on, and so does the voice."""
+        self.response.set_waiting("")
+        self.card.ask(shown(text), shown(details), talks=talks)
+        self._waits(True)
+        self._show_state("waiting")
+        self._say(N_("Waiting for your yes"))
+        if self.isMinimized() or not self.isVisible():
+            self.orb.restore_window()
+        QApplication.alert(self)
+        self.card.open(then)
+
+    def _hide_question(self):
+        self.card.take_back()
+        self._waits(False)
+        if self.job is not None:
+            self._show_state("listening" if self._live else "processing")
+
+    def _show_working(self):
+        self._waits(True)
+        self._show_state("acting")
+        self._say(N_("Waiting for the app…"))
+
+    def _show_result(self, status, text, note):
+        """How a request of the assistant ended. ``note``: in the conversation too, beside what the assistant says of it."""
+        self._waits(self.calls.asking)
+        if note and text:
+            self.response.note(text)
+        self._show_state("idle" if self.job is None else "waiting" if self.calls.asking else
+                         "listening" if self._live else "processing")
+        self._say(status)
+
+    def _calls_rest(self):
+        """Nothing runs any more. The window may have waited for that."""
+        if self.job is None and not self.calls.busy:
+            self._busy(False)
+            if self._closing:
+                self.close()
 
     def _explained(self, text):
         """The error, or what it means when a Google key was saved a moment ago."""
@@ -1525,10 +1555,13 @@ class Window(QWidget, Features):
         if not self.job or self.job.stopped:
             return
         self.response.set_waiting("")
-        self.response.setPlainText(answer.text)
-        if not self._told_alone:
-            self._told_alone = True
-            self.response.set_waiting(shown(own("Voxling answers each typed question on its own, without the earlier ones.")))
+        self.response.clear()
+        self.response.setMarkdown(answer.text)
+        self._past += [("user", self._question_sent), ("assistant", answer.text)]
+        del self._past[:-40]
+        if not self._told_past:
+            self._told_past = True
+            self.response.set_waiting(shown(own("Voxling remembers this conversation until you clear it.")))
         if answer.point is not None and self.share.isChecked():
             self.marker.mark(answer.point)
         self._say(fmt("Answer from {service}", service=self._service))
@@ -1539,6 +1572,8 @@ class Window(QWidget, Features):
             self._say(N_("Stopped waiting. Check the destination app.") if self._local else N_("Stopped"))
         partial = self._local and job.partial
         job.deleteLater()
+        if not self._local:
+            self.calls.close()
         if self._local:
             self._local = False
             follow = self._next
@@ -1554,24 +1589,18 @@ class Window(QWidget, Features):
         if job.stopped:
             self.response.set_waiting("")
         self.share.setChecked(False)
-        self._busy(False)
-        self._update_label()
+        self._busy(self.calls.busy)
+        if not self.calls.busy:
+            self._update_label()
         self.input.setFocus()
-        self.offer.hide()
-        review = self._review
-        self._proposal = self._offered = self._review = None
         if self._closing:
             self.close()
-        elif review is not None and not self._error:
-            self._again = lambda: self._review_request(review)
-            self._review_request(review)
 
     def stop(self):
         self._cancel.set()
         if self._review_box is not None:
             self._review_box.reject()
-        self._review = self._offered = None
-        self._drop_proposal()
+        self.calls.close()
         self.marker.hide()
         if self._pending:
             self._pending = 0
@@ -1592,7 +1621,7 @@ class Window(QWidget, Features):
     def closeEvent(self, event):
         self._closing = True
         self.stop()
-        if self.job:
+        if self.job or self.calls.busy:
             event.ignore()
         else:
             self._cleanup()
@@ -1605,4 +1634,5 @@ class Window(QWidget, Features):
             # Qt can quit directly via Cmd+Q without delivering closeEvent.
             # Never destroy a QThread while its backend is releasing devices.
             self.job.wait()
+        self.calls.wait()
         self._cleanup()

@@ -38,11 +38,18 @@ _OWN = {
                              "Systeeminstellingen openen"),
     "Check the key": ("تحقق من المفتاح", "Revisar la clave", "Vérifier la clé", "Sleutel controleren"),
     "Add a key": ("إضافة مفتاح", "Añadir una clave", "Ajouter une clé", "Sleutel toevoegen"),
-    "Ask out loud, or type below. Voxling asks for your Yes before it opens or changes anything on your Mac.": (
-        "اسأل بصوتك أو اكتب في الأسفل. يطلب فوكسلينغ موافقتك قبل أن يفتح أو يغيّر أي شيء على جهازك.",
-        "Pregunta en voz alta o escribe abajo. Voxling te pide un sí antes de abrir o cambiar algo en tu Mac.",
-        "Parlez ou écrivez ci-dessous. Voxling demande votre accord avant d’ouvrir ou de modifier quoi que ce soit sur votre Mac.",
-        "Vraag het hardop of typ hieronder. Voxling vraagt om je ja voordat het iets op je Mac opent of verandert."),
+    "Ask out loud, or type below, in your own words. Voxling opens apps and folders at once, and asks for your Yes before "
+    "anything else on your Mac.": (
+        "اسأل بصوتك أو اكتب في الأسفل بكلماتك. يفتح فوكسلينغ التطبيقات والمجلدات فورًا، ويطلب موافقتك قبل أي شيء آخر على جهازك.",
+        "Pregunta en voz alta o escribe abajo, con tus palabras. Voxling abre apps y carpetas al momento, y te pide un sí antes "
+        "de cualquier otra cosa en tu Mac.",
+        "Parlez ou écrivez ci-dessous, avec vos mots. Voxling ouvre tout de suite les apps et les dossiers, et demande votre "
+        "accord avant toute autre action sur votre Mac.",
+        "Vraag het hardop of typ hieronder, in je eigen woorden. Voxling opent apps en mappen meteen en vraagt om je ja voordat "
+        "het iets anders op je Mac doet."),
+    "Ask a question, or say what to do": (
+        "اطرح سؤالًا أو قل ما تريد فعله", "Haz una pregunta o di qué hacer", "Posez une question ou dites quoi faire",
+        "Stel een vraag of zeg wat er moet gebeuren"),
     "Add a key to talk and ask questions. Commands such as “{example}” work without one.": (
         "أضف مفتاحًا لتتحدث وتطرح الأسئلة. تعمل الأوامر مثل «{example}» من دون مفتاح.",
         "Añade una clave para hablar y hacer preguntas. Los comandos como «{example}» funcionan sin ella.",
@@ -54,14 +61,55 @@ _OWN = {
     "Nothing happens until you click Yes.": (
         "لن يحدث شيء حتى تنقر على «نعم».", "No pasa nada hasta que haces clic en Sí.",
         "Rien ne se passe avant que vous cliquiez sur Oui.", "Er gebeurt niets totdat je op Ja klikt."),
-    "Say “yes”, or press the button.": (
-        "قل «نعم» أو اضغط على الزر.", "Di «sí» o pulsa el botón.", "Dites « oui » ou appuyez sur le bouton.",
-        "Zeg ‘ja’ of druk op de knop."),
-    "Voxling answers each typed question on its own, without the earlier ones.": (
-        "يجيب فوكسلينغ عن كل سؤال مكتوب على حدة، من دون الأسئلة السابقة.",
-        "Voxling responde a cada pregunta escrita por separado, sin tener en cuenta las anteriores.",
-        "Voxling répond à chaque question écrite séparément, sans tenir compte des précédentes.",
-        "Voxling beantwoordt elke getypte vraag apart, zonder de eerdere vragen."),
+    "Say “yes” or press the button. The conversation goes on.": (
+        "قل «نعم» أو اضغط على الزر. تستمر المحادثة.", "Di «sí» o pulsa el botón. La conversación continúa.",
+        "Dites « oui » ou appuyez sur le bouton. La conversation continue.",
+        "Zeg ‘ja’ of druk op de knop. Het gesprek gaat door."),
+    "Voxling remembers this conversation until you clear it.": (
+        "يتذكر فوكسلينغ هذه المحادثة حتى تمسحها.", "Voxling recuerda esta conversación hasta que la borres.",
+        "Voxling garde cette conversation en mémoire jusqu’à ce que vous l’effaciez.",
+        "Voxling onthoudt dit gesprek totdat je het wist."),
+    "Do these {n} steps?": (
+        "هل تريد تنفيذ هذه الخطوات ({n})؟", "¿Hacer estos {n} pasos?", "Exécuter ces {n} étapes ?", "Deze {n} stappen uitvoeren?"),
+    "Voxling cannot see what it did. Look at the app.": (
+        "لا يستطيع فوكسلينغ رؤية ما حدث. انظر إلى التطبيق.", "Voxling no puede ver el resultado. Mira la app.",
+        "Voxling ne peut pas voir le résultat. Regardez l’app.", "Voxling kan niet zien wat er gebeurde. Kijk in de app."),
+    "Read this web page, send its text to {service} for a summary and save it as a new Word file?": (
+        "هل تريد قراءة هذه الصفحة وإرسال نصها إلى {service} لتلخيصه وحفظه في ملف Word جديد؟",
+        "¿Leer esta página web, enviar su texto a {service} para resumirlo y guardarlo en un archivo de Word nuevo?",
+        "Lire cette page web, envoyer son texte à {service} pour un résumé et l’enregistrer dans un nouveau fichier Word ?",
+        "Deze webpagina lezen, de tekst naar {service} sturen voor een samenvatting en die in een nieuw Word-bestand bewaren?"),
+    "Read these web pages, send their text to {service} for summaries and save each one as a new Word file?": (
+        "هل تريد قراءة هذه الصفحات وإرسال نصوصها إلى {service} لتلخيصها وحفظ كل واحدة في ملف Word جديد؟",
+        "¿Leer estas páginas web, enviar su texto a {service} para resumirlo y guardar cada una en un archivo de Word nuevo?",
+        "Lire ces pages web, envoyer leur texte à {service} pour des résumés et enregistrer chacune dans un nouveau fichier Word ?",
+        "Deze webpagina’s lezen, de tekst naar {service} sturen voor samenvattingen en elk in een nieuw Word-bestand bewaren?"),
+    "Read these web pages, send their text to {service} for summaries and save them in one new Word file?": (
+        "هل تريد قراءة هذه الصفحات وإرسال نصوصها إلى {service} لتلخيصها وحفظها في ملف Word جديد واحد؟",
+        "¿Leer estas páginas web, enviar su texto a {service} para resumirlo y guardarlo todo en un archivo de Word nuevo?",
+        "Lire ces pages web, envoyer leur texte à {service} pour des résumés et les enregistrer dans un seul nouveau fichier Word ?",
+        "Deze webpagina’s lezen, de tekst naar {service} sturen voor samenvattingen en alles in één nieuw Word-bestand bewaren?"),
+    "You choose the folder next.": (
+        "تختار المجلد بعد ذلك.", "Después eliges la carpeta.", "Vous choisissez ensuite le dossier.", "Daarna kies je de map."),
+    "Would run at once: {title}.": (
+        "سيُنفَّذ فورًا: {title}.", "Se haría al momento: {title}.", "Serait fait tout de suite : {title}.",
+        "Zou meteen gebeuren: {title}."),
+    # the log
+    "If something goes wrong, the log says what Voxling did. It never holds your keys or what you say or type.": (
+        "إذا حدث خطأ، يوضح السجل ما فعله فوكسلينغ. لا يحتوي أبدًا على مفاتيحك ولا على ما تقوله أو تكتبه.",
+        "Si algo falla, el registro dice qué hizo Voxling. Nunca contiene tus claves ni lo que dices o escribes.",
+        "En cas de problème, le journal indique ce que Voxling a fait. Il ne contient jamais vos clés ni ce que vous dites ou écrivez.",
+        "Als er iets misgaat, staat in het logboek wat Voxling deed. Je sleutels en wat je zegt of typt staan er nooit in."),
+    "Show log in Finder": ("إظهار السجل في Finder", "Mostrar el registro en el Finder", "Afficher le journal dans le Finder",
+                           "Logboek tonen in Finder"),
+    "Copy diagnostics": ("نسخ بيانات التشخيص", "Copiar diagnóstico", "Copier le diagnostic", "Diagnose kopiëren"),
+    "There is no log yet.": ("لا يوجد سجل بعد.", "Todavía no hay registro.", "Il n’y a pas encore de journal.",
+                             "Er is nog geen logboek."),
+    "Copied. It holds versions, permissions and the last problems, and nothing you said or typed.": (
+        "تم النسخ. يحتوي على الإصدارات والأذونات وآخر المشكلات، ولا شيء مما قلته أو كتبته.",
+        "Copiado. Contiene versiones, permisos y los últimos problemas, y nada de lo que dijiste o escribiste.",
+        "Copié. Il contient les versions, les autorisations et les derniers problèmes, et rien de ce que vous avez dit ou écrit.",
+        "Gekopieerd. Het bevat versies, toestemmingen en de laatste problemen, en niets van wat je zei of typte."),
     # what went wrong, and why it matters
     "Voxling needs the microphone to hear you. Switch it on for Voxling there, then try again.": (
         "يحتاج فوكسلينغ إلى الميكروفون ليسمعك. فعّله لفوكسلينغ هناك، ثم حاول مرة أخرى.",
