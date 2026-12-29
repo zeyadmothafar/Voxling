@@ -62,7 +62,7 @@ jobs:
   screen:
     name: Hide a password (${{ matrix.mac.name }})
     runs-on: ${{ matrix.mac.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +84,17 @@ jobs:
         run: python -m pip install --disable-pip-version-check -e ".[dev]"
 
       - name: Hide a password on this Mac's own screen
-        timeout-minutes: 8
+        timeout-minutes: 12
         env:
           VOXLING_REAL_SCREEN: "1"
+          VOXLING_SCREEN_OUT: ${{ runner.temp }}/screen
         run: python -u -m pytest -p no:cacheprovider -v -s -rs --tb=short -o faulthandler_timeout=75 tests/test_mac_real_screen.py
+
+      - name: Keep the pictures of a failed check
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screen-${{ matrix.mac.runner }}
+          path: ${{ runner.temp }}/screen
+          if-no-files-found: ignore
+          retention-days: 7
