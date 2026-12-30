@@ -91,6 +91,35 @@ what was built and proven for reading pages. `web.press` and `web.type` stay swi
   elements the page reader gives are accepted by the executor's "is it still there" check (they come from the reader's own
   UI Automation client; both run in the same threading model, so they should be). *The real measure will show* exactly these.
 
+**Piece 4: safety only ever adds questions** (`brain/page_view.py` `Pages.judge`, `brain/screen_worker.py`, `brain/fast_press.py`).
+- *Before:* point 8 above. The gate's word list knows paying, sending and deleting; it has no word for a download, for
+  accepting terms, for subscribing, for a sign-up or for a form that holds text.
+- *Now:* before a press or typed text on a page, the rule that was written for the parked `web.press` (`skills/web_safe.py`:
+  the control's own words and kind, what it sits in, what the page's form holds) says what class the step is. It can only add:
+  - a class that names a consequence is **always asked about first**, whatever the models and the gate thought: pay, send, a
+    form, personal details, delete, an account, terms or consent, a download;
+  - a class that only changes the page, answers a cookie notice, fills a field, or that Voxling cannot place is asked about
+    **unless the job itself names the control** ("pause the video" names "Pause"). A press the user asked for by name is not
+    asked about a second time; one the models came to by themselves is. With the user's own "Allow everything" these are not
+    asked about; the first group still is;
+  - a field for a password, a code, or a card, account or identity number is **never typed into**, by the control function or
+    by keys;
+  - the same question is asked for a click the model makes at a place of the picture that lands on such a thing;
+  - the quick decision model never makes such a press by itself (`fast_press.leave_to_model` takes the page's answer).
+- The question is one question: the user's yes also answers the gate's own question for the same press (as the screen model's
+  own question always did), and a no ends the job as any no does.
+- **Nothing is taken away.** Every check the worker had runs as before, on every step: the screen model's own safety check,
+  the gate, the one-yes rule, the mouse permission, the modes, blocked and ask-first apps. A judgement that fails or calls a
+  step harmless adds nothing and removes nothing (two tests hold this: a rule that calls everything harmless, and one that
+  raises).
+- *Decided, and not what was asked for to the letter:* I was told that every class `web_safe` asks about should ask. For the
+  four classes of the second group I made the job's own words count, because "cannot place" is what `web_safe` says of every
+  button it has no word for, and a question before each of them would make the worker ask at nearly every step of an
+  ordinary job. `page_view.ASKS` and `ASKS_UNNAMED` are the two lists; moving the four names into the first is the whole
+  change if that is wanted.
+- *Proven by stand-ins only.* *The real measure will show:* how often a job is asked about on real pages (one of its jobs has
+  to be asked, and counts the questions of the others), and what the judging adds in time.
+
 ## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
 Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading
 the code, not seen on a real page.

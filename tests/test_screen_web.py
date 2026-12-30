@@ -16,6 +16,7 @@ import zlib
 import pytest
 from PIL import Image, ImageDraw
 
+from tests.test_fast_press import Decisions
 from tests.test_screen_worker import Events, Monitor, Script, run
 from tests.test_web_act import USUAL, VIEW, Fake, Page, Thing
 from voxling.brain import computer_use, fast_press as fp, page_view
@@ -24,9 +25,11 @@ from voxling.brain.computer_use import CONTROL, Action
 from voxling.brain.executor import Executor
 from voxling.brain.page_view import PageLook, Pages
 from voxling.brain.screen_worker import ScreenWorker
+from voxling.core import allow_all
 from voxling.core.config import Settings
 from voxling.core.safety import SafetyGate
 from voxling.core.types import ActionResult, Display, Element, ElementTable, Frame, WindowInfo
+from voxling.skills import web_act
 
 BROWSER = WindowInfo(hwnd=77, pid=2, app="chrome.exe", title="Tea - Example Shop - Chrome", rect=(0, 0, 1280, 1000))
 NOTES = WindowInfo(hwnd=78, pid=3, app="notes.exe", title="Notes", rect=(0, 0, 1280, 1000))
@@ -513,3 +516,139 @@ def test_in_the_background_without_the_mouse_a_page_press_goes_the_way_it_always
     assert out.state == "done" and m.mouse.clicks == [] and downs(m) == []
     assert m.window.acts == [("Main menu", "expand", "expand")]
     assert m.events.confirms == []  # and no question about the mouse was added
+
+
+# --------------------------------------------------------------------------- piece 4: safety only ever adds
+
+
+def risks(m: Made) -> list[tuple[str, str]]:
+    return [(str(c.get("risk")), str(c.get("detail"))) for c in m.events.confirms]
+
+
+def test_a_press_the_pages_rule_asks_about_is_asked_even_when_no_model_and_no_gate_wanted_a_question():
+    page = shop()
+    page.add("button", "Download the price list", 60, x=800)
+    m = make(page, [[ctl("p:Download the price list")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("get the price list")
+    assert out.state == "declined" and m.mouse.clicks == [] and page.pressed == []
+    assert len(m.events.confirms) == 1 and "may download or install a file" in risks(m)[0][1]
+    assert "shop.example.com" in risks(m)[0][1] and m.events.confirms[0]["kind"] == "risk"
+    # With a yes it is pressed, once, and asked about once.
+    page = shop()
+    page.add("button", "Download the price list", 60, x=800)
+    m = make(page, [[ctl("p:Download the price list")], [FINISH]], listed=False)
+    out = m.go("get the price list")
+    assert out.state == "done" and m.mouse.clicks == ["Download the price list"] and len(m.events.confirms) == 1
+
+
+def test_the_added_question_and_the_gates_own_are_one_question_for_one_press():
+    page = shop()
+    page.add("button", "Pay now", 60, x=800)
+    m = make(page, [[ctl("c:Pay now")], [FINISH]])
+    out = m.go("pay for the basket")
+    assert out.state == "done" and m.mouse.clicks == ["Pay now"]
+    assert len(m.events.confirms) == 1 and m.events.confirms[0]["risk"] == "pay"
+
+
+def test_a_click_at_a_place_of_the_picture_that_lands_on_such_a_thing_is_asked_too():
+    page = shop()
+    page.add("button", "Subscribe to the newsletter", 60, x=800)
+    m = make(page, [[Action("click", {"x": 950, "y": 195})], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("look at the page")
+    assert out.state == "declined" and page.pressed == [] and len(m.events.confirms) == 1
+
+
+def test_a_press_that_only_changes_the_page_is_asked_unless_the_job_named_it():
+    def page_with_switch():
+        page = shop()
+        page.add("button", "Dark mode", 60, x=800)
+        return page
+
+    m = make(page_with_switch(), [[ctl("p:Dark mode")], [FINISH]], listed=False)
+    out = m.go("turn on dark mode")
+    assert out.state == "done" and m.mouse.clicks == ["Dark mode"] and m.events.confirms == []
+    m = make(page_with_switch(), [[ctl("p:Dark mode")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("show more of the teas")
+    assert out.state == "declined" and m.mouse.clicks == [] and len(m.events.confirms) == 1
+    # With the user's own "Allow everything" it is not asked about; a download still is.
+    page = page_with_switch()
+    page.add("button", "Download the price list", 60, x=1000, w=200)
+    m = make(page, [[ctl("p:Dark mode")], [ctl("p:Download the price list")], [GIVE_UP]], answer=False, listed=False)
+    m.w.settings.allow_all = allow_all.SESSION
+    assert allow_all.active(m.w.settings)
+    out = m.go("show more of the teas")
+    assert m.mouse.clicks == ["Dark mode"] and len(m.events.confirms) == 1 and out.state == "declined"
+    assert "download" in risks(m)[0][1]
+    # A press that only opens, shows more or goes to the next page is never asked about.
+    m = make(shop(), [[ctl("p:Show more")], [ctl("p:Next page")], [FINISH]])
+    m.go("look at the page")
+    assert m.events.confirms == [] and m.page.pressed[:1] == ["Show more"]
+
+
+def test_nothing_is_typed_into_a_field_for_a_secret():
+    page = shop()
+    page.add("field", "Card number", 60, x=800, w=200)
+    m = make(page, [[ctl("p:Card number", "set_value", "4111 1111 1111 1111")], [GIVE_UP]], listed=False)
+    m.go("fill in the card")
+    assert m.mouse.typed == "" and m.mouse.clicks == [] and "never types one" in m.lists[1]
+    # ... nor by keys, when the keyboard is in it already.
+    page = shop()
+    card = page.add("field", "Card number", 60, x=800, w=200)
+    page.focus = card
+    m = make(page, [[Action("type", {"text": "4111 1111 1111 1111"})], [GIVE_UP]])
+    m.go("fill in the card")
+    assert m.mouse.typed == "" and "never types one" in m.lists[1]
+
+
+def test_the_quick_decision_model_never_makes_a_press_that_is_asked_about_on_a_page():
+    page = shop()
+    page.add("button", "Dark mode", 60, x=800)
+    quick = Decisions(("Dark mode", 0.99))
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    m.go("show more of the teas")
+    assert quick.seen and m.mouse.clicks == [] and m.window.acts == [] and page.pressed == []
+    assert len(m.lists) == 1  # the screen model took the step instead
+    # The same press, named by the job, is the quick model's to make.
+    page = shop()
+    page.add("button", "Dark mode", 60, x=800)
+    quick = Decisions(("Dark mode", 0.99), "done")
+    m = make(page, [[FINISH]], decisions=quick)
+    m.go("turn on dark mode")
+    assert page.pressed == ["Dark mode"]
+    one = Element(1, "button", "Show more", actions=("invoke",))
+    assert not fp.leave_to_model(one) and fp.leave_to_model(one, True)
+
+
+def test_the_pages_rule_never_takes_a_question_away(monkeypatch):
+    # It calls everything harmless here: the gate's own question for a deletion is still asked.
+    monkeypatch.setattr(Pages, "judge", lambda self, look, e, text=None, deep=True, job_words=frozenset():
+                        page_view.Judged(cls="open"))
+    page = shop()
+    page.add("button", "Delete my account", 60, x=800)
+    m = make(page, [[ctl("p:Delete my account")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("delete my account")
+    assert len(m.events.confirms) == 1 and m.events.confirms[0]["risk"] == "delete" and page.pressed == []
+    assert out.state in ("declined", "failed")
+
+
+def test_a_judgement_that_fails_adds_nothing_and_the_step_keeps_every_check_it_had(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("the page could not be read")
+
+    monkeypatch.setattr(web_act, "_classify", broken)
+    page = shop()
+    page.add("button", "Pay now", 60, x=800)
+    m = make(page, [[ctl("p:Pay now")], [GIVE_UP]], answer=False, listed=False)
+    m.go("pay")
+    assert len(m.events.confirms) == 1 and m.events.confirms[0]["risk"] == "pay" and page.pressed == []
+    m = make(shop(), [[ctl("p:Show more")], [FINISH]])
+    assert m.go("show more").state == "done" and m.events.confirms == []
+
+
+def test_which_classes_ask_is_written_down_in_one_place():
+    from voxling.skills import web_safe
+
+    asking = {c.id for c in web_safe.CLASSES.values() if not c.harmless}
+    assert page_view.ASKS | page_view.ASKS_UNNAMED == asking  # every class that asks in web_safe asks here
+    assert not page_view.ASKS & page_view.ASKS_UNNAMED
+    assert page_view.ASKS == {"pay", "send", "form", "details", "delete", "account", "terms", "download"}

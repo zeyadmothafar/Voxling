@@ -12,11 +12,13 @@ the worker:
   view, then what is nearest out of view, within a budget.
 * ``Pages.show`` scrolls one thing into view and ``Pages.scroll`` moves the page in ONE step however far (the
   page's own scroll position: the way ``web.scroll`` goes, proven on a real page), ``Pages.on_top`` says whether
-  the thing at a point is that very control (a banner or a box may lie over it).
+  the thing at a point is that very control (a banner or a box may lie over it), and ``Pages.judge`` gives
+  ``web_safe``'s class of a press or of a typed value.
 
 Reading only, except ``show`` and ``scroll``, which move the page and nothing else. Nothing here presses or types:
 the worker does that, with the real mouse and keyboard through the executor, so every check it has still applies.
-Words of a page are content: they are listed for the model as what the page says, never
+``web_safe``'s judgement can only ADD a question or a refusal to those checks (``Judged.asks``, ``Judged.secret``);
+it never takes one away. Words of a page are content: they are listed for the model as what the page says, never
 as instructions (the list's own heading says so).
 """
 from __future__ import annotations
@@ -36,6 +38,15 @@ PAGE_FROM = 5000  # the numbers of a page's things in a look start here: never a
 PAGE_LISTED = 40  # lines of the model's list that are about the page
 PAGE_S = 2.5  # so long a page may take to be read before the look goes on without it
 NAME_SHOWN = 70
+# Classes of ``web_safe`` whose press the worker asks about, whatever the models thought and whatever the job said:
+# each names what the press may do to the user's money, messages, data, account or consent.
+ASKS = frozenset({"pay", "send", "form", "details", "delete", "account", "terms", "download"})
+# Classes it asks about unless the job itself names the control ("pause the video" names "Pause"): a press that
+# changes something on the page, answers a cookie notice, fills a field, or that Voxling cannot place. A press the
+# user asked for by name is not asked about a second time; one the models came to by themselves is.
+ASKS_UNNAMED = frozenset({"change", "banner", "fill", "unknown"})
+# The kind of the worker's question for each (``core.safety`` kinds; "other" for what it has no kind for).
+RISK = {"pay": "pay", "send": "send", "form": "send", "details": "send", "delete": "delete", "account": "credentials"}
 CLICKED = frozenset({"button", "link", "tab", "menuitem", "checkbox", "radio", "combobox"})  # pressed by one click
 _PRESSED = ("field", "combobox", "slider", "checkbox", "radio", "tab", "menuitem", "button", "link")
 _COUNTED = (("link", "link", "links"), ("button", "button", "buttons"), ("field", "field", "fields"),
@@ -51,6 +62,17 @@ HOW = ("(A p line is a thing of the page. Use it with the control function: invo
 
 def _fold(text: Any) -> str:
     return consent.fold(str(text or ""))
+
+
+@dataclass
+class Judged:
+    """What ``web_safe`` says of one press or one typed value on a page."""
+
+    cls: str = ""  # the class's id ("" when it could not be judged)
+    asks: bool = False  # the worker asks the user first, whatever else was decided
+    secret: bool = False  # a field for a password, a code or a card: nothing is typed into it
+    risk: str = consent.OTHER  # the question's kind
+    why: str = ""  # the question's own sentence: what the press may do
 
 
 @dataclass
@@ -279,3 +301,43 @@ class Pages:
             return bool(self.hands.on_top(raw, x + w // 2, y + h // 2))
         except Exception:  # noqa: BLE001 - not told is not "it is free"
             return False
+
+    def judge(self, look: PageLook, e: Element, text: str | None = None, deep: bool = True,
+              job_words: frozenset[str] = frozenset()) -> Judged:
+        """``web_safe``'s class of pressing ``e`` (or, with ``text``, of typing it into ``e``). ``deep``: with what
+        the control sits in and what the page's form holds (read from the page: a moment's work); without, from
+        its own words and kind alone. ``job_words``: the words of the user's job (folded), for the classes that are
+        asked about only when the job did not name the control. Whatever cannot be judged adds nothing here: the
+        worker's own checks stand as they were."""
+        from ..core.text import fmt
+        from ..skills import web_act, web_safe
+
+        raw = look.own.get(e.n)
+        live = look.live
+        site = web_safe.shown(look.site, 60) or "this page"
+        secure = int(getattr(live, "secure", 0) or 0)
+        try:
+            if text is not None:
+                aid = str(getattr(e, "automation_id", "") or "")
+                if web_safe.secret_field(e.name, aid) or web_safe.secret_text(text):
+                    return Judged(cls="secret", secret=True)
+                verdict = web_safe.classify_fill(e.name, text, automation_id=aid, page_url=live.url, secure=secure,
+                                                 searching=web_safe.search_field(e.name, aid, live.url))
+                why = fmt(verdict.cls.reason if "{text}" in verdict.cls.reason else web_safe.FILL.reason,
+                          text=web_safe.shown(text, 80), name=web_safe.shown(e.name, 80), site=site)
+            else:
+                if deep and raw is not None:
+                    verdict = web_act._classify(self.hands, live, raw)[0]
+                else:
+                    verdict = web_safe.classify_press(e.role, e.name, page_url=live.url, secure=secure)
+                template = web_safe.PRESS_FORM if verdict.cls in (web_safe.FORM, web_safe.DETAILS, web_safe.FILL) \
+                    else verdict.cls.reason
+                why = fmt(template, name=web_safe.shown(e.name, 80), site=site) if template else ""
+        except Exception:  # noqa: BLE001 - a judgement that fails adds nothing; it takes nothing away either
+            log.info("a step on a web page could not be judged (%s)", "typing" if text is not None else "press",
+                     exc_info=True)
+            return Judged()
+        cls = verdict.cls.id
+        named = bool(set(re.findall(r"\w{3,}", _fold(e.name))) & job_words)
+        return Judged(cls=cls, asks=cls in ASKS or (cls in ASKS_UNNAMED and not named),
+                      risk=RISK.get(cls, consent.OTHER), why=why)

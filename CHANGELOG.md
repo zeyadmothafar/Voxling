@@ -21,6 +21,11 @@ draft releases only.
   step, checked for anything lying over it, and pressed with one real click; text goes
   into a field of a page by a real click and the keyboard, and is read back. A scroll in a
   browser moves the page in one step by its own position instead of wheel steps.
+- On a web page the on-screen worker asks before a press that may pay, send, delete, sign
+  in, accept terms, download or send a form, also where neither the model nor the older
+  word list wanted a question, and before a press that changes the page unless you named
+  it. It never types into a field for a password, a code or a card number. No check it
+  had was taken away.
 - Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
   stay switched off, and that route is parked: pressing and typing on web pages is the
   on-screen worker's. What was changed before it was parked: a control of a page is

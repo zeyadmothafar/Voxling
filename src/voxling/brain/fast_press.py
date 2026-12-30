@@ -131,11 +131,13 @@ _ANSWERS = frozenset("yes ok confirm continue نعم موافق تاكيد مت�
                      "ja bevestigen doorgaan".split())
 
 
-def leave_to_model(e: Element) -> bool:
+def leave_to_model(e: Element, asked_on_a_page: bool = False) -> bool:
     """Is pressing this the screen model's own to judge? A deletion is not: the safety gate asks the user about it,
-    whoever chose it. Paying, sending and signing in are, with what they cost and who gets it."""
+    whoever chose it. Paying, sending and signing in are, with what they cost and who gets it.
+    ``asked_on_a_page``: the control is on a web page, and the page's own rule (``web_safe``) asks about a press of
+    its class (paying, sending, a form, deleting, an account, consent, a download): never the quick step's."""
     name = consent.fold(e.name)
-    return (not name or name in _ANSWERS or label_risk(e.name, e.role) not in ("", "delete")
+    return (asked_on_a_page or not name or name in _ANSWERS or label_risk(e.name, e.role) not in ("", "delete")
             or _CAREFUL.search(name) is not None
             or e.role not in ("tab", "row", "cell") and _REACHES.match(name) is not None)  # a page or a line of a list opens
 

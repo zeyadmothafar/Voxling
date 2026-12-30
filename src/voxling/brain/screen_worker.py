@@ -74,7 +74,7 @@ from .executor import UNCHECKED, TurnContext
 from . import keypad, page_view
 from .stall import look, within
 from .providers.base import error_kind
-from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
+from .fast_press import Pick, Presser, describe as describe_option, leave_to_model, measured, press_for
 from .typed import AGAIN, Repeats, Typing, came_up, fold, offered
 
 log = logging.getLogger("voxling.worker")
@@ -711,6 +711,9 @@ class ScreenWorker:
         if not options:
             return None
         pick: Pick = await self.presser.pick(job, history, ids, options, shot.image, note)  # type: ignore[union-attr]
+        if pick.element is not None and not pick.done and leave_to_model(pick.element, self._asks_on_page(shot, pick.element)):
+            self._cold += 1  # a press that is asked about on a web page: never the quick step's own
+            return None
         if pick.element is not None and not pick.done:
             key, now = _press_key(pick.element), (_shows(shot), _press_key(pick.element))
             if key == self._last_press or key in self._no_use or now in self._pressed or self._one_of_many(pick.element, shot):
@@ -945,6 +948,10 @@ class ScreenWorker:
         over it); for text, a click into the field, then the keyboard, then a look at what the field holds. The
         click and the keys go through the executor like any step, so its gate, its questions and the modes apply.
 
+        Before that, ``web_safe`` is asked what the press may do. It can only add: a press of a class that is
+        asked about (paying, sending, a form, deleting, an account, consent, a download) is asked about here
+        whatever the models thought, and a field for a password, a code or a card is not typed into.
+
         None: this step goes the way it always went (through the app's accessibility): the control is not one of
         the page's own things, or the job runs "in the background" and the user has not allowed the mouse for it."""
         thing = page.item(element)
@@ -952,6 +959,16 @@ class ScreenWorker:
         if thing is None or thing.role != ("field" if typing else thing.role) \
                 or (not typing and (thing.role not in page_view.CLICKED or value.strip())):
             return None  # not one of the page's own things, or not one that a single click or typed text works
+        with self._timed("look"):
+            judged = await asyncio.to_thread(self.pages.judge, page, thing, value if typing else None, True,
+                                             self._job_words)
+        if judged.secret:
+            log.info("screen job: nothing is typed into a field for a secret on a web page")
+            return ActionResult(False, error="failed", detail=SECRET_FIELD)
+        if self._page_asks(judged):
+            stop = await self._ask_page(shot, thing, judged)
+            if stop is not None:
+                return stop
         if self.settings.mode == "background" and not self.pointer_ok:
             return None
         with self._timed("look"):
@@ -963,6 +980,57 @@ class ScreenWorker:
         if typing:
             return await self._type_into(there, thing, value, real=True)
         return await self._by_hand(there, *thing.center)
+
+    async def _ask_page(self, shot: Shot, thing: Element, judged: Any) -> ActionResult | None:
+        """The question ``web_safe`` adds before a press on a web page; None: go on (the user said yes, or their yes
+        to this same thing a moment ago covers it). Its yes also answers the gate's own question for the step."""
+        ctx = self._ctx(shot)
+        if self.consent.covers(judged.risk, thing.name, thing.role, around=_names(shot),
+                               strict=self.executor.asks_each_time(ctx)):
+            return None
+        at = thing.center
+        cmd, point = Command("click", raw=f"click {at[0]} {at[1]}", x=at[0], y=at[1]), shot.frame.to_screen(*at)
+        label = describe(Command("click", raw="click", n=thing.n), thing)
+        title = self.executor._risk_title(ctx, judged.risk, label, thing)
+        yes, moved = await self.executor.ask({"kind": "risk", "risk": judged.risk, "title": title, "detail": judged.why,
+                                              "by_model": False, "x": None, "y": None}, cmd, ctx, thing, point)
+        if not yes:
+            return ActionResult(False, error="cancelled", detail="You did not allow that step, so the job stopped.")
+        self.consent.give(judged.risk, f"{title} {judged.why}")
+        return moved
+
+    async def _ask_at(self, shot: Shot, x: Any, y: Any) -> ActionResult | None:
+        """The same added question for a click at a place of the picture that lands on a thing of a web page.
+        None: go on (nothing of the page is there, the press is not one that is asked about, or the user said yes)."""
+        page = shot.page
+        if page is None or self.pages is None:
+            return None
+        thing = page.at(*Hand._pt(shot, x, y))
+        if thing is None or thing.role not in page_view.CLICKED:
+            return None
+        with self._timed("look"):
+            judged = await asyncio.to_thread(self.pages.judge, page, thing, None, True, self._job_words)
+        return await self._ask_page(shot, thing, judged) if self._page_asks(judged) else None
+
+    def _page_asks(self, judged: Any) -> bool:
+        """Is this press on a web page asked about? With the user's own "Allow everything", a press that only
+        changes the page (or that Voxling cannot place) is not: money, sending, deleting, an account, consent and
+        downloads are asked about under that setting too, as everywhere."""
+        if not judged.asks:
+            return False
+        from ..core import allow_all
+
+        return not (judged.cls in page_view.ASKS_UNNAMED and allow_all.active(self.settings))
+
+    def _asks_on_page(self, shot: Shot, e: Element) -> bool:
+        """Is a press of this control one that a web page's rule asks about (by its own words and kind)?"""
+        page = shot.page
+        if page is None or self.pages is None or not page.holds(e):
+            return False
+        try:
+            return self._page_asks(self.pages.judge(page, e, deep=False, job_words=self._job_words))
+        except Exception:  # noqa: BLE001 - not judged: left to the screen model, which has the gate
+            return True
 
     async def _scroll_page(self, shot: Shot, direction: str, args: dict) -> tuple[ActionResult, str] | None:
         """A scroll of a web page in ONE step, by the page's own scroll position, however far it goes (the wheel
@@ -1068,6 +1136,10 @@ class ScreenWorker:
                     finally:
                         if held:
                             await self._keys(shot, mods, down=False)
+                if button == "left":
+                    stop = await self._ask_at(shot, args["x"], args["y"])
+                    if stop is not None:
+                        return stop, ""
                 seen = self._target(a, shot, ids)[0]
                 if n == "click" and seen is not None and seen.role not in _FIELDS \
                         and _press_key(seen) in self._no_use | self._drawn:
@@ -1075,6 +1147,9 @@ class ScreenWorker:
                     return await self._by_hand(shot, args["x"], args["y"]), ""
                 return await hand.click(shot, args["x"], args["y"], button, count), ""
             if n == "mouse_down":
+                stop = await self._ask_at(shot, args["x"], args["y"])
+                if stop is not None:
+                    return stop, ""
                 return await hand.press(shot, args["x"], args["y"]), ""
             if n == "move":
                 return await hand.move(shot, args["x"], args["y"]), ""
@@ -1087,6 +1162,10 @@ class ScreenWorker:
             if n == "type":
                 # An Enter that was asked for with the text is pressed after the page had its moment (``_typed``).
                 text = str(args.get("text") or "")
+                box = _focused_field(shot)
+                if text and box is not None and shot.page is not None and self.pages is not None \
+                        and shot.page.holds(box) and self.pages.judge(shot.page, box, text, False).secret:
+                    return ActionResult(False, error="failed", detail=SECRET_FIELD), ""
                 r = await self.run_command(f"type {_quote(text)}", shot) if text else ActionResult(True, via="noop")
                 if r.ok and args.get("press_enter") and not text:
                     r = await self.run_command("press enter", shot)
@@ -2100,6 +2179,8 @@ _GONE = "The screen changed and that element is gone or has moved."  # for the m
 COVERED = ("Not clicked: the page did not say that this control is what is at its place. Something may lie over it (a "
            "banner, a box, a menu), or it is drawn another way. Look at the picture: close what covers it, or click "
            "where you see it.")
+SECRET_FIELD = ("Not typed: that field is for a password, a code, or a card, account or identity number, and Voxling "
+                "never types one. Finish with success false and say that the user has to type it themself.")
 PAGE_SCREENS = 30.0  # the most screens one scroll of a web page goes
 _OWN_SCROLL = frozenset({"list", "tree", "combobox", "slider", "field", "document", "menu"})  # these take a scroll for themselves
 AGAIN_S = 1.0  # before a question to the screen model that broke off is asked once more
