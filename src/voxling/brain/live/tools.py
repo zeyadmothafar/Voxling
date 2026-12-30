@@ -544,10 +544,19 @@ YES_UNSURE = ("[Voxling] A yes was heard that may have been said before the ques
               "{what}. Ask the user once more, in one short sentence, and wait for their answer.")
 ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
            "their answer. Ask once: never say the question again while you wait.")
-# The user answered "yes, always" to a question about a step on the screen, which asks every time (``core.standing``).
+# The user's plain yes to a question about a step on the screen also held words such as "always". That kind asks every
+# time (``core.standing``).
 ALWAYS_ONCE = ("[Voxling] The user said to always allow this. That cannot be set for a step like this one: Voxling asks "
                "before it every time. Their answer counted as a yes for this once, and the step runs. Tell them so in "
                "one short sentence.")
+# "Yes, always" was said to a question of a kind that can be allowed for good, but in a line Voxling cannot be sure
+# answers this card (begun before it came up, or beside its own voice). A yes for this once; the button stays the way.
+# "Yes, always" was said to a question whose card offers no "Always allow". By the plain rules that is no plain yes, so
+# nothing ran (as before there was such a thing as "always"). The user hears why, and is asked again for this once.
+ALWAYS_NEVER = ("[Voxling] The user asked to always allow this. Nothing can set that here: Voxling asks before this "
+                "step, so nothing was done. Tell them so in one short sentence, and ask whether to do it this once.")
+ALWAYS_BUTTON = ("[Voxling] The user's yes counted for this once. To stop being asked about this kind of step, they can "
+                 "press \"Always allow\" on the question card the next time. Tell them so in one short sentence.")
 # What the user is owed once after a standing permission was given or refused, when a job's worker got the result.
 ALWAYS_TOLD = "[Voxling] Tell the user this once, in one sentence, in their language: \"{sentence}\""
 # How far before a question the voice's own words still count as "said with it" (``LiveTools._voice_said_always``).
@@ -3420,7 +3429,10 @@ class LiveTools:
         try:
             approved = bool(await pc.decision)
             self._decided(pc, approved)
-            if outer is not None and not approved:
+            from voxling.core import standing
+
+            # (A no to Voxling's own question about a standing permission refuses that permission, not the step.)
+            if outer is not None and not approved and pc.request.get("kind") != standing.GRANT_KIND:
                 outer.refused = True
         finally:
             if pc.narration is not None and not pc.narration.done():
@@ -3504,17 +3516,24 @@ class LiveTools:
         return has_always("".join(text for at, text in self._voice_pieces if at >= since))
 
     def _said_always(self, pc: Pending, typed: bool, when: str) -> None:
-        """The user's own line said "always" beside its yes (``answers.always_answer``). It is passed on to whoever
-        asked the question (``core.standing.accept``): the skill runner turns it into a standing permission when the
-        kind may have one, and says that it was a yes for this once when not. A question about a step on the screen
-        carries no offer: the voice is told to say so. Never taken from a spoken line that may have begun before the
-        question, or while Voxling's own voice said such words (the microphone hears the speaker)."""
+        """The user's own yes also said "always" (``answers.always_answer``). That grants nothing here: it is passed
+        on to whoever asked the question (``core.standing.accept``). For a kind that may be allowed for good, the skill
+        runner then has Voxling ask about it in its own voice, and only a yes to that gives the permission; for any
+        other kind it says once that this kind asks every time. A question about a step on the screen carries nothing
+        to pass it on with: the voice is told to say so.
+
+        For a kind that may be allowed for good, a spoken line is passed on only when the user was heard to begin it
+        after this very question went up, and Voxling's own voice said no such words around it (the microphone hears
+        the speaker). Otherwise it stays a plain yes, and they hear that the button on the card is the way."""
         from voxling.core import standing
 
-        if not typed and (when != "after" or self._voice_said_always(pc)):
-            log.info("live: an \"always\" that may not be the user's answer to this question counts as a plain yes")
-            return
-        if standing.accept(pc.request, "voice"):
+        if standing.offered(pc.request):
+            spoke = float(getattr(self.h, "_speech_at", 0.0) or 0.0)
+            if not typed and (when != "after" or spoke < pc.raised_at or self._voice_said_always(pc)):
+                log.info("live: an \"always\" that may not be the user's answer to this question counts as a plain yes")
+                self.h.note(ALWAYS_BUTTON)
+                return
+        if standing.accept(pc.request, "asked"):
             pc.always = True
             return
         self.h.note(ALWAYS_ONCE)
@@ -3996,11 +4015,19 @@ class LiveTools:
         if card is not None:
             self._card_line(pc, card, words, typed)
             return
-        # "Yes, always": a yes by the same rules, and the "always" goes to whoever asked (``_said_always``).
-        answer, always = always_answer(words, f"{pc.what} {pc.why}", fresh=when == "after")
+        from voxling.core import standing
+
+        # A question that asks every time (sending, deleting, a command, a step on the screen) is judged by the plain
+        # rules and by nothing else: "ok, don't ask me again" is a no, "always confirm" a change, "always." no answer.
+        # Only where the card offers "Always allow" is "yes, always" read as a yes that asks for more, and only
+        # Voxling's own question about that (``standing.GRANT_KIND``) takes "yes, always" for its yes.
+        own = pc.request.get("kind") == standing.GRANT_KIND and pc.guarded == standing.GRANT_KIND
+        answer, always = always_answer(words, f"{pc.what} {pc.why}", fresh=when == "after",
+                                       offered=own or standing.offered(pc.request))
+        always = always and not own
         if answer == YES and pc.guarded:
-            if always and pc.said_at is not None and not pc.click_only:
-                self._said_always(pc, typed, when)  # (a guarded kind is sensitive: it will be a yes for this once)
+            if always and not pc.click_only and pc.said_at is not None and self._begun_after(pc.said_at, pc.said_at, typed):
+                self._said_always(pc, typed, when)  # (a guarded kind asks every time: they hear so, once)
             self._guarded_yes(pc, typed)
         elif answer == YES and pc.unasked and not typed:
             self._old_line = self.last_user_line  # nobody has asked them yet: a yes to something else
@@ -4018,6 +4045,8 @@ class LiveTools:
             # 'Budget'?" "yes") would allow the step as it was.
             pc.said = words
             self._decide(pc, False, "changed")
+            if not own and not standing.offered(pc.request) and always_answer(words, "", offered=True) == (YES, True):
+                self.h.note(ALWAYS_NEVER)  # words only: the answer was judged as it always was, and nothing runs
         elif pc.guarded and answer is None:
             pc.mute = False  # they said something else ("what does it do?"): the model may answer, then it is said again
 

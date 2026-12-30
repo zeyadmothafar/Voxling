@@ -118,7 +118,9 @@ INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  #
 TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
 # Under a question that is asked once for several things the request is known to need (``SkillRunner.foresee``).
-ALSO_COVERS = N_("This request also needs: {what} ({n}). Your yes covers that too.")  # tr: under a question; {what} is a kind of step such as "Making images", {n} how many of them
+# What a job is known to need, said in numbers on its first question: the yes covers exactly those, and nothing else.
+COVERS = N_("This request needs: {what}. Your yes covers exactly that, and nothing more.")  # tr: under a question; {what} is a list such as "Making images (5), Watching and summarizing videos (1)"
+ALLOWANCE_WAIT_S = 4.0  # reading a subscriber's allowance again before a step runs on a standing permission
 NOT_CHANGED_ERROR = N_("Voxling checked afterwards, and the change was not there.")  # tr: why a step did not work: the skill said it worked, but reading the result back showed nothing changed
 # For the model, with a change that was not read back (``voxling.brain.evidence``).
 UNCONFIRMED_HINT = ("Voxling did not read this change back. Before telling the user it is done, confirm it on the "
@@ -1924,12 +1926,14 @@ class SkillRunner:
                     self._made_answered.add(key)
                     return self._made_answer(args, saved, unsaved)
         if risk.level == "confirm":
-            verdict = self._standing_for(risk, limit_asks)
+            verdict = await self._standing_now(risk, limit_asks)
             ask, category = (False, "") if verdict.run else self._question(skill, name, args, risk, limit_asks)
             if verdict.run:
-                # A kind the user allowed for good, or said yes to earlier in this request: no question, and the
-                # receipt says on what it ran.
-                self._consent().take(verdict.kind, verdict.scope, verdict.size, from_yes=verdict.run == "request")
+                # A kind the user allowed for good, or numbers an earlier card of this request named: no question, and
+                # the receipt says on what it ran, however the step ends.
+                self._consent().ran(verdict.kind, verdict.scope, verdict.size, verdict.run)
+                if verdict.run == "always":
+                    standing.note_use(verdict.kind, verdict.size)
                 ran = _STANDING.get()
                 if ran is not None:
                     ran["ran"] = (verdict.run, verdict.kind.id)
@@ -1946,10 +1950,13 @@ class SkillRunner:
                 answer = await self._ask(skill, name, what, risk, confirm, args, verdict)
                 if answer is not True:
                     return answer
-            elif self._allow_all():
-                held = _UNASKED.get()
-                if held is not None:
-                    held.append(name)
+                self._consent().ran(verdict.kind, verdict.scope, verdict.size, "asked")
+            else:
+                self._consent().ran(verdict.kind, verdict.scope, verdict.size, "asked")  # (a setting skipped the question)
+                if self._allow_all():
+                    held = _UNASKED.get()
+                    if held is not None:
+                        held.append(name)
         # Preparation and user confirmation can take seconds. Don't carry an
         # earlier operating mode or permission through a switch to rehearsal.
         if not self.enabled:
@@ -2513,6 +2520,22 @@ class SkillRunner:
             log.warning("the standing-permission check failed: %s", type(exc).__name__)
             return standing.Decision(standing.UNCLEAR)
 
+    async def _standing_now(self, risk: Risk, limit_asks: bool) -> "standing.Decision":
+        """``_standing_for``, for a step that is about to run. When only the subscriber's allowance stands in the way
+        because it is not known or was read too long ago, it is read again first (off this thread, for at most
+        ``ALLOWANCE_WAIT_S``). Still not known: the question is asked. Nothing runs on a guess."""
+        verdict = self._standing_for(risk, limit_asks)
+        if verdict.note != standing.UNKNOWN_ALLOWANCE:
+            return verdict
+        try:
+            await asyncio.wait_for(asyncio.to_thread(standing.allowance, self.secrets, refresh=True), ALLOWANCE_WAIT_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a slow or failing service: the question is asked
+            log.info("skill: the allowance could not be read again in time (%s); the step asks", type(exc).__name__)
+            return verdict
+        return self._standing_for(risk, limit_asks)
+
     def foresee(self, calls: Any, mode: str = "background") -> int:
         """The steps a job is known to take next (the calls of one plan): what they would ask of a kind that is not
         sensitive is asked once, together with the first of them. Nothing runs and nothing is asked here. Returns
@@ -2540,36 +2563,48 @@ class SkillRunner:
         return len(found)
 
     def _also(self, verdict: "standing.Decision") -> list[tuple["standing.Kind", str, int]]:
-        """What else the request is known to need that would ask, of other kinds that are not sensitive: one yes
-        covers it. Summed per kind and service; nothing that is allowed for good or already covered, nothing over
-        its bound (that asks for itself), and never while a permission could not be used (``verdict.offer``)."""
+        """What the job is known to need besides the call that asks now, of kinds that are not sensitive: the card
+        says it in numbers, and a yes covers exactly those. Per kind and service: (kind, service, how many more).
+        Nothing that is allowed for good or already covered, nothing that would pass a kind's bound (that asks for
+        itself), and nothing in private mode."""
         if not verdict.kind.always:
             return []
         from ..core import private
 
         if private.active():
             return []
-        consent, sums = self._consent(), {}
-        for kind, scope, size in consent.foreseen:
-            if kind is verdict.kind and scope == verdict.scope:
+        consent, out = self._consent(), []
+        for kind, scope, n in consent.to_come(verdict.kind, verdict.scope, verdict.size):
+            own = kind is verdict.kind and scope == verdict.scope
+            if n + (verdict.size if own else 0) > kind.most:
                 continue
-            sums[(kind.id, scope)] = (kind, scope, sums.get((kind.id, scope), (kind, scope, 0))[2] + size)
-        return [(k, s, n) for k, s, n in sums.values()
-                if n <= k.most and not consent.covered(k, s, n) and not standing.granted(self.settings, k, s)]
+            if own or not (consent.covered(kind, scope, n) or standing.granted(self.settings, kind, scope)):
+                out.append((kind, scope, n))
+        return out
 
-    def _standing_answer(self, verdict: "standing.Decision", part: dict, also: list) -> None:
-        """The user said yes to a question: what it covers in this request, and what their "always" means."""
+    @staticmethod
+    def _covers_line(verdict: "standing.Decision", also: list) -> Any:
+        """The card's line for ``_also``: every kind the yes covers, with its whole number for this request."""
+        more = sum(n for k, s, n in also if k is verdict.kind and s == verdict.scope)
+        items = [join(marked(verdict.kind.name), f"({verdict.size + more})")]
+        items += [join(marked(k.name), f"({n})") for k, s, n in also if not (k is verdict.kind and s == verdict.scope)]
+        return fmt(COVERS, what=join(*items, sep=", "))
+
+    async def _standing_answer(self, verdict: "standing.Decision", part: dict, also: list,
+                               confirm: "Confirm | None" = None) -> None:
+        """The user said yes to a question: the numbers its card named are covered, and what their "always" means.
+        The button on the card gives the standing permission. "Yes, always" in their own words does not: Voxling then
+        asks about it itself (``standing.grant_question``), and only a yes to that gives it."""
         from ..core import private
 
         consent = self._consent()
-        consent.said_yes(verdict.kind, verdict.scope, verdict.size)
         for kind, scope, size in also:
             consent.cover(kind, scope, size)
         how = standing.taken(part)
         if not how:
             return
         held = _STANDING.get()
-        if verdict.note in (standing.LARGE, standing.NEARLY):
+        if verdict.note in (standing.LARGE, standing.NEARLY, standing.UNKNOWN_ALLOWANCE):
             return  # already allowed for good; the question said why it asked this time, and that stays so
         if not verdict.offer or private.active() or not self._usable():
             # A sensitive kind, a rule of the user's own, or private mode: their yes counts for this once.
@@ -2578,12 +2613,39 @@ class SkillRunner:
             log.info("skill: an \"always\" to a question that asks every time counted as a yes for this once (%s)",
                      verdict.kind.id)
             return
+        if how != "button":
+            if confirm is None or not await self._ask_standing(verdict.kind, confirm):
+                log.info("skill: \"always\" was said, and Voxling's own question about it got no yes (%s)", verdict.kind.id)
+                return
+            how = "voice"
         if not standing.grant(self.settings, verdict.kind, verdict.scope, how):
             return
         self._save_standing()
         if held is not None:
-            held["tell"] = verdict.kind.stops
             held["granted"] = verdict.kind.id
+            if how == "button":  # (after Voxling's own question they have just heard exactly this)
+                held["tell"] = verdict.kind.stops
+
+    async def _ask_standing(self, kind: "standing.Kind", confirm: Confirm) -> bool:
+        """Voxling's own question: shall this kind run without asking from now on? True only for a yes to this very
+        question. In a conversation the app says it in its own voice, and only a yes begun after that counts
+        (``brain.live.app_voice``); its card has no "Always allow" of its own."""
+        usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+        request = standing.grant_question(kind)
+        self._consent().asked += 1
+        self._count_question(standing.GRANT_KIND)
+        try:
+            from ..core import guest_card
+
+            approved = await asyncio.wait_for(confirm(request), usual + guest_card.SPOKEN_S)
+        except asyncio.TimeoutError:
+            return False
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - nothing is given by a question that broke
+            log.warning("skill: asking about a standing permission failed: %s", type(exc).__name__)
+            return False
+        return approved is True
 
     def _usable(self) -> bool:
         """Practice and "Show me how" give no standing permission: nothing runs there."""
@@ -2610,7 +2672,7 @@ class SkillRunner:
             return out
         undo = self._undo_for.pop(id(out), None)
         out = dict(out)
-        if ran and out.get("status") in (DONE, PRACTICE):
+        if ran:  # whatever came of it: a call that failed or timed out may still be billed
             out["standing"] = ran[1] if ran[0] == "always" else "request"
         if tell:
             out["tell_user"] = str(tell)
@@ -2681,9 +2743,8 @@ class SkillRunner:
             return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
                                 "way to ask.", NO_WAY_TO_ASK)
         verdict = verdict or standing.Decision(standing.of(risk))
-        also = self._also(verdict) if verdict.offer or verdict.note else []
-        detail = join(risk.reason or "", *(fmt(ALSO_COVERS, what=marked(k.name), n=n) for k, _s, n in also)) \
-            if also else risk.reason or ""
+        also = self._also(verdict) if verdict.offer else []
+        detail = join(risk.reason or "", self._covers_line(verdict, also)) if also else risk.reason or ""
         request = {
             "kind": risk.kind or "risk", "title": what, "detail": detail,
             "x": None, "y": None, "skill": name,
@@ -2746,7 +2807,7 @@ class SkillRunner:
             guest_card.drop(token)
             standing.drop(part)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
-        self._standing_answer(verdict, part, also)
+        await self._standing_answer(verdict, part, also, confirm)
         return True
 
     @staticmethod

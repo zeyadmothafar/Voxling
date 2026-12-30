@@ -205,6 +205,7 @@ class Subscription:
         self._status: SubscriptionStatus | None = None
         self._key = ""
         self._at = -math.inf
+        self._status_at = -math.inf  # when the held status itself was read (a fetch that failed keeps the old one)
         self._busy = False
         self._problem: ProviderError | None = None
 
@@ -223,6 +224,16 @@ class Subscription:
         """A status just fetched for ``key`` (the check of a key being saved)."""
         with self._lock:
             self._status, self._key, self._at, self._problem = status, key.strip(), self.clock(), None
+            self._status_at = self._at
+
+    def known(self, secrets: Any = None) -> tuple[SubscriptionStatus | None, float]:
+        """(the last status for the key saved now, how many seconds ago the service gave it). ``(None, inf)`` when
+        none is held. A fetch that failed leaves the older status standing, and its age keeps growing."""
+        key = voxling_key(secrets) if secrets is not None else self._key
+        with self._lock:
+            if not key or key != self._key or self._status is None:
+                return None, math.inf
+            return self._status, max(0.0, self.clock() - self._status_at)
 
     def cached(self, secrets: Any = None) -> SubscriptionStatus | None:
         """The last status, for the key saved now (None after the key changed or went)."""
@@ -238,6 +249,7 @@ class Subscription:
         if not key:
             with self._lock:
                 self._status, self._key, self._at, self._problem = None, "", -math.inf, None
+                self._status_at = -math.inf
             if done is not None:
                 done(None)
             return
@@ -267,6 +279,7 @@ class Subscription:
                 self._busy = False
                 if status is not None or key != self._key or getattr(problem, "code", "") == "voxling_key_unknown":
                     self._status = status  # otherwise the last one stands: the service could not be asked
+                    self._status_at = self.clock() if status is not None else -math.inf
                 self._problem = problem
                 self._key, self._at = key, self.clock()
                 status = self._status

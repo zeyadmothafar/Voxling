@@ -35,8 +35,8 @@ question that has no kind.
 
 | Kind | Name on screen | Always allow? | Which questions |
 |---|---|---|---|
-| `images` | Making images | **Yes**, up to 8 images in one request | `images.generate`: "Make these five images?" |
-| `video_summary` | Watching and summarizing videos | **Yes**, up to 3 videos in one request | `web.video_summary`: "Watch and summarize this video?" |
+| `images` | Making images | **Yes**, within the bounds below (8 images in one request) | `images.generate`: "Make these five images?" |
+| `video_summary` | Watching and summarizing videos | **Yes**, within the bounds below (3 videos in one request) | `web.video_summary`: "Watch and summarize this video?" |
 | `send` | Sending, posting or sharing | Never | An email or message, an invitation to guests, a post, a file or address given to another app or service, a connected app's tool that sends or shares. |
 | `delete` | Deleting | Never | Deleting or removing files, slides, events, a drawing that was not saved, data in a connected app. |
 | `overwrite` | Replacing or writing over your data | Never | Replacing an existing file, writing over cells that hold data, restoring an older state of a document, moving many files at once. |
@@ -68,38 +68,81 @@ kind is added in `core/standing.py`, the skill names it, and `ALLOWABLE_SOURCES`
 
 ## How the user grants one
 
-To a question that is not sensitive the user can
+There are two ways, and no third.
 
-- press **Always allow** on the question card, between "Not now" and "Allow", or
-- answer in their own words: "yes, always", "always allow this", "ok, and don't ask me again", "نعم دائما",
-  "sí, siempre", "oui, toujours", "ja, altijd" and the like.
+1. **The button.** The card of a question that is not sensitive has **Always allow** between "Not now" and
+   "Allow". Pressing it answers yes and gives the permission. Voxling then says once, in one sentence, what it will
+   no longer ask and where to change it ("From now on Voxling makes images without asking first. You can change this
+   in Settings, under Safety.").
+2. **In their own words, in two steps.** The user answers the question with a yes and "always" beside it: "yes,
+   always", "always allow this", "sure, from now on", "نعم دائما", "sí, siempre", "oui, toujours autoriser", "ja,
+   altijd" and the like. That is a yes to the step, and it gives nothing yet. Voxling then asks about the permission
+   itself, in the app's own voice and fixed words, never the model's: "Permission needed: From now on Voxling makes
+   images without asking first. You can change this in Settings, under Safety. Shall I?" The card for it has
+   "Not now" and "Always allow". Only a yes to that question, begun after the app has said it, or the button on its
+   card, gives the permission. A no, another line, or no answer gives nothing, and the step the user said yes to runs
+   all the same.
 
-Voxling then says once, in one sentence, what it will no longer ask and where to change it ("From now on Voxling makes
-images without asking first. You can change this in Settings, under Safety.").
+The second question exists because the first one may have been put in the model's words, and the model may have
+asked something else at the same moment ("How often should I use metric units?" "Always."). A permission that lasts
+is only ever given to a question Voxling itself asked.
 
-The spoken answer is judged by the same rules as a plain yes (`brain/live/answers.py`): the words that say "always"
-are taken out, and what is left must be a plain yes. "Always ask me first", "not always", "yes, but always show me
-first" and a question ("do you always ask?") give nothing. "Don't ask me again" with no yes beside it gives nothing
-either: alone it may be an annoyed no.
+### What counts as "yes, always"
 
-**Said to a sensitive question, "always" is a yes for this once.** Voxling says so in one sentence ("That was a yes
-for this once. Voxling always asks before a step like this one.") and asks again the next time. The card of a
-sensitive question has no Always allow button.
+The rules are in `brain/live/answers.py` (`always_answer`). They apply only to a card that offers "Always allow".
+
+- The line needs **a yes of its own beside the word**. "Always", "siempre", "toujours", "altijd", "دايماً", "every
+  time" or "from now on" alone are no answer at all, and the card stays up.
+- What is left after the "always" words are taken out must be a plain yes by itself. Words of the question lend
+  nothing to it (the one-image card says "save it as", and "yes, as always" must not ride on that).
+- **"Always ask me" is the opposite.** "Always confirm", "confirm always", "toujours confirmer", "siempre confirmar",
+  "altijd bevestig", "always ask me first" give nothing; they are judged by the plain rules.
+- **Words that only sound like it are a yes for this once:** "yes, as always", "ok as always", "sure, I always do",
+  and the French "oui, toujours", which also means "yes, still".
+- **A no is never turned into a yes.** "Ok, don't ask me again", "okay, okay, stop asking", "طيب لا تسألني" are a no by
+  the plain rules, and they stay a no.
+- A question ("do you always ask?"), "not always", "yes, but always show me first" give nothing.
+- When in doubt, the line is a plain yes for this once, never a wish for a permission.
+
+A spoken line asks for the permission only when the user was heard to begin it **after** the card came up. A line
+begun before, however late its words were written out, is a plain yes at most, and Voxling says that the button on
+the card is the way. The same holds when Voxling's own voice said such words around the question (the microphone
+hears the speaker).
+
+### Sensitive questions are judged as they always were
+
+For a question whose card has no Always allow button (sending, deleting, a command, a step on the screen), the user's
+line means exactly what the plain rules say, as if "always" did not exist:
+
+- "Ok, don't ask me again" and "stop asking" are a **no**.
+- "Always confirm" and "yes, always" are a **change**: nothing runs, and the question goes. After "yes, always"
+  Voxling says that this step asks every time, and asks whether to do it this once.
+- "Always." alone is **no answer**: the question stays.
+- Only where the line is a clear plain yes anyway do "always" words add one sentence ("That was a yes for this once.
+  Voxling always asks before a step like this one."). They never add a run.
+
+A test compares a table of such lines with the plain rules (`answer_kind`), which the first version of this feature
+did not change.
 
 ## The guard rails
 
 - **Per kind, and per service.** Allowing image generation allows nothing else. Allowed for Voxling's own service, it
   is not allowed for the user's own key at another provider: that asks, and says why.
-- **Bounded.** On a standing permission one request makes at most 8 images, or summarizes at most 3 videos. More
-  than that asks.
-- **A subscriber's allowance.** When this month's allowance is nearly used up (90 %), Voxling asks again before a
-  step that uses it.
-- **Only the user grants it.** The button, or the user's own line that answers the question just asked. Words on the
-  screen, on a web page or in a document never reach that judgement. The model has no tool that carries "always":
-  its `confirm` tool has no such field, and a field it makes up is ignored. Voxling's own voice never counts: when
-  the voice itself said such words around the question, a spoken line with them is a yes at most. A line that may
-  have been begun before the question went up gives no permission either.
-- **It never widens by itself.** A question that also covers another kind (see below) gives a standing permission
+- **Bounded per request.** On a standing permission one request makes at most 8 images, or summarizes at most 3
+  videos, counting everything the request already made of that kind, asked or not. The ninth image asks.
+- **Bounded over time.** Whatever the requests and lines were, a standing permission runs at most **16 images in
+  ten minutes and 24 in an hour** (6 and 9 videos). After that Voxling asks, and says why. This count is kept for the
+  whole run of the app, so a new line or a new request cannot reset it. The numbers are `Kind.most` and `WINDOWS`
+  in `core/standing.py`.
+- **A subscriber's allowance.** When this month's allowance is nearly used up (90 %), Voxling asks before a step
+  that uses it. When the allowance is **not known**, or was last read more than ten minutes ago, Voxling reads it
+  again first (it waits at most four seconds for that) and asks when it still cannot tell. Nothing runs on a guess.
+  This also holds for a step that an earlier card of the same request covered. A user's own key at a provider has
+  no Voxling allowance, so this rule does not apply there.
+- **Only the user grants it.** The button, or a yes to Voxling's own question. Words on the screen, on a web page or
+  in a document never reach that judgement. The model has no tool that carries "always": its `confirm` tool has no
+  such field, a field it makes up is ignored, and it cannot answer Voxling's own question.
+- **It never widens by itself.** A question that also names another kind (see below) gives a standing permission
   only for its own kind.
 - **Private mode pauses it.** In a private conversation Voxling asks every time and offers nothing; "always" there is
   a yes for this once. Afterwards the permissions stand as they were.
@@ -107,13 +150,24 @@ sensitive question has no Always allow button.
 - **Blocked apps and "Ask first" apps** keep their rules: a blocked step stays blocked, an "Ask first" app asks.
 - **Refusals stand.** A step Voxling refuses is refused.
 
-## Fewer questions in one request
+### Opening the picture in Paint
 
-- **Once per kind.** A yes to "make these two images?" covers the images the same request still makes, up to the same
-  bound (8 in all). The next request asks again: a plain yes never lasts longer than its request.
-- **Asked together.** When a job is known to need five images and a video summary, the first question says so ("This
-  request also needs: Watching and summarizing videos (1). Your yes covers that too."), and the summary is not asked
-  about again. Only kinds that are not sensitive are ever covered this way: sending asks every single time.
+"Draw it in Paint" makes the image and then opens the file in Paint (`open_in: "paint"`). With a standing permission
+for images that whole step runs without a question. This was looked at and left so: opening Paint shows a picture
+Voxling has just made and saved; nothing leaves the PC, nothing is changed or deleted, and closing the window undoes
+it. The user's own rules for Paint in Settings > Apps still apply to this step: Paint set to "Ask first" asks even
+with the permission, and a blocked Paint refuses it. A test holds both.
+
+## What a yes covers
+
+- **A plain yes covers what its question named, and nothing else.** A yes to "make this image?" makes that image.
+  The next call in the same request asks again.
+- **Unless the card said so in numbers.** When a job's needs are known up front, the first question states them:
+  "This request needs: Making images (5), Watching and summarizing videos (1). Your yes covers exactly that, and
+  nothing more." The yes then covers exactly that many. A sixth image, or a second summary, asks. Only kinds that
+  are not sensitive are ever named this way: sending asks every single time. Numbers past a kind's bound (8 images)
+  are never put on a card; such a call asks for itself.
+- **A yes never lasts longer than its request.**
 - **Counted.** The log says for each request how many questions it asked, by kind, and how many steps ran without
   one. Numbers only.
 
@@ -134,12 +188,16 @@ A step that ran without its question says so: "Done without asking: you allowed 
 asking again: you said yes earlier in this request". A step that changed nothing (a video summary) is listed under
 "Also done, without asking first". History shows the same receipt with the run.
 
+The mark stays whatever came of the step. One that failed or ran out of time is listed under "Not done, or still
+needs you" with "Started without asking: you allowed this for good" beside it, because an image call that failed may
+still be billed.
+
 ## How this differs from "Allow everything"
 
 | | Always allow | Allow everything |
 |---|---|---|
 | What it is | One harmless kind at a time, each one the user said yes to by name | One switch for experts: every ordinary risky step runs without its question |
-| How it is turned on | The answer to a question: a button on the card, or "yes, always" | Only in its warning window, after a tick and a wait. Never by voice |
+| How it is turned on | The answer to a question: a button on the card, or a yes to Voxling's own question after "yes, always" | Only in its warning window, after a tick and a wait. Never by voice |
 | What it covers | Making images; summarizing videos | Sending, deleting, running commands, using the mouse |
 | What still asks | Everything else, always | Money, passwords and keys, personal data or files leaving the PC, security, deleting calendar events, installing, shutting down, and anything Voxling cannot place |
 | Shown as | A list in Settings > Safety, and a line in the receipt | An orange badge on the orb, a notice in Settings, a line in the receipt |
@@ -158,5 +216,25 @@ calls, so they carry over as they are. The Mac app needs:
    `Bridge.confirmAlways(id)` just before `confirmAnswered(id, True)`.
 2. Its Settings to show the list (`standing.listed`, `standing.revoke`, `standing.clear`) and to listen to
    `Bridge.standingChanged`.
-3. Its receipt view to show `standing` on a changed step and the `allowed` list.
-4. Any skill of its own that asks a question to name the question's kind, or the completeness test fails.
+3. Its receipt view to show `standing` on a changed step, on a step that was not done, and the `allowed` list.
+4. Its question card to show "Always allow" as the yes of a question of the kind `standing` (Voxling's own question
+   about a permission), and its voice path to say that question in the app's own voice, as for the other guarded
+   kinds (`brain/live/app_voice.py`).
+5. Any skill of its own that asks a question to name the question's kind, or the completeness test fails.
+
+## Changed after the review of 30 December 2026
+
+An independent review of the first version found eight defects. What changed:
+
+1. A sensitive question is judged by the plain rules only (see above). Before, "ok, don't ask me again", "always
+   confirm" and "always." ran a pending send.
+2. A spoken "always" gives nothing by itself; Voxling asks its own question first. Before, "Always." said to the
+   model's other question gave the permission.
+3. The rules for "yes, always" are strict (see above). Before, "always confirm" and "yes, as always" gave it.
+4. The line must be begun after the card came up. Before, a line written out late counted.
+5. A plain yes covers only its own call; numbers on the card cover exactly those. Before, a yes to one image covered
+   seven more.
+6. The bound counts what the request already made, and there is a bound over time. Before, one request made 22
+   images with 3 questions, and several lines made 32 with none.
+7. An allowance that is not known asks. Before, it ran.
+8. A failed step keeps its "without asking" mark.

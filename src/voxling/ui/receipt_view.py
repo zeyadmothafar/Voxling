@@ -56,10 +56,15 @@ def _running_notes(item: dict[str, Any]) -> list[str]:
     return notes
 
 
-def _standing_note(item: dict[str, Any]) -> str:
-    """Why a step ran without its question, when it ran on the user's own permission (``core.standing``)."""
+def _standing_note(item: dict[str, Any], *, done: bool = True) -> str:
+    """Why a step ran without its question, when it ran on the user's own permission (``core.standing``). ``done``
+    False: the step failed after it was started that way, which is said all the same (it may still be billed)."""
     how = item.get("standing")
-    return tr(standing.RAN_STANDING) if how == "always" else tr(standing.RAN_REQUEST) if how == "request" else ""
+    if how == "always":
+        return tr(standing.RAN_STANDING if done else standing.STARTED_STANDING)
+    if how == "request":
+        return tr(standing.RAN_REQUEST if done else standing.STARTED_REQUEST)
+    return ""
 
 
 def _folder_of(where: str) -> Path | None:
@@ -207,7 +212,8 @@ class ReceiptView(QWidget):
             title = W.label(tr("Not done, or still needs you"), "caption", wrap=True)  # tr: in a receipt, above what failed or was refused
             self._add(title)
             for item in not_done[:MAX_ROWS]:
-                why = "  ·  ".join(t for t in [tr(str(item.get("why") or "")), *_running_notes(item)] if t)
+                why = "  ·  ".join(t for t in [tr(str(item.get("why") or "")), *_running_notes(item),
+                                               _standing_note(item, done=False)] if t)
                 self._add(_Row("minus" if item.get("refused") else "error", "warn" if item.get("refused") else "danger",
                                self._shown(item), why, "muted"))
             self._more(len(not_done))

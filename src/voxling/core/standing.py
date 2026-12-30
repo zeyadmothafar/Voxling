@@ -16,19 +16,25 @@ What a standing permission is, strictly:
 
 * **Per kind, and per service.** Allowing image generation allows nothing else, and allowing it for one service
   (``Risk.scope``: Voxling's own, or the user's own key at a named provider) does not allow it for another.
-* **Only the user grants it**: the "Always allow" button on the question card, or their own spoken or typed line
-  that answers the question just asked, judged by the same rules as a plain yes (``brain.live.answers``). A grant
-  travels as a token (``offer`` / ``accept`` / ``taken``) that only those two places accept, and only the skill
-  runner, which asked the question, turns it into a stored permission. No tool the model can call carries it.
-* **Bounded.** One request never takes more than ``Kind.most`` units on a standing permission (8 images, 3 videos):
-  a larger request asks. A Voxling subscriber whose month's allowance is nearly used up (``NEARLY_USED``) is asked.
+* **Only the user grants it**, and only on its own: by the "Always allow" button on the question card, or by a yes
+  to Voxling's own question about it (``grant_question``), which the app says in its own voice. Saying "yes,
+  always" to the first question is a yes to that question and makes Voxling ask the second one; it grants nothing
+  by itself, because the first question may have been put in the model's words. The wish travels as a token
+  (``offer`` / ``accept`` / ``taken``) that only those two places accept, and only the skill runner, which asked
+  the question, turns it into a stored permission. No tool the model can call carries it.
+* **Bounded.** On a standing permission one request never takes more than ``Kind.most`` units (8 images, 3
+  videos), counting everything the request already made of that kind, asked or not; and no more than ``WINDOWS``
+  allows in ten minutes and in an hour, whatever the requests were (16 and 24 images, 6 and 9 videos). More asks.
+  A Voxling subscriber whose month's allowance is nearly used up (``NEARLY_USED``) is asked, and so is one whose
+  allowance is not known or was last read more than ``ALLOWANCE_MAX_AGE_S`` ago: nothing runs on a guess.
 * **Paused** in private mode and never used in Practice ("Show me how" runs nothing); Settings > Apps (Blocked,
   Ask first) and every refusal stand as they are.
 * **Stored** in ``Settings.standing`` as ``kind -> "<format>|<kind version>|<scopes>|<day>|<how>"``. An entry of an
   unknown or sensitive kind, of another format or of an older kind version is dropped when it is read: it asks again.
 
-One request asks at most once per kind (``RequestConsent``): a yes to "make these five images?" covers the images
-the same request still makes, up to the same bound; and what is known up front is asked together (``foreseen``).
+A plain yes covers what its question named and nothing else (``RequestConsent``): the next call of the same kind
+asks again. Only where a job's needs are known up front (``foreseen``) does the first question say them in numbers
+("Making images (5)"), and then the yes covers exactly that many.
 
 This is not "Allow everything" (``core.allow_all``), which is one expert switch for every ordinary risky step and
 still asks before money, passwords, personal data and security. A standing permission is the opposite end: one
@@ -51,6 +57,10 @@ log = logging.getLogger("voxling.standing")
 FORMAT = 1  # of a stored entry
 NEARLY_USED = 0.90  # of a subscriber's month: from here a standing permission asks again
 OFFER_TTL_S = 900.0  # an offer nobody answered is forgotten after this
+# On a standing permission, whatever the requests were: at most ``Kind.most`` times the factor within the seconds.
+# (10 minutes: 16 images, 6 videos. One hour: 24 images, 9 videos.) A new line or a new request does not reset it.
+WINDOWS: tuple[tuple[float, int], ...] = ((600.0, 2), (3600.0, 3))
+ALLOWANCE_MAX_AGE_S = 600.0  # a subscriber's status older than this is not trusted: it is read again, or Voxling asks
 VOXLING, OWN_KEY = "voxling", "key"  # the usual scopes: Voxling's own service, or the user's own key (":provider")
 
 
@@ -147,11 +157,18 @@ ONCE_ONLY = N_("That was a yes for this once. Voxling always asks before a step 
 PRIVATE_ONCE = N_("That was a yes for this once. In private mode Voxling asks every time.")  # tr: said once after the user answered "yes, always" during private mode
 # Why a question comes although its kind is allowed for good (added to the question's own reason).
 LARGE = N_("This is more than Voxling does without asking, so it asks.")  # tr: under a question; the user had allowed this kind of step for good, but this request is unusually large
+UNKNOWN_ALLOWANCE = N_("Voxling could not check how much of this month's allowance is left, so it asks.")  # tr: under a question; the user had allowed this kind of step for good, but the app could not read their subscription's status
 NEARLY = N_("This month's allowance is nearly used up, so Voxling asks.")  # tr: under a question; the user had allowed this kind of step for good, but their subscription's monthly allowance is almost gone
 OTHER_SERVICE = N_("You allowed this for another service, so Voxling asks.")  # tr: under a question; the user had allowed this kind of step for good, but for a different AI service than the one that would be used now
 # Beside a step in a receipt or History.
 RAN_STANDING = N_("Done without asking: you allowed this for good")  # tr: beside a step in a receipt or History: Voxling did it without the usual question because the user chose "Always allow" for this kind of step
 RAN_REQUEST = N_("Done without asking again: you said yes earlier in this request")  # tr: beside a step in a receipt or History: Voxling did not ask a second time in the same request
+# Voxling's own question, after the user answered "yes, always": the card's title (its text is ``Kind.stops``).
+GRANT_TITLE = N_("Allow this from now on?")  # tr: title of a question card; the text under it says what Voxling would stop asking about
+GRANT_KIND = "standing"  # the question's ``kind``: the app says it itself, and only a yes begun after that counts
+# ... beside a step that was started that way and then failed or ran out of time (it may still be billed).
+STARTED_STANDING = N_("Started without asking: you allowed this for good")  # tr: beside a step in a receipt or History that failed: Voxling had started it without the usual question because the user chose "Always allow" for this kind of step
+STARTED_REQUEST = N_("Started without asking again: you said yes earlier in this request")  # tr: beside a step in a receipt or History that failed: Voxling had not asked a second time in the same request
 BUTTON = N_("Always allow")  # tr: Button on the question card, beside "Not now" and "Allow": Voxling stops asking about this kind of step. Short: about 16 characters.
 
 
@@ -297,7 +314,7 @@ class _Offer:
     scope: str
     offered: bool  # "Always allow" may be chosen for it
     at: float
-    how: str = ""  # "button" | "voice" once the user said always
+    how: str = ""  # "button" | "asked" once the user said always
 
 
 _offers: dict[str, _Offer] = {}
@@ -336,11 +353,12 @@ def offered(request: Any) -> bool:
 
 
 def accept(request: Any, how: str) -> bool:
-    """The user said "always" to this question: on its card (``how`` "button") or in their own line that answers
-    it ("voice"). Only noted here; the runner that asked decides what it means (``taken``). False for a question
-    that carries no offer (a step on the screen): the caller tells the user that it asks every time."""
+    """The user said "always" to this question: on its card (``how`` "button"), or beside the yes in their own line
+    that answers it ("asked": that grants nothing yet, the runner then asks Voxling's own question). Only noted
+    here; the runner that asked decides what it means (``taken``). False for a question that carries no offer (a
+    step on the screen): the caller tells the user that it asks every time."""
     part = of_request(request)
-    if part is None or how not in ("button", "voice"):
+    if part is None or how not in ("button", "asked"):
         return False
     with _lock:
         held = _offers.get(str(part["token"]))
@@ -351,7 +369,7 @@ def accept(request: Any, how: str) -> bool:
 
 
 def taken(part: Any) -> str:
-    """How the user said "always" to the question that carried ``part`` ("button", "voice" or ""), and forget it:
+    """How the user said "always" to the question that carried ``part`` ("button", "asked" or ""), and forget it:
     an answer counts once."""
     if not isinstance(part, dict):
         return ""
@@ -364,45 +382,98 @@ def drop(part: Any) -> None:
     taken(part)
 
 
+def grant_question(kind_: Kind) -> dict:
+    """Voxling's own question after "yes, always": shall this kind run without asking from now on? The app says it
+    in its own voice (``brain.live.app_voice``: fixed words, never the model's), and only a yes begun after that, or
+    the button on its card, answers it. It carries no offer of its own."""
+    return {"kind": GRANT_KIND, "title": GRANT_TITLE, "detail": kind_.stops, "say": kind_.stops, "x": None, "y": None}
+
+
+# --------------------------------------------------------------------------- what ran without a question, lately
+
+_uses: list[tuple[float, str, int]] = []  # (when, kind, units) run on a standing permission, in this run of the app
+
+
+def note_use(kind_: Kind, size: int, *, now: float | None = None) -> None:
+    """``size`` units of this kind ran on a standing permission."""
+    at = time.monotonic() if now is None else float(now)
+    longest = max(seconds for seconds, _factor in WINDOWS)
+    with _lock:
+        _uses[:] = [u for u in _uses if at - u[0] <= longest][-400:]
+        _uses.append((at, kind_.id, max(1, int(size))))
+
+
+def used_within(kind_: Kind, seconds: float, *, now: float | None = None) -> int:
+    at = time.monotonic() if now is None else float(now)
+    with _lock:
+        return sum(n for when, kind_id, n in _uses if kind_id == kind_.id and at - when <= seconds)
+
+
+def over_window(kind_: Kind, size: int, *, now: float | None = None) -> bool:
+    """Would ``size`` more units be more than a standing permission takes in ten minutes or in an hour?"""
+    return bool(kind_.most) and any(used_within(kind_, seconds, now=now) + max(1, size) > kind_.most * factor
+                                    for seconds, factor in WINDOWS)
+
+
+def forget_uses() -> None:
+    """Start counting anew (tests)."""
+    with _lock:
+        _uses.clear()
+
+
 # --------------------------------------------------------------------------- one request
 
 
 @dataclass
 class RequestConsent:
-    """What the user has said yes to in one request, and what ran on it. One request asks at most once per kind:
-    the yes covers the same kind, for the same service, until the request has taken ``Kind.most`` units in all
-    (the ones the question named counted in)."""
+    """What the user said yes to in one request, and what the request made. A yes covers what its question named:
+    the call itself, and the numbers the card stated for the rest of the request (``cover``), exactly. Nothing is
+    covered that no card said."""
 
-    yes: dict[tuple[str, str], int] = field(default_factory=dict)  # (kind, scope) -> units the yes still covers
-    used: dict[str, int] = field(default_factory=dict)  # kind -> units run without a question of their own
+    yes: dict[tuple[str, str], int] = field(default_factory=dict)  # (kind, scope) -> units a card named that are still to come
+    made: dict[str, int] = field(default_factory=dict)  # kind -> units this request ran in any way, asked or not
     asked: int = 0  # questions this request asked
-    skipped: int = 0  # steps that ran without one (a standing permission, or the yes above)
+    skipped: int = 0  # steps that ran without one (a standing permission, or numbers an earlier card named)
     foreseen: list[tuple[Kind, str, int]] = field(default_factory=list)  # what the job will still ask for, as far as known
 
     def covered(self, kind_: Kind, scope: str, size: int) -> bool:
         return kind_.always and self.yes.get((kind_.id, scope), 0) >= max(1, size)
 
-    def said_yes(self, kind_: Kind, scope: str, size: int) -> None:
-        """The user said yes to ``size`` units of this kind: the request may take more of it without another
-        question, up to ``most`` in all."""
-        if kind_.always:
-            self.yes[(kind_.id, scope)] = max(self.yes.get((kind_.id, scope), 0), max(0, kind_.most - max(1, size)))
-
     def cover(self, kind_: Kind, scope: str, size: int) -> None:
-        """The yes also named ``size`` units of this other kind, known up front: they run without a question."""
-        if kind_.always:
-            self.yes[(kind_.id, scope)] = max(self.yes.get((kind_.id, scope), 0), min(kind_.most, max(1, size)))
+        """The card the user said yes to named ``size`` more units of this kind for this request: exactly those run
+        without another question."""
+        if kind_.always and size > 0:
+            self.yes[(kind_.id, scope)] = min(kind_.most, int(size))
 
-    def take(self, kind_: Kind, scope: str, size: int, *, from_yes: bool) -> None:
+    def ran(self, kind_: Kind, scope: str, size: int, how: str) -> None:
+        """A call of this kind runs: ``how`` "asked" (the user said yes to it), "always" (a standing permission) or
+        "request" (numbers an earlier card named)."""
         size = max(1, size)
-        self.used[kind_.id] = self.used.get(kind_.id, 0) + size
-        self.skipped += 1
-        if from_yes:
+        self.made[kind_.id] = self.made.get(kind_.id, 0) + size
+        if how != "asked":
+            self.skipped += 1
+        if how == "request":
             self.yes[(kind_.id, scope)] = max(0, self.yes.get((kind_.id, scope), 0) - size)
-        for i, (k, s, _n) in enumerate(self.foreseen):  # it has come: no longer something still to ask about
-            if k is kind_ and s == scope:
-                del self.foreseen[i]
-                break
+        self._came(kind_, scope, size)
+
+    def _came(self, kind_: Kind, scope: str, size: int) -> None:
+        """A foreseen call has come: it is no longer something still to ask about."""
+        same = [i for i, (k, s, _n) in enumerate(self.foreseen) if k is kind_ and s == scope]
+        exact = [i for i in same if self.foreseen[i][2] == size]
+        if same:
+            del self.foreseen[(exact or same)[0]]
+
+    def to_come(self, kind_: Kind, scope: str, size: int) -> list[tuple[Kind, str, int]]:
+        """What the job is known to need besides the call that asks now, summed per kind and service."""
+        rest = list(self.foreseen)
+        same = [i for i, (k, s, _n) in enumerate(rest) if k is kind_ and s == scope]
+        exact = [i for i in same if rest[i][2] == max(1, size)]
+        if same:
+            del rest[(exact or same)[0]]
+        sums: dict[tuple[str, str], tuple[Kind, str, int]] = {}
+        for k, s, n in rest:
+            sums[(k.id, s)] = (k, s, sums.get((k.id, s), (k, s, 0))[2] + n)
+        return list(sums.values())
 
     def expect(self, items: Iterable[tuple[Kind, str, int]]) -> None:
         """What the job is known to need next (the steps of one plan): asked together with the first of them."""
@@ -421,21 +492,41 @@ class Decision:
     note: str = ""  # why it asks although the kind is allowed for good
 
 
-def nearly_used(secrets: Any) -> bool:
-    """A Voxling subscriber's month is nearly used up (as far as the app knows: the last status it fetched)."""
+def allowance(secrets: Any, *, refresh: bool = False) -> str:
+    """A Voxling subscriber's month, as far as the app truly knows: "ok", "nearly" (``NEARLY_USED`` or more is
+    used) or "unknown" (no status was ever read for the saved key, or the one held is older than
+    ``ALLOWANCE_MAX_AGE_S``). ``refresh``: read it again first when it is missing or old. That asks the service and
+    may take a moment: never call it so on the thread that runs the conversation."""
     try:
         from .subscription import subscription
 
-        status = subscription().cached(secrets)
-    except Exception:  # noqa: BLE001 - not known: nothing is held back for it
-        return False
-    return status is not None and float(getattr(status, "used_share", 0.0) or 0.0) >= NEARLY_USED
+        held = subscription()
+        status, age = held.known(secrets)
+        if refresh and (status is None or age > ALLOWANCE_MAX_AGE_S):
+            held.refresh(secrets, wait=True, force=True)
+            status, age = held.known(secrets)
+    except Exception:  # noqa: BLE001 - not known
+        log.warning("standing: the subscription status could not be read")
+        return "unknown"
+    if status is None or age > ALLOWANCE_MAX_AGE_S:
+        return "unknown"
+    try:
+        share = float(getattr(status, "used_share", 0.0))
+    except (TypeError, ValueError):
+        return "unknown"
+    return "nearly" if share >= NEARLY_USED else "ok"
+
+
+def nearly_used(secrets: Any) -> bool:
+    """A Voxling subscriber's month is known to be nearly used up."""
+    return allowance(secrets) == "nearly"
 
 
 def decide(settings: Any, secrets: Any, consent: RequestConsent | None, risk: Any, *, user_rule: bool = False,
-           private_mode: bool = False) -> Decision:
+           private_mode: bool = False, now: float | None = None) -> Decision:
     """What happens to a skill's question. ``user_rule``: Settings > Apps "Ask first" asks for it, which nothing here
-    changes. ``private_mode``: a standing permission is neither used nor offered."""
+    changes. ``private_mode``: a standing permission is neither used nor offered. ``now``: the clock's reading, for
+    the bounds over time (tests)."""
     kind_ = of(risk)
     scope = _clean_scope(getattr(risk, "scope", "")) or VOXLING
     try:
@@ -444,23 +535,35 @@ def decide(settings: Any, secrets: Any, consent: RequestConsent | None, risk: An
         size = 1
     if not kind_.always or user_rule or private_mode:
         return Decision(kind_, scope, size)
+    metered = kind_.spends and scope == VOXLING
+
+    def month() -> str:
+        """Why a subscriber's month makes this step ask ("" when it does not)."""
+        state = allowance(secrets) if metered else "ok"
+        return "" if state == "ok" else NEARLY if state == "nearly" else UNKNOWN_ALLOWANCE
+
     if consent is not None and consent.covered(kind_, scope, size):
-        return Decision(kind_, scope, size, run="request")
+        # Numbers a card named, and the user said yes to them. A month that is nearly used up by now, or not known,
+        # asks once more all the same.
+        return Decision(kind_, scope, size, note=month()) if month() else Decision(kind_, scope, size, run="request")
     if not granted(settings, kind_, scope):
         note = OTHER_SERVICE if granted_elsewhere(settings, kind_, scope) else ""
         return Decision(kind_, scope, size, offer=True, note=note)
-    used = consent.used.get(kind_.id, 0) if consent is not None else 0
-    if kind_.most and used + size > kind_.most:
+    made = consent.made.get(kind_.id, 0) if consent is not None else 0
+    if kind_.most and (made + size > kind_.most or over_window(kind_, size, now=now)):
         return Decision(kind_, scope, size, note=LARGE)
-    if kind_.spends and scope == VOXLING and nearly_used(secrets):
-        return Decision(kind_, scope, size, note=NEARLY)
+    if month():
+        return Decision(kind_, scope, size, note=month())
     return Decision(kind_, scope, size, run="always")
 
 
 __all__ = [
-    "ALLOWABLE", "ASK_FIRST", "BUTTON", "CONNECTED", "DELETE", "Decision", "FORMAT", "FROM_RISK_KIND", "Grant", "IMAGES",
-    "INSTALL", "KINDS", "Kind", "LARGE", "LOCAL_NETWORK", "NEARLY", "NEARLY_USED", "ONCE_ONLY", "OTHER_SERVICE", "OVERWRITE",
-    "OWN_KEY", "PAY", "PRIVATE_ONCE", "QUIT", "RAN_REQUEST", "RAN_STANDING", "RUN", "RequestConsent", "SCREEN", "SECRETS",
-    "SEND", "SETTINGS", "UNCLEAR", "VIDEO", "VOXLING", "accept", "clean", "clear", "decide", "drop", "grant", "granted",
-    "kind", "listed", "nearly_used", "of", "of_request", "offer", "offered", "revoke", "taken",
+    "ALLOWABLE", "ALLOWANCE_MAX_AGE_S", "ASK_FIRST", "BUTTON", "CONNECTED", "DELETE", "Decision", "FORMAT", "FROM_RISK_KIND",
+    "GRANT_KIND", "GRANT_TITLE", "Grant", "IMAGES", "INSTALL", "KINDS", "Kind", "LARGE", "LOCAL_NETWORK", "NEARLY",
+    "NEARLY_USED", "ONCE_ONLY", "OTHER_SERVICE", "OVERWRITE", "OWN_KEY", "PAY", "PRIVATE_ONCE", "QUIT", "RAN_REQUEST",
+    "RAN_STANDING", "RUN", "RequestConsent", "SCREEN", "SECRETS", "SEND", "SETTINGS", "STARTED_REQUEST", "STARTED_STANDING",
+    "UNCLEAR", "UNKNOWN_ALLOWANCE", "VIDEO",
+    "VOXLING", "WINDOWS", "accept", "allowance", "clean", "clear", "decide", "drop", "forget_uses", "grant", "grant_question",
+    "granted", "kind", "listed", "nearly_used", "note_use", "of", "of_request", "offer", "offered", "over_window", "revoke",
+    "taken", "used_within",
 ]

@@ -89,6 +89,10 @@ def primary_text(kind: str) -> str:
         return tr(GO_ON_TEXT)
     if kind == "limit":
         return tr(RAISE_TEXT)
+    from ..core import standing
+
+    if kind == standing.GRANT_KIND:
+        return tr(standing.BUTTON)  # Voxling's own question about a standing permission: "Always allow" is its yes
     return tr(DRIVE_TEXT) if kind == "drive" else tr(ALLOW_TEXT)
 
 

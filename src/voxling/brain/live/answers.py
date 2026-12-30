@@ -392,15 +392,22 @@ def spoken_answer(text: str) -> str | None:
 # --------------------------------------------------------------------------- "yes, always"
 
 # Said beside a yes, these ask for a standing permission (``core.standing``): "yes, always", "always allow this",
-# "sí, siempre", "oui, toujours", "ja, altijd", "نعم دائما". Alone they are a yes too ("always.").
+# "sí, siempre", "oui, toujours autoriser", "ja, altijd", "نعم دائما". Alone they say nothing: "Always." is no answer.
 _ALWAYS = _phrases(
     "always, always allow, allow always",
     "siempre, permitir siempre, permite siempre",
-    "toujours, toujours autoriser, autorise toujours",
+    "toujours autoriser, autoriser toujours, autorise toujours",
     "altijd, altijd toestaan",
     "دائما, دايما, دوما, ودائما, ودايما, علي الدوام, اسمح دائما, اسمح دايما",
 )
-# These say it too, but only beside a yes of their own: "don't ask me again" alone may be an annoyed no.
+# ... the ones of them that carry the yes themselves ("always allow").
+_ALWAYS_HAS_YES = _phrases(
+    "always allow, allow always", "permitir siempre, permite siempre",
+    "toujours autoriser, autoriser toujours, autorise toujours", "altijd toestaan", "اسمح دائما, اسمح دايما",
+)
+# These say it too, beside a yes: "yes, every time", "ok, from now on". The ones with a no in them ("don't ask me
+# again") are listed so that Voxling's own voice saying them is noticed (``has_always``); a line with them is a no
+# by the plain rules, and stays one.
 _ALWAYS_WITH_YES = _phrases(
     "every time, each time, from now on, for good, don't ask again, don't ask me again, dont ask again, "
     "dont ask me again, do not ask again, do not ask me again, stop asking, stop asking me, no need to ask, "
@@ -416,6 +423,14 @@ _ALWAYS_WITH_YES = _phrases(
     "ولا تسالني مره اخري, ولا تسالني مره ثانيه, ولا تسالني تاني, ولا تسالني, ومتسالنيش تاني, ومتسالنيش, وما تسالنيش تاني, "
     "من غير ما تسالني, بدون ما تسالني, بلا ما تسالني",
 )
+# Words that may say it and may not: French "toujours" is also "still" ("oui, toujours": yes, still). In doubt the
+# line is a yes for this once at most, never the wish for a standing permission.
+_ALWAYS_UNSURE = _phrases("toujours")
+# "As always", "comme toujours": the way it was before, not from now on.
+_AS = _set("as like", "como", "comme", "zoals als", "كما زي مثل كالعاده")
+# "I always do", "you always ask": somebody's habit, told. Not a wish for from now on.
+_SUBJECT = _set("i we you they he she", "je j tu il elle on nous vous", "yo el ella nosotros", "ik jij wij hij zij u",
+                "انا احنا انت انتي نحن")
 # What the permission is for, said beside it: "always allow this", "siempre para esto". It adds nothing.
 _ALWAYS_FOR = _phrases(
     "for this, for that, for these, for those, for things like this, for this kind of thing",
@@ -433,62 +448,85 @@ _ALWAYS_YES = _phrases(
     "اسمح به, اسمح بها, اسمح بهذا, اسمحي, اسمحي به",
 )
 _AND = _set("and", "y e", "et", "en", "و")  # "yes and always": the word that joins them goes with the marker
+# "Always confirm" asks to be asked every time: beside "always", these words are never the yes.
+_CONFIRM = _set("confirm confirms confirmed confirming confirmation ask asks asking check", "confirmar confirma confirmo "
+                "confirme confirmes confirmado pregunta preguntar preguntame", "confirmer confirme confirmez demande demander "
+                "demandez", "bevestig bevestigen bevestigt bevestiging vraag vragen", "اكد تاكيد اكدلي اسال اسالني اسالي تسالني")
 
 
-def _says_always(words: list[str]) -> tuple[bool, bool, bool, list[str]]:
-    """(a marker that counts alone was said, one that needs a yes was said, a marker with its own yes in it was said
-    ("always allow"), the words without them)."""
-    alone = needs_yes = with_yes = False
+def _says_always(words: list[str]) -> tuple[bool, bool, bool, bool, list[str]]:
+    """(a marker was said, one that needs a yes of its own was said, a marker that carries its yes was said ("always
+    allow"), it is in doubt what one of them means ("as always", "toujours"), the words without them)."""
+    alone = needs_yes = with_yes = unsure = False
     out: list[str] = []
     i = 0
     while i < len(words):
         strong = next((p for p in _ALWAYS if tuple(words[i:i + len(p)]) == p), None)
         weak = None if strong else next((p for p in _ALWAYS_WITH_YES if tuple(words[i:i + len(p)]) == p), None)
-        hit = strong or weak
+        doubt = None if strong or weak else next((p for p in _ALWAYS_UNSURE if tuple(words[i:i + len(p)]) == p), None)
+        hit = strong or weak or doubt
         if hit is None:
             out.append(words[i])
             i += 1
             continue
         alone, needs_yes = alone or strong is not None, needs_yes or weak is not None
-        with_yes = with_yes or (strong is not None and any(w in _YES for w in strong))
-        if out and out[-1] in _AND:
+        with_yes = with_yes or strong in _ALWAYS_HAS_YES
+        unsure = unsure or doubt is not None
+        if out and out[-1] in _AS:
+            out.pop()
+            unsure = True  # "yes, as always"
+        elif out and out[-1] in _SUBJECT:
+            unsure = True  # "sure, I always do"
+        elif out and out[-1] in _AND:
             out.pop()
         i += len(hit)
-    return alone, needs_yes, with_yes, out
+    return alone, needs_yes, with_yes, unsure, out
 
 
 def has_always(text: Any) -> bool:
     """The line holds words that ask for a standing permission (whoever said it)."""
-    alone, needs_yes, _with_yes, _rest = _says_always(_words(str(text or "")))
-    return alone or needs_yes
+    alone, needs_yes, _with_yes, unsure, _rest = _says_always(_words(str(text or "")))
+    return alone or needs_yes or unsure
 
 
-def always_answer(text: str, question: str = "", *, fresh: bool = True) -> tuple[str | None, bool]:
-    """(what the line answers, as ``answer_kind`` says it; it is a yes that also says "always").
+def always_answer(text: str, question: str = "", *, fresh: bool = True, offered: bool = False) -> tuple[str | None, bool]:
+    """(what the line answers; it also says "always").
 
-    "Always" is taken only beside a plain yes: the markers are taken out of the line, and what is left must be a yes
-    by the same rules as any other ("yes, always", "always allow this", "ok and don't ask me again"), or nothing at
-    all when the marker is one that stands alone ("always."). Any other line is judged whole, as it always was:
-    "always ask me first", "not always" and "yes, but always show me first" give no permission."""
+    ``offered`` False (every question that asks every time: sending, deleting, a command, a step on the screen): the
+    answer is ``answer_kind``'s and nothing else, whatever the line says about always. "Ok, don't ask me again" is the
+    no it always was, "Always confirm" the change it always was, and "Always." alone no answer. The second value only
+    says that a line which is a plain yes anyway also holds such words (the user hears once that this kind asks every
+    time).
+
+    ``offered`` True (the question may be allowed for good, ``core.standing``): a line that is a no by the plain
+    rules stays a no. Else the markers are taken out, and the line says "yes, always" only when what is left is a yes
+    on its own, with nothing of the question's words in it: "yes, always", "always allow this", "ok, from now on".
+    A marker alone ("always.") is never enough, "confirm" beside it is never the yes ("always confirm" asks to be
+    asked), and where it is in doubt what was meant ("yes, as always", "oui, toujours", "sure, I always do") the line
+    is a yes for this once at most."""
     raw = (text or "").strip()
+    plain = answer_kind(raw, question, fresh=fresh)
     words = _words(raw)
     if not words or len(words) > MAX_WORDS or raw.endswith(("?", "؟", "¿")) or raw.startswith("¿"):
-        return answer_kind(raw, question, fresh=fresh), False
-    alone, needs_yes, said_yes, rest = _says_always(words)
-    if not (alone or needs_yes):
-        return answer_kind(raw, question, fresh=fresh), False
+        return plain, False
+    alone, needs_yes, with_yes, unsure, rest = _says_always(words)
+    if not (alone or needs_yes or unsure):
+        return plain, False
+    if not offered:
+        return plain, plain == YES
+    if plain == NO or any(w in _CONFIRM for w in rest):
+        return plain, False
     rest = _without(rest, _ALWAYS_FOR)
-    said_yes = said_yes or _holds(rest, _ALWAYS_YES)
+    said_yes = with_yes or _holds(rest, _ALWAYS_YES)
     rest = _without(rest, _ALWAYS_YES)
-    if not rest:
-        if said_yes or alone:
-            return YES, True
-        return answer_kind(raw, question, fresh=fresh), False
-    if answer_kind(" ".join(rest), question, fresh=fresh) == YES:
-        return YES, True
-    if said_yes and all(w in _FILLER or w in _OBJECTS for w in rest):
-        return YES, True  # "always allow this", "please allow this always"
-    return answer_kind(raw, question, fresh=fresh), False
+    yes_too, verb, left = _after_yes(rest, "", False) if rest else (False, False, [])
+    if said_yes:
+        left = [w for w in left if w not in _FILLER and w not in _OBJECTS]  # "always allow this"
+    if (said_yes or yes_too) and not verb and not left:
+        return YES, not unsure
+    if rest and answer_kind(" ".join(rest), question, fresh=fresh) == YES:
+        return YES, False  # "yes, always make them": a yes to the question, and no clear wish for more
+    return plain, False
 
 
 # --------------------------------------------------------------------------- an answer to a guest card
