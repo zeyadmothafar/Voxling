@@ -20,7 +20,8 @@ from voxling.core.text import N_
 
 log = logging.getLogger("voxling.live.app_voice")
 
-GUARDED = ("command", "install", "pay", "credentials", "privacy")
+# "standing": Voxling's own question whether a kind of step shall run without asking from now on (``core.standing``).
+GUARDED = ("command", "install", "pay", "credentials", "privacy", "standing")
 _FROM_RISK = {"system": "command", "pay": "pay", "credentials": "credentials", "privacy": "privacy",
               "command": "command", "install": "install"}  # the safety gate's words for a step on the screen
 _FROM_FACTS = {"pay": "pay", "secret": "credentials"}  # a connected app's tool (``connections.policy.classify``)

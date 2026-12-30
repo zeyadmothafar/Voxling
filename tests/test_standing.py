@@ -1,6 +1,6 @@
 """Standing permissions, "Always allow" (``voxling.core.standing``): which questions may be allowed for good and
-which never, how the user grants one (the button, or their own "yes, always"), what bounds it, where it is kept and
-how it is taken away, and that nothing but the user can grant it. Stand-ins only: no real window, skill, model,
+which never, how the user grants one (the button, or a yes to Voxling's own question after "yes, always"), what
+bounds it, where it is kept and how it is taken away, and that nothing but the user can grant it. Stand-ins only: no real window, skill, model,
 microphone or service is touched, and settings live in a temporary VOXLING_HOME."""
 from __future__ import annotations
 
@@ -24,10 +24,36 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "voxling"
 
 
+KEY = "vx-test-key"  # a made-up Voxling key
+
+
+class Keys:
+    """A key store that holds one made-up Voxling key."""
+
+    def get(self, name):
+        return KEY if name == "voxling" else None
+
+
+def subscriber(used: float = 0.2, source=None):
+    """The shared subscription as a subscriber's whose month is ``used`` (0..1), read from the service just now."""
+    from voxling.core.subscription import FixedSource, SubscriptionStatus, use_source
+
+    status = SubscriptionStatus("Plus", used, None)
+    held = use_source(source or FixedSource(status))
+    held.remember(KEY, status)
+    return held
+
+
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
+    from voxling.core.subscription import use_source
+
     monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
-    return tmp_path
+    standing.forget_uses()
+    subscriber()
+    yield tmp_path
+    standing.forget_uses()
+    use_source(None)
 
 
 def run(coro):
@@ -165,72 +191,128 @@ def test_the_docs_list_every_kind():
 
 Q = "Generate 5 images with Voxling and save them. Make 5 images with Voxling? They use some of this month's allowance."
 
+SEND_Q = "Send the email to Dana. This sends an email."
+ONE = "Generate one image with Voxling and save it as kite.png. Make this image with Voxling?"
+
 ALWAYS_LINES = {
-    "en": ["yes, always", "Always.", "always allow this", "Yes, always allow this", "allow this always",
-           "ok and don't ask me again", "yes, every time", "sure, from now on", "Yes and always", "please always allow it"],
-    "ar": ["نعم دائما", "دايماً", "أيوه، دايماً", "نعم، ولا تسألني مرة أخرى", "اسمح دائماً", "موافق من الآن فصاعداً",
-           "أيوه ومتسألنيش تاني", "تمام كل مرة", "اسمح بهذا دائما"],
-    "es": ["sí, siempre", "siempre", "sí, y no me preguntes más", "vale, de ahora en adelante", "permítelo siempre",
-           "sí, siempre para esto"],
-    "fr": ["oui, toujours", "toujours", "oui, et ne me demande plus", "d'accord, désormais", "autorise toujours",
-           "oui toujours pour ça"],
-    "nl": ["ja, altijd", "altijd", "ja, en vraag het niet meer", "sta dit altijd toe", "prima, voortaan",
-           "altijd toestaan"],
+    "en": ["yes, always", "always allow this", "Yes, always allow this", "allow this always", "yes, every time",
+           "sure, from now on", "Yes and always", "please always allow it", "yes without asking"],
+    "ar": ["نعم دائما", "أيوه، دايماً", "اسمح دائماً", "موافق من الآن فصاعداً", "تمام كل مرة", "اسمح بهذا دائما"],
+    "es": ["sí, siempre", "vale, de ahora en adelante", "permítelo siempre", "sí, siempre para esto"],
+    "fr": ["oui, toujours autoriser", "d'accord, désormais", "autorise toujours", "oui, à chaque fois"],
+    "nl": ["ja, altijd", "sta dit altijd toe", "prima, voortaan", "altijd toestaan"],
 }
 
 
 @pytest.mark.parametrize("lang,line", [(lang, line) for lang, lines in ALWAYS_LINES.items() for line in lines])
 def test_yes_always_in_five_languages(lang, line):
-    assert always_answer(line, Q) == (YES, True), f"{lang}: {line!r} is a yes that says always"
+    """On a card that offers "Always allow": a yes, and a wish for more (which Voxling then asks about itself)."""
+    assert always_answer(line, Q, offered=True) == (YES, True), f"{lang}: {line!r} is a yes that says always"
     assert has_always(line)
 
 
 NOT_ALWAYS = [
     # a plain yes or no, with no "always" in it
     ("yes", YES), ("ok", YES), ("نعم", YES), ("no, never", NO), ("never", NO),
+    # the word alone is no answer at all (review finding 2: it may answer something else that was asked)
+    ("Always.", None), ("always", None), ("دايماً", None), ("siempre", None), ("Toujours.", None), ("altijd", None),
+    ("every time", None), ("from now on", None),
+    # "always ask me": the opposite of a permission (review finding 3)
+    ("Always confirm", "changed"), ("confirm always", "changed"), ("toujours confirmer", "changed"),
+    ("siempre confirmar", "changed"), ("altijd bevestig", "changed"), ("always ask me first", None),
+    # a yes, and words that only sound like it: a yes for this once
+    ("Yes, as always", YES), ("ok as always", YES), ("oui toujours", YES), ("oui, toujours", YES),
+    ("sure, I always do", YES), ("oui toujours pour ça", YES),
     # "always" beside something that is not a plain yes
-    ("always ask me first", None), ("not always", NO), ("no siempre", NO), ("pas toujours", NO), ("niet altijd", NO),
-    ("مش دايما", NO), ("always wait", NO), ("yes, but always show me first", "changed"),
-    ("yes always send it to Bob", "changed"), ("always delete it", None), ("always this", None),
-    # these need a yes of their own: alone they may be an annoyed no
-    ("don't ask me again", NO), ("no me preguntes más", NO), ("vraag het niet meer", NO), ("لا تسألني مرة أخرى", NO),
-    ("ne me demande plus", None), ("every time", None), ("from now on", None),
+    ("not always", NO), ("no siempre", NO), ("pas toujours", NO), ("niet altijd", NO), ("مش دايما", NO),
+    ("always wait", NO), ("yes, but always show me first", "changed"), ("yes always send it to Bob", "changed"),
+    ("always delete it", None), ("always this", None), ("always send it", None),
+    # a line that is a no by the plain rules is never turned into a yes (review finding 1)
+    ("don't ask me again", NO), ("ok and don't ask me again", NO), ("Ok, don't ask me again.", NO),
+    ("Okay, okay, stop asking.", NO), ("طيب لا تسألني", NO), ("no me preguntes más", NO), ("vraag het niet meer", NO),
+    ("لا تسألني مرة أخرى", NO), ("sí, y no me preguntes más", NO), ("ja, en vraag het niet meer", NO),
+    ("ne me demande plus", None),
     # a question is no answer
     ("do you always ask?", None), ("always?", None),
 ]
 
 
-@pytest.mark.parametrize("line,plain", NOT_ALWAYS, ids=[n[0] for n in NOT_ALWAYS])
-def test_lines_that_give_no_standing_permission(line, plain):
-    answer, always = always_answer(line, Q)
-    assert always is False, f"{line!r} must not give a standing permission"
-    assert answer == plain == answer_kind(line, Q), "and it is judged as it always was"
+@pytest.mark.parametrize("line,answer", NOT_ALWAYS, ids=[n[0] for n in NOT_ALWAYS])
+@pytest.mark.parametrize("question", [Q, ONE], ids=["five images", "one image, saved as"])
+def test_lines_that_ask_for_no_standing_permission(line, answer, question):
+    """Review finding 3. Also on the one-image card, whose title holds "save it as": those words of the question
+    lend nothing to a line with "always" in it."""
+    assert always_answer(line, question, offered=True) == (answer, False), f"{line!r} must not ask for a permission"
+    if answer_kind(line, question) == NO:
+        assert answer == NO, "a no stays a no"
 
 
 def test_a_long_line_never_says_always():
     line = "yes always and also please make sure that every single one of them has a blue sky and a red kite"
-    assert always_answer(line, Q)[1] is False
+    assert always_answer(line, Q, offered=True)[1] is False
+
+
+# What each line was before there was such a thing as "always" (the plain rules, ``answer_kind``): pinned here for the
+# lines the review named, and compared for all the others.
+SENSITIVE_LINES = {"Okay, okay, stop asking.": NO, "Ok, don't ask me again.": NO, "طيب لا تسألني": NO,
+                   "Always confirm.": "changed", "Always.": None, "Toujours.": None, "yes, always": "changed",
+                   "always allow this": "changed", "ok and don't ask me again": NO, "yes": YES, "ok": YES, "no": NO}
+
+
+def test_a_question_that_asks_every_time_is_judged_as_it_always_was():
+    """Review finding 1 (high). For a question whose card offers no "Always allow" (sending, deleting, a command, a
+    step on the screen), a line means exactly what the plain rules say: nothing that was a no, a change or no answer
+    runs the step because it holds "always" or "don't ask me again"."""
+    for line, plain in SENSITIVE_LINES.items():
+        assert answer_kind(line, SEND_Q) == plain, line
+    lines = list(SENSITIVE_LINES) + [n[0] for n in NOT_ALWAYS] + [x for xs in ALWAYS_LINES.values() for x in xs]
+    for line in lines:
+        for fresh in (True, False):
+            plain = answer_kind(line, SEND_Q, fresh=fresh)
+            answer, always = always_answer(line, SEND_Q, fresh=fresh, offered=False)
+            assert answer == plain, f"{line!r}: {answer!r}, and it was {plain!r}"
+            assert always is False or plain == YES, f"{line!r}: \"always\" adds a note to a clear yes, and nothing else"
+            assert always_answer(line, SEND_Q, fresh=fresh)[0] == plain, "(and so it is when nothing says what is offered)"
+
+
+def test_always_never_turns_a_no_into_a_yes_on_any_card():
+    lines = list(SENSITIVE_LINES) + [n[0] for n in NOT_ALWAYS] + [x for xs in ALWAYS_LINES.values() for x in xs]
+    for line in lines:
+        for question in (Q, ONE, SEND_Q):
+            if answer_kind(line, question) == NO:
+                assert always_answer(line, question, offered=True) == (NO, False), line
 
 
 # =========================================================================== 3. the runner: stand-ins
 
 # The stand-ins have names of their own: the runner treats the real image skill's name in ways that are not the point here.
 class Asker:
-    """The user at the question. ``always``: they press "Always allow" (as the controller notes it), or say it."""
+    """The user at the question. ``always``: they press "Always allow" ("button", as the controller notes it), or say
+    "yes, always" ("asked", as the conversation notes it). ``grant``: their answer to Voxling's own question about
+    the standing permission, which follows a spoken "always" (kept apart in ``own``)."""
 
-    def __init__(self, answer=True, always: str = ""):
-        self.answer, self.always = answer, always
+    def __init__(self, answer=True, always: str = "", grant=True):
+        self.answer, self.always, self.grant = answer, always, grant
         self.requests: list[dict] = []
+        self.own: list[dict] = []
 
     async def __call__(self, request):
+        if request.get("kind") == standing.GRANT_KIND:
+            self.own.append(request)
+            return self.grant
         self.requests.append(request)
         if self.always:
             standing.accept(request, self.always)
         return self.answer
 
 
-def _skill(name: str, risk: Risk | None = None, *, risk_fn=None, read_only: bool = False) -> FunctionSkill:
+def _skill(name: str, risk: Risk | None = None, *, risk_fn=None, read_only: bool = False, ran: list | None = None,
+           fails: bool = False) -> FunctionSkill:
     async def go(args, ctx):
+        if ran is not None:
+            ran.append(int(args.get("count") or 1))
+        if fails:
+            return SkillResult(False, error="The service did not answer.")
         return SkillResult(True, f"{name} done")
 
     schema = {"type": "object", "properties": {"prompt": {"type": "string"}, "count": {"type": "integer"},
@@ -249,13 +331,13 @@ VIDEO_RISK = Risk("confirm", "Send this video link to the AI service? A summary 
                   permission="video_summary", scope=standing.VOXLING)
 
 
-def make(*skills, gate=None, **settings):
+def make(*skills, gate=None, secrets=None, **settings):
     s = Settings()
     for k, v in settings.items():
         setattr(s, k, v)
     skills = skills or (_skill("pictures.make", risk_fn=images_risk),
                         _skill("clips.summary", VIDEO_RISK, read_only=True))
-    return SkillRunner(s, gate=gate, registry={sk.name: sk for sk in skills}), s
+    return SkillRunner(s, secrets, gate=gate, registry={sk.name: sk for sk in skills}), s
 
 
 def call(r, name="pictures.make", args=None, ask=None, mode="background"):
@@ -288,7 +370,7 @@ SENSITIVE += [("no kind at all", Risk("confirm", "A question.")), ("files", Risk
 @pytest.mark.parametrize("name,risk", SENSITIVE, ids=[s[0] for s in SENSITIVE])
 def test_a_sensitive_question_never_offers_it_and_always_is_a_yes_for_this_once(name, risk, home):
     r, s = make(_skill("thing.do", risk))
-    for how in ("button", "voice"):
+    for how in ("button", "asked"):
         new_request(r)
         ask = Asker(always=how)
         out, _ = call(r, "thing.do", ask=ask)
@@ -297,6 +379,7 @@ def test_a_sensitive_question_never_offers_it_and_always_is_a_yes_for_this_once(
         assert out["status"] == "done", "their answer was a yes for this once"
         assert out.get("tell_user") == standing.ONCE_ONLY and standing.ONCE_ONLY in out["summary"]
         assert s.standing == {} and not standing.listed(s), "nothing is stored"
+        assert ask.own == [], "and Voxling asks no second question about it"
     new_request(r)
     again = Asker()
     call(r, "thing.do", ask=again)
@@ -311,9 +394,17 @@ def test_a_sensitive_question_never_offers_it_and_always_is_a_yes_for_this_once(
 @pytest.mark.parametrize("how", ["button", "voice"])
 def test_always_allow_stops_the_question_for_that_kind_only(how, home):
     r, s = make()
-    out, ask = call(r, args={"count": 5}, ask=Asker(always=how))
-    assert out["status"] == "done" and out["tell_user"] == standing.IMAGES.stops
-    assert standing.IMAGES.stops in out["summary"], "whoever tells the user how it ended says it once"
+    out, ask = call(r, args={"count": 5}, ask=Asker(always="button" if how == "button" else "asked"))
+    assert out["status"] == "done"
+    if how == "button":
+        assert out["tell_user"] == standing.IMAGES.stops
+        assert standing.IMAGES.stops in out["summary"], "whoever tells the user how it ended says it once"
+        assert ask.own == []
+    else:  # said in their own words: Voxling asked about it itself, in exactly these words, and they said yes
+        assert [(q["kind"], q["title"], q["detail"], q["say"]) for q in ask.own] == [
+            ("standing", standing.GRANT_TITLE, standing.IMAGES.stops, standing.IMAGES.stops)]
+        assert "standing" not in ask.own[0] or not standing.offered(ask.own[0]), "its card offers nothing further"
+        assert "tell_user" not in out, "they have just heard it"
     assert [(g.kind.id, g.scopes, g.how) for g in standing.listed(s)] == [("images", ("voxling",), how)]
     assert load_settings().standing == s.standing, "it is saved"
 
@@ -325,6 +416,19 @@ def test_always_allow_stops_the_question_for_that_kind_only(how, home):
     out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
     assert len(ask.requests) == 1 and ask.requests[0]["standing"]["kind"] == "video_summary", \
         "another kind still asks: a permission never widens by itself"
+
+
+@pytest.mark.parametrize("grant", [False, None, "yes", 1])
+def test_yes_always_in_words_gives_nothing_without_a_yes_to_voxlings_own_question(grant, home):
+    """Review finding 2: the first question may have been put in the model's words, and "always" may have answered
+    something else. Only a plain yes to the question the app asks itself gives the permission."""
+    r, s = make()
+    out, ask = call(r, args={"count": 2}, ask=Asker(always="asked", grant=grant))
+    assert out["status"] == "done", "the yes to the step stands"
+    assert len(ask.own) == 1 and s.standing == {} and "tell_user" not in out
+    new_request(r)
+    _out, ask = call(r, args={"count": 2})
+    assert len(ask.requests) == 1, "and the next time it asks again"
 
 
 def test_a_plain_yes_gives_no_standing_permission(home):
@@ -400,34 +504,192 @@ def test_an_unusually_large_request_still_asks():
     assert len(ask.requests) == 1, "more than 8 images at once asks"
     assert standing.LARGE in str(ask.requests[0]["detail"]) and ask.requests[0]["standing"]["offer"] is False
     new_request(r)
-    out, ask = call(r, args={"count": standing.IMAGES.most + 1}, ask=Asker(always="voice"))
+    out, ask = call(r, args={"count": standing.IMAGES.most + 1}, ask=Asker(always="asked"))
     assert out["status"] == "done" and "tell_user" not in out, "always said there changes nothing and needs no sentence"
-    assert standing.listed(s)[0].scopes == ("voxling",)
+    assert ask.own == [] and standing.listed(s)[0].scopes == ("voxling",)
+    standing.forget_uses()
     new_request(r)
     call(r, args={"count": 5})
     out, ask = call(r, args={"count": 4})
     assert len(ask.requests) == 1, "and so does a request that adds up to more than 8"
 
 
-def test_a_subscriber_whose_allowance_is_nearly_used_up_is_asked(monkeypatch):
+def test_the_bound_counts_what_the_request_already_made():
+    """Review finding 6: with a standing permission, calls of 5, 5, 3, 1, 7 and 1 images in one request made 22
+    images with 3 questions, because the bound forgot what was already made."""
+    ran: list[int] = []
+    r, s = make(_skill("pictures.make", risk_fn=images_risk, ran=ran))
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    new_request(r, "a lot of pictures")
+    unasked = questions = 0
+    for n in (5, 5, 3, 1, 7, 1):
+        out, ask = call(r, args={"count": n})
+        assert out["status"] == "done"
+        questions += len(ask.requests)
+        unasked += 0 if ask.requests else n
+        if ask.requests:
+            assert standing.LARGE in str(ask.requests[0]["detail"])
+    assert ran == [5, 5, 3, 1, 7, 1]
+    assert unasked == 5 and questions == 5, "nothing past 8 in one request runs without its question"
+    standing.forget_uses()
+    new_request(r, "a few")
+    for n in (5, 3):
+        _out, ask = call(r, args={"count": n})
+        assert ask.requests == [], "8 in all is within the bound"
+    _out, ask = call(r, args={"count": 1})
+    assert len(ask.requests) == 1, "the ninth is not"
+
+
+def test_a_new_line_does_not_reset_the_bound():
+    """Review finding 6: the count lived with the request, and a line that belongs to no work starts a new one, so
+    several lines made 32 images with no question. What ran on a standing permission is also counted over time."""
+    r, s = make()
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    unasked, last = 0, None
+    for i in range(6):
+        new_request(r, f"line {i}: eight more")
+        _out, last = call(r, args={"count": 8})
+        unasked += 0 if last.requests else 8
+    assert unasked == 16, "at most twice the bound in ten minutes, whatever the lines were"
+    assert standing.LARGE in str(last.requests[0]["detail"])
+    _out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
+    assert len(ask.requests) == 1, "(another kind is counted apart, and was never allowed here)"
+
+
+def test_the_bounds_over_time_are_ten_minutes_and_an_hour():
+    k = standing.IMAGES
+    assert standing.WINDOWS == ((600.0, 2), (3600.0, 3)) and (k.most, standing.VIDEO.most) == (8, 3)
+    standing.note_use(k, 8, now=0.0)
+    standing.note_use(k, 8, now=100.0)
+    assert standing.used_within(k, 600.0, now=200.0) == 16 and standing.used_within(standing.VIDEO, 600.0, now=200.0) == 0
+    assert standing.over_window(k, 1, now=200.0), "16 images in ten minutes: the next one asks"
+    assert not standing.over_window(k, 8, now=701.0), "ten minutes later 8 more may run (24 in the hour)"
+    standing.note_use(k, 8, now=701.0)
+    assert standing.over_window(k, 1, now=1400.0), "24 images in an hour: the next one asks"
+    assert not standing.over_window(k, 8, now=3601.0) and standing.over_window(k, 9, now=3601.0)
+    v = standing.VIDEO
+    for at in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0):
+        assert not standing.over_window(v, 1, now=at)
+        standing.note_use(v, 1, now=at)
+    assert standing.over_window(v, 1, now=6.0), "6 videos in ten minutes"
+    s = Settings()
+    standing.grant(s, k, "voxling", "button")
+    risk = images_risk({"count": 1})
+    assert standing.decide(s, None, standing.RequestConsent(), risk, now=1400.0).note == standing.LARGE
+    assert standing.decide(s, None, standing.RequestConsent(), risk, now=3601.0).run == "always"
+
+
+def test_a_subscriber_whose_allowance_is_nearly_used_up_is_asked():
     r, s = make(_skill("pictures.make", risk_fn=images_risk),
-                _skill("pictures.own", risk_fn=lambda a, c: images_risk(a, c, "key:example")))
+                _skill("pictures.own", risk_fn=lambda a, c: images_risk(a, c, "key:example")), secrets=Keys())
     standing.grant(s, standing.IMAGES, "voxling", "button")
     standing.grant(s, standing.IMAGES, "key:example", "button")
-    share = {"used": 0.5}
-    monkeypatch.setattr("voxling.core.subscription.subscription",
-                        lambda: SimpleNamespace(cached=lambda secrets: SimpleNamespace(used_share=share["used"])))
     _out, ask = call(r)
     assert ask.requests == []
-    share["used"] = standing.NEARLY_USED
+    subscriber(standing.NEARLY_USED)
     new_request(r)
     _out, ask = call(r)
     assert len(ask.requests) == 1 and standing.NEARLY in str(ask.requests[0]["detail"])
+    assert standing.nearly_used(Keys()) is True
     new_request(r)
     _out, ask = call(r, "pictures.own")
     assert ask.requests == [], "the user's own key at a provider has no Voxling allowance to protect"
-    monkeypatch.setattr("voxling.core.subscription.subscription", lambda: (_ for _ in ()).throw(RuntimeError()))
-    assert standing.nearly_used(None) is False, "not known: nothing is held back for it"
+
+
+def test_an_allowance_that_was_never_read_asks():
+    """Review finding 7: the 90 % rule fell open when the subscriber's status was not known. Now it is read first,
+    and when the service cannot say, Voxling asks."""
+    from voxling.core.subscription import FixedSource, SubscriptionStatus, use_source
+
+    r, s = make(secrets=Keys())
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    source = FixedSource(None)
+    use_source(source)  # nothing was ever read, and the service cannot say
+    assert standing.allowance(Keys()) == "unknown" and standing.nearly_used(Keys()) is False
+    out, ask = call(r)
+    assert len(ask.requests) == 1 and out["status"] == "done"
+    assert standing.UNKNOWN_ALLOWANCE in str(ask.requests[0]["detail"]) and ask.requests[0]["standing"]["offer"] is False
+    assert source.calls == 1, "it tried to read it first"
+    source.status = SubscriptionStatus("Plus", 0.3, None)  # the service answers again
+    new_request(r)
+    _out, ask = call(r)
+    assert ask.requests == [] and source.calls == 2, "read first, and then it runs without asking"
+    new_request(r)
+    _out, ask = call(r)
+    assert ask.requests == [] and source.calls == 2, "a status read just now is not read again"
+    use_source(None)
+    assert standing.allowance(None) == "unknown", "no key, no status: not known"
+
+
+def test_an_allowance_read_long_ago_is_read_again_or_asks():
+    """Review finding 7: the held status had no age limit."""
+    from voxling.core.subscription import FixedSource, SubscriptionStatus, use_source
+
+    now = [0.0]
+    status = SubscriptionStatus("Plus", 0.3, None)
+    source = FixedSource(status)
+    held = use_source(source)
+    held.clock = lambda: now[0]
+    held.remember(KEY, status)
+    r, s = make(secrets=Keys())
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    _out, ask = call(r)
+    assert ask.requests == [] and source.calls == 0
+    now[0] = standing.ALLOWANCE_MAX_AGE_S + 1
+    assert standing.allowance(Keys()) == "unknown", "ten minutes old: not trusted any more"
+    source.status = None  # and the service cannot be asked
+    new_request(r)
+    _out, ask = call(r)
+    assert len(ask.requests) == 1 and standing.UNKNOWN_ALLOWANCE in str(ask.requests[0]["detail"])
+    assert source.calls == 1 and held.cached(Keys()) is status, "the old status stays for Settings; it only stopped counting here"
+    assert held.known(Keys())[1] > standing.ALLOWANCE_MAX_AGE_S, "a fetch that failed does not make it young again"
+    source.status = SubscriptionStatus("Plus", 0.95, None)
+    new_request(r)
+    _out, ask = call(r)
+    assert len(ask.requests) == 1 and standing.NEARLY in str(ask.requests[0]["detail"]), "read again: nearly used up"
+    source.status = SubscriptionStatus("Plus", 0.4, None)
+    now[0] += standing.ALLOWANCE_MAX_AGE_S + 1
+    new_request(r)
+    _out, ask = call(r)
+    assert ask.requests == [], "read again: there is room, so it runs"
+
+
+def test_a_service_that_is_slow_to_say_makes_it_ask(monkeypatch):
+    import time as _time
+
+    from voxling.core.subscription import SubscriptionStatus, use_source
+    from voxling.skills import runner as runner_module
+
+    class Slow:
+        def fetch(self, key):
+            _time.sleep(0.6)
+            return SubscriptionStatus("Plus", 0.1, None)
+
+    monkeypatch.setattr(runner_module, "ALLOWANCE_WAIT_S", 0.05)
+    r, s = make(secrets=Keys())
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    use_source(Slow())
+    _out, ask = call(r)
+    assert len(ask.requests) == 1 and standing.UNKNOWN_ALLOWANCE in str(ask.requests[0]["detail"])
+
+
+def test_numbers_a_card_named_still_ask_when_the_allowance_is_not_known_or_nearly_used():
+    """Review finding 7: a yes earlier in the request skipped the check too."""
+    from voxling.core.subscription import FixedSource, use_source
+
+    for state, note in (("unknown", standing.UNKNOWN_ALLOWANCE), ("nearly", standing.NEARLY)):
+        subscriber()
+        r, _s = make(secrets=Keys())
+        new_request(r)
+        r.foresee([("pictures.make", {"count": 2}), ("pictures.make", {"count": 2})])
+        _out, ask = call(r, args={"count": 2})
+        assert "(4)" in str(ask.requests[0]["detail"])
+        if state == "unknown":
+            use_source(FixedSource(None))
+        else:
+            subscriber(0.95)
+        _out, ask = call(r, args={"count": 2})
+        assert len(ask.requests) == 1 and note in str(ask.requests[0]["detail"]), state
 
 
 def test_a_permission_is_for_one_service():
@@ -448,7 +710,7 @@ def test_private_mode_pauses_standing_permissions(monkeypatch):
     r, s = make()
     standing.grant(s, standing.VIDEO, "voxling", "button")
     monkeypatch.setattr(private, "active", lambda: True)
-    out, ask = call(r, "clips.summary", {"url": "https://example.com/v"}, ask=Asker(always="voice"))
+    out, ask = call(r, "clips.summary", {"url": "https://example.com/v"}, ask=Asker(always="asked"))
     assert len(ask.requests) == 1 and ask.requests[0]["standing"]["offer"] is False, "it asks, and offers nothing"
     assert out["tell_user"] == standing.PRIVATE_ONCE
     new_request(r)
@@ -519,49 +781,76 @@ def test_allow_everything_and_standing_permissions_are_separate(home):
     assert len(ask.requests) == 1, "a standing permission is no Allow everything: every other question is asked"
 
 
-# ------------------------------------------------------------------ fewer questions in one request
+# ------------------------------------------------------------------ what a yes covers
 
-def test_one_request_asks_once_per_kind():
-    r, s = make()
+def test_a_plain_yes_covers_only_what_its_question_named():
+    """Review finding 5: a yes to one image let 7 more run unasked in the same request, and a yes to one video
+    covered 2 more. Now a plain yes covers the call it was asked for, and the next call asks again."""
+    ran: list[int] = []
+    r, s = make(_skill("pictures.make", risk_fn=images_risk, ran=ran), _skill("clips.summary", VIDEO_RISK, read_only=True))
     new_request(r, "make six pictures for my slides")
+    for n in (1, 3, 2):
+        out, ask = call(r, args={"count": n})
+        assert len(ask.requests) == 1 and "standing" not in out, f"the call for {n} asks for itself"
+        assert "This request needs" not in str(ask.requests[0]["detail"]), "and its card promises nothing more"
+    for url in ("https://example.com/v", "https://example.com/w"):
+        out, ask = call(r, "clips.summary", {"url": url})
+        assert len(ask.requests) == 1 and "standing" not in out
+    assert ran == [1, 3, 2] and s.standing == {}
+
+
+def test_what_a_job_is_known_to_need_is_asked_once_in_numbers():
+    """Where the job's needs are known up front, the first card says them in numbers, and the yes covers exactly
+    that many (review finding 5)."""
+    from voxling.skills.runner import COVERS
+
+    r, _s = make()
+    new_request(r, "five pictures and a summary of that video")
+    n = r.foresee([("pictures.make", {"count": 2}), ("pictures.make", {"count": 3}),
+                   ("clips.summary", {"url": "https://example.com/v"}), ("no.such_skill", {}), ("pictures.make", "not json {")])
+    assert n == 3
     out, ask = call(r, args={"count": 2})
     assert len(ask.requests) == 1
+    detail = str(ask.requests[0]["detail"])
+    assert COVERS.format(what=f"{standing.IMAGES.name} (5), {standing.VIDEO.name} (1)") in detail, detail
     out, ask = call(r, args={"count": 3})
-    assert ask.requests == [] and out["standing"] == "request", "the yes covers the same kind in the same request"
-    out, ask = call(r, args={"count": 3})
-    assert ask.requests == []
+    assert ask.requests == [] and out["standing"] == "request", "the three more images the card named"
     out, ask = call(r, args={"count": 1})
-    assert len(ask.requests) == 1, "up to the same bound as a standing permission (8 in all)"
-    _out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
-    assert len(ask.requests) == 1, "another kind is another question"
+    assert len(ask.requests) == 1, "a sixth image was on no card: it asks"
+    assert "This request needs" not in str(ask.requests[0]["detail"])
+    out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
+    assert ask.requests == [] and out["standing"] == "request", "the one summary the card named"
+    _out, ask = call(r, "clips.summary", {"url": "https://example.com/w"})
+    assert len(ask.requests) == 1, "a second summary was not named: it asks"
+
+
+def test_a_no_covers_nothing_and_numbers_never_pass_the_bound():
+    r, _s = make()
+    new_request(r)
+    r.foresee([("pictures.make", {"count": 2}), ("pictures.make", {"count": 3})])
+    out, ask = call(r, args={"count": 2}, ask=Asker(answer=False))
+    assert out["status"] == "declined" and "(5)" in str(ask.requests[0]["detail"])
+    _out, ask = call(r, args={"count": 3})
+    assert len(ask.requests) == 1, "they said no to the card that named them"
+    new_request(r)
+    r.foresee([("pictures.make", {"count": 4}), ("pictures.make", {"count": 6})])
+    _out, ask = call(r, args={"count": 4})
+    assert "This request needs" not in str(ask.requests[0]["detail"]), "10 images are more than one yes may cover"
+    _out, ask = call(r, args={"count": 6})
+    assert len(ask.requests) == 1
+
+
+def test_a_request_said_in_two_lines_keeps_the_numbers_it_was_asked():
+    r, _s = make()
+    new_request(r, "make three pictures of kites")
+    r.foresee([("pictures.make", {"count": 2}), ("pictures.make", {"count": 1})])
+    call(r, args={"count": 2})
+    r.drafts = r.drafts.goes_on("and make the last one red")
+    out, ask = call(r, args={"count": 1})
+    assert ask.requests == [] and out["standing"] == "request", "the same request, said in two lines"
     new_request(r, "and now two more pictures")
     _out, ask = call(r, args={"count": 2})
     assert len(ask.requests) == 1, "a yes lasts for its request only"
-    assert s.standing == {}
-
-
-def test_a_request_that_goes_on_keeps_its_yes():
-    r, _s = make()
-    new_request(r, "make five pictures of kites")
-    call(r, args={"count": 2})
-    r.drafts = r.drafts.goes_on("and one more of a red kite")
-    _out, ask = call(r, args={"count": 1})
-    assert ask.requests == [], "the same request, said in two lines"
-
-
-def test_what_a_job_is_known_to_need_is_asked_once():
-    r, _s = make()
-    new_request(r, "five pictures and a summary of that video")
-    n = r.foresee([("pictures.make", {"count": 5}), ("clips.summary", {"url": "https://example.com/v"}),
-                   ("no.such_skill", {}), ("pictures.make", "not json {")])
-    assert n == 2
-    out, ask = call(r, args={"count": 5})
-    assert len(ask.requests) == 1
-    assert standing.VIDEO.name in str(ask.requests[0]["detail"]), "the one question names the summary too"
-    out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
-    assert ask.requests == [] and out["standing"] == "request", "and the yes covered it"
-    _out, ask = call(r, "clips.summary", {"url": "https://example.com/w"})
-    assert len(ask.requests) == 1, "one that was not named asks"
 
 
 def test_a_sensitive_step_is_never_covered_by_another_question():
@@ -580,8 +869,13 @@ def test_always_to_a_question_that_names_two_kinds_allows_only_its_own(home):
     r, s = make()
     new_request(r)
     r.foresee([("pictures.make", {"count": 2}), ("clips.summary", {"url": "https://example.com/v"})])
-    call(r, args={"count": 2}, ask=Asker(always="voice"))
+    call(r, args={"count": 2}, ask=Asker(always="asked"))
     assert [g.kind.id for g in standing.listed(s)] == ["images"], "the summary was a yes for this request only"
+    out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
+    assert ask.requests == [] and out["standing"] == "request"
+    new_request(r)
+    _out, ask = call(r, "clips.summary", {"url": "https://example.com/v"})
+    assert len(ask.requests) == 1
 
 
 # ------------------------------------------------------------------ only the user grants
@@ -589,9 +883,10 @@ def test_always_to_a_question_that_names_two_kinds_allows_only_its_own(home):
 def test_a_made_up_token_or_field_grants_nothing():
     assert standing.offered({"standing": {"token": "0" * 32, "kind": "images", "offer": True}}) is False
     assert standing.accept({"standing": {"token": "0" * 32, "kind": "images", "offer": True}}, "button") is False
-    assert standing.accept({"kind": "risk", "title": "Click Send"}, "voice") is False, "a screen step carries no offer"
+    assert standing.accept({"kind": "risk", "title": "Click Send"}, "asked") is False, "a screen step carries no offer"
     part = standing.offer(standing.IMAGES, "voxling")
-    assert standing.accept({"standing": part}, "model") is False, "only the button and the user's own line"
+    for how in ("model", "voice", "always", ""):
+        assert standing.accept({"standing": part}, how) is False, "only the button and the user's own line"
     assert standing.taken(part) == ""
     part = standing.offer(standing.SEND, "voxling", offered=True)
     assert part["offer"] is False and standing.offered({"standing": part}) is False
@@ -666,6 +961,7 @@ def test_the_receipt_says_on_whose_permission_a_step_ran(caplog):
             await r.call("clips.summary", {"url": "https://example.com/v"}, mode="background", confirm=Asker())
             r.drafts = DraftTracker("one more thing")
             standing.clear(s)
+            r.foresee([("pictures.make", {"count": 2}), ("pictures.make", {"count": 1})])
             await r.call("pictures.make", {"count": 2}, mode="background", confirm=Asker())
             await r.call("pictures.make", {"count": 1}, mode="background", confirm=Asker())
         finally:
@@ -689,25 +985,101 @@ def test_a_step_that_was_asked_carries_no_mark():
 
     ledger = JobLedger()
     ledger.skill("pictures.make", "Generate 2 images", {"ok": True, "status": "done"}, None)
-    ledger.skill("pictures.make", "Generate 2 images", {"ok": False, "status": "declined", "error": "No."}, None,
-                 standing=("always", "images"))
+    ledger.skill("pictures.make", "Generate 3 images", {"ok": False, "status": "declined", "error": "No."}, None)
     ledger.skill("clips.summary", "Summarize a video", {"ok": True, "status": "done"}, None, read_only=True,
                  standing=("always", "video_summary"))
     receipt = build_receipt(ledger.entries)
-    assert "standing" not in receipt["changed"][0]
+    assert "standing" not in receipt["changed"][0] and "standing" not in receipt["not_done"][0]
     assert receipt["allowed"] == [{"text": "Summarize a video", "standing": "always"}] and has_content(receipt)
     assert "allowed" not in build_receipt(ledger.entries, practice=True)
     assert has_content({"allowed": [{"text": "Summarize a video", "standing": "always"}]})
 
 
+@pytest.mark.parametrize("how", ["always", "request"])
+def test_a_step_that_failed_keeps_its_done_without_asking_mark(how):
+    """Review finding 8: a step that ran on a standing permission and then failed was not marked, and an image call
+    can still be billed."""
+    from voxling.brain.receipt import CURRENT, JobLedger
+    from voxling.ui.receipt_view import _standing_note
+
+    ran: list[int] = []
+    r, s = make(_skill("pictures.make", risk_fn=images_risk, ran=ran, fails=True))
+    ledger = JobLedger()
+
+    async def job():
+        token = CURRENT.set(ledger)
+        try:
+            if how == "always":
+                standing.grant(s, standing.IMAGES, "voxling", "button")
+            else:
+                r.foresee([("pictures.make", {"count": 1}), ("pictures.make", {"count": 2})])
+                await r.call("pictures.make", {"count": 1}, mode="background", confirm=Asker())
+            return await r.call("pictures.make", {"count": 2}, mode="background", confirm=Asker(answer=False))
+        finally:
+            CURRENT.reset(token)
+
+    out = run(job())
+    assert ran[-1] == 2 and out["ok"] is False and out["status"] == "failed", out
+    assert out["standing"] == ("images" if how == "always" else "request")
+    assert ledger.entries[-1].standing == how
+    item = ledger.receipt()["not_done"][-1]
+    assert item["standing"] == how and item["why"]
+    started = standing.STARTED_STANDING if how == "always" else standing.STARTED_REQUEST
+    assert _standing_note(item, done=False) == started and _standing_note(item) != started
+    assert _standing_note({"text": "x", "why": "y"}, done=False) == ""
+
+
+def test_a_step_that_timed_out_keeps_its_mark_too():
+    from voxling.brain.receipt import JobLedger, build_receipt
+
+    ledger = JobLedger()
+    ledger.skill("pictures.make", "Generate 2 images", {"ok": False, "status": "timeout", "error": "It took too long."},
+                 None, standing=("always", "images"))
+    ledger.skill("pictures.make", "Generate 1 image", {"ok": False, "status": "failed", "error": "No answer."}, None,
+                 standing=("model", "images"))
+    not_done = build_receipt(ledger.entries)["not_done"]
+    assert not_done[0]["standing"] == "always" and "standing" not in not_done[1], "only the two real marks exist"
+
+
+def test_opening_paint_with_the_picture_keeps_the_users_app_rules():
+    """Decided after the review: with a standing permission, "open it in Paint" needs no question of its own (it
+    shows a picture Voxling just made; nothing leaves the PC and nothing is changed). The user's own rules for Paint
+    in Settings > Apps still hold, and a rule of the user's always asks (``decide(user_rule=True)``)."""
+    from voxling.core import access
+
+    for level, decision in (("ask", "confirm"), ("block", "deny")):
+        s = Settings()
+        s.app_permissions = {"mspaint": level}
+        verdict = access.Access(s).judge_skill("images.generate", {"prompt": "a kite", "open_in": "paint"})
+        assert verdict is not None and verdict.decision == decision
+        assert access.Access(s).judge_skill("images.generate", {"prompt": "a kite"}) is None
+    s = Settings()
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    asked = standing.decide(s, None, standing.RequestConsent(), images_risk({"count": 1}), user_rule=True)
+    assert asked.run == "" and asked.offer is False, "Paint set to Ask first: the question comes, permission or not"
+
+
 # =========================================================================== 4. the conversation
 
-def _live(**kw):
+def _live(made: list | None = None, sent: list | None = None, **kw):
     from tests.test_live_session import make as make_live
 
-    skills = {"pictures.make": _skill("pictures.make", risk_fn=images_risk),
-              "mail.send": _skill("mail.send", Risk("confirm", "This sends an email.", "send"))}
+    skills = {"pictures.make": _skill("pictures.make", risk_fn=images_risk, ran=made),
+              "mail.send": _skill("mail.send", Risk("confirm", "This sends an email.", "send"), ran=sent)}
     return make_live(skills=skills, **kw)
+
+
+def _told(h, sentence: str) -> bool:
+    return any(sentence in t for t in h.backend.texts) or any(sentence in str(n[1]) for n in h.ev.notices)
+
+
+async def _own_question(h):
+    """Voxling's own question about the standing permission is up: its card, and the step it guards."""
+    from tests.test_live_session import until
+
+    await until(lambda: h.ev.confirms and h.ev.confirms[-1].get("kind") == standing.GRANT_KIND
+                and h.session.tools.pending is not None and h.session.tools.pending.guarded == standing.GRANT_KIND)
+    return h.ev.confirms[-1], h.session.tools.pending
 
 
 async def _skill_call(h, call_id, name="pictures.make", **args):
@@ -727,24 +1099,133 @@ async def _answered(h):
     await asyncio.sleep(0.05)
 
 
-@pytest.mark.parametrize("line", ["Yes, always", "نعم دائما", "sí, siempre", "oui, toujours", "ja, altijd"])
-def test_the_users_own_yes_always_gives_the_permission_in_a_conversation(line):
+@pytest.mark.parametrize("line", ["Yes, always", "نعم دائما", "sí, siempre", "d'accord, désormais", "ja, altijd"])
+def test_yes_always_makes_voxling_ask_itself_and_a_yes_to_that_gives_the_permission(line):
     from tests.test_live_session import say_line, until
+    from voxling.brain.live import app_voice
 
     async def main():
-        h = _live()
+        made: list[int] = []
+        h = _live(made=made)
         await h.session.start()
         out = await _skill_call(h, "s1", count=5)
         assert "needs_confirmation" in out, out
         assert "always" not in json.dumps(out).lower(), "the voice is not told to offer it"
         await say_line(h, line)
+        own, pc = await _own_question(h)
+        assert own["detail"] == standing.IMAGES.stops and not standing.offered(own), "its card has no third button"
+        assert h.s.standing == {} and made == [], "their first answer gave nothing yet"
+        spoken, whole = app_voice.words(own, standing.GRANT_KIND)
+        assert whole and standing.IMAGES.stops.rstrip(".") in spoken[-1][1], "said in the app's own words, whole"
+        await say_line(h, "yes")  # (heard once the app has said its question)
         await until(lambda: standing.granted(h.s, standing.IMAGES, "voxling"))
         assert standing.listed(h.s)[0].how == "voice"
-        await until(lambda: any(standing.IMAGES.stops in t for t in h.backend.texts)
-                    or any(standing.IMAGES.stops in str(n[1]) for n in h.ev.notices))
+        await until(lambda: made == [5])
         await _answered(h)
         out = await _skill_call(h, "s2", count=2)
         assert out.get("ok") is True and "needs_confirmation" not in out, "the next one runs without a question"
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("line", ["no", "Always.", "what does that mean?"])
+def test_anything_but_a_yes_to_voxlings_own_question_gives_nothing(line):
+    """The step they said yes to still runs; only the standing permission is not given. (A line that is no answer
+    leaves the question up until it runs out; here the card is then answered with No.)"""
+    from tests.test_live_session import say_line, until
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await say_line(h, line)
+        await asyncio.sleep(0.15)
+        if not pc.decision.done():
+            assert h.s.standing == {} and made == [], "no answer: nothing is given, and it still waits"
+            h.ev.click(False)
+        await until(lambda: made == [5])
+        await _answered(h)
+        assert h.s.standing == {}
+        out = await _skill_call(h, "s2", count=2)
+        assert "needs_confirmation" in out, "and the next one asks again"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_model_cannot_answer_voxlings_own_question():
+    from tests.test_live_session import call_tool, say_line
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await call_tool(h, "confirm", call_id="k1", id=pc.id, approved=True)
+        await asyncio.sleep(0.1)
+        assert h.s.standing == {} and not (pc.decision.done() and pc.decision.result()), "the model's yes is no yes here"
+        h.ev.click(False)
+        await _answered(h)
+        assert h.s.standing == {}
+        await h.session.stop()
+
+    run(main())
+
+
+def test_always_alone_answers_nothing_and_never_the_models_own_question():
+    """Review finding 2: the image card is up, the voice asks something else ("How often should I use metric
+    units?"), and the user says "Always." That gave the standing permission. Now the word alone is no answer."""
+    from tests.test_live_session import say_line
+    from voxling.brain.live.base import LiveEvent
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        card = h.session.tools.pending
+        h.backend.push(LiveEvent("transcript_out", text="How often should I use metric units?"))
+        await asyncio.sleep(0.05)
+        for line in ("Always.", "دايماً", "Toujours."):
+            await say_line(h, line)
+            await asyncio.sleep(0.1)
+            assert h.session.tools.pending is card and not card.decision.done(), "the card still waits for its answer"
+            assert made == [] and h.s.standing == {} and len(h.ev.confirms) == 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_line_begun_before_the_card_came_up_asks_for_no_permission():
+    """Review finding 4: a line written out more than three seconds after the question counted as said after it,
+    even when the user had begun it before. For "always" the start of the speech must be heard after the card."""
+    from tests.test_live_session import say_line, until
+    from voxling.brain.live.tools import ALWAYS_BUTTON, LATE_LINE_S
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        h.session._speech_at = h.session._quiet_at = h.clock()  # they begin to speak ...
+        h.clock.advance(1.0)
+        await _skill_call(h, "s1", count=5)  # ... and then the card comes up
+        pc = h.session.tools.pending
+        assert h.session._speech_at < pc.raised_at
+        h.clock.advance(LATE_LINE_S + 1.0)  # their words are written out late
+        assert h.session.tools._said_since(pc, "yes, always")[1] == "after", "(the plain rule takes such a line)"
+        await say_line(h, "yes, always", at_once=True)
+        await until(lambda: made == [5])  # a yes for this once, as a plain yes would be
+        await _answered(h)
+        assert h.s.standing == {} and all(c.get("kind") != standing.GRANT_KIND for c in h.ev.confirms)
+        assert _told(h, ALWAYS_BUTTON), "and they hear that the button is the way"
+        out = await _skill_call(h, "s2", count=2)
+        assert "needs_confirmation" in out
         await h.session.stop()
 
     run(main())
@@ -800,6 +1281,7 @@ def test_voxlings_own_voice_saying_always_never_counts():
         await say_line(h, "always allow this")
         await _answered(h)
         assert h.s.standing == {}, "no standing permission from words the voice itself said"
+        assert all(c.get("kind") != standing.GRANT_KIND for c in h.ev.confirms), "and no question about one"
         await h.session.stop()
 
     run(main())
@@ -838,30 +1320,61 @@ def test_the_model_cannot_grant_it_through_its_tools():
     run(main())
 
 
-def test_always_to_a_sensitive_question_in_a_conversation_is_a_yes_for_this_once():
-    from tests.test_live_session import say_line, until
+SENSITIVE_SAID = [("Okay, okay, stop asking.", "no"), ("Ok, don't ask me again.", "no"), ("طيب لا تسألني", "no"),
+                  ("Always confirm.", "no"), ("yes, always", "no"), ("always allow this", "no"),
+                  ("Always.", "waits"), ("Toujours.", "waits")]
+
+
+@pytest.mark.parametrize("line,then", SENSITIVE_SAID, ids=[x[0] for x in SENSITIVE_SAID])
+def test_a_sensitive_step_never_runs_on_a_line_that_was_no_yes_before(line, then):
+    """Review finding 1 (high): with a send question up, these lines ran the step. Each is again what it was before
+    there was "always": a no, a change (nothing runs), or no answer (the question stays)."""
+    from tests.test_live_session import say_line
+    from voxling.brain.live.tools import ALWAYS_NEVER
 
     async def main():
-        h = _live()
+        sent: list[int] = []
+        h = _live(sent=sent)
         await h.session.start()
         out = await _skill_call(h, "s1", name="mail.send")
-        assert "needs_confirmation" in out
-        assert not standing.offered(h.ev.confirms[-1]), "no Always allow button on it"
-        await say_line(h, "yes, always")
-        await until(lambda: any(standing.ONCE_ONLY in t for t in h.backend.texts)
-                    or any(standing.ONCE_ONLY in str(n[1]) for n in h.ev.notices))
-        assert h.s.standing == {}
-        await _answered(h)
-        out = await _skill_call(h, "s2", name="mail.send")
-        assert "needs_confirmation" in out, "and the next one asks again"
+        assert "needs_confirmation" in out and not standing.offered(h.ev.confirms[-1]), "no Always allow button on it"
+        pc = h.session.tools.pending
+        await say_line(h, line)
+        await asyncio.sleep(0.2)
+        assert sent == [], f"{line!r} must not send"
+        if then == "waits":
+            assert h.session.tools.pending is pc and not pc.decision.done(), "no answer: the question stays up"
+        else:
+            assert pc.decision.done() and pc.decision.result() is False
+        assert _told(h, ALWAYS_NEVER) == (line in ("yes, always", "always allow this")), \
+            "who asked for always hears that this step asks every time"
+        assert h.s.standing == {} and len(h.ev.confirms) == 1
         await h.session.stop()
 
     run(main())
 
 
-def test_always_to_a_step_on_the_screen_is_a_yes_for_this_once():
+def test_a_plain_yes_still_sends_and_the_next_one_asks_again():
+    from tests.test_live_session import say_line, until
+
+    async def main():
+        sent: list[int] = []
+        h = _live(sent=sent)
+        await h.session.start()
+        await _skill_call(h, "s1", name="mail.send")
+        await say_line(h, "yes")
+        await until(lambda: sent == [1])
+        await _answered(h)
+        out = await _skill_call(h, "s2", name="mail.send")
+        assert "needs_confirmation" in out
+        await h.session.stop()
+
+    run(main())
+
+
+def test_yes_always_to_a_step_on_the_screen_clicks_nothing():
     from tests.test_live_session import call_tool, say_line, until
-    from voxling.brain.live.tools import ALWAYS_ONCE
+    from voxling.brain.live.tools import ALWAYS_NEVER
 
     async def main():
         h = _live()
@@ -869,10 +1382,40 @@ def test_always_to_a_step_on_the_screen_is_a_yes_for_this_once():
         out = await call_tool(h, "act", call_id="a1", lines=['click @"Send button"'])
         assert "needs_confirmation" in out
         assert "standing" not in h.ev.confirms[-1] and not standing.offered(h.ev.confirms[-1])
+        pc = h.session.tools.pending
         await say_line(h, "yes, always")
-        await until(lambda: any(ALWAYS_ONCE in t for t in h.backend.texts))
-        await until(lambda: bool(h.els.acts))
-        assert h.s.standing == {}
+        await until(lambda: pc.decision.done())
+        await asyncio.sleep(0.1)
+        assert pc.decision.result() is False and not h.els.acts, "as before: a change, so nothing is clicked"
+        assert _told(h, ALWAYS_NEVER) and h.s.standing == {}
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_yes_with_always_words_to_a_sensitive_question_only_adds_a_note():
+    """Where the plain reading is already a clear yes, "always" adds one sentence and nothing else."""
+    from voxling.brain.live.tools import ALWAYS_ONCE
+
+    async def main():
+        h = _live()
+        await h.session.start()
+        await _skill_call(h, "s1", name="mail.send")
+        tools = h.session.tools
+        pc = tools.pending
+        tools._said_always(pc, False, "after")
+        assert pc.always is True, "passed on to the runner, which says once that this kind asks every time"
+        assert standing.taken(pc.request["standing"]) == "asked"
+        await h.session.stop()
+        h = _live()
+        await h.session.start()
+        from tests.test_live_session import call_tool, until
+
+        await call_tool(h, "act", call_id="a1", lines=['click @"Send button"'])
+        tools = h.session.tools
+        tools._said_always(tools.pending, False, "after")
+        await until(lambda: _told(h, ALWAYS_ONCE))
+        assert tools.pending.always is False
         await h.session.stop()
 
     run(main())
@@ -999,6 +1542,25 @@ def test_the_card_has_an_always_allow_button_only_when_offered(qapp, lang):
     assert plain.width() < pill.width()
     screen_step, _ = _pill({"kind": "risk", "title": 'Click "Send"', "detail": ""})
     assert not screen_step.offers_always
+
+
+@pytest.mark.parametrize("lang", ["en", "ar", "es", "fr", "nl"])
+def test_voxlings_own_question_has_two_buttons_and_always_allow_is_its_yes(qapp, lang):
+    from voxling.brain.live import app_voice
+    from voxling.ui import i18n
+    from voxling.ui.i18n import tr
+    from voxling.ui.overlay_pill import ALLOW_TEXT, primary_text
+
+    i18n.set_language(lang)
+    request = standing.grant_question(standing.IMAGES)
+    assert app_voice.guarded_kind(request) == standing.GRANT_KIND, "the app says it itself; the model never asks it"
+    pill, _now = _pill(request)
+    assert not pill.offers_always and pill.buttons() == ("cancel", "primary"), "no third button on this card"
+    assert primary_text(standing.GRANT_KIND) == tr(standing.BUTTON) != tr(ALLOW_TEXT)
+    assert tr(standing.GRANT_TITLE) and (lang == "en" or tr(standing.GRANT_TITLE) != standing.GRANT_TITLE)
+    assert pill.pill_rect().contains(pill.button_rect("primary")) and pill.pill_rect().contains(pill.button_rect("cancel"))
+    for sentence in (standing.UNKNOWN_ALLOWANCE, standing.STARTED_STANDING, standing.STARTED_REQUEST):
+        assert lang == "en" or tr(sentence) != sentence, f"translated into {lang}"
 
 
 def test_the_always_allow_button_answers_yes_and_says_always(qapp):

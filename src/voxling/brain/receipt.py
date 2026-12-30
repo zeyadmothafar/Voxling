@@ -8,7 +8,7 @@ the last message and the History window shows with the run.
     {"id", "practice",
      "changed": [{"text", "checked", "undo", "count", "unasked", "standing", "left_open", "still_running"}],
      "allowed": [{"text", "standing", "count"}] (only when there is one),
-     "not_done": [{"text", "why", "still_running"}],
+     "not_done": [{"text", "why", "still_running", "standing"}],
      "would": [{"text"}], "where": [str], "undo": "ready" | "none", "summary": str, "undo_run": True (an undo)}
 
 * ``changed``: each change in plain words (the skill's own sentence, or the step's text), ``checked`` when a
@@ -149,8 +149,9 @@ class JobLedger:
         self.add(Entry(name, " ".join(str(what or name).split())[:200], status, changes, verified, why,
                        _where(name, out.get("data")) if status == CHANGED else [], keep,
                        unasked=bool(unasked and status == CHANGED),
-                       standing=str(standing[0]) if standing and status == CHANGED and standing[0] in ("always", "request")
-                       else "", **_running(name, out.get("data"))))
+                       # Kept whatever came of the step: one that failed or timed out may still be billed.
+                       standing=str(standing[0]) if standing and standing[0] in ("always", "request") else "",
+                       **_running(name, out.get("data"))))
 
     def screen(self, what: str, ok: bool = True, why: str = "", *, unasked: bool = False) -> None:
         """A mouse or keyboard step on the screen (it can't be undone). ``unasked``: it went through without
@@ -250,6 +251,8 @@ def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool 
                    for later in entries[i + 1:]):
                 continue
             item = {"text": e.what, "why": e.why, "refused": e.status in REFUSED_STATUSES}
+            if e.standing:
+                item["standing"] = e.standing  # it was started without its question, and that is said here too
             _add_running(item, e)
             not_done.append(item)
     if practice:
