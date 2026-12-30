@@ -404,7 +404,7 @@ def _office_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     denied = _writable({"paths": [args.get("path")]}, ctx)
     if denied.level != "safe":
         return denied
-    return Risk("confirm", OFFICE_RESTORE_REASON, "files")
+    return Risk("confirm", OFFICE_RESTORE_REASON, "files", permission="overwrite")
 
 
 async def _office_restore(args: dict[str, Any], ctx: SkillContext) -> SkillResult:

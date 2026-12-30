@@ -10,6 +10,11 @@ Controls are glass on glass (``glass.paint_inner``): resting, hovered,
 pressed, and an orange focus ring when the keyboard is on them. A quiet ring
 counts down the time left.
 
+A question of a kind the user may allow for good (``core.standing``: making
+images, summarizing a video) has a third button between the two, "Always
+allow": it answers yes and says "always" (``always``, sent just before
+``answered``). No other question ever shows it.
+
 Language: the buttons and the fallback question are translated; the title and
 detail come from the planner in English and are shown through ``tr`` (a
 catalogue entry is used when one exists). While the interface reads right to
@@ -75,6 +80,7 @@ GO_ON_TEXT = N_("Go on")  # tr: Button on the question pill after a step of a sa
 RAISE_TEXT = N_("Raise it")  # tr: Button on the question pill at a conversation's spending limit: raises the limit for this conversation and keeps going. Short: about 14 characters.
 DEFAULT_TITLE = N_("Allow this?")  # tr: Question on the confirmation pill when the step has no description of its own.
 BUTTONS = ("cancel", "primary")
+ALWAYS = "always"  # the third button, only on a question that offers it (``ConfirmPill.buttons``)
 
 
 def primary_text(kind: str) -> str:
@@ -89,6 +95,13 @@ def primary_text(kind: str) -> str:
 def cancel_text() -> str:
     """The cancel button's words, in the current language."""
     return tr(CANCEL_TEXT)
+
+
+def always_text() -> str:
+    """The "Always allow" button's words, in the current language."""
+    from ..core import standing
+
+    return tr(standing.BUTTON)
 
 
 def _layout_question(text: str, font, lines: int, room: float) -> TextBlock:
@@ -106,9 +119,10 @@ def _layout_question(text: str, font, lines: int, room: float) -> TextBlock:
 
 
 class ConfirmPill(QWidget):
-    """Title, detail, a countdown ring and two glass buttons."""
+    """Title, detail, a countdown ring and two glass buttons (three where "Always allow" is offered)."""
 
     answered = Signal(str, bool)  # confirm id, approved
+    always = Signal(str)  # confirm id: "Always allow" was pressed (sent just before ``answered`` with a yes)
 
     def __init__(self, pal: theme.Palette, clock: Callable[[], float] | None = None):
         super().__init__(None)
@@ -156,6 +170,9 @@ class ConfirmPill(QWidget):
         self._primary = QRectF()
         self._cancel_block: TextBlock | None = None
         self._primary_block: TextBlock | None = None
+        self.offers_always = False  # this question may be allowed for good: it has the third button
+        self._always = QRectF()
+        self._always_block: TextBlock | None = None
         self._placed: Placed | None = None
         self._clarity = 0.0
 
@@ -187,6 +204,10 @@ class ConfirmPill(QWidget):
         self.kind = str(request.get("kind") or "risk")
         self._title = str(request.get("title") or "")  # English from the planner; translated when laid out
         self._detail = str(request.get("detail") or "")
+        from ..core import standing
+
+        # Only a question whose asker offered it (a kind that is not sensitive) shows "Always allow".
+        self.offers_always = standing.offered(request)
         try:
             timeout = float(request.get("timeout_s") or 0)
         except (TypeError, ValueError):
@@ -245,13 +266,19 @@ class ConfirmPill(QWidget):
 
         # The buttons size from their words (longer languages make them wider), never past half
         # of what the display leaves after the question's narrowest width.
-        button_text_w = min(BUTTON_TEXT_MAX_W, max(40.0, (self._room - frame - TEXT_MIN_W) / 2.0 - 2 * BUTTON_PAD))
+        count = 3 if self.offers_always else 2
+        if self.offers_always:
+            frame += BUTTON_GAP
+        button_text_w = min(BUTTON_TEXT_MAX_W, max(40.0, (self._room - frame - TEXT_MIN_W) / count - 2 * BUTTON_PAD))
         self._cancel_block = layout_text(cancel_text(), theme.font(10, 500), button_text_w, 1)
         self._primary_block = layout_text(primary_text(self.kind), theme.font(10, 600), button_text_w, 1)
+        self._always_block = layout_text(always_text(), theme.font(10, 500), button_text_w, 1) if self.offers_always else None
         cancel_w = max(BUTTON_MIN_W, self._cancel_block.width + 2 * BUTTON_PAD)
         primary_w = max(BUTTON_MIN_W, self._primary_block.width + 2 * BUTTON_PAD)
+        always_w = max(BUTTON_MIN_W, self._always_block.width + 2 * BUTTON_PAD) if self._always_block is not None else 0.0
+        buttons_w = cancel_w + always_w + primary_w
 
-        room = self._room - frame - cancel_w - primary_w  # the widest the question may be
+        room = self._room - frame - buttons_w  # the widest the question may be
         for _ in range(5):  # narrower can mean more lines, a taller pill and a wider far end: settle
             self._title_block = _layout_question(title, theme.font(10.5, 600), TITLE_LINES, room)
             self._detail_block = _layout_question(detail, theme.font(9.5, 400), DETAIL_LINES, room) if detail else None
@@ -259,7 +286,7 @@ class ConfirmPill(QWidget):
             text_h = self._title_block.height + (self._detail_block.height + 2.0 if self._detail_block else 0.0)
             h = max(MIN_H, math.ceil(text_h + 2 * PAD_Y))
             # A taller pill's far end is wider (the button sits as far from it as from the top).
-            over = text_w + frame - (4.0 if h > MIN_H + 1 else 0.0) + (h - MIN_H) / 2.0 + cancel_w + primary_w - self._room
+            over = text_w + frame - (4.0 if h > MIN_H + 1 else 0.0) + (h - MIN_H) / 2.0 + buttons_w - self._room
             if over <= 0.5 or room <= TEXT_MIN_W:
                 break
             room = max(TEXT_MIN_W, room - over - 1.0)
@@ -278,6 +305,11 @@ class ConfirmPill(QWidget):
         x += text_w + TEXT_BUTTON_GAP
         self._cancel = QRectF(x, mid - BUTTON_H / 2.0, cancel_w, BUTTON_H)
         x += cancel_w + BUTTON_GAP
+        if self.offers_always:  # between the two: "Not now", "Always allow", then the primary button at the end
+            self._always = QRectF(x, mid - BUTTON_H / 2.0, always_w, BUTTON_H)
+            x += always_w + BUTTON_GAP
+        else:
+            self._always = QRectF()
         self._primary = QRectF(x, mid - BUTTON_H / 2.0, primary_w, BUTTON_H)
         x += primary_w + (self._h - BUTTON_H) / 2.0  # the button sits as far from the end as from the top
         self._w = math.ceil(x - MARGIN)
@@ -290,6 +322,8 @@ class ConfirmPill(QWidget):
                 self._ring = i18n.mirror_rect(self._ring, width, True)
             self._cancel = i18n.mirror_rect(self._cancel, width, True)
             self._primary = i18n.mirror_rect(self._primary, width, True)
+            if not self._always.isNull():
+                self._always = i18n.mirror_rect(self._always, width, True)
             self._text_x = width - self._text_x - self._text_w
 
     def pill_rect(self) -> QRectF:
@@ -377,6 +411,8 @@ class ConfirmPill(QWidget):
             self._detail_block.draw(p, tx, y, muted_on_glass(pal))
 
         self._paint_button(p, self._cancel, self._cancel_block, "cancel", dark)
+        if self.offers_always:
+            self._paint_button(p, self._always, self._always_block, ALWAYS, dark)
         self._paint_button(p, self._primary, self._primary_block, "primary", dark)
         p.restore()
 
@@ -409,8 +445,15 @@ class ConfirmPill(QWidget):
 
     # ----- input ----------------------------------------------------------------
 
+    def buttons(self) -> tuple[str, ...]:
+        """The buttons this question has, in the order they are read."""
+        return ("cancel", ALWAYS, "primary") if self.offers_always else BUTTONS
+
     def button_rect(self, name: str) -> QRectF:
-        """A button's rectangle in widget coordinates ("cancel" or "primary")."""
+        """A button's rectangle in widget coordinates ("cancel", "primary", or "always" where it is offered: an
+        empty rectangle where not)."""
+        if name == ALWAYS:
+            return QRectF(self._always) if self.offers_always else QRectF()
         return QRectF(self._primary if name == "primary" else self._cancel)
 
     @property
@@ -423,6 +466,8 @@ class ConfirmPill(QWidget):
             return ""
         if self._primary.contains(pos):
             return "primary" if self.armed else ""
+        if self.offers_always and self._always.contains(pos):
+            return ALWAYS if self.armed else ""  # it is a yes too: never from a click that was on its way elsewhere
         if self._cancel.contains(pos):
             return "cancel"
         return ""
@@ -434,10 +479,14 @@ class ConfirmPill(QWidget):
             self.update()
 
     def _answer(self, name: str) -> None:
-        if self._answered or not self.active or (name == "primary" and not self.armed):
+        if self._answered or not self.active or (name in ("primary", ALWAYS) and not self.armed):
+            return
+        if name == ALWAYS and not self.offers_always:
             return
         self._answered = True
-        self.answered.emit(self.request_id, name == "primary")
+        if name == ALWAYS:
+            self.always.emit(self.request_id)  # first: whoever asked reads it when the yes arrives
+        self.answered.emit(self.request_id, name in ("primary", ALWAYS))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._set_hover(self._hit(event.position()))
@@ -474,7 +523,7 @@ class ConfirmPill(QWidget):
         Esc twice stops the task."""
         key = event.key()
         if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_Left, Qt.Key.Key_Right):
-            order = list(BUTTONS)
+            order = list(self.buttons())
             i = order.index(self.focus_button) if self.focus_button in order else -1
             # The arrows follow what the eye sees: right to left, "Not now" is on the right.
             back = Qt.Key.Key_Right if self._rtl else Qt.Key.Key_Left

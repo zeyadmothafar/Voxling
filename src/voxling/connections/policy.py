@@ -175,16 +175,16 @@ def risk(tool: ToolFacts) -> Risk:
         return Risk("deny", fmt("{app}'s {tool} handles keys or passwords, which Voxling never reads or makes for "  # tr: why Voxling refuses; {app} is an app such as Notion, {tool} a name of one of its actions
                                 "you.", app=app, tool=tool.name), "privacy")
     if kind == "pay":
-        return Risk("confirm", fmt("This may pay, charge or order something in {app}.", app=app), "send")  # tr: why Voxling asks first; {app} is an app such as Stripe
+        return Risk("confirm", fmt("This may pay, charge or order something in {app}.", app=app), "send", permission="pay")  # tr: why Voxling asks first; {app} is an app such as Stripe
     if kind == "delete":
         return Risk("confirm", fmt("This deletes or removes something in {app}.", app=app), "delete")  # tr: why Voxling asks first; {app} is an app such as Notion
     if kind == "access":
         return Risk("confirm", fmt("This changes settings, members or who can see things in {app}.", app=app),  # tr: why Voxling asks first; {app} is an app such as Notion
-                    "privacy")
+                    "privacy", permission="settings")
     if kind == "send":
         return Risk("confirm", fmt("This sends, posts or shares something through {app}, where others may see "  # tr: why Voxling asks first; {app} is an app such as Slack
                                    "it.", app=app), "send")
-    return Risk("confirm", fmt("This changes something in your {app} account.", app=app), "network")  # tr: why Voxling asks first; {app} is an app such as Linear
+    return Risk("confirm", fmt("This changes something in your {app} account.", app=app), "network", permission="connected")  # tr: why Voxling asks first; {app} is an app such as Linear
 
 
 # --------------------------------------------------------------------------- results

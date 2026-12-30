@@ -11,6 +11,20 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **"Always allow" for steps that are not sensitive.** When Voxling asks before making
+  images or before watching and summarizing a video, you can press **Always allow** on
+  the question, or answer "yes, always" (also in Arabic, Spanish, French and Dutch). From
+  then on that kind of step runs without asking, and Voxling says so once. Settings >
+  Safety lists what it does without asking; each one can be taken back, or all at once.
+  It still asks when one request is unusually large (more than 8 images or 3 videos), when
+  a subscriber's allowance is nearly used up, and in private mode. Sending, deleting,
+  paying, settings, passwords, programs and anything in your apps always ask: "always"
+  said to one of those is a yes for that once. One request also asks at most once for each
+  kind of step, and the receipt and History say when a step ran on your permission.
+  "Allow everything" and its warnings are unchanged. See `docs/always-allow.md`.
+
 ## [0.6.7] - 2026-12-28
 
 ### Changed

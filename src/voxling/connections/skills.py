@@ -113,7 +113,7 @@ class McpToolSkill:
         given = allow_all.reading_category(args)
         if given == allow_all.MONEY:
             return Risk("confirm", fmt(N_("This gives a card or bank account number to {app}."), app=self.facts.app),  # tr: why Voxling asks first; {app} is an app such as Notion
-                        "send")
+                        "send", permission="pay")
         if given:
             return Risk("confirm", fmt(N_("This gives a file on this PC to {app}."), app=self.facts.app), "send")  # tr: why Voxling asks first; {app} is an app such as Notion
         return risk
@@ -677,7 +677,7 @@ class CliAskSkill:
             if named:
                 return Risk("safe")
             return Risk("confirm", fmt(N_("You did not ask for {app} by name. This question would go to its own online "
-                                          "service."), app=self.spec.name), "network")  # tr: the question before asking an AI app such as ChatGPT that the user did not name
+                                          "service."), app=self.spec.name), "network", permission="run")  # tr: the question before asking an AI app such as ChatGPT that the user did not name
         if self.preset is not None:
             return Risk("confirm", fmt(N_("{app} runs with arguments or a folder you changed, so Voxling cannot tell "
                                           "what it may do."), app=self.spec.name), "command")  # tr: the question before asking an AI app such as ChatGPT whose settings the user changed

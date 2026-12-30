@@ -1166,7 +1166,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
             return Risk("deny", exc.message, "network")
         if is_local_address(urlsplit(url).hostname or ""):
             return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so "
-                                      "Voxling asks first."), "network")
+                                      "Voxling asks first."), "network", permission="local_network")
     return Risk.safe()
 
 

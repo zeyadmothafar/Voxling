@@ -1167,6 +1167,7 @@ class Overlay(QObject):
         if self._pill is None:
             self._pill = ConfirmPill(self._pal, self._clock)
             self._pill.headless = self._headless
+            self._pill.always.connect(self._on_pill_always)
             self._pill.answered.connect(self._on_pill_answered)
             self._pill_hidden = self._capture_source is not None  # review stills: a stand-in screen
             if not self._headless:
@@ -1199,6 +1200,10 @@ class Overlay(QObject):
         if self._pill is not None and self._pill.request_id == str(confirm_id):
             self._pill.dismiss(self._clock())
             self._wake()
+
+    def _on_pill_always(self, confirm_id: str) -> None:
+        """"Always allow" was pressed on the pill: said before its yes goes out (``core.standing``)."""
+        self._ctx.bridge.confirmAlways.emit(confirm_id)
 
     def _on_pill_answered(self, confirm_id: str, approved: bool) -> None:
         self._ctx.bridge.confirmAnswered.emit(confirm_id, bool(approved))

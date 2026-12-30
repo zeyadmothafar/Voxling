@@ -2722,7 +2722,7 @@ def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
                 from . import guests
 
                 told = guests.reason(plan)
-            return Risk("confirm", told, "" if allow_all.active(ctx.settings) else "send")
+            return Risk("confirm", told, "" if allow_all.active(ctx.settings) else "send", permission="send")
         return SAFE
     if "ask" in plan or "error" in plan or plan.get("yes"):
         return SAFE  # nothing will be done; or the user's answer to the question before was their yes

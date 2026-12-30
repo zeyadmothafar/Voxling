@@ -1413,7 +1413,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if plan.get(guests.KEY) and args.get("action") not in ("delete", "change"):
         # The guest card: every guest with the whole address, and whether an invitation is emailed. Invitations never go
         # without a yes: with Allow everything on, a "send" would not be asked about.
-        return Risk("confirm", guests.reason(plan), "" if allow_all.active(ctx.settings) else "send")
+        return Risk("confirm", guests.reason(plan), "" if allow_all.active(ctx.settings) else "send", permission="send")
     return calendar_change.risk(args, ctx)
 
 

@@ -957,7 +957,7 @@ def _obj(props: dict[str, Any] | None = None, required: list[str] | None = None)
 
 def _confirm(reason: str, kind: str) -> Callable[[dict[str, Any], SkillContext], Risk]:
     def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
-        return Risk("confirm", reason, kind)
+        return Risk("confirm", reason, kind, permission="quit")  # sleep, shut down, restart, sign out
 
     return risk
 
@@ -1217,7 +1217,7 @@ def _radio_risk(kind: str) -> Callable[[dict[str, Any], SkillContext], Risk]:
     }
 
     def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
-        return Risk.safe() if args.get("on") else Risk("confirm", reasons[kind], "network")
+        return Risk.safe() if args.get("on") else Risk("confirm", reasons[kind], "network", permission="settings")
 
     return risk
 
