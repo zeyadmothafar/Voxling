@@ -611,23 +611,56 @@ def test_pick_searches_the_site_in_front_with_its_own_search(monkeypatch):
     assert web_go._known_search("www.youtube.com") == "https://www.youtube.com/results?search_query={q}"
 
 
-def test_pick_presses_only_what_moves_about_the_page(monkeypatch):
-    controls = [Element(1, "button", name="Show more results", actions=frozenset({"invoke"}), ref=object()),
-                Element(2, "button", name="Buy now", actions=frozenset({"invoke"}), ref=object()),
-                Element(3, "tab", name="Reviews", actions=frozenset({"select"}), ref=object()),
-                Element(4, "button", name="Sign in", actions=frozenset({"invoke"}), ref=object())]
-    nodes, url = shop_listing()
-    browser = show(monkeypatch, nodes, url, controls=controls)
-    more = run("web.pick", {"action": "press", "text": "show more results"}, ctx())
-    assert more.ok and browser.pressed == [("Show more results", "invoke")]
-    tab = run("web.pick", {"action": "press", "text": "Reviews"}, ctx())
-    assert tab.ok and browser.pressed[-1] == ("Reviews", "select")
-    for words in ("Buy now", "Sign in"):  # these change something: left to web.press, which asks first
-        no = run("web.pick", {"action": "press", "text": words}, ctx())
-        assert not no.ok and no.error == web_go.NOT_BY_STRUCTURE and "web.press" in no.summary
-    missing = run("web.pick", {"action": "press", "text": "Load the archive"}, ctx())
-    assert not missing.ok and missing.error == web_go.NO_SUCH_CONTROL and "Nothing was clicked" in missing.summary
-    assert len(browser.pressed) == 2 and browser.launched == []
+def test_the_press_of_pick_is_the_press_of_web_press_and_has_no_rule_of_its_own(monkeypatch):
+    """What may be pressed without a question is decided in one place (tests/test_web_act.py holds those cases):
+    this action only hands its call over, before the question and after it."""
+    import asyncio
+
+    from voxling.skills import web_act
+    from voxling.skills.base import SkillResult
+
+    calls: list[tuple] = []
+
+    def plan(call: dict, context: Any) -> dict:
+        calls.append(("plan", dict(call)))
+        return {**call, web_act.PLAN: {"class": "pay", "name": "Buy now", "site": "shop.example.com"}}
+
+    def press(call: dict, context: Any) -> SkillResult:
+        calls.append(("press", dict(call)))
+        return SkillResult(True, "Pressed.", data={"class": "pay"})
+    monkeypatch.setattr(web_act, "_plan_press", plan)
+    monkeypatch.setattr(web_act, "_press", press)
+    skill = REGISTRY["web.pick"]
+    sent = {"action": "press", "text": "  Buy   now ", "nth": 2, web_act.PLAN: {"class": "expand"}}  # a made-up plan
+    prepared = asyncio.run(skill.prepare_fn(sent, ctx()))
+    assert calls == [("plan", {"text": "Buy now", "nth": 2})]  # the plan a model sent went nowhere
+    assert prepared[web_act.PLAN]["class"] == "pay" and prepared["action"] == "press"
+    risk = skill.risk(prepared, ctx())
+    assert risk.level == "confirm" and risk.kind == "pay" and "Buy now" in str(risk.reason)
+    got = asyncio.run(skill.run(prepared, ctx()))  # as the runner calls it, after the question
+    assert got.ok and calls[-1] == ("press", {"text": "Buy now", "nth": 2, web_act.PLAN: prepared[web_act.PLAN]})
+    nothing = run("web.pick", {"action": "press"}, ctx())
+    assert not nothing.ok and nothing.error == web_go.NO_SUCH_CONTROL and len(calls) == 2
+    # every other action of web.pick stays as it was: read at once, nothing to ask
+    assert asyncio.run(skill.prepare_fn({"action": "list", web_act.PLAN: {"class": "expand"}}, ctx())) == {"action": "list"}
+    assert skill.risk({"action": "list"}, ctx()).level == "safe" and skill.risk({"which": "first"}, ctx()).level == "safe"
+    for gone in ("_MOVES", "_CHANGES", "_PRESS_ROLES"):  # the lists this action once judged a press by
+        assert not hasattr(web_go, gone)
+
+
+def test_pick_opens_no_address_that_acts(monkeypatch):
+    nodes = [("link", "Blue kettle for two cups", "https://shop.example.com/product/blue-kettle-1001", (100, 120, 400, 320), False),
+             ("link", "Red kettle for the whole family", "https://shop.example.com/cart/add?item=1002", (450, 120, 750, 320), False),
+             ("link", "Steel kettle with a wooden handle", "https://shop.example.com/buy-again/1003", (800, 120, 1100, 320), False),
+             ("link", "Next", "https://shop.example.com/kettles/logout.php?page=2", (500, 800, 560, 830), False)]
+    browser = show(monkeypatch, nodes, "https://shop.example.com/kettles?page=1")
+    first = run("web.pick", {"which": "first"}, ctx())
+    assert first.ok and browser.launched == ["https://shop.example.com/product/blue-kettle-1001"]
+    for call in ({"text": "red kettle"}, {"text": "steel kettle"}, {"action": "next_page"}):
+        browser.front = 0
+        got = run("web.pick", call, ctx())
+        assert not got.ok and "web.press" in got.summary, call
+    assert len(browser.launched) == 1
 
 
 def test_a_page_drawn_as_one_picture_is_said_to_need_the_screen(monkeypatch):

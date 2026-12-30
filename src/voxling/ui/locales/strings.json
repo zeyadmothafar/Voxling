@@ -310,7 +310,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1899, src/voxling/skills/runner.py:1917, src/voxling/skills/web_act.py:86",
+    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1902, src/voxling/skills/runner.py:1920, src/voxling/skills/web_act.py:92",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -445,7 +445,7 @@
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:1267, src/voxling/brain/executor.py:433, src/voxling/brain/executor.py:635, src/voxling/skills/runner.py:113",
+    "where": "src/voxling/brain/executor.py:1267, src/voxling/brain/executor.py:433, src/voxling/brain/executor.py:635, src/voxling/skills/runner.py:116",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
@@ -4106,7 +4106,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1443, src/voxling/skills/runner.py:1821",
+    "where": "src/voxling/core/safety.py:1443, src/voxling/skills/runner.py:1824",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5240,7 +5240,7 @@
   },
   {
     "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:101, src/voxling/skills/runner.py:117",
+    "where": "src/voxling/skills/chains.py:101, src/voxling/skills/runner.py:120",
     "note": "why a step did not work"
   },
   {
@@ -5541,7 +5541,7 @@
   },
   {
     "text": "Voxling could not do that as it was asked.",
-    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:119",
+    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:122",
     "note": "why a step did not work"
   },
   {
@@ -7609,61 +7609,61 @@
   },
   {
     "text": "This would put several of them in one document, and you asked for one each.",
-    "where": "src/voxling/skills/runner.py:71",
+    "where": "src/voxling/skills/runner.py:74",
     "note": "why a step did not work"
   },
   {
     "text": "Background skills are turned off in Settings > Safety.",
-    "where": "src/voxling/skills/runner.py:111",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
-    "where": "src/voxling/skills/runner.py:112",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Nobody answered in time, so Voxling did not do it.",
     "where": "src/voxling/skills/runner.py:114",
     "note": "why a step did not work"
   },
   {
-    "text": "This step needs your yes, and Voxling had no way to ask.",
+    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
     "where": "src/voxling/skills/runner.py:115",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling could not show the guest list to ask you, so nothing was saved.",
-    "where": "src/voxling/skills/runner.py:116",
-    "note": "why a calendar step with guests did not work: the card that lists the guests could not be made"
+    "text": "Nobody answered in time, so Voxling did not do it.",
+    "where": "src/voxling/skills/runner.py:117",
+    "note": "why a step did not work"
   },
   {
-    "text": "That took too long, so Voxling stopped waiting for it.",
+    "text": "This step needs your yes, and Voxling had no way to ask.",
     "where": "src/voxling/skills/runner.py:118",
     "note": "why a step did not work"
   },
   {
+    "text": "Voxling could not show the guest list to ask you, so nothing was saved.",
+    "where": "src/voxling/skills/runner.py:119",
+    "note": "why a calendar step with guests did not work: the card that lists the guests could not be made"
+  },
+  {
+    "text": "That took too long, so Voxling stopped waiting for it.",
+    "where": "src/voxling/skills/runner.py:121",
+    "note": "why a step did not work"
+  },
+  {
     "text": "This request needs: {what}. Your yes covers exactly that, and nothing more.",
-    "where": "src/voxling/skills/runner.py:122",
+    "where": "src/voxling/skills/runner.py:125",
     "note": "under a question; {what} is a list such as \"Making images (5), Watching and summarizing videos (1)\" Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling checked afterwards, and the change was not there.",
-    "where": "src/voxling/skills/runner.py:124",
+    "where": "src/voxling/skills/runner.py:127",
     "note": "why a step did not work: the skill said it worked, but reading the result back showed nothing changed"
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:2494, src/voxling/skills/runner.py:2491"
+    "where": "src/voxling/skills/runner.py:2497, src/voxling/skills/runner.py:2494"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2718",
+    "where": "src/voxling/skills/runner.py:2721",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:3178",
+    "where": "src/voxling/skills/runner.py:3181",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -7988,93 +7988,93 @@
   },
   {
     "text": "The browser shows a list of YouTube videos, not one video. Say which one to open first.",
-    "where": "src/voxling/skills/video.py:407"
+    "where": "src/voxling/skills/video.py:409"
   },
   {
     "text": "This video cannot be summarized: {why}. Only public YouTube videos can be.",
-    "where": "src/voxling/skills/video.py:408",
+    "where": "src/voxling/skills/video.py:410",
     "note": "Placeholders {why} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling cannot read where the video is now, so it cannot jump back or forward by an amount. Use the player keys: j and l move 10 seconds, the left and right arrows 5 seconds.",
-    "where": "src/voxling/skills/video.py:556"
+    "where": "src/voxling/skills/video.py:558"
   },
   {
     "text": "Something went wrong while finding the video.",
-    "where": "src/voxling/skills/video.py:610"
+    "where": "src/voxling/skills/video.py:612"
   },
   {
     "text": "Save a Gemini API key in Settings > Your key so Voxling can summarize videos.",
-    "where": "src/voxling/skills/video.py:670"
-  },
-  {
-    "text": "Gemini rejected the saved key. Check it in Settings > Your key.",
-    "where": "src/voxling/skills/video.py:671"
-  },
-  {
-    "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
     "where": "src/voxling/skills/video.py:672"
   },
   {
-    "text": "This video is too long for Gemini to watch in one go.",
+    "text": "Gemini rejected the saved key. Check it in Settings > Your key.",
+    "where": "src/voxling/skills/video.py:673"
+  },
+  {
+    "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
     "where": "src/voxling/skills/video.py:674"
   },
   {
-    "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
-    "where": "src/voxling/skills/video.py:675"
+    "text": "This video is too long for Gemini to watch in one go.",
+    "where": "src/voxling/skills/video.py:676"
   },
   {
-    "text": "The Gemini model Voxling uses for videos is not available to this key.",
+    "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
     "where": "src/voxling/skills/video.py:677"
   },
   {
-    "text": "Gemini took too long to watch the video. Try again in a moment.",
-    "where": "src/voxling/skills/video.py:678"
-  },
-  {
-    "text": "Voxling could not reach Gemini. Check your internet connection and try again.",
+    "text": "The Gemini model Voxling uses for videos is not available to this key.",
     "where": "src/voxling/skills/video.py:679"
   },
   {
-    "text": "Gemini is having trouble right now. Try again in a moment.",
+    "text": "Gemini took too long to watch the video. Try again in a moment.",
     "where": "src/voxling/skills/video.py:680"
   },
   {
-    "text": "Gemini declined to summarize this video.",
+    "text": "Voxling could not reach Gemini. Check your internet connection and try again.",
     "where": "src/voxling/skills/video.py:681"
   },
   {
-    "text": "Gemini returned no summary for this video.",
+    "text": "Gemini is having trouble right now. Try again in a moment.",
     "where": "src/voxling/skills/video.py:682"
   },
   {
-    "text": "Gemini could not summarize this video.",
+    "text": "Gemini declined to summarize this video.",
     "where": "src/voxling/skills/video.py:683"
   },
   {
-    "text": "Voxling could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
-    "where": "src/voxling/skills/video.py:686"
+    "text": "Gemini returned no summary for this video.",
+    "where": "src/voxling/skills/video.py:684"
   },
   {
-    "text": "This video is too long for Voxling to watch in one go.",
+    "text": "Gemini could not summarize this video.",
+    "where": "src/voxling/skills/video.py:685"
+  },
+  {
+    "text": "Voxling could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
     "where": "src/voxling/skills/video.py:688"
   },
   {
-    "text": "Have Voxling watch this YouTube video and summarize it? The longer the video, the more of this month's allowance it uses.",
+    "text": "This video is too long for Voxling to watch in one go.",
     "where": "src/voxling/skills/video.py:690"
   },
   {
+    "text": "Have Voxling watch this YouTube video and summarize it? The longer the video, the more of this month's allowance it uses.",
+    "where": "src/voxling/skills/video.py:692"
+  },
+  {
     "text": "Have Google Gemini watch this YouTube video and summarize it? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:693"
+    "where": "src/voxling/skills/video.py:695"
   },
   {
     "text": "Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:695",
+    "where": "src/voxling/skills/video.py:697",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:698"
+    "where": "src/voxling/skills/video.py:700"
   },
   {
     "text": "Something went wrong while opening that.",
@@ -8125,7 +8125,7 @@
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Voxling asks first.",
-    "where": "src/voxling/skills/web.py:350, src/voxling/skills/web_links.py:824, src/voxling/skills/web_read.py:1218"
+    "where": "src/voxling/skills/web.py:350, src/voxling/skills/web_links.py:824, src/voxling/skills/web_read.py:1237"
   },
   {
     "text": "the pages",
@@ -8145,7 +8145,7 @@
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:574"
+    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:586"
   },
   {
     "text": "That search is too long.",
@@ -8168,7 +8168,7 @@
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:606"
+    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:618"
   },
   {
     "text": "Voxling opened it, but the browser shows another page.",
@@ -8198,62 +8198,67 @@
   },
   {
     "text": "Voxling pressed it, but nothing on the page changed.",
-    "where": "src/voxling/skills/web_act.py:76",
+    "where": "src/voxling/skills/web_act.py:82",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not scroll this page.",
-    "where": "src/voxling/skills/web_act.py:77",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling found no such scrolling part on the page.",
-    "where": "src/voxling/skills/web_act.py:78",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling found no such field on the page.",
-    "where": "src/voxling/skills/web_act.py:79",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling could not put the text into that field.",
-    "where": "src/voxling/skills/web_act.py:80",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling does not type passwords, codes or card numbers. Please type that yourself.",
-    "where": "src/voxling/skills/web_act.py:81",
-    "note": "why a step was not done"
-  },
-  {
-    "text": "Voxling closes a cookie banner only when you ask it to.",
-    "where": "src/voxling/skills/web_act.py:82",
-    "note": "why a step was not done"
-  },
-  {
-    "text": "Voxling found no cookie banner with a choice to refuse.",
     "where": "src/voxling/skills/web_act.py:83",
     "note": "why a step did not work"
   },
   {
-    "text": "The page changed while Voxling waited, so nothing was pressed.",
+    "text": "Voxling found no such scrolling part on the page.",
     "where": "src/voxling/skills/web_act.py:84",
-    "note": "why a step was not done"
+    "note": "why a step did not work"
   },
   {
-    "text": "That control cannot be used on the page right now.",
+    "text": "Voxling found no such field on the page.",
     "where": "src/voxling/skills/web_act.py:85",
     "note": "why a step did not work"
   },
   {
-    "text": "Something on the page covers that control, so Voxling did not click it.",
+    "text": "Voxling could not put the text into that field.",
+    "where": "src/voxling/skills/web_act.py:86",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling does not type passwords, codes or card numbers. Please type that yourself.",
     "where": "src/voxling/skills/web_act.py:87",
     "note": "why a step was not done"
   },
   {
+    "text": "Voxling closes a cookie banner only when you ask it to.",
+    "where": "src/voxling/skills/web_act.py:88",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "Voxling found no cookie banner with a choice to refuse.",
+    "where": "src/voxling/skills/web_act.py:89",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "The page changed while Voxling waited, so nothing was pressed.",
+    "where": "src/voxling/skills/web_act.py:90",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "That control cannot be used on the page right now.",
+    "where": "src/voxling/skills/web_act.py:91",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Something on the page covers that control, so Voxling did not click it.",
+    "where": "src/voxling/skills/web_act.py:93",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "A Ctrl, Shift, Alt or Windows key is held down, so Voxling did not click or press Enter.",
+    "where": "src/voxling/skills/web_act.py:95",
+    "note": "why a step was not done"
+  },
+  {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:1710, src/voxling/skills/web_act.py:1878, src/voxling/skills/web_go.py:713"
+    "where": "src/voxling/skills/web_act.py:1914, src/voxling/skills/web_act.py:2082, src/voxling/skills/web_go.py:668, src/voxling/skills/web_go.py:717"
   },
   {
     "text": "Voxling found nothing like that on the page.",
@@ -8351,77 +8356,92 @@
   },
   {
     "text": "Something went wrong while reading the pages.",
-    "where": "src/voxling/skills/web_read.py:1473"
+    "where": "src/voxling/skills/web_read.py:1492"
   },
   {
     "text": "This presses \"{name}\" on {site}, which may pay, order, book or add to a basket.",
-    "where": "src/voxling/skills/web_safe.py:88",
+    "where": "src/voxling/skills/web_safe.py:80",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may send, post or share something.",
-    "where": "src/voxling/skills/web_safe.py:91",
+    "where": "src/voxling/skills/web_safe.py:83",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This sends \"{text}\" from the field \"{name}\" to {site}.",
-    "where": "src/voxling/skills/web_safe.py:94",
+    "where": "src/voxling/skills/web_safe.py:86",
     "note": "a question before Voxling submits a form on a website; {text} is what was typed, {name} the field's label Placeholders {name}, {site}, {text} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This types \"{text}\" into the field \"{name}\" on {site}.",
-    "where": "src/voxling/skills/web_safe.py:97",
+    "where": "src/voxling/skills/web_safe.py:89, src/voxling/skills/web_safe.py:114",
     "note": "a question before Voxling types personal details into a website; {name} is the field's label Placeholders {name}, {site}, {text} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may delete or reset something.",
-    "where": "src/voxling/skills/web_safe.py:100",
+    "where": "src/voxling/skills/web_safe.py:92",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may sign in or out, or change the account or its settings.",
-    "where": "src/voxling/skills/web_safe.py:104",
+    "where": "src/voxling/skills/web_safe.py:96",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which accepts terms or gives consent.",
-    "where": "src/voxling/skills/web_safe.py:108",
+    "where": "src/voxling/skills/web_safe.py:100",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may download or install a file.",
-    "where": "src/voxling/skills/web_safe.py:111",
+    "where": "src/voxling/skills/web_safe.py:103",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "This presses \"{name}\" on {site}, which changes something on the page.",
+    "where": "src/voxling/skills/web_safe.py:108",
+    "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "This presses \"{name}\" in the cookie notice on {site}.",
+    "where": "src/voxling/skills/web_safe.py:111",
+    "note": "a question before Voxling presses a button of a cookie banner on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "Voxling cannot tell what \"{name}\" on {site} does, so it asks first.",
-    "where": "src/voxling/skills/web_safe.py:115",
+    "where": "src/voxling/skills/web_safe.py:118",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may send the form on the page.",
-    "where": "src/voxling/skills/web_safe.py:123",
+    "where": "src/voxling/skills/web_safe.py:126",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "It is number {n} of the {count} controls on the page with these words, next to \"{near}\".",
-    "where": "src/voxling/skills/web_safe.py:125",
+    "where": "src/voxling/skills/web_safe.py:128",
     "note": "part of a question before Voxling presses a button on a website Placeholders {count}, {n}, {near} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "It is number {n} of the {count} controls on the page with these words.",
-    "where": "src/voxling/skills/web_safe.py:126",
+    "where": "src/voxling/skills/web_safe.py:129",
     "note": "part of a question before Voxling presses a button on a website Placeholders {count}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "It is an option of the list \"{field}\".",
-    "where": "src/voxling/skills/web_safe.py:127",
+    "where": "src/voxling/skills/web_safe.py:130",
     "note": "part of a question before Voxling chooses an option on a website Placeholders {field} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The form on the page holds: {fields}.",
-    "where": "src/voxling/skills/web_safe.py:128",
+    "where": "src/voxling/skills/web_safe.py:131",
     "note": "part of a question before Voxling presses a button on a website; {fields} lists each field and what is typed in it Placeholders {fields} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "The form on the page holds: {fields}, and {n} more that are filled in.",
+    "where": "src/voxling/skills/web_safe.py:132",
+    "note": "part of a question before Voxling presses a button on a website; {fields} lists each field and what is typed in it, {n} is a number Placeholders {fields}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",

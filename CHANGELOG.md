@@ -24,31 +24,44 @@ draft releases only.
   the page shows next. They are understood in English, Arabic, Spanish, French and Dutch,
   on left-to-right and right-to-left pages. Scrolling uses the page's own scroll position
   in one step however far it goes, instead of many small steps by picture.
-- **Every press on a web page is classified before it happens, and runs without a
-  question only when everything agrees.** A control runs at once only when its own name
-  is made wholly of words Voxling knows as harmless (open a menu, show more, a tab,
-  sort, filter, next page, the site's own search), it is the right kind of control for
-  that, the part of the page it sits in does not say otherwise, the page is a known,
-  ordinary page (not a checkout, a sign-in, a bank, mail, settings or admin page, and
-  not one whose address cannot be read), and, for a link, its address passes the same
-  check as `web.pick`. "Close", "Cancel" and "Not now" count only inside a dialog or
-  banner they close, and "Play" and "Pause" only on a media player's own controls.
-  Everything else asks you first, every time: anything that could pay, order, book,
-  send, post, delete, sign in or out, save a setting, accept terms or download; a
-  button on a page whose form holds text; an option of a list box that is not a sort
-  order; typing an address, a phone number, an email or a name into a page (unless it
-  is the search box of a site you named); and any control Voxling cannot place. These
-  questions are asked in the app's own voice, have no "Always allow", and "Allow
-  everything" does not skip them. The question names the site, the control, which one
-  of several it is, and what a form holds. After your yes nothing happens if the
-  window, the page's address, the control's place or the form changed meanwhile.
-  Voxling never types a password, a code, a card or account number or an identity
-  number. A new kind of question, "Accepting terms or giving consent", was added to
-  the table in `docs/always-allow.md`.
-- **Cookie banners** are closed only when you ask, and then with the most private choice
-  the banner offers ("Reject all", else "Necessary only"); never "Accept all" unless you
-  said so, and then Voxling asks first.
+- **On a web page, navigating and reading run at once; anything that changes something
+  asks you first.** Without a question Voxling only scrolls, opens a link that just opens
+  a page, presses a button whose whole name means show more, read more, see all, expand,
+  collapse, open a menu, next or previous page, sort, or a tab of the page (on an
+  ordinary page where nothing is typed, ticked or chosen), and types into a site's own
+  search box. Everything else asks, every time: ticking a box, choosing an option, moving
+  a slider, typing into any other field, Close, Cancel, Skip, Play, Pause, a filter,
+  every press on a cookie notice, anything that could pay, order, book, send, post,
+  delete, sign in or out, save a setting, accept terms or download, and any control
+  Voxling cannot place. So it asks more often than a person would; that is on purpose.
+  These questions are asked in the app's own voice, have no "Always allow", and "Allow
+  everything" does not skip them. The question names the site, the control, which one of
+  several it is, and what a form holds (and how many more fields are filled in). After
+  your yes nothing happens if the window, the page's address, the control's place, the
+  lines around it or anything in the form changed meanwhile. A new kind of question,
+  "Accepting terms or giving consent", was added to the table in `docs/always-allow.md`,
+  which also holds the whole rule.
+- **Cookie notices** are answered only when you ask, with the most private choice the
+  notice offers ("Reject all", else "Necessary only"), after one question that quotes the
+  button; never "Accept all" unless you said so.
+- A check of scrolling, pressing and typing in a real Chrome can be run on GitHub
+  (`.github/workflows/real-web-check.yml`, by hand or by pushing to a `checks/...`
+  branch).
 
+### Security
+
+- Voxling never types a password, a one-time code (whole or one digit at a time), a card,
+  account or identity number, or a recovery phrase into a web page: it tells you to type
+  that yourself.
+- The "press" action of `web.pick`, released in 0.6.8, pressed a button, tab or menu item
+  by a short word list of its own, with no question and on any page (a checkout page
+  included). It now goes through the same judgement and the same question as `web.press`.
+- A link whose address itself does something (signs out, deletes, buys again, starts a
+  download) is no longer opened as "a page", by `web.press` or by `web.pick`.
+- With private mode set to "on this PC only", nothing is pressed or typed on a page of
+  the web.
+- No click, Enter, scroll key or wheel step is sent while a Ctrl, Shift, Alt or Windows
+  key is held down (it would be read as another action).
 ### Security
 
 - Voxling never types a password, a one-time code or a card or account number into a web

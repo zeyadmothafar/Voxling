@@ -779,6 +779,25 @@ def _tab_name(title: str) -> str:
     return _SPACE.sub(" ", name).strip()
 
 
+def own_tabs(uia: Any, hwnd: int, elements: Iterable[Any]) -> list[Any]:
+    """The browser's own tabs among what a window shows. A page may have tabs of its own ("Reviews", "Approve"):
+    those are controls of the page, and choosing one changes the page, so they are never taken for a tab of the
+    browser. Told apart by the ids of the tab strip (``browser_tab_ids``); a reader that cannot give them, or
+    whose ids fit none of the tabs seen, leaves the list as it is (a browser window always has a tab of its own)."""
+    strip = [e for e in elements if getattr(e, "role", "") == "tab" and str(getattr(e, "name", "") or "").strip()]
+    ids_of, id_of = getattr(uia, "browser_tab_ids", None), getattr(uia, "element_id", None)
+    if not strip or not callable(ids_of) or not callable(id_of):
+        return strip
+    try:
+        ids = {tuple(i) for i in ids_of(int(hwnd)) if i}
+        if not ids:
+            return strip
+        return [e for e in strip if tuple(id_of(e) or ()) in ids] or strip
+    except Exception:  # noqa: BLE001 - a strip that cannot be read leaves the list as it is
+        log.debug("the browser's tab strip could not be read", exc_info=True)
+        return strip
+
+
 def _select(uia: Any, element: Any) -> bool:
     for action in ("select", "invoke"):
         try:
@@ -815,7 +834,7 @@ def list_tabs(uia: Any, reach: web_tabs.Reach | None = None) -> list[OpenTab]:
             continue
         hwnd = int(getattr(w, "hwnd", 0) or 0)
         elements = _elements(uia, hwnd)
-        strip = [e for e in elements if getattr(e, "role", "") == "tab" and str(getattr(e, "name", "") or "").strip()]
+        strip = own_tabs(uia, hwnd, elements)
         if not strip:
             continue
         shown = _address(elements)

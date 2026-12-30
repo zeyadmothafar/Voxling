@@ -294,8 +294,10 @@ def _select_youtube_tab(hwnd: int) -> tuple[str, str]:
     from voxling.win.uia import UIAElements
 
     with UIAElements() as uia:
-        tabs = [e for e in uia.snapshot(None, hwnd, limit=300).elements
-                if e.role == "tab" and _YOUTUBE_TITLE.search(e.name or "")]
+        from . import web_read
+
+        tabs = [e for e in web_read.own_tabs(uia, hwnd, uia.snapshot(None, hwnd, limit=300).elements)
+                if _YOUTUBE_TITLE.search(e.name or "")]
         if not tabs:
             return "none", ""
         if len(tabs) > 1:

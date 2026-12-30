@@ -53,7 +53,47 @@ question that has no kind.
 | `agree` | Accepting terms or giving consent | Never | A button on a web page that accepts terms or conditions or gives consent, cookies included (`web.press`). |
 | `unclear` | Steps Voxling cannot place | Never | A question no code gave a kind, a risk check that failed, a kind name nobody defined. |
 
-A press or a typed value on a web page (`web.press`, `web.type`) is classified before it happens (`skills/web_safe.py`). It runs without a question only when everything agrees: the control's own name is made wholly of words from a harmless list (no unknown extra words), its kind fits that class, the part of the page it sits in does not contradict it, the page is known and not protected (a checkout, sign-in, bank, mail, settings or admin page is protected, and so is a page whose address cannot be read or that holds a card, amount, recipient or password field), and for a link its address passes the same gate as `web.pick`. Structure may confirm a harmless reading and never creates one. Everything else asks with the permission of what it could do: `pay` (pay, order, book, add to a basket), `send` (send, post, share, a form, a person's details typed into a page), `delete`, `settings` (sign in or out, an account, a saved setting), `install` (a download), `agree`, and `unclear` for a control or a list option Voxling cannot place. None of these can be allowed for good, and "Allow everything" does not skip them. Each is asked as one of the kinds the app asks in its own voice (`pay`, `install` for a download, `credentials` for a sign-in or an account, `privacy` for the rest), so the voice model never words these questions itself.
+### On a web page: navigating and reading run at once; anything that changes something asks
+
+That one sentence is the whole rule for `web.scroll`, `web.press`, `web.type` and the press of `web.pick` (which is
+`web.press`: one judgement, in `skills/web_safe.py`, made before anything happens). What runs without a question is this
+and nothing else:
+
+| What | Runs at once only when | Otherwise |
+| --- | --- | --- |
+| Scrolling (`web.scroll`) | always: it reads and moves the page, and sends nothing | |
+| Opening a link | its own words are not sensitive; the address is the one the page gives for that very link (never a neighbour's); the address passes `web_go._may_open`; and the address does not act (no sign-out, delete, buy, merge, restart, upgrade, unsubscribe, download and the like in its path, its query keys and values, or its `#` part) | asks |
+| Pressing a button (or a tab) | its WHOLE name is a listed harmless phrase for: show more or less, read more, load more, see all, expand, collapse, open a menu, the next or previous page of a list, a sort order ("Sort by", "Order by"), a tab of the page; the page's address is known and the page is not protected; and the page holds no form state | asks |
+| Typing into the site's own search box, with or without Enter | the field's OWN label is wholly search words plus listed things ("Search", "Search products", "Search Wikipedia" on wikipedia.org; not "Search people to invite", "Search contacts", "Find an account to transfer to"); the page is not protected; text that holds a person's details asks unless the user named the site by its registered name | asks |
+
+**Form state** is any of: a field that holds text, or whose text cannot be read; a ticked box; a chosen option; a list with a
+choice; a field without a name; more on the page than Voxling reads. A page that holds any of it makes every button ask, because
+any button of a page may send what the page holds. (A link still only opens a page.)
+
+**A protected page** is a checkout, basket, order, payment, transfer, subscription, sign-in, account, settings, security, mail,
+dashboard or admin page, by its address (path, `#` part and the value of `route=`, `page=` or `view=`; in English, Arabic,
+Spanish, French and Dutch), a page on this PC or the local network, a page whose address cannot be read, and a page that has a
+password box or a card, amount or recipient field.
+
+Everything else asks, every time: every checkbox, radio button, slider and list choice; every value typed into a field that is
+not the site's search (so filling in, writing over what is there, and free text all ask); Close, Cancel, Skip, Later, No thanks,
+Dismiss, Hide; Play, Pause, Mute; a filter; every press on a cookie notice (one question that quotes the button's own words; a
+link in a notice is judged as a link); and anything Voxling cannot place. What a control sits in (a dialog, a banner, a menu, a
+player) can only make a press more suspicious, never less. The question carries the permission of what the press could do:
+`pay` (pay, order, book, add to a basket), `send` (send, post, share, a form, a person's details), `delete`, `settings` (sign in
+or out, an account, a saved setting), `install` (a download), `agree` (terms, consent, accepting cookies), and `unclear` for the
+rest. None of these can be allowed for good, and "Allow everything" does not skip them. Each is asked as one of the kinds the
+app asks in its own voice (`pay`, `install` for a download, `credentials` for a sign-in or an account, `privacy` for the rest),
+so the voice model never words these questions itself. A question that could not be worded is still asked, as `privacy` and
+`unclear`.
+
+After a yes, nothing happens if anything the question was about changed meanwhile: the window, the page's address (its `#` part
+too), the control's place, the lines on both sides of it and the heading of its part, or anything the page's form holds (all of
+it is compared, not only what the question showed; the question says how many more fields are filled in).
+
+Never typed, with or without a yes: a password, a one-time code (whole, or one digit at a time into boxes named "Digit 1",
+"Part 2" and the like, or into a row of short boxes of one shape), a card, account or identity number, a recovery phrase or key.
+With private mode set to "on this PC only", nothing is pressed or typed on a page of the web at all.
 
 Steps Voxling refuses outright ("deny") are not questions and are never run, with or without a permission.
 

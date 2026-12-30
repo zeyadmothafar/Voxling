@@ -76,6 +76,9 @@ class Page:
         self.front = True  # the browser is the window in front, so what has the keys in it is known
         self.bar = False  # the user's cursor is in the browser's address bar
         self.boxes: dict[str, tuple[int, int, int, int]] = {}  # where a part of the page (Thing.box) is on the screen
+        self.unnamed = 0  # fields without a name (the real reading counts them and lists none)
+        self.cut = False  # the page holds more than is read
+        self.held = False  # a Ctrl, Shift or Alt key is held down
 
     def add(self, role: str, name: str, y: int = 0, **kw: Any) -> Thing:
         thing = Thing(role, name, y, **kw)
@@ -164,7 +167,8 @@ class Fake:
             if not self._shows(t):
                 off.add(n)
         return SimpleNamespace(items=items, offscreen=off, scrollers=scrollers, view=VIEW, url=self.page.url,
-                               error="", cut=False)
+                               error="", cut=self.page.cut, unnamed=self.page.unnamed,
+                               secure=sum(1 for t in self.page.things if t.secure))
 
     def links(self, hwnd: int):
         return [(t.name, t.address, self._rect(t), not self._shows(t)) for t in self.page.things
@@ -263,6 +267,9 @@ class Fake:
             self.page.do(t)
         return ActionResult(True, "uia-" + action)
 
+    def held(self) -> bool:
+        return self.page.held
+
     def click(self, hwnd: int, x: int, y: int) -> bool:
         self.sent.append(("click", x, y))
         for t in self.page.things:
@@ -356,7 +363,7 @@ def through_runner(name: str, args: dict[str, Any], *, said: str = "", answer: b
     s = Settings()
     for key, value in settings.items():
         setattr(s, key, value)
-    runner = SkillRunner(s, None, registry={n: REGISTRY[n] for n in ("web.scroll", "web.press", "web.type")})
+    runner = SkillRunner(s, None, registry={n: REGISTRY[n] for n in ("web.scroll", "web.press", "web.type", "web.pick")})
     runner.drafts = DraftTracker(said)
     asker = Asker(answer)
     if during is not None:
@@ -663,7 +670,8 @@ def test_a_sign_in_wall_is_left_to_the_user(monkeypatch):
 
 
 def shop(rtl: bool = False) -> Page:
-    """A shop's list: filters, a sort box, tabs, three products each with its own buttons, and a footer."""
+    """A shop's list: filters, a sort box, tabs, three products each with its own buttons, and a footer. Nothing
+    on it is filled in, ticked or chosen (a page that holds any of that asks before every button)."""
     page = Page(SHOP, "Tea - Example Shop", height=2400, rtl=rtl)
     page.add("link", "Example Shop", 10, address="https://shop.example.com/")
     page.add("field", "Search products", 10, x=400, aid="site-search", parents=(("search", ""),))
@@ -675,8 +683,8 @@ def shop(rtl: bool = False) -> Page:
                  state="on" if n == 0 else "off")
     filters = (("group", "Filters"),)
     page.add("checkbox", "Green", 140, parents=filters, state="off")
-    page.add("checkbox", "Organic", 180, parents=filters, state="on")
-    page.add("combobox", "Sort by", 140, x=700, how=("expand", "set_value"), value="Featured")
+    page.add("checkbox", "Organic", 180, parents=filters, state="off")
+    page.add("combobox", "Sort by", 140, x=700, how=("expand", "set_value"), value="")
     names = ["Green tea 100 g", "Black tea 250 g", "Mint tea 50 g"]
     for n, name in enumerate(names):
         y = 260 + n * 220
@@ -705,7 +713,7 @@ def test_a_button_is_pressed_by_its_words_with_its_own_action_and_the_change_is_
     assert out.data["changed"] == ["the page shows 1 more things"] and "the page shows 1 more things" in out.seen
     asks, asker = through_runner("web.press", {"text": "Next"}, said="the next page", answer=False)
     assert asks["status"] == "declined" and len(asker.requests) == 1  # beside the filters' boxes it may send a choice
-    page.things[:] = [t for t in page.things if t.role != "checkbox"]
+    page.things[:] = [t for t in page.things if t.role not in ("checkbox", "combobox")]
     nxt = run("web.press", {"text": "Next"})
     assert nxt.ok and nxt.data["class"] == "page" and "the page's address is now" in nxt.summary
     assert page.url == SHOP + "?page=2"
@@ -717,21 +725,26 @@ def test_a_tab_a_checkbox_and_a_menu_each_use_their_own_action(monkeypatch):
     tab = run("web.press", {"text": "Reviews", "kind": "tab"})
     assert tab.ok and fake.acts[-1] == ("Reviews", "select") and tab.data["class"] == "tab"
     assert "the control is now on" in tab.data["changed"]
-    box, asker = through_runner("web.press", {"text": "Green", "kind": "checkbox"}, said="only green teas")
-    assert box["ok"] and fake.acts[-1] == ("Green", "toggle") and box["data"]["class"] == "unknown"
-    assert len(asker.requests) == 1  # what a box called "Green" does is not known from its words: it asks
-    assert page.things[7].state == "on" and "the control is now on" in box["data"]["changed"]
     menu = run("web.press", {"text": "Menu"})
     assert menu.ok and fake.acts[-1] == ("Menu", "expand") and menu.data["class"] == "menu"
     item = run("web.press", {"kind": "tab", "nth": 3})  # by kind and number alone
     assert item.ok and fake.acts[-1] == ("Delivery", "select")
     last = run("web.press", {"kind": "tab", "nth": -1})
     assert last.data["pressed"] is True and fake.acts[-1] == ("Delivery", "select")
+    box, asker = through_runner("web.press", {"text": "Green", "kind": "checkbox"}, said="only green teas")
+    assert box["ok"] and fake.acts[-1] == ("Green", "toggle") and box["data"]["class"] == "change"
+    assert len(asker.requests) == 1  # ticking a box changes something: it asks, every time
+    assert 'This presses "Green" on shop.example.com, which changes something on the page.' in str(asker.requests[0]["detail"])
+    assert page.things[7].state == "on" and "the control is now on" in box["data"]["changed"]
+    # ... and with a box ticked, the page holds something chosen: now even its menu asks
+    asks, asker = through_runner("web.press", {"text": "Menu"}, said="open the menu", answer=False)
+    assert asks["status"] == "declined" and len(asker.requests) == 1
     assert fake.sent == []
 
 
 def test_a_checkbox_asked_to_be_on_is_left_alone_when_it_already_is(monkeypatch):
     page = shop()
+    next(t for t in page.things if t.name == "Organic").state = "on"
     fake = show(monkeypatch, page)
     out, _asker = through_runner("web.press", {"text": "Organic", "state": "on"}, said="organic only")
     assert out["ok"] and out["data"]["pressed"] is False and "already on" in out["summary"] and fake.acts == []
@@ -871,37 +884,44 @@ SENSITIVE_BUTTONS = [
     ("Télécharger", "button", "download"), ("Downloaden", "button", "download"),
     ("Frobnicate", "button", "unknown"), ("Go", "button", "unknown"), ("OK", "button", "unknown"),
     ("Continue", "button", "unknown"), ("Apply", "button", "account"), ("", "button", "unknown"),
-    ("⋮", "button", "unknown"), ("Electronics", "menuitem", "unknown"), ("Yes", "button", "unknown"),
+    ("⋮", "button", "unknown"), ("Electronics", "menuitem", "change"), ("Yes", "button", "unknown"),
 ]
 PLAYER = {"parents": (("group", "Video player"),)}  # a media player's own controls
 DIALOG = {"parents": (("dialog", "Newsletter"),)}  # a box that says what it is
-SEARCHES = {"search_field": True}  # a page that has a search box of its own
 HARMLESS_BUTTONS = [
-    # (the control's words, its role, the class, what the page has to confirm): harmless only when all of it agrees
-    ("Show more", "button", "expand", {}), ("Read more", "button", "expand", {}), ("See all", "button", "expand", {}),
-    ("Show more reviews", "button", "expand", {}), ("Toggle the table of contents", "button", "expand", {}),
-    ("عرض المزيد", "button", "expand", {}), ("Ver más", "button", "expand", {}),
-    ("Afficher plus", "button", "expand", {}), ("Meer tonen", "button", "expand", {}),
-    ("Reviews", "tab", "tab", {}), ("المراجعات", "tab", "tab", {}), ("Description", "tab", "tab", {}),
-    ("Sort by", "button", "sort", {}), ("Sort by: Newest", "button", "sort", {}), ("ترتيب حسب", "button", "sort", {}),
-    ("Ordenar por", "button", "sort", {}), ("Trier par", "button", "sort", {}), ("Sorteer op", "button", "sort", {}),
-    ("Newest", "menuitem", "sort", {"parents": (("menu", "Sort by"),)}),
-    ("Filter", "button", "filter", {}), ("Clear filters", "button", "filter", {}), ("تصفية", "button", "filter", {}),
-    ("Filtrar", "button", "filter", {}), ("Filtrer", "button", "filter", {}), ("Filteren", "button", "filter", {}),
-    ("Play", "button", "media", PLAYER), ("Pause", "button", "media", PLAYER), ("Mute", "button", "media", PLAYER),
-    ("Play (k)", "button", "media", PLAYER), ("تشغيل", "button", "media", PLAYER),
-    ("Reproducir", "button", "media", PLAYER), ("Lecture", "button", "media", PLAYER),
-    ("Afspelen", "button", "media", PLAYER),
-    ("Close", "button", "close", DIALOG), ("Dismiss", "button", "close", DIALOG),
-    ("Cancel", "button", "close", DIALOG), ("Not now", "button", "close", DIALOG),
-    ("إغلاق", "button", "close", DIALOG), ("Cerrar", "button", "close", DIALOG), ("Fermer", "button", "close", DIALOG),
-    ("Sluiten", "button", "close", DIALOG), ("Close", "button", "close", {"parents": (("group", "Cookie banner"),)}),
-    ("Menu", "button", "menu", {}), ("Main menu", "button", "menu", {}), ("القائمة", "button", "menu", {}),
-    ("Next", "button", "page", {}), ("Previous", "button", "page", {}), ("التالي", "button", "page", {}),
-    ("Siguiente", "button", "page", {}), ("Suivant", "button", "page", {}), ("Volgende", "button", "page", {}),
-    ("Search", "button", "search", SEARCHES), ("بحث", "button", "search", SEARCHES),
-    ("Buscar", "button", "search", SEARCHES), ("Rechercher", "button", "search", SEARCHES),
-    ("Zoeken", "button", "search", SEARCHES),
+    # (the control's words, its role, the class): the whole list of what runs without a question. Showing more, a
+    # menu, a tab, another page of a list, a sort order. Harmless only when everything else agrees too.
+    ("Show more", "button", "expand"), ("Read more", "button", "expand"), ("See all", "button", "expand"),
+    ("Load more", "button", "expand"), ("Expand", "button", "expand"), ("Collapse", "button", "expand"),
+    ("Show more reviews", "button", "expand"), ("Toggle the table of contents", "button", "expand"),
+    ("عرض المزيد", "button", "expand"), ("Ver más", "button", "expand"),
+    ("Afficher plus", "button", "expand"), ("Meer tonen", "button", "expand"),
+    ("Reviews", "tab", "tab"), ("المراجعات", "tab", "tab"), ("Description", "tab", "tab"),
+    ("Sort by", "button", "sort"), ("Sort by: Newest", "button", "sort"), ("Order by price", "button", "sort"),
+    ("ترتيب حسب", "button", "sort"), ("Ordenar por", "button", "sort"), ("Trier par", "button", "sort"),
+    ("Sorteer op", "button", "sort"),
+    ("Menu", "button", "menu"), ("Main menu", "button", "menu"), ("القائمة", "button", "menu"),
+    ("Next", "button", "page"), ("Previous", "button", "page"), ("Next page", "button", "page"),
+    ("التالي", "button", "page"), ("Siguiente", "button", "page"), ("Suivant", "button", "page"),
+    ("Volgende", "button", "page"),
+]
+CHANGING_BUTTONS = [
+    # (the control's words, its role, what it sits in): known controls that change something. They ask, wherever
+    # they stand: no dialog, banner, menu or player makes one of them harmless.
+    ("Filter", "button", {}), ("Filters", "button", {}), ("تصفية", "button", {}), ("Filtrar", "button", {}),
+    ("Filtrer", "button", {}), ("Filteren", "button", {}), ("Show results", "button", {"parents": (("group", "Filters"),)}),
+    ("Play", "button", PLAYER), ("Pause", "button", PLAYER), ("Mute", "button", PLAYER), ("Unmute", "button", PLAYER),
+    ("Play (k)", "button", PLAYER), ("تشغيل", "button", PLAYER), ("Reproducir", "button", PLAYER),
+    ("Lecture", "button", PLAYER), ("Afspelen", "button", PLAYER), ("Play", "button", {}),
+    ("Close", "button", DIALOG), ("Dismiss", "button", DIALOG), ("Cancel", "button", DIALOG),
+    ("Not now", "button", DIALOG), ("Skip", "button", DIALOG), ("Later", "button", DIALOG),
+    ("No thanks", "button", DIALOG), ("Hide", "button", DIALOG), ("إغلاق", "button", DIALOG),
+    ("Cerrar", "button", DIALOG), ("Fermer", "button", DIALOG), ("Sluiten", "button", DIALOG),
+    ("Close", "button", {"parents": (("group", "Cookie banner"),)}), ("Close", "button", {}),
+    ("Search", "button", {}), ("بحث", "button", {}), ("Buscar", "button", {}), ("Rechercher", "button", {}),
+    ("Zoeken", "button", {}), ("Newest", "menuitem", {"parents": (("menu", "Sort by"),)}),
+    ("Newest", "radio", {"parents": (("group", "Sort by"),)}), ("Green", "checkbox", {"parents": (("group", "Filters"),)}),
+    ("Volume", "slider", PLAYER), ("Electronics", "menuitem", {}), ("Tea", "row", {}), ("Sort by", "combobox", {}),
 ]
 
 
@@ -918,27 +938,43 @@ def test_anything_that_could_send_buy_sign_in_delete_save_or_accept_is_sensitive
     assert not web_safe.classify_press(role, name).cls.harmless  # ... and on a page nothing is known about
 
 
-@pytest.mark.parametrize("name,role,cls,around", HARMLESS_BUTTONS)
-def test_what_only_opens_expands_switches_sorts_filters_plays_or_closes_is_harmless(name, role, cls, around):
-    got = judged(role, name, **around)
+@pytest.mark.parametrize("name,role,cls", HARMLESS_BUTTONS)
+def test_only_what_shows_more_a_menu_a_tab_a_page_of_a_list_or_a_sort_order_is_harmless(name, role, cls):
+    got = judged(role, name)
     assert got.cls.id == cls and got.cls.harmless, (name, got.cls.id, got.why)
-    # Take any one of the things that agreed away, and it asks: the page not known, a checkout, a part of the page
-    # named for something that is not harmless, what it sits in not readable, another kind of control.
-    assert not web_safe.classify_press(role, name, **around).cls.harmless
-    assert not judged(role, name, **{**around, "page_url": "https://shop.example.com/checkout"}).cls.harmless
-    assert not judged(role, name, **{**around, "parents": (("group", "Delete your account"),)}).cls.harmless
-    assert not judged(role, name, **{**around, "parents": None}).cls.harmless
-    assert not judged("checkbox", name, **around).cls.harmless
-    if name != "Newest":  # (one order of a list may be a radio button inside the page's sorting)
-        assert not judged("radio", name, **around).cls.harmless
+    # Take any one of the things that agreed away, and it asks: the page not known, a checkout, a page with a
+    # password box, a part of the page named for something that is not harmless, what it sits in not readable,
+    # another kind of control, and anything at all filled in, ticked or chosen on the page.
+    assert not web_safe.classify_press(role, name).cls.harmless
+    assert not judged(role, name, page_url="https://shop.example.com/checkout").cls.harmless
+    assert not judged(role, name, secure=1).cls.harmless
+    assert not judged(role, name, parents=(("group", "Delete your account"),)).cls.harmless
+    assert not judged(role, name, parents=None).cls.harmless
+    for other in ("checkbox", "radio", "menuitem", "row", "combobox", "slider"):
+        assert judged(other, name).cls is web_safe.CHANGE, (other, name)
+    for state in ("a field holds text", "a box is ticked", "a list has a choice", "what a field holds cannot be read",
+                  "the page has a field without a name", "the page has more on it than Voxling reads"):
+        assert judged(role, name, state=state).cls is web_safe.FORM, (name, state)
+    # ... and what it sits in never makes it MORE harmless than it is by itself
+    assert judged(role, name, **DIALOG).cls.id == cls and judged(role, name, **PLAYER).cls.id == cls
+
+
+@pytest.mark.parametrize("name,role,around", CHANGING_BUTTONS)
+def test_whatever_changes_something_asks_wherever_it_stands(name, role, around):
+    got = judged(role, name, **around)
+    assert got.cls is web_safe.CHANGE, (name, role, got.cls.id, got.why)
+    assert got.cls.permission == standing.UNCLEAR.id and got.cls.kind == "privacy"
+    for inside in ({}, DIALOG, PLAYER, {"parents": (("menu", "More"),)}, {"parents": (("group", "Cookie banner"),)},
+                   {"parents": (("group", "Filters"),)}, {"parents": (("dialog", "Cookie consent"),)}):
+        assert not judged(role, name, **inside).cls.harmless, (name, inside)
 
 
 def test_the_table_of_classes_is_complete_and_strict():
     harmless = {c.id for c in web_safe.CLASSES.values() if c.harmless}
-    assert harmless == {"open", "expand", "tab", "sort", "filter", "media", "close", "banner", "menu", "page", "search",
-                        "fill"}
+    assert harmless == {"open", "expand", "tab", "sort", "menu", "page", "search"}  # navigating and reading: all of it
     sensitive = {c.id: c for c in web_safe.CLASSES.values() if not c.harmless}
-    assert set(sensitive) == {"pay", "send", "form", "details", "delete", "account", "terms", "download", "unknown"}
+    assert set(sensitive) == {"pay", "send", "form", "details", "fill", "change", "banner", "delete", "account",
+                              "terms", "download", "unknown"}
     for cls in sensitive.values():
         kind = standing.KINDS[cls.permission]  # each asks with a kind that exists ...
         assert kind.always is False and kind.id != "", cls.id  # ... and that can never be allowed for good
@@ -951,7 +987,7 @@ def test_the_table_of_classes_is_complete_and_strict():
 def test_a_press_with_no_class_cannot_exist():
     """Whatever a control is called and whatever it is, a press of it has exactly one class from the table, and a
     control nothing is known about is sensitive. This fails the day a path returns no class."""
-    names = [row[0] for row in SENSITIVE_BUTTONS + HARMLESS_BUTTONS] + [
+    names = [row[0] for row in SENSITIVE_BUTTONS + HARMLESS_BUTTONS + CHANGING_BUTTONS] + [
         "x", "123", "→", "Lorem ipsum dolor", "العربية", "🙂", " ", "a" * 500, "Next step: pay", "Close account",
         "Show more payment options", "Search and buy", "Play and subscribe"]
     roles = ("button", "link", "tab", "checkbox", "radio", "menuitem", "combobox", "row", "field", "slider", "group",
@@ -960,7 +996,7 @@ def test_a_press_with_no_class_cannot_exist():
     for name in names:
         for role in roles:
             for page_url in pages:
-                for extra in ({}, {"form": 3}, {"filled": 1}, {"search_field": True}, {"parents": None},
+                for extra in ({}, {"form": 3}, {"state": "a field holds text"}, {"secure": 1}, {"parents": None},
                               {"address": "https://shop.example.com/x"}, {"address": "::::"},
                               {"fields": (("Card number", "cc"),)}, {"parents": (("group", "Filters"),)}):
                     got = web_safe.classify_press(role, name, page_url=page_url, **extra)
@@ -969,14 +1005,15 @@ def test_a_press_with_no_class_cannot_exist():
                         assert not got.cls.harmless, (name, role, page_url)  # a page not known, or a protected one
     for role in roles:  # no words, no address, nothing known: never harmless
         assert judged(role, "").cls is web_safe.UNKNOWN
-        assert judged(role, "Zxqv").cls is web_safe.UNKNOWN, role  # a tab too: its role makes nothing harmless
+        got = judged(role, "Zxqv").cls  # a tab too: its role makes nothing harmless
+        assert got is (web_safe.UNKNOWN if role in ("button", "link", "tab") else web_safe.CHANGE), role
 
 
 def test_a_harmless_word_beside_a_sensitive_thing_is_not_harmless():
     for name in ("Close account", "Cancel order", "Show more payment options", "Next step: pay", "Play and subscribe",
                  "Search and buy", "Remove", "Clear", "Close and delete", "إغلاق الحساب", "Cerrar sesión"):
         assert not judged("button", name).cls.harmless, name
-        assert not judged("button", name, **DIALOG, **SEARCHES).cls.harmless, name
+        assert not judged("button", name, **DIALOG).cls.harmless, name
     # ... and on a checkout or sign-in page even "Next" and "Search" ask
     assert judged("button", "Next", page_url="https://pay.example.com/checkout").cls is web_safe.PAY
     assert not judged("button", "Next", page_url="https://accounts.example.com/signin").cls.harmless
@@ -984,18 +1021,18 @@ def test_a_harmless_word_beside_a_sensitive_thing_is_not_harmless():
     assert judged("button", "Next", form=2).cls is web_safe.UNKNOWN
 
 
-def test_apply_in_the_pages_filters_is_filtering_and_anywhere_else_it_asks():
+def test_apply_asks_in_the_pages_filters_as_anywhere_else():
     filters = (("group", "Filters"),)
     for name in ("Apply", "Apply filters", "تطبيق", "Aplicar filtros", "Appliquer", "Toepassen", "Show results"):
-        assert judged("button", name, parents=filters).cls is web_safe.FILTER, name
-    assert judged("button", "Apply filters").cls is web_safe.FILTER
-    assert judged("button", "Apply").cls is web_safe.ACCOUNT  # of a form, a coupon, a job: it asks
+        assert not judged("button", name, parents=filters).cls.harmless, name
+    assert judged("button", "Show results").cls is web_safe.CHANGE and not judged("button", "Apply filters").cls.harmless
+    assert judged("button", "Apply").cls is web_safe.ACCOUNT  # of a form, a coupon, a job
     assert not judged("button", "Apply coupon", parents=filters).cls.harmless
     assert not judged("button", "Apply", parents=filters, page_url="https://pay.example.com/checkout").cls.harmless
-    # A box in the filters whose own words say nothing ("Acme", "Off") asks: where it stands makes nothing harmless.
-    assert judged("checkbox", "Acme", parents=filters).cls is web_safe.UNKNOWN
-    assert judged("checkbox", "Acme").cls is web_safe.UNKNOWN
-    assert judged("checkbox", "Remember me").cls is web_safe.UNKNOWN
+    # A box asks whatever it is called and wherever it stands: ticking one changes something.
+    assert judged("checkbox", "Acme", parents=filters).cls is web_safe.CHANGE
+    assert judged("checkbox", "Acme").cls is web_safe.CHANGE
+    assert judged("checkbox", "Remember me").cls is web_safe.CHANGE
 
 
 def test_a_link_is_opening_a_page_unless_its_address_does_something():
@@ -1141,11 +1178,16 @@ def banner_page(buttons: list[str], rtl: bool = False) -> Page:
     (["Tout accepter", "Continuer sans accepter"], "Continuer sans accepter"),
     (["Alles accepteren", "Alleen noodzakelijke cookies"], "Alleen noodzakelijke cookies"),
 ])
-def test_a_cookie_banner_is_closed_with_its_most_private_choice_without_a_question(monkeypatch, buttons, pressed):
+def test_a_cookie_banner_is_closed_with_its_most_private_choice_after_one_question(monkeypatch, buttons, pressed):
     page = banner_page(buttons, rtl=pressed.startswith("رفض"))
     show(monkeypatch, page)
+    no, asker = through_runner("web.press", {"cookies": "reject"}, said="get rid of that cookie banner", answer=False)
+    assert no["status"] == "declined" and page.pressed == [] and len(asker.requests) == 1
+    question = asker.requests[0]  # one question, which quotes the button's own words
+    assert f'This presses "{pressed}" in the cookie notice on news.example.com.' == str(question["detail"])
+    assert question["kind"] == "privacy" and not question["standing"].get("offered")
     out, asker = through_runner("web.press", {"cookies": "reject"}, said="get rid of that cookie banner")
-    assert out["ok"] and page.pressed == [pressed] and asker.requests == [], out["summary"]
+    assert out["ok"] and page.pressed == [pressed] and len(asker.requests) == 1, out["summary"]
     assert out["data"]["class"] == "banner"
 
 
@@ -1186,7 +1228,7 @@ def test_accept_all_is_never_pressed_unless_the_user_said_accept_and_then_it_ask
 def test_a_page_with_no_banner_says_so(monkeypatch):
     show(monkeypatch, shop())
     out, _asker = through_runner("web.press", {"cookies": "reject"}, said="close the cookie banner")
-    assert not out["ok"] and "nothing about cookies or consent" in out["summary"]
+    assert not out["ok"] and "the page shows nothing about cookies" in out["summary"]
 
 
 # =========================================================================== typing
@@ -1344,7 +1386,7 @@ def test_sending_a_form_with_personal_data_asks_first(monkeypatch):
                                 said="put my email in and send it", answer=False)
     assert out["status"] == "declined" and len(asker.requests) == 1 and fake.acts == [] and fake.sent == []
     question = asker.requests[0]
-    assert question["kind"] == "privacy"  # asked in the app's own voice
+    assert question["kind"] == "credentials"  # asked in the app's own voice; the page has a password box
     assert 'This sends "reader@example.com" from the field "Email address" to club.example.com.' in str(question["detail"])
     assert not question["standing"].get("offered")
     assert page.things[3].value == "" and page.url.endswith("/join")  # nothing was typed before the yes
@@ -1384,11 +1426,12 @@ def test_a_field_that_became_another_while_the_question_was_open_is_not_typed_in
 
 def test_a_list_box_is_set_by_its_option(monkeypatch):
     page = form_page()
+    page.things[:] = [t for t in page.things if not t.secure]
     fake = show(monkeypatch, page)
     direct, asker = through_runner("web.type", {"field": "Membership", "text": "Family"}, said="the family plan")
     assert direct["ok"] and direct["data"]["chosen"] == "Family" and direct["data"]["via"] == "its own value"
-    question, = asker.requests  # what choosing "Family" does is not known from its words: it asks, and says which list
-    assert 'Voxling cannot tell what "Family" on club.example.com does' in str(question["detail"])
+    question, = asker.requests  # choosing an option changes something: it asks, every time, and says which list
+    assert 'This presses "Family" on club.example.com, which changes something on the page.' in str(question["detail"])
     assert 'It is an option of the list "Membership".' in str(question["detail"])
     assert question["title"] == 'Choose "Family" in the list "Membership" on club.example.com.'
     opened, _asker = through_runner("web.type", {"field": "Country", "text": "France"}, said="I live in France")
@@ -1410,7 +1453,7 @@ def test_a_field_the_page_does_not_have_lists_the_ones_it_has(monkeypatch):
 # =========================================================================== one request, few calls
 
 
-def test_search_sort_and_open_the_first_is_a_handful_of_calls_with_no_picture(monkeypatch):
+def test_search_sort_and_open_the_first_is_a_handful_of_calls_and_one_question_with_no_picture(monkeypatch):
     page = search_site()
     old = page.things[1].enter
 
@@ -1431,7 +1474,7 @@ def test_search_sort_and_open_the_first_is_a_handful_of_calls_with_no_picture(mo
         assert out["ok"], (name, out["summary"])
         asked += len(asker.requests)
         assert out["data"].get("in_view") or out["data"].get("chosen")  # each says what the page shows: no picture
-    assert asked == 0 and next(t for t in page.things if t.name == "Sort by").value == "Newest"
+    assert asked == 1 and next(t for t in page.things if t.name == "Sort by").value == "Newest"  # the list choice asks
     assert all(s[0] in ("keys",) for s in fake.sent) and fake.sent == [("keys", "enter", 1)]
 
 
@@ -1477,10 +1520,12 @@ def test_the_voice_and_the_job_worker_are_told_to_use_these_on_web_pages():
     assert "Asks the user first" in REGISTRY["web.press"].summary
 
 
-def test_the_old_press_of_web_pick_now_points_to_web_press(monkeypatch):
+def test_the_press_of_web_pick_is_web_press_and_nothing_else():
     import inspect
 
-    assert "Call web.press for it" in inspect.getsource(web_go._do_press)
+    source = inspect.getsource(web_go._do_press) + inspect.getsource(web_go._prepare) + inspect.getsource(web_go._risk)
+    assert "web_act._press(" in source and "web_act._plan_press" in source and "web_act._risk(" in source
+    assert "uia.act" not in source and not hasattr(web_go, "_MOVES") and not hasattr(web_go, "_CHANGES")
 
 
 def test_the_real_hands_post_to_the_browsers_window_and_never_use_the_real_pointer_or_keyboard(monkeypatch):
@@ -1599,7 +1644,7 @@ def access_page() -> tuple[Page, Thing]:
 
 
 @pytest.mark.parametrize("option,cls", [("Remove access", "delete"), ("Transfer ownership", "pay"),
-                                        ("Editor", "unknown"), ("Viewer", "unknown")])
+                                        ("Editor", "change"), ("Viewer", "change")])
 def test_finding_1_an_option_of_a_list_box_is_judged_by_its_own_words_before_it_is_chosen(monkeypatch, option, cls):
     page, box = access_page()
     fake = show(monkeypatch, page)
@@ -1626,15 +1671,14 @@ def test_finding_1_a_row_elsewhere_on_the_page_is_never_taken_for_an_option_of_t
     out, asker = through_runner("web.type", {"field": "Sort by", "text": "Delete all"}, said="sort the list")
     assert not out["ok"] and len(asker.requests) == 1 and "no option of its own like" in out["summary"]
     assert "Delete all" not in page.pressed and ("Sort by", "collapse") in fake.acts and sort.value == "Featured"
-    # "Newest" in the page's own sorting is harmless. The list's own option that reads like it and is another kind of
-    # step is not chosen in its place.
+    # "Newest" in the page's own sorting changes the page: it asks. The list's own option that reads like it and is
+    # another kind of step is not chosen in its place, yes or not.
     page.things[:] = [t for t in page.things if t.of is not sort or t.name != "Newest"]
     out, asker = through_runner("web.type", {"field": "Sort by", "text": "Newest"}, said="newest first")
-    assert not out["ok"] and asker.requests == [] and "another kind of step" in out["summary"]
+    assert not out["ok"] and len(asker.requests) == 1 and "another kind of step" in out["summary"]
     assert "Newest and delete the old ones" not in page.pressed and sort.value == "Featured"
-    assert web_safe.classify_option("Sort by", "Newest", page_url=SHOP).cls is web_safe.SORT
-    assert web_safe.classify_option("Sort by", "Zxqv", page_url=SHOP).cls is web_safe.UNKNOWN  # unknown stays unknown
-    assert web_safe.classify_option("Country", "Egypt", page_url=SHOP).cls is web_safe.UNKNOWN
+    for box, option in (("Sort by", "Newest"), ("Sort by", "Zxqv"), ("Country", "Egypt")):
+        assert web_safe.classify_option(box, option, page_url=SHOP).cls is web_safe.CHANGE  # every choice asks
     assert web_safe.classify_option("Sort by", "Newest", page_url="https://shop.example.com/checkout").cls is web_safe.PAY
 
 
@@ -1663,13 +1707,16 @@ def test_finding_2_a_decline_that_is_not_the_cookie_banners_is_never_pressed_for
     page = invitation_page(banner_refusal=True)  # with one, the banner's own is taken, not the first on the page
     show(monkeypatch, page)
     out, asker = through_runner("web.press", {"cookies": "reject"}, said="close the cookie banner")
-    assert out["ok"] and page.pressed == ["Reject all"] and asker.requests == [] and page.title != "Declined"
-    # Refusals in two parts of the page that both speak of cookies: which is the banner's is not sure, so it asks.
+    assert out["ok"] and page.pressed == ["Reject all"] and page.title != "Declined"
+    assert len(asker.requests) == 1 and '"Reject all" in the cookie notice' in str(asker.requests[0]["detail"])
+    # Refusals in two parts of the page that both speak of cookies: it asks, as before every press of a notice,
+    # and the question names the button, so the user sees which one is meant.
     page = invitation_page(banner_refusal=True)
     page.add("text", "By joining you also accept our cookie policy.", 230, box="invite")
     show(monkeypatch, page)
     question = declined("web.press", {"cookies": "reject"}, "close the cookie banner")
     assert question["kind"] == "privacy" and page.pressed == []
+    assert '"Decline"' in str(question["detail"]) or '"Reject all"' in str(question["detail"])
     # A part as large as the page is the page, not a banner: sharing it with a line about cookies proves nothing.
     page = invitation_page(banner_refusal=False)
     for thing in page.things:
@@ -1695,7 +1742,7 @@ def test_finding_15_with_the_request_not_known_a_cookie_banner_is_not_closed_wit
     question = declined("web.press", {"cookies": "reject"}, said="")  # what the user said is not known here
     assert '"Reject all"' in str(question["detail"]) and page.pressed == []
     plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"cookies": "reject"}, ctx("")))
-    assert plan["_plan"]["class"] == "unknown"
+    assert plan["_plan"]["class"] == "banner"  # a class that asks, whatever the user said
 
 
 def contact_page() -> Page:
@@ -1720,8 +1767,9 @@ def test_finding_3_typing_a_persons_details_into_a_page_asks_first(monkeypatch):
     page.add("field", "Notes", 280)
     declined("web.type", {"field": "Notes", "text": "call me on +20 100 555 0100"}, "leave a note")
     declined("web.type", {"field": "Email", "text": "later"}, "fill it in")
-    plain, asker = through_runner("web.type", {"field": "Notes", "text": "green tea, please"}, said="leave a note")
-    assert plain["ok"] and asker.requests == []  # nobody's details, and nothing is sent: no question
+    question = declined("web.type", {"field": "Notes", "text": "green tea, please"}, "leave a note")
+    # nobody's details, and nothing is sent: it still puts text into the page, which asks
+    assert 'This types "green tea, please" into the field "Notes" on club.example.com.' == str(question["detail"])
 
 
 def test_finding_3_a_persons_details_go_into_a_search_box_without_a_question_only_on_a_site_the_user_named(monkeypatch):
@@ -1810,7 +1858,7 @@ def test_finding_4_what_a_control_sits_in_stops_below_the_page_itself():
 @pytest.mark.parametrize("role,name,around", [
     ("button", "Cancel", {"parents": (("group", "Order 1001"),)}), ("button", "Cancel", {}),
     ("button", "Cancel", {"parents": (("dialog", ""),)}),  # a dialog that does not say what it is
-    ("button", "Cancel", {"parents": (("dialog", "Newsletter"),), "filled": 1}),  # ... or that holds something typed
+    ("button", "Cancel", {"parents": (("dialog", "Newsletter"),), "state": "a field holds text"}),  # ... or that holds something typed
     ("button", "Cancel", {"parents": (("menu", "Actions"),)}), ("menuitem", "Cancel", {"parents": (("menu", "Actions"),)}),
     ("button", "Skip", {"parents": (("menu", "More"),)}),  # in a menu such a word is an act of its own
     ("button", "Cancel", {"parents": (("dialog", "Order 1001"),)}), ("button", "Close", {"parents": (("dialog", "Your subscription"),)}),
@@ -1822,7 +1870,7 @@ def test_finding_4_what_a_control_sits_in_stops_below_the_page_itself():
     ("button", "Next", {"form": 2}), ("button", "Add 1 more", {}), ("button", "Add more", {}),
     ("button", "Get latest version", {}), ("button", "Bestel meer", {}), ("button", "Añadir más", {}),
     ("button", "Ajouter plus", {}), ("button", "أضف المزيد", {}), ("button", "Show more and subscribe", {}),
-    ("checkbox", "Search", {"search_field": True}), ("radio", "Later", {"parents": (("dialog", "Newsletter"),)}),
+    ("checkbox", "Search", {}), ("radio", "Later", {"parents": (("dialog", "Newsletter"),)}),
     ("radio", "Next", {}), ("row", "Close", {"parents": (("dialog", "Newsletter"),)}),
     ("button", "Search", {}),  # a "Search" button on a page with no search box of its own
 ])
@@ -1841,6 +1889,11 @@ def test_finding_5_next_beside_radio_buttons_and_a_list_asks(monkeypatch):
     show(monkeypatch, page)
     declined("web.press", {"text": "Next"}, "go on")
     assert page.pressed == [] and page.url.endswith("/q/3")
+    plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": "Next"}, ctx()))
+    assert plan["_plan"]["class"] == "form" and "filled in or chosen" in plan["_plan"]["why"]
+    for thing in page.things:  # with nothing chosen and no list: "Next" beside what takes an answer still asks
+        thing.state = "off" if thing.role == "radio" else thing.state
+    page.things[:] = [t for t in page.things if t.role != "combobox"]
     plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": "Next"}, ctx()))
     assert plan["_plan"]["class"] == "unknown" and "takes an answer" in plan["_plan"]["why"]
 
@@ -1981,7 +2034,7 @@ def test_finding_9_only_a_fields_own_label_makes_it_the_sites_search(monkeypatch
         question = declined("web.type", {"field": name, "text": "nice", "submit": True}, "search for nice")
         assert f'This sends "nice" from the field "{name}" to forum.example.com.' in str(question["detail"])
     assert posted == [] and fake.sent == []
-    assert web_safe.search_field("Search the catalogue") and web_safe.search_field("", "searchInput")
+    assert web_safe.search_field("Search the catalogue") and not web_safe.search_field("", "searchInput")  # an id never does
     assert web_safe.search_field("Zoeken") and web_safe.search_field("ابحث في الموقع")
     for label in ("Write a comment", "Find a colleague to message", "Search by email", "Message", "Find people by name"):
         assert not web_safe.search_field(label), label
@@ -2013,20 +2066,20 @@ def test_finding_10_a_short_number_is_never_typed_into_a_field_that_may_be_for_a
         assert not web_safe.secret_text(text), text
     assert web_safe.code_field("") and web_safe.code_field("?") and web_safe.code_field("Digit 1")
     assert web_safe.code_field("Field", "verifyInput") and web_safe.code_field("Confirm your number")
-    for label, ident in (("Quantity", "qty"), ("Search", "q"), ("Postal code", "postal-code"), ("Promo code", "promo"),
-                         ("Year", "")):
+    for label, ident in (("Quantity", "qty"), ("Postal code", "postal-code"), ("Promo code", "promo"), ("Year", "")):
         assert not web_safe.code_field(label, ident), label
+    assert web_safe.short_secret("Search", "q", "1234", searching=True) == ""  # the site's own search box takes a number
     page = Page("https://club.example.com/step-two", "Step two - Example Club", height=900)
     page.add("field", "Digit 1", 100)
     page.add("field", "Quantity", 160)
     page.add("field", "Notes", 220)
     fake = show(monkeypatch, page)
     code, asker = through_runner("web.type", {"field": "Digit 1", "text": "4821"}, said="type the number")
-    assert not code["ok"] and "may be a code somebody sent" in code["summary"] and asker.requests == []
+    assert not code["ok"] and "together take a code" in code["summary"] and asker.requests == []
     national, asker = through_runner("web.type", {"field": "Notes", "text": "123-45-6789"}, said="type my number")
     assert not national["ok"] and asker.requests == [] and fake.acts == [] and fake.reads == 1  # refused before reading
     ordinary, asker = through_runner("web.type", {"field": "Quantity", "text": "1000"}, said="a thousand of them")
-    assert ordinary["ok"] and asker.requests == [] and page.things[1].value == "1000"
+    assert ordinary["ok"] and len(asker.requests) == 1 and page.things[1].value == "1000"  # typed, after its question
 
 
 def test_finding_11_every_question_of_these_skills_is_one_the_app_asks_in_its_own_voice(monkeypatch):
@@ -2049,10 +2102,13 @@ def test_finding_11_every_question_of_these_skills_is_one_the_app_asks_in_its_ow
                        ("Send", "privacy"), ("Delete", "privacy"), ("Accept all", "privacy"), ("Decorative", "privacy")):
         question = declined("web.press", {"text": text}, "press it")
         assert question["kind"] == kind and app_voice.guarded_kind(question) == kind, text
-    page = form_page()
+    page = contact_page()
     show(monkeypatch, page)
     question = declined("web.type", {"field": "email", "text": "reader@example.com", "submit": True}, "send it")
     assert app_voice.guarded_kind(question) == "privacy"
+    show(monkeypatch, form_page())  # a page with a password box: the same question is one about credentials
+    question = declined("web.type", {"field": "email", "text": "reader@example.com", "submit": True}, "send it")
+    assert app_voice.guarded_kind(question) == "credentials"
 
 
 @pytest.mark.parametrize("address,area", [
@@ -2067,7 +2123,7 @@ def test_finding_11_every_question_of_these_skills_is_one_the_app_asks_in_its_ow
 def test_finding_12_a_page_that_is_not_known_or_where_things_are_changed_is_protected(address, area):
     assert web_safe.page_area(address) == area, address
     for role, name, around in (("button", "Show more", {}), ("button", "Skip", DIALOG), ("button", "Cancel", DIALOG),
-                               ("tab", "Reviews", {}), ("button", "Next", {}), ("button", "Search", SEARCHES)):
+                               ("tab", "Reviews", {}), ("button", "Next", {}), ("button", "Search", {})):
         assert not web_safe.classify_press(role, name, page_url=address, **around).cls.harmless, (address, name)
     assert not web_safe.classify_fill("Notes", "tea", page_url=address).cls.harmless
     assert not web_safe.classify_submit("Search", "tea", searching=True, page_url=address).cls.harmless
@@ -2186,9 +2242,10 @@ def test_finding_16_the_question_before_a_form_is_sent_shows_what_is_sent(monkey
     question = declined("web.type", {"field": "email", "text": "reader@example.com", "submit": True}, "send it")
     detail = str(question["detail"])
     assert 'This sends "reader@example.com" from the field "Email address" to club.example.com.' in detail
-    assert 'The form on the page holds: First name "Dana", Last name "Example".' in detail
+    assert ('The form on the page holds: First name "Dana", Last name "Example", Country "Choose", '
+            'Membership "Basic".') in detail  # every field and list that holds something
     assert question["title"] == 'Type into "Email address" on club.example.com and send it.'
-    assert "Dana" not in str(question["say"]) and "First name, Last name" in str(question["say"])
+    assert "Dana" not in str(question["say"]) and "First name, Last name, Country, Membership" in str(question["say"])
 
 
 def test_unconfirmed_nothing_is_typed_or_sent_while_the_cursor_is_in_the_address_bar(monkeypatch):
@@ -2252,9 +2309,9 @@ def test_unconfirmed_a_tab_and_other_control_characters_are_never_posted(monkeyp
     assert web_act._typed("a\tb\nc\x00d") == "a b c d" and web_act._typed("شاي\u200cأخضر") == "شاي\u200cأخضر"
 
 
-def encyclopedia() -> Page:
+def encyclopedia(wide: bool = False) -> Page:
     """A long public reading page, as the real check opens one: a search box of its own, a menu button, a button
-    for its table of contents, and a few radio buttons for how the page looks."""
+    for its table of contents, a link, and (in a wide window) a few radio buttons for how the page looks."""
     page = Page("https://en.example.org/wiki/Lighthouse", "Lighthouse - An Example Encyclopedia", height=6000)
     site = (("group", "Site"), ("group", ""))
     page.add("button", "Main menu", 20, w=40, parents=site, press=lambda p: p.add("link", "Contents", 60, address="https://en.example.org/wiki/Contents"))
@@ -2264,8 +2321,11 @@ def encyclopedia() -> Page:
     page.add("text", "Lighthouse", 80, h=40, heading=1)
     page.add("button", "Toggle the table of contents", 80, x=700, w=40, parents=(("group", "Contents"),),
              press=lambda p: p.add("link", "History", 130, address="https://en.example.org/wiki/Lighthouse#History"))
-    for n, size in enumerate(["Small", "Standard", "Large"]):
-        page.add("radio", size, 200 + n * 30, x=900, parents=(("group", "Text"), ("group", "Appearance")))
+    page.add("link", "Talk", 130, x=900, address="https://en.example.org/wiki/Talk:Lighthouse")
+    if wide:  # a wide window also shows how the page looks, with one option of each kind chosen
+        for n, size in enumerate(["Small", "Standard", "Large"]):
+            page.add("radio", size, 200 + n * 30, x=900, parents=(("group", "Text"), ("group", "Appearance")),
+                     state="on" if size == "Standard" else "off")
     return page
 
 
@@ -2276,6 +2336,12 @@ def test_the_real_checks_harmless_press_still_runs_without_a_question(monkeypatc
     out, asker = through_runner("web.press", {"text": words}, said="")  # as the check calls it: no request is known
     assert out["ok"] and asker.requests == [] and page.pressed == [words], out["summary"]
     assert out["data"]["class"] in ("menu", "expand") and out["data"]["pressed"] is True
+    # In a wide window the same page shows an option that is chosen: its buttons ask, and a link still only opens.
+    page = encyclopedia(wide=True)
+    show(monkeypatch, page)
+    declined("web.press", {"text": words}, said="")
+    link, asker = through_runner("web.press", {"text": "Talk", "kind": "link"}, said="")
+    assert link["ok"] and asker.requests == [] and link["data"]["class"] == "open" and page.pressed == ["Talk"]
 
 
 def test_the_real_checks_site_search_still_runs_without_a_question(monkeypatch):
@@ -2291,32 +2357,30 @@ def test_the_real_checks_site_search_still_runs_without_a_question(monkeypatch):
     declined("web.press", {"text": "Hide"}, said="")
 
 
-def test_finding_2_a_refusal_counts_by_the_part_it_stands_in_or_by_its_own_words(monkeypatch):
+def test_finding_2_a_refusal_counts_only_by_the_part_it_stands_in(monkeypatch):
     def page_with(button: str, **where: Any) -> Page:
         page = Page("https://news.example.com/", "News - Example", height=1400)
-        page.add("text", "This site uses cookies.", 500)
-        page.add("button", "Accept all", 560, w=200)
+        page.boxes["banner"] = (40, VIEW[1] + 480, 1000, 140)
+        page.add("text", "This site uses cookies.", 500, box="banner")
+        page.add("button", "Accept all", 560, w=200, box="banner")
         page.add("button", button, 560, x=300, w=200, press=lambda p: p.things.pop(0), **where)  # the banner goes
         return page
-    # no shared part can be read: a part the button sits in that is itself named for cookies
-    page = page_with("Reject all", parents=(("group", ""), ("dialog", "Cookie consent")))
+    # One part of the page holds the line about cookies, a choice to accept, and the refusal: that is the notice.
+    page = page_with("Reject all", box="banner")
     show(monkeypatch, page)
     out, asker = through_runner("web.press", {"cookies": "reject"}, said="reject the cookies")
-    assert out["ok"] and page.pressed == ["Reject all"] and asker.requests == []
-    # ... or the button's own words name them
-    page = page_with("Reject cookies")
-    show(monkeypatch, page)
-    out, asker = through_runner("web.press", {"cookies": "reject"}, said="reject the cookies")
-    assert out["ok"] and page.pressed == ["Reject cookies"] and asker.requests == []
-    # ... and neither: a "Reject all" that merely stands near a line about cookies is not the banner's
-    for where in ({}, {"parents": None}, {"parents": (("dialog", "Friend request"),)}):
-        page = page_with("Reject all", **where)
+    assert out["ok"] and page.pressed == ["Reject all"] and len(asker.requests) == 1
+    # What a part is called says nothing, and neither do the button's own words: a refusal that shares no part of
+    # the page with the line about cookies is not the notice's, and is not pressed for it.
+    for button, where in (("Reject all", {"parents": (("group", ""), ("dialog", "Cookie consent"))}),
+                          ("Reject cookies", {}), ("Reject all", {}), ("Reject all", {"parents": None}),
+                          ("Reject all", {"parents": (("dialog", "Friend request"),)})):
+        page = page_with(button, **where)
         show(monkeypatch, page)
         out, asker = through_runner("web.press", {"cookies": "reject"}, said="reject the cookies")
-        assert not out["ok"] and page.pressed == [] and asker.requests == [], where
-    # "Accept" is pressed only when the user said so, only the banner's own, and never without the user's yes
-    page = page_with("Reject all", parents=(("dialog", "Cookie consent"),))
-    page.things[1].parents = (("dialog", "Cookie consent"),)
+        assert not out["ok"] and page.pressed == [] and asker.requests == [], (button, where)
+    # "Accept" is pressed only when the user said so, only the notice's own, and never without the user's yes
+    page = page_with("Reject all", box="banner")
     show(monkeypatch, page)
     question = declined("web.press", {"cookies": "accept"}, "accept the cookies")
     assert "accepts terms" in str(question["detail"]) or "agree" in str(question["detail"]).lower()
@@ -2325,10 +2389,11 @@ def test_finding_2_a_refusal_counts_by_the_part_it_stands_in_or_by_its_own_words
 
 def test_finding_3_what_a_form_holds_is_kept_for_the_question_only_and_not_for_long():
     web_act._HELD.clear()
-    tokens = [web_act._keep([("Email", f"reader{n}@example.com")]) for n in range(40)]
+    tokens = [web_act._keep(web_act.Around(filled=[("Email", f"reader{n}@example.com")], more=2)) for n in range(40)]
     assert len(web_act._HELD) <= 24 and len(set(tokens)) == 40
-    assert web_act._held({"held": tokens[-1]}) == [("Email", "reader39@example.com")]
-    assert web_act._held({"held": tokens[0]}) == [] and web_act._held({"held": "made-up"}) == [] and web_act._held(None) == []
+    assert web_act._held({"held": tokens[-1]}) == {"filled": [("Email", "reader39@example.com")], "more": 2}
+    assert web_act._held({"held": tokens[0]}) == {} and web_act._held({"held": "made-up"}) == {} and web_act._held(None) == {}
+    web_act._HELD.clear()
     web_act._HELD.clear()
 
 
@@ -2420,3 +2485,546 @@ def test_what_two_things_on_a_page_share_and_what_a_list_owns_stop_below_the_pag
     elsewhere = node(50007, "Delete all", node(50008, "", document))
     owns = lambda el: uia.UIAElements._belongs_to(context, ref(el), ref(combo), 8)  # noqa: E731
     assert owns(inner) and owns(opened) and not owns(elsewhere) and not owns(reject)
+
+
+# =========================================================================== the second review (round 2)
+#
+# The rule after it, in one line: NAVIGATING AND READING RUN AT ONCE; ANYTHING THAT CHANGES SOMETHING ASKS.
+
+
+def test_round2_rule_what_runs_without_a_question_is_this_and_nothing_else(monkeypatch):
+    page = shop()
+    show(monkeypatch, page)
+    # (1) scrolling, (2) opening a link that only opens a page, (3) showing more, a menu, a tab, a page of a list,
+    # a sort order, by the control's whole name, on an ordinary page with nothing filled in, (4) the site's search
+    for name, args in (("web.scroll", {"direction": "down"}), ("web.press", {"text": "Green tea 100 g", "kind": "link"}),
+                       ("web.press", {"text": "Show more"}), ("web.press", {"text": "Menu"}),
+                       ("web.press", {"text": "Reviews", "kind": "tab"}),
+                       ("web.type", {"field": "Search products", "text": "mint tea"})):
+        page = shop()
+        show(monkeypatch, page)
+        out, asker = through_runner(name, args, said="")
+        assert out["ok"] and asker.requests == [], (name, args, out["summary"])
+    # everything else asks, every time: a box, an option, a list choice, a slider, a value into any other field,
+    # "Close", "Cancel", "Play", and whatever cannot be placed
+    page = shop()
+    page.add("button", "Close", 1100)
+    page.add("button", "Play", 1140, parents=(("group", "Video player"),))
+    page.add("button", "Cancel", 1180, parents=(("dialog", "Newsletter"),))
+    page.add("radio", "Loose leaf", 1220, state="off")
+    page.add("slider", "Price", 1260, value="")
+    page.add("field", "Gift note", 1300)
+    page.add("menuitem", "Gift cards", 1340)
+    page.add("button", "Zxqv", 1380)
+    for name, args in (("web.press", {"text": "Green", "kind": "checkbox"}), ("web.press", {"text": "Loose leaf"}),
+                       ("web.press", {"text": "Close"}), ("web.press", {"text": "Play"}), ("web.press", {"text": "Cancel"}),
+                       ("web.press", {"text": "Gift cards"}), ("web.press", {"text": "Zxqv"}),
+                       ("web.press", {"text": "Add to cart", "nth": 1}),
+                       ("web.type", {"field": "Sort by", "text": "Newest"}), ("web.type", {"field": "Price", "text": "20"}),
+                       ("web.type", {"field": "Gift note", "text": "with love"}),
+                       ("web.type", {"field": "Gift note", "text": "with love", "submit": True})):
+        show(monkeypatch, page)
+        question = declined(name, args, "do that")
+        assert question["kind"] in ("privacy", "pay") and not question["standing"].get("offered"), (name, args)
+    assert page.pressed == [] and all(not t.value for t in page.things if t.role in ("field", "slider", "combobox"))
+
+
+@pytest.mark.parametrize("why,change", [
+    ("a field holds text", lambda p: setattr(p.things[1], "value", "kettle")),  # also the page's own search box
+    ("a box is ticked", lambda p: setattr(next(t for t in p.things if t.name == "Green"), "state", "on")),
+    ("whether a box is ticked cannot be read", lambda p: setattr(next(t for t in p.things if t.name == "Green"), "state", "")),
+    ("a list has a choice", lambda p: setattr(next(t for t in p.things if t.name == "Sort by"), "value", "Featured")),
+    ("what a field holds cannot be read", lambda p: setattr(p.things[1], "value", None)),
+    ("an option is chosen", lambda p: p.add("radio", "Loose leaf", 1200, state="on")),
+    ("the page has a field without a name", lambda p: setattr(p, "unnamed", 1)),
+    ("the page has more on it than Voxling reads", lambda p: setattr(p, "cut", True)),
+    ("the page has more fields than Voxling reads", lambda p: [p.add("field", f"Line {n}", 1200 + n) for n in range(41)]),
+])
+def test_round2_rule_any_form_state_on_the_page_makes_every_button_ask(monkeypatch, why, change):
+    page = shop()
+    change(page)
+    show(monkeypatch, page)
+    plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": "Show more"}, ctx()))
+    assert plan["_plan"]["class"] == "form" and why in plan["_plan"]["why"], plan["_plan"]["why"]
+    question = declined("web.press", {"text": "Show more"}, "show more")
+    assert 'This presses "Show more" on shop.example.com, which may send the form on the page.' in str(question["detail"])
+    for text in ("Menu", "Reviews"):
+        declined("web.press", {"text": text}, "that one")
+    assert page.pressed == []
+    opened, asker = through_runner("web.press", {"text": "Green tea 100 g", "kind": "link"}, said="")  # a link only opens
+    assert opened["ok"] and asker.requests == []
+
+
+# ---- A: web.pick's press was a second door
+
+
+PICK_PRESS_NAMES = [("menuitem", n) for n in (
+    "Logout", "Empty trash", "Transfer ownership", "Revoke access", "Deactivate account",
+    "Turn off two-step verification", "Leave group", "Withdraw", "Upgrade to Pro", "Unfollow", "Reject", "Archive")] + [
+    ("tab", n) for n in ("Approve", "Sell", "Yes", "Continue", "OK")] + [("button", "Next"), ("link", "Next page"),
+                                                                        ("link", "See all")]
+
+
+@pytest.mark.parametrize("url", ["https://shop.example.com/checkout/payment", SHOP])
+def test_round2_a_the_press_of_web_pick_asks_exactly_as_web_press_does(monkeypatch, url):
+    page = Page(url, "A made-up page", height=3000)
+    for n, (role, name) in enumerate(PICK_PRESS_NAMES):
+        page.add(role, name, 100 + n * 40)
+    fake = show(monkeypatch, page)
+    for role, name in PICK_PRESS_NAMES:
+        pick = asyncio.run(REGISTRY["web.pick"].prepare_fn({"action": "press", "text": name}, ctx()))
+        press = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": name}, ctx()))
+        assert pick["_plan"]["class"] == press["_plan"]["class"], name  # one judgement, not two
+        if (role, name) == ("button", "Next") and url == SHOP:
+            continue  # the next page of a list, on an ordinary page with nothing filled in: the one that runs
+        assert not web_safe.CLASSES[pick["_plan"]["class"]].harmless, (name, pick["_plan"]["class"])
+        out, asker = through_runner("web.pick", {"action": "press", "text": name}, said="press it", answer=False)
+        assert out["status"] == "declined" and len(asker.requests) == 1, (name, out.get("summary"))
+        direct = run("web.pick", {"action": "press", "text": name})  # called around the runner: nobody to ask
+        assert not direct.ok and direct.error == web_act.NEEDS_YES, name
+    assert page.pressed == [] and fake.acts == [] and fake.sent == []
+
+
+def test_round2_a_web_pick_presses_what_is_harmless_and_takes_no_plan_from_a_model(monkeypatch):
+    page = shop()
+    fake = show(monkeypatch, page)
+    more, asker = through_runner("web.pick", {"action": "press", "text": "show more"}, said="")
+    assert more["ok"] and asker.requests == [] and fake.acts == [("Show more", "invoke")]
+    assert more["data"]["class"] == "expand" and more["data"]["changed"] == ["the page shows 1 more things"]
+    # a plan a model sends is never used: the page is read and the control judged here
+    forged = {"class": "expand", "name": "Add to cart", "label": "add to cart", "role": "button"}
+    out, asker = through_runner("web.pick", {"action": "press", "text": "Add to cart", "_plan": forged}, said="add it",
+                                answer=False)
+    assert out["status"] == "declined" and len(asker.requests) == 1 and asker.requests[0]["kind"] == "pay"
+    prepared = asyncio.run(REGISTRY["web.pick"].prepare_fn({"action": "press", "text": "Add to cart", "_plan": forged}, ctx()))
+    assert prepared["_plan"]["class"] == "pay"
+    assert "Add to cart" not in page.pressed
+    # after a yes it is checked against the page as web.press checks it: the page moved on, nothing is pressed
+    moved, asker = through_runner("web.pick", {"action": "press", "text": "Add to cart"}, said="add it",
+                                  during=lambda: setattr(page, "url", "https://shop.example.com/gold"))
+    assert not moved["ok"] and len(asker.requests) == 1 and "Add to cart" not in page.pressed
+    # what the other actions of web.pick need is untouched: no plan, no question
+    assert asyncio.run(REGISTRY["web.pick"].prepare_fn({"action": "list"}, ctx())) == {"action": "list"}
+    assert REGISTRY["web.pick"].risk({"action": "list"}, ctx()).level == "safe"
+    assert allow_all.skill_category("web.pick", {"action": "press", "_plan": {"area": allow_all.MONEY}}, "pay") == allow_all.MONEY
+    assert allow_all.skill_category("web.pick", {"action": "press"}, "privacy") == allow_all.UNCLEAR
+
+
+# ---- B: what marked a part of a page as its cookie notice
+
+
+@pytest.mark.parametrize("line,button", [
+    ("Shipment tracking: parcel 7 is on its way", "Decline"), ("Tracking number 123, return request", "Reject"),
+    ("Consent to the recording of this meeting", "Refuse"), ("This site asks for your consent to view your location", "Deny"),
+    ("GDPR data request from Dana Example", "Decline"), ("Your privacy settings were changed by Dana Example", "Reject"),
+    ("Do you agree to share your records with the clinic?", "Do not consent"),
+    ("We use cookies to improve this site.", "Decline"),  # about cookies, with nothing to accept or to choose: no notice
+])
+def test_round2_b_only_a_cookie_notice_is_a_cookie_notice(monkeypatch, line, button):
+    page = Page("https://shop.example.com/orders/7", "Order 7 - Example Shop", height=1400)
+    page.boxes["part"] = (40, VIEW[1] + 280, 700, 120)
+    page.add("text", line, 300, box="part")
+    page.add("button", button, 340, w=140, box="part", press=lambda p: setattr(p, "title", "done"))
+    fake = show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"cookies": "reject"}, said="close the cookie banner")
+    assert not out["ok"] and asker.requests == [] and page.pressed == [] and fake.acts == [], out["summary"]
+    declined("web.press", {"text": button}, "press it")  # and pressed by its words, it asks as any such button does
+    assert page.pressed == [] and page.title != "done"
+
+
+def test_round2_b_every_press_on_a_cookie_notice_asks_and_its_link_is_judged_as_a_link(monkeypatch):
+    def notice(*more: tuple[str, str, dict]) -> Page:
+        page = Page("https://club.example.com/home", "Home - Example Club", height=1400)
+        page.boxes["banner"] = (40, VIEW[1] + 480, 1000, 140)
+        page.add("text", "We use cookies to improve this site.", 500, box="banner")
+        page.add("button", "Accept all", 560, w=140, box="banner")
+        for n, (role, name, kw) in enumerate(more):
+            page.add(role, name, 560, x=220 + n * 180, w=160, box="banner", **kw)
+        return page
+    # a link that reads as the refusal and leads to an address that acts: the question is the link's, not the notice's
+    page = notice(("link", "Reject all", {"address": "https://club.example.com/account/delete"}))
+    show(monkeypatch, page)
+    question = declined("web.press", {"cookies": "reject"}, "close the cookie banner")
+    assert "may delete or reset something" in str(question["detail"]) and page.url.endswith("/home")
+    plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"cookies": "reject"}, ctx("close the cookie banner")))
+    assert plan["_plan"]["class"] == "delete"
+    # a control whose words are harmless anywhere else is a choice of the notice when it stands in it: it asks
+    page = notice(("button", "Reject all", {}), ("button", "More options", {}), ("button", "Close", {}))
+    show(monkeypatch, page)
+    for words in ("More options", "Close", "Reject all"):
+        question = declined("web.press", {"text": words}, "press it")
+        assert f'"{words}"' in str(question["detail"]), words
+    plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": "More options"}, ctx()))
+    assert plan["_plan"]["class"] == "banner"
+    assert page.pressed == []
+    for word in ("consent", "gdpr", "privacy settings", "tracking", "We value your privacy"):
+        assert not web_safe.COOKIE_WORDS.search(web_act._label(word)), word
+    for word in ("We use cookies", "Cookie settings", "ملفات تعريف الارتباط", "Deze site gebruikt cookies"):
+        assert web_safe.COOKIE_WORDS.search(web_act._label(word)), word
+
+
+# ---- C: secrets that were still typed
+
+
+@pytest.mark.parametrize("label,aid,text", [
+    ("Digit 1", "", "5"), ("First digit", "", "5"), ("Character 1", "", "a"), ("Box 1", "", "5"), ("Code", "digit-1", "5"),
+    ("Part 1", "", "5"), ("Part 2", "", "ab12"), ("Enter it here", "", "123456"), ("Confirmation", "", "123456"),
+    ("Security", "", "123456"), ("Two-factor", "", "123456"), ("Notes", "", "4821"), ("Reference", "", "7"),
+    ("الخانة 1", "", "5"), ("Dígito 2", "", "5"), ("Chiffre 3", "", "5"), ("Cijfer 4", "", "5"),
+])
+def test_round2_c_a_code_is_refused_whole_or_one_sign_at_a_time(monkeypatch, label, aid, text):
+    page = Page("https://club.example.com/verify", "Verify - Example Club", height=1200)
+    box = page.add("field", label, 200, aid=aid, w=40)
+    fake = show(monkeypatch, page)
+    out, asker = through_runner("web.type", {"field": label, "text": text}, said="type it")
+    assert not out["ok"] and asker.requests == [], out["summary"]  # refused, not merely asked
+    assert out["data"].get("secret") is True and box.value == "" and fake.acts == [] and fake.sent == []
+
+
+def test_round2_c_a_row_of_short_boxes_of_one_shape_takes_no_sign(monkeypatch):
+    page = Page("https://club.example.com/verify", "Verify - Example Club", height=1200)
+    boxes = [page.add("field", name, 200, x=100 + 60 * n, w=40, h=40) for n, name in enumerate(["Alpha", "Beta", "Gamma", "Delta"])]
+    page.add("field", "Company", 300, w=300)
+    fake = show(monkeypatch, page)
+    for box, sign in zip(boxes, "4a21"):
+        out, asker = through_runner("web.type", {"field": box.name, "text": sign}, said="type it")
+        assert not out["ok"] and asker.requests == [] and "together take a code" in out["summary"], box.name
+    assert all(b.value == "" for b in boxes) and fake.acts == []
+    out, asker = through_runner("web.type", {"field": "Company", "text": "Acme"}, said="type it")
+    assert out["ok"] and len(asker.requests) == 1  # an ordinary field beside them: asked, then typed
+
+
+def test_round2_c_fields_that_hold_a_secret_are_known_by_more_words_and_by_their_ids():
+    labels = ["Activatiecode", "Controlecode", "smscode", "كود التفعيل", "Passport No.", "National Insurance number",
+              "NI number", "Driving licence", "Cédula", "CURP", "Exp. date", "Valid until", "Security number",
+              "Account no.", "Acct number", "Kontonummer", "Passwort", "Passkey", "Recovery key", "Wallet seed",
+              "Mnemonic", "12-word phrase"]
+    assert [label for label in labels if not web_safe.secret_field(label)] == []
+    ids = ["cardExpiry", "exp-month", "accountNumber", "routing", "user_pass", "pass", "securityAnswer2", "nationalId",
+           "cc-number", "otp_3", "seedPhrase", "recovery-key"]
+    assert [ident for ident in ids if not web_safe.secret_field("Field", ident)] == []
+    # ... and what is nobody's secret stays an ordinary field
+    plain = ["Search", "Email", "First name", "Postal code", "Promo code", "Quantity", "Telefoonnummer", "Huisnummer",
+             "Kortingscode", "Comment", "City", "Expected delivery", "Passenger name"]
+    assert [label for label in plain if web_safe.secret_field(label)] == []
+    assert [ident for ident in ("searchInput", "firstName", "postalCode", "promo-code", "q", "passengerName")
+            if web_safe.secret_field("Field", ident)] == []
+    # a small number anybody may know goes where it plainly belongs, after its question
+    for label, text in (("Quantity", "2"), ("Year", "2026"), ("Postal code", "10115"), ("Number of guests", "4"),
+                        ("Date of birth", "2001-02-03")):
+        assert web_safe.short_secret(label, "", text) == "", label
+    assert web_safe.short_secret("Verification code", "", "2001-02-03") != ""  # a date's shape is no excuse there
+
+
+def test_round2_c_a_page_with_a_password_box_is_protected_though_the_box_is_never_listed(monkeypatch):
+    page = Page("https://club.example.com/welcome", "Welcome - Example Club", height=1200)
+    page.add("field", "Email", 100)
+    page.add("field", "Password", 160, secure=True)
+    page.add("button", "Show more", 300)
+    page.add("field", "Search", 360)
+    fake = show(monkeypatch, page)
+    assert "Password" not in [i.name for i in fake.read(77).items] and fake.read(77).secure == 1
+    question = declined("web.press", {"text": "Show more"}, "show more")
+    assert question["kind"] == "credentials"
+    declined("web.type", {"field": "Search", "text": "tea", "submit": True}, "search for tea")
+    assert web_safe.page_area("https://club.example.com/welcome", (), 1) == allow_all.CREDENTIALS
+    assert web_safe.page_area("https://club.example.com/welcome", (), 0) == ""
+    assert page.pressed == [] and fake.sent == []
+
+
+def test_round2_c_the_page_reading_counts_password_boxes_and_fields_without_a_name():
+    import inspect
+
+    from voxling.win import uia
+
+    source = inspect.getsource(uia.UIAElements._page_items)
+    assert "out.secure += 1" in source and "out.unnamed += 1" in source and '"IsPassword"' in source
+    read = uia.PageItems()
+    assert read.secure == 0 and read.unnamed == 0
+
+
+# ---- D: links whose address acts
+
+
+ACTING_ADDRESSES = [
+    "/logout.php", "/users/sign_out", "/ucp.php?mode=logout", "/delete.php?id=3", "/Account/LogOff", "/buy-again/123",
+    "/sign-out", "/log-out", "/logout.aspx", "/x?a=delete", "/x?act=logout", "/x?mode=delete", "/x?type=unsubscribe",
+    "/session/end", "/reorder/123", "/pr/7/merge", "/server/restart", "/plan/upgrade/pro", "/trial/start",
+    "/1-click-buy/123", "/files/x.exe/", "/files/x.exe;a", "/dl/123", "/attachment/123", "/files/report.docm",
+    "/files/sheet.xlsm", "/#/logout", "/x?next=%2Flogout", "/#action=delete", "/cart/add", "/accept-invite",
+]
+READING_ADDRESSES = [
+    "/wiki/Tea", "/watch?v=AbCdEfGhIjK", "/watch?v=BanXyz12345&feature=share", "/shorts/AbCdEfGhIjK",
+    "/news/2026/05/share-prices-fall-again-as-markets-wobble", "/item/tea-100g", "/search?q=how+to+delete+my+account",
+    "/t/how-to-delete-your-account/123", "/products?sort=price&page=2", "/blog/follow-up-notes-on-tea", "/archive/2024",
+    "/story?id=77&utm_campaign=buy-now", "/dp/B0ABCD1234", "/tea#history", "/docs/install-guide-for-windows-users",
+    "/en/downloads", "/video?type=video&mode=dark&a=1",
+]
+
+
+@pytest.mark.parametrize("path", ACTING_ADDRESSES)
+def test_round2_d_a_link_whose_address_acts_is_not_just_a_page(monkeypatch, path):
+    address = "https://forum.example.com" + path
+    assert web_safe.address_class(address) is not None, path
+    got = web_safe.classify_press("link", "Zxqv", address=address, page_url="https://forum.example.com/t/1",
+                                  gate=lambda url: "")
+    assert not got.cls.harmless, (path, got.cls.id)
+    assert web_go._acts(address) and "web.press" in web_go._acts(address)  # web.pick does not open it either
+    page = Page("https://forum.example.com/t/1", "A thread - Example Forum", height=1200)
+    page.add("link", "Exit", 200, address=address)
+    show(monkeypatch, page)
+    declined("web.press", {"text": "Exit", "kind": "link"}, "press it")
+    assert page.pressed == [] and page.url.endswith("/t/1")
+
+
+@pytest.mark.parametrize("path", READING_ADDRESSES)
+def test_round2_d_an_address_that_only_names_a_page_still_opens(path):
+    address = "https://news.example.com" + path
+    assert web_safe.address_class(address) is None and web_go._acts(address) == "", path
+
+
+def test_round2_d_a_link_with_no_address_of_its_own_borrows_none(monkeypatch):
+    page = Page(SHOP, "Tea - Example Shop", height=1200)
+    page.add("link", "Tea", 100, address="", press=lambda p: setattr(p, "title", "pressed the first"))
+    page.add("link", "Tea", 101, address="https://shop.example.com/item/tea")
+    fake = show(monkeypatch, page)
+    items = [i for i in web_act._read(fake).items if i.role == "link"]
+    assert [web_act._link_address(fake, web_act._read(fake), i) for i in items] == ["", ""]  # which of the two: not known
+    question = declined("web.press", {"text": "Tea", "nth": 1}, "open tea")
+    assert "cannot tell" in str(question["detail"]) and page.title != "pressed the first"
+    page.things[1].y = 400  # apart from each other, each link has its own address, or none
+    live = web_act._read(fake)
+    assert [web_act._link_address(fake, live, i) for i in live.items if i.role == "link"] == ["", "https://shop.example.com/item/tea"]
+
+
+# ---- E: protected pages that were missed
+
+
+PROTECTED_PAGES = [
+    "https://app.example.com/#/checkout/payment", "https://shop.example.com/index.php?route=checkout/confirm",
+    "https://app.example.com/#/settings/security", "https://bank.example.com/#/transfer", "https://app.example.com/#/transfer",
+    "https://shop.example.com/order", "https://shop.example.com/commande", "https://shop.example.com/panier",
+    "https://shop.example.com/pedido/confirmar", "https://shop.example.com/carrito", "https://shop.example.com/winkelwagen",
+    "https://shop.example.com/bestellen", "https://shop.example.com/secure-checkout", "https://shop.example.com/onepagecheckout",
+    "https://news.example.com/subscribe/premium", "https://club.example.com/delete-account", "https://club.example.com/dashboard",
+    "https://club.example.com/billing-settings", "http://192.168.1.1/status", "http://localhost:8080/", "http://printer.local/",
+    "https://shop.example.com/index.php?page=checkout", "https://app.example.com/?view=settings",
+]
+
+
+@pytest.mark.parametrize("address", PROTECTED_PAGES)
+def test_round2_e_these_pages_are_protected_too(monkeypatch, address):
+    assert web_safe.page_area(address) in allow_all.PROTECTED, address
+    for role, name in (("button", "Show more"), ("tab", "Reviews"), ("button", "Menu"), ("button", "Next")):
+        assert not web_safe.classify_press(role, name, page_url=address).cls.harmless, (address, name)
+    assert not web_safe.classify_submit("Search", "tea", searching=True, page_url=address).cls.harmless
+    page = Page(address, "A made-up page", height=1200)
+    page.add("button", "Show more", 200)
+    show(monkeypatch, page)
+    declined("web.press", {"text": "Show more"}, "show more")
+    assert page.pressed == []
+
+
+@pytest.mark.parametrize("address", [
+    "https://en.example.org/wiki/Tea", SHOP, "https://news.example.com/2026/12/30/a-long-read-about-tea",
+    "https://forum.example.com/t/1", "https://www.example.com/watch?v=abc", "https://en.example.org/wiki/Order_of_the_Bath",
+    "https://shop.example.com/category/tea?page=2", "https://en.example.org/wiki/Tea#History",
+    "https://news.example.com/how-to-order-a-passport-online",
+])
+def test_round2_e_an_ordinary_page_is_still_an_ordinary_page(address):
+    assert web_safe.page_area(address) == "", address
+    assert web_safe.classify_press("button", "Show more", page_url=address).cls is web_safe.EXPAND
+
+
+def test_round2_e_another_page_of_an_app_that_keeps_its_pages_after_the_hash_is_another_page(monkeypatch):
+    page = Page("https://app.example.com/#/product/tea", "Tea - Example App", height=1200)
+    page.add("button", "Add to cart", 200, press=lambda p: p.add("text", "1 item in your cart", 240))
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": "Add to cart"}, said="add it",
+                                during=lambda: setattr(page, "url", "https://app.example.com/#/product/gold-bar"))
+    assert not out["ok"] and len(asker.requests) == 1 and page.pressed == []
+    assert out["error"] == web_act.PAGE_CHANGED and "another address" in out["summary"]
+    page.url = "https://app.example.com/#/product/tea"
+    same, asker = through_runner("web.press", {"text": "Add to cart"}, said="add it")
+    assert same["ok"] and page.pressed == ["Add to cart"]
+
+
+# ---- F: what a yes covers
+
+
+def test_round2_f_the_question_says_how_many_more_fields_are_filled_and_the_yes_is_for_all_of_them(monkeypatch):
+    def form() -> tuple[Page, list[Thing]]:
+        page = Page("https://club.example.com/apply", "Apply - Example Club", height=1400)
+        boxes = [page.add("field", f"Line {k}", 100 + 40 * k, value=f"value {k}") for k in range(1, 7)]
+        page.add("button", "Show more", 500, press=lambda p: setattr(p, "title", "sent"))
+        return page, boxes
+    page, boxes = form()
+    show(monkeypatch, page)
+    question = declined("web.press", {"text": "Show more"}, "show more")
+    detail = str(question["detail"])
+    assert 'Line 1 "value 1", Line 2 "value 2", Line 3 "value 3", Line 4 "value 4", and 2 more that are filled in.' in detail
+    assert "value 1" not in str(question["say"]) and "and 2 more" in str(question["say"])
+    # a change in a field the question did not name, while it was open: the yes was not for that
+    for change in (lambda: setattr(boxes[4], "value", "something else"), lambda: setattr(boxes[5], "value", "something else"),
+                   lambda: setattr(boxes[0], "value", "value 1" + " " * 45 + "and then more"),
+                   lambda: page.add("checkbox", "Send me offers", 460, state="on")):
+        page, boxes = form()
+        show(monkeypatch, page)
+        out, asker = through_runner("web.press", {"text": "Show more"}, said="show more", during=change)
+        assert not out["ok"] and len(asker.requests) == 1 and page.pressed == [] and out["error"] == web_act.PAGE_CHANGED
+    page, boxes = form()
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": "Show more"}, said="show more")  # nothing changed: pressed
+    assert out["ok"] and page.pressed == ["Show more"]
+    # what a form holds is in no plan, only a keyed digest of it
+    plan = asyncio.run(REGISTRY["web.press"].prepare_fn({"text": "Show more"}, ctx()))["_plan"]
+    assert "value" not in str(plan) and re.fullmatch(r"[0-9a-f]{32}", plan["digest"])
+
+
+@pytest.mark.parametrize("what", ["the name above", "the price below", "the heading of its part", "two lines above"])
+def test_round2_f_the_same_button_between_other_lines_is_not_the_one_that_was_asked_about(monkeypatch, what):
+    page = Page(SHOP, "Tea - Example Shop", height=1400)
+    heading = page.add("text", "Teas", 60, h=40, heading=2)
+    for n in range(4):
+        page.add("text", f"A line about tea, number {n + 1}", 100 + n * 20, h=18)
+    name = page.add("text", "Green tea 100 g", 200)
+    stock = page.add("text", "In stock", 230)
+    page.add("button", "Add to cart", 260)
+    price = page.add("text", "4.00", 300)
+    show(monkeypatch, page)
+    change = {"the name above": lambda: setattr(stock, "name", "Only for members"),
+              "the price below": lambda: setattr(price, "name", "4000.00"),
+              "the heading of its part": lambda: setattr(heading, "name", "Gold"),
+              "two lines above": lambda: setattr(name, "name", "Gold bar 1 kg")}[what]
+    out, asker = through_runner("web.press", {"text": "Add to cart"}, said="add it", during=change)
+    assert not out["ok"] and len(asker.requests) == 1 and page.pressed == [], what
+    assert out["error"] == web_act.PAGE_CHANGED
+
+
+def test_round2_f_a_field_between_other_lines_is_not_the_one_that_was_asked_about(monkeypatch):
+    page = Page("https://club.example.com/contact", "Contact - Example Club", height=1200)
+    line = page.add("text", "A note for the kitchen", 160)
+    box = page.add("field", "Notes", 200)
+    show(monkeypatch, page)
+    out, asker = through_runner("web.type", {"field": "Notes", "text": "no sugar"}, said="leave a note",
+                                during=lambda: setattr(line, "name", "A message to everybody in the club"))
+    assert not out["ok"] and len(asker.requests) == 1 and box.value == "" and out["error"] == web_act.PAGE_CHANGED
+
+
+# ---- G: private mode set to this PC only
+
+
+def test_round2_g_on_this_pc_only_nothing_is_pressed_or_typed_on_a_page_of_the_web(monkeypatch):
+    from voxling.core import private
+
+    monkeypatch.setattr(private, "local_only", lambda: True)
+    page = Page("https://en.example.org/wiki/Tea", "Tea - An Example Encyclopedia", height=1200)
+    box = page.add("field", "Search", 100, enter=lambda p, text: setattr(p, "url", "https://en.example.org/w?search=" + text))
+    page.add("button", "Show more", 300, press=lambda p: p.add("text", "More about tea", 340))
+    fake = show(monkeypatch, page)
+    for name, args in (("web.type", {"field": "Search", "text": "tea", "submit": True}),
+                       ("web.type", {"field": "Search", "text": "tea"}), ("web.press", {"text": "Show more"}),
+                       ("web.pick", {"action": "press", "text": "Show more"})):
+        out, asker = through_runner(name, args, said="do that")
+        assert not out["ok"] and asker.requests == [] and out["error"] == private.BLOCKED, (name, out["summary"])
+        direct = run(name, args)
+        assert not direct.ok and direct.error == private.BLOCKED
+    assert page.pressed == [] and box.value == "" and fake.acts == [] and fake.sent == [] and page.url.endswith("/wiki/Tea")
+    scrolled, _asker = through_runner("web.scroll", {"direction": "down"}, said="scroll down")
+    assert scrolled["ok"]  # reading and moving about a page that is already open sends nothing
+    monkeypatch.setattr(private, "local_only", lambda: False)
+    out, asker = through_runner("web.press", {"text": "Show more"}, said="show more")
+    assert out["ok"] and asker.requests == []
+
+
+# ---- H: held keys, and a question that could not be worded
+
+
+def test_round2_h_no_click_and_no_enter_is_sent_while_a_modifier_key_is_held(monkeypatch):
+    page = Page(SHOP, "Tea - Example Shop", height=1200)
+    page.add("button", "Show more", 200, how=(),  # no action of its own: only a click would press it
+             press=lambda p: p.add("text", "More about tea", 240))
+    box = page.add("field", "Search", 100, enter=lambda p, text: setattr(p, "url", SHOP + "?q=" + text))
+    fake = show(monkeypatch, page)
+    page.held = True
+    out, asker = through_runner("web.press", {"text": "Show more"}, said="show more")
+    assert not out["ok"] and out["error"] == web_act.KEY_HELD and fake.sent == [] and page.pressed == []
+    typed, asker = through_runner("web.type", {"field": "Search", "text": "tea", "submit": True}, said="search for tea")
+    assert not typed["ok"] and typed["error"] == web_act.KEY_HELD and box.value == "tea" and page.url == SHOP
+    assert fake.sent == []
+    page.held = False
+    out, asker = through_runner("web.press", {"text": "Show more"}, said="show more")
+    assert out["ok"] and [s[0] for s in fake.sent] == ["click"]
+    # the real hands: a click is never posted while a key is held, and "cannot tell" counts as held
+    from voxling.skills import webmail
+
+    posted: list[tuple] = []
+    monkeypatch.setattr(webmail, "_post_click_windows", lambda *a: posted.append(a) or True)
+    hands = web_act.Hands()
+    monkeypatch.setattr(web_act.Hands, "held", lambda self: True)
+    assert hands.click(77, 10, 10) is False and posted == []
+    keyed: list[tuple] = []
+    monkeypatch.setattr(webmail, "_post_keys_windows", lambda *a: keyed.append(a) or True)
+    assert hands.keys(77, "pagedown") is False and hands.keys(77, "enter") is False and keyed == []  # Ctrl+Page Down: another tab
+    assert hands.wheel(77, 10, 10, -3) is False
+    monkeypatch.setattr(web_act.Hands, "held", lambda self: False)
+    assert hands.click(77, 10, 10) is True and posted == [(77, 10, 10)]
+    assert hands.keys(77, "pagedown") is True and len(keyed) == 1
+
+
+def test_round2_h_a_question_that_cannot_be_worded_is_still_asked_in_the_apps_own_voice(monkeypatch):
+    from voxling.brain.live import app_voice
+    from voxling.skills import runner
+
+    monkeypatch.setattr(web_act, "_question", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("made-up failure")))
+    risk = web_act._risk({"text": "Buy now", "_plan": {"class": "pay", "name": "Buy now"}}, ctx())
+    assert risk.level == "confirm" and risk.kind == "privacy" and risk.permission == standing.UNCLEAR.id
+    assert app_voice.guarded_kind({"kind": risk.kind}) == "privacy"
+    monkeypatch.undo()
+
+    class Broken:
+        name = "made.up"
+
+        def risk(self, args: dict, context: Any) -> Any:
+            raise RuntimeError("made-up failure")
+
+    class Odd(Broken):
+        def risk(self, args: dict, context: Any) -> Any:
+            return "fine"
+    for skill in (Broken(), Odd()):  # the runner's own fallback, for any skill whose risk check fails
+        fallback = SkillRunner(Settings(), None, registry={})._risk(skill, {}, None)
+        assert fallback.level == "confirm" and fallback.kind == runner.UNSURE_KIND == "privacy"
+        assert app_voice.guarded_kind({"kind": fallback.kind}) == "privacy" and fallback.kind not in runner.SKIPPABLE_KINDS
+        assert fallback.permission == standing.UNCLEAR.id
+
+
+# ---- beside A: no other door
+
+
+def test_round2_a_a_tab_of_the_page_is_never_taken_for_a_tab_of_the_browser():
+    from voxling.skills import web_read
+
+    def tab(n: int, name: str) -> Element:
+        return Element(n=n, role="tab", name=name, ref=("id", n))
+    strip = [tab(1, "Example Shop"), tab(2, "Example News")]
+    of_page = [tab(3, "Approve"), tab(4, "Reviews")]
+
+    class Reader:
+        def browser_tab_ids(self, hwnd: int) -> list[tuple[int, ...]]:
+            return [(42, 1), (42, 2)]
+
+        def element_id(self, element: Element) -> tuple[int, ...]:
+            return (42, element.n)
+    assert web_read.own_tabs(Reader(), 77, strip + of_page) == strip
+    assert web_read.own_tabs(object(), 77, strip + of_page) == strip + of_page  # a reader that cannot tell them apart
+
+    class Other(Reader):  # ... or whose ids fit none of the tabs it was shown: nothing is known, nothing is dropped
+        def browser_tab_ids(self, hwnd: int) -> list[tuple[int, ...]]:
+            return [(7, 7)]
+    assert web_read.own_tabs(Other(), 77, strip + of_page) == strip + of_page
+    import inspect
+
+    from voxling.skills import video
+
+    for source in (inspect.getsource(web_links.from_browser), inspect.getsource(video._select_youtube_tab)):
+        assert "own_tabs(" in source

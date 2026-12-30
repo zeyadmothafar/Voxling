@@ -13,8 +13,77 @@ updated.
 
 ---
 
+## 2026-12-30: On a web page, navigating and reading run at once; anything that changes something asks
+Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below. One part of it is in code released in
+0.6.8 (finding A). Tested with made-up pages standing in for the browser; not yet tried on a real page: a check in a real
+Chrome is ready to run on GitHub (`.github/workflows/real-web-check.yml`).
+
+**Seen.** A second independent review of the entry below found six of its sixteen faults closed, ten only partly, and fifteen new
+ones. Among them: the "press" action of `web.pick` (released in 0.6.8) pressed "Logout", "Empty trash", "Transfer ownership" and
+a tab called "Approve" on a checkout page with no question; "Decline" beside a line about shipment tracking was pressed for
+"close the cookie banner"; a one-time code went in one digit per call into boxes named "Digit 1", "Digit 2"; a link called
+"Exit" to `/logout.php` was "a page"; `#/checkout/payment` was an ordinary page.
+
+**Why.** Two rounds of adding missing words to lists did not converge, because the rule tried to tell harmless changes from
+harmful ones by their names. The rule itself was changed.
+
+**Changed.** The new rule fits in one line: **navigating and reading run at once; anything that changes something asks.** The
+whole no-question set is: scrolling; opening a link that only opens a page; a button whose whole name means show more, a menu,
+a tab, the next page of a list or a sort order, on an ordinary page that holds nothing typed, ticked or chosen; and the site's
+own search box. Everything else asks with the app's guarded question, every time: every checkbox, radio button, slider, list
+choice and typed value, Close, Cancel, Skip, Play, Pause, a filter, every press on a cookie notice. What a control sits in can
+only make a press more suspicious. The table is in `docs/always-allow.md`. This asks more often; that is accepted.
+
+The findings, by the review's letters, each reproduced first and each with a test named for it (`tests/test_web_act.py`,
+`test_round2_<letter>_...`):
+- **A.** `web.pick {action: "press"}` was a second door. It now hands its call to `web.press`: the same reading of the page, the
+  same judgement, the same question, the same checks after a yes. Its own word lists are gone. Looking for a third door found
+  that the tab picking of `web.links`, `web.pick`, `web.read` and `web.video_time` could take a tab of a page for a tab of the
+  browser; they now keep to the browser's own tab strip (`web_read.own_tabs`). The generic screen tools (`act`, `screen_job`)
+  are gated by `core/safety.py`, a different and weaker word list: left for its own fix (see below).
+- **B.** Cookie notice: only "cookie(s)" and its translations mark one ("consent", "GDPR", "privacy settings" and "tracking" no
+  longer do), and the part of the page must also hold a choice to accept or to choose which. Every press on it asks once,
+  quoting the button; a link in it is judged by where it leads; a button's own words ("Do not consent") never make a notice.
+- **C.** Secrets: a text of 1 to 8 digits (or one sign) is refused, not asked, when the field's label or id counts boxes
+  ("Digit 1", "First digit", "Character 1", "Box 1", "Part 2", `digit-1`), when the field is one of a row of short boxes of one
+  shape, or when its label is not wholly known as an ordinary number field. More words in five languages, and ids read as
+  camel-case and compound words (`cardExpiry`, `accountNumber`, `user_pass`, `securityAnswer2`). The page reading now counts
+  password boxes without listing them, and a page that has one is protected.
+- **D.** A link whose address acts asks: page extensions are stripped, joined words are split and joined ("sign_out", "LogOff"),
+  every part of the path, every query key and value and the `#` part are tested, program and macro files are known on every
+  part. `web.pick` refuses to open such an address and points to `web.press`. A link with no address of its own borrows none
+  from a twin beside it.
+- **E.** Protected pages: the test also runs over the `#` part and the value of `route=`, `page=` and `view=`, knows the words
+  in five languages (`/commande`, `/panier`, `/carrito`, `/winkelwagen`, `/bestellen`), and counts a page on this PC or the
+  local network. After a yes the `#` part is compared too.
+- **F.** The yes covers what the question showed and no more: the question says how many more fields are filled in; a digest of
+  everything the form holds, in full, is compared after the yes, and so are the three lines on each side of the control and
+  the heading of its part.
+- **G.** With private mode set to "on this PC only", `web.press`, `web.type` and the press of `web.pick` refuse on a page of the
+  web, as `web.pick`'s search already did.
+- **H.** No click, Enter, scroll key or wheel step is posted while a Ctrl, Shift, Alt or Windows key is held (a key just being
+  let go of gets a moment). A question that cannot be worded, here or in any skill, is asked as `privacy` and `unclear`, in the
+  app's own voice.
+
+The ten of the first sixteen the review called only partly closed are closed by the new rule rather than one by one: nothing
+named Close, Cancel, Play, a filter, a list option, a checkbox or a typed value runs without a question any more, a container
+gives no licence, and the lists that remain (show more, menu, tab, next page, sort, search) are whole-name lists.
+
+The real check (`scripts/real_checks/web_navigation.py`) follows the rule and sizes its own window: narrower for its one
+harmless press (the page it uses shows three chosen display options in a wide window, where every button now asks), as wide as
+the screen for its search. It is not relaxed for GitHub: the workflow sets up Chrome's first run, the screen size and the wait
+for two idle minutes.
+
+**Not changed, for their own fixes.** The generic screen tools (`act`, `screen_job`) can press a control on a web page behind
+`core/safety.py`'s word list, which does not know "accept", "agree", "confirm", "download", "join", "follow" or "log out", and
+the failure messages of `web.press` and `web.type` point the model to `screen_job`. `webmail._post_keys_windows` still sets
+which keys the browser sees as held for about a third of a second while a key is posted. On a wide Wikipedia page every button
+asks, because the page shows three chosen display options: correct by the rule, and worth a look once real use shows how often
+that happens.
+
 ## 2026-12-30: A press or a typed value on a web page could run without a question on weak evidence
-Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below (which is not released). An independent
+Status: Fixed, and then tightened by the entry above, which replaces the rule and the table below (kept as they were written).
+On the branch `claude/web-navigation-0df22f`, on top of the entry below (which is not released). An independent
 review of that work found sixteen faults, five of them serious; all sixteen are fixed, each with a test named for it
 (`tests/test_web_act.py`, `test_finding_<n>_...`). Tested with made-up pages standing in for the browser; not tried on a real page.
 

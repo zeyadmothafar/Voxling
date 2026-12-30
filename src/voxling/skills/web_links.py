@@ -711,7 +711,7 @@ def from_browser(uia: Any, tab: str = "", only: str = "", outline: bool = False)
         best = 0.0
         for w, app in windows:
             elements = web_read._elements(uia, int(getattr(w, "hwnd", 0) or 0))
-            strip = [e for e in elements if getattr(e, "role", "") == "tab" and str(getattr(e, "name", "") or "")]
+            strip = web_read.own_tabs(uia, int(getattr(w, "hwnd", 0) or 0), elements)  # never a tab of the page
             shown = web_read._address(elements)
             title = str(getattr(w, "title", "") or "").casefold()
             front = next((e for e in strip if web_read._tab_name(str(e.name)).casefold()

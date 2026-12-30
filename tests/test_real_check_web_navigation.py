@@ -36,6 +36,7 @@ class FakeWin:
         self.closed: list[int] = []
         self.clock, self.at = 700_000, (400, 300)
         self.gives_front, self.opens_window, self.closes = True, True, True
+        self.screen, self.placed = (0, 0, 1920, 1040), []
 
     def last_input(self): return self.touch
     def now(self): return self.clock
@@ -55,6 +56,12 @@ class FakeWin:
         if "--new-window" in command and self.opens_window:
             self.wins[OURS] = "A page"
             self.infront = OURS
+
+    def work_area(self): return self.screen
+
+    def place(self, hwnd, left, top, width, height):
+        self.placed.append((hwnd, left, top, width, height))
+        return True
 
     def to_front(self, hwnd):
         if self.gives_front:
@@ -189,7 +196,8 @@ def thing(role, name, automation_id=""):
 
 
 WIKI = "https://en.example.org/wiki/Lighthouse"
-PLAIN = {"fields": [("Search the encyclopedia", "searchInput")], "form": 0, "filled": 0, "search": True}  # a reading page
+PLAIN = {"fields": [("Search the encyclopedia", "searchInput")], "form": 0, "state": "", "secure": 0,
+         "search": True}  # a reading page on which nothing is typed, ticked or chosen
 
 
 def acting(nav, typing="", around=PLAIN):
@@ -210,10 +218,12 @@ def test_a_press_goes_through_only_when_the_checks_own_classification_calls_it_h
     assert page.done == [(name, "invoke", "")] and guard.pressed == [cls] and guard.refused == 0
     assert nav.may_press(role, name, (), WIKI, PLAIN) == ("", cls)
     # ... and only when everything agrees: with the page's address, what the control sits in, or what the page holds
-    # not known, with text in the page's form, or in a part of the page named for something that is not harmless
+    # not known, with anything typed, ticked or chosen on the page, with a password box on it, or on a page that
+    # is about money
     for parents, address, around in ((None, WIKI, PLAIN), ((), WIKI, None), ((), "", PLAIN),
-                                     ((), WIKI, {**PLAIN, "form": 2, "filled": 1} if role != "tab" else None),
-                                     ((("group", "Delete your account"),), WIKI, PLAIN),
+                                     ((), WIKI, {**PLAIN, "form": 2, "state": "a field holds text"}),
+                                     ((), WIKI, {**PLAIN, "form": 3, "state": "an option is chosen"}),
+                                     ((), WIKI, {**PLAIN, "secure": 1}),
                                      ((), "https://pay.example.com/checkout", PLAIN)):
         assert nav.may_press(role, name, parents, address, around)[0] != "", (parents, address, around)
 
@@ -310,10 +320,10 @@ def test_the_pages_own_scrolling_moves_only_the_checks_window_and_only_in_a_part
 
 def test_text_goes_only_into_the_sites_search_box_and_only_the_checks_own_words(nav):
     guard, page = acting(nav, typing=nav.SITE_QUERY), Page()
-    box = thing("field", "Search Wikipedia")
+    box = thing("field", "Search the encyclopedia")
     assert nav.NoPress(page, guard).act(box, "set_value", nav.SITE_QUERY).ok
     assert nav.NoPress(page, guard).act(box, "focus").ok
-    assert page.done == [("Search Wikipedia", "set_value", nav.SITE_QUERY), ("Search Wikipedia", "focus", "")]
+    assert page.done == [("Search the encyclopedia", "set_value", nav.SITE_QUERY), ("Search the encyclopedia", "focus", "")]
     assert guard.typed == 1 and guard.refused == 0
     assert nav.NoPress(page, guard).act(thing("button", "Search"), "invoke").ok  # the search box's own button, now
     for field, text in ((box, "other words"), (thing("field", "Email"), nav.SITE_QUERY),
@@ -327,10 +337,13 @@ def test_text_goes_only_into_the_sites_search_box_and_only_the_checks_own_words(
         nav.NoPress(page, quiet).act(box, "set_value", nav.SITE_QUERY)
     with pytest.raises(nav.Stop):
         nav.NoPress(page, quiet).act(thing("button", "Search"), "invoke")
-    assert nav.may_type("Search Wikipedia") and nav.may_type("ابحث") and not nav.may_type("Email")
-    assert nav.may_type("", "searchInput")  # a search box with no label of its own, by its id
+    assert nav.may_type("Search the encyclopedia") and nav.may_type("ابحث") and not nav.may_type("Email")
+    # the site's own name in the label is a search word on that site, and on no other
+    assert nav.may_type("Search Wikipedia", "", nav.LONG) and not nav.may_type("Search Wikipedia", "", WIKI)
+    assert not nav.may_type("", "searchInput")  # an id never makes a field the search box: only its own label does
     assert not nav.may_type("Search password") and not nav.may_type("Search", "otp-code")
     assert not nav.may_type("Find a colleague to message") and not nav.may_type("Search by email")
+    assert not nav.may_type("Search people to invite") and not nav.may_type("Search contacts")
 
 
 class Base:
@@ -428,11 +441,16 @@ def test_the_plan_names_the_four_newer_parts_and_what_they_may_do(nav, capsys):
     for words in ("to the\n           bottom and back to the top", "refuses every press its own classification does not call harmless",
                   "messages posted to\n           its own window only", "no real mouse, no real keyboard"):
         assert words.replace("\n           ", " ") in " ".join(said.split()) or words in said, words
-    assert nav.PRESSABLE == {"expand", "tab", "menu"} and nav.SEARCHING == {"search"}
+    assert "makes its own window narrower" in " ".join(said.split())
+    assert nav.PRESSABLE == {"expand", "tab", "menu"} and nav.NARROW == (1000, 800, 640)
     assert nav.PRESS == ("Main menu", "Toggle the table of contents", "Show more")  # ("Hide" is no longer harmless)
     # what it means to press, it may press, on a reading page whose form holds nothing
     assert all(nav.may_press("button", name, (), WIKI, PLAIN)[0] == "" for name in nav.PRESS)
-    assert nav.may_press("button", "Search", (), WIKI, PLAIN, nav.PRESSABLE | nav.SEARCHING) == ("", "search")
+    # the search box's own button: only while the check runs its own search, and never on a page about money
+    assert nav.may_press("button", "Search", (), WIKI, PLAIN, searching=True) == ("", "search")
+    assert nav.may_press("button", "Search", (), WIKI, PLAIN)[0] != ""
+    assert nav.may_press("button", "Search", (), "https://pay.example.com/checkout", PLAIN, searching=True)[0] != ""
+    assert nav.may_press("button", "Search and add members", (), WIKI, PLAIN, searching=True)[0] != ""
 
 
 def test_a_refusal_inside_a_skill_ends_the_run_even_when_the_skill_swallows_it(nav):
@@ -488,17 +506,30 @@ def test_the_check_reads_what_the_page_holds_itself_and_presses_nothing_when_it_
 
         def value(self, element):
             return held.get(element.name, "")
+
+        def state(self, element):
+            return chosen.get(element.name, "off")
+    chosen: dict[str, str] = {}
     monkeypatch.setattr(web_act, "HANDS", Hands)
     guard = acting(nav, around=None)
     check = a_check(nav, guard)
-    assert check.look_around() == {"read": True, "take_an_answer": 2, "hold_text": 1, "search_box": True}
+    seen = check.look_around()
+    assert seen == {"read": True, "take_an_answer": 2, "hold_text": 1, "holds_an_answer": "a field holds text",
+                    "password_boxes": 0, "search_box": True, "things_by_kind": {"field": 2, "radio": 1, "button": 1},
+                    "the_checks_controls": {"Main menu": [], "Toggle the table of contents": [], "Show more": ["button"]}}
     assert guard.around == {"fields": [("Search the encyclopedia", "searchInput"), ("Your comment", "")], "form": 2,
-                            "filled": 1, "search": True}
-    assert "made-up words" not in repr(guard.around)  # what a field holds is counted, never kept
+                            "state": "a field holds text", "secure": 0, "search": True}
+    assert "made-up words" not in repr(guard.around) + repr(seen)  # what a field holds is counted, never kept
+    assert "Your comment" not in repr(seen) and "Small" not in repr(seen)  # no word of the page is in the result
     with pytest.raises(nav.Stop):  # text in the page's form: even "Show more" is not pressed by the check
         nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke")
     held.clear()
-    check.look_around()
+    chosen["Small"] = "on"  # an option that is chosen: the same
+    assert check.look_around()["holds_an_answer"] == "an option is chosen"
+    with pytest.raises(nav.Stop):
+        nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke")
+    chosen.clear()
+    assert check.look_around()["holds_an_answer"] == ""
     assert nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke").ok
     for broken in ({"window": lambda self: (THEIRS, "chrome", "x")}, {"read": lambda self, hwnd: 1 / 0},
                    {"read": lambda self, hwnd: SimpleNamespace(error="no page")}):
@@ -513,7 +544,8 @@ def test_a_press_or_a_search_the_skill_asks_about_first_is_said_so_in_the_result
 
     guard = acting(nav)
     check = a_check(nav, guard)
-    check.look_around = lambda: {"read": True, "take_an_answer": 0, "hold_text": 0, "search_box": True}
+    check.look_around = lambda: {"read": True, "take_an_answer": 0, "hold_text": 0, "holds_an_answer": "",
+                                 "search_box": True}
     calls: list[tuple] = []
 
     class Runner:
@@ -528,6 +560,60 @@ def test_a_press_or_a_search_the_skill_asks_about_first_is_said_so_in_the_result
     assert [c[1] for c in calls] == list(nav.PRESS) and guard.pressed == [] and guard.refused == 0
     typed = asyncio.run(check.type_and_search())
     assert typed["state"] == "failed" and typed["asked_first"] is True and guard.typed == 0 and guard.posted == []
+    assert typed["why"] == "the skill asked before running the site's own search"
+
+
+def test_the_check_sizes_only_its_own_window_narrower_to_press_and_wide_to_search(nav):
+    """The page it presses on shows a few chosen display options in a wide window (so every button there asks, by
+    the rule) and no search box in a narrow one: the check makes its own window fit the part."""
+    import asyncio
+
+    guard = acting(nav)
+    check = a_check(nav, guard)
+    win = check.win
+    widths: list[int] = []
+
+    def look():  # what the page holds depends on how wide the check's window is
+        width = win.placed[-1][3]
+        widths.append(width)
+        return {"read": True, "holds_an_answer": "an option is chosen" if width > 900 else "", "search_box": width > 900}
+    check.look_around = look
+
+    class Runner:
+        async def call(self, name, args, mode, confirm):
+            if name == "web.press":
+                return {"ok": True, "verified": True, "status": "done",
+                        "data": {"pressed": True, "class": "menu", "role": "button", "via": "invoke", "changed": ["x"]}}
+            return {"ok": True, "status": "done", "data": {"class": "search", "sent": "enter"}}
+    check.runner = Runner()
+    part = asyncio.run(check.press())
+    assert part["state"] == "passed" and part["cls"] == "menu" and widths == [1000, 800]
+    assert part["window"] == {"sized": True, "width": 800, "screen": 1920}
+    check.page = WIKI
+    check.wait_for = lambda fits: "https://en.example.org/wiki/Pharos"
+    typed = asyncio.run(check.type_and_search())
+    assert typed["state"] == "passed" and typed["window"]["width"] == 1920
+    assert [p[0] for p in win.placed] == [OURS] * 3 and [p[3] for p in win.placed] == [1000, 800, 1920]
+    # a page that holds an answer at every width: nothing is pressed, and the result says why in Voxling's own words
+    check.look_around = lambda: {"read": True, "holds_an_answer": "an option is chosen", "search_box": False}
+    calls: list[str] = []
+
+    class Never:
+        async def call(self, name, args, mode, confirm):
+            calls.append(name)
+            return {}
+    check.runner = Never()
+    part = asyncio.run(check.press())
+    assert part["state"] == "nothing to pick" and "an option is chosen" in part["why"] and "every button asks first" in part["why"]
+    typed = asyncio.run(check.type_and_search())
+    assert typed["state"] == "nothing to pick" and "no search box" in typed["why"] and calls == []
+    # a screen whose size Windows does not give, or no window of its own: nothing is sized
+    win.screen = (0, 0, 0, 0)
+    assert check.fit(1000) == {"sized": False}
+    win.screen, guard.hwnd = (0, 0, 800, 600), 0
+    assert check.fit() == {"sized": False}
+    guard.hwnd = OURS
+    assert check.fit(1000) == {"sized": True, "width": 800, "screen": 800}  # never wider than the screen
 
 
 def test_it_does_not_start_while_the_pc_is_in_use_and_stops_at_the_first_touch(nav):

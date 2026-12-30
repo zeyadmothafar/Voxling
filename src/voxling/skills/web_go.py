@@ -32,7 +32,7 @@ from urllib.parse import quote_plus, urljoin, urlsplit
 from voxling.core.text import N_, marked
 
 from . import app_rules, web_links, web_page, web_read, web_tabs
-from .base import FunctionSkill, SkillContext, SkillResult, register
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import (BROWSER_PARAMS, SEARCH_SITES, AskBrowser, Refused, _RUNNABLE_URL, _launch_noted, is_local_address,
                   normalize_url, pick_browser, stays_here)
 from .web_page import ANY, PAGE, VIDEO, Card, Choice, Want
@@ -365,6 +365,18 @@ def _do_list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        "address.", data, read_only=True, verified=True, seen=f"{len(items)} read from the page")
 
 
+def _acts(url: str) -> str:
+    """Why this address is not opened here ("" when it is only a page): the address itself names an action (sign
+    out, delete, buy again, a download). Opening it would do that, with no question; ``web.press`` asks first."""
+    from . import web_safe
+
+    found = web_safe.address_class(url)
+    if found is None:
+        return ""
+    return (f"its address does more than open a page (it {found.does}), and this skill only opens pages. Call "
+            "web.press with the link's words: it asks the user first")
+
+
 def _do_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     started = time.perf_counter()
     page, found, want, choice = _choose(args)
@@ -384,7 +396,7 @@ def _do_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(f"Not opened: {choice.why} ({where})." + (f" It shows: {_line(shown)}. Ask the user which, or "
                      "call again with nth." if shown else " Nothing was clicked."), NOTHING_FITS, data)
     card = choice.card
-    blocked = _may_open(card.url)
+    blocked = _may_open(card.url) or _acts(card.url)
     if blocked:
         return _fail(f'Not opened: "{card.text[:80]}" was chosen ({choice.why}), but {blocked}.', NOTHING_FITS,
                      {**data, "chosen": card.facts(choice.n)})
@@ -433,7 +445,7 @@ def _do_next(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                      "address (the list may load more as it is scrolled: use scroll, or screen_job).", NO_NEXT_PAGE,
                      {"page_url": page.url})
     url = web_links.clean_url(web_links.unwrap(link.url))
-    blocked = _may_open(url)
+    blocked = _may_open(url) or _acts(url)
     if blocked:
         return _fail(f"Not opened: {blocked}.", NO_NEXT_PAGE, {"page_url": page.url})
     browser, in_browser = _browser_for(args, ctx, url, page)
@@ -612,76 +624,68 @@ def _do_search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        verified=True if ok else None, seen="the tab in front shows the search" if ok else "")
 
 
-# =========================================================================== pressing what only moves about the page
+# =========================================================================== pressing: web.press does it
 
-# Words of a control that shows more of the same page and changes nothing: the only ones pressed here.
-_MOVES = re.compile(
-    r"^(?:show|see|view|load|read)\s+(?:more|all|less|fewer)(?:\s+\w+){0,3}$|^(?:more|less|next|previous|prev|older|newer|"
-    r"expand|collapse|see all|view all|show transcript|more results|next page|previous page|"
-    r"المزيد|عرض المزيد|اظهار المزيد|عرض الكل|التالي|السابق|اقرا المزيد|"
-    r"mostrar mas|ver mas|ver todo|siguiente|anterior|cargar mas|"
-    r"afficher plus|voir plus|voir tout|suivant|precedent|charger plus|"
-    r"meer|meer tonen|toon meer|alles bekijken|volgende|vorige|meer laden)$")
-_CHANGES = re.compile(
-    r"\b(?:buy|pay|order|checkout|purchase|subscribe|sign|log|delete|remove|send|submit|post|publish|share|accept|agree|"
-    r"allow|confirm|save|install|download|upload|book|reserve|donate|follow|like|dislike|comment|report|block|apply|"
-    r"add|cart|basket|register|join|unsubscribe|cancel)\b|شراء|ادفع|اشتر|حذف|ارسال|اشتراك|تسجيل|موافق|قبول|تحميل|تنزيل|حجز")
-_PRESS_ROLES = ("button", "tab", "menuitem", "link", "listitem", "treeitem")
+# ``web.pick`` with action "press" has no judgement of its own: it is ``web.press``, with the same classification,
+# the same question and the same check after the yes (``web_act``). One way to press a control of a page, not two.
+
+
+def _press_call(args: dict[str, Any]) -> dict[str, Any]:
+    """This call's press as the call ``web.press`` gets for it."""
+    from . import web_act
+
+    out: dict[str, Any] = {}
+    wanted = " ".join(str(args.get("text") or args.get("which") or "").split())[:200]
+    if wanted:
+        out["text"] = wanted
+    nth = args.get("nth")
+    if isinstance(nth, int) and not isinstance(nth, bool) and nth:
+        out["nth"] = nth
+    if isinstance(args.get(web_act.PLAN), dict):
+        out[web_act.PLAN] = args[web_act.PLAN]
+    return out
+
+
+def _pressing(args: dict[str, Any]) -> bool:
+    return str(args.get("action") or "open") == "press"
+
+
+async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    """Before any question: for a press, the page is read and the control found and judged, as ``web.press`` does."""
+    from . import web_act
+
+    args = {k: v for k, v in args.items() if k != web_act.PLAN}  # a plan is only ever made here
+    if not _pressing(args):
+        return args
+    call = _press_call(args)
+    if not call.get("text"):
+        return _fail("Not done: say which control, by its words (text).", NO_SUCH_CONTROL, read_only=False)
+    try:
+        planned = await asyncio.to_thread(web_act._plan_press, call, ctx)
+    except Exception:
+        log.exception("reading the page before a press failed")
+        return SkillResult(False, "Not done: something went wrong while reading the page.",
+                           error=N_("Something went wrong while reading the page."))
+    if isinstance(planned, SkillResult):
+        return planned
+    return {**args, web_act.PLAN: planned[web_act.PLAN]}
+
+
+def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    if not _pressing(args):
+        return SAFE
+    from . import web_act
+
+    return web_act._risk(_press_call(args), ctx)
 
 
 def _do_press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    wanted = " ".join(str(args.get("text") or args.get("which") or "").split())
-    if not wanted:
+    from . import web_act
+
+    call = _press_call(args)
+    if not call.get("text"):
         return _fail("Not done: say which control, by its words (text).", NO_SUCH_CONTROL, read_only=False)
-    windows = web_links._browser_windows()
-    if not windows:
-        return _fail(f"Not done: {web_links.NO_PAGE}", web_links.NO_PAGE, read_only=False)
-    hwnd = int(getattr(windows[0][0], "hwnd", 0) or 0)
-    uia = web_read.UIA()
-    try:
-        reader = getattr(uia, "page_items", None)
-        read = reader(hwnd, page_only=True) if callable(reader) else None
-        items = [i for i in (getattr(read, "items", None) or []) if str(getattr(i, "role", "")) in _PRESS_ROLES
-                 and str(getattr(i, "name", "") or "").strip()]
-        said = web_page._label(wanted)
-
-        def fits(name: str) -> float:
-            # A control is named in full ("Show more results"): the same words first, then every word of it.
-            label = web_page._label(name)
-            if label == said:
-                return 1.0
-            return max(web_page.match_score(wanted, name), 0.6 if said and said in label else 0.0)
-
-        scored = sorted(((fits(str(i.name)), -len(str(i.name)), n, i)
-                         for n, i in enumerate(items)), key=lambda t: (-t[0], -t[1], t[2]))
-        best = [t for t in scored if t[0] >= 0.99]
-        if not best:
-            near = ", ".join(f'"{str(t[3].name)[:40]}"' for t in scored[:5] if t[0] >= 0.5)
-            return _fail(f'Not pressed: the page has no button, tab or menu named "{wanted[:60]}"'
-                         + (f" (nearest: {near})" if near else "") + ". Nothing was clicked. If it is drawn as a "
-                         "picture, use screen_job.", NO_SUCH_CONTROL, read_only=False)
-        item = best[0][3]
-        name = " ".join(str(item.name).split())
-        label = web_page._label(name)
-        role = str(item.role)
-        moves = role in ("tab", "menuitem") or bool(_MOVES.match(label))
-        if _CHANGES.search(label) or not moves:
-            return _fail(f'Not pressed: "{name[:60]}" is a {role} that may change something (buy, send, sign in, '
-                         "save), and this action presses only what moves about the page (more, next, a tab, a menu). "
-                         "Call web.press for it: it asks the user first where a question is due.", NOT_BY_STRUCTURE,
-                         {"control": name[:120], "role": role}, read_only=False)
-        done = uia.act(item, "expand" if "expand" in getattr(item, "actions", ()) and "invoke" not in
-                       getattr(item, "actions", ("invoke",)) else ("select" if role == "tab" else "invoke"))
-        ok = bool(getattr(done, "ok", False))
-    finally:
-        _close(uia)
-    data = {"control": name[:120], "role": role, "via": str(getattr(done, "via", "") or "")}
-    if not ok:
-        return _fail(f'Not pressed: "{name[:60]}" did not take a press without the pointer '
-                     f"({getattr(done, 'detail', '') or getattr(done, 'error', '') or 'no reason given'}). Use "
-                     "screen_job for it.", NOT_BY_STRUCTURE, data, read_only=False)
-    return SkillResult(True, f'Pressed the {role} "{name[:60]}" on the page (no pointer). Read the page again '
-                       "(web.pick action list, or web.read) before saying what it shows now.", data)
+    return web_act._press(call, ctx)  # without a plan (called around the runner) it presses only what is harmless
 
 
 # =========================================================================== the skill
@@ -803,7 +807,7 @@ _skill = FunctionSkill(
                                  '"the one about the budget".'},
         "action": {"type": "string", "enum": list(_ACTIONS),
                    "description": "open (default): in a new tab. list: what the page holds. search: the site's own "
-                                  "search for query. press: a control that only shows more (text: its words)."},
+                                  "search for query. press: the same as web.press (text: the control's words)."},
         "nth": {"type": "integer", "minimum": -1, "maximum": 200, "description": "1 = first, 3 = third, -1 = last."},
         "latest": {"type": "boolean", "description": "true: the newest by the date the page gives."},
         "text": {"type": "string", "maxLength": 200, "description": "Words its title holds."},
@@ -818,7 +822,7 @@ _skill = FunctionSkill(
                                                                      "not open."},
         **BROWSER_PARAMS,
     }, "additionalProperties": False},
-    _do, _describe)
+    _do, _describe, _risk, prepare_fn=_prepare)
 _skill.timeout_s = 45.0  # type: ignore[attr-defined]
 _skill.normalize = _normalize  # type: ignore[attr-defined]
 register(_skill)

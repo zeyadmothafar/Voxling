@@ -65,6 +65,9 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
+# The kind of the question asked when a skill's own risk check failed: one the app asks in its own voice
+# (``app_voice.GUARDED``), so that a spoken yes counts only after the app itself said what it asks about.
+UNSURE_KIND = "privacy"
 CATALOGUE_BUDGET = 8_062  # bytes of skill catalogue in a prompt (room for web.scroll, web.press and web.type, web.pick, images.generate's for_deck, office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
@@ -2488,10 +2491,10 @@ class SkillRunner:
             risk = skill.risk(args, ctx)
         except Exception as exc:
             log.warning("skill %s: risk check failed: %s at %s", skill.name, type(exc).__name__, _where(exc))
-            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."),
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."), UNSURE_KIND,
                         permission=standing.UNCLEAR.id)
         if not isinstance(risk, Risk) or risk.level not in ("safe", "confirm", "deny"):
-            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."),
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."), UNSURE_KIND,
                         permission=standing.UNCLEAR.id)
         return risk
 

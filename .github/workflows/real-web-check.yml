@@ -1,0 +1,176 @@
+# Runs Voxling's real-browser check of scrolling, pressing and typing on a web page, in a real Chrome
+# on a GitHub Windows machine: by hand, and on every push to a branch named checks/... (push a commit
+# there to try it; delete the branch afterwards).
+#
+# The check is scripts/real_checks/web_navigation.py, unchanged from what runs on a user's PC: it starts
+# only when the screen is not locked, nothing is full screen and nobody has touched the machine for two
+# minutes, it works in a private Chrome window of its own, and it presses only what Voxling's own rule
+# calls harmless. Nothing in it is relaxed for this machine. What a fresh machine needs is set up here,
+# in steps of this file, and nowhere else:
+#   - Chrome's first-run and sign-in screens, its default-browser question and its promotions are turned
+#     off with Chrome's own policies and its "First Run" marker file (this machine only);
+#   - the screen is made 1920 x 1080, so the page shows its search box in a wide window;
+#   - the job waits until the machine has gone two minutes without any input.
+# The page is a public encyclopedia article that shows no cookie question. The result holds seconds,
+# counts and kinds, and no text of any page; it is printed in the log and kept as a file.
+name: Real web check
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ["checks/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-navigation:
+    name: scroll, section, press, type in Chrome
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements/lock.txt
+            requirements/lock-dev.txt
+
+      - name: Install Voxling at the pinned versions
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r requirements/lock-dev.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check --no-deps -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+
+      - name: Say what the check would do (touches nothing)
+        shell: pwsh
+        run: python scripts/real_checks/web_navigation.py --only scroll,section,press,type
+
+      - name: Set Chrome up for a machine nobody has used (this machine only)
+        shell: pwsh
+        run: |
+          $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+                      "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") |
+                    Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) { Write-Host "::error title=Set Chrome up::Chrome is not installed on this machine."; exit 1 }
+          Write-Host "Chrome $((Get-Item $chrome).VersionInfo.ProductVersion)"
+          # Chrome's own policies: no sign-in, no sync, no "make Chrome your default browser", no welcome or
+          # promotion pages, no privacy question, nothing left running after its window closes.
+          $key = "HKLM:\SOFTWARE\Policies\Google\Chrome"
+          New-Item -Path $key -Force | Out-Null
+          $off = @("BrowserSignin", "DefaultBrowserSettingEnabled", "PromotionsEnabled", "PromotionalTabsEnabled",
+                   "PrivacySandboxPromptEnabled", "MetricsReportingEnabled", "BackgroundModeEnabled",
+                   "TranslateEnabled", "PasswordManagerEnabled", "WelcomePageOnOSUpgradeEnabled")
+          foreach ($name in $off) { New-ItemProperty -Path $key -Name $name -Value 0 -PropertyType DWord -Force | Out-Null }
+          New-ItemProperty -Path $key -Name "SyncDisabled" -Value 1 -PropertyType DWord -Force | Out-Null
+          # The marker Chrome leaves after its first start: with it there, no first-run screen is shown.
+          $data = Join-Path $env:LOCALAPPDATA "Google\Chrome\User Data"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          New-Item -ItemType File -Force (Join-Path $data "First Run") | Out-Null
+          Write-Host "Chrome's policies and its first-run marker are set."
+
+      - name: Make the screen 1920 x 1080
+        shell: pwsh
+        run: |
+          try {
+            Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop | Out-Null
+          } catch {
+            Write-Host "::warning title=Screen size::The screen size could not be changed ($($_.Exception.GetType().Name)). The check goes on with the size the machine has."
+          }
+          Add-Type -AssemblyName System.Windows.Forms
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "The screen is $($size.Width) x $($size.Height)."
+          exit 0
+
+      - name: Wait until the machine has been left alone for two minutes
+        shell: pwsh
+        run: |
+          # The check's own guards are asked, as the check asks them: it would refuse to start on a locked
+          # screen, under a full-screen app, or within two minutes of any input. Nothing is switched off.
+          $ask = @'
+          import sys, time
+          sys.path.insert(0, "scripts/real_checks")
+          sys.path.insert(0, "src")
+          import web_navigation as check
+
+          win = check.Win()
+          if win.locked():
+              print("::error title=Not ready::This machine's screen is locked, or the job has no desktop of its own: the check cannot run here.")
+              sys.exit(1)
+          if win.busy_screen():
+              print("::error title=Not ready::A full-screen app or a presentation is on: the check does not start.")
+              sys.exit(1)
+          print("screen without the taskbar: %d x %d" % win.work_area()[2:])
+          deadline = time.monotonic() + 300
+          while True:
+              idle = win.idle_s()
+              if idle >= check.IDLE_S + 5:
+                  break
+              if time.monotonic() > deadline:
+                  print("::error title=Not ready::Something keeps touching this machine's mouse or keyboard: it was never idle for two minutes.")
+                  sys.exit(1)
+              print("idle for %.0f s; waiting" % idle, flush=True)
+              time.sleep(10)
+          print("nobody has touched this machine for %.0f s" % idle)
+          '@
+          $ask | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run the check in a real Chrome
+        id: check
+        shell: pwsh
+        run: |
+          python scripts/real_checks/web_navigation.py --real --browser Chrome --only scroll,section,press,type --out result.json
+          $code = $LASTEXITCODE
+          Write-Host ""
+          Write-Host "The check ended with code $code (0: every part passed; 1: a part did not pass; 2: no browser; 3: it stopped or did not start; 4: it ran out of time)."
+          if (-not (Test-Path result.json)) {
+            Write-Host "::error title=Real web check::The check wrote no result (code $code)."
+            exit 1
+          }
+          Write-Host "----- result.json (seconds, counts and kinds; no text of any page) -----"
+          Get-Content result.json -Raw | Write-Host
+          Write-Host "-----"
+          $result = Get-Content result.json -Raw | ConvertFrom-Json
+          $bad = 0
+          if ($result.stopped) {
+            Write-Host "::error title=Real web check::Stopped: $($result.stopped)"
+            $bad++
+          }
+          foreach ($name in @("scroll", "section", "press", "type")) {
+            $part = $result.parts.$name
+            if ($null -eq $part) {
+              Write-Host "::error title=Real web check::The part '$name' did not run."
+              $bad++
+            } elseif ($part.state -ne "passed") {
+              $why = if ($part.why) { $part.why } else { "no reason was given; see result.json above" }
+              Write-Host "::error title=Real web check::The part '$name' ended as '$($part.state)': $why"
+              $bad++
+            } else {
+              Write-Host "The part '$name' passed in $($part.took_s) s."
+            }
+          }
+          foreach ($left in $result.left_open) { Write-Host "::warning title=Real web check::Left open: $left" }
+          if ($bad -gt 0 -or $code -ne 0) { exit 1 }
+          Write-Host "Every part passed."
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: real-web-check-result
+          path: result.json
+          if-no-files-found: ignore

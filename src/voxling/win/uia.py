@@ -1261,6 +1261,8 @@ class PageItems:
     error: str = ""  # why nothing could be read ("" when it could)
     url: str = ""  # the page's own address, in a browser window (never logged)
     view: Rect = (0, 0, 0, 0)  # the box the page shows in, on the screen (left, top, width, height); zeros: not known
+    secure: int = 0  # how many password boxes it has (none of them is ever among the items, named or not)
+    unnamed: int = 0  # how many fields and list boxes it has that have no name (never among the items either)
 
     def __repr__(self) -> str:  # counts only: never anything the window says
         return f"PageItems({len(self.items)} items, {len(self.offscreen)} out of view, {len(self.scrollers)} scroll)"
@@ -2252,7 +2254,14 @@ class UIAElements:
             ctx._req_items = req  # type: ignore[attr-defined]
         named = auto.CreateNotCondition(auto.CreatePropertyCondition(ctx.pid["Name"], ""))
         scrolls = auto.CreatePropertyCondition(ctx.pid["ScrollVerticallyScrollable"], True)
-        found = root.FindAllBuildCache(U.TreeScope_Descendants, auto.CreateOrCondition(named, scrolls), req)
+        wanted = auto.CreateOrCondition(named, scrolls)
+        try:  # a password box and a field with no name are counted, so that a caller knows the page has them
+            for prop, value in (("IsPassword", True), ("ControlType", CT_EDIT),
+                                ("ControlType", CT_COMBOBOX)):
+                wanted = auto.CreateOrCondition(wanted, auto.CreatePropertyCondition(ctx.pid[prop], value))
+        except (ctx.COMError, OSError, ValueError, AttributeError, KeyError):
+            wanted = auto.CreateOrCondition(named, scrolls)
+        found = root.FindAllBuildCache(U.TreeScope_Descendants, wanted, req)
         total = int(found.Length if found else 0)
         out = PageItems(cut=total > limit)
         if doc:
@@ -2269,13 +2278,18 @@ class UIAElements:
             try:
                 el = found.GetElement(i)
                 ct = el.CachedControlType
-                if el.CachedIsPassword or ct in _SKIP_TYPES:
+                if el.CachedIsPassword:
+                    out.secure += 1
+                    continue
+                if ct in _SKIP_TYPES:
                     continue
                 r = el.CachedBoundingRectangle
                 rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
                 name = _WS.sub(" ", "".join(c for c in str(el.CachedName or "")
                                             if c not in _INVISIBLE_MARKS)).strip()[:PAGE_NAME_MAX]
                 role = _ROLE_BY_TYPE.get(ct, "group")
+                if not name and role in ("field", "combobox"):
+                    out.unnamed += 1
                 can_scroll = bool(el.GetCachedPropertyValue(ctx.pid["ScrollVerticallyScrollable"]))
                 enabled, offscreen = bool(el.CachedIsEnabled), bool(el.CachedIsOffscreen)
                 aid = str(el.CachedAutomationId or "")
