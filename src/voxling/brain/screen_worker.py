@@ -112,6 +112,7 @@ OFFER_S = 1.2  # after text went into a box: at most this long for the page to r
 OFFER_QUIET_S = 0.45  # ...and done once the window has held still this long
 CIRCLES_END = 2  # steps kept from going round once more before the job ends as not done
 FOCUS_S = 0.5  # after a click into a text box: at most this long for the keyboard to be seen in it
+SEARCHED_S = 4.0  # after a site's search was sent: at most this long for the page's address to be the results'
 FULL_TEXT_S = 1.5  # at most this long to read all of a long box (a look keeps its first 200 characters)
 
 STOPPED = N_("Stopped.")
@@ -371,6 +372,11 @@ Checker = Callable[[str, Shot, Shot, str], Awaitable[tuple[str, str]]]
 
 
 class ScreenWorker:
+    # A worker that is made by hand (``__new__``, a test's or a tool's own) has no page reader and knows no job:
+    # every step then goes exactly as it did before web pages were read. Never a crash for want of one.
+    pages: Any = None
+    _job_words: frozenset[str] = frozenset()
+
     def __init__(self, *, executor: Any, capture: Any, elements: Any, shell: Any, settings: Any, events: Any,
                  client: Any, checker: Checker | None = None, progress: Progress | None = None,
                  should_stop: Callable[[], bool] | None = None, max_turns: int = MAX_TURNS,
@@ -812,6 +818,125 @@ class ScreenWorker:
         return Turn(actions=[*(Action(CONTROL, {"id": f"c{e.n}", "action": "invoke"}, by=KEYS) for e in keys),
                              Action(FINISH, {"success": True, "sum": what}, by=KEYS)])
 
+    async def _site_search(self, job: str, shot: Shot, history: list[str]) -> tuple[WorkerOutcome | None, Shot]:
+        """"Search this site for X" as ONE flow, with no screen model: the page's own search box (found by what it
+        is: a field whose label is wholly search words), the words put into it ONCE and read back from the page,
+        sent with Enter (or the search's own button), and the end read from the page's address.
+
+        A real page may put another element in the box's place the moment it takes the words (a box that grows a
+        list of suggestions): the press then reports a failure although the words landed. So the box is found
+        again by what it is and where it stands and READ, and nothing is typed a second time into a box that holds
+        the words (31 Dec 2026: 47 s, four replies of the screen model and two questions for one search).
+
+        Every step goes through the same checks as a model's step (``do``): the gate, its questions, the modes.
+        Returns the job's end when the page shows the results, else None with the look to go on from: whatever
+        this cannot do, or cannot see done, is the models' as before, and they are told what was done."""
+        page = getattr(shot, "page", None)
+        if page is None or self.pages is None or _SEVERAL.search(job):
+            return None, shot
+        was = page_view.address(page)
+        text = page_view.search_words(job, was) if was else ""
+        boxes = page_view.search_boxes(page) if text else []
+        if len(boxes) != 1:
+            return None, shot
+        box = boxes[0]
+        try:
+            judged = await asyncio.to_thread(self.pages.judge, page, box, text, True, self._job_words)
+        except Exception:  # noqa: BLE001 - not judged: the models' job, with every check they have
+            return None, shot
+        if judged.secret or judged.cls != "search":
+            return None, shot
+        log.info("screen job: a search of the site's own, as one flow")
+
+        def told(what: str) -> tuple[None, Shot]:
+            history.append(f"{len(history) + 1}. (Voxling did this itself: {what} Look at the window as it is now, "
+                           "and go on from there; do not type the words a second time into a box that holds them.)")
+            self._effects.append(None)
+            self._model_next = True
+            return None, shot
+
+        async def step(a: Action, e: Element) -> ActionResult:
+            self.consent.begin()
+            with self._timed("act"):
+                r, _extra = await self.do(a, shot, {"p1": e})
+            self.counts["keys"] += 1
+            return r
+
+        async def held() -> str | None:
+            """What the box holds now, read from the page (None: not told), after a new look at the window."""
+            nonlocal shot, page, box
+            shot = await self.shoot()
+            page = getattr(shot, "page", None)
+            box = page_view.search_box_again(page, box) if page is not None else None
+            raw = page.own.get(box.n) if box is not None else None
+            if raw is None:
+                return None
+            try:
+                value = await asyncio.wait_for(asyncio.to_thread(self.pages.hands.value, raw), page_view.PAGE_S)
+            except Exception:  # noqa: BLE001 - not told
+                return None
+            return None if value is None else str(value)
+
+        wanted = consent.fold(text)
+        put = Action(CONTROL, {"id": "p1", "action": "set_value", "value": text}, by=KEYS)
+        result = await step(put, _listed(shot, page, box))
+        if result.error in _ENDS:
+            return self._over(result, 1), shot
+        now = await held()
+        if box is None:
+            return told(f'it put "{text}" into the site\'s search box, and cannot find that box any more.')
+        if now is not None and consent.fold(now) != wanted:
+            # Once more, into the box as it is now; never a third time.
+            result = await step(put, _listed(shot, page, box))
+            if result.error in _ENDS:
+                return self._over(result, 1), shot
+            now = await held()
+            if box is None or (now is not None and consent.fold(now) != wanted):
+                return told(f'it tried twice to put "{text}" into the site\'s search box, which now holds '
+                            f"{(now or '')[:60]!r}.")
+        if now is None and not result.ok:
+            return told(f'it tried to put "{text}" into the site\'s search box, and cannot read what the box holds.')
+        # Sent: Enter where the keyboard is in the box (as a person would), else the search's own button.
+        el = _listed(shot, page, box)
+        sent_at = time.monotonic()
+        if await self._keyboard_in(shot, el, most=min(FOCUS_S, 0.3)):
+            self.consent.begin()
+            with self._timed("act"):
+                result = await self.run_command("press enter", shot)
+            self.actions += 1
+            self.counts["keys"] += 1
+            how = "pressed Enter"
+        else:
+            button = page_view.search_button(page, box, self.pages.hands)
+            if button is None:
+                return told(f'it put "{text}" into the site\'s search box. It is not sent yet: the keyboard is not in '
+                            "the box, and Voxling found no search button beside it.")
+            result = await step(Action(CONTROL, {"id": "p1", "action": "invoke"}, by=KEYS), _listed(shot, page, button))
+            how = f'pressed "{_short(button.name)}"'
+        if result.error in _ENDS:
+            return self._over(result, 1), shot
+        if not result.ok and not result.sent:
+            return told(f'it put "{text}" into the site\'s search box; sending it did not work '
+                        f"({result.detail or result.error}).")
+        # The end, from the page itself: its address is the results' (no model has to look at pictures for that).
+        end = time.monotonic() + SEARCHED_S
+        while True:
+            await self._settle(shot, sent_at)
+            shot = await self.shoot()
+            page = getattr(shot, "page", None)
+            title = (shot.window.title if shot.window is not None else "") or ""
+            if page is not None and page_view.went_to_results(was, page_view.address(page), title, text):
+                self._spend("check", 0.0, "the page shows it")
+                self.counts["page_checks"] += 1
+                self.progress("Done, and checked on the screen.", force=True)
+                return WorkerOutcome(state="done", turns=1, checked="yes", summary=(
+                    f'Searched the site for "{text}": the window now says "{one_line(title)[:120]}".')), shot
+            if self.stopping() or time.monotonic() >= end:
+                break
+            sent_at = time.monotonic()
+        return told(f'it put "{text}" into the site\'s search box and {how}. The page\'s address does not show '
+                    "the results of that search (yet).")
+
     def _one_of_many(self, e: Element, shot: Shot) -> bool:
         """Do other controls of the window have this one's name (the "Remove" of every row)? Not when this one alone
         came up with the last step: the "Delete" of the question about it, over the page's own."""
@@ -1068,9 +1193,32 @@ class ScreenWorker:
             log.info("screen job: a control of a web page is covered, or the page did not say; not clicked")
             return ActionResult(False, error="failed", detail=COVERED)
         there = _with(shot, thing)
+        # The safety gate judges THIS thing (its own name and kind), as it does for any control that is pressed by
+        # its number, and asks here. The real click below is judged once more by what the look's list has under
+        # the pointer, and on a page that moved since the look that is another control: a "Remove" that slid to
+        # where "Edit" stood was clicked with no question (second review, 31 Dec 2026).
+        stop = await self._guard_thing(there, thing, "type" if typing else "click", value if typing else "")
+        if stop is not None:
+            return stop
         if typing:
             return await self._type_into(there, thing, value, real=True, at=spot)
         return await self._by_hand(there, *spot)
+
+    async def _guard_thing(self, shot: Shot, thing: Element, verb: str, text: str = "") -> ActionResult | None:
+        """The executor's own checks for a step on this very control (the mode, the gate, its question): None = go
+        ahead. A check that cannot be made refuses the step."""
+        guard = getattr(self.executor, "guard", None)
+        if guard is None:
+            log.warning("the executor has no guard; a step on a web page was refused")
+            return ActionResult(False, error="denied", detail=UNCHECKED)
+        probe = Command(verb, raw=f"{verb} #{thing.n}", n=thing.n, text=text)
+        try:
+            return await guard(probe, self._ctx(shot), thing)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("the safety check for a step on a web page failed; the step was refused")
+            return ActionResult(False, error="denied", detail=UNCHECKED)
 
     async def _ask_page(self, shot: Shot, thing: Element, judged: Any) -> ActionResult | None:
         """The question ``web_safe`` adds before a press on a web page; None: go on (the user said yes, or their yes
@@ -1121,14 +1269,10 @@ class ScreenWorker:
         return await self._ask_page(shot, thing, judged) if self._page_asks(judged) else None
 
     def _page_asks(self, judged: Any) -> bool:
-        """Is this press on a web page asked about? With the user's own "Allow everything", a press that only
-        changes the page (or that Voxling cannot place) is not: money, sending, deleting, an account, consent and
-        downloads are asked about under that setting too, as everywhere."""
-        if not judged.asks:
-            return False
-        from ..core import allow_all
-
-        return not (judged.cls in page_view.ASKS_UNNAMED and allow_all.active(self.settings))
+        """Is this press on a web page asked about by the worker itself? Only where the control's own words name a
+        risk (``page_view.ASKS``): money, sending, deleting, an account, consent, a download. Those are asked
+        about under "Allow everything" too, as everywhere."""
+        return bool(judged.asks)
 
     def _asks_on_page(self, shot: Shot, e: Element) -> bool:
         """Is a press of this control one that a web page's rule asks about (by its own words and kind)?"""
@@ -1136,9 +1280,10 @@ class ScreenWorker:
         if page is None or self.pages is None or not page.holds(e):
             return False
         try:
-            return self._page_asks(self.pages.judge(page, e, deep=False, job_words=self._job_words))
+            judged = self.pages.judge(page, e, deep=False, job_words=self._job_words)
         except Exception:  # noqa: BLE001 - not judged: left to the screen model, which has the gate
             return True
+        return bool(judged.asks or judged.careful)
 
     async def _scroll_page(self, shot: Shot, direction: str, args: dict) -> tuple[ActionResult, str] | None:
         """A scroll of a web page in ONE step, by the page's own scroll position, however far it goes (the wheel
@@ -1281,12 +1426,16 @@ class ScreenWorker:
                 # An Enter that was asked for with the text is pressed after the page had its moment (``_typed``).
                 text = str(args.get("text") or "")
                 box = _focused_field(shot)
-                if text and box is not None and shot.page is not None and self.pages is not None \
-                        and shot.page.holds(box) and self.pages.judge(shot.page, box, text, False).secret:
+                no = self._secret_has_keys(shot) if text else ""
+                if no:
+                    return ActionResult(False, error="failed", detail=no), ""
+                page = getattr(shot, "page", None)
+                if text and box is not None and page is not None and self.pages is not None \
+                        and page.holds(box) and self.pages.judge(page, box, text, False).secret:
                     return ActionResult(False, error="failed", detail=SECRET_FIELD), ""
                 r = await self.run_command(f"type {_quote(text)}", shot) if text else ActionResult(True, via="noop")
                 if r.ok and args.get("press_enter") and not text:
-                    r = await self.run_command("press enter", shot)
+                    r = await self._enter(shot)
                 return r, ""
             if n in ("press_key", "key_down", "key_up", "hotkey"):
                 # The computer-use model sends "key" or "keys" (a list, or "shift+a") for any of the four: a
@@ -1295,13 +1444,17 @@ class ScreenWorker:
                 names = [_key_name(k) for k in keys if k]
                 if not names:
                     return ActionResult(False, error="bad_command", detail="No key given."), ""
-                if n != "key_up" and _puts_text(names) and self._secret_has_keys(shot):
+                no = self._secret_has_keys(shot) if n != "key_up" and _puts_text(names) else ""
+                if no:
                     # A digit at a time, or a paste, is typing too.
-                    return ActionResult(False, error="failed", detail=SECRET_FIELD), ""
-                if n == "key_down":
-                    return await self.run_command("hold " + "+".join(names), shot), ""
+                    return ActionResult(False, error="failed", detail=no), ""
                 if n == "key_up":
                     return await self.run_command("release " + "+".join(names), shot), ""
+                stop = await self._ask_keys(shot, names)
+                if stop is not None:
+                    return stop, ""
+                if n == "key_down":
+                    return await self.run_command("hold " + "+".join(names), shot), ""
                 return await self.run_command("press " + "+".join(names), shot), ""
             if n == "scroll":
                 d = str(args.get("direction") or "down")
@@ -1324,15 +1477,77 @@ class ScreenWorker:
         except (KeyError, TypeError, ValueError) as exc:
             return ActionResult(False, error="bad_command", detail=f"{n} needs {exc}"), ""
 
-    def _secret_has_keys(self, shot: Shot) -> bool:
-        """Is the keyboard in a field of a web page that is for a password, a code or a card?"""
-        box, page = shot.focus, shot.page
-        if box is None or page is None or self.pages is None or box.role not in (*_FIELDS, "combobox") \
-                or not page.holds(box):
-            return False
+    def _secret_has_keys(self, shot: Shot) -> str:
+        """Why nothing is typed on this web page now ("": it may be): the keyboard is in a field for a password, a
+        code or a card (named for one, or a protected box: the control with the keyboard itself is asked, also
+        where the list leaves such a box out); or where the keyboard is cannot be told, and such a field is among
+        what the page shows. With the keyboard seen in an ordinary field, or on a page that shows no such field,
+        typing goes on to the checks it always had."""
+        page = getattr(shot, "page", None)
+        if page is None or self.pages is None:
+            return ""
         from ..skills import web_safe
 
-        return bool(web_safe.secret_field(box.name, str(box.automation_id or "")))
+        box = getattr(shot, "focus", None)
+        try:
+            if box is None:
+                return SECRET_NEAR if page_view.secret_in_view(page) else ""
+            if box.role not in (*_FIELDS, "combobox") or not page.holds(box):
+                return ""
+            return SECRET_FIELD if box.secure or web_safe.secret_field(box.name, str(box.automation_id or "")) else ""
+        except Exception:  # noqa: BLE001 - not told: the checks every step has stand
+            return ""
+
+    async def _enter(self, shot: Shot) -> ActionResult:
+        """Enter, as a model asked for it: on a web page judged as the press it stands for (``_ask_keys``)."""
+        stop = await self._ask_keys(shot, ["enter"])
+        return stop if stop is not None else await self.run_command("press enter", shot)
+
+    async def _ask_keys(self, shot: Shot, names: list[str]) -> ActionResult | None:
+        """Enter or Space on a web page is a press: of the button, link or box that has the keyboard, or (Enter in
+        a field) of a button of the field's own form. It is judged as the click it stands for: the same added
+        question where that control's own words name a risk, and the gate on the control itself (second review,
+        31 Dec 2026: Enter on a focused "Download" and Enter in a filled form went with no question where a
+        click on the same button asked). None: go on (no page, the keyboard is not seen in one of its things, the
+        keys are others, the site's own search box, or nothing there asks)."""
+        page, box = getattr(shot, "page", None), getattr(shot, "focus", None)
+        if page is None or self.pages is None or box is None or not page.holds(box):
+            return None
+        keys = [k for name in names for k in str(name).lower().split("+") if k]
+        held = [k for k in keys if k in _HELD_KEYS]
+        rest = [k for k in keys if k not in _HELD_KEYS]
+        if rest not in (["enter"], ["space"]) or (held and (rest == ["space"] or set(held) & {"alt", "win", "cmd", "meta"})):
+            return None
+        from ..skills import web_safe
+
+        thing = page.item(box) or box
+        try:
+            if box.role in page_view.CLICKED and box.role != "combobox":
+                if rest == ["space"] and box.role == "link":
+                    return None  # (Space scrolls there)
+                targets = [thing]
+            elif rest == ["enter"] and box.role in (*_FIELDS, "combobox") \
+                    and not web_safe.search_field(box.name, str(box.automation_id or ""), page_view.address(page)):
+                with self._timed("look"):
+                    targets = await asyncio.to_thread(self.pages.senders, page, thing)
+            else:
+                return None
+            ctx = self._ctx(shot)
+            for target in targets:
+                with self._timed("look"):
+                    judged = await asyncio.to_thread(self.pages.judge, page, target, None, True, self._job_words)
+                if not self._page_asks(judged) and not self._gate_asks(ctx, target):
+                    continue
+                if self._page_asks(judged):
+                    stop = await self._ask_page(shot, target, judged)
+                    if stop is not None:
+                        return stop
+                return await self._guard_thing(_with(shot, target), target, "click")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - not judged: the key keeps every check it had
+            log.info("screen job: a key on a web page could not be judged as a press", exc_info=True)
+        return None
 
     async def _by_hand(self, shot: Shot, x: Any, y: Any) -> ActionResult:
         """A left click with the real mouse, through the same gate and questions as any step."""
@@ -1453,6 +1668,12 @@ class ScreenWorker:
         if a.name not in (CONTROL, *_CLICKS) or not seen.name or seen.secure or self.hand.down \
                 or _the_one(seen, shot) is None:  # a "Remove" in every row: which row it is now can't be told
             return shot, None
+        page = getattr(shot, "page", None)
+        if page is not None and self.pages is not None and page.holds(seen):
+            # A thing of a web page that is gone was drawn anew, and a page draws its rows anew with other content:
+            # the one "Remove" the window lists now may be another row's (second review, 31 Dec 2026). Never found
+            # again by its name: the window is looked at again, and the model chooses from what is there.
+            return await self._look(), None
         now = await self._look()
         self._came_up(shot, now)
         if shot.window is None or now.window is None or shot.window.hwnd != now.window.hwnd or self._dialog_up():
@@ -1788,7 +2009,7 @@ class ScreenWorker:
             if not enter:
                 return now, "", None, ""
             began = time.monotonic()
-            r = await self.run_command("press enter", now)
+            r = await self._enter(now)
             if not r.ok:
                 return now, f" The text was typed, but Enter after it did not work ({r.detail or r.error}).", r, "look"
             return await self._own(now, began), " Enter was pressed after it.", None, ""
@@ -1812,7 +2033,7 @@ class ScreenWorker:
         entered = False
         if enter and not took and state != "chip":
             began = time.monotonic()
-            r = await self.run_command("press enter", now)
+            r = await self._enter(now)
             if r.error in _ENDS:
                 return now, "", r, "look"
             if r.ok:
@@ -1953,6 +2174,10 @@ class ScreenWorker:
             if self.clock() - started - theirs > self.max_seconds:
                 return WorkerOutcome(state="failed", turns=turn_no, ended="gave_up",
                                      summary="The screen job took too long, so Voxling stopped it before it was done.")
+            if turn_no == 1:
+                found, shot = await self._site_search(job, shot, history)
+                if found is not None:
+                    return found
             controls, ids = self.controls(shot)
             zoomed, zoom = zoom, None
             notes = []
@@ -2382,6 +2607,9 @@ MOVED_AWAY = ("Not clicked: the page moved, and that control is out of view now.
 INSIDE = ("Not clicked: another control lies inside that one wherever Voxling could click it (a button in a card that "
           "is one link), and the click would press that other one. Press the inner control itself, or look at the "
           "picture.")
+SECRET_NEAR = ("Voxling cannot tell where the keyboard is, and this page shows a field for a password, a code or a "
+               "card: nothing is typed until the keyboard is seen in an ordinary field. Click into the field you "
+               "mean first; a password, a code or a card number the user types themself.")
 SECRET_FIELD = ("Not typed: that field is for a password, a code, or a card, account or identity number, and Voxling "
                 "never types one. Finish with success false and say that the user has to type it themself.")
 PAGE_SCREENS = 30.0  # the most screens one scroll of a web page goes
@@ -2587,6 +2815,17 @@ def _drawing(e: Element | None, shot: Shot) -> bool:
         and e.rect[2] * e.rect[3] >= BIG_SHARE * shot.frame.width * shot.frame.height
 
 
+def _listed(shot: Shot, page: Any, thing: Element) -> Element:
+    """The window's own control for a thing of the page, where its list has one (that is what a step through the
+    app acts on, as it always did); else the page's thing itself."""
+    for e in (shot.table.elements if shot.table is not None else ()):
+        if e.role == thing.role:
+            same = page.item(e)
+            if same is not None and same.n == thing.n:
+                return e
+    return thing
+
+
 def _same_box(a: Element, b: Element) -> bool:
     """Is this the same text box, read twice (once from the list of controls, once as the one with the keyboard)?"""
     return _field_key(a) == _field_key(b) or (a.role in _FIELDS and b.role in _FIELDS and _inside(a.rect, b.rect)
@@ -2689,16 +2928,27 @@ _HELD_KEYS = frozenset({"ctrl", "control", "alt", "win", "shift", "cmd", "meta"}
 
 
 def _puts_text(names: list[str]) -> bool:
-    """Do these keys put a character into a field (a letter, a digit, a space), or paste one (Ctrl+V, Shift+Insert)?
-    Enter, Tab, the arrows and a shortcut with Ctrl or Alt do not."""
+    """Do these keys put a character into a field (a letter, a digit, a space, a sign by its name), or text that
+    was there before: a paste (Ctrl+V, Shift+Insert, Win+V: the clipboard's history), or what Ctrl+Z and Ctrl+Y
+    bring back? Enter, Tab, the arrows and any other shortcut with Ctrl or Alt do not."""
     keys = [k for name in names for k in str(name).lower().split("+") if k]
+    if any(str(name).strip() == "+" or str(name).endswith("++") for name in names):
+        keys.append("plus")  # ("+" by itself, or "shift++": the sign is lost where the keys are split at it)
     held = {k for k in keys if k in _HELD_KEYS}
     rest = [k for k in keys if k not in _HELD_KEYS]
-    if (held & {"ctrl", "control"} and "v" in rest) or ("shift" in held and "insert" in rest):
+    if (held & {"ctrl", "control"} and set(rest) & {"v", "y", "z"}) or ("shift" in held and "insert" in rest) \
+            or (held & {"win", "cmd", "meta"} and "v" in rest):
         return True
     if held - {"shift"}:
         return False
-    return any(len(k) == 1 or k == "space" or (k.startswith("num") and k[-1:].isdigit()) for k in rest)
+    return any(len(k) == 1 or k in _SIGN_KEYS or (k.startswith("num") and k[-1:].isdigit()) for k in rest)
+
+
+# Keys that put a sign into a field, by the names a model gives them.
+_SIGN_KEYS = frozenset(
+    "space period dot fullstop minus hyphen dash comma plus slash backslash semicolon colon equals equal apostrophe "
+    "quote underscore at hash asterisk add subtract decimal multiply divide tilde grave backtick bracketleft "
+    "bracketright numpad_add numpad_subtract numpad_decimal oem_period oem_comma oem_minus oem_plus".split())
 
 
 def _key_name(key: Any) -> str:

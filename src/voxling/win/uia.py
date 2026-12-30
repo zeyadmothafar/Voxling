@@ -1426,8 +1426,8 @@ class UIAElements:
                strict: bool = False) -> bool:
         """Is ``element`` what UI Automation finds at screen point ``(x, y)``: the element itself, or something
         inside it? ``strict``: something inside it that a click presses by itself (a button in a card that is one
-        link) is not the element: a click there would press that other control. Unless it has the element's own
-        name: the link inside a menu's item is that item.
+        link) is not the element: a click there would press that other control. So is anything inside it that
+        says it takes a press of its own, whatever its kind and whatever it is called.
 
         For a click that is sent to a place: it must land on the control and on nothing else. Something else there
         (a menu, a card or a dialog over the control, another window) is ``False``, and so is whatever cannot be
@@ -3601,16 +3601,28 @@ class UIAElements:
                     return False
                 if ctx.auto.CompareElements(cursor, ref.el):
                     return True
-                if strict and _ROLE_BY_TYPE.get(cursor.CurrentControlType, "") in PRESSED_INSIDE:
-                    # Another control lies at the point, inside this one: the click would press it. (One with the
-                    # very same words is the same thing to the user: the link inside a menu's item.)
-                    inner = _WS.sub(" ", "".join(c for c in str(cursor.CurrentName or "")
-                                                 if c not in _INVISIBLE_MARKS)).strip()
-                    if not ref.name or inner[:NAME_MAX] != ref.name:
-                        return False
+                if strict and (_ROLE_BY_TYPE.get(cursor.CurrentControlType, "") in PRESSED_INSIDE
+                               or UIAElements._presses_itself(ctx, cursor)):
+                    # Another control lies at the point, inside this one: the click would press it, whatever it is
+                    # called and whatever kind it says it is. Only the element itself is the element (second
+                    # review, 31 Dec 2026: a button in a card with the card's own name was pressed, and so was an
+                    # inner group or picture that takes a press of its own).
+                    return False
                 cursor = walker.GetParentElement(cursor)
         except (ctx.COMError, OSError, ValueError):
             return False
+        return False
+
+    @staticmethod
+    def _presses_itself(ctx: _Ctx, el: Any) -> bool:
+        """Does this element say it takes a press of its own (it can be invoked, toggled or opened), whatever kind
+        it is? Words and pictures inside a link say no: a click on them is the link's."""
+        for name in ("IsInvokePatternAvailable", "IsTogglePatternAvailable", "IsExpandCollapsePatternAvailable"):
+            try:
+                if bool(el.GetCurrentPropertyValue(ctx.pid[name])):
+                    return True
+            except (ctx.COMError, OSError, ValueError, KeyError):
+                continue
         return False
 
     @staticmethod

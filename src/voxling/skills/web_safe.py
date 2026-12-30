@@ -1007,7 +1007,13 @@ _SECRET_WORDS = _inside(
     "antwoord op beveiligingsvraag", "beveiligingsvraag", "vervaldatum", "herstelcode", "bsn",
     "burgerservicenummer", "mm jj", "activatiecode", "controlecode", "smscode", "geldig tot", "paspoortnummer",
     "rijbewijs", "rijbewijsnummer", "cuenta bancaria", "pasaporte", "permis de conduire", "passeport",
-    "valable jusqu", "válido hasta", "caducidad")
+    "valable jusqu", "válido hasta", "caducidad",
+    # (Second review, 31 Dec 2026: the name on a card stands beside its number, and is asked for with it.)
+    "cardholder", "kaarthouder", "naam op kaart", "naam op de kaart", "karteninhaber", "حامل البطاقة",
+    "titular de la tarjeta", "titulaire de la carte")
+# A field whose WHOLE name is the bare word for a number: beside a card's or an account's other fields that is the
+# number itself, and nothing here says it is not ("Number of guests" and "Phone number" say what they are).
+_BARE_NUMBER = frozenset({"number", "nummer", "numero", "número", "numéro", "رقم", "الرقم"})
 # What a field's id says, where its label says nothing: one of its words, or two of them as one ("cc-number",
 # "cardExpiry", "exp-month", "securityAnswer2", "user_pass", "nationalId").
 _SECRET_IDS = frozenset(
@@ -1015,7 +1021,8 @@ _SECRET_IDS = frozenset(
     "totp otp pin password passwd pwd pass userpass passphrase passkey secret token tan securityanswer securitycode "
     "securitynumber verificationcode code accountnumber acctnumber accountno acctno routing routingnumber sortcode "
     "nationalid nationalinsurance passport passportnumber mnemonic seed seedphrase recoverykey recoverycode "
-    "privatekey apikey twofactor mfa smscode digit digits".split())
+    "privatekey apikey twofactor mfa smscode digit digits creditcard debitcard cardholder pan acct".split())
+_TWO_FA = re.compile(r"(?<![a-z0-9])2fa(?![a-z])|two_?fa(?![a-z])")  # (an id's words are read without its digits)
 _OPEN_CODE_IDS = frozenset("postal zip post promo coupon discount voucher country area referral product".split())
 # A field that takes a code somebody was sent: a short number is never typed into one.
 _CODE_FIELD = _inside("code", "digit", "digits", "sms", "text message", "authenticator", "verify", "verification",
@@ -1147,11 +1154,16 @@ def secret_field(name: Any, automation_id: Any = "") -> bool:
         if len(word) > 5 and word.endswith(("code", "wachtwoord", "passwort", "password", "kennwort")):
             return True
         if len(word) > 8 and word.endswith(("kontonummer", "rekeningnummer", "kaartnummer", "kartennummer",
-                                            "paspoortnummer", "rijbewijsnummer", "ausweisnummer")):
+                                            "paspoortnummer", "rijbewijsnummer", "ausweisnummer", "cardnummer",
+                                            "pasnummer")):
             return True
+    if label.strip(" :*.") in _BARE_NUMBER:
+        return True
     ident = str(automation_id or "")
     low = _id_words(ident)
     if low & _SECRET_IDS and not (low & _OPEN_CODE_IDS and not low & (_SECRET_IDS - {"code"})):
+        return True
+    if _TWO_FA.search(ident.lower()):
         return True
     try:
         from voxling.win.uia import looks_secret

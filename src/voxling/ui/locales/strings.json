@@ -430,7 +430,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:1099, src/voxling/brain/executor.py:1117, src/voxling/brain/executor.py:1225, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:117, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:1099, src/voxling/brain/executor.py:1117, src/voxling/brain/executor.py:1225, src/voxling/brain/loop.py:397, src/voxling/brain/loop.py:548, src/voxling/brain/loop.py:581, src/voxling/brain/loop.py:695, src/voxling/brain/loop.py:773, src/voxling/brain/screen_worker.py:118, src/voxling/brain/workflows.py:1276, src/voxling/brain/workflows.py:1245, src/voxling/brain/workflows.py:1246, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -2212,12 +2212,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/voxling/brain/screen_worker.py:118",
+    "where": "src/voxling/brain/screen_worker.py:119",
     "note": "a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:938",
+    "where": "src/voxling/brain/screen_worker.py:1063",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -8258,7 +8258,7 @@
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:2376, src/voxling/skills/web_act.py:2544, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
+    "where": "src/voxling/skills/web_act.py:2378, src/voxling/skills/web_act.py:2546, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
   },
   {
     "text": "Voxling found nothing like that on the page.",

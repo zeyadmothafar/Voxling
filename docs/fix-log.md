@@ -148,6 +148,49 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The second review (31 Dec 2026): seven of the twelve closed, five partly, eight defects; and the site search as one
+  flow.** Each trigger of the review is a test in `tests/test_screen_web.py`. Two rules measured every change: nothing
+  may run with no question that asked in 0.6.9, and nothing may ask where 0.6.9 asked nothing on an ordinary page.
+  - *The gate's question was lost on a page that moved (high).* The real click is judged by what the last look had
+    under the pointer. With the page one row further down that was the harmless control below, so a button named with
+    a gate word that the page rule has no class for (a word for "remove" in Arabic, "Annuler l'événement") was clicked
+    with no question. Now the gate is put to the very control before the click (`_guard_thing`: its own name and
+    kind, as a press by a control's number always was). Tested with every word of the gate's own table in every
+    language it has, by the window's list and by the page's.
+  - *Questions that 0.6.9 never asked.* The worker now adds a question only where the control's OWN words name a risk
+    (`page_view.ASKS`: pay, send, delete, account, terms, download; `_own_risk`). The classes "changes the page",
+    "cannot place", "a button in a form that holds something" add none: they only keep the quick step from making that
+    press by itself (`page_view.CAREFUL`). A filter's "Apply" is no account, "Clear all" and "Reset" delete nothing
+    unless their form holds something typed, "Add to basket" is no payment. The review's table is a test: thirty
+    presses, four ways of pressing, named by the job and not: no question on any.
+    What cannot be done as the decision asked: "the form's default button" cannot be told from what a browser gives
+    (it marks no button as the one Enter presses), so "send" is asked by the button's own words ("Send", "Submit",
+    "Post"), and for Enter in a field by the buttons of that field's own form.
+  - *The site search took 47 s, four replies and two questions.* It is one flow now (`_site_search`), for a job that
+    asks only that, in five languages: the page's one search box in view, the words once through the same checks as
+    any step, the box found again by what it is and where it stands and READ (a real page puts another element there
+    as it takes the words, and the app then reports a failure although they landed), once more only when it does not
+    hold them, Enter where the keyboard is seen in the box and else the search's own button, and the end from the
+    page's address (another address that carries the words). No screen model and no decision model; what it cannot
+    do or cannot see done goes on with the models, who are told what was done. Not measured on a real page by me.
+  - *A press landing inside a link.* The hit test no longer lets an inner control pass for having the link's name, and
+    anything inside that says it can be invoked, toggled or opened counts, whatever its kind
+    (`uia._presses_itself`). Only a real browser can say how often a page marks an inner thing so: where it does, the
+    press is refused and the model is told to press the inner control. A menu's item that holds a link of its own name
+    is now pressed by that link.
+  - *A stale control pressed again by its name.* For a thing of a web page that is gone, the window is looked at again
+    and the model chooses; nothing is redone by name (`_find_again`).
+  - *Secrets.* The control with the keyboard is asked itself (a protected box used to be dropped before the check);
+    Win+V, Ctrl+Y, Ctrl+Z and signs by their names are typing; "Kaarthouder", "Creditcardnummer", a field whose whole
+    name is "Number" in five languages, and the ids `credit-card`, `pan`, `acct`, `2fa` are known. With the keyboard
+    nowhere known, typing is refused only on a page that shows such a field (named for a secret and in view, or a
+    protected box, whose place the reading never gives).
+  - *Enter and Space.* On a control that has the keyboard they are judged as the click they stand for; Enter in a field
+    by the risk-named buttons of the field's own form. The site's own search box is exempt.
+  - *The gate's question names the control* ("Click ..."), since it is asked on the control and not on the mouse button.
+  - *The full suite's six failures* (a stand-in look with no `page`, a worker made with `__new__`): fixed with the
+    speed step; now also a worker made by hand has `pages = None` by its class, and a look without `page` or `focus`
+    goes the 0.6.9 way in every new check. A test holds both.
 - **The first speed step (31 Dec 2026), from the real runs of the measure.** What the runs said: a one-press job took 12
   to 20 s on 0.6.9 and no less with the page's structure; every reply of the screen model is 6 to 9 s, a model's look at
   the pictures at the end 2 to 10 s, and the quick step (the decision model, about 1 s) took 2 jobs of 7. Why it took so

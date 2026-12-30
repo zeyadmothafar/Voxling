@@ -396,9 +396,10 @@ class Fake:
     def on_top(self, item: Any, x: int, y: int) -> bool:
         if item.ref.covered:
             return False
-        inner = [t for t in self.page.things if t is not item.ref and t.role in PRESSED_INSIDE and self._shows(t)
+        inner = [t for t in self.page.things if t is not item.ref and self._shows(t)
+                 and (t.role in PRESSED_INSIDE or set(t.how or ()) & {"invoke", "toggle", "expand"})
                  and self._rect(t)[0] <= x < self._rect(t)[0] + t.w and self._rect(t)[1] <= y < self._rect(t)[1] + t.h
-                 and t.w * t.h < item.ref.w * item.ref.h and t.name != item.ref.name]
+                 and t.w * t.h < item.ref.w * item.ref.h]
         return not inner  # another control inside this one at the point: a click there presses that one
 
     def focus_role(self, hwnd: int) -> str:

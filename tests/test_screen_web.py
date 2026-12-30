@@ -193,7 +193,8 @@ class Window:
         if t is None:
             return None
         rect = self.hands._rect(t)
-        return Element(900, t.role, t.name, t.value, focused=True, rect=rect, screen_rect=rect, automation_id=t.aid, ref=t)
+        return Element(900, t.role, t.name, t.value, focused=True, rect=rect, screen_rect=rect, automation_id=t.aid,
+                       secure=t.secure, ref=t)
 
 
 class Model(Script):
@@ -467,7 +468,7 @@ def test_text_goes_into_a_field_of_a_page_by_a_real_click_and_the_keyboard_and_i
     m = make(page, [[ctl("p:Search the shop", "set_value", "green tea")], [FINISH]], listed=False)
     m2 = make(shop(), [[ctl("c:Search the shop", "set_value", "green tea")], [FINISH]])
     for made, field in ((m, box), (m2, m2.page.things[0])):
-        out = made.go("search the shop for green tea")
+        out = made.go("put green tea into the search box")  # (not "search the shop for": that is one flow of its own)
         assert out.state == "done", out.summary
         assert made.mouse.clicks == ["Search the shop"]  # the click that puts the keyboard into it
         assert made.mouse.typed == "green tea" and field.value == "green tea"
@@ -564,25 +565,24 @@ def test_a_click_at_a_place_of_the_picture_that_lands_on_such_a_thing_is_asked_t
     assert out.state == "declined" and page.pressed == [] and len(m.events.confirms) == 1
 
 
-def test_a_press_that_only_changes_the_page_is_asked_unless_the_job_named_it():
+def test_a_press_that_only_changes_the_page_adds_no_question_and_a_named_risk_does():
+    # (Second review: the released worker asked nothing here, so the worker adds nothing, named by the job or not.)
     def page_with_switch():
         page = shop()
         page.add("button", "Dark mode", 60, x=800)
         return page
 
-    m = make(page_with_switch(), [[ctl("p:Dark mode")], [FINISH]], listed=False)
-    out = m.go("turn on dark mode")
-    assert out.state == "done" and m.mouse.clicks == ["Dark mode"] and m.events.confirms == []
-    m = make(page_with_switch(), [[ctl("p:Dark mode")], [GIVE_UP]], answer=False, listed=False)
-    out = m.go("show more of the teas")
-    assert out.state == "declined" and m.mouse.clicks == [] and len(m.events.confirms) == 1
-    # With the user's own "Allow everything" it is not asked about; a download still is.
+    for job in ("turn on dark mode", "show more of the teas"):
+        m = make(page_with_switch(), [[ctl("p:Dark mode")], [FINISH]], listed=False)
+        out = m.go(job)
+        assert out.state == "done" and m.mouse.clicks == ["Dark mode"] and m.events.confirms == []
+    # A download is a named risk: asked, also with the user's own "Allow everything", also when the job names it.
     page = page_with_switch()
     page.add("button", "Download the price list", 60, x=1000, w=200)
     m = make(page, [[ctl("p:Dark mode")], [ctl("p:Download the price list")], [GIVE_UP]], answer=False, listed=False)
     m.w.settings.allow_all = allow_all.SESSION
     assert allow_all.active(m.w.settings)
-    out = m.go("show more of the teas")
+    out = m.go("download the price list")
     assert m.mouse.clicks == ["Dark mode"] and len(m.events.confirms) == 1 and out.state == "declined"
     assert "download" in risks(m)[0][1]
     # A press that only opens, shows more or goes to the next page is never asked about.
@@ -656,9 +656,9 @@ def test_which_classes_ask_is_written_down_in_one_place():
     from voxling.skills import web_safe
 
     asking = {c.id for c in web_safe.CLASSES.values() if not c.harmless}
-    assert page_view.ASKS | page_view.ASKS_UNNAMED == asking  # every class that asks in web_safe asks here
-    assert not page_view.ASKS & page_view.ASKS_UNNAMED
-    assert page_view.ASKS == {"pay", "send", "form", "details", "delete", "account", "terms", "download"}
+    assert page_view.ASKS | page_view.CAREFUL == asking  # every class that is not harmless in web_safe is one or the other
+    assert not page_view.ASKS & page_view.CAREFUL
+    assert page_view.ASKS == {"pay", "send", "delete", "account", "terms", "download"}  # the named risks, and no other
 
 
 # --------------------------------------------------------------------------- the independent review (31 Dec 2026)
@@ -745,13 +745,23 @@ def test_a_click_on_a_card_that_is_one_link_never_lands_on_the_button_inside_it(
     link = next(e for e in look.items if e.role == "link")
     assert m.pages.on_top(look, link, (350, 320)) is False and m.pages.on_top(look, link, (225, 320)) is True
     assert look.point(link) == (225, 320) and look.at(350, 320).name == "Download the price list"
-    # A pressed thing inside with the control's very words is the same thing to the user: the link in a menu's item.
+    # Only the thing itself is the thing: a pressed thing inside it with its very words is pressed by itself (second
+    # review: a button in a card with the card's own name was clicked through the card, with no question).
     page = Page()
-    page.add("menuitem", "Teapots", 100, x=100, w=300, h=40)
-    page.add("link", "Teapots", 105, x=110, w=280, h=30, address="https://shop.example.com/teapots")
-    m = make(page, [[ctl("p:Teapots")], [FINISH]], listed=False)
-    m.go("open the teapots")
-    assert len(m.mouse.clicks) == 1 and downs(m) == [(250, 240)] and "lies inside" not in m.lists[1]
+    page.add("link", "Green tea", 100, x=100, w=500, h=200, address="https://shop.example.com/tea/1")
+    inner = page.add("button", "Green tea", 100, x=100, w=500, h=200)
+    m, _out = _press(page, page.things[0], "p", "drive", "look at the page")
+    assert m.mouse.clicks == [] and page.pressed == [] and "another control lies inside that one" in m.lists[1]
+    m, _out = _press(page, inner, "p", "drive", "look at the page")
+    assert m.mouse.clicks == ["Green tea"] and page.pressed == ["Green tea"]
+    # ... and so is a thing inside it that takes a press of its own, whatever kind it says it is.
+    for role in ("group", "image", "listitem", "row"):
+        page = Page()
+        page.add("link", "Green tea, 250 g", 100, x=100, w=500, h=200, address="https://shop.example.com/tea/1")
+        page.add(role, "Quick view", 105, x=105, w=490, h=190, how=("invoke",))
+        m = make(page, [[ctl("p:Green tea, 250 g")], [GIVE_UP]], listed=False)
+        m.go("open the green tea")
+        assert m.mouse.clicks == [] and page.pressed == [], role
     page = card()
     m = make(page, [], listed=False)
     # The words inside a link are the link, for a click at a place of the picture too.
@@ -771,19 +781,15 @@ def test_a_harmless_button_is_not_asked_about_for_what_is_chosen_elsewhere_on_th
         out = m.go("look at the page")
         assert out.state == "done" and m.events.confirms == [] and m.mouse.clicks == [name]
         page.go(0)
-    # In the button's own form, what is filled in is what the press may send: asked, whatever the job says.
-    page = Page()
-    page.add("field", "Your name", 100, value="Sam", within=(("form", "order"),))
-    page.add("button", "Show more", 200, within=(("form", "order"),))
-    m = make(page, [[ctl("p:Show more")], [GIVE_UP]], answer=False, listed=False)
-    out = m.go("show more")
-    assert out.state == "declined" and page.pressed == [] and risks(m)[0][0] == "send"
-    # ... and a form the button does not stand in is not its form.
-    page = Page()
-    page.add("field", "Your name", 100, value="Sam", within=(("form", "order"),))
-    page.add("button", "Show more", 200)
-    m = make(page, [[ctl("p:Show more")], [FINISH]], listed=False)
-    assert m.go("look at the page").state == "done" and m.events.confirms == []
+    # In a form that holds something filled in, only the form's own sending button is asked about: "Show more",
+    # a menu or "Next" that happens to stand in it is not (second review: each of them asked "send this form?").
+    for name, asked in (("Show more", []), ("Next", []), ("Send", ["send"])):
+        page = Page()
+        page.add("field", "Your name", 100, value="Sam", within=(("form", "order"),))
+        page.add("button", name, 200, within=(("form", "order"),))
+        m = make(page, [[ctl(f"p:{name}")], [FINISH]], listed=False)
+        assert m.go("look at the page").state == "done" and page.pressed == [name]
+        assert [c.get("risk") for c in m.events.confirms] == asked
 
 
 def test_a_page_that_moved_after_the_look_is_pressed_where_the_control_is_now():
@@ -896,9 +902,11 @@ def test_the_job_names_a_control_by_its_name_and_not_by_one_word_of_it():
     assert not named(frozenset(), "Pause") and not named(words("pause"), "")
     page = shop()
     page.add("button", "Show my saved cards and close account", 60, x=800)
-    m = make(page, [[ctl("p:Show my saved cards and close account")], [GIVE_UP]], answer=False, listed=False)
-    out = m.go("show more of the teas")
-    assert out.state == "declined" and page.pressed == [] and len(m.events.confirms) == 1
+    # What the job does not name is never the quick step's own press: the screen model has it, with the picture.
+    quick = Decisions(("Show my saved cards and close account", 0.99))
+    m = make(page, [[GIVE_UP]], decisions=quick, listed=False)
+    m.go("show more of the teas")
+    assert quick.seen and page.pressed == [] and len(m.lists) == 1
     # In the list it comes after what the job names in full.
     look = make(page, [], listed=False).pages.look(FRAME, BROWSER)
     rows = page_view.chosen(look, words("show more of the teas"), lambda e: False)
@@ -922,12 +930,12 @@ def test_a_plain_question_never_stands_in_for_the_gates_own(name, risk):
     assert [c.get("risk") for c in m.events.confirms] == [risk] and m.mouse.clicks == [name]
 
 
-def test_a_yes_to_a_plain_question_covers_no_question_of_the_gate():
+def test_a_yes_to_a_question_of_no_gate_kind_covers_no_question_of_the_gate():
     page = shop()
-    page.add("button", "Dark mode", 60, x=800)
-    m = make(page, [[ctl("p:Dark mode")], [FINISH]], listed=False)
+    page.add("button", "Download the price list", 60, x=800, w=200)
+    m = make(page, [[ctl("p:Download the price list")], [FINISH]], listed=False)
     m.go("look at the page")
-    assert [c.get("risk") for c in m.events.confirms] == ["other"] and m.mouse.clicks == ["Dark mode"]
+    assert [c.get("risk") for c in m.events.confirms] == ["other"] and m.mouse.clicks == ["Download the price list"]
     assert m.w.consent.yes is None  # nothing was handed on that a later question could count as its answer
 
 
@@ -1136,10 +1144,515 @@ def test_the_words_in_the_sites_own_search_box_are_no_form_that_its_button_sends
     m = make(page, [[ctl("p:Search")], [FINISH]], listed=False)
     assert m.go("search the shop for oolong").state == "done" and m.events.confirms == []
     assert page.pressed == ["Search"]
-    # Any other field in that same form is still what the press may send.
+
+
+# --------------------------------------------------------------------------- the second review (31 Dec 2026)
+
+def _moves_once(m: Made, page: Page, by: int) -> None:
+    """The page shifts by one row between the worker's look and its click (a picture loaded above)."""
+    judge, moved = m.pages.judge, []
+
+    def late(*a, **k):
+        if not moved:
+            moved.append(1)
+            for t in page.things:
+                t.y += by
+        return judge(*a, **k)
+
+    m.pages.judge = late
+
+
+def _gate_words() -> list[tuple[str, str, str]]:
+    """(word, language, the risk the gate ASKS about before a click on a button of that name; "" when it asks
+    nothing): every word of the gate's own table, in every language it has."""
+    from voxling.core import safety
+    from voxling.core.commands import Command
+
+    gate, out = SafetyGate(confirmations=True), []
+    for per in safety.RISK_WORDS.values():
+        for lang, words in per.items():
+            for word in words:
+                e = Element(7, "button", word, rect=(800, 60, 300, 30), screen_rect=(800, 60, 300, 30), actions=("invoke",))
+                verdict = gate.check(Command("click", raw="click #7", n=7), mode="drive", element=e, window=BROWSER,
+                                     recent_text="")
+                out.append((word, lang, verdict.risk if verdict.decision in ("confirm", "deny") else ""))
+    return sorted(set(out))
+
+
+def test_the_gate_judges_the_thing_that_is_pressed_also_on_a_page_that_moved_since_the_look(monkeypatch):
+    # Defect 1 (high): the click's own gate looks up what the LOOK had under the pointer. With the page one row
+    # further down that was a harmless "Edit", so a control named with a gate word was clicked with no question.
+    words = [w for w in _gate_words() if w[2]]  # (a word the gate asks nothing about before a click was never asked)
+    assert len(words) > 100 and {"ar", "en", "es", "fr", "nl"} <= {lang for _w, lang, _r in words}
+    assert {"\u0625\u0632\u0627\u0644\u0629", "delete", "pay"} <= {w for w, _lang, _r in words}
+    first = {(lang, risk): word for word, lang, risk in reversed(words)}  # one of every language and risk, by p-id too
+    runs = [("c", w, r) for w, _lang, r in words] + [("p", w, r) for (_lang, r), w in sorted(first.items())]
+    for kind, word, risk in runs + [("c", "Annuler l'\u00e9v\u00e9nement", "send")]:
+        page = shop()
+        page.add("button", "Edit", 100, x=800)  # (first in the page's order: the look's hit is the moved one)
+        page.add("button", word, 60, x=800)
+        m = make(page, [[ctl(f"{kind}:{word}")], [GIVE_UP]], answer=False, listed=kind == "c")
+        _moves_once(m, page, 40)
+        out = m.go("look at the page")
+        asked = [c.get("risk") for c in m.events.confirms]
+        assert asked and out.state == "declined" and page.pressed == [] and m.mouse.clicks == [], (kind, word, asked)
+        assert len(asked) == 1 and (asked[0] == risk or asked[0] != "other"), (kind, word, risk, asked)
+    # With a yes it is pressed where it is now, after one question.
+    page = shop()
+    page.add("button", "Edit", 100, x=800)
+    page.add("button", "\u0625\u0632\u0627\u0644\u0629", 60, x=800)
+    m = make(page, [[ctl("c:\u0625\u0632\u0627\u0644\u0629")], [FINISH]])
+    _moves_once(m, page, 40)
+    m.go("look at the page")
+    assert [c.get("risk") for c in m.events.confirms] == ["delete"] and m.mouse.clicks == ["\u0625\u0632\u0627\u0644\u0629"]
+    # The trigger is real: without the check on the thing itself, nothing is asked there.
+    page = shop()
+    page.add("button", "Edit", 100, x=800)
+    page.add("button", "\u0625\u0632\u0627\u0644\u0629", 60, x=800)
+    m = make(page, [[ctl("c:\u0625\u0632\u0627\u0644\u0629")], [FINISH]])
+    _moves_once(m, page, 40)
+
+    async def nothing(*a, **k):
+        return None
+
+    monkeypatch.setattr(m.w, "_guard_thing", nothing)
+    m.go("look at the page")
+    assert m.events.confirms == [] and m.mouse.clicks == ["\u0625\u0632\u0627\u0644\u0629"]
+
+
+def test_a_worker_made_by_hand_and_a_look_without_a_page_go_as_they_always_went():
+    # The full suite's six failures: a stand-in look with no ``page``, a worker made without ``pages``.
+    from types import SimpleNamespace
+
+    w = ScreenWorker.__new__(ScreenWorker)
+    assert w.pages is None and w._job_words == frozenset()
+    bare = SimpleNamespace(frame=FRAME, table=None, window=BROWSER)  # (no ``page``, no ``focus``)
+    assert w._secret_has_keys(bare) == "" and not w._asks_on_page(bare, Element(1, "button", "Send"))
+    assert run(w._ask_at(bare, 10, 10)) is None and run(w._ask_keys(bare, ["enter"])) is None
+    assert run(w._page(FRAME, BROWSER)) is None and run(w._site_search("Search this site for tea.", bare, [])) == (None, bare)
+    m = make(shop(), [], pages=False)
+    shot = run(m.w.shoot())
+    assert shot.page is None and run(m.w._site_search("Search this site for tea.", shot, [])) == (None, shot)
+
+
+def test_a_thing_of_a_page_that_is_gone_is_not_pressed_again_by_its_name():
+    # Defect 3: one "Remove" in the window's list, and the page draws another row in its place: that other row's
+    # "Remove" was pressed, after one question that named only "Remove".
     page = Page()
-    page.add("field", "Search the shop", 100, value="oolong", within=(("search", "top"),))
-    page.add("field", "Your postcode", 140, value="AB1 2CD", within=(("search", "top"),))
-    page.add("button", "Search", 100, x=500, within=(("search", "top"),))
-    m = make(page, [[ctl("p:Search")], [GIVE_UP]], answer=False, listed=False)
-    assert m.go("search the shop for oolong").state == "declined" and page.pressed == []
+    page.add("link", "Green tea, 250 g", 100)
+    page.add("button", "Remove", 100, x=500, w=120)
+    page.add("button", "Remove", 1900, x=500, w=120)  # (another row's, far below what shows)
+    m = make(page, [[ctl("c:Remove")], [GIVE_UP]])
+    judge, drawn = m.pages.judge, []
+
+    def anew(*a, **k):
+        if not drawn:
+            drawn.append(1)
+            old = next(t for t in page.things if t.name == "Remove")
+            page.things[page.things.index(old)] = Thing("button", "Remove", old.y, x=old.x, w=old.w)
+            page.things[0].name = "Black tea, 100 g"  # the row is another one now
+        return judge(*a, **k)
+
+    m.pages.judge = anew
+    m.go("remove the green tea from the basket")
+    assert page.pressed == [] and m.mouse.clicks == [] and not [a for a in m.window.acts if a[1] != "scroll"]
+    assert len(m.lists) == 2 and "not on the page any more" in m.lists[1] and "Black tea" in m.lists[1]
+
+
+def _plain_page() -> Page:
+    """An ordinary page of a made-up shop: a search box that holds the query, a filter form with a tick box, a sort
+    list, tabs, a menu, a pager, a video, a footer."""
+    page = Page()
+    page.add("field", "Search the shop", 20, w=400, aid="q", value="oolong", within=(("search", "top"),))
+    page.add("button", "Search", 20, x=520, w=100, within=(("search", "top"),))
+    page.add("button", "Menu", 20, x=700, w=100, opened="closed")
+    page.add("menuitem", "Teapots", 60, x=700, w=100)
+    page.add("button", "Close", 60, x=900, w=100)
+    page.add("tab", "Reviews", 100, x=100, w=120)
+    page.add("tab", "Specifications", 100, x=240, w=160)
+    page.add("tab", "Delivery & returns", 100, x=420, w=200)
+    for i, name in enumerate(("Show more", "Load more results", "Read more", "See all 128 reviews", "Show more teas")):
+        page.add("button", name, 140, x=100 + 220 * i, w=200)
+    page.add("link", "Next", 180, x=100, w=100, address="https://shop.example.com/tea?page=2")
+    page.add("button", "Next", 180, x=220, w=100)
+    page.add("link", "2", 180, x=340, w=40, address="https://shop.example.com/tea?page=2")
+    page.add("button", "Play", 220, x=100, w=100)
+    page.add("checkbox", "In stock only", 260, x=100, state="off", within=(("form", "filters"),))
+    page.add("button", "Apply", 260, x=400, w=100, within=(("form", "filters"),))
+    page.add("button", "Clear all", 260, x=520, w=100, within=(("form", "filters"),))
+    page.add("combobox", "Sort by", 300, x=100, value="Price")
+    page.add("link", "About us", 340, x=100, address="https://shop.example.com/about")
+    page.add("link", "Back to top", 340, x=400, address="https://shop.example.com/tea#top")
+    page.add("link", "Imprint", 340, x=700)
+    for i, name in enumerate(("OK", "Go", "Continue", "Zoom in", "Next slide", "Print", "Copy link", "Add to basket")):
+        page.add("button", name, 380, x=40 + 150 * i, w=140)
+    return page
+
+
+_HARMLESS = ["button:Menu", "menuitem:Teapots", "button:Close", "tab:Reviews", "tab:Specifications",
+             "tab:Delivery & returns", "button:Show more", "button:Load more results", "button:Read more",
+             "button:See all 128 reviews", "button:Show more teas", "link:Next", "button:Next", "link:2",
+             "button:Play", "checkbox:In stock only", "button:Apply", "button:Clear all", "button:Search",
+             "combobox:Sort by",
+             "link:About us", "link:Back to top", "link:Imprint", "button:OK", "button:Go", "button:Continue",
+             "button:Zoom in", "button:Next slide", "button:Print", "button:Copy link", "button:Add to basket"]
+
+
+def _press(page: Page, thing: Thing, how: str, mode: str, job: str):
+    hands = Fake(page)
+    if how == "place":
+        x, y, w, h = hands._rect(thing)
+        step = Action("click", {"x": x + w // 2, "y": y + h // 2})
+    else:
+        action = "toggle" if thing.role == "checkbox" else "expand" if thing.role == "combobox" else "invoke"
+        step = ctl("@", action)
+    m = make(page, [[step], [FINISH]], mode=mode, listed=how != "p")
+    if how != "place":  # the very control, by its line of the list (two things here are called "Next")
+        look = m.model.next
+
+        async def chosen(text, pictures):
+            turn = await Script.next(m.model, text, pictures)
+            for a in turn.actions:
+                if a.args.get("id") == "@":
+                    found = re.search(rf'(?m)^({how}\d+) {thing.role} "{re.escape(thing.name)}"', text)
+                    assert found, f"{thing.role} {thing.name} is not in the list:\n{text}"
+                    a.args["id"] = found[1]
+            return turn
+
+        m.model.next = chosen
+        del look
+    out = m.go(job)
+    return m, out
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("how, mode", [("p", "drive"), ("c", "drive"), ("place", "drive"), ("c", "background")])
+def test_an_ordinary_press_on_an_ordinary_page_adds_no_question(how, mode, named):
+    # Defect 2, the review's own table: the released worker asked nothing on any of these, named by the job or not.
+    for line in _HARMLESS:
+        role, name = line.split(":", 1)
+        page = _plain_page()
+        thing = next(t for t in page.things if (t.role, t.name) == (role, name))
+        m, out = _press(page, thing, how, mode, f"press {name}" if named else "look at the page")
+        assert m.events.confirms == [], (line, how, mode, named, risks(m))
+        assert out.state == "done", (line, how, mode, named, out.summary)
+    # Choosing in the sort list: nothing either.
+    page = _plain_page()
+    m = make(page, [[ctl("p:Sort by", "set_value", "Name")], [FINISH]], mode=mode)
+    m.go("sort by name" if named else "look at the page")
+    assert m.events.confirms == []
+
+
+@pytest.mark.parametrize("name, risk", [("Pay now", "pay"), ("Send", "send"), ("Delete my account", "delete"),
+                                        ("Sign in", "credentials"), ("Accept all cookies", "other"),
+                                        ("Download the price list", "other"), ("Place order", "pay"),
+                                        ("Clear history", "delete"), ("Apply now", "send")])
+def test_a_press_whose_own_words_name_a_risk_is_still_asked_about(name, risk):
+    for job in (f"press {name}", "look at the page"):
+        page = _plain_page()
+        page.add("button", name, 420, x=100, w=240)
+        m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=False, listed=False)
+        out = m.go(job)
+        assert out.state == "declined" and page.pressed == [], (name, job)
+        assert [c.get("risk") for c in m.events.confirms] == [risk], (name, job, risks(m))
+
+
+def test_clear_and_reset_are_asked_about_only_over_something_typed():
+    for name in ("Clear all", "Reset"):
+        page = Page()
+        page.add("checkbox", "In stock only", 100, state="on", within=(("form", "filters"),))
+        page.add("button", name, 140, within=(("form", "filters"),))
+        m = make(page, [[ctl(f"p:{name}")], [FINISH]], listed=False)
+        assert m.go("look at the page").state == "done" and m.events.confirms == [] and page.pressed == [name]
+        page = Page()
+        page.add("field", "Your message", 100, value="Dear Sam, thank you", within=(("form", "letter"),))
+        page.add("button", name, 140, within=(("form", "letter"),))
+        m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=False, listed=False)
+        assert m.go("look at the page").state == "declined" and page.pressed == []
+        assert [c.get("risk") for c in m.events.confirms] == ["delete"]
+
+
+# --------------------------------------------------------------------------- "search this site for X", one flow
+
+RESULTS = "https://shop.example.com/search?q="
+
+
+def _search_shop(button: bool = True, enter: bool = True) -> Page:
+    """The shop with a search that works: Enter in the box, or its own button, goes to the results' address."""
+    page = Page()
+    box = page.add("field", "Search the shop", 20, w=400, aid="q", within=(("search", "top"),))
+
+    def go(p: Page, words: str | None = None) -> None:
+        held = next(t for t in p.things if t.name == "Search the shop").value or ""
+        p.url = RESULTS + held.replace(" ", "+")
+
+    if enter:
+        box.enter = lambda p, words: go(p)
+    if button:
+        page.add("button", "Search", 20, x=460, w=100, press=go, within=(("search", "top"),))
+    page.add("button", "Main menu", 20, x=600, w=120, opened="closed")
+    for i in range(10):
+        page.add("link", f"Tea number {i + 1}", 100 + 40 * i, address=f"https://shop.example.com/tea/{i + 1}")
+    return page
+
+
+def test_a_search_of_the_site_is_one_flow_without_the_screen_model_and_without_a_question():
+    page = _search_shop()
+    quick = Decisions("done")
+    m = make(page, [], decisions=quick, listed=False)
+    checks = counted(m)
+    out = m.go("Search this site for oolong tea.")
+    assert out.state == "done" and out.checked == "yes" and '"oolong tea"' in out.summary
+    assert page.url == RESULTS + "oolong+tea" and m.mouse.typed == "oolong tea"  # typed once
+    assert m.lists == [] and not quick.seen and checks == [] and m.events.confirms == []
+    assert m.w.counts["replies"] == 0 and m.w.counts["page_checks"] == 1 and out.turns == 1
+    # With the window's own list holding the box, the same.
+    page = _search_shop()
+    m = make(page, [])
+    out = m.go("search for oolong on this site")
+    assert out.state == "done" and page.url == RESULTS + "oolong" and m.lists == [] and m.events.confirms == []
+
+
+def test_a_search_box_that_the_page_swaps_as_it_takes_the_words_is_read_and_not_typed_into_twice():
+    # In the background the words go in through the app; the page puts another element in the box's place and the
+    # app reports a failure, although the words landed (the first real run: typed twice, two questions, 47 s).
+    page = _search_shop()
+    m = make(page, [], mode="background")
+    act, puts = m.window.act, []
+
+    def swapping(element, action, text=""):
+        if action != "set_value":
+            return act(element, action, text)
+        puts.append(text)
+        old = next(t for t in page.things if t.name == "Search the shop")
+        new = Thing("field", old.name, old.y, w=old.w, aid=old.aid, within=old.within, value=text, enter=old.enter)
+        page.things[page.things.index(old)] = new
+        return ActionResult(False, error="failed", detail="The control is no longer available (0x80040201).")
+
+    m.window.act = swapping
+    out = m.go("Search this site for oolong.")
+    assert puts == ["oolong"]  # once
+    assert out.state == "done" and out.checked == "yes" and page.url == RESULTS + "oolong"
+    assert page.pressed == ["Search"] and m.lists == [] and m.events.confirms == [] and m.mouse.events == []
+
+
+def test_words_that_did_not_land_in_the_search_box_are_put_once_more_and_never_a_third_time():
+    page = _search_shop()
+    m = make(page, [[GIVE_UP]], mode="background")
+    act, puts = m.window.act, []
+
+    def deaf(element, action, text=""):
+        if action != "set_value":
+            return act(element, action, text)
+        puts.append(text)
+        if len(puts) == 2:
+            return act(element, action, text)
+        return ActionResult(False, error="failed", detail="It did not take the text.")
+
+    m.window.act = deaf
+    out = m.go("Search this site for oolong.")
+    assert puts == ["oolong", "oolong"] and out.state == "done" and page.url == RESULTS + "oolong"
+    # A box that never takes them: twice, and then the screen model is told what was tried.
+    page = _search_shop()
+    m = make(page, [[GIVE_UP]], mode="background")
+    puts = []
+    m.window.act = lambda element, action, text="": (puts.append(text), ActionResult(False, error="failed"))[1] \
+        if action == "set_value" else ActionResult(True)
+    m.go("Search this site for oolong.")
+    assert puts == ["oolong", "oolong"] and len(m.lists) == 1 and "tried twice" in m.lists[0]
+
+
+def test_a_search_whose_results_the_address_does_not_show_goes_on_with_the_models_and_is_not_typed_again(monkeypatch):
+    monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
+    page = _search_shop(button=False)
+    next(t for t in page.things if t.name == "Search the shop").enter = lambda p, words: None  # results on the same address
+    m = make(page, [[FINISH]], listed=False)
+    out = m.go("Search this site for oolong.")
+    assert m.mouse.typed == "oolong" and len(m.lists) == 1 and out.state == "done"
+    assert "Voxling did this itself" in m.lists[0] and "pressed Enter" in m.lists[0]
+
+
+@pytest.mark.parametrize("job", ["Search this site for oolong and open the first result.", "Search the web for oolong.",
+                                 "Search this site for the Main menu button.", "Open the main menu."])
+def test_any_other_job_is_the_models_as_before(job):
+    page = _search_shop()
+    m = make(page, [[GIVE_UP]], listed=False)
+    m.go(job)
+    assert len(m.lists) == 1 and m.mouse.typed == "" and page.url == Page().url
+
+
+def test_a_page_with_two_search_boxes_or_none_is_the_models_as_before():
+    page = _search_shop()
+    page.add("field", "Search", 60, w=400, within=(("search", "side"),))
+    m = make(page, [[GIVE_UP]], listed=False)
+    m.go("Search this site for oolong.")
+    assert len(m.lists) == 1 and m.mouse.typed == ""
+    page = _search_shop()
+    page.things[:] = [t for t in page.things if t.role != "field"]
+    m = make(page, [[GIVE_UP]], listed=False)
+    m.go("Search this site for oolong.")
+    assert len(m.lists) == 1 and m.mouse.typed == ""
+
+
+def test_what_a_job_asks_to_search_the_site_for_is_read_in_five_languages():
+    here = "https://shop.example.com/tea"
+    read = page_view.search_words
+    assert read("Search this site for history of the lighthouse.", here) == "history of the lighthouse"
+    assert read("search Example for 'tea pots'", here) == "tea pots" and read("Search the manual for tea", here) == ""
+    assert read("Zoek op deze site naar theepotten", here) == "theepotten"
+    assert read("Busca teteras en este sitio", here) == "teteras"
+    assert read("Recherche sur ce site th\u00e9i\u00e8res", here) == "th\u00e9i\u00e8res"
+    assert read("\u0627\u0628\u062d\u062b \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0642\u0639 \u0639\u0646 \u0634\u0627\u064a", here) == "\u0634\u0627\u064a"
+    for other in ("Type oolong into this site's search box, and do not send it.", "Search this page for oolong",
+                  "Search this site for the Download button", "Open the search", ""):
+        assert read(other, here) == ""
+    went = page_view.went_to_results
+    assert went(here, RESULTS + "oolong+tea", "", "oolong tea") and went(here, "https://shop.example.com/x", "Oolong", "oolong")
+    assert not went(here, here + "#top", "Oolong", "oolong") and not went(here, here, "Oolong", "oolong")
+    assert not went(here, "https://shop.example.com/sign-in", "Sign in", "oolong")
+
+
+# --------------------------------------------------------------------------- second review: secrets, keys, titles
+
+CARD = "4111 1111 1111 1111"
+
+
+def _keys_sent(m: Made) -> list:
+    return [e for e in m.mouse.events if e.kind in ("key_down", "text")]
+
+
+def test_nothing_is_typed_into_a_protected_box_that_has_the_keyboard():
+    # Defect 5: the box with the keyboard is asked itself; a protected one used to be dropped before the check, so
+    # the gate asked and, on a yes, the card number was typed.
+    for name in ("Enter value", "Card number"):
+        page = shop()
+        page.focus = page.add("field", name, 60, x=800, w=200, secure=True)
+        m = make(page, [[Action("type", {"text": CARD})], [GIVE_UP]])
+        m.go("fill it in")
+        assert "never types one" in m.lists[1] and _keys_sent(m) == [] and m.events.confirms == [], name
+
+
+@pytest.mark.parametrize("keys", [["win", "v"], ["ctrl", "y"], ["ctrl", "z"], ["period"], ["minus"], ["comma"],
+                                  ["plus"], ["+"], ["shift", "4"], ["space"]])
+def test_keys_that_bring_text_back_and_signs_by_their_names_are_typing_too(keys):
+    page = shop()
+    page.focus = page.add("field", "Card number", 60, x=800, w=200)
+    m = make(page, [[Action("hotkey", {"keys": keys})], [GIVE_UP]])
+    m.go("fill in the card")
+    assert "never types one" in m.lists[1] and _keys_sent(m) == [], keys
+    assert sw._puts_text(keys) and not sw._puts_text(["ctrl", "a"]) and not sw._puts_text(["tab"])
+    assert not sw._puts_text(["enter"]) and not sw._puts_text(["alt", "left"]) and not sw._puts_text(["ctrl", "c"])
+
+
+def test_more_fields_are_known_as_fields_for_a_secret():
+    from voxling.skills import web_safe
+
+    for name in ("Kaarthouder", "Creditcardnummer", "Number", "Nummer", "N\u00famero", "Num\u00e9ro", "\u0627\u0644\u0631\u0642\u0645",
+                 "Cardholder name", "Naam op kaart", "\u0627\u0633\u0645 \u062d\u0627\u0645\u0644 \u0627\u0644\u0628\u0637\u0627\u0642\u0629"):
+        assert web_safe.secret_field(name), name
+    for ident in ("credit-card", "creditCard", "pan", "acct", "2fa", "cardholder"):
+        assert web_safe.secret_field("Field", ident), ident
+    for name in ("Number of guests", "Phone number", "Order number", "Nombre", "Search the shop", "Your name", "Ordernummer"):
+        assert not web_safe.secret_field(name), name
+    for ident in ("q", "panel", "span", "company", "card-title", "search-input"):
+        assert not web_safe.secret_field("Field", ident), ident
+
+
+def test_with_the_keyboard_nowhere_known_nothing_is_typed_on_a_page_that_shows_a_field_for_a_secret():
+    def typed(page: Page) -> tuple[Made, str]:
+        page.focus = None
+        m = make(page, [[Action("type", {"text": "oolong"})], [GIVE_UP]])
+        m.go("type it")
+        return m, m.lists[1]
+
+    # No such field in view: typing goes on to the checks it always had (it is not refused outright).
+    m, told = typed(shop())
+    assert "cannot tell where the keyboard is" not in told and "never types one" not in told
+    assert m.mouse.typed == "oolong"
+    far = shop()
+    far.add("field", "Card number", 3500)  # (far below what shows)
+    m, told = typed(far)
+    assert "cannot tell where the keyboard is" not in told and m.mouse.typed == "oolong"
+    # One in view, named for a secret or protected: nothing is typed, and the model hears why.
+    for kw in ({"name": "Card number"}, {"name": "Enter value", "secure": True}):
+        page = shop()
+        page.add("field", kw["name"], 60, x=800, w=200, secure=bool(kw.get("secure")))
+        m, told = typed(page)
+        assert "cannot tell where the keyboard is" in told and _keys_sent(m) == [], kw
+        page = shop()
+        page.add("field", kw["name"], 60, x=800, w=200, secure=bool(kw.get("secure")))
+        page.focus = None
+        m = make(page, [[Action("press_key", {"key": "4"})], [GIVE_UP]])
+        m.go("type a four")
+        assert "cannot tell where the keyboard is" in m.lists[1] and _keys_sent(m) == [], kw
+    # With the keyboard seen in an ordinary field of that same page, it is typed.
+    page = shop()
+    page.add("field", "Card number", 60, x=800, w=200)
+    page.focus = next(t for t in page.things if t.name == "Search the shop")
+    m = make(page, [[Action("type", {"text": "oolong"})], [GIVE_UP]])
+    m.go("type it")
+    assert m.mouse.typed == "oolong"
+
+
+def _form(button: str, value: str = "Sam", holder: tuple = (("form", "order"),)) -> Page:
+    page = shop()
+    page.add("field", "Your name", 60, x=700, w=200, value=value, within=holder)
+    page.add("button", button, 60, x=950, w=200, within=holder)
+    return page
+
+
+@pytest.mark.parametrize("name, key, risk", [("Download the price list", "enter", "other"),
+                                             ("Accept all cookies", "space", "other"), ("Send", "enter", "send"),
+                                             ("\u0625\u0632\u0627\u0644\u0629", "enter", "delete")])
+def test_enter_or_space_on_a_control_that_has_the_keyboard_is_judged_as_the_click_it_stands_for(name, key, risk):
+    # Defect 6: a click on the same control asked, and the key went with no question.
+    page = shop()
+    page.focus = page.add("button", name, 60, x=800, w=240)
+    m = make(page, [[Action("press_key", {"key": key})], [GIVE_UP]], answer=False)
+    out = m.go("look at the page")
+    assert out.state == "declined" and _keys_sent(m) == [], (name, key)
+    assert [c.get("risk") for c in m.events.confirms] == [risk] and name in m.events.confirms[0]["title"]
+    # A harmless one is pressed, with no question.
+    page = shop()
+    page.focus = page.add("button", "Show details", 60, x=800, w=240)
+    m = make(page, [[Action("press_key", {"key": key})], [GIVE_UP]], answer=False)
+    m.go("look at the page")
+    assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == [key]
+
+
+def test_enter_in_a_field_is_judged_by_the_sending_button_of_its_own_form():
+    def enter(page: Page, answer: bool = False) -> Made:
+        page.focus = next(t for t in page.things if t.name in ("Your name", "Search the shop") and t.value)
+        m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]], answer=answer)
+        m.go("look at the page")
+        return m
+
+    m = enter(_form("Send"))
+    assert [c.get("risk") for c in m.events.confirms] == ["send"] and _keys_sent(m) == []
+    m = enter(_form("Send"), answer=True)
+    assert len(m.events.confirms) == 1 and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"]
+    # The same with the Enter a model asks for together with the text.
+    page = _form("Send", value="")
+    page.focus = next(t for t in page.things if t.name == "Your name")
+    m = make(page, [[Action("type", {"text": "Sam", "press_enter": True})], [GIVE_UP]], answer=False)
+    m.go("fill in the name")
+    assert [c.get("risk") for c in m.events.confirms] == ["send"] and "enter" not in [e.key for e in m.mouse.events if e.kind == "key_down"]
+    # A form whose buttons name no risk, a field in no form of the page's, and the site's own search box: no question.
+    for page in (_form("Show more"), _form("Send", holder=())):
+        m = enter(page)
+        assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"]
+    page = _plain_page()
+    page.add("button", "Send", 420, x=100, w=100, within=(("search", "top"),))
+    m = enter(page)
+    assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"]
+
+
+@pytest.mark.parametrize("name, risk", [("\u0625\u0632\u0627\u0644\u0629", "delete"), ("Annuler l'\u00e9v\u00e9nement", "send")])
+def test_the_gates_question_for_a_page_press_names_the_control_in_its_title(name, risk):
+    # Defect 7: it read "Hold the left mouse button".
+    page = shop()
+    page.add("button", name, 60, x=800)
+    m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=False, listed=False)
+    m.go("look at the page")
+    (asked,) = m.events.confirms
+    assert asked.get("risk") == risk and name in asked["title"] and "mouse button" not in asked["title"]

@@ -1223,6 +1223,7 @@ class Around:
     elsewhere: int = 0  # how many things hold something in a part of the page this press does not send
     digest: str = ""  # of ALL the page's form holds, in full: every text, every tick, every choice
     search: bool = False  # the page has a search box of its own
+    typed: bool = False  # what this press could send holds typed text (or a field that cannot be read)
 
 
 def _may_send(control: Any, thing: Any) -> bool:
@@ -1335,6 +1336,7 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None, own: b
     counted = [why for thing, why in whys
                if (whole if thing is None else sent(thing) and not (own and id(thing) in searches))]
     out.state = counted[0] if counted else ""
+    out.typed = any(why in ("a field holds text", "what a field holds cannot be read") for why in counted)
     out.elsewhere = len(whys) - len(counted)
     out.form = sum(1 for thing in takers if sent(thing))
     out.more = holding - len(out.filled)

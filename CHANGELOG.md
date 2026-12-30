@@ -32,6 +32,19 @@ draft releases only.
   buttons), no second model has to look at the pictures before Voxling says it is
   done. Running a site's own search is no longer asked about as "send this form?".
   Fixed: text typed over a search box "In the background" could stand there twice.
+- After a second independent review of those changes: on a web page Voxling adds a
+  question only where a button's own words name a risk (paying, sending, deleting, an
+  account, consent, a download). It no longer asks before a video's Play, a tick box, a
+  filter's "Apply", "Clear all" over a set of choices, "Add to basket" or a menu item,
+  which the released version never asked about. The safety check now judges the very
+  control that is pressed, also on a page that moved after Voxling looked at it. Enter or
+  Space on a button is judged like a click on it. A press never lands on something
+  inside a link, also when it has the link's own name, and a control that is gone is
+  never pressed again by its name alone. More card fields are known as fields Voxling
+  never types into, and more keys count as typing there.
+- "Search this site for ..." is done in one go: the words go into the site's own search
+  box once, are read back, are sent, and Voxling says it is done when the page's address
+  shows the results. No question is asked for it.
 - After an independent review of those changes: a button of the same name in every row
   is never mixed up after a scroll (a control is found again by its own place, never by
   its number); a click on a card that is one link cannot land on a button inside it; a

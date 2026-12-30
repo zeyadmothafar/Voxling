@@ -81,29 +81,42 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 - **One real click, after its checks.** A control the model chose from that list is scrolled into view in one step. The
   control itself is asked where it is now (a page moves when a picture loads; after a scroll it is that very control, never
   "the one of that name"), the page is asked whether that control is what is at the point of the click (a banner or a box may
-  lie over it, and a button inside a card that is one link is not the link), and only then it is clicked once with the real
-  mouse. Text goes into a field by the same click and the keyboard, and what the field holds is read back.
+  lie over it, and a button inside a card that is one link is not the link, also when it has the card's own words; so is
+  anything inside it that takes a press of its own, whatever kind it says it is), and only then it is clicked once with
+  the real mouse. Text goes into a field by the same click and the keyboard, and what the field holds is read back. A
+  thing of a page that is gone when it is to be pressed is never found again by its name: the window is looked at again,
+  and the model chooses from what is there.
+- **The safety gate judges the thing that is pressed.** Before the real click the gate is put to that very control, by
+  its own name and kind, and asks there. It is not left to what the last look had under the pointer: on a page that
+  moved since the look, that is another control.
+- **"Search this site for ..." is one flow.** The page's own search box is found by what it is, the words go in once and
+  are read back from the page (a page may put another element in the box's place as it takes them: it is found again by
+  what it is and where it stands, and a box that holds the words is not typed into a second time), they are sent with
+  Enter or the search's own button, and the job is done when the page's address is the results'. No screen model, no
+  question. Whatever it cannot do or cannot see done is the models' job as before, and they are told what was done.
 - **A scroll in one step.** The page moves by its own scroll position, however far, instead of by wheel steps.
 - **Questions are only ever added.** Everything the worker asks in any app still applies (the screen model's own safety
   check, the safety gate, the question for the mouse in "In the background" mode, your "Ask first" and "Blocked" apps,
   Practice mode). On a web page it asks in addition:
 
-| A press that | Is asked about |
+| A press of a control | Is asked about |
 | --- | --- |
-| may pay, order or book; send, post or share; send the form it stands in; put personal details in; delete or reset; sign in or out or change an account; accept terms or give consent; download or install | always, also under "Allow everything" |
-| only changes something on the page (closes, plays, ticks, picks), answers a cookie notice, fills a field, or that Voxling cannot place | unless your request named that control by its name (one word in common is not that); not under "Allow everything" |
-| opens a page, shows more or less, switches a tab, opens a menu, sorts, goes to the next page, runs the site's own search | no (as far as this rule goes: the worker's other checks still apply) |
+| whose own words name a risk: paying, ordering or booking; sending, posting or sharing; deleting; signing in or out or changing an account; accepting terms or giving consent; downloading or installing | always, also under "Allow everything", and also when your request named it |
+| that only changes something on the page (closes, plays, ticks, picks, applies a filter, clears a set of choices, adds to a basket), answers a cookie notice by a word that names no consent, or that Voxling cannot place | no: the released worker asked nothing there, and the gate's own words and the screen model's own caution still apply. The quick step of the decision model leaves such a press to the screen model unless your request named that control by its name |
+| that opens a page, shows more or less, switches a tab, opens a menu, sorts, goes to the next page, runs the site's own search | no |
 
-  A field for a password, a code, or a card, account or identity number is never typed into: not as text, not key by key,
-  not by a paste. A "no" ends the job. The quick step of the decision model never makes a press of the first two rows by
-  itself. The questions are asked whichever way the press is made: from the list, by a click at a place of the picture
-  with any button or with a key held, or by a drag that starts there.
+  Only the control's OWN words count: "Show more", "Menu" or "Next" inside a form that holds something typed is not
+  "send this form?"; the form's "Send", "Submit" or "Post" is. "Clear all" and "Reset" are asked about only over a form
+  that holds something typed. Enter or Space on a button, a link or a box that has the keyboard is judged as the click
+  it stands for, and Enter in a field by the buttons of that field's own form; Enter in the site's own search box is
+  not asked about. A "no" ends the job. The questions are asked whichever way the press is made: from the list, by a
+  click at a place of the picture with any button or with a key held, by a drag that starts there, or by a key.
 
-  "Send the form" counts only what is filled in, ticked or chosen in the button's own form or dialog: a sort list or a
-  filter elsewhere on a listing page is not what "Show more" sends. The words in the site's own search box are not such
-  a form either: running the search is what its button is for. Where the safety gate has a question of its own for a
-  press that this rule cannot place (a word for deleting it has no class for), the gate's question is the one asked; a yes
-  to a plain "click this?" never answers a question of the gate.
+  A field for a password, a code, or a card, account or identity number is never typed into: not as text, not key by key
+  (a sign by its name is a key too), not by a paste (Ctrl+V, Shift+Insert, the clipboard's history) and not by Ctrl+Z or
+  Ctrl+Y bringing text back. The control that has the keyboard is asked itself, also a protected box that no list
+  shows. Where the keyboard is cannot be told and the page shows such a field, nothing is typed until the keyboard is
+  seen in an ordinary field; on a page that shows no such field, typing goes on as before.
 
 In "In the background" mode, until you allow the mouse for a job, a page's control is pressed through the browser's
 accessibility as before; the added questions apply there too.

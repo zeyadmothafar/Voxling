@@ -39,14 +39,26 @@ PAGE_FROM = 5000  # the numbers of a page's things in a look start here: never a
 PAGE_LISTED = 40  # lines of the model's list that are about the page
 PAGE_S = 2.5  # so long a page may take to be read before the look goes on without it
 NAME_SHOWN = 70
-# Classes of ``web_safe`` whose press the worker asks about, whatever the models thought and whatever the job said:
-# each names what the press may do to the user's money, messages, data, account or consent.
-ASKS = frozenset({"pay", "send", "form", "details", "delete", "account", "terms", "download"})
-# Classes it asks about unless the job itself names the control ("pause the video" names "Pause"; ``names``: its
-# whole name, not one word of it): a press that changes something on the page, answers a cookie notice, fills a
-# field, or that Voxling cannot place. A press the user asked for by name is not asked about a second time; one
-# the models came to by themselves is.
-ASKS_UNNAMED = frozenset({"change", "banner", "fill", "unknown"})
+# The risks a press on a web page is asked about by the worker, ON TOP of every check a step has anyway (the safety
+# gate's own words, the screen model's own caution): only where the control's OWN words name one of them
+# (``_own_risk``). The released worker asked nothing more than the gate and the model did, so every question this
+# adds has to be about a real, named risk; a press that merely changes the page, or that cannot be placed, adds
+# none (second review, 31 Dec 2026: a video's Play, a tick box, "Add to basket" and "Apply" were asked about).
+ASKS = frozenset({"pay", "send", "delete", "account", "terms", "download"})
+# Classes that add no question, and that the quick step (the decision model) still leaves to the screen model unless
+# the job itself names the control (``names``: its whole name, not one word of it): the screen model has the
+# picture, and a caution of its own.
+CAREFUL = frozenset({"change", "banner", "fill", "unknown", "form", "details"})
+# Everyday controls whose words ``web_safe`` reads as a risk, and that risk nothing by themselves (folded words):
+# a filter's "Apply" is no account, "Clear all" over a set of choices deletes nothing, a basket is not a payment.
+_APPLY = frozenset("apply filter filters selection all the aplicar filtro filtros appliquer filtre filtres les "
+                   "toepassen filteren تطبيق الفلتر الفلاتر التصفيه".split())
+_CLEAR = frozenset("clear reset all filter filters selection choices the borrar limpiar restablecer todo todos filtro "
+                   "filtros effacer reinitialiser tout tous filtre filtres les wissen herstellen alles alle "
+                   "مسح اعاده تعيين الكل الفلتر الفلاتر".split())
+_TO_BASKET = re.compile(
+    r"\b(?:add|anadir|agregar|ajouter|toevoegen|in)\b.*\b(?:basket|cart|bag|trolley|cesta|carrito|carro|panier|"
+    r"winkelwagen|winkelwagentje|winkelmand|mandje)\b|(?:اضف|اضافه).*(?:السله|العربه|سله|عربه)")
 # The kind of the worker's question for each (``core.safety`` kinds; "other" for what it has no kind for).
 RISK = {"pay": "pay", "send": "send", "form": "send", "details": "send", "delete": "delete", "account": "credentials"}
 CLICKED = frozenset({"button", "link", "tab", "menuitem", "checkbox", "radio", "combobox"})  # pressed by one click
@@ -86,6 +98,29 @@ def names(job_words: frozenset[str], name: Any) -> bool:
     return hits == len(said) if len(said) <= 2 else 3 * hits >= 2 * len(said)
 
 
+def _own_risk(role: str, name: Any, cls: str, around: Any) -> bool | None:
+    """Do the control's OWN words name the risk of class ``cls`` (one of ``ASKS``)? Not when the class is only the
+    page's (a sign-in or a payment page), or what the control sits in; and not for the everyday controls above.
+    ``around``: what the control's own form holds (None: not read). None: it cannot be told without that."""
+    from ..skills import web_safe
+
+    if cls not in ASKS:
+        return False
+    label = web_safe._label(str(name or ""))
+    own = web_safe._sensitive_in(label, str(role or "").lower()) if label else None
+    if own is None or own.id != cls:
+        return False
+    folded = consent.fold(str(name or ""))
+    words = set(re.findall(r"\w+", folded))
+    if cls == "account" and words and words <= _APPLY:
+        return False
+    if cls == "pay" and _TO_BASKET.search(folded):
+        return False
+    if cls == "delete" and words and words <= _CLEAR:
+        return None if around is None else bool(getattr(around, "typed", False))
+    return True
+
+
 def _same_place(a: Rect, b: Rect, by: int = 3) -> bool:
     return all(abs(int(x) - int(y)) <= by for x, y in zip(a, b))
 
@@ -95,7 +130,8 @@ class Judged:
     """What ``web_safe`` says of one press or one typed value on a page."""
 
     cls: str = ""  # the class's id ("" when it could not be judged)
-    asks: bool = False  # the worker asks the user first, whatever else was decided
+    asks: bool = False  # the worker asks the user first, whatever else was decided: the control's own words name a risk
+    careful: bool = False  # no question is added, and the quick step leaves the press to the screen model
     secret: bool = False  # a field for a password, a code or a card: nothing is typed into it
     risk: str = consent.OTHER  # the question's kind
     why: str = ""  # the question's own sentence: what the press may do
@@ -161,8 +197,8 @@ class PageLook:
     def point(self, e: Element) -> tuple[int, int] | None:
         """Where in the picture a click presses THIS thing and nothing inside it: its middle, or the first of a
         few other points of it where no other pressed thing of the page stands (a card that is one link may hold
-        a button at its middle; a thing inside it with its very words is the same thing to the user). None: there
-        is no such point, so it is not clicked."""
+        a button at its middle, also one with the card's own words). None: there is no such point, so it is not
+        clicked."""
         x, y, w, h = e.rect
         vx, vy, vw, vh = self.view
         for fx, fy in ((0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.25), (0.5, 0.75), (0.1, 0.5), (0.9, 0.5),
@@ -171,7 +207,7 @@ class PageLook:
             if vw > 0 and vh > 0 and not (vx <= px < vx + vw and vy <= py < vy + vh):
                 continue
             hit = self.at(px, py)
-            if hit is None or hit.n == e.n or _fold(hit.name) == _fold(e.name):  # (the link in a menu's item is it)
+            if hit is None or hit.n == e.n:
                 return px, py
         return None
 
@@ -238,6 +274,120 @@ def came_and_went(was: PageLook, now: PageLook) -> tuple[int, int]:
     a = Counter((e.role, _fold(e.name)) for e in was.items if e.role in CLICKED)
     b = Counter((e.role, _fold(e.name)) for e in now.items if e.role in CLICKED)
     return sum((b - a).values()), sum((a - b).values())
+
+
+# --------------------------------------------------------------------------- "search this site for X"
+
+_SITE = r"(?:this|the|current)\s+(?:web\s?site|site|shop|store|wiki|forum)"
+_Q = r"(?P<q>\S.*?)"
+_SEARCH_JOBS: tuple[re.Pattern[str], ...] = tuple(re.compile(p, re.I) for p in (
+    rf"^(?:please\s+)?(?:search|look)\s+(?:(?:on|in|through|within)\s+)?(?:{_SITE}|here|(?P<site>[\w.\-]+))\s+for\s+{_Q}$",
+    rf"^(?:please\s+)?search\s+for\s+{_Q}\s+(?:(?:on|in|within)\s+(?:{_SITE}|(?P<site>[\w.\-]+))|here)$",
+    rf"^(?:please\s+)?use\s+(?:this|the)\s+site(?:'s|s)?\s+(?:own\s+)?search\s+(?:box\s+)?(?:to\s+(?:find|look\s+for)|for)\s+{_Q}$",
+    rf"^zoek\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)\s+naar\s+{_Q}$",
+    rf"^zoek\s+(?:naar\s+)?{_Q}\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)$",
+    rf"^busca(?:r)?\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)\s+{_Q}$",
+    rf"^busca(?:r)?\s+{_Q}\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)$",
+    rf"^(?:recherche[rz]?|cherche[rz]?)\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)\s+{_Q}$",
+    rf"^(?:recherche[rz]?|cherche[rz]?)\s+{_Q}\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)$",
+    rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639\s+\u0639\u0646\s+{_Q}$",
+    rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0639\u0646\s+{_Q}\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639$",
+))
+# What a job asks to FIND ON the page, and not to search the site for: "search this site for the Download button".
+_A_CONTROL = re.compile(r"\b(?:button|link|tab|box|checkbox|field|menu|option|setting|settings|section|heading|"
+                        r"icon|page|knop|koppeling|tabblad|bot[oó]n|enlace|pesta[nñ]a|bouton|lien|onglet)\s*$", re.I)
+_QUOTES = "\"'\u00ab\u00bb\u201c\u201d\u2018\u2019"
+SEARCH_MOST = 120  # characters of what is searched for
+
+
+def search_words(job: str, page_url: str) -> str:
+    """What a job asks to search THIS SITE for ("Search this site for teapots." -> "teapots"), in the five
+    languages; "" when the job is anything else, or more than that one thing. Narrow on purpose: whatever it does
+    not read is the models' job, as before."""
+    from ..skills import web_safe
+
+    line = " ".join(str(job or "").split()).rstrip(".!?\u061f\u3002 ")
+    for pattern in _SEARCH_JOBS:
+        m = pattern.match(line)
+        if m is None:
+            continue
+        site = (m.groupdict().get("site") or "").lower()
+        if site and not (set(re.split(r"[^a-z0-9]+", site)) & web_safe._host_words(page_url)):
+            continue  # "search the manual for X": not this site's name
+        q = m.group("q").strip()
+        if len(q) >= 2 and q[0] in _QUOTES and q[-1] in _QUOTES:
+            q = q[1:-1].strip()
+        if not q or len(q) > SEARCH_MOST or _A_CONTROL.search(q) or any(c in q for c in _QUOTES[:1]):
+            return ""
+        return q
+    return ""
+
+
+def secret_in_view(look: PageLook) -> bool:
+    """Does the page show a field for a password, a code or a card: one that is named for one and in view, or a
+    protected box (the reading never lists those, so where one stands is not known: it counts as in view)?"""
+    from ..skills import web_safe
+
+    if int(getattr(look.live, "secure", 0) or 0) > 0:
+        return True
+    return any(e.role in ("field", "combobox") and look.shown(e)
+               and (e.secure or web_safe.secret_field(e.name, str(e.automation_id or ""))) for e in look.items)
+
+
+def search_boxes(look: PageLook) -> list[Element]:
+    """The site's own search boxes in view: fields whose own label is wholly search words (``web_safe``)."""
+    from ..skills import web_safe
+
+    url = address(look)
+    return [e for e in look.items if e.role in ("field", "combobox") and e.enabled and look.shown(e)
+            and web_safe.search_field(e.name, str(e.automation_id or ""), url)]
+
+
+def search_box_again(look: PageLook, was: Element) -> Element | None:
+    """The same search box in a later look: a page may put another element in its place the moment it is typed
+    into (a box that grows a list of suggestions). By what it is and where it stands, never by its number."""
+    boxes = search_boxes(look)
+    if len(boxes) <= 1:
+        return boxes[0] if boxes else None
+    cx, cy = was.center
+    near = [e for e in boxes if e.rect[0] - 4 <= cx < e.rect[0] + e.rect[2] + 4
+            and e.rect[1] - 4 <= cy < e.rect[1] + e.rect[3] + 4]
+    return near[0] if len(near) == 1 else None
+
+
+def search_button(look: PageLook, box: Element, hands: Any) -> Element | None:
+    """The button that sends this search box: one in view whose whole name is search words, that stands in the box's
+    own part of the page (where the page says) and nearest to it. None: there is none that is plainly it."""
+    from ..skills import web_act, web_safe
+
+    url = address(look)
+    found = [e for e in look.items if look.shown(e) and web_safe.search_button(e.role, e.name, url)]
+    if not found:
+        return None
+    try:
+        raws = [look.own.get(e.n) for e in (box, *found)]
+        parts = hands.parts(raws) if all(r is not None for r in raws) else None
+    except Exception:  # noqa: BLE001 - not told: the nearest one, as below
+        parts = None
+    if parts:
+        found = [e for e, p in zip(found, parts[1:]) if web_act._may_send(p, parts[0])]
+    cx, cy = box.center
+    found.sort(key=lambda e: abs(e.center[0] - cx) + 3 * abs(e.center[1] - cy))
+    near = [e for e in found if abs(e.center[1] - cy) <= 3 * max(box.rect[3], 20) and abs(e.center[0] - cx) <= 900]
+    return near[0] if near else None
+
+
+def went_to_results(was: str, now: str, title: str, text: str) -> bool:
+    """Did the page go to the results of a search for ``text``? Its address is another one (not only another place
+    on the same page), and the address or the window's title carries every word that was searched for."""
+    from urllib.parse import unquote_plus
+
+    a, b = str(was or "").split("#", 1)[0], str(now or "").split("#", 1)[0]
+    if not b or a == b:
+        return False
+    words = re.findall(r"\w{3,}", _fold(text)) or re.findall(r"\w+", _fold(text))
+    hay = _fold(unquote_plus(b)) + " " + _fold(title)
+    return bool(words) and all(w in hay for w in words)
 
 
 def counted(look: PageLook) -> str:
@@ -413,6 +563,26 @@ class Pages:
         except Exception:  # noqa: BLE001 - not told is not "it is free"
             return False
 
+    def senders(self, look: PageLook, e: Element, most: int = 8) -> list[Element]:
+        """The buttons that stand in this field's own form (a form, a dialog or a search the page marks), in the
+        page's order: Enter in the field presses one of them. Empty where the page marks no such part around the
+        field, or does not say: then nothing here tells which button Enter would press."""
+        from ..skills import web_act
+
+        raw = look.own.get(e.n)
+        buttons = [b for b in look.items if b.role == "button" and b.enabled and b.n in look.own]
+        if raw is None or not buttons:
+            return []
+        try:
+            parts = self.hands.parts([raw, *(look.own[b.n] for b in buttons)])
+        except Exception:  # noqa: BLE001 - not told
+            return []
+        if not parts or parts[0] is None:
+            return []
+        mine = {key for kind, key in parts[0] if kind in web_act._HOLDERS}
+        return [b for b, p in zip(buttons, parts[1:])
+                if p is not None and mine & {key for kind, key in p if kind in web_act._HOLDERS}][:most]
+
     def judge(self, look: PageLook, e: Element, text: str | None = None, deep: bool = True,
               job_words: frozenset[str] = frozenset()) -> Judged:
         """``web_safe``'s class of pressing ``e`` (or, with ``text``, of typing it into ``e``). ``deep``: with what
@@ -432,15 +602,16 @@ class Pages:
                 aid = str(getattr(e, "automation_id", "") or "")
                 if web_safe.secret_field(e.name, aid) or web_safe.secret_text(text):
                     return Judged(cls="secret", secret=True)
+                # Typing adds no question of the worker's: the gate's own rules for typed text stand, as they did.
                 verdict = web_safe.classify_fill(e.name, text, automation_id=aid, page_url=live.url, secure=secure,
                                                  searching=web_safe.search_field(e.name, aid, live.url))
-                why = fmt(verdict.cls.reason if "{text}" in verdict.cls.reason else web_safe.FILL.reason,
-                          text=web_safe.shown(text, 80), name=web_safe.shown(e.name, 80), site=site)
+                return Judged(cls=verdict.cls.id)
             else:
+                around = None
                 if deep and raw is not None:
                     # Only what stands in the control's own form counts: this question is ADDED to every check
                     # the step has, and a sort list elsewhere on the page is not what "Show more" sends.
-                    verdict = web_act._classify(self.hands, live, raw, own=True)[0]
+                    verdict, around = web_act._classify(self.hands, live, raw, own=True)
                 else:
                     verdict = web_safe.classify_press(e.role, e.name, page_url=live.url, secure=secure)
                 template = web_safe.PRESS_FORM if verdict.cls in (web_safe.FORM, web_safe.DETAILS, web_safe.FILL) \
@@ -451,5 +622,10 @@ class Pages:
                      exc_info=True)
             return Judged()
         cls = verdict.cls.id
-        return Judged(cls=cls, asks=cls in ASKS or (cls in ASKS_UNNAMED and not names(job_words, e.name)),
-                      risk=RISK.get(cls, consent.OTHER), why=why)
+        try:
+            named = _own_risk(e.role, e.name, cls, around)
+        except Exception:  # noqa: BLE001 - not told: nothing is added, and the quick step leaves it alone
+            named = None
+        asks = named is True
+        careful = not asks and (named is None or cls in ASKS or (cls in CAREFUL and not names(job_words, e.name)))
+        return Judged(cls=cls, asks=asks, careful=careful, risk=RISK.get(cls, consent.OTHER), why=why)
