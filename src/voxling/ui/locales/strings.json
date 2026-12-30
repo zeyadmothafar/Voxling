@@ -310,7 +310,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1899, src/voxling/skills/runner.py:1917, src/voxling/skills/web_act.py:77",
+    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1899, src/voxling/skills/runner.py:1917, src/voxling/skills/web_act.py:86",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -8198,57 +8198,62 @@
   },
   {
     "text": "Voxling pressed it, but nothing on the page changed.",
-    "where": "src/voxling/skills/web_act.py:67",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling could not scroll this page.",
-    "where": "src/voxling/skills/web_act.py:68",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling found no such scrolling part on the page.",
-    "where": "src/voxling/skills/web_act.py:69",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling found no such field on the page.",
-    "where": "src/voxling/skills/web_act.py:70",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling could not put the text into that field.",
-    "where": "src/voxling/skills/web_act.py:71",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling does not type passwords, codes or card numbers. Please type that yourself.",
-    "where": "src/voxling/skills/web_act.py:72",
-    "note": "why a step was not done"
-  },
-  {
-    "text": "Voxling closes a cookie banner only when you ask it to.",
-    "where": "src/voxling/skills/web_act.py:73",
-    "note": "why a step was not done"
-  },
-  {
-    "text": "Voxling found no cookie banner with a choice to refuse.",
-    "where": "src/voxling/skills/web_act.py:74",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "The page changed while Voxling waited, so nothing was pressed.",
-    "where": "src/voxling/skills/web_act.py:75",
-    "note": "why a step was not done"
-  },
-  {
-    "text": "That control cannot be used on the page right now.",
     "where": "src/voxling/skills/web_act.py:76",
     "note": "why a step did not work"
   },
   {
+    "text": "Voxling could not scroll this page.",
+    "where": "src/voxling/skills/web_act.py:77",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no such scrolling part on the page.",
+    "where": "src/voxling/skills/web_act.py:78",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no such field on the page.",
+    "where": "src/voxling/skills/web_act.py:79",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling could not put the text into that field.",
+    "where": "src/voxling/skills/web_act.py:80",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling does not type passwords, codes or card numbers. Please type that yourself.",
+    "where": "src/voxling/skills/web_act.py:81",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "Voxling closes a cookie banner only when you ask it to.",
+    "where": "src/voxling/skills/web_act.py:82",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "Voxling found no cookie banner with a choice to refuse.",
+    "where": "src/voxling/skills/web_act.py:83",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "The page changed while Voxling waited, so nothing was pressed.",
+    "where": "src/voxling/skills/web_act.py:84",
+    "note": "why a step was not done"
+  },
+  {
+    "text": "That control cannot be used on the page right now.",
+    "where": "src/voxling/skills/web_act.py:85",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Something on the page covers that control, so Voxling did not click it.",
+    "where": "src/voxling/skills/web_act.py:87",
+    "note": "why a step was not done"
+  },
+  {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:1413, src/voxling/skills/web_act.py:1577, src/voxling/skills/web_go.py:713"
+    "where": "src/voxling/skills/web_act.py:1710, src/voxling/skills/web_act.py:1878, src/voxling/skills/web_go.py:713"
   },
   {
     "text": "Voxling found nothing like that on the page.",
@@ -8350,43 +8355,73 @@
   },
   {
     "text": "This presses \"{name}\" on {site}, which may pay, order, book or add to a basket.",
-    "where": "src/voxling/skills/web_safe.py:78",
+    "where": "src/voxling/skills/web_safe.py:88",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may send, post or share something.",
-    "where": "src/voxling/skills/web_safe.py:80",
+    "where": "src/voxling/skills/web_safe.py:91",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
-    "text": "This sends what was typed into \"{name}\" to {site}.",
-    "where": "src/voxling/skills/web_safe.py:82",
-    "note": "a question before Voxling submits a form on a website; {name} is the field's label Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+    "text": "This sends \"{text}\" from the field \"{name}\" to {site}.",
+    "where": "src/voxling/skills/web_safe.py:94",
+    "note": "a question before Voxling submits a form on a website; {text} is what was typed, {name} the field's label Placeholders {name}, {site}, {text} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "This types \"{text}\" into the field \"{name}\" on {site}.",
+    "where": "src/voxling/skills/web_safe.py:97",
+    "note": "a question before Voxling types personal details into a website; {name} is the field's label Placeholders {name}, {site}, {text} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may delete or reset something.",
-    "where": "src/voxling/skills/web_safe.py:84",
+    "where": "src/voxling/skills/web_safe.py:100",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may sign in or out, or change the account or its settings.",
-    "where": "src/voxling/skills/web_safe.py:87",
+    "where": "src/voxling/skills/web_safe.py:104",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which accepts terms or gives consent.",
-    "where": "src/voxling/skills/web_safe.py:90",
+    "where": "src/voxling/skills/web_safe.py:108",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This presses \"{name}\" on {site}, which may download or install a file.",
-    "where": "src/voxling/skills/web_safe.py:92",
+    "where": "src/voxling/skills/web_safe.py:111",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling cannot tell what \"{name}\" on {site} does, so it asks first.",
-    "where": "src/voxling/skills/web_safe.py:95",
+    "where": "src/voxling/skills/web_safe.py:115",
     "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "This presses \"{name}\" on {site}, which may send the form on the page.",
+    "where": "src/voxling/skills/web_safe.py:123",
+    "note": "a question before Voxling presses a button on a website Placeholders {name}, {site} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "It is number {n} of the {count} controls on the page with these words, next to \"{near}\".",
+    "where": "src/voxling/skills/web_safe.py:125",
+    "note": "part of a question before Voxling presses a button on a website Placeholders {count}, {n}, {near} are filled in by Voxling: keep them, you may move them. {n} is a number."
+  },
+  {
+    "text": "It is number {n} of the {count} controls on the page with these words.",
+    "where": "src/voxling/skills/web_safe.py:126",
+    "note": "part of a question before Voxling presses a button on a website Placeholders {count}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
+  },
+  {
+    "text": "It is an option of the list \"{field}\".",
+    "where": "src/voxling/skills/web_safe.py:127",
+    "note": "part of a question before Voxling chooses an option on a website Placeholders {field} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "The form on the page holds: {fields}.",
+    "where": "src/voxling/skills/web_safe.py:128",
+    "note": "part of a question before Voxling presses a button on a website; {fields} lists each field and what is typed in it Placeholders {fields} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",

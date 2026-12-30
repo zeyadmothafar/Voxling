@@ -20,10 +20,15 @@ of it and without a model stepping through it:
 Only the web page is ever read (``page_only``): the browser's own tabs, toolbar and bookmarks are not among the
 things these skills can find, so they can never be pressed by them.
 
-Safety: every press and every sent form is given a class before it happens (``web_safe``). The page is read and
-the control found in the skill's ``prepare`` step, so the question, where one is due, names the control. After a
-yes the page is read once more, and a control that is no longer the same one, or no longer of the same class, is
-not pressed. Passwords, codes and card numbers are never typed.
+Safety: these skills work in the user's own, signed-in browser, so a press or a typed value runs without a question
+only when everything agrees that it is harmless (``web_safe``): the control's own words, its kind, what it sits in,
+the page it is on, what the page's form holds, and for a link its own address. Everything else asks, in the app's
+own voice. The page is read and the control found in the skill's ``prepare`` step, so the question names the site,
+the control, which of several it is, and what a form holds. After a yes the page is read once more: another window,
+another address, a control that is no longer the same one in the same place, or a form that holds something else,
+and nothing is pressed. A click is sent only where the page itself says the control is what is at that point.
+Passwords, codes, card and identity numbers are never typed, and a key goes to a field only when that field is
+known to have the keys.
 
 What cannot be done from structure is said in the result, with the hand-over to ``screen_job``: a page drawn as
 one picture, a frame the browser does not expose, a sign-in wall.
@@ -36,14 +41,15 @@ import hashlib
 import logging
 import math
 import re
+import secrets
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from voxling.core import allow_all
-from voxling.core.text import N_, fmt
+from voxling.core.text import N_, fmt, join
 
 from . import app_rules, web_links, web_page, web_read, web_safe
 from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
@@ -63,6 +69,9 @@ CHANGE_WAITS = (0.12, 0.25, 0.4, 0.6, 0.9)  # looks at the page after a press, u
 SUBMIT_WAITS = (0.25, 0.4, 0.6, 0.9, 1.2, 1.5)  # ... and after a form was sent (4.9 s)
 IN_VIEW = 8  # things named in "in view now"
 OF_REACH = 30  # "the Add button of the one about tea": how many things of the page may stand between the two
+FIELDS_READ = 40  # how many of a page's fields are asked what they hold
+FILLED_MAX = 4  # how many filled fields a question names
+BANNER_SHARE = 0.85  # of the page's view: a part of the page larger than this is the page, not a cookie banner
 
 NOTHING_CHANGED = N_("Voxling pressed it, but nothing on the page changed.")  # tr: why a step did not work
 NO_SCROLL = N_("Voxling could not scroll this page.")  # tr: why a step did not work
@@ -75,6 +84,7 @@ NO_REFUSAL = N_("Voxling found no cookie banner with a choice to refuse.")  # tr
 PAGE_CHANGED = N_("The page changed while Voxling waited, so nothing was pressed.")  # tr: why a step was not done
 DISABLED = N_("That control cannot be used on the page right now.")  # tr: why a step did not work
 NEEDS_YES = N_("Voxling does not do that.")
+COVERED = N_("Something on the page covers that control, so Voxling did not click it.")  # tr: why a step was not done
 
 PRESS_ROLES = ("button", "tab", "checkbox", "radio", "menuitem", "link", "combobox", "row")
 FIELD_ROLES = ("field", "combobox", "slider")
@@ -151,17 +161,56 @@ class Hands:
     def patterns(self, item: Any) -> list[str]:
         return list(self.uia.patterns(item) or [])
 
-    def parents(self, item: Any) -> list[tuple[str, str]]:
-        return list(self.uia.parents(item, 6) or [])
+    def parents(self, item: Any) -> list[tuple[str, str]] | None:
+        """(role, name) of what the control sits in, the nearest first, below the page itself (the page's title and
+        the window's are never among them). None when that could not be read, which is not "it sits in nothing"."""
+        got = self.uia.parents(item, 8, page=True)
+        return None if got is None else list(got)
+
+    def holder(self, a: Any, b: Any) -> dict[str, Any] | None:
+        """The nearest part of the page that holds both items (its ``key``, ``up``, ``rect``); None when they share
+        none below the page itself."""
+        return self.uia.common_parent(a, b, 6)
+
+    def owns(self, holder: Any, item: Any) -> bool:
+        """Is ``item`` inside ``holder``, or inside the list ``holder`` says it opens?"""
+        return bool(self.uia.belongs_to(item, holder))
 
     def value(self, item: Any) -> str | None:
         return self.uia.value_of(item)
 
-    def has_focus(self, item: Any) -> bool | None:
-        return self.uia.has_focus(item)
+    def reaches(self, hwnd: int, item: Any) -> bool:
+        """Would a key posted to the browser's window go to this very field? (Not when the user's cursor is in the
+        address bar, whatever the page's field says of itself.)"""
+        return bool(self.uia.keys_reach(item, hwnd))
+
+    def on_top(self, item: Any, x: int, y: int, seconds: float = 1.2) -> bool:
+        """Has the page itself said that this control is what is at that point? A page answers a first question
+        from the tree it has, which knows of no cover, and gives its own answer only from the next question on: so
+        a point beside the control is asked about first, and only a yes that comes after the page's own answer for
+        that other point counts, twice in a row. False when it is covered, and when the page gave no answer."""
+        ask = self.uia.on_top
+        rx, ry, rw, rh = item.screen_rect
+        beside = [(x, ry - 6), (x, ry + rh + 5), (rx - 4, y), (rx + rw + 5, y)]
+        end = time.monotonic() + seconds
+        tries = 0
+        while time.monotonic() < end:
+            ask(item, *beside[tries % len(beside)])
+            tries += 1
+            time.sleep(0.04)
+            if ask(item, x, y):
+                continue  # not the page's own answer for this point yet
+            run, until = 0, min(end, time.monotonic() + 0.3)
+            while time.monotonic() < until:
+                time.sleep(0.004)
+                run = run + 1 if ask(item, x, y) else 0
+                if run >= 2:
+                    return True
+        return False
 
     def focus_role(self, hwnd: int) -> str:
-        """The role of what has the keyboard focus in that window ("" when it cannot be told)."""
+        """The role of what has the keyboard focus in that window: "document" for the page itself; "" when it cannot
+        be told, or the focus is in another window."""
         try:
             found = self.uia.focused_element(None, hwnd)
         except Exception:  # noqa: BLE001
@@ -458,12 +507,11 @@ def _move(hands: Any, win: tuple[int, str, str], target: float | None, pages: fl
     mark = _signature(before)
     tried: list[str] = []
     keys = _keys_for(target, pages)
-    if keys is not None and hands.focus_role(hwnd) not in ("field", "combobox"):
+    if keys is not None and _page_keys(hands, hwnd, keys[0], keys[1]):
         tried.append("keys")
-        if hands.keys(hwnd, keys[0], keys[1]):
-            after = _settled(hands, win, mark)
-            if _signature(after) != mark:
-                return _moved_unmeasured(after, asked, "keys")
+        after = _settled(hands, win, mark)
+        if _signature(after) != mark:
+            return _moved_unmeasured(after, asked, "keys")
     if target is None or target in (0.0, 100.0):
         vx, vy, vw, vh = before.view
         if vw > 0 and vh > 0:
@@ -478,6 +526,27 @@ def _move(hands: Any, win: tuple[int, str, str], target: float | None, pages: fl
                  f"{', '.join(['its own scrolling'] + tried)}). It may already be at that end, or it scrolls in a way "
                  "its structure does not give. Use screen_job if it must move." + _view_words(names), NO_SCROLL,
                  {"moved": False, "via": "", "in_view": names})
+
+
+def _page_keys(hands: Any, hwnd: int, key: str, times: int = 1) -> bool:
+    """A scrolling key (Page Down, Page Up, End, Home) posted to the browser's window: the ONE way such a key is
+    sent. Only when what has the keys is known and is the page itself: in a field these keys move the cursor, on a
+    slider or in a list they change what is chosen, and when the focus cannot be told (the browser is not in front,
+    or the cursor is in its address bar) nobody knows where they would go."""
+    if hands.focus_role(hwnd) != "document":
+        return False
+    return bool(hands.keys(hwnd, key, times))
+
+
+def _to_end(hands: Any, win: tuple[int, str, str], view: tuple[int, int, int, int]) -> str:
+    """Send the page to its end where it does not say where it is: by the End key where that is safe, else by the
+    wheel over the page. How ("keys", "wheel"), or ""."""
+    if _page_keys(hands, win[0], "end"):
+        return "keys"
+    vx, vy, vw, vh = view
+    if vw > 0 and vh > 0 and hands.wheel(win[0], vx + vw // 2, vy + vh // 2, -60):
+        return "wheel"
+    return ""
 
 
 def _settled(hands: Any, win: tuple[int, str, str], mark: str) -> Live:
@@ -561,7 +630,7 @@ def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> Skill
         # Not on the page as it is loaded: go to its end, where a page that loads as it goes brings more.
         count = len(live.items)
         place = hands.scroll(hwnd, 100.0)
-        if "at" not in place and not hands.keys(hwnd, "end"):
+        if "at" not in place and not _to_end(hands, win, live.view):
             break
         if not _grew(hands, win, count, place):
             break
@@ -642,8 +711,8 @@ def _keep_going(hands: Any, win: tuple[int, str, str], times: int) -> SkillResul
             break
         count = len(live.items)
         place = hands.scroll(hwnd, 100.0)
-        via = "pattern" if "at" in place else "keys"
-        if place.get("fits") or ("at" not in place and not hands.keys(hwnd, "end")):
+        via = "pattern" if "at" in place or place.get("fits") else _to_end(hands, win, live.view)
+        if place.get("fits") or not via:
             stopped = "the page has nothing more to scroll"
             break
         ends += 1
@@ -895,111 +964,250 @@ def _near(live: Live, at: int) -> str:
 
 
 def _link_address(hands: Any, live: Live, item: Any) -> str:
+    """The address of this very link, as the page gives it: the link with these words at this place. "" when the
+    page gives none there. Another link's address is never borrowed, however alike the two read."""
     label = _label(item.name)
-    x, y, w, h = item.screen_rect
-    best = ""
+    x, y, _w, _h = item.screen_rect
     for text, address, rect, _off in hands.links(live.hwnd):
-        if _label(text) != label:
-            continue
-        if abs(rect[0] - x) <= 3 and abs(rect[1] - y) <= 3:
+        if _label(text) == label and abs(rect[0] - x) <= 3 and abs(rect[1] - y) <= 3:
             return str(address or "")
-        best = best or str(address or "")
-    return best
+    return ""
 
 
-def _classify(hands: Any, live: Live, item: Any) -> web_safe.Verdict:
-    """The class of a press of ``item``, from the control itself and what it sits in."""
+@dataclass
+class Around:
+    """What else the page holds, for judging a press or a typed value."""
+
+    fields: list[tuple[str, str]] = field(default_factory=list)  # (label, id) of every field and list box
+    form: int = 0  # how many things take an answer: fields that are not the search box, lists, radios, checkboxes
+    filled: list[tuple[str, str]] = field(default_factory=list)  # (label, what it holds) of fields that hold text
+    search: bool = False  # the page has a search box of its own
+
+
+def _around(hands: Any, live: Live, but: Any = None) -> Around:
+    """Read what the page's form holds. ``but``: the field being typed into, whose own text is not counted."""
+    out = Around()
+    reads = 0
+    for item in live.items:
+        role = str(item.role)
+        if role in ("field", "combobox"):
+            ident = str(getattr(item, "automation_id", "") or "")
+            out.fields.append((str(item.name), ident))
+            if web_safe.search_field(item.name, ident):
+                out.search = True
+            elif role == "combobox" and web_safe.sorting(item.name):
+                continue
+            else:
+                out.form += 1
+                if role == "field" and item is not but and reads < FIELDS_READ and len(out.filled) < FILLED_MAX:
+                    reads += 1
+                    held = hands.value(item)
+                    if held and str(held).strip():
+                        out.filled.append((web_safe.shown(item.name, 40), web_safe.shown(held, 40)))
+        elif role in ("radio", "checkbox", "slider"):
+            out.form += 1
+    return out
+
+
+def _classify(hands: Any, live: Live, item: Any) -> tuple[web_safe.Verdict, Around]:
+    """The class of a press of ``item``: from the control's own words and kind, what it sits in, the page it is on
+    and what the page's form holds. Whatever cannot be read is not known, which asks."""
     role = str(item.role)
-    fields = sum(1 for i in live.items if i.role == "field" and "search" not in web_safe.purposes(i.name))
     try:
+        around = _around(hands, live)
         parents = hands.parents(item)
-        expands = "ExpandCollapse" in hands.patterns(item) if role in ("button", "combobox", "menuitem", "row") else False
         address = _link_address(hands, live, item) if role == "link" else ""
     except Exception:  # noqa: BLE001 - what cannot be read is not known: the strict answer
         log.info("web.press: the control's surroundings could not be read", exc_info=True)
-        return web_safe.Verdict(web_safe.UNKNOWN, "its surroundings could not be read")
-    return web_safe.classify_press(role, item.name, address=address, parents=parents, page_url=live.url,
-                                   expands=expands, fields=fields)
+        return web_safe.Verdict(web_safe.UNKNOWN, "its surroundings could not be read"), Around()
+    verdict = web_safe.classify_press(role, item.name, address=address, parents=parents, page_url=live.url,
+                                      fields=around.fields, form=around.form, filled=len(around.filled),
+                                      search_field=around.search)
+    return verdict, around
 
 
-def _banner_choice(hands: Any, live: Live, accept: bool) -> tuple[Any, str]:
-    """The control of a cookie banner to press: (it, why none). The most private choice the banner offers, or with
-    ``accept`` its "accept" (which asks first)."""
+def _banner_part(hands: Any, live: Live, item: Any, about: list[Any]) -> tuple[Any, int]:
+    """The part of the page about cookies that this control stands in: (a key that is the same for the same part,
+    how many steps above the control it is), or (None, 0) when it stands in none.
+
+    A part about cookies is: one part of the page, smaller than the page's view, that holds both the control and a
+    line about cookies; else a part the control sits in that is itself named for cookies; else the control's own
+    words name them ("Reject cookies"). Standing near such a line on the screen is not standing with it."""
+    try:
+        parents = hands.parents(item)
+    except Exception:  # noqa: BLE001
+        parents = None
+    if parents is None:
+        return None, 0
+    _vx, _vy, vw, vh = live.view
+    _x, y, _w, h = item.screen_rect
+    middle = y + h / 2.0
+    lines = sorted((a for a in about if a is not item),
+                   key=lambda a: abs((a.screen_rect[1] + a.screen_rect[3] / 2.0) - middle))[:4]
+    best: tuple[Any, int] | None = None
+    if vw > 0 and vh > 0:
+        for line in lines:
+            try:
+                part = hands.holder(item, line)
+            except Exception:  # noqa: BLE001
+                part = None
+            if not part:
+                continue
+            _px, _py, pw, ph = tuple(part.get("rect") or (0, 0, 0, 0))
+            if pw <= 0 or ph <= 0 or pw * ph > BANNER_SHARE * vw * vh:
+                continue  # that is the page, or most of it: not a banner
+            up = int(part.get("up") or 0)
+            if best is None or up < best[1]:
+                best = (("part", tuple(part.get("key") or ())), up)
+    if best is not None:
+        return best
+    for up, (_role, name) in enumerate(parents):
+        if name and web_safe.COOKIE_WORDS.search(_label(name)):
+            return ("named", _label(name)), up
+    if web_safe.COOKIE_WORDS.search(_label(item.name)):
+        return ("own", int(getattr(item, "n", 0) or 0)), 0
+    return None, 0
+
+
+def _banner_choice(hands: Any, live: Live, accept: bool) -> tuple[Any, str, bool]:
+    """The control of a cookie banner to press: (it, why none, is it surely the banner's own).
+
+    A choice counts only when its own words are a cookie choice (a refusal; with ``accept`` an acceptance) AND it
+    stands with the page's text about cookies (``_banner_part``). The most private one is taken. When such choices
+    stand in more than one part of the page, which of them is the banner's is not sure: that asks."""
     about = [i for i in live.items if web_safe.COOKIE_WORDS.search(_label(i.name))]
     if not about:
-        return None, "the page shows nothing about cookies or consent"
-
-    def in_banner(item: Any) -> bool:
-        if web_safe.COOKIE_WORDS.search(_label(item.name)):
-            return True
-        if any(web_safe.COOKIE_WORDS.search(_label(n)) for _r, n in hands.parents(item)):
-            return True
-        _x, y, _w, h = item.screen_rect
-        return any(abs((a.screen_rect[1] + a.screen_rect[3] / 2.0) - (y + h / 2.0)) <= 420 for a in about)
-
-    pool = [i for i in live.items if i.role in ("button", "link", "checkbox") and str(i.name).strip() and live.shown(i)]
-    if accept:
-        fit = [i for i in pool if web_safe.ACCEPTS.search(_label(i.name)) and in_banner(i)]
-        return (fit[0], "") if fit else (None, "the banner shows no accept button")
-    ranked = sorted(((web_safe.refusal_rank(i.name), n, i) for n, i in enumerate(pool)
-                     if web_safe.refusal_rank(i.name) >= 0 and in_banner(i)), key=lambda t: (t[0], t[1]))
-    if ranked:
-        return ranked[0][2], ""
-    return None, "the banner offers no refusal on its face (only to accept, or to open its settings)"
+        return None, "the page shows nothing about cookies or consent", False
+    found: list[tuple[int, int, int, Any, Any]] = []
+    for order, item in enumerate(live.items):
+        if item.role not in ("button", "link") or not str(item.name).strip() or not live.shown(item):
+            continue
+        refusal = web_safe.refusal_rank(item.name)
+        rank = (0 if refusal < 0 and web_safe.ACCEPTS.search(_label(item.name)) else -1) if accept else refusal
+        if rank < 0:
+            continue
+        key, up = _banner_part(hands, live, item, about)
+        if key is not None:
+            found.append((rank, up, order, key, item))
+    if not found:
+        return None, ("the part of the page about cookies shows no accept button" if accept else
+                      "no part of the page about cookies offers a refusal on its face (only to accept, or to open "
+                      "its settings)"), False
+    best = min(found, key=lambda f: f[:3])
+    return best[4], "", len({f[3] for f in found}) == 1
 
 
 # =========================================================================== pressing
 
+# What a form holds, for the text of a question: kept here, in memory, and never in a step's arguments (which are
+# logged and kept in History). A plan carries only the key.
+_HELD: dict[str, list[tuple[str, str]]] = {}
 
-def _plan_press(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+
+def _keep(filled: list[tuple[str, str]]) -> str:
+    while len(_HELD) >= 24:
+        _HELD.pop(next(iter(_HELD)))
+    token = secrets.token_hex(8)
+    _HELD[token] = [tuple(pair) for pair in filled[:FILLED_MAX]]  # type: ignore[misc]
+    return token
+
+
+def _held(plan: Any) -> list[tuple[str, str]]:
+    return list(_HELD.get(str(plan.get("held") or ""), [])) if isinstance(plan, dict) else []
+
+
+def _where_it_is(live: Live, item: Any) -> dict[str, Any]:
+    """What makes this THE control, on THE page, in THE window: stored before a question, compared after the yes."""
+    return {"hwnd": int(live.hwnd or 0), "page": web_links.page_key(live.url),
+            "rect": [int(v) for v in tuple(getattr(item, "screen_rect", (0, 0, 0, 0)))[:4]]}
+
+
+def _moved_away(live: Live, plan: dict[str, Any]) -> str:
+    """Why this is no longer the window and the page the plan was made on ("" when it is)."""
+    if int(plan.get("hwnd") or 0) != int(live.hwnd or 0):
+        return "another browser window is in front now"
+    if str(plan.get("page") or "") != web_links.page_key(live.url):
+        return "the page in front has another address now"
+    return ""
+
+
+def _same_place(item: Any, plan: dict[str, Any]) -> bool:
+    was = list(plan.get("rect") or [])
+    now = [int(v) for v in tuple(getattr(item, "screen_rect", (0, 0, 0, 0)))[:4]]
+    return len(was) == 4 and all(abs(int(a) - b) <= 2 for a, b in zip(was, now))
+
+
+def _locate(hands: Any, live: Live, args: dict[str, Any], ctx: SkillContext) -> tuple[Found, web_safe.Verdict, Around] | SkillResult:
+    """Find the control a call names and give it its class. Used before a question and again after its yes."""
     from . import web_go
 
+    cookies = str(args.get("cookies") or "")
+    if cookies:
+        request = str(getattr(ctx, "request", "") or "")
+        accept = cookies == "accept"
+        if request and not web_safe.asked(web_safe.ASKED_ABOUT_BANNER, request):
+            return _fail("Not done: a cookie banner is closed only when the user asks for it, and their request "
+                         "does not mention it. Nothing was pressed.", BANNER_ONLY_ASKED)
+        if accept and request and not web_safe.asked(web_safe.ASKED_TO_ACCEPT, request):
+            return _fail('Not done: the user did not say to accept. Call again with cookies "reject", which '
+                         "takes the banner's most private choice.", BANNER_ONLY_ASKED)
+        item, why, sure = _banner_choice(hands, live, accept)
+        if item is None:
+            return _fail(f"Not done: {why}. Nothing was pressed. Tell the user what the banner offers, or use "
+                         "screen_job.", NO_REFUSAL)
+        if accept:
+            verdict = web_safe.Verdict(web_safe.TERMS, "it accepts what the banner asks")
+        elif not request:
+            verdict = web_safe.Verdict(web_safe.UNKNOWN, "what the user asked for is not known here, so that they "
+                                                         "asked to close a cookie banner is not known either")
+        elif not sure:
+            verdict = web_safe.Verdict(web_safe.UNKNOWN, "more than one part of the page offers such a choice, and "
+                                                         "which is the cookie banner's is not sure")
+        else:
+            verdict = web_safe.Verdict(web_safe.BANNER, "the most private choice of the part of the page that is "
+                                                        "about cookies")
+        return Found(item, next(n for n, i in enumerate(live.items) if i is item), 1), verdict, Around()
+    if not (args.get("text") or args.get("kind")):
+        return _fail("Not done: say which control, by its words (text) or its kind and number (kind, nth).",
+                     web_go.NO_SUCH_CONTROL)
+    found = _find_control(hands, live, args)
+    if found.item is None:
+        wanted = web_safe.shown(args.get("text") or args.get("kind") or "", 60)
+        if found.why == "none":
+            near = ", ".join(f'"{web_safe.shown(n, 40)}"' for n in found.near)
+            return _fail(f'Not pressed: the page has no control like "{wanted}"'
+                         + (f" (nearest: {near})" if near else "") + ". Only the page was searched, never "
+                         "the browser's own tabs or toolbar. Nothing was pressed. If it is drawn as a picture, "
+                         "use screen_job.", web_go.NO_SUCH_CONTROL, {"near": found.near})
+        return _fail(f'Not pressed: {found.why}. Nothing was pressed.', web_go.NO_SUCH_CONTROL)
+    verdict, around = _classify(hands, live, found.item)
+    return found, verdict, around
+
+
+def _plan_press(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
     hands = HANDS()
     try:
         live = _read(hands)
         problem = _trouble(live)
         if problem is not None:
             return problem
-        cookies = str(args.get("cookies") or "")
-        if cookies:
-            request = str(getattr(ctx, "request", "") or "")
-            if request and not web_safe.asked(web_safe.ASKED_ABOUT_BANNER, request):
-                return _fail("Not done: a cookie banner is closed only when the user asks for it, and their request "
-                             "does not mention it. Nothing was pressed.", BANNER_ONLY_ASKED)
-            accept = cookies == "accept"
-            if accept and request and not web_safe.asked(web_safe.ASKED_TO_ACCEPT, request):
-                return _fail('Not done: the user did not say to accept. Call again with cookies "reject", which '
-                             "takes the banner's most private choice.", BANNER_ONLY_ASKED)
-            item, why = _banner_choice(hands, live, accept)
-            if item is None:
-                return _fail(f"Not done: {why}. Nothing was pressed. Tell the user what the banner offers, or use "
-                             "screen_job.", NO_REFUSAL)
-            cls = web_safe.TERMS if accept else web_safe.BANNER
-            verdict = web_safe.Verdict(cls, "the banner's own choice")
-            found = Found(item, live.items.index(item), 1)
-        else:
-            if not (args.get("text") or args.get("kind")):
-                return _fail("Not done: say which control, by its words (text) or its kind and number (kind, nth).",
-                             web_go.NO_SUCH_CONTROL)
-            found = _find_control(hands, live, args)
-            if found.item is None:
-                wanted = str(args.get("text") or args.get("kind") or "")[:60]
-                if found.why == "none":
-                    near = ", ".join(f'"{n}"' for n in found.near)
-                    return _fail(f'Not pressed: the page has no control like "{wanted}"'
-                                 + (f" (nearest: {near})" if near else "") + ". Only the page was searched, never "
-                                 "the browser's own tabs or toolbar. Nothing was pressed. If it is drawn as a picture, "
-                                 "use screen_job.", web_go.NO_SUCH_CONTROL, {"near": found.near})
-                return _fail(f'Not pressed: {found.why}. Nothing was pressed.', web_go.NO_SUCH_CONTROL)
-            verdict = _classify(hands, live, found.item)
+        located = _locate(hands, live, args, ctx)
+        if isinstance(located, SkillResult):
+            return located
+        found, verdict, around = located
         item = found.item
         if not getattr(item, "enabled", True):
-            return _fail(f'Not pressed: "{str(item.name)[:60]}" is disabled on the page right now (greyed out). '
-                         "Something else may have to be chosen or filled in first.", DISABLED)
-        name = " ".join(str(item.name).split())[:120]
-        return {**args, PLAN: {"class": verdict.cls.id, "area": verdict.cls.area, "name": name, "role": str(item.role),
-                               "site": live.site, "why": verdict.why, "label": _label(item.name),
-                               "note": found.note, "count": found.count, "near": _near(live, found.at)}}
+            return _fail(f'Not pressed: "{web_safe.shown(item.name)}" is disabled on the page right now (greyed '
+                         "out). Something else may have to be chosen or filled in first.", DISABLED)
+        label = _label(item.name)
+        alike = [i for i in live.items if i.role in PRESS_ROLES and _label(i.name) == label]
+        plan = {"class": verdict.cls.id, "area": verdict.cls.area, "name": web_safe.shown(item.name, 80),
+                "role": str(item.role), "site": web_safe.shown(live.site, 60), "why": verdict.why, "label": label,
+                "note": found.note, "count": found.count, "near": _near(live, found.at), "of": len(alike),
+                "nth": 1 + next((n for n, i in enumerate(alike) if i is item), 0), **_where_it_is(live, item)}
+        if around.filled and not verdict.cls.harmless:
+            plan["held"] = _keep(around.filled)
+        return {**args, PLAN: plan}
     finally:
         hands.close()
 
@@ -1009,16 +1217,46 @@ def _class_of(plan: Any) -> web_safe.PressClass:
         else web_safe.UNKNOWN
 
 
+def _question(args: dict[str, Any], plan: dict[str, Any], cls: web_safe.PressClass, values: bool) -> Any:
+    """The words of a question: the site, the control, which one of several it is, and what a form holds. Words
+    that come from the page are shown as one line without quotation marks of their own (``web_safe.shown``), so
+    they cannot end the question's own and add a sentence to it. ``values``: with what the form's fields hold
+    (the card); without, their labels only (what is said aloud)."""
+    name = web_safe.shown(plan.get("name"), 80)
+    site = web_safe.shown(plan.get("site"), 60) or "this page"
+    if plan.get("option"):
+        parts = [fmt(cls.reason if cls not in (web_safe.FORM, web_safe.DETAILS) else web_safe.UNKNOWN.reason,
+                     name=web_safe.shown(args.get("text"), 80), site=site), fmt(web_safe.IN_LIST, field=name)]
+    elif plan.get("typing"):
+        template = web_safe.FORM.reason if args.get("submit") else web_safe.DETAILS.reason
+        parts = [fmt(template, text=web_safe.shown(args.get("text"), 80), name=name, site=site)]
+    else:
+        template = web_safe.PRESS_FORM if cls in (web_safe.FORM, web_safe.DETAILS) else cls.reason
+        parts = [fmt(template, name=name, site=site)]
+        count = int(plan.get("of") or 0)
+        if count > 1:
+            near = web_safe.shown(plan.get("near"), 60)
+            parts.append(fmt(web_safe.WHICH, n=int(plan.get("nth") or 1), count=count, near=near) if near else
+                         fmt(web_safe.WHICH_PLAIN, n=int(plan.get("nth") or 1), count=count))
+    held = _held(plan)
+    if held:
+        parts.append(fmt(web_safe.HOLDS, fields=", ".join(f'{label} "{value}"' if values else label
+                                                           for label, value in held)))
+    return parts[0] if len(parts) == 1 else join(*parts)
+
+
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
-    """Harmless classes run at once; every other class asks, with its own kind, which can never be allowed for good.
-    ("network": a press on a web page reaches an online service, and no setting skips a question of that kind.)"""
+    """Harmless classes run at once. Every other class asks: with a permission kind that can never be allowed for
+    good, and with a question kind the app asks in its own voice (pay, install, credentials, privacy), so that a
+    spoken yes counts only after the app itself said what will happen."""
     plan = args.get(PLAN)
     cls = _class_of(plan)
     if cls.harmless:
         return SAFE
     plan = plan if isinstance(plan, dict) else {}
-    return Risk("confirm", fmt(cls.reason, name=str(plan.get("name") or "")[:80], site=str(plan.get("site") or "")),
-                "network", permission=cls.permission)
+    spoken = _question(args, plan, cls, False) if _held(plan) else ""
+    return Risk("confirm", _question(args, plan, cls, True), cls.kind or web_safe.WEB, spoken=spoken,
+                permission=cls.permission)
 
 
 def _mark(hands: Any, live: Live, item: Any) -> dict[str, Any]:
@@ -1071,21 +1309,22 @@ def _watch(hands: Any, win: tuple[int, str, str], before: dict[str, Any], item: 
 
 
 def _do_press_item(hands: Any, win: tuple[int, str, str], live: Live, item: Any,
-                   state: str = "") -> tuple[bool, str, str]:
-    """Press ``item`` the way it offers: (sent, how, why not). ``state``: "on" or "off" for a box that is to end
-    that way (its own action is asked for that state, so a press that comes twice cannot flip it back)."""
+                   state: str = "") -> tuple[bool, str, str, bool]:
+    """Press ``item`` the way it offers: (sent, how, why not, was it covered). ``state``: "on" or "off" for a box
+    that is to end that way (its own action is asked for that state, so a press that comes twice cannot flip it
+    back)."""
     role = str(item.role)
     why = "it offers no action of its own"
     for action in {"tab": ("select", "invoke"), "radio": ("select", "invoke"), "row": ("select", "invoke"),
                    "checkbox": ("toggle", "invoke"), "combobox": ("expand", "invoke")}.get(role, ("invoke", "expand")):
         done = hands.act(item, action, state if action == "toggle" else "")
         if getattr(done, "ok", False) or getattr(done, "sent", False):
-            return True, f"its own {action} action", ""
+            return True, f"its own {action} action", "", False
         why = str(getattr(done, "detail", "") or getattr(done, "error", "") or why)
         if str(getattr(done, "error", "")) != "needs_drive":
             # It has the action and the action failed (disabled, gone, refused): never pressed a second way, which
             # could press it twice.
-            return False, "", why
+            return False, "", why, False
     # No action of its own: a click at its centre, posted to the browser's window only (the pointer stays put).
     there = item
     if not live.shown(item):
@@ -1094,11 +1333,16 @@ def _do_press_item(hands: Any, win: tuple[int, str, str], live: Live, item: Any,
         live = _read(hands, win)
         there = _same(live, item)
     if there is None or not live.shown(there):
-        return False, "", why + "; and it could not be brought into view for a click"
+        return False, "", why + "; and it could not be brought into view for a click", False
     x, y, w, h = there.screen_rect
-    if hands.click(win[0], x + w // 2, y + h // 2):
-        return True, "a click at its centre, sent to the browser's window only", ""
-    return False, "", why + "; and a click could not be sent to the browser's window"
+    cx, cy = x + w // 2, y + h // 2
+    # A click goes to whatever is at that point. The page is asked what is there first: when it is not this
+    # control (a banner or a box lies over it), no click is sent.
+    if not hands.on_top(there, cx, cy):
+        return False, "", "something else is at its place on the page (it is covered, or the page did not say)", True
+    if hands.click(win[0], cx, cy):
+        return True, "a click at its centre, sent to the browser's window only", "", False
+    return False, "", why + "; and a click could not be sent to the browser's window", False
 
 
 def _press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1122,20 +1366,23 @@ def _press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         problem = _trouble(live)
         if problem is not None:
             return problem
-        # The page is read again: what is pressed is what was asked about, or nothing is pressed.
-        if args.get("cookies"):
-            item, _why = _banner_choice(hands, live, str(args.get("cookies")) == "accept")
-            verdict = web_safe.Verdict(cls) if item is not None else web_safe.Verdict(web_safe.UNKNOWN)
-            found = Found(item, live.items.index(item) if item is not None else -1, 1)
-        else:
-            found = _find_control(hands, live, args)
-            item = found.item
-            verdict = _classify(hands, live, item) if item is not None else web_safe.Verdict(web_safe.UNKNOWN)
+        # The page is read again: what is pressed is what was asked about, on the page and in the window it was
+        # asked about, or nothing is pressed.
+        away = _moved_away(live, plan)
+        if away:
+            return _fail(f"Not pressed: {away} than when Voxling looked, so this is not the page the step was for. "
+                         "Nothing was pressed. Call again to look at the page as it is now.", PAGE_CHANGED,
+                         {"class": cls.id})
+        located = _locate(hands, live, args, ctx)
+        found, verdict, around = located if not isinstance(located, SkillResult) else (
+            Found(), web_safe.Verdict(web_safe.UNKNOWN), Around())
+        item = found.item
         same = item is not None and _label(item.name) == plan.get("label") and verdict.cls.id == cls.id
         if same and not cls.harmless:
-            # A question was open meanwhile. The yes was for THAT control: one with the same words in another place
-            # (the next product's button, after the list changed) is not it.
-            same = found.count == plan.get("count") and _near(live, found.at) == plan.get("near")
+            # A question was open meanwhile. The yes was for THAT control and for what the form held then: one
+            # with the same words in another place (the next product's button, after the list changed) is not it.
+            same = (found.count == plan.get("count") and _near(live, found.at) == plan.get("near")
+                    and _same_place(item, plan) and around.filled[:FILLED_MAX] == _held(plan))
         if not same:
             return _fail("Not pressed: the page changed while Voxling waited, and the control is no longer the same. "
                          "Nothing was pressed. Call again to look at the page as it is now.", PAGE_CHANGED,
@@ -1150,8 +1397,12 @@ def _press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                    {**data, "state": is_now, "pressed": False}, verified=True,
                                    seen=f"it says it is {wanted}")
         before = _mark(hands, live, item)
-        sent, how, why = _do_press_item(hands, win, live, item, wanted if role == "checkbox" else "")
+        sent, how, why, covered = _do_press_item(hands, win, live, item, wanted if role == "checkbox" else "")
         if not sent:
+            if covered:
+                return _fail(f'Not pressed: the {role} "{name[:60]}" has no action of its own, and {why}. No click '
+                             "was sent, so nothing else was pressed in its place. Close what covers it first, or use "
+                             "screen_job.", COVERED, data)
             return _fail(f'Not pressed: the {role} "{name[:60]}" did not take a press from the page\'s structure '
                          f"({why}). Use screen_job for it.", web_go.NOT_BY_STRUCTURE, data)
         now, changed = _watch(hands, win, before, item, CHANGE_WAITS)
@@ -1196,40 +1447,55 @@ def _find_field(hands: Any, live: Live, wanted: str) -> tuple[Any, list[str]]:
     words = " ".join(t for t in _label(wanted).split() if t not in _FIELD_WORDS) or wanted
     scored: list[tuple[float, int, int, Any]] = []
     for at, item in enumerate(fields):
-        score = _fits(words, item.name)
-        about = web_safe.purposes(item.name) | web_safe.purposes(re.sub(r"[_\-]+", " ", str(item.automation_id or "")))
+        score = max(_fits(words, item.name), _fits(wanted, item.name))
+        if score >= 0.9:
+            score += 1.0  # by its own words: before any field found only by what it is for, or by where it stands
+        about = web_safe.purposes(item.name) | web_safe.purposes(web_safe.id_text(getattr(item, "automation_id", "")))
         if score < 0.9 and asked and asked & about:
             score = 0.95
         if score < 0.9 and "search" in asked and any("search" in web_safe.purposes(n) or r == "search"
-                                                     for r, n in hands.parents(item)):
-            score = 0.92
+                                                     for r, n in hands.parents(item) or ()):
+            score = 0.92  # found by where it stands; that alone never makes it "the site's own search" (_searching)
         if score >= 0.9:
             scored.append((-score, 0 if live.shown(item) else 1, at, item))
     return (min(scored, key=lambda t: t[:3])[3] if scored else None), names
 
 
-def _searching(hands: Any, item: Any, wanted: str) -> bool:
-    """Is this field the site's own search box? By its label, its id, or the part of the page it sits in; the
-    user's word for it alone is not enough."""
-    about = web_safe.purposes(item.name) | web_safe.purposes(re.sub(r"[_\-]+", " ", str(item.automation_id or "")))
-    if "search" in about:
-        return True
-    return any(r == "search" or "search" in web_safe.purposes(n) for r, n in hands.parents(item))
+def _searching(item: Any) -> bool:
+    """Is this field the site's own search box? Only its OWN label or id says so, and only when neither says it is
+    for a message, a comment or a person's details. Where it stands on the page, and what the user called it, do
+    not."""
+    return web_safe.search_field(item.name, getattr(item, "automation_id", ""))
 
 
-def _type_verdict(hands: Any, live: Live, item: Any, args: dict[str, Any], searching: bool) -> web_safe.Verdict:
+def _is_list(item: Any, args: dict[str, Any]) -> bool:
+    """Does this call choose an option of a list box (and not type into a search box that is one)?"""
+    return str(item.role) == "combobox" and not args.get("submit") and not _searching(item)
+
+
+def _type_verdict(hands: Any, live: Live, item: Any, args: dict[str, Any],
+                  ctx: SkillContext) -> tuple[web_safe.Verdict, Around]:
     """The class of what this call does to the field: filling it, choosing in a list, or sending it."""
-    if item.role == "combobox" and not args.get("submit"):
-        # Choosing in a list is filling it, unless the list itself is of a sensitive kind or the page takes payment
-        # (there a choice can change what is paid).
-        verdict = web_safe.classify_press("combobox", item.name, parents=hands.parents(item), page_url=live.url)
-        cls = verdict.cls if not verdict.cls.harmless and verdict.cls is not web_safe.UNKNOWN else web_safe.FILL
-        if allow_all.url_category(live.url) == allow_all.MONEY:
-            cls = web_safe.PAY
-        return web_safe.Verdict(cls, verdict.why)
-    if args.get("submit"):
-        return web_safe.classify_submit(item.name, str(args.get("text") or ""), searching=searching, page_url=live.url)
-    return web_safe.Verdict(web_safe.FILL, "typing alone sends nothing")
+    text = str(args.get("text") or "")
+    ident = str(getattr(item, "automation_id", "") or "")
+    around = _around(hands, live, but=item)
+    if _is_list(item, args):
+        # The option is judged by its own words, as a press of it would be. What they do not say is not known.
+        return web_safe.classify_option(item.name, text, page_url=live.url, fields=around.fields), around
+    named = web_safe.site_named(getattr(ctx, "request", ""), live.url)
+    judge = web_safe.classify_submit if args.get("submit") else web_safe.classify_fill
+    return judge(item.name, text, automation_id=ident, searching=_searching(item), page_url=live.url,
+                 fields=around.fields, named=named), around
+
+
+def _never_typed(item: Any, text: str) -> str:
+    """Why Voxling never types this into this field ("" when it may)."""
+    ident = str(getattr(item, "automation_id", "") or "")
+    if web_safe.secret_field(item.name, ident) or getattr(item, "secure", False):
+        return "that field holds a password, a code, or a card, account or identity number"
+    if web_safe.code_text(text) and web_safe.code_field(item.name, ident) and not _searching(item):
+        return "a short number into a field that has no label, or that asks for a code, may be a code somebody sent"
+    return ""
 
 
 def _plan_type(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
@@ -1238,8 +1504,8 @@ def _plan_type(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | Skil
     if not wanted:
         return _fail('Not typed: say which field, by its label or what it is for (field: "search box").', NO_FIELD)
     if web_safe.secret_field(wanted) or web_safe.secret_text(text):
-        return _fail("Not typed: Voxling never types a password, a code, or a card or account number. Tell the user "
-                     "to type that themselves; nothing was touched.", SECRET, {"secret": True})
+        return _fail("Not typed: Voxling never types a password, a code, or a card, account or identity number. "
+                     "Tell the user to type that themselves; nothing was touched.", SECRET, {"secret": True})
     hands = HANDS()
     try:
         live = _read(hands)
@@ -1248,47 +1514,67 @@ def _plan_type(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | Skil
             return problem
         item, names = _find_field(hands, live, wanted)
         if item is None:
-            listed = ", ".join(f'"{n}"' for n in names)
-            return _fail(f'Not typed: the page has no field like "{wanted[:60]}"'
+            listed = ", ".join(f'"{web_safe.shown(n, 40)}"' for n in names)
+            return _fail(f'Not typed: the page has no field like "{web_safe.shown(wanted)}"'
                          + (f" (its fields: {listed})" if listed else " (it lists no fields; a password box is never "
                             "listed)") + ". Nothing was typed.", NO_FIELD, {"fields": names})
-        if web_safe.secret_field(item.name, getattr(item, "automation_id", "")) or getattr(item, "secure", False):
-            return _fail("Not typed: that field holds a password, a code, or a card or account number, which Voxling "
-                         "never types. Tell the user to type it themselves.", SECRET, {"secret": True})
+        never = _never_typed(item, text)
+        if never:
+            return _fail(f"Not typed: {never}, which Voxling never types. Tell the user to type it themselves; "
+                         "nothing was touched.", SECRET, {"secret": True})
         if not getattr(item, "enabled", True):
-            return _fail(f'Not typed: the field "{str(item.name)[:60]}" is disabled on the page right now.', DISABLED)
-        searching = _searching(hands, item, wanted)
-        verdict = _type_verdict(hands, live, item, args, searching)
-        name = " ".join(str(item.name).split())[:120]
-        return {**args, PLAN: {"class": verdict.cls.id, "area": verdict.cls.area, "name": name, "role": str(item.role),
-                               "site": live.site, "why": verdict.why, "label": _label(item.name),
-                               "search": searching}}
+            return _fail(f'Not typed: the field "{web_safe.shown(item.name)}" is disabled on the page right now.',
+                         DISABLED)
+        verdict, around = _type_verdict(hands, live, item, args, ctx)
+        plan = {"class": verdict.cls.id, "area": verdict.cls.area, "name": web_safe.shown(item.name, 80),
+                "role": str(item.role), "site": web_safe.shown(live.site, 60), "why": verdict.why,
+                "label": _label(item.name), "search": _searching(item), "typing": True,
+                "option": _is_list(item, args), **_where_it_is(live, item)}
+        if around.filled and not verdict.cls.harmless and args.get("submit"):
+            plan["held"] = _keep(around.filled)  # what else the form holds goes with it
+        return {**args, PLAN: plan}
     finally:
         hands.close()
 
 
-def _choose_option(hands: Any, win: tuple[int, str, str], item: Any, option: str) -> tuple[bool, str, str]:
-    """Choose ``option`` in a list box: (done, what it shows now, how)."""
+def _choose_option(hands: Any, win: tuple[int, str, str], live: Live, item: Any, option: str,
+                   cls: web_safe.PressClass, fields: list[tuple[str, str]]) -> tuple[bool, str, str]:
+    """Choose ``option`` in a list box: (done, what it shows now, how; or why not).
+
+    Only an option of THAT list is ever taken: one inside the list box, or inside the list it says it opens. A row,
+    a menu item or a radio button anywhere else on the page that happens to read the same is not its option. And
+    the option the list really has is judged again by its own words: when that is another kind of step than the
+    one that was looked at (and asked about), it is not chosen."""
     done = hands.act(item, "set_value", option)
     if getattr(done, "ok", False):
         now = hands.value(item)
         if now is None or _fits(option, now) >= 0.9:
             return True, now or option, "its own value"
-    opened = hands.act(item, "expand")
+    opened = hands.act(item, "expand", "expand")
     if not (getattr(opened, "ok", False) or getattr(opened, "sent", False)):
         return False, "", ""
     SLEEP(0.3)
-    live = _read(hands, win)
-    options = [i for i in live.items if i.role in ("row", "menuitem", "radio") and _fits(option, i.name) >= 0.9]
-    options.sort(key=lambda i: (0 if live.shown(i) else 1, -_fits(option, i.name), len(str(i.name))))
+    now = _read(hands, win)
+    options = [i for i in now.items if i.role in ("row", "menuitem", "radio") and _fits(option, i.name) >= 0.9
+               and hands.owns(item, i)]
+    options.sort(key=lambda i: (-_fits(option, i.name), 0 if now.shown(i) else 1, len(str(i.name))))
     if not options:
-        hands.act(item, "expand")  # close it again
+        hands.act(item, "expand", "collapse")  # close it again
         return False, "", "no such option"
+    if web_safe.classify_option(item.name, options[0].name, page_url=now.url, fields=fields).cls.id != cls.id:
+        hands.act(item, "expand", "collapse")
+        return False, "", "another kind"
     picked = hands.act(options[0], "select")
     if not (getattr(picked, "ok", False) or getattr(picked, "sent", False)):
         picked = hands.act(options[0], "invoke")
     ok = bool(getattr(picked, "ok", False) or getattr(picked, "sent", False))
     return ok, " ".join(str(options[0].name).split())[:80] if ok else "", "its list"
+
+
+def _typed(text: Any) -> str:
+    """The text as it is typed: one line. A line break, a tab and every other control character become a space (a
+    tab posted to a page moves to the next field, and Enter would send it)."""
+    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in str(text or ""))
 
 
 def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1299,9 +1585,9 @@ def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return planned
         plan = planned[PLAN]
         if not _class_of(plan).harmless:
-            return _fail("Not typed: sending this form needs the user's yes.", NEEDS_YES, {"class": plan["class"]})
+            return _fail("Not typed: this needs the user's yes.", NEEDS_YES, {"class": plan["class"]})
     cls = _class_of(plan)
-    text = str(args.get("text") or "").replace("\r", " ").replace("\n", " ")
+    text = _typed(args.get("text"))
     started = time.perf_counter()
     hands = HANDS()
     try:
@@ -1310,26 +1596,35 @@ def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         problem = _trouble(live)
         if problem is not None:
             return problem
+        away = _moved_away(live, plan)
+        if away:
+            return _fail(f"Not typed: {away} than when Voxling looked, so this is not the page the step was for. "
+                         "Nothing was typed or sent.", PAGE_CHANGED)
         item, _names = _find_field(hands, live, str(args.get("field") or ""))
-        if item is None or _label(item.name) != plan.get("label") or web_safe.secret_field(
-                item.name, getattr(item, "automation_id", "")):
+        if item is None or _label(item.name) != plan.get("label") or _never_typed(item, text):
             return _fail("Not typed: the page changed while Voxling waited, and the field is no longer the same. "
                          "Nothing was typed.", PAGE_CHANGED)
-        searching = _searching(hands, item, str(args.get("field") or ""))
-        if _type_verdict(hands, live, item, args, searching).cls.id != cls.id or web_safe.secret_text(text):
-            return _fail("Not typed: the page changed while Voxling waited, and sending this is no longer the same "
-                         "kind of step. Nothing was typed.", PAGE_CHANGED)
-        plan = {**plan, "search": searching}
+        verdict, around = _type_verdict(hands, live, item, args, ctx)
+        same = verdict.cls.id == cls.id and not web_safe.secret_text(text)
+        if same and not cls.harmless:  # a question was open meanwhile: the yes was for that field and that form
+            same = _same_place(item, plan) and (around.filled[:FILLED_MAX] if args.get("submit") else []) == _held(plan)
+        if not same:
+            return _fail("Not typed: the page changed while Voxling waited, and this is no longer the same kind of "
+                         "step. Nothing was typed.", PAGE_CHANGED)
+        searching = _searching(item)
         name = str(plan["name"])
         data: dict[str, Any] = {"field": name, "class": cls.id}
         hwnd = win[0] if win else 0
-        if item.role == "combobox" and not args.get("submit"):
+        if _is_list(item, args):
             before = _mark(hands, live, item)
-            done, shows, how = _choose_option(hands, win, item, text)
+            done, shows, how = _choose_option(hands, win, live, item, text, cls, around.fields)
             if not done:
-                return _fail(f'Not chosen: the list "{name[:60]}" ' + ("has no option like " f'"{text[:40]}"'
-                             if how == "no such option" else "did not open from the page's structure")
-                             + ". Use web.press on the list to see its options, or screen_job.", NOT_TYPED, data)
+                why = {"no such option": f'has no option of its own like "{web_safe.shown(text, 40)}" (a row '
+                                         "elsewhere on the page is not its option)",
+                       "another kind": "has such an option, but choosing it is another kind of step than the one "
+                                       "that was looked at"}.get(how, "did not open from the page's structure")
+                return _fail(f'Not chosen: the list "{name[:60]}" {why}. Nothing was chosen. Use web.press on the '
+                             "list to see its options, or screen_job.", NOT_TYPED, data)
             _now, changed = _watch(hands, win, before, item, CHANGE_WAITS[:3])
             data.update(chosen=shows, via=how, took_s=round(time.perf_counter() - started, 2), changed=changed)
             return SkillResult(True, f'Chose "{shows[:60]}" in the list "{name[:60]}" ({how}).'
@@ -1342,7 +1637,7 @@ def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         else:  # a field that follows only what is typed in it: characters posted to the browser's window
             hands.act(item, "focus")
             SLEEP(0.1)
-            if hands.has_focus(item) and hands.write(hwnd, text, bool(hands.value(item))):
+            if hands.reaches(hwnd, item) and hands.write(hwnd, text, bool(hands.value(item))):
                 how = "characters sent to the browser's window only"
                 SLEEP(0.15)
         holds = hands.value(item)
@@ -1359,26 +1654,28 @@ def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                   "The field does not let its text be read back.")
                                + " To send it call web.type again with submit true, or press the form's button with "
                                "web.press.", data, verified=True if holds is not None else None, seen=proof)
-        # Sending: Enter in that very field, which has to have the focus; else the search's own button beside it.
+        # Sending: Enter in that very field, which has to have the keys; else the search's own button beside it.
         before = _mark(hands, live, None)
         hands.act(item, "focus")
         SLEEP(0.1)
         sent = ""
-        if hands.has_focus(item) and hands.keys(hwnd, "enter"):
+        if hands.reaches(hwnd, item) and hands.keys(hwnd, "enter"):
             sent = "Enter in the field"
-        elif plan.get("search"):
-            x, y, w, h = item.screen_rect
+        elif searching:
+            x, y, w, _h = item.screen_rect
             near = [i for i in live.items if i.role == "button" and live.shown(i)
-                    and web_safe.classify_press("button", i.name, page_url=live.url).cls is web_safe.SEARCH]
+                    and _classify(hands, live, i)[0].cls is web_safe.SEARCH]
             near.sort(key=lambda i: math.hypot(i.screen_rect[0] - (x + w), i.screen_rect[1] - y))
             if near:
                 pressed = hands.act(near[0], "invoke")
                 if getattr(pressed, "ok", False) or getattr(pressed, "sent", False):
                     sent = "the search button beside it"
         if not sent:
-            return SkillResult(False, f'Typed into "{name[:60]}", but could not send it: the field did not take the '
-                               "focus, and no search button stands beside it. Use web.press on the form's button.",
-                               data, error=NOT_TYPED, verified=False, seen="the text is in the field, not sent")
+            return SkillResult(False, f'Typed into "{name[:60]}", but could not send it: the keys of the browser\'s '
+                               "window do not go to that field (it did not take the focus, or the cursor is in the "
+                               "browser's address bar), and no search button stands beside it. Use web.press on the "
+                               "form's button.", data, error=NOT_TYPED, verified=False,
+                               seen="the text is in the field, not sent")
         now, changed = _watch(hands, win, before, None, SUBMIT_WAITS)
         took = round(time.perf_counter() - started, 2)
         names = in_view(now)
@@ -1390,7 +1687,7 @@ def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                verified=False, seen="nothing on the page changed")
         return SkillResult(True, f'Typed into "{name[:60]}" on {plan.get("site") or "the page"} and sent it ({sent}; '
                            f"it {cls.does}). Then: {'; '.join(changed)}." + _view_words(names)
-                           + (" To choose a result use web.pick." if plan.get("search") else ""), data,
+                           + (" To choose a result use web.pick." if searching else ""), data,
                            verified=True, seen="; ".join(changed))
     finally:
         hands.close()
@@ -1553,17 +1850,21 @@ def _describe_scroll(a: dict[str, Any]) -> str:
 def _describe_press(a: dict[str, Any]) -> str:
     plan = a.get(PLAN)
     if isinstance(plan, dict) and plan.get("name"):
-        return f'Press the {plan.get("role") or "control"} "{str(plan["name"])[:60]}" on {plan.get("site") or "the page"}.'
+        return (f'Press the {plan.get("role") or "control"} "{web_safe.shown(plan["name"])}" on '
+                f'{web_safe.shown(plan.get("site"), 60) or "the page"}.')
     if a.get("cookies"):
         return "Close the cookie banner on the page in front."
-    which = str(a.get("text") or a.get("kind") or "a control")[:60]
-    return f'Press "{which}"' + (f' of "{str(a["of"])[:40]}"' if a.get("of") else "") + " on the page in front."
+    which = web_safe.shown(a.get("text") or a.get("kind") or "a control")
+    return f'Press "{which}"' + (f' of "{web_safe.shown(a["of"], 40)}"' if a.get("of") else "") + " on the page in front."
 
 
 def _describe_type(a: dict[str, Any]) -> str:
-    plan = a.get(PLAN)
-    name = str((plan.get("name") if isinstance(plan, dict) else "") or a.get("field") or "a field")[:60]
-    return f'Type into "{name}" on the page in front' + (" and send it." if a.get("submit") else ".")
+    plan = a.get(PLAN) if isinstance(a.get(PLAN), dict) else {}
+    name = web_safe.shown(plan.get("name") or a.get("field") or "a field")
+    where = web_safe.shown(plan.get("site"), 60) or "the page in front"
+    if plan.get("option"):
+        return f'Choose "{web_safe.shown(a.get("text"))}" in the list "{name}" on {where}.'
+    return f'Type into "{name}" on {where}' + (" and send it." if a.get("submit") else ".")
 
 
 def _prepared(plan: Callable[[dict[str, Any], SkillContext], Any]):

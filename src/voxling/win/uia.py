@@ -136,6 +136,9 @@ _ROLE_BY_TYPE: dict[int, str] = {
     CT_TOOLBAR: "toolbar", CT_APPBAR: "toolbar", CT_DOCUMENT: "document", CT_WINDOW: "window",
     CT_HEADERITEM: "cell",
 }
+# What a web page says a part of itself is (its ARIA role), where the control type alone does not say it.
+_PAGE_PART = {"dialog": "dialog", "alertdialog": "dialog", "search": "search", "form": "form", "menu": "menu",
+              "listbox": "list", "banner": "group", "navigation": "group"}
 
 # What ``face`` counts: the controls a person acts on, and what a web page makes of a dialog (a window inside it).
 _FACE_TYPES = frozenset({CT_BUTTON, CT_SPLITBUTTON, CT_HYPERLINK, CT_MENUITEM, CT_EDIT, CT_COMBOBOX, CT_CHECKBOX, CT_RADIO,
@@ -1616,9 +1619,13 @@ class UIAElements:
         except Exception:  # noqa: BLE001
             return 0
 
-    def parents(self, element: Element, limit: int = 6) -> list[tuple[str, str]]:
+    def parents(self, element: Element, limit: int = 6, page: bool = False) -> list[tuple[str, str]] | None:
         """What ``element`` is inside of, the nearest first: (role, name) of up to ``limit`` of its parents in the raw
         tree, as far as the app tells them. ``[]`` when that cannot be established.
+
+        ``page``: for a control of a web page. The walk stops below the page itself, so the page's title and the
+        window's are never among them; a part the page marks as a dialog, a search or a form has that role; and
+        what cannot be established is ``None``, which is not "it sits in nothing".
 
         Reads only. For telling what a control belongs to (an event's own box, a day's column) where its place on
         the screen does not say. The names are for the caller's own judging, in memory: never log them. Nothing of
@@ -1626,11 +1633,50 @@ class UIAElements:
         """
         ref = getattr(element, "ref", None)
         if not isinstance(ref, _Ref):
-            return []
+            return None if page else []
         try:
-            return list(self._submit(lambda ctx: self._parents(ctx, ref, max(0, min(int(limit), 12))), 3.0))
+            return list(self._submit(lambda ctx: self._parents(ctx, ref, max(0, min(int(limit), 12)), bool(page)), 3.0))
         except Exception:  # noqa: BLE001 - "cannot tell" is "none known"
-            return []
+            return None if page else []
+
+    def common_parent(self, a: Element, b: Element, limit: int = 6) -> dict[str, Any] | None:
+        """The nearest part of a web page that holds both ``a`` and ``b``, looked for up to ``limit`` parents above
+        each and never as far as the page itself: ``key`` (the same for the same part), ``up`` (how many parents
+        above ``a``), ``role``, ``name`` and ``rect`` (on the screen). None when they share none, or it cannot be
+        established. Reads only."""
+        ra, rb = getattr(a, "ref", None), getattr(b, "ref", None)
+        if not isinstance(ra, _Ref) or not isinstance(rb, _Ref):
+            return None
+        try:
+            return self._submit(lambda ctx: self._common_parent(ctx, ra, rb, max(1, min(int(limit), 12))), 3.0)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def belongs_to(self, element: Element, holder: Element, limit: int = 8) -> bool:
+        """Is ``element`` inside ``holder``, or inside what ``holder`` says it controls (the list of options a
+        page's list box opens, which a page may keep elsewhere in itself)? False for whatever cannot be
+        established. Reads only."""
+        ref, top = getattr(element, "ref", None), getattr(holder, "ref", None)
+        if not isinstance(ref, _Ref) or not isinstance(top, _Ref):
+            return False
+        try:
+            return bool(self._submit(lambda ctx: self._belongs_to(ctx, ref, top, max(1, min(int(limit), 16))), 3.0))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def keys_reach(self, element: Element, hwnd: int) -> bool:
+        """Would a key posted to the browser window ``hwnd`` go to ``element``? Stricter than ``has_focus``: with the
+        browser in front, the element that has the focus on this desktop must be this very one (a page's field goes
+        on saying it has the focus while the user's cursor is in the address bar). With another window in front,
+        the element must say it has the keyboard focus and nothing else in that window may say so too. False for
+        whatever cannot be established. Reads only."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref) or not hwnd:
+            return False
+        try:
+            return bool(self._submit(lambda ctx: self._keys_reach(ctx, ref, int(hwnd)), 3.0))
+        except Exception:  # noqa: BLE001
+            return False
 
     def inside(self, element: Element, limit: int = 60) -> list[dict[str, Any]]:
         """``element`` itself and what is in it, in the raw tree's order, things without a name included (``page_items``
@@ -3424,7 +3470,7 @@ class UIAElements:
             return []
 
     @staticmethod
-    def _parents(ctx: _Ctx, ref: _Ref, limit: int) -> list[tuple[str, str]]:
+    def _parents(ctx: _Ctx, ref: _Ref, limit: int, page: bool = False) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
         try:
             walker = ctx.auto.RawViewWalker
@@ -3433,15 +3479,92 @@ class UIAElements:
                 if not cursor:
                     break
                 try:
-                    role = _ROLE_BY_TYPE.get(cursor.CurrentControlType, "group")
+                    kind = int(cursor.CurrentControlType)
+                    if page and kind == CT_DOCUMENT:
+                        break  # the page itself: its title, and the window's, are not what the control sits in
+                    role = _ROLE_BY_TYPE.get(kind, "group")
+                    if page:
+                        role = _PAGE_PART.get(str(cursor.CurrentAriaRole or "").strip().lower(), role)
                     name = "" if cursor.CurrentIsPassword else _WS.sub(" ", str(cursor.CurrentName or "")).strip()[:PAGE_NAME_MAX]
                 except (ctx.COMError, OSError, ValueError):
                     role, name = "group", ""
                 out.append((role, name))
                 cursor = walker.GetParentElement(cursor)
         except (ctx.COMError, OSError, ValueError):
-            pass
+            if page:
+                raise  # for a web page "could not be read" is not "it sits in nothing"
         return out
+
+    @staticmethod
+    def _common_parent(ctx: _Ctx, a: _Ref, b: _Ref, limit: int) -> dict[str, Any] | None:
+        """The nearest thing both elements are inside of, below the page itself: its key, role, name and place."""
+        try:
+            walker = ctx.auto.RawViewWalker
+
+            def chain(ref: _Ref) -> list[Any]:
+                found: list[Any] = []
+                cursor = walker.GetParentElement(ref.el)
+                while cursor and len(found) < limit:
+                    if int(cursor.CurrentControlType) == CT_DOCUMENT:
+                        break
+                    found.append(cursor)
+                    cursor = walker.GetParentElement(cursor)
+                return found
+
+            others = chain(b)
+            for up, mine in enumerate(chain(a)):
+                if any(ctx.auto.CompareElements(mine, other) for other in others):
+                    r = mine.CurrentBoundingRectangle
+                    return {"key": tuple(mine.GetRuntimeId() or ()), "up": up,
+                            "role": _PAGE_PART.get(str(mine.CurrentAriaRole or "").strip().lower(),
+                                                   _ROLE_BY_TYPE.get(int(mine.CurrentControlType), "group")),
+                            "name": _WS.sub(" ", str(mine.CurrentName or "")).strip()[:PAGE_NAME_MAX],
+                            "rect": (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))}
+        except (ctx.COMError, OSError, ValueError, AttributeError):
+            return None
+        return None
+
+    @staticmethod
+    def _belongs_to(ctx: _Ctx, ref: _Ref, holder: _Ref, limit: int) -> bool:
+        try:
+            owners = [holder.el]
+            try:
+                said = holder.el.CurrentControllerFor  # the list a page's list box says it opens
+                owners += [said.GetElement(i) for i in range(min(int(said.Length if said else 0), 4))]
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                pass
+            walker = ctx.auto.RawViewWalker
+            cursor = walker.GetParentElement(ref.el)
+            for _ in range(limit):
+                if not cursor or int(cursor.CurrentControlType) == CT_DOCUMENT:
+                    return False
+                if any(ctx.auto.CompareElements(cursor, owner) for owner in owners):
+                    return True
+                cursor = walker.GetParentElement(cursor)
+        except (ctx.COMError, OSError, ValueError, AttributeError):
+            return False
+        return False
+
+    @staticmethod
+    def _keys_reach(ctx: _Ctx, ref: _Ref, hwnd: int) -> bool:
+        w32 = _w32()
+        try:
+            if w32.foreground() == int(hwnd):
+                # The browser is in front: what has the focus on this desktop is known, and it is this or it is not
+                # (the address bar the user clicked into is not this, whatever the page's field says of itself).
+                el = ctx.auto.GetFocusedElement()
+                return bool(el) and bool(ctx.auto.CompareElements(el, ref.el))
+            if not bool(ref.el.CurrentHasKeyboardFocus):
+                return False
+            cond = ctx.auto.CreatePropertyCondition(
+                int(getattr(ctx.U, "UIA_HasKeyboardFocusPropertyId", 30008)), True)
+            found = ctx.auto.ElementFromHandle(hwnd).FindAll(ctx.U.TreeScope_Descendants, cond)
+            for i in range(min(int(found.Length if found else 0), 16)):
+                if not ctx.auto.CompareElements(found.GetElement(i), ref.el):
+                    return False  # something else in that window says it has the keys too: it may get them
+            return True
+        except (ctx.COMError, OSError, ValueError, AttributeError):
+            return False
 
     def _focused(self, ctx: _Ctx, frame: Frame | None, hwnd: int | None) -> Element | None:
         w32 = _w32()

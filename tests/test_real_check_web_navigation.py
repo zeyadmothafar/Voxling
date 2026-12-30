@@ -171,41 +171,60 @@ def test_nothing_on_a_page_is_ever_pressed(nav):
 class Page:
     """What the check's window shows, made up: every act that reaches the real browser is written down."""
 
-    def __init__(self, parents=(), patterns=()):
+    def __init__(self, parents=()):
         self.done: list[tuple] = []
-        self._parents, self._patterns = list(parents), list(patterns)
+        self._parents = None if parents is None else list(parents)
 
     def act(self, element, action, text=""):
         self.done.append((element.name, action, text))
         return SimpleNamespace(ok=True)
 
-    def parents(self, element, limit=6):
-        return list(self._parents)
-
-    def patterns(self, element):
-        return list(self._patterns)
+    def parents(self, element, limit=6, page=False):
+        assert page  # asked for what it sits in below the page itself: the page's own title is no part of it
+        return None if self._parents is None else list(self._parents)
 
 
 def thing(role, name, automation_id=""):
     return SimpleNamespace(role=role, name=name, automation_id=automation_id)
 
 
-def acting(nav, typing=""):
+WIKI = "https://en.example.org/wiki/Lighthouse"
+PLAIN = {"fields": [("Search the encyclopedia", "searchInput")], "form": 0, "filled": 0, "search": True}  # a reading page
+
+
+def acting(nav, typing="", around=PLAIN):
     guard = guard_of(nav, FakeWin())
     guard.hwnd, guard.acting, guard.typing = OURS, True, typing
-    guard.address = lambda: "https://en.example.org/wiki/Lighthouse"
+    guard.address = lambda: WIKI
+    guard.around = None if around is None else dict(around)  # what the check read of the page before the part
     return guard
 
 
-@pytest.mark.parametrize("role, name, patterns, cls", [
-    ("button", "Main menu", [], "menu"), ("button", "Show more", [], "expand"), ("tab", "Reviews", [], "tab"),
-    ("button", "Hide", [], "close"), ("button", "Toggle the table of contents", ["ExpandCollapse"], "expand"),
-    ("button", "القائمة", [], "menu"), ("button", "Afficher plus", [], "expand")])
-def test_a_press_goes_through_only_when_the_checks_own_classification_calls_it_harmless(nav, role, name, patterns, cls):
-    guard, page = acting(nav), Page(patterns=patterns)
+@pytest.mark.parametrize("role, name, cls", [
+    ("button", "Main menu", "menu"), ("button", "Show more", "expand"), ("tab", "Reviews", "tab"),
+    ("button", "Toggle the table of contents", "expand"), ("button", "القائمة", "menu"),
+    ("button", "Afficher plus", "expand")])
+def test_a_press_goes_through_only_when_the_checks_own_classification_calls_it_harmless(nav, role, name, cls):
+    guard, page = acting(nav), Page(parents=[("group", "Site"), ("group", "")])
     assert nav.NoPress(page, guard).act(thing(role, name), "invoke").ok
     assert page.done == [(name, "invoke", "")] and guard.pressed == [cls] and guard.refused == 0
-    assert nav.may_press(role, name, expands=bool(patterns)) == ("", cls)
+    assert nav.may_press(role, name, (), WIKI, PLAIN) == ("", cls)
+    # ... and only when everything agrees: with the page's address, what the control sits in, or what the page holds
+    # not known, with text in the page's form, or in a part of the page named for something that is not harmless
+    for parents, address, around in ((None, WIKI, PLAIN), ((), WIKI, None), ((), "", PLAIN),
+                                     ((), WIKI, {**PLAIN, "form": 2, "filled": 1} if role != "tab" else None),
+                                     ((("group", "Delete your account"),), WIKI, PLAIN),
+                                     ((), "https://pay.example.com/checkout", PLAIN)):
+        assert nav.may_press(role, name, parents, address, around)[0] != "", (parents, address, around)
+
+
+@pytest.mark.parametrize("what", ["what it sits in", "what the page holds"])
+def test_a_control_whose_surroundings_the_check_could_not_read_is_not_pressed(nav, what):
+    guard = acting(nav, around=PLAIN if what == "what it sits in" else None)
+    page = Page(parents=None if what == "what it sits in" else [])
+    with pytest.raises(nav.Stop, match="could not be read"):
+        nav.NoPress(page, guard).act(thing("button", "Show more"), "invoke")
+    assert page.done == [] and guard.pressed == [] and guard.refused == 1
 
 
 @pytest.mark.parametrize("role, name", [
@@ -213,6 +232,8 @@ def test_a_press_goes_through_only_when_the_checks_own_classification_calls_it_h
     ("button", "Delete"), ("button", "Save"), ("button", "Accept all"), ("button", "I agree"), ("button", "Download"),
     ("button", "Subscribe"), ("button", "Frobnicate"), ("button", ""), ("checkbox", "Remember me"),
     ("button", "Next"), ("button", "Search"), ("button", "Sort by"), ("button", "Play"), ("checkbox", "Organic"),
+    ("button", "Hide"), ("button", "Close"), ("button", "Cancel"), ("button", "Skip"), ("button", "Later"),
+    ("tab", "Approve"), ("button", "Add more"), ("button", "Show more and subscribe"), ("radio", "Show more"),
     ("link", "Show more"), ("link", "A made-up story"), ("button", "إرسال"), ("button", "Acheter"), ("button", "Opslaan")])
 def test_every_other_press_is_refused_and_ends_the_run(nav, role, name):
     guard, page = acting(nav), Page()
@@ -220,7 +241,7 @@ def test_every_other_press_is_refused_and_ends_the_run(nav, role, name):
         with pytest.raises(nav.Stop, match="only what its own classification calls harmless"):
             nav.NoPress(page, guard).act(thing(role, name), action)
     assert page.done == [] and guard.refused == 4 and guard.pressed == []
-    assert nav.may_press(role, name)[0] != ""
+    assert nav.may_press(role, name, (), WIKI, PLAIN)[0] != ""
 
 
 def test_a_harmless_looking_control_on_a_checkout_page_is_refused(nav):
@@ -228,7 +249,10 @@ def test_a_harmless_looking_control_on_a_checkout_page_is_refused(nav):
     guard.address = lambda: "https://pay.example.com/checkout"
     with pytest.raises(nav.Stop):
         nav.NoPress(page, guard).act(thing("button", "Next"), "invoke")
-    assert nav.may_press("button", "Show more payment options")[0] and nav.may_press("button", "Close account")[0]
+    assert nav.may_press("button", "Show more payment options", (), WIKI, PLAIN)[0]
+    assert nav.may_press("button", "Close account", (), WIKI, PLAIN)[0]
+    assert nav.may_press("button", "Show more", (), "https://pay.example.com/checkout", PLAIN)[0]
+    assert nav.may_press("button", "Show more", (), WIKI, {**PLAIN, "fields": [("Card number", "")]})[0]  # by its fields
     assert page.done == []
 
 
@@ -236,17 +260,20 @@ def test_a_control_that_cannot_be_classified_is_not_pressed(nav, monkeypatch):
     from voxling.skills import web_safe
 
     monkeypatch.setattr(web_safe, "classify_press", lambda *a, **k: 1 / 0)
-    assert nav.may_press("button", "Show more") == ("it could not be classified", "unknown")
+    assert nav.may_press("button", "Show more", (), WIKI, PLAIN) == ("it could not be classified", "unknown")
+    assert nav.may_press("button", "Show more") == (
+        "what it sits in, or what the page holds, could not be read", "unknown")  # nothing was read: nothing is known
     guard = acting(nav)
 
     class Broken(Page):
-        def parents(self, element, limit=6):
+        def parents(self, element, limit=6, page=False):
             raise OSError("the browser did not answer")
     monkeypatch.undo()
     page = Broken()
-    assert nav.NoPress(page, guard).act(thing("button", "Show more"), "invoke").ok  # its own words still say it
-    with pytest.raises(nav.Stop):
-        nav.NoPress(page, guard).act(thing("button", "Tools"), "invoke")  # only its surroundings could have
+    for name in ("Show more", "Tools"):  # its own words are not enough: what it sits in has to be read as well
+        with pytest.raises(nav.Stop):
+            nav.NoPress(page, guard).act(thing("button", name), "invoke")
+    assert page.done == [] and guard.pressed == []
 
 
 def test_bringing_a_thing_into_view_presses_nothing_and_goes_through(nav):
@@ -301,7 +328,9 @@ def test_text_goes_only_into_the_sites_search_box_and_only_the_checks_own_words(
     with pytest.raises(nav.Stop):
         nav.NoPress(page, quiet).act(thing("button", "Search"), "invoke")
     assert nav.may_type("Search Wikipedia") and nav.may_type("ابحث") and not nav.may_type("Email")
+    assert nav.may_type("", "searchInput")  # a search box with no label of its own, by its id
     assert not nav.may_type("Search password") and not nav.may_type("Search", "otp-code")
+    assert not nav.may_type("Find a colleague to message") and not nav.may_type("Search by email")
 
 
 class Base:
@@ -399,9 +428,11 @@ def test_the_plan_names_the_four_newer_parts_and_what_they_may_do(nav, capsys):
     for words in ("to the\n           bottom and back to the top", "refuses every press its own classification does not call harmless",
                   "messages posted to\n           its own window only", "no real mouse, no real keyboard"):
         assert words.replace("\n           ", " ") in " ".join(said.split()) or words in said, words
-    assert nav.PRESSABLE == {"expand", "tab", "menu", "close"} and nav.SEARCHING == {"search"}
-    # what it means to press, it may press (one of them only where the page says it opens and closes something)
-    assert all(nav.may_press("button", name, expands=True)[0] == "" for name in nav.PRESS)
+    assert nav.PRESSABLE == {"expand", "tab", "menu"} and nav.SEARCHING == {"search"}
+    assert nav.PRESS == ("Main menu", "Toggle the table of contents", "Show more")  # ("Hide" is no longer harmless)
+    # what it means to press, it may press, on a reading page whose form holds nothing
+    assert all(nav.may_press("button", name, (), WIKI, PLAIN)[0] == "" for name in nav.PRESS)
+    assert nav.may_press("button", "Search", (), WIKI, PLAIN, nav.PRESSABLE | nav.SEARCHING) == ("", "search")
 
 
 def test_a_refusal_inside_a_skill_ends_the_run_even_when_the_skill_swallows_it(nav):
@@ -425,6 +456,78 @@ def test_a_refusal_inside_a_skill_ends_the_run_even_when_the_skill_swallows_it(n
     with pytest.raises(nav.Stop, match="its class is pay"):
         asyncio.run(check.call("web.press", {"text": "Buy now"}))
     assert guard.refused == 1
+
+
+def a_check(nav, guard):
+    check = nav.Check(FakeWin(), Path("unused.json"), ("press",), SimpleNamespace(key="chrome", label="A browser", exe="x"),
+                      nav.NEWS)
+    check.guard, check.presence = guard, guard.presence
+    check.registry = {name: SimpleNamespace(params={"properties": {"text": {}}}) for name in ("web.press", "web.type")}
+    check.shown = lambda: WIKI
+    check.on_the_long_page = lambda: None
+    check.wait_for = lambda fits: WIKI
+    return check
+
+
+def test_the_check_reads_what_the_page_holds_itself_and_presses_nothing_when_it_cannot(nav, monkeypatch):
+    from voxling.skills import web_act
+
+    def item(role, name, ident=""):
+        return SimpleNamespace(role=role, name=name, automation_id=ident)
+    things = [item("field", "Search the encyclopedia", "searchInput"), item("field", "Your comment"),
+              item("radio", "Small"), item("button", "Show more")]
+    held = {"Your comment": "made-up words"}
+
+    class Hands:
+        def window(self):
+            return (OURS, "chrome", "A made-up page")
+
+        def read(self, hwnd):
+            return SimpleNamespace(url=WIKI, items=list(things), offscreen=set(), scrollers=[], view=(0, 0, 800, 600),
+                                   error="")
+
+        def value(self, element):
+            return held.get(element.name, "")
+    monkeypatch.setattr(web_act, "HANDS", Hands)
+    guard = acting(nav, around=None)
+    check = a_check(nav, guard)
+    assert check.look_around() == {"read": True, "take_an_answer": 2, "hold_text": 1, "search_box": True}
+    assert guard.around == {"fields": [("Search the encyclopedia", "searchInput"), ("Your comment", "")], "form": 2,
+                            "filled": 1, "search": True}
+    assert "made-up words" not in repr(guard.around)  # what a field holds is counted, never kept
+    with pytest.raises(nav.Stop):  # text in the page's form: even "Show more" is not pressed by the check
+        nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke")
+    held.clear()
+    check.look_around()
+    assert nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke").ok
+    for broken in ({"window": lambda self: (THEIRS, "chrome", "x")}, {"read": lambda self, hwnd: 1 / 0},
+                   {"read": lambda self, hwnd: SimpleNamespace(error="no page")}):
+        monkeypatch.setattr(web_act, "HANDS", type("Broken", (Hands,), broken))
+        assert check.look_around() == {"read": False} and guard.around is None  # another window, or not readable
+        with pytest.raises(nav.Stop, match="could not be read"):
+            nav.NoPress(Page(), guard).act(thing("button", "Show more"), "invoke")
+
+
+def test_a_press_or_a_search_the_skill_asks_about_first_is_said_so_in_the_result(nav):
+    import asyncio
+
+    guard = acting(nav)
+    check = a_check(nav, guard)
+    check.look_around = lambda: {"read": True, "take_an_answer": 0, "hold_text": 0, "search_box": True}
+    calls: list[tuple] = []
+
+    class Runner:
+        async def call(self, name, args, mode, confirm):
+            calls.append((name, args.get("text")))
+            assert await confirm({"kind": "privacy"}) is False  # the check never says yes
+            return {"ok": False, "status": "declined", "data": {}}
+    check.runner = Runner()
+    part = asyncio.run(check.press())
+    assert part["state"] == "nothing to pick" and part["asked_first"] == len(nav.PRESS) == part["tried"]
+    assert part["why"] == "the skill asks first for every control the check may press on this page"
+    assert [c[1] for c in calls] == list(nav.PRESS) and guard.pressed == [] and guard.refused == 0
+    typed = asyncio.run(check.type_and_search())
+    assert typed["state"] == "failed" and typed["asked_first"] is True and guard.typed == 0 and guard.posted == []
 
 
 def test_it_does_not_start_while_the_pc_is_in_use_and_stops_at_the_first_touch(nav):

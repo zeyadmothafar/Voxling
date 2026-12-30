@@ -24,14 +24,27 @@ draft releases only.
   the page shows next. They are understood in English, Arabic, Spanish, French and Dutch,
   on left-to-right and right-to-left pages. Scrolling uses the page's own scroll position
   in one step however far it goes, instead of many small steps by picture.
-- **Every press on a web page is classified before it happens.** What only opens,
-  expands, switches a tab, sorts, filters, plays, pauses, closes or runs a site's own
-  search runs at once. Anything that could pay, order, book, send, post, delete, sign in
-  or out, save a setting, accept terms or send a form asks you first, every time: these
-  questions have no "Always allow", and "Allow everything" does not skip them. A control
-  Voxling cannot place asks too. Words on the page never decide what is safe. A new kind
-  of question, "Accepting terms or giving consent", was added to the table in
-  `docs/always-allow.md`.
+- **Every press on a web page is classified before it happens, and runs without a
+  question only when everything agrees.** A control runs at once only when its own name
+  is made wholly of words Voxling knows as harmless (open a menu, show more, a tab,
+  sort, filter, next page, the site's own search), it is the right kind of control for
+  that, the part of the page it sits in does not say otherwise, the page is a known,
+  ordinary page (not a checkout, a sign-in, a bank, mail, settings or admin page, and
+  not one whose address cannot be read), and, for a link, its address passes the same
+  check as `web.pick`. "Close", "Cancel" and "Not now" count only inside a dialog or
+  banner they close, and "Play" and "Pause" only on a media player's own controls.
+  Everything else asks you first, every time: anything that could pay, order, book,
+  send, post, delete, sign in or out, save a setting, accept terms or download; a
+  button on a page whose form holds text; an option of a list box that is not a sort
+  order; typing an address, a phone number, an email or a name into a page (unless it
+  is the search box of a site you named); and any control Voxling cannot place. These
+  questions are asked in the app's own voice, have no "Always allow", and "Allow
+  everything" does not skip them. The question names the site, the control, which one
+  of several it is, and what a form holds. After your yes nothing happens if the
+  window, the page's address, the control's place or the form changed meanwhile.
+  Voxling never types a password, a code, a card or account number or an identity
+  number. A new kind of question, "Accepting terms or giving consent", was added to
+  the table in `docs/always-allow.md`.
 - **Cookie banners** are closed only when you ask, and then with the most private choice
   the banner offers ("Reject all", else "Necessary only"); never "Accept all" unless you
   said so, and then Voxling asks first.

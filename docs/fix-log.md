@@ -13,6 +13,83 @@ updated.
 
 ---
 
+## 2026-12-30: A press or a typed value on a web page could run without a question on weak evidence
+Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below (which is not released). An independent
+review of that work found sixteen faults, five of them serious; all sixteen are fixed, each with a test named for it
+(`tests/test_web_act.py`, `test_finding_<n>_...`). Tested with made-up pages standing in for the browser; not tried on a real page.
+
+**Seen.** The review built made-up pages on which `web.press` and `web.type` acted with no question: "Remove access" chosen in a
+list box, a "Decline" of an invitation pressed for "close the cookie banner", an email, a phone number and a home address typed into
+a form and sent by a button called "Search", an order cancelled by "Cancel", a tab called "Approve" pressed, a link to
+`/item/2/delete` opened as "a page", a short code typed into a box with no label.
+
+**Why.** One cause behind most of them: a press was called harmless on weak evidence (one word in its name, its role, the name of
+something it sits in, even the page's title), and "not known" was turned into "harmless" by such hints.
+
+**Changed.** The rule is now strict. A press or a typed value runs without a question only when everything agrees:
+(a) the control's own name is made wholly of words from a harmless list, with no unknown extra word ("Show more" yes, "Add 1 more",
+"Show more and subscribe", "Mute Dana" no); (b) its kind fits (a radio button or a checkbox called "Next" or "Search" does not);
+(c) what it sits in does not contradict it, read only up to the page itself, never the page's or the window's title; where that
+cannot be read, it asks; (d) the page is known and not protected; (e) a link's address passes the same gate as `web.pick`
+(`web_go._may_open`). Structure may confirm a harmless reading and never creates one. Everything else asks.
+
+| Class | Runs without a question only when | Otherwise |
+| --- | --- | --- |
+| open | a link whose own address the page gives, to another page, through `web.pick`'s gate; no action in its path, query or `#` part | asks |
+| expand | a button named only "Show more", "Read more", "See all", "Toggle the table of contents" and the like | asks |
+| tab | a tab named only with words for a part of a page ("Reviews", "Description") | asks |
+| sort | a control named for sorting; an order ("Newest") only inside a part the page calls its sorting; a list option only in a list named for sorting | asks |
+| filter | a button named "Filter" or "Clear filters"; "Apply" only inside the page's own filters | asks (a filter box called "Green" or "Off" asks) |
+| media | "Play", "Pause", "Mute" only among a media player's own controls | asks |
+| close | "Close", "Dismiss" only inside a dialog, banner or menu; "Cancel", "Not now", "Later", "Skip", "No thanks" only inside a dialog (never a menu) that says what it is, with nothing typed on the page; never in a box named for an order, a booking, an account, a payment or a deletion | asks |
+| banner | the user asked about cookies; the button's own words are a refusal; it stands in one part of the page, smaller than the page, with the text about cookies; only one such part | asks when the request is not known or two parts offer one; refused when the user did not ask |
+| menu | a button named only "Menu", "Main menu" and the like | asks |
+| page | "Next", "Previous" on a page with nothing that takes an answer (no field but its search box, no list, radio button or checkbox) | asks |
+| search | the field's own label or id says search, and nothing says message, comment or a person's details; the "Search" button only on a page with such a box | asks as a form |
+| fill | typing into a field of an ordinary page, when neither the field nor the text is a person's details | asks (details) |
+| pay, send, form, details, delete, account, terms, download, unknown | never | always ask; no "Always allow"; "Allow everything" does not skip them |
+
+On top of that: a button with a harmless name asks (class form) when a field of the page that is not its search box holds text;
+on a protected page everything asks with that page's kind. A page is protected when its address is a checkout, order, payment,
+transfer, sign-in, account, settings, mail, admin or posting page, when its address cannot be read, or when it holds a card,
+amount, recipient or password field.
+
+The findings, in the review's numbers:
+1. List options: the option's own words are classified; only options inside that list box, or inside the list it says it opens,
+   can be chosen; an option that is not a sort order asks.
+2. Cookie banner: the button must share a part of the page with the cookie text and be a refusal by its own words; two such parts
+   ask. (15) With the request not known it asks; only words about cookies count as asking about the banner.
+3. Forms: typing a person's details asks (new class `details`), except into the search box of a site the user named; a
+   harmless-named button asks when the form holds text, and the question shows what it holds.
+4. Structure: a role, an expand state or the name of something around the control no longer makes anything harmless; the walk
+   up stops at the page (`UIAElements.parents(page=True)`).
+5. Phrases: whole names only, the right kind of control, and "Close", "Cancel", "Play" and the like only in their place.
+6. After a yes: the window, the page's address, the control's place, its neighbours and what the form held are compared; any
+   difference and nothing happens.
+7. Links: every link goes through `web_go._may_open`; a link to the page itself, and any address that is not a web page, is
+   unknown; a much wider list of action words in the path, the query and the `#` part.
+8. A link is judged only by the address the page gives for that very link.
+9. A search box is one by its own label or id only.
+10. Secrets: many more field names and ids in five languages; identity-number shapes; a number of 4 to 8 digits is never typed
+    into a field with no label or one that asks for a code.
+11. Questions: asked as `pay`, `install`, `credentials` or `privacy`, which the app asks in its own voice.
+12. Page context: wider, and an address that cannot be read is protected.
+13. A posted click: the page is asked first what is at that point (as the calendar clicks do); covered, or no answer, and no
+    click is sent.
+14. Scroll keys: sent only when the page itself has the keys in a browser window that is in front; otherwise the wheel.
+16. The question: words from the page are shown as one line without their own quotation marks and cut; it names the site, the
+    control, which of several it is, and what a form holds.
+Also: Enter and typed characters are posted only when the field really has the window's keys (not while the cursor is in the
+address bar); tabs and other control characters in typed text become spaces.
+
+`scripts/real_checks/web_navigation.py` follows the same rules: it reads what the page holds itself before a part that presses,
+no longer presses "Hide", and reports when a skill asked first. Its one harmless press ("Main menu", "Toggle the table of
+contents" or "Show more") and its site search are still possible without a question (tested with a made-up page of that shape).
+
+**Not changed.** `webmail._post_keys_windows` sets which keys the browser sees as held for about a third of a second while a key is
+posted; a modifier the user presses or lets go in that moment can be read wrongly. It is shared with the mail skills and is left
+for its own fix.
+
 ## 2026-12-30: Scrolling, clicking and typing on a web page went through pictures and was slow
 Status: Fixed, on the branch `claude/web-navigation-0df22f`, not merged yet. Tested with made-up pages standing in for the browser
 (no real browser, pointer or keyboard). Not tried on a real page: `scripts/real_checks/web_navigation.py` has four new parts for that
@@ -43,7 +120,8 @@ position can be set in one call. Nothing put them together, and nothing said whi
 - `web.type` (new): a field by its label or purpose, text put in through the field's own value and read back (typed as characters
   posted to the browser window where a field takes only typing); a list box by its option; `submit` sends it with Enter in that very
   field, or the search box's own button.
-- The classification (new, `skills/web_safe.py`): one table of twenty classes. Twelve are harmless and run at once: open, expand, tab,
+- The classification (new, `skills/web_safe.py`; made stricter the same day, see the entry above, which has the table now):
+  one table of twenty classes. Twelve are harmless and run at once: open, expand, tab,
   sort, filter, media, close, banner (a refusal on a cookie banner), menu, page, search, fill. Eight ask first, each with a kind from
   `core/standing.py` that can never be allowed for good, and with an area "Allow everything" never skips: pay, send, form, delete,
   account, terms, download, unknown. A control with no words, or with words nothing knows, is unknown. A harmless word beside a

@@ -24,7 +24,10 @@ The limits, and how they are kept:
 * **No real mouse and no real keyboard.** Pages are opened by their address. The parts ``scroll``, ``section``,
   ``press`` and ``type`` do act on a page, and only so far (``Guard.act``, ``own_hands``):
   - a press goes through only when the check's OWN classification (``may_press``: ``web_safe.classify_press`` on the
-    control it is about to press) says the control only opens or closes a part of the page (``PRESSABLE``). A link
+    control it is about to press) says the control only opens or closes a part of the page (``PRESSABLE``). It is
+    judged as strictly as the skill judges it: by its own words, its kind, what it sits in (read from the page at
+    that moment) and what the page's form holds (read by the check itself before the part, ``Check.look_around``).
+    Where one of these cannot be read, nothing is pressed. A link
     is never pressed. Every other press is refused, whatever a skill wanted, and the run stops
     (``refused_presses`` counts them; ``pressed`` lists the classes that went through): nothing can be accepted,
     sent, bought, saved or signed in to;
@@ -83,11 +86,12 @@ OTHER = "another window came to the front: no page is opened into a window that 
 LONG = "https://en.wikipedia.org/wiki/Lighthouse"  # long, public, with sections, a search box of its own, no sign-in
 SECTION = "History"  # a heading of that page
 SITE_QUERY = "Pharos of Alexandria"  # what the check types into that site's own search box: nothing personal
-PRESS = ("Main menu", "Toggle the table of contents", "Show more", "Hide")  # tried in order: the first the page has
-PRESSABLE = frozenset({"expand", "tab", "menu", "close"})  # classes the check may press: they open or close a part of the page
+PRESS = ("Main menu", "Toggle the table of contents", "Show more")  # tried in order: the first the page has
+PRESSABLE = frozenset({"expand", "tab", "menu"})  # classes the check may press: they open or close a part of the page
 SEARCHING = frozenset({"search"})  # ... and, only while it runs its own search, the search box's own button
 KEYS = ("pagedown", "pageup", "end", "home")
 NO_PRESS = "the check presses only what its own classification calls harmless"
+ASKED = ("declined", "denied", "timeout")  # how a call ends when the skill asked first: the check never says yes
 NAMES = ("youtube", "third", "news", "next", "scroll", "section", "press", "type")
 SIGN_IN = ("accounts.", "login.", "signin.", "auth.", "id.")
 PRIVATE = {"chrome": "--incognito", "brave": "--incognito", "chromium": "--incognito", "vivaldi": "--incognito",
@@ -281,16 +285,26 @@ def may_open(url: str, allowed: set[str]) -> str:
     return ""
 
 
-def may_press(role: str, name: str, parents: Any = (), page_url: str = "", expands: bool = False,
+def may_press(role: str, name: str, parents: Any = (), page_url: str = "", around: dict[str, Any] | None = None,
               allowed: frozenset[str] = PRESSABLE) -> tuple[str, str]:
     """(why the check does not press this control, "" when it may; the class its own classification gives it).
-    The check classifies the control itself, whatever the skill that wants to press it concluded."""
+    The check classifies the control itself, whatever the skill that wants to press it concluded.
+
+    ``parents``: what the control sits in, below the page itself; None when that could not be read. ``around``: what
+    the page holds (``fields``: (label, id) of its fields; ``form``: how many things take an answer; ``filled``: how
+    many fields hold text; ``search``: it has a search box of its own); None when the check has not read it. With
+    either one unknown nothing is pressed: a control is harmless only when everything agrees."""
     from voxling.skills import web_safe
 
     if str(role or "").lower() == "link":
         return "a link: the check opens pages by their address only", "open"
+    if parents is None or around is None:
+        return "what it sits in, or what the page holds, could not be read", "unknown"
     try:
-        verdict = web_safe.classify_press(role, name, parents=parents or (), page_url=page_url, expands=expands)
+        verdict = web_safe.classify_press(role, name, parents=tuple(parents), page_url=page_url,
+                                          fields=tuple(around.get("fields") or ()), form=int(around.get("form") or 0),
+                                          filled=int(around.get("filled") or 0),
+                                          search_field=bool(around.get("search")))
     except Exception:  # noqa: BLE001 - not classified is not harmless
         return "it could not be classified", "unknown"
     if verdict.cls.harmless and verdict.cls.id in allowed:
@@ -299,10 +313,11 @@ def may_press(role: str, name: str, parents: Any = (), page_url: str = "", expan
 
 
 def may_type(name: str, automation_id: str = "") -> bool:
-    """Is this field, by its own name, the site's search box (and nothing that holds a secret)?"""
+    """Is this field, by its own name or id, the site's search box (and nothing that holds a secret, a message or a
+    person's details)?"""
     from voxling.skills import web_safe
 
-    return "search" in web_safe.purposes(name) and not web_safe.secret_field(name, automation_id)
+    return web_safe.search_field(name, automation_id) and not web_safe.secret_field(name, automation_id)
 
 
 class NoPress:
@@ -396,6 +411,7 @@ class Guard:
         self.typed = 0  # how often text was put into the search box
         self.posted: list[str] = []  # what was posted to the check's own window: keys, the wheel, characters
         self.address: Callable[[], str] = lambda: ""  # the address the check's window shows
+        self.around: dict[str, Any] | None = None  # what its page holds, read by the check itself (None: not read)
         self.why = ""  # the last refusal
 
     def refuse(self, what: str) -> None:
@@ -422,11 +438,10 @@ class Guard:
             return self.presence.own(lambda: real.act(element, action, text))
         if action in ("invoke", "toggle", "select", "expand"):
             try:
-                parents = real.parents(element, 6)
-                expands = "ExpandCollapse" in real.patterns(element)
+                parents = real.parents(element, 6, page=True)  # what it sits in, below the page itself
             except Exception:  # noqa: BLE001 - what cannot be read is not known, and not known is not pressed
-                parents, expands = (), False
-            why, cls = may_press(role, name, parents, self.address(), expands,
+                parents = None
+            why, cls = may_press(role, name, parents, self.address(), self.around,
                                  PRESSABLE | SEARCHING if self.typing else PRESSABLE)
             if why:
                 self.refuse(f"to press a control ({why})")
@@ -655,6 +670,29 @@ class Check:
         if web_go.same_page(self.shown(), self.page) != "same":
             self.open_tab(self.page)
 
+    def look_around(self) -> dict[str, Any]:
+        """What the page in the check's window holds, read by the check itself before a part that may press: how
+        many things take an answer, how many fields hold text, whether it has a search box. The check's own
+        classification needs it; where it cannot be read, the check presses nothing. Reads only, and keeps counts
+        and the fields' labels for the classification alone: no text of the page goes into the result."""
+        from voxling.skills import web_act
+
+        assert self.guard is not None
+        self.guard.around = None
+        try:
+            hands = web_act.HANDS()
+            live = web_act._read(hands)
+            if live.error or int(live.hwnd or 0) != self.guard.hwnd:
+                return {"read": False}
+            got = web_act._around(hands, live)
+        except Stop:
+            raise
+        except Exception:  # noqa: BLE001 - not read is not known, and then nothing is pressed
+            return {"read": False}
+        self.guard.around = {"fields": list(got.fields), "form": got.form, "filled": len(got.filled),
+                             "search": got.search}
+        return {"read": True, "take_an_answer": got.form, "hold_text": len(got.filled), "search_box": got.search}
+
     @staticmethod
     def moved(got: dict[str, Any]) -> dict[str, Any]:
         """A scroll's result without any text of the page."""
@@ -700,11 +738,13 @@ class Check:
         self.on_the_long_page()
         self.guard.acting = True
         before = self.shown()
-        part: dict[str, Any] = {"tried": 0}
+        part: dict[str, Any] = {"tried": 0, "asked_first": 0, "page_holds": self.look_around()}
         for words in PRESS:
             part["tried"] += 1
             got = await self.call("web.press", {"text": words})
             data = got.get("data") or {}
+            if got.get("status") in ASKED:
+                part["asked_first"] += 1  # the skill wanted a yes for it: the check gives none, and tries the next
             if not data.get("pressed"):
                 continue  # the page has no such control (or it is already as asked): the next one
             part.update(ok=bool(got.get("ok")), verified=got.get("verified"), seconds=got.get("seconds"),
@@ -713,7 +753,9 @@ class Check:
             part["same_page"] = web_go.same_page(self.shown(), before) == "same"
             part["state"] = "passed" if got.get("ok") and got.get("verified") is True and part["same_page"] else "failed"
             return part
-        part["state"], part["why"] = "nothing to pick", "the page has none of the controls the check may press"
+        part["state"] = "nothing to pick"
+        part["why"] = ("the skill asks first for every control the check may press on this page" if part["asked_first"]
+                       else "the page has none of the controls the check may press")
         return part
 
     async def type_and_search(self) -> dict[str, Any]:
@@ -723,14 +765,18 @@ class Check:
         self.on_the_long_page()
         self.guard.acting, self.guard.typing = True, SITE_QUERY
         before = self.shown()
+        holds = self.look_around()
         got = await self.call("web.type", {"field": "search", "text": SITE_QUERY, "submit": True})
         data = got.get("data") or {}
+        if got.get("status") in ASKED:  # the skill wanted a yes before this search: the check gives none
+            return {"state": "failed", "asked_first": True, "page_holds": holds, "seconds": got.get("seconds"),
+                    "why": "the skill asked before running the site's own search"}
         shown = self.wait_for(lambda s: bool(s) and web_go.same_page(s, before) != "same")
         site = web_links.site_of(urlsplit(self.page).hostname or "")
         part = {"ok": bool(got.get("ok")), "verified": got.get("verified"), "seconds": got.get("seconds"),
                 "cls": str(data.get("class") or ""), "via": str(data.get("via") or ""), "sent": str(data.get("sent") or ""),
                 "read_back": data.get("read_back"), "changes": len(data.get("changed") or []),
-                "inside_the_skill_s": data.get("took_s"),
+                "inside_the_skill_s": data.get("took_s"), "asked_first": False, "page_holds": holds,
                 "another_page_shows": bool(shown) and web_go.same_page(shown, before) != "same",
                 "same_site": web_links.site_of(urlsplit(shown).hostname or "") == site}
         if not part["same_site"]:
