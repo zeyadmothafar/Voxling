@@ -2676,7 +2676,8 @@ def test_round2_a_web_pick_presses_what_is_harmless_and_takes_no_plan_from_a_mod
                                   during=lambda: setattr(page, "url", "https://shop.example.com/gold"))
     assert not moved["ok"] and len(asker.requests) == 1 and "Add to cart" not in page.pressed
     # what the other actions of web.pick need is untouched: no plan, no question
-    assert asyncio.run(REGISTRY["web.pick"].prepare_fn({"action": "list"}, ctx())) == {"action": "list"}
+    listed = asyncio.run(REGISTRY["web.pick"].prepare_fn({"action": "list"}, ctx()))  # (the app's rules may add the programs it works in, a private item: not a plan)
+    assert {k: v for k, v in listed.items() if k != "_programs"} == {"action": "list"}
     assert REGISTRY["web.pick"].risk({"action": "list"}, ctx()).level == "safe"
     assert allow_all.skill_category("web.pick", {"action": "press", "_plan": {"area": allow_all.MONEY}}, "pay") == allow_all.MONEY
     assert allow_all.skill_category("web.pick", {"action": "press"}, "privacy") == allow_all.UNCLEAR

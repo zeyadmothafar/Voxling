@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-30
+
 ### Added
 
 - **Fast scrolling on any web page, by the page's structure.** A new skill, `web.scroll`,

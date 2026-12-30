@@ -643,7 +643,8 @@ def test_the_press_of_pick_is_the_press_of_web_press_and_has_no_rule_of_its_own(
     nothing = run("web.pick", {"action": "press"}, ctx())
     assert not nothing.ok and nothing.error == web_go.NO_SUCH_CONTROL and len(calls) == 2
     # every other action of web.pick stays as it was: read at once, nothing to ask
-    assert asyncio.run(skill.prepare_fn({"action": "list", web_act.PLAN: {"class": "expand"}}, ctx())) == {"action": "list"}
+    listed = asyncio.run(skill.prepare_fn({"action": "list", web_act.PLAN: {"class": "expand"}}, ctx()))  # (the app's rules may add the programs it works in, a private item: not a plan)
+    assert {k: v for k, v in listed.items() if k != "_programs"} == {"action": "list"}
     assert skill.risk({"action": "list"}, ctx()).level == "safe" and skill.risk({"which": "first"}, ctx()).level == "safe"
     for gone in ("_MOVES", "_CHANGES", "_PRESS_ROLES"):  # the lists this action once judged a press by
         assert not hasattr(web_go, gone)
