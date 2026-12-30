@@ -13,6 +13,56 @@ updated.
 
 ---
 
+## 2026-12-30: A meeting with two saved people asked for both email addresses again
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the calendar, the mail programs and
+Outlook; not tried in a real calendar. The real-check script has a new step for it (`--people`) that was not run.
+
+**Seen.** "I asked for a meeting with Sara and Ahmed although I have them saved in the people section with their emails but it asked me to
+enter emails again during the conversation."
+
+**Why.** The log has the line `guests: a new event: 2 guest(s): 2 which`: both guests were only "someone like" a saved person, so the guest
+card asked about both. The request was spoken in Arabic, so the two names arrived in Arabic letters, and both people were saved under names in
+Latin letters. The rule that holds a said name against a saved one (`core/people.py`) took a name only when its words were written the same;
+the same name in the other script, or in another spelling ("Mohamed" for a saved "Mohammed"), counted as "alike" and was never taken. The
+splitting of a spoken list was not the cause here: "سارة وأحمد" was already parted at the attached "و".
+
+**Changed.**
+- `core/names.py` and `core/name_table.py` (new, pure logic): is this the same name? A word of a name is the same as another when it is
+  written the same after folding (capital letters, accents, Arabic vowel marks, the forms of alef and hamza, ة and ه, ى and ي, the tatweel);
+  or the table of about 350 common given names has both as spellings of one name (Ahmed, Ahmad, Ahmet, أحمد); or two Latin spellings differ
+  only in ways that make no other name (Sara and Sarah, Nour and Noor, Karim and Kareem); or the Latin word is a way to write the sound of
+  the Arabic one, by a rule built from the Arabic letters (consonants as they are written in Latin letters, short vowels free, long vowels
+  required and of the right kind). Where the table has two words as different names they are never the same, which keeps Omar (عمر) apart
+  from Amr (عمرو), Mohamed from Mahmoud and Adel from Adele. Names that are only alike are offered, never taken.
+- Who is taken from the list (`people.match`): the one person whose whole name was said; else the one person whose name begins with what was
+  said (a first name). Two who fit equally are both named and the user chooses. A later word of a name (a family name alone), more words than
+  the saved name has, or a name that is only alike is offered ("Did you mean ...?") and never taken. The spelling never decides between two
+  people: a voice does not spell.
+- A spoken list of names (`skills/guests.py`): also parted at "y", "e", "et", "en" and "ثم"; "و", "ل", "ب" and "يا" written onto a name are
+  taken off ("لسارة", "وأحمد") while a name that begins with that letter is kept ("وليد"); two names that arrived as one ("Sara Ahmed") come
+  apart only when the user's own words had "and", a comma or an attached "و" between them. A name is never translated, dropped or merged.
+- Email drafts (`skills/recipients.py`, new): `web.mail_draft`, `web.email` and `office.outlook_draft` take a name in to, cc and bcc and put
+  the saved address in the field. Two who fit, or nobody: nothing is opened and the user is asked, by name. Outlook on this PC keeps a name
+  nobody in the list has, since its own address book may know it. The live instruction tells the model to pass names as they were said.
+- The questions: a guest who is not saved reads "Zed (not in your people list: no address yet)", and the line under it names them and says
+  that adding them in Settings > People makes the name enough next time. One person whose name is only close: "... is not in your people
+  list. Did you mean ...?". When every guest is found there is no extra question: the event's own question shows each name with its address.
+- Names read off the calendar's own suggestions are still held letter by letter (`people.fits_written`): nothing from a page is taken more
+  loosely than before, and no address is ever taken from the screen for a name.
+- `scripts/real_checks/google_calendar.py --people` (not run): two made-up people in a people list of the check's own, asked for in another
+  writing; the skill's question is counted and answered no, so nothing is saved and nobody is invited.
+
+**Decided.** Lena, Lina and Lana, or Jensen and Jansen, are not taken for each other although a voice may confuse them: they are offered. A
+first name that two saved people share always asks, however each of them spells it.
+
+**Left open.** A name that is in neither the table nor readable by the sound rule (a rare Western name said in Arabic letters with an unusual
+spelling) is offered or asked about, not taken. The Mac preview has its own check of whether a name was said (`mac/people.py`), which still
+compares exact words; it can use `names.stands_in`.
+
+Tests: `tests/test_names.py`, `tests/test_people_names.py`, `tests/test_recipients.py`, and the people step in `tests/test_real_check_google.py`.
+
+---
+
 ## 2026-12-27: The news job looked at the wrong page and never opened the news site
 Status: Fixed on its branch, not merged yet. Tested with stand-ins for the web, the browser and Word; not tried on a real news site.
 

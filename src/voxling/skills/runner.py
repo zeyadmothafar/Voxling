@@ -1994,7 +1994,7 @@ class SkillRunner:
             if drafts.read_document and not str(args.get("body") or "").strip() and not args.get("attachments"):
                 return self._refuse(name, risk.level, INVALID,
                                     "No window was opened. Provide the full summary in the body field and "
-                                    "include the subject in the same call. Omit unknown recipients.")
+                                    "include the subject in the same call. Omit recipients the user did not name.")
             key = drafts.fingerprint(args)
             if key in drafts.opened:
                 return self._result(name, risk.level, DONE, SkillResult(

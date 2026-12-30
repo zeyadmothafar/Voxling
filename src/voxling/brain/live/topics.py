@@ -129,6 +129,7 @@ _WORKFLOW_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("For \"the presentation in this folder\"", ("files", "decks")),
     ("Opening and reading are separate goals", ("files", "decks", "word")),
     ("To put text you write", ("word",)),
+    ("Who an email is for", ("email",)),
     ("For an Outlook summary draft", ("email",)),
 )
 

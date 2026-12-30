@@ -927,13 +927,15 @@ def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        {"to": to})
 
 
-_ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 3, "maxLength": 254}, "maxItems": 20}
+_ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 254}, "maxItems": 20}
+# Who it is for: an address, or a name as it was said, which ``recipients`` looks up in the user's people list.
+_TO_LIST = {**_ADDRESS_LIST, "description": "Addresses, or names as the user said them (\"Sara\"): Voxling takes a name's address from the user's people list. Never an address you made up."}
 
 _skill(
     "web.email",
     "Open a new email in the default mail app with to, cc, bcc, subject and body filled in. Never sends it.",
     {"type": "object", "properties": {
-        "to": _ADDRESS_LIST,
+        "to": _TO_LIST,
         "cc": _ADDRESS_LIST,
         "bcc": _ADDRESS_LIST,
         "subject": {"type": "string", "maxLength": 300},
@@ -991,3 +993,7 @@ app_rules.judge_by("web.open", lambda args, ctx: app_rules.opens_in(args, ctx, n
 app_rules.judge_by("web.calendar", lambda args, ctx: app_rules.opens_in(args, ctx, "calendar.google.com"))
 app_rules.judge_by("web.search", app_rules.opens_in)
 app_rules.judge_by("web.email", lambda args, ctx: app_rules.programs_of(None, ("uri", "mailto:", "")))
+
+from . import recipients  # noqa: E402 - after the skill it serves is registered
+
+recipients.serve("web.email")  # "email Sara": her address from the user's people list

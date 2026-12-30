@@ -11,6 +11,17 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **People you saved are found by the name you say.** A meeting "with Sara and Ahmed",
+  asked for in Arabic, asked for both email addresses although both were saved in
+  Settings > People: the names were saved in Latin letters and said in Arabic ones. A
+  saved person is now found across both scripts and the usual spellings of a name (سارة,
+  Sara, Sarah; Ahmed, Ahmad, أحمد), for calendar events in Google Calendar, Outlook and
+  Teams and for email drafts ("email Sara"). Two saved people who both fit are asked
+  about by name, a name that is not saved is asked about by that name, and an address is
+  never guessed.
+
 ## [0.6.7] - 2026-12-28
 
 ### Changed

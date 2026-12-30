@@ -6,9 +6,11 @@ an address of someone outside, with the calendar's own suggestions checked and t
 Each entry of ``attendees`` is settled in this order (``resolve``, then ``lookup``):
 
 1. **an address the user gave**, written or spoken (``spoken_address``): taken as it is;
-2. **the user's own people list** (``core.people``, Settings > People): "Sara" takes Sara's address when exactly one person
-   in the list fits the name, by whole words. Two who fit, or one whose name is only alike ("Mohamed" and "Mohammed"), are
-   asked about;
+2. **the user's own people list** (``core.people``, Settings > People): "Sara" takes Sara's address when one person in the
+   list is clearly who is meant (``people.match``), however the name is spelled and in whichever script it arrived: a
+   request said in Arabic finds a person saved in Latin letters, and the other way round (``core.names``). A full name
+   outranks a first name. Two who fit alike, or one whose name is only close ("Mohamed" and "Mahmoud"), are asked about
+   by name;
 3. **the calendar's own suggestions** (Google Calendar): the name is typed in the guests field of a blank event page, the
    list under it is read once it has stopped changing, and a suggestion is taken only when exactly one fits the name. Its
    own address is read from its line, never built. The field is emptied and the page is closed again; nothing is saved
@@ -43,6 +45,7 @@ from datetime import datetime
 from typing import Any
 
 from voxling.core import card_answer, guest_card
+from voxling.core import names as N
 from voxling.core import people as P
 from voxling.core.text import N_, fmt, join
 
@@ -104,8 +107,13 @@ class Guest:
                      options, d.get("state") == UNCLEAR)
 
 
-_BETWEEN = re.compile(r"\s*[,;]\s*|\s+(?:and|y|et|en|و)\s+")
-_BEFORE_A_NAME = frozenset("to for add invite also and with please".split())  # said before a name, and no part of it
+_BETWEEN = re.compile(r"\s*[,;،؛]\s*|\s+(?:and|y|e|et|en|و|ثم)\s+")
+# Said before a name, and no part of it.
+_BEFORE_A_NAME = frozenset("to for add invite also and with please "
+                           "الى إلى مع و يا أيضا ايضا كمان ادع ادعو أضف اضف".split())
+# The same in Spanish, French and Dutch: only as they are written inside a sentence, in small letters. With a capital
+# letter such a word may be a name or an initial ("Con", "En", "A", "Y"), and nothing is taken off a name.
+_BEFORE_A_NAME_SMALL = frozenset("a para con y invita tambien también à pour avec et aussi aan voor met en ook".split())
 
 
 _AND_SIGN = re.compile(r"([^\W\d_]+)(\s*)[&/](\s*)([^\W\d_]+)")
@@ -130,7 +138,7 @@ def _meant_as_address(text: str) -> bool:
 
 def _a_name(text: str) -> str:
     words = text.split()
-    while len(words) > 1 and words[0].casefold() in _BEFORE_A_NAME:
+    while len(words) > 1 and (words[0].casefold() in _BEFORE_A_NAME or words[0] in _BEFORE_A_NAME_SMALL):
         words = words[1:]
     return " ".join(words)[:P.MAX_NAME]
 
@@ -250,10 +258,12 @@ def resolve(values: Any, *, store: P.PeopleStore | None = None, lines: Any = Non
             if listed is None:
                 listed = _people(store)
             guest = _from_list(said, listed)
-            parts = _with_waw(said, listed) if guest.state == UNKNOWN else None
-            if parts:  # "سارة وعمر": two people, each looked up by their own name
-                todo[:0] = [(part, "") for part in parts]
-                continue
+            if guest.state != OK:
+                parts = _apart(said, listed, lines)
+                if parts:  # "سارة وعمر", or two names that arrived as one: each is looked up by their own name
+                    todo[:0] = [(part, "") for part in parts]
+                    continue
+                guest = _bare(said, listed) or guest
         if guest.address and any(P.same_address(guest.address, g.address) for g in out):
             continue
         if not guest.address and any(not g.address and P.fold(g.said) == P.fold(guest.said) for g in out):
@@ -277,30 +287,111 @@ def _as_said(person: P.Person, lines: Any, listed: list[P.Person]) -> Guest | No
         words = re.findall(r"[^\W\d_]+", str(line))[:200]
         for size in (3, 2, 1):
             for start in range(len(words) - size + 1):
-                run = " ".join(words[start:start + size])
-                how = next((h for _p, h in P.find(run, [person])), "")
-                if how == P.FULL:
-                    return _from_list(run, listed)
-                if how == P.PART and len(run) > len(part):
-                    part = run
+                for run in _runs(words[start:start + size]):
+                    how = next((h for _p, h in P.find(run, [person])), "")
+                    if how == P.FULL:
+                        return _from_list(run, listed)
+                    if how == P.PART and len(run) > len(part):
+                        part = run
     return _from_list(part, listed) if part else None
+
+
+def _runs(words: list[str]) -> list[str]:
+    """Words of a line as a name, and also without what Arabic writes onto a name: "و" (and), "ل" (to), "ب" (with)."""
+    out = [" ".join(words)]
+    if words and len(words[0]) > 3 and words[0][0] in "ولب":
+        out.append(" ".join([words[0][1:], *words[1:]]))
+    return out
+
+
+def _known(name: str, listed: list[P.Person]) -> bool:
+    """Is there someone in the people list to take or to offer for this name?"""
+    got = P.match(name, listed)
+    return got.person is not None or bool(got.options)
 
 
 def _with_waw(said: str, listed: list[P.Person]) -> list[str] | None:
     """The names in words that Arabic joins with "و" written onto the next word ("سارة وعمر" is Sara and Omar), or None.
-    Many names begin with that letter themselves ("سارة وليد" may be one person), so the words are taken apart only when
-    every part is then someone the people list knows; else they stay one name, which the user is asked about."""
+
+    Many names begin with that letter themselves ("سارة وليد" may be one person). So a word that is a given name as it
+    stands, with its و ("وليد", "وائل", "وفاء": ``names.is_given_name``), keeps its letter, and parts the words only
+    when every part is then one saved person, clearly. Any other word that begins with it ("وأحمد", "وسارة", "ووليد")
+    is "and" and a name: the words are taken apart when a part is someone in the list, or when what follows the و is a
+    given name."""
     words = said.split()
     at = [i for i, word in enumerate(words) if i and len(word) > 2 and word.startswith("و")]
     if not at:
         return None
+    whole = {i for i in at if N.is_given_name(words[i])}
+    follows = any(N.is_given_name(words[i][1:]) for i in at if i not in whole)
     parts, start = [], 0
     for i in at:
         parts.append(" ".join(words[start:i]))
-        words[i] = words[i][1:]
+        if i not in whole:
+            words[i] = words[i][1:]
         start = i
     parts.append(" ".join(words[start:]))
-    return parts if all(any(how in (P.FULL, P.PART) for _p, how in P.find(part, listed)) for part in parts) else None
+    if whole:
+        return parts if all(P.match(part, listed).person is not None for part in parts) else None
+    return parts if follows or any(_known(part, listed) for part in parts) else None
+
+
+_JOINS = frozenset(P.words("and y e et en و ثم"))
+
+
+def _said_apart(said: str, lines: Any) -> list[str] | None:
+    """Two names that arrived as one ("Sara Ahmed" for "Sara and Ahmed"), told apart by the user's own words: they
+    are two people when one of the user's lines has the same words with "and" or a comma between them. None when their
+    words do not say so: "Sara Ahmed" may be one person's name."""
+    words = said.split()
+    if len(words) < 2 or len(words) > 6:
+        return None
+    cuts: set[int] = set()
+    for line in lines or ():
+        # The words of the line, and after which of them a comma stands.
+        tokens = [(P.fold(t), bool(re.search(r"[,;،؛]$", t))) for t in str(line).split()[:300]]
+        tokens = [(t, comma) for t, comma in tokens if t]
+        for i in range(len(words) - 1):
+            for at, (token, comma) in enumerate(tokens[:-1]):
+                # The first of the two may carry what Arabic writes onto a name: "لسارة وأحمد" (to Sara and Ahmed).
+                if not (N.same(token, words[i]) or (len(token) > 3 and token[0] in "ولب" and N.same(token[1:], words[i]))):
+                    continue
+                after = tokens[at + 1][0]
+                joined = after in _JOINS and at + 2 < len(tokens) and N.same(tokens[at + 2][0], words[i + 1])
+                onto = len(after) > 2 and after.startswith("و") and N.same(after[1:], words[i + 1])
+                if joined or onto or (comma and N.same(after, words[i + 1])):
+                    cuts.add(i + 1)
+    if not cuts:
+        return None
+    edges = [0, *sorted(cuts), len(words)]
+    return [" ".join(words[a:b]) for a, b in zip(edges, edges[1:])]
+
+
+def _apart(said: str, listed: list[P.Person], lines: Any) -> list[str] | None:
+    """The people in words that were passed as one guest and are not one person of the list, or None."""
+    return _with_waw(said, listed) or _said_apart(said, lines)
+
+
+def _bare(said: str, listed: list[P.Person]) -> "Guest | None":
+    """A name with what Arabic writes onto it taken off, when that is someone in the people list and the words as
+    they stand are nobody: "لسارة" (to Sara), "للسيد" , "بأحمد", "ياسارة". None otherwise: nothing is taken off a name
+    the list does not then know."""
+    words = said.split()
+    if not words or not N.is_arabic(words[0]):
+        return None
+    first = words[0]
+    tries = []
+    if len(first) > 3 and first.startswith("لل"):
+        tries += ["ال" + first[2:], first[2:]]
+    if len(first) > 3 and first[0] in "لبو":
+        tries.append(first[1:])
+    if len(first) > 4 and first.startswith("يا"):
+        tries.append(first[2:])
+    for one in tries:
+        name = " ".join([one, *words[1:]])
+        if _known(name, listed):
+            return replace(_from_list(name, listed), said=said)
+    return None
 
 
 def _people(store: P.PeopleStore | None) -> list[P.Person]:
@@ -312,10 +403,12 @@ def _people(store: P.PeopleStore | None) -> list[P.Person]:
 
 
 def _from_list(said: str, listed: list[P.Person]) -> Guest:
-    fits = P.find(said, listed)
-    if len(fits) == 1 and fits[0][1] in (P.FULL, P.PART):
-        return Guest(said, fits[0][0].address, LIST, fits[0][0].name)
-    return Guest(said, options=[{"name": p.name, "address": p.address, "source": LIST} for p, _how in fits[:MAX_OPTIONS]])
+    """The guest a name gives, by the people list: the one person who is clearly meant (``people.match``), with the
+    name they are saved under; else the people to ask about; else nobody."""
+    got = P.match(said, listed)
+    if got.person is not None:
+        return Guest(said, got.person.address, LIST, got.person.name)
+    return Guest(said, options=[{"name": p.name, "address": p.address, "source": LIST} for p in got.options[:MAX_OPTIONS]])
 
 
 def to_remove(values: Any, *, store: P.PeopleStore | None = None) -> tuple[list[str], list[str]]:
@@ -399,9 +492,10 @@ def judge(guest: Guest, offered: Offered) -> Guest:
     for name, address in offered.rows:
         if not P.is_address(address):
             continue
-        how = P.fits(guest.said, name) if name else ""
+        # What a page shows is held by the letters alone (``people.fits_written``): another spelling is only offered.
+        how = P.fits_written(guest.said, name) if name else ""
         if not name:  # a line that is an address alone: offered when the name is a whole word of it, never taken
-            how = P.NEAR if P.fits(guest.said, re.sub(r"[._+-]+", " ", address.split("@")[0])) in (P.FULL, P.PART) else ""
+            how = P.NEAR if P.fits_written(guest.said, re.sub(r"[._+-]+", " ", address.split("@")[0])) in (P.FULL, P.PART) else ""
         if how and not any(P.same_address(address, a) for _n, a, _h in fits):
             fits.append((name, address, how))
     sure = offered.settled and not offered.nameless_fit and not guest.options
@@ -446,7 +540,7 @@ def offered(page: Any, said: str) -> Offered:
         else:
             out.nameless += 1
             head = re.split(r"[,;|،؛]", " ".join(item.name.split()))[0]
-            out.nameless_fit += bool(P.fits(said, head))
+            out.nameless_fit += bool(P.fits_written(said, head))
     return out
 
 
@@ -798,6 +892,8 @@ def _one(g: Guest) -> Any:
         return fmt("{address} (you did not say this address)", address=g.options[0]["address"])  # tr: in a question, a guest's email address that came with the request and that the user did not say or type
     if g.state == WHICH:
         return fmt("{name} (which one?)", name=g.said)  # tr: in a question, a guest's name that fits more than one person
+    if g.state == UNKNOWN:
+        return fmt("{name} (not in your people list: no address yet)", name=g.said)  # tr: in a question, a guest whose name is not in the user's saved people list (Settings > People), so Voxling has no email address for them
     return fmt("{name} (no address yet)", name=g.said)  # tr: in a question, a guest whose email address Voxling does not have
 
 
@@ -810,16 +906,24 @@ def open_points(plan: Any) -> Any:
     """What the user still has to give, for the line under the question; "" when every guest has an address."""
     parts = []
     guests = of(plan)
-    unknown = [g.said for g in guests if g.state in (UNKNOWN, UNCLEAR)]
-    if unknown:
-        parts.append(fmt("Voxling has no email address for {names}: type it on the card, or say it.", names=", ".join(unknown)))
+    unknown = [g.said for g in guests if g.state == UNKNOWN]
+    unclear = [g.said for g in guests if g.state == UNCLEAR]
+    if unknown:  # by name, and with the way to have the name be enough next time
+        parts.append(fmt("Not in your people list: {names}. Type the email address on the card, or say it. Add them in "
+                         "Settings > People and the name is enough next time.", names=", ".join(unknown)))  # tr: under a question about a calendar event's guests; {names} are the guests' names as the user said them; "Settings > People" is the settings page with the user's saved people
+    if unclear:
+        parts.append(fmt("Voxling has no email address for {names}: type it on the card, or say it.", names=", ".join(unclear)))
     for g in guests:
         if passed_only(g):
             parts.append(fmt("You did not say the address {address}: choose it on the card, or say the right one.",
                              address=g.options[0]["address"]))
         elif g.state == WHICH:
             options = "; ".join(f"{o['name']} <{o['address']}>" if o["name"] else o["address"] for o in g.options)
-            parts.append(fmt("Which {name}: {options}? Choose on the card, or say which.", name=g.said, options=options))
+            if len(g.options) == 1:  # nobody by that very name, and one person whose name is close to it
+                parts.append(fmt("\"{name}\" is not in your people list. Did you mean {options}? Choose on the card, or say "
+                                 "the address.", name=g.said, options=options))  # tr: under a question about a calendar event's guests; {name} is a guest's name as the user said it, {options} is one saved person with their email address
+            else:
+                parts.append(fmt("Which {name}: {options}? Choose on the card, or say which.", name=g.said, options=options))
     return join(*parts) if parts else ""
 
 
@@ -937,8 +1041,10 @@ def unsettled(missing: list[Guest], skill: str, nothing: str = "Nothing was save
     parts = []
     if unknown:
         names = ", ".join(f'"{n[:60]}"' for n in unknown)
-        parts.append(f"Voxling has no email address for {names}: ask the user for it (they can say it, type it, or add the "
-                     f"person in Settings > People), then call {skill} again with the address in attendees in place of the name")
+        parts.append(f"Voxling has no email address for {names} (not in the user's people list): ask the user for it, "
+                     "naming that person (they can say it or type it), and tell them once that adding the person in "
+                     "Settings > People makes the name enough next time. Then call "
+                     f"{skill} again with the address in attendees in place of the name")
     for g in passed:
         parts.append(f"the user did not say the address {g.options[0]['address']} in this request, so Voxling does not take "
                      "it. Ask the user for that guest's email address (they can say it, or choose it on the card), then call "
@@ -951,7 +1057,8 @@ def unsettled(missing: list[Guest], skill: str, nothing: str = "Nothing was save
                      "attendees (or the address, when the user says one)")
     log.info("guests: %d guest(s) without an address after the question (%d to choose, %d not said by the user): nothing is "
              "saved", len(missing), len(which), len(passed))
-    question = fmt("What is the email address of {names}?", names=", ".join(n[:60] for n in unknown)) if unknown else \
+    question = fmt("What is the email address of {names}? Not in your people list yet: add them in Settings > People and the "
+                   "name is enough next time.", names=", ".join(n[:60] for n in unknown)) if unknown else \
         fmt("Which {name} do you mean?", name=which[0].said[:60]) if which else \
         fmt("What is that guest's email address?")
     return SkillResult(False, f"{nothing}: {'; '.join(parts)}. Never guess or build an address.",

@@ -38,10 +38,10 @@ def found(said, *people):
     ("Ann", "Joann Smith", ""),
     ("Ann", "Ann-Marie Lee", PART),  # a hyphen parts two words
     ("Sara Lee", "Sara Ahmed", ""),  # one word of two fits: that is another person
-    ("Mohamed", "Mohammed Hassan", NEAR),  # speech-to-text writes either
+    ("Mohamed", "Mohammed Hassan", PART),  # speech-to-text writes either: one name (30 Dec 2026)
     ("Mohamed", "Mohamed Hassan", PART),
-    ("Mohammed Hassan", "Mohamed Hassan", NEAR),
-    ("Ann", "Anne Lee", NEAR),
+    ("Mohammed Hassan", "Mohamed Hassan", FULL),
+    ("Ann", "Anne Lee", PART),  # Ann and Anne sound the same
     ("Sam", "Sami Khan", NEAR),
     ("Sam", "Tim Khan", ""),
     ("Omar", "Amr Said", ""),  # the same consonants, another first letter: another name
@@ -57,10 +57,12 @@ def test_how_a_name_that_was_said_fits_a_name(said, name, how):
     ("سارة أحمد", "سارة أحمد", FULL),
     ("ساره احمد", "سارة أحمد", FULL),  # the spellings of Arabic letters
     ("سَارَة", "سارة أحمد", PART),  # vowel marks
-    ("سارة", "Sara Ahmed", NEAR),  # Arabic writing and the Latin spelling: offered, never taken
-    ("محمد", "Mohamed Hassan", NEAR),
-    ("Mohammed", "محمد حسن", NEAR),
-    ("عمر", "Omar Said", NEAR),
+    ("سارة", "Sara Ahmed", PART),  # Arabic writing and the Latin spelling of one name (30 Dec 2026)
+    ("محمد", "Mohamed Hassan", PART),
+    ("Mohammed", "محمد حسن", PART),
+    ("عمر", "Omar Said", PART),
+    ("عمرو", "Omar Said", NEAR),  # Amr, another name: offered, never taken
+    ("محمود", "Mohamed Hassan", NEAR),
     ("سارة", "Sam Lee", ""),
 ])
 def test_a_name_in_arabic_writing(said, name, how):
@@ -78,7 +80,8 @@ def test_everyone_whom_a_name_fits_is_found_and_how():
     people = (person("Mohamed Ali", "mohamed.ali@example.com"), person("Mohamed Salah", "m.salah@example.com"),
               person("Mohammed Hassan", "mohammed.hassan@example.com"), person("Joann Smith", "joann@example.com"),
               person("Ann Lee", "ann@example.com"))
-    assert found("Mohamed", *people) == [("Mohamed Ali", PART), ("Mohamed Salah", PART), ("Mohammed Hassan", NEAR)]
+    # A voice cannot tell Mohamed from Mohammed: all three fit, so the user is asked which.
+    assert found("Mohamed", *people) == [("Mohamed Ali", PART), ("Mohamed Salah", PART), ("Mohammed Hassan", PART)]
     assert found("Mohamed Ali", *people) == [("Mohamed Ali", FULL)]
     assert found("Ann", *people) == [("Ann Lee", PART)]  # not Joann
     assert found("Kim", *people) == []
