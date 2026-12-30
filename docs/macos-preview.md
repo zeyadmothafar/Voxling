@@ -2,7 +2,7 @@
 
 **Developer preview for macOS 14 or newer, on Apple Silicon and Intel Macs.** This preview shares the Voxling 0.6.7 codebase with Windows. It uses its own entry point and UI and shares Voxling's model providers, audio streams, image requests, connection manager, spending ledger and redaction. See [NOTICE](../NOTICE) for existing credits. Interactive permission checks, live services and distribution signing require a Mac and test accounts.
 
-**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display, on macOS 15 and macOS 26. It also knocks at Voxling's real voice service with a made-up key, without the certificates a build machine has, and must be told that the key is unknown. One person has tried the first two previews on a real Mac ([what they found](#tests-on-a-real-mac)). Preview 3 has not been tried on one yet. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
+**What has been proved so far.** Voxling's whole test suite runs on GitHub's Macs, Apple Silicon and Intel, and tests that only Windows can run are skipped there with their reason. The Mac parts are tested with stand-ins for the microphone, the screen, the providers and the apps. The built app is started from its disk image, offline and without a display, on macOS 15 and macOS 26. It also knocks at Voxling's real voice service with a made-up key, without the certificates a build machine has, and must be told that the key is unknown. One person has tried the first two previews on a real Mac ([what they found](#tests-on-a-real-mac)). Previews 3 and 4 have not been tried on one yet. The [checklist](#native-acceptance-checklist) says what still has to be tried by hand.
 
 **Pictures of the screen cover passwords.** Voxling paints over password fields, password managers and banking apps before a picture of the main display or of a window goes anywhere, as on Windows. [What is covered and what is not](#what-is-covered-in-pictures-of-the-screen) has the details. GitHub's Macs check it with real windows and made-up passwords in Safari, Chrome and Edge. Nobody has used it in daily work yet, so still close sensitive content before you share the screen.
 
@@ -22,9 +22,11 @@
 | "Done" only after a check | Works | A job is called done only when every step was checked. Otherwise the window says **Check the app**. |
 | Only a plain yes counts as a yes | Works differently | The same words as on Windows, in five languages. On the Mac a spoken yes counts only after the voice has asked the question to its end. The button always counts. |
 | Calendar events | Works differently | Voxling prepares a draft with the exact day and time. You save it yourself, and Voxling never says it is in your calendar. Ask the assistant in any of the five languages; the typed command that works without a key is in English. Changing, checking or deleting events that exist is not on the Mac. |
-| Guests by name | Works differently | From your people list (Settings > **Your people**) or an address you give. A name that fits two people, or nobody, is asked about. The review shows every address, and only its Yes button goes on. Voxling puts the guests in a Google Calendar, Outlook or Teams draft and you save or send it. It does not look names up in the calendar's own suggestions, and Apple Calendar drafts take no guests: the review lists the names as you said them, for you to add. |
-| Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people you named. The assistant can write the subject and the text; you see every word before the draft opens. You press Send. It does not read, change or translate emails, and attaches nothing. |
+| Guests by name | Works differently | From your people list (Settings > **Your people**) or an address you give. A person is found by the name you say, in Arabic or Latin letters and in any usual spelling: سارة, Sara and Sarah are one name. Two people who fit are both named and you choose; a name that is only alike is offered, never taken; people who are not in the list are asked about by name, all at once. An address is never guessed. The review shows every address, and only its Yes button goes on. Voxling puts the guests in a Google Calendar, Outlook or Teams draft and you save or send it. It does not look names up in the calendar's own suggestions, and Apple Calendar drafts take no guests: the review lists the names as you said them, for you to add. |
+| Email drafts | Works differently | Opens a draft in your mail app, Gmail or Outlook on the web with the people you named, found in your people list in the same way as guests. The assistant can write the subject and the text; you see every word before the draft opens. You press Send. It does not read, change or translate emails, and attaches nothing. |
 | News stories and search results in new tabs | Works differently | Safari only, from the front page, read through Accessibility. You see every address before the tabs open. |
+| A video on YouTube | Works differently | Ask for the latest video about something, or simply for one. Voxling reads YouTube's own search data, where adverts, shorts, channels and playlists are marked, picks a real video and asks with its title and date. After your yes it opens the video's own page in Safari. "Latest" goes by the date YouTube gives; when it gives none, Voxling says that there may be a newer one. It does not summarize videos, pick from a page that is already open, or open the third or fourth result. |
+| "Always allow" for some steps | Not on Mac | The steps it covers on Windows, making images and summarizing videos, are not steps of the Mac's assistant. |
 | Summaries of news and web pages in Word | Works differently | Up to 10 pages: the stories of the page in front in Safari, that page itself, or addresses you give. After one yes, the provider you chose summarizes them and Voxling writes the Word files itself, one for all or one for each. Pages behind a sign-in are not read. |
 | Web pages to Word | Works differently | Safari only, and only pages that are already open, by the exact address you give. No other tab's text is read. |
 | Office documents | Works differently | Reads Word, Excel and PowerPoint files and saves a new Word copy that you edit yourself. It does not control Word, Excel or PowerPoint, and there is no AI rewrite. |
@@ -84,11 +86,12 @@ Say or type it in your own words, in any of the five languages. Spelling slips d
 | Open Downloads or Documents | Open other web pages, several pages, news stories or search results |
 | Create an empty Word, Excel, PowerPoint, Pages, Numbers or Keynote document | Prepare a calendar event or an email as a draft |
 | Open an address you just gave, or the home page of a few well-known sites, such as YouTube or Google, by name | Summarize web pages in a Word file |
+| | Find a video on YouTube, the latest or the best match, and open it |
 | | Click one button or press one navigation key in the app in front |
 | | Do two to eight steps in a row, with one yes for all of them |
 | | Open an app that may start working as soon as it opens: a script or Automator app, an installer or uninstaller, or Migration Assistant |
 
-The model only fills in the blanks. Voxling checks every request against the same lists as a typed command, refuses anything else, and tells the assistant what really happened. The assistant cannot say yes for you. Guests and people you write to must be ones you named yourself. Any other web page is asked about first.
+The model only fills in the blanks. Voxling checks every request against the same lists as a typed command, refuses anything else, and tells the assistant what really happened. The assistant cannot say yes for you. Guests and people you write to must be ones you named yourself, or one of those Voxling just asked you about: after "Which Omar do you mean: Omar Ali, Omar Hassan?" you can say "the first one". The draft still waits for your yes, with the address in full. Any other web page is asked about first.
 
 **When a spoken yes counts.** The question is in the window, with everything it would do. The voice then asks it. Your "yes" counts only when you begin to say it after the voice has finished asking, and only for that question. What you said earlier, over the voice, or in the first moment after it does not count, nor does a "yes" whose beginning Voxling did not hear, or one that comes after you or Voxling talked about something else. Then nothing runs and Voxling asks once more. A "no" counts at any time. The Yes button always works. After two minutes without an answer Voxling takes the question back.
 
@@ -96,7 +99,7 @@ One limit remains: Voxling knows that the voice asked a question after the windo
 
 An app counts as installed when it is in Applications, in the system's Applications folder, in the Applications folder of your home, or one folder deeper, such as Utilities. The name is only compared with the apps found there: a path, an address or a command is refused. Only the app itself is opened: no document, address or command goes along with it, and nothing is typed into it. So Terminal, Script Editor or Disk Utility open at once like any other app. Voxling asks first about an app that is a script or an Automator workflow, has "install", "uninstall" or "remove" in its name, or is Migration Assistant. Other apps can also do something when they open, such as connect or play, and Voxling cannot see that beforehand. When two apps fit, or the name is only close to one, the assistant asks which you mean.
 
-Opening is all it does with an app. It cannot type into apps, sign in anywhere, send, play media, change settings, manage files or search the web. It says so in one sentence.
+Opening is all it does with an app. It cannot type into apps, sign in anywhere, send, play media, change settings, manage files or search the web, except for a video on YouTube. It says so in one sentence.
 
 ### What runs locally
 
@@ -116,7 +119,7 @@ For a job in your own words ask the assistant, or choose **Plan a job** to appro
 
 Type `schedule an event tomorrow at 4pm called Review`. Add `in Google Calendar`, `in Outlook.com`, `in Outlook on the web` or `in Teams` for another calendar. The review shows the exact day and time. It says so when you did not mention morning or afternoon and when Voxling worked the day out from your words. If the day or time is unclear, Voxling asks and does nothing. The calendar and the time may also come after the title: `schedule an event called Review tomorrow at 4pm in Google Calendar`. Put a title that ends in a time or a calendar in quotation marks. Without a calendar's name it is Apple Calendar: after your yes Voxling makes an `.ics` file and shows it in Finder. The event is in your calendar only when you open that file and add it. For the others it opens a form you save yourself. Add places and repeats in the draft.
 
-Guests: `schedule a meeting with Sara and omar@example.com tomorrow at 4pm in Google Calendar called Review`, or `... called Review and invite Sara`. Add the people you invite under Settings > **Your people**. The list is kept on this Mac only.
+Guests: `schedule a meeting with Sara and omar@example.com tomorrow at 4pm in Google Calendar called Review`, or `... called Review and invite Sara`. Add the people you invite under Settings > **Your people**. A nickname or another spelling is only needed when Voxling asks about somebody you have saved. The list is kept on this Mac only.
 
 ### Email drafts
 
@@ -152,7 +155,8 @@ Open up to ten pages in one Safari window. Select **Safari to Word**, paste thei
 | Photo or camera | One re-encoded image accompanies a typed question. The camera runs during local preview. The camera, file and single-window options use one attachment slot and disable voice and full-display sharing while attached. |
 | Plan a job | The selected provider receives the words of the job. |
 | Summaries in Word | The sites you approved are visited, and the selected provider receives the text of those pages. |
-| Guests and email drafts | The calendar or mail service you chose receives the names, addresses and words of the draft when it opens. |
+| Guests and email drafts | The calendar or mail service you chose receives the names, addresses and words of the draft when it opens. The people list never goes to the assistant's provider. When a name fits several people the provider gets their names for the question, and their addresses only when they have the same name; it also gets the address in a draft it asked for. |
+| A video on YouTube | YouTube receives the words of the search, without a sign-in or cookies. When you did not say those words yourself, Voxling asks you before it searches. |
 | Voice | The selected provider receives live audio including spoken commands. It can ask for the tools above, and it receives their results and the details of a question. A conversation ends after two quiet minutes, 10 minutes total or, with a key of your own, an estimated USD 1 of reported usage. An answer that is due, something that runs and a question that waits for your yes are not quiet. |
 | Voxling key | With **Voxling** selected, everything in this table that goes to the selected provider goes to Voxling's service, `api.voxling.app`. The key check and the plan ask that service too. |
 | Create image | Select an aspect ratio and review the request. After approval the selected provider receives the prompt. Preview the image in memory. Choose **Save PNG** to write it to a path you select. Cancelling an already submitted request may still incur a charge. |
@@ -211,6 +215,8 @@ Record the OS version, hardware, permission state and outcome for each check. Us
 | Jobs | Approve and refuse steps of a chain. Press Stop during a step. Check that "is open" matches what is on the screen, and that a missing app stops the job. |
 | Calendar | Import an `.ics` draft and check its day, time and time zone. Open a draft in Google Calendar, Outlook and Teams, once with two guests, and check that both addresses arrive in the form. |
 | Email drafts | Open one in Mail, in Gmail and in Outlook on the web, with Arabic text too. Check every field. Send nothing. |
+| People by name | Save two made-up people at example.com in Latin letters and one in Arabic letters. Ask by voice for a Google Calendar event with two of them, once in Arabic and once in English: no address is asked for. Save a second person with the same first name: both are named, and "the first one" is enough. Ask for somebody who is not saved. Save and send nothing. |
+| YouTube | Ask for the latest interview with somebody well known, in English and in Arabic. The question names the video and its date. After your yes Safari shows that video's own page. Compare it with YouTube's own list. Ask for a video by its subject too. |
 | Summaries | Summarize three stories of a real news page into one file and into separate files. Open them in Word and in Pages. |
 | Safari links | Read stories and search results on a few real pages. Compare the listed addresses with the page. |
 | Documents | Open the exported copy in Word and in Pages. |
@@ -239,7 +245,7 @@ Later that day they tried preview 2 on a MacBook with macOS 26 and a Voxling key
 - Voice ended by itself after a quiet minute, also while something was still due. Preview 3 waits two minutes and does not count that time.
 - Typed requests needed the exact words, forgot the question before, and showed the marks of the formatting. Preview 3 changes all three.
 
-Preview 3 has not been tried on a real Mac yet.
+Previews 3 and 4 have not been tried on a real Mac yet. Preview 4 finds saved people by the name you say, and opens a video on YouTube by its own address.
 
 ## Remaining gaps
 

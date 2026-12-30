@@ -3318,7 +3318,6 @@
   "Which of Groq's open models to use for each job, and what works less well.": "أي نماذج Groq المفتوحة تستخدم لكل مهمة، وما يعمل بشكل أقل جودة.",
   "Which one would you like?": "أيّها تريد؟",
   "Which open model should I use?": "أي نموذج مفتوح أستخدم؟",
-  "Which person is “{name}”? Give the full name or the address: {people}.": "من المقصود بـ «{name}»؟ اذكر الاسم الكامل أو العنوان: {people}.",
   "Which service": "أي خدمة",
   "Which service, as a share of what was used": "أي خدمة، كنسبة مما استُهلك",
   "Which {name} do you mean: {options}?": "أي {name} تقصد: {options}؟",

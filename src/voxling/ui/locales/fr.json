@@ -3222,7 +3222,6 @@
   "Which of Groq's open models to use for each job, and what works less well.": "Quels modèles ouverts de Groq utiliser pour chaque tâche, et ce qui marche moins bien.",
   "Which one would you like?": "Lequel préférez-vous ?",
   "Which open model should I use?": "Quel modèle ouvert utiliser ?",
-  "Which person is “{name}”? Give the full name or the address: {people}.": "Qui est « {name} » ? Donnez le nom complet ou l’adresse : {people}.",
   "Which service": "Quel service",
   "Which service, as a share of what was used": "Quel service, en part de ce qui a été utilisé",
   "Which {name} do you mean: {options}?": "{name} : de qui parlez-vous : {options} ?",

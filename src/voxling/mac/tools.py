@@ -24,6 +24,7 @@ from .mail import make_draft
 from .screen_mask import HIDDEN_NOTE
 from .stories import Stories, _public_web_page
 from .summaries import MAX_PAGES, Summaries
+from .videos import Video, make_video
 
 FOLDERS = {"Downloads": MacAction.DOWNLOADS, "Documents": MacAction.DOCUMENTS}
 DOCUMENTS = {
@@ -91,7 +92,7 @@ class Press:
     key: str
 
 
-Call = Step | Stories | Summaries | Plan | Click | Press
+Call = Step | Stories | Summaries | Video | Plan | Click | Press
 
 
 class NoSuchTool(MacActionError):
@@ -148,6 +149,12 @@ def specs(*, confirm: bool) -> list[ToolSpec]:
         ToolSpec("open_page_links", "Open the first news stories, or the first search results, of the page in front in Safari.",
                  {"type": "object", "required": ["what", "count"],
                   "properties": {"what": _enum(("stories", "search results"), "What the page shows."), "count": count}}),
+        ToolSpec("open_youtube_video", "Find one video on YouTube and open it in Safari. Never an advert, a short, a channel or a "
+                 "playlist. The answer says which video it is and its date: tell the user.",
+                 {"type": "object", "required": ["query"], "properties": {
+                     "query": _text("What the video is about, in the user's own words and language, without \"latest\", \"video\" or "
+                                    "\"YouTube\"."),
+                     "latest": {"type": "boolean", "description": "true when they want the latest or newest one, by date."}}}),
         ToolSpec("summarize_pages", "Summarize web pages in a new Word file: the page in front in Safari, its first news stories "
                  "(count), or the given addresses.",
                  {"type": "object", "properties": {
@@ -241,12 +248,14 @@ def _step(name: str, args: dict, said: str) -> Step:
 
 def read(name: str, args: object, said: str) -> Call:
     """The request a call stands for. ``said``: the user's own last words; people and their addresses must stand in them.
-    Raises the reason why it can't be done: ``calendar_event.EventQuestion`` when only the user can settle it."""
+    Raises the reason why it can't be done: ``actions.UserQuestion`` when only the user can settle it."""
     args = args if isinstance(args, dict) else {}
     if name in _STEPS:
         return _step(name, args, said)
     if name == "open_page_links":
         return Stories(_count(args, MAX_TABS), search=_pick(args, "what", {"stories": False, "search results": True}))
+    if name == "open_youtube_video":
+        return make_video(_words(args, "query", True), args.get("latest") is True)
     if name == "summarize_pages":
         separate = args.get("separate_files") is True
         if args.get("addresses"):
@@ -351,15 +360,16 @@ command. With your tools you can:
 - open the Downloads or the Documents folder
 - create an empty Word, Excel, PowerPoint, Pages, Numbers or Keynote document, or a draft note
 - open web pages in Safari, or the first stories or search results of the page in front there
+- find a video on YouTube and open it: the latest one, or the best match
 - prepare a calendar event or an email as a draft, which the user saves or sends
 - summarize web pages in a Word file
 - click one button in the app in front, or press one navigation key there
 - do several of these in a row"""
 _CANNOT = """\
 Opening an app is all you can do with most apps. You cannot type into them, sign in anywhere, send an email, save a calendar \
-event, play media, change settings, manage files, run commands or search the web. When the user asks for one of these, say \
-so in one honest sentence, and offer what you can do instead only if it really helps. When a request also holds something you \
-can do, do that first. When an app is not installed, say that in one sentence. Never point them to a review, a button or \
+event, play media, change settings, manage files, run commands or search the web, except for a video on YouTube. When the \
+user asks for one of these, say so in one honest sentence, and offer what you can do instead only if it really helps. When a \
+request also holds something you can do, do that first. When an app is not installed, say that in one sentence. Never point them to a review, a button or \
 anything else in the Voxling window unless a tool's answer says that a question is shown there. If something needed is \
 missing, such as the hour of an event, ask for it.
 Say that something is done only when a tool's answer has ok true, and say no more than that answer does. With ok false, say in \

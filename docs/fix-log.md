@@ -13,6 +13,42 @@ updated.
 
 ---
 
+## 2026-12-30: The Mac preview gets two of the day's Windows fixes: people by the name that is said, and YouTube without the advert
+Status: On the branch `claude/mac-version-08bfcf` for Mac preview 4, not pushed yet. Tested with stand-ins. YouTube's own page data was read
+from the real site once, on Windows and without a browser. Not tried on a real Mac.
+
+**Seen.** Nobody ran into these on a Mac. Both come from the Windows demo of the same day (the entries below), and the Mac had the same
+weakness: `mac/people.py` took a name only when its words were written the same, and the assistant could not search YouTube at all.
+
+**Changed.**
+- *People.* Merging `main` brought the shared matcher into the look-up (`guests.resolve`). What was left on the Mac was its own check that
+  the user really named the person, word for word: it would have refused "Sara" for a spoken "سارة". It now compares whole names with
+  `core.names`. Not with `names.stands_in`, which lets every word carry an attached "و" and so reads "سارة وعمر" as one person called Sara
+  Omar: when the user's words have two people, they are looked up as two, also when one saved person has both names.
+- *The questions.* Two who fit are both named, one who is only alike is offered, and everyone who is not in the list is asked about in the
+  same question. No address stands in a question unless two people have the same name.
+- *The answer.* "Yes" to "Did you mean ...?" and "the first one" do not hold the name, and the check would have refused them for ever.
+  `mac/calls.py` now remembers whom Voxling just named, and they count as named once the user has said something after that question. The
+  model cannot settle it by itself before, and the draft still waits for a yes with the address in full.
+- *Plan a job* hands such a question to the user, as it does for an unclear time. Before, it ended as "cannot do every part".
+- *An Apple Calendar draft* holds no guests; the names for the user to add may now be in the other script too.
+- *YouTube.* `skills/youtube.py` runs without anything of Windows. `mac/videos.py` (new) uses it for one new tool, `open_youtube_video`, and
+  lets only `https://www.youtube.com/watch?v=...` through. The page of the video gives its date.
+
+**Decided.** The video is asked about before it opens. The rule on the Mac is that a page opens at once only when the user said its address,
+and here they said a subject. The question holds what matters, the title and the date. When the words of the search are not the user's own
+("his latest interview"), the question comes before the search, so nothing the model wrote reaches YouTube without a yes.
+
+**Not brought over.** Pictures with the slide's words (the Mac has no PowerPoint skill), "always allow" (the Mac's assistant has none of the
+steps it covers), and `web.pick` with the reading of browser tabs (Windows UI Automation).
+
+**Left open.** When YouTube answers with a question about cookies, Windows reads the browser's page instead. The Mac says that it could not
+read the results.
+
+Tests: `tests/test_mac_videos.py`, and more in `tests/test_mac_drafts.py` and `tests/test_mac_calls.py`.
+
+---
+
 ## 2026-12-30: Voxling asked four times for steps that changed nothing
 Status: Fixed on its branch, not merged yet. Tested with stand-ins for the skills, the voice, the microphone and the windows (drawn off screen); not tried in a real conversation.
 

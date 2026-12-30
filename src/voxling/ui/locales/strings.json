@@ -4691,27 +4691,27 @@
   },
   {
     "text": "Could not open {name}.",
-    "where": "src/voxling/mac/actions.py:219, src/voxling/mac/apps.py:241",
+    "where": "src/voxling/mac/actions.py:223, src/voxling/mac/apps.py:241",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not create {thing}.",
-    "where": "src/voxling/mac/actions.py:222",
+    "where": "src/voxling/mac/actions.py:226",
     "note": "Placeholders {thing} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "macOS accepted the request to open {name}.",
-    "where": "src/voxling/mac/actions.py:225, src/voxling/mac/apps.py:242",
+    "where": "src/voxling/mac/actions.py:229, src/voxling/mac/apps.py:242",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is unavailable on this Mac.",
-    "where": "src/voxling/mac/actions.py:283, src/voxling/mac/actions.py:296, src/voxling/mac/apps.py:230",
+    "where": "src/voxling/mac/actions.py:287, src/voxling/mac/actions.py:300, src/voxling/mac/apps.py:230",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Created {thing}.",
-    "where": "src/voxling/mac/actions.py:286",
+    "where": "src/voxling/mac/actions.py:290",
     "note": "Placeholders {thing} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4842,188 +4842,188 @@
   },
   {
     "text": "Outlook on the web (work or school)",
-    "where": "src/voxling/mac/calendar_event.py:62, src/voxling/mac/mail.py:27"
+    "where": "src/voxling/mac/calendar_event.py:63, src/voxling/mac/mail.py:27"
   },
   {
     "text": "Microsoft Teams via its web link",
-    "where": "src/voxling/mac/calendar_event.py:64"
+    "where": "src/voxling/mac/calendar_event.py:65"
   },
   {
     "text": "Give a single event in Mac local time. Add guests or other details in the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:99"
-  },
-  {
-    "text": "Name all the guests in one place.",
     "where": "src/voxling/mac/calendar_event.py:100"
   },
   {
-    "text": "Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.",
+    "text": "Name all the guests in one place.",
     "where": "src/voxling/mac/calendar_event.py:101"
   },
   {
-    "text": "Choose one calendar by name, such as Apple Calendar or Google Calendar.",
+    "text": "Give the event a title, for example “schedule an event tomorrow at 4pm called Review”.",
     "where": "src/voxling/mac/calendar_event.py:102"
   },
   {
-    "text": "What time does the event start? Add it to your request, for example “at 4pm”.",
+    "text": "Choose one calendar by name, such as Apple Calendar or Google Calendar.",
     "where": "src/voxling/mac/calendar_event.py:103"
   },
   {
-    "text": "Prepare a draft of “{title}” for {calendar}",
-    "where": "src/voxling/mac/calendar_event.py:126",
-    "note": "Placeholders {calendar}, {title} are filled in by Voxling: keep them, you may move them."
+    "text": "What time does the event start? Add it to your request, for example “at 4pm”.",
+    "where": "src/voxling/mac/calendar_event.py:104"
   },
   {
-    "text": "Open a draft of “{title}” in {calendar}",
+    "text": "Prepare a draft of “{title}” for {calendar}",
     "where": "src/voxling/mac/calendar_event.py:127",
     "note": "Placeholders {calendar}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Open a draft of “{title}” in {calendar}",
+    "where": "src/voxling/mac/calendar_event.py:128",
+    "note": "Placeholders {calendar}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Close the quotation marks around the event title.",
-    "where": "src/voxling/mac/calendar_event.py:194"
+    "where": "src/voxling/mac/calendar_event.py:195"
   },
   {
     "text": "Use a quoted title and add guests or other details in the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:222"
+    "where": "src/voxling/mac/calendar_event.py:223"
   },
   {
     "text": "Give the event a title from 1 to 255 characters.",
-    "where": "src/voxling/mac/calendar_event.py:228"
+    "where": "src/voxling/mac/calendar_event.py:229"
   },
   {
     "text": "Name Outlook on the web for a work or school account, or Outlook.com for a personal account.",
-    "where": "src/voxling/mac/calendar_event.py:241"
+    "where": "src/voxling/mac/calendar_event.py:242"
   },
   {
     "text": "Keep the calendar request under 600 characters.",
-    "where": "src/voxling/mac/calendar_event.py:256"
+    "where": "src/voxling/mac/calendar_event.py:257"
   },
   {
     "text": "The request holds hidden characters. Type it again instead of pasting it.",
-    "where": "src/voxling/mac/calendar_event.py:258"
+    "where": "src/voxling/mac/calendar_event.py:259"
   },
   {
     "text": "Give one start time or one time range.",
-    "where": "src/voxling/mac/calendar_event.py:287"
+    "where": "src/voxling/mac/calendar_event.py:288"
   },
   {
     "text": "Check the Mac's time zone in System Settings.",
-    "where": "src/voxling/mac/calendar_event.py:305"
+    "where": "src/voxling/mac/calendar_event.py:308"
   },
   {
     "text": "Choose a start and end time in order across the clock change.",
-    "where": "src/voxling/mac/calendar_event.py:315"
+    "where": "src/voxling/mac/calendar_event.py:318"
   },
   {
     "text": "{start} to {end} ({zone})",
-    "where": "src/voxling/mac/calendar_event.py:317",
+    "where": "src/voxling/mac/calendar_event.py:320",
     "note": "Placeholders {end}, {start}, {zone} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You did not say morning or afternoon. Check the time.",
-    "where": "src/voxling/mac/calendar_event.py:319"
+    "where": "src/voxling/mac/calendar_event.py:322"
   },
   {
     "text": "Voxling worked the day out from your words. Check it.",
-    "where": "src/voxling/mac/calendar_event.py:321"
+    "where": "src/voxling/mac/calendar_event.py:324"
   },
   {
     "text": "An Apple Calendar draft holds no guests. Add them in the event yourself: {people}.",
-    "where": "src/voxling/mac/calendar_event.py:323",
+    "where": "src/voxling/mac/calendar_event.py:326",
     "note": "Placeholders {people} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Guests: {people}",
-    "where": "src/voxling/mac/calendar_event.py:325",
+    "where": "src/voxling/mac/calendar_event.py:328",
     "note": "Placeholders {people} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling invites nobody. The draft opens with these guests, and they are invited when you save or send it.",
-    "where": "src/voxling/mac/calendar_event.py:326"
+    "where": "src/voxling/mac/calendar_event.py:329"
   },
   {
     "text": "The new Teams app is unavailable as the Teams link handler. To open a web link, request Microsoft Teams on the web.",
-    "where": "src/voxling/mac/calendar_event.py:392"
+    "where": "src/voxling/mac/calendar_event.py:395"
   },
   {
     "text": "Choose a calendar draft to review.",
-    "where": "src/voxling/mac/calendar_event.py:400"
+    "where": "src/voxling/mac/calendar_event.py:403"
   },
   {
     "text": "Could not write the calendar draft.",
-    "where": "src/voxling/mac/calendar_event.py:407"
+    "where": "src/voxling/mac/calendar_event.py:410"
   },
   {
     "text": "Prepared a calendar draft: {path}. Nothing is in your calendar yet. In Calendar, choose File > Import and pick a calendar.",
-    "where": "src/voxling/mac/calendar_event.py:412",
+    "where": "src/voxling/mac/calendar_event.py:415",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The calendar link is invalid.",
-    "where": "src/voxling/mac/calendar_event.py:420"
+    "where": "src/voxling/mac/calendar_event.py:423"
   },
   {
     "text": "Could not open the draft link for {calendar}.",
-    "where": "src/voxling/mac/calendar_event.py:428",
+    "where": "src/voxling/mac/calendar_event.py:431",
     "note": "Placeholders {calendar} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Opened the draft link for {calendar}. Nothing is saved yet. Check the title and time in the form, then save it yourself.",
-    "where": "src/voxling/mac/calendar_event.py:429",
+    "where": "src/voxling/mac/calendar_event.py:432",
     "note": "Placeholders {calendar} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use “{button}” in {app}?",
-    "where": "src/voxling/mac/calls.py:221, src/voxling/mac/features.py:651",
+    "where": "src/voxling/mac/calls.py:238, src/voxling/mac/features.py:651",
     "note": "Placeholders {app}, {button} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{title}?",
-    "where": "src/voxling/mac/calls.py:237, src/voxling/mac/features.py:382, src/voxling/mac/features.py:275, src/voxling/mac/features.py:277, src/voxling/mac/features.py:279, src/voxling/mac/features.py:541",
+    "where": "src/voxling/mac/calls.py:254, src/voxling/mac/features.py:382, src/voxling/mac/features.py:275, src/voxling/mac/features.py:277, src/voxling/mac/features.py:279, src/voxling/mac/features.py:541",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling found {found} of {n} links on this page.",
-    "where": "src/voxling/mac/calls.py:239, src/voxling/mac/calls.py:256, src/voxling/mac/features.py:384, src/voxling/mac/features.py:411",
+    "where": "src/voxling/mac/calls.py:256, src/voxling/mac/calls.py:273, src/voxling/mac/features.py:384, src/voxling/mac/features.py:411",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {found}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Choose a folder for new Word documents",
-    "where": "src/voxling/mac/calls.py:261, src/voxling/mac/features.py:395, src/voxling/mac/features.py:566"
+    "where": "src/voxling/mac/calls.py:278, src/voxling/mac/features.py:395, src/voxling/mac/features.py:566"
   },
   {
     "text": "The target changed. Nothing clicked.",
-    "where": "src/voxling/mac/calls.py:288, src/voxling/mac/features.py:664, src/voxling/mac/window.py:105"
+    "where": "src/voxling/mac/calls.py:305, src/voxling/mac/features.py:664, src/voxling/mac/window.py:105"
   },
   {
     "text": "Click “{button}” in {app}?",
-    "where": "src/voxling/mac/calls.py:292, src/voxling/mac/features.py:650",
+    "where": "src/voxling/mac/calls.py:309, src/voxling/mac/features.py:650",
     "note": "Placeholders {app}, {button} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Input sent",
-    "where": "src/voxling/mac/calls.py:306, src/voxling/mac/features.py:683",
+    "where": "src/voxling/mac/calls.py:323, src/voxling/mac/features.py:683",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Cancelled",
-    "where": "src/voxling/mac/calls.py:410, src/voxling/mac/calls.py:427, src/voxling/mac/features.py:221, src/voxling/mac/features.py:397, src/voxling/mac/features.py:568, src/voxling/mac/features.py:577, src/voxling/mac/features.py:673, src/voxling/mac/features.py:464, src/voxling/mac/window.py:1425, src/voxling/mac/window.py:1617"
+    "where": "src/voxling/mac/calls.py:427, src/voxling/mac/calls.py:444, src/voxling/mac/features.py:221, src/voxling/mac/features.py:397, src/voxling/mac/features.py:568, src/voxling/mac/features.py:577, src/voxling/mac/features.py:673, src/voxling/mac/features.py:464, src/voxling/mac/window.py:1425, src/voxling/mac/window.py:1617"
   },
   {
     "text": "Done",
-    "where": "src/voxling/mac/calls.py:436, src/voxling/mac/features.py:303, src/voxling/mac/features.py:370, src/voxling/mac/options.py:183, src/voxling/mac/people.py:100, src/voxling/mac/window.py:485"
+    "where": "src/voxling/mac/calls.py:453, src/voxling/mac/features.py:303, src/voxling/mac/features.py:370, src/voxling/mac/options.py:183, src/voxling/mac/people.py:157, src/voxling/mac/window.py:485"
   },
   {
     "text": "Check the app",
-    "where": "src/voxling/mac/calls.py:436, src/voxling/mac/features.py:303, src/voxling/mac/features.py:373, src/voxling/mac/window.py:110"
+    "where": "src/voxling/mac/calls.py:453, src/voxling/mac/features.py:303, src/voxling/mac/features.py:373, src/voxling/mac/window.py:110"
   },
   {
     "text": "Voxling could not tell whether this step worked. Check the app.",
-    "where": "src/voxling/mac/calls.py:495, src/voxling/mac/jobs.py:155"
+    "where": "src/voxling/mac/calls.py:512, src/voxling/mac/jobs.py:155"
   },
   {
     "text": "{number}. {line}",
-    "where": "src/voxling/mac/calls.py:504, src/voxling/mac/calls.py:227, src/voxling/mac/features.py:688, src/voxling/mac/pages.py:181, src/voxling/mac/pages.py:184, src/voxling/mac/tools.py:337",
+    "where": "src/voxling/mac/calls.py:527, src/voxling/mac/calls.py:244, src/voxling/mac/features.py:688, src/voxling/mac/pages.py:181, src/voxling/mac/pages.py:184, src/voxling/mac/tools.py:346",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {line}, {number} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5641,7 +5641,7 @@
   },
   {
     "text": "Stopped after {done} of {n} steps. Steps without a result did not run.",
-    "where": "src/voxling/mac/features.py:377, src/voxling/mac/tools.py:339",
+    "where": "src/voxling/mac/features.py:377, src/voxling/mac/tools.py:348",
     "note": "Placeholders {done}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
@@ -5813,7 +5813,7 @@
   },
   {
     "text": "The label is unsafe to display.",
-    "where": "src/voxling/mac/features.py:648, src/voxling/mac/tools.py:275, src/voxling/mac/tools.py:285"
+    "where": "src/voxling/mac/features.py:648, src/voxling/mac/tools.py:284, src/voxling/mac/tools.py:294"
   },
   {
     "text": "Review one action",
@@ -6215,7 +6215,7 @@
   },
   {
     "text": "Your people",
-    "where": "src/voxling/mac/options.py:117, src/voxling/mac/people.py:61, src/voxling/mac/people.py:82, src/voxling/ui/people_page.py:49",
+    "where": "src/voxling/mac/options.py:117, src/voxling/mac/people.py:118, src/voxling/mac/people.py:139, src/voxling/ui/people_page.py:49",
     "note": "Heading of a group of settings. heading of the user's list of people and their email addresses"
   },
   {
@@ -6443,81 +6443,86 @@
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
-    "text": "Which person is “{name}”? Give the full name or the address: {people}.",
-    "where": "src/voxling/mac/people.py:44",
-    "note": "Placeholders {name}, {people} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+    "text": "\"{name}\" is not in your people list. Did you mean {options}?",
+    "where": "src/voxling/mac/people.py:75, src/voxling/skills/recipients.py:143",
+    "note": "Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file. a question; {name} is a name as the user said it, {options} is the name of one saved person"
+  },
+  {
+    "text": "Which {name} do you mean: {options}?",
+    "where": "src/voxling/mac/people.py:77, src/voxling/skills/recipients.py:145",
+    "note": "Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file. a question; {name} is a first name the user said, {options} are the full names of the saved people it fits, with commas between them"
+  },
+  {
+    "text": "Say who it is for: a name from your people list, or an address.",
+    "where": "src/voxling/mac/people.py:88"
   },
   {
     "text": "“{name}” is not a whole email address. Type it again.",
-    "where": "src/voxling/mac/people.py:47",
+    "where": "src/voxling/mac/people.py:92",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling has no email address for “{name}”. Add this person in Settings > Your people, or give the address.",
-    "where": "src/voxling/mac/people.py:48",
+    "where": "src/voxling/mac/people.py:102",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
-    "text": "Say who it is for: a name from your people list, or an address.",
-    "where": "src/voxling/mac/people.py:51"
-  },
-  {
     "text": "Voxling takes the address from here when you say a name. The list stays on this Mac.",
-    "where": "src/voxling/mac/people.py:80"
+    "where": "src/voxling/mac/people.py:137"
   },
   {
     "text": "Remove",
-    "where": "src/voxling/mac/people.py:86, src/voxling/ui/connections_page.py:646, src/voxling/ui/connections_page.py:646, src/voxling/ui/connections_page.py:999, src/voxling/ui/connections_page.py:999, src/voxling/ui/people_page.py:100, src/voxling/ui/people_page.py:100, src/voxling/ui/widgets.py:3511, src/voxling/ui/widgets.py:3511",
+    "where": "src/voxling/mac/people.py:143, src/voxling/ui/connections_page.py:646, src/voxling/ui/connections_page.py:646, src/voxling/ui/connections_page.py:999, src/voxling/ui/connections_page.py:999, src/voxling/ui/people_page.py:100, src/voxling/ui/people_page.py:100, src/voxling/ui/widgets.py:3511, src/voxling/ui/widgets.py:3511",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own takes one person off the people list"
   },
   {
     "text": "Paste one person on each line: the name, then the address, like \"Sara Ahmed <sara@example.com>\" or \"Sara Ahmed, sara@example.com\".",
-    "where": "src/voxling/mac/people.py:88, src/voxling/ui/people_page.py:112",
+    "where": "src/voxling/mac/people.py:145, src/voxling/ui/people_page.py:112",
     "note": "how to paste several people; keep the example's shape"
   },
   {
     "text": "People to add, one on each line",
-    "where": "src/voxling/mac/people.py:91, src/voxling/ui/people_page.py:115",
+    "where": "src/voxling/mac/people.py:148, src/voxling/ui/people_page.py:115",
     "note": "Accessible name, read aloud by screen readers. the name of the paste box for screen readers"
   },
   {
     "text": "Add",
-    "where": "src/voxling/mac/people.py:98, src/voxling/ui/apps_page.py:89, src/voxling/ui/workflows_page.py:124",
+    "where": "src/voxling/mac/people.py:155, src/voxling/ui/apps_page.py:89, src/voxling/ui/workflows_page.py:124",
     "note": "Button label: keep it short. button that adds the chosen app to the list button that adds a ready-made workflow to the user's list"
   },
   {
     "text": "{n} person added.",
-    "where": "src/voxling/mac/people.py:134, src/voxling/ui/people_page.py:260",
+    "where": "src/voxling/mac/people.py:191, src/voxling/ui/people_page.py:260",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} person added.'; plural: '{n} people added.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} people added.",
-    "where": "src/voxling/mac/people.py:134, src/voxling/ui/people_page.py:260",
+    "where": "src/voxling/mac/people.py:191, src/voxling/ui/people_page.py:260",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} person added.'; plural: '{n} people added.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} was in your list already.",
-    "where": "src/voxling/mac/people.py:136, src/voxling/ui/people_page.py:262",
+    "where": "src/voxling/mac/people.py:193, src/voxling/ui/people_page.py:262",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} was in your list already.'; plural: '{n} were in your list already.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} were in your list already.",
-    "where": "src/voxling/mac/people.py:136, src/voxling/ui/people_page.py:262",
+    "where": "src/voxling/mac/people.py:193, src/voxling/ui/people_page.py:262",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} was in your list already.'; plural: '{n} were in your list already.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} line was not read, and stays in the box: {lines}",
-    "where": "src/voxling/mac/people.py:140, src/voxling/ui/people_page.py:269",
+    "where": "src/voxling/mac/people.py:197, src/voxling/ui/people_page.py:269",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} line was not read, and stays in the box: {lines}'; plural: '{n} lines were not read, and stay in the box: {lines}'. Placeholders {lines}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} lines were not read, and stay in the box: {lines}",
-    "where": "src/voxling/mac/people.py:141, src/voxling/ui/people_page.py:269",
+    "where": "src/voxling/mac/people.py:198, src/voxling/ui/people_page.py:269",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} line was not read, and stays in the box: {lines}'; plural: '{n} lines were not read, and stay in the box: {lines}'. Placeholders {lines}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling could not save your people list.",
-    "where": "src/voxling/mac/people.py:149"
+    "where": "src/voxling/mac/people.py:206"
   },
   {
     "text": "This is a Voxling key. Choose Voxling in the list of services first, then paste it.",
@@ -6760,7 +6765,7 @@
   },
   {
     "text": "Voxling reads public web pages only, not mail, calendars or local addresses.",
-    "where": "src/voxling/mac/summaries.py:79, src/voxling/mac/tools.py:255"
+    "where": "src/voxling/mac/summaries.py:79, src/voxling/mac/tools.py:264"
   },
   {
     "text": "Stopped. Nothing was sent or saved.",
@@ -10064,16 +10069,6 @@
   {
     "text": "Voxling has no email address for someone this email is for, so nothing was opened.",
     "where": "src/voxling/skills/recipients.py:37"
-  },
-  {
-    "text": "\"{name}\" is not in your people list. Did you mean {options}?",
-    "where": "src/voxling/skills/recipients.py:143",
-    "note": "a question; {name} is a name as the user said it, {options} is the name of one saved person Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "Which {name} do you mean: {options}?",
-    "where": "src/voxling/skills/recipients.py:145",
-    "note": "a question; {name} is a first name the user said, {options} are the full names of the saved people it fits, with commas between them Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This would put several of them in one document, and you asked for one each.",

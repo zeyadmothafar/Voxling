@@ -27,6 +27,9 @@ draft releases only.
 
 ### Changed
 
+- **Mac preview 4: a video on YouTube.** "Open the latest interview with ... on YouTube" finds the real
+  video from YouTube's own data, never an advert, a short, a channel or a playlist. Voxling asks with its
+  title and date, and after your yes Safari opens the video's own page.
 - **Mac preview 3: ask in your own words, and Voxling does it.** Voice and typed requests
   now open any installed app by its name, folders and web pages, make new documents,
   prepare calendar events and emails as drafts, summarize pages in Word, click a button,
@@ -44,6 +47,9 @@ draft releases only.
 
 ### Fixed
 
+- **Mac preview 4: people you saved are found by the name you say,** as on Windows: for guests and for email
+  drafts, typed or spoken, in Arabic or Latin letters and in any usual spelling. Two who fit are both named, and
+  "the first one" is an answer. Everyone who is missing is asked about at once, by name.
 - **People you saved are found by the name you say.** A meeting "with Sara and Ahmed",
   asked for in Arabic, asked for both email addresses although both were saved in
   Settings > People: the names were saved in Latin letters and said in Arabic ones. A

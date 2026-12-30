@@ -79,6 +79,39 @@ _OWN = {
         "Voxling no tiene la dirección de correo de estas personas: {names}. Añádelas en Ajustes > Tus personas, o da las direcciones.",
         "Voxling n’a pas l’adresse e-mail de ces personnes : {names}. Ajoutez-les dans Réglages > Vos personnes, ou donnez les adresses.",
         "Voxling heeft geen e-mailadres van deze personen: {names}. Voeg ze toe in Instellingen > Je personen, of geef de adressen."),
+    # a video on YouTube
+    "Search YouTube for “{query}” and open the newest video in Safari?": (
+        "هل تريد البحث في YouTube عن «{query}» وفتح أحدث فيديو في Safari؟",
+        "¿Buscar «{query}» en YouTube y abrir el vídeo más reciente en Safari?",
+        "Chercher « {query} » sur YouTube et ouvrir la vidéo la plus récente dans Safari ?",
+        "Op YouTube zoeken naar ‘{query}’ en de nieuwste video in Safari openen?"),
+    "Search YouTube for “{query}” and open the best match in Safari?": (
+        "هل تريد البحث في YouTube عن «{query}» وفتح أنسب فيديو في Safari؟",
+        "¿Buscar «{query}» en YouTube y abrir el vídeo que mejor encaje en Safari?",
+        "Chercher « {query} » sur YouTube et ouvrir la vidéo la plus pertinente dans Safari ?",
+        "Op YouTube zoeken naar ‘{query}’ en de best passende video in Safari openen?"),
+    "The newest video YouTube lists for “{query}” is {video}. Open it in Safari?": (
+        "أحدث فيديو يعرضه YouTube عن «{query}» هو {video}. هل تريد فتحه في Safari؟",
+        "El vídeo más reciente que muestra YouTube sobre «{query}» es {video}. ¿Abrirlo en Safari?",
+        "La vidéo la plus récente que YouTube propose pour « {query} » est {video}. L’ouvrir dans Safari ?",
+        "De nieuwste video die YouTube toont voor ‘{query}’ is {video}. Openen in Safari?"),
+    "Open {video} on YouTube in Safari?": (
+        "هل تريد فتح {video} على YouTube في Safari؟", "¿Abrir {video} de YouTube en Safari?",
+        "Ouvrir {video} sur YouTube dans Safari ?", "{video} op YouTube openen in Safari?"),
+    "YouTube gave no dates, so there may be a newer one.": (
+        "لم يعرض YouTube أي تواريخ، فقد يوجد فيديو أحدث.", "YouTube no dio fechas, así que puede haber uno más reciente.",
+        "YouTube n’a pas donné de dates : il peut y en avoir une plus récente.",
+        "YouTube gaf geen datums, dus er kan een nieuwere zijn."),
+    "YouTube lists no video for “{query}”. Nothing was opened.": (
+        "لا يعرض YouTube أي فيديو عن «{query}». لم يُفتح شيء.", "YouTube no muestra ningún vídeo sobre «{query}». No se abrió nada.",
+        "YouTube ne propose aucune vidéo pour « {query} ». Rien n’a été ouvert.",
+        "YouTube toont geen video voor ‘{query}’. Er is niets geopend."),
+    "Voxling could not read YouTube’s results, so nothing was opened.": (
+        "تعذّر على فوكسلينغ قراءة نتائج YouTube، فلم يُفتح شيء.", "Voxling no pudo leer los resultados de YouTube, así que no abrió nada.",
+        "Voxling n’a pas pu lire les résultats de YouTube, donc rien n’a été ouvert.",
+        "Voxling kon de resultaten van YouTube niet lezen, dus er is niets geopend."),
+    "Opened {video} on YouTube.": (
+        "تم فتح {video} على YouTube.", "Se abrió {video} en YouTube.", "{video} est ouverte sur YouTube.", "{video} is geopend op YouTube."),
     "Voxling cannot see what it did. Look at the app.": (
         "لا يستطيع فوكسلينغ رؤية ما حدث. انظر إلى التطبيق.", "Voxling no puede ver el resultado. Mira la app.",
         "Voxling ne peut pas voir le résultat. Regardez l’app.", "Voxling kan niet zien wat er gebeurde. Kijk in de app."),

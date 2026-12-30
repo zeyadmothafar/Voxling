@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from tests.mac_window import away
-from voxling.mac import app, logs, window
+from voxling.mac import PREVIEW, app, logs, window
 from voxling.ui import i18n
 
 KEY = "vox_" + "b" * 40
@@ -40,7 +40,7 @@ def test_the_log_is_where_a_mac_keeps_logs_and_holds_no_key(home):
     except ValueError:
         sys.excepthook(*sys.exc_info())
     text = (home / "Library" / "Logs" / "Voxling" / "voxling.log").read_text("utf-8")
-    assert "Mac preview 3" in text and "the service said" in text and "ValueError" in text and "the app goes on" in text
+    assert f"Mac preview {PREVIEW}" in text and "the service said" in text and "ValueError" in text and "the app goes on" in text
     assert KEY not in text
 
 
@@ -48,7 +48,7 @@ def test_the_report_says_versions_and_permissions_and_nothing_that_was_said(home
     logs.start()
     logging.getLogger("voxling.mac.test").warning("%s failed after %d tries", "my private words", 3)
     report = logs.diagnostics("voxling")
-    for line in ("Mac preview 3", "macOS", "Microphone:", "Screen Recording:", "Accessibility:", "Input Monitoring:", "[text] failed after 3 tries"):
+    for line in (f"Mac preview {PREVIEW}", "macOS", "Microphone:", "Screen Recording:", "Accessibility:", "Input Monitoring:", "[text] failed after 3 tries"):
         assert line in report
     assert "private words" not in report and str(home) not in report
 
@@ -73,7 +73,7 @@ def test_settings_has_both_buttons(home, monkeypatch):
     try:
         press = {b.text(): b for b in w.options.findChildren(QPushButton)}
         press["Copy diagnostics"].click()
-        assert "Mac preview 3" in QApplication.clipboard().text() and "nothing you said" in w.options.message.text()
+        assert f"Mac preview {PREVIEW}" in QApplication.clipboard().text() and "nothing you said" in w.options.message.text()
         ran.clear()
         logs.path().parent.mkdir(parents=True)
         logs.path().write_text("x")

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -39,6 +39,7 @@ from .plan import cost
 from .stories import Stories
 from .summaries import Summaries, context, make
 from .tasks import LocalTask
+from .videos import Video, opened
 
 log = logging.getLogger("voxling.mac.calls")
 
@@ -221,6 +222,12 @@ class Calls(QObject):
             ready = self._links if isinstance(request, Stories) else self._pages
             self._work(request.read, lambda found: self._ready(call, ready(request, found)),
                        lambda why: self._refuse(call, why))
+        elif isinstance(request, Video):
+            if request.named_by(call.said):
+                self._work(request.find, lambda found: self._ready(call, _Job(
+                    request, request.ask(found), found.details, lambda: _show_video(found))), lambda why: self._refuse(call, why))
+            else:  # words that are not the user's go nowhere before a yes
+                self._ready(call, _Job(request, request.question, "", lambda: _show_video(request.find())))
         elif isinstance(request, (tools.Click, tools.Press)):
             target = window.native.previous_app()
             if target is None:
@@ -508,6 +515,12 @@ class Calls(QObject):
 
         task.finished.connect(over)
         task.start()
+
+
+def _show_video(found) -> StepResult:
+    """On a worker: the video in a new tab of Safari, whose address is read back."""
+    result = run_step(found.request)
+    return replace(result, text=opened(found, result.text)) if result.ok else result
 
 
 def _listed(found) -> str:
