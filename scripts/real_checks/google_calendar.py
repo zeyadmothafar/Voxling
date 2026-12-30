@@ -1439,6 +1439,11 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # the plan prints names in Arabic letters: a console in another code page must not stop the run
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--real", action="store_true", help="do it, in the user's real Google Calendar; without it nothing is touched")
     p.add_argument("--guest-field", action="store_true", help="also type a made-up address in the guests field of its own "

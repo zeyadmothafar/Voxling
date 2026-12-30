@@ -135,11 +135,12 @@ async def check(args: argparse.Namespace, home: Path, report: Report) -> int:
     from PySide6.QtGui import QGuiApplication
 
     from voxling.skills import office, poster
-    from voxling.skills.base import REGISTRY
+    from voxling.skills.base import REGISTRY, load_all
     from voxling.skills.poster import Words
     from voxling.skills.runner import DraftTracker, SkillRunner
 
     qt = QGuiApplication.instance() or QGuiApplication(["voxling-poster-check", "-platform", "offscreen"])  # noqa: F841
+    load_all()  # the skills register themselves when their modules are imported
     said = ARABIC if args.arabic else ENGLISH
     for name in ("Desktop", "Documents", "Pictures"):
         (home / name).mkdir(parents=True, exist_ok=True)
