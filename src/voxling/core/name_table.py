@@ -318,7 +318,6 @@ sanaa = sanaa sana sanae | سناء
 sawsan = sawsan sausan | سوسن
 shadia = shadia shadya | شادية
 shaimaa = shaimaa shaima shaymaa chaimaa chaima sheima | شيماء
-shahd = shahd shahed | شهد
 sherine = sherine shereen shirin sherin shireen cherine | شيرين شرين
 shorouk = shorouk shorouq shuruq | شروق
 soad = soad suad souad | سعاد
