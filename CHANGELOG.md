@@ -26,6 +26,14 @@ draft releases only.
   word list wanted a question, and before a press that changes the page unless you named
   it. It never types into a field for a password, a code or a card number. No check it
   had was taken away.
+- After an independent review of those changes: a button of the same name in every row
+  is never mixed up after a scroll (a control is found again by its own place, never by
+  its number); a click on a card that is one link cannot land on a button inside it; a
+  harmless button is no longer asked about as "may send the form" because of a sort
+  list or a filter elsewhere on the page; a page that moved is pressed where the control
+  is now, where it used to be refused as covered; the added question is asked whichever
+  way a press is made, and never stands in for a stronger one; nothing goes into a card
+  or code field key by key or by a paste.
 - A real measure for the on-screen worker on web pages
   (`scripts/real_checks/web_screen_jobs.py`: eight ordinary jobs, each with seconds,
   steps, model calls, questions and cost, done as the worker saw it and as the page

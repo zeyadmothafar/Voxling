@@ -75,10 +75,14 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 - **The page's own structure.** With every look at a browser window the page is read from the page itself, and the screen
   model is given how far down the page is, how many links, buttons and fields it has, and its things by name and kind, also
   those scrolled out of view, what the job names first (`brain/page_view.py`). What a page says is listed as content; the
-  model's instructions say it is never an instruction.
-- **One real click, after two checks.** A control the model chose from that list is scrolled into view in one step, the page is
-  asked whether that control is what is at its place (a banner or a box may lie over it), and only then it is clicked once
-  with the real mouse. Text goes into a field by the same click and the keyboard, and what the field holds is read back.
+  model's instructions say it is never an instruction. One of several controls of the same kind and name is listed only
+  while it is in view (a "Remove" in every row cannot be told apart out of the picture), and a field named for a password,
+  a code or a card is not listed.
+- **One real click, after its checks.** A control the model chose from that list is scrolled into view in one step. The
+  control itself is asked where it is now (a page moves when a picture loads; after a scroll it is that very control, never
+  "the one of that name"), the page is asked whether that control is what is at the point of the click (a banner or a box may
+  lie over it, and a button inside a card that is one link is not the link), and only then it is clicked once with the real
+  mouse. Text goes into a field by the same click and the keyboard, and what the field holds is read back.
 - **A scroll in one step.** The page moves by its own scroll position, however far, instead of by wheel steps.
 - **Questions are only ever added.** Everything the worker asks in any app still applies (the screen model's own safety
   check, the safety gate, the question for the mouse in "In the background" mode, your "Ask first" and "Blocked" apps,
@@ -86,12 +90,19 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 
 | A press that | Is asked about |
 | --- | --- |
-| may pay, order or book; send, post or share; send a form; put personal details in; delete or reset; sign in or out or change an account; accept terms or give consent; download or install | always, also under "Allow everything" |
-| only changes something on the page (closes, plays, ticks, picks), answers a cookie notice, fills a field, or that Voxling cannot place | unless your request named that control; not under "Allow everything" |
+| may pay, order or book; send, post or share; send the form it stands in; put personal details in; delete or reset; sign in or out or change an account; accept terms or give consent; download or install | always, also under "Allow everything" |
+| only changes something on the page (closes, plays, ticks, picks), answers a cookie notice, fills a field, or that Voxling cannot place | unless your request named that control by its name (one word in common is not that); not under "Allow everything" |
 | opens a page, shows more or less, switches a tab, opens a menu, sorts, goes to the next page, runs the site's own search | no (as far as this rule goes: the worker's other checks still apply) |
 
-  A field for a password, a code, or a card, account or identity number is never typed into. A "no" ends the job. The quick
-  step of the decision model never makes a press of the first two rows by itself.
+  A field for a password, a code, or a card, account or identity number is never typed into: not as text, not key by key,
+  not by a paste. A "no" ends the job. The quick step of the decision model never makes a press of the first two rows by
+  itself. The questions are asked whichever way the press is made: from the list, by a click at a place of the picture
+  with any button or with a key held, or by a drag that starts there.
+
+  "Send the form" counts only what is filled in, ticked or chosen in the button's own form or dialog: a sort list or a
+  filter elsewhere on a listing page is not what "Show more" sends. Where the safety gate has a question of its own for a
+  press that this rule cannot place (a word for deleting it has no class for), the gate's question is the one asked; a yes
+  to a plain "click this?" never answers a question of the gate.
 
 In "In the background" mode, until you allow the mouse for a job, a page's control is pressed through the browser's
 accessibility as before; the added questions apply there too.

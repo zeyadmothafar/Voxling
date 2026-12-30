@@ -252,12 +252,21 @@ class Hands:
         address bar, whatever the page's field says of itself.)"""
         return bool(self.uia.keys_reach(item, hwnd))
 
+    def place(self, item: Any) -> tuple[int, int, int, int] | None:
+        """Where this very control is on the screen now, by its own answer (not by a new reading of the page: after
+        a scroll or a move it is the same control, never "the one of that name"). None: it is gone."""
+        return self.uia.rect_now(item)
+
     def on_top(self, item: Any, x: int, y: int, seconds: float = 1.2) -> bool:
         """Has the page itself said that this control is what is at that point? A page answers a first question
         from the tree it has, which knows of no cover, and gives its own answer only from the next question on: so
         a point beside the control is asked about first, and only a yes that comes after the page's own answer for
-        that other point counts, twice in a row. False when it is covered, and when the page gave no answer."""
-        ask = self.uia.on_top
+        that other point counts, twice in a row. False when it is covered, when the page gave no answer, and when
+        what is there is another control inside this one that a click presses by itself (a button in a card that
+        is one link)."""
+        def ask(item: Any, x: int, y: int) -> bool:
+            return bool(self.uia.on_top(item, x, y, strict=True))
+
         rx, ry, rw, rh = item.screen_rect
         beside = [(x, ry - 6), (x, ry + rh + 5), (rx - 4, y), (rx + rw + 5, y)]
         end = time.monotonic() + seconds
@@ -681,15 +690,16 @@ def _wheel_point(live: Live) -> tuple[int, int] | None:
     vx, vy, vw, vh = live.view
     if vw <= 0 or vh <= 0:
         return None
+    takers = [item.screen_rect for item in live.items if item.role in _TAKES_THE_WHEEL and live.shown(item)]
+    # A part that scrolls by itself takes the wheel whatever it is called (a map is a "group" to the browser, and a
+    # list may have no name, so it is not among the page's named things); one as large as the page is the page.
+    for part in live.scrollers:
+        x, y, w, h = part.screen_rect
+        if 0 < w * h < BANNER_SHARE * vw * vh and x < vx + vw and x + w > vx and y < vy + vh and y + h > vy:
+            takers.append(part.screen_rect)
     for fx, fy in ((0.5, 0.5), (0.5, 0.25), (0.5, 0.75), (0.25, 0.5), (0.75, 0.5)):
         px, py = vx + int(vw * fx), vy + int(vh * fy)
-        for item in live.items:
-            if item.role not in _TAKES_THE_WHEEL or not live.shown(item):
-                continue
-            x, y, w, h = item.screen_rect
-            if x <= px < x + w and y <= py < y + h:
-                break
-        else:
+        if not any(x <= px < x + w and y <= py < y + h for x, y, w, h in takers):
             return px, py
     return None
 
@@ -1236,7 +1246,7 @@ def _may_send(control: Any, thing: Any) -> bool:
     return True
 
 
-def _around(hands: Any, live: Live, but: Any = None, control: Any = None) -> Around:
+def _around(hands: Any, live: Live, but: Any = None, control: Any = None, own: bool = False) -> Around:
     """Read what the page's form holds. ``but``: the field being typed into, whose own text is not counted.
 
     Form state is: a field that holds text, or whose text cannot be read; a list with a choice; a ticked box; a
@@ -1245,7 +1255,11 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None) -> Aro
     Without ``control`` all of the page counts (any button of a page may send what the page holds). With the
     ``control`` that is to be pressed, only what that press could send counts (``_may_send``): a default choice in
     a side panel, or what another form holds, is not sent by a button that stands elsewhere. What the page holds
-    as a whole is still in ``digest``, ``filled`` and ``more``."""
+    as a whole is still in ``digest``, ``filled`` and ``more``.
+
+    ``own`` (the on-screen worker's question, which is ADDED to every check that step has anyway): only what
+    stands in the control's own form, search or dialog counts. A sort list or a ticked filter somewhere on a
+    listing page is not what "Show more" or the page's menu sends; and what cannot be told adds no question."""
     out = Around()
     held: list[str] = []
     reads = holding = 0
@@ -1295,7 +1309,10 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None) -> Aro
         elif role == "slider":
             takers.append(item)
     sent = lambda thing: True  # noqa: E731 - the whole page counts
-    if control is not None and (takers or any(thing is not None for thing, _why in whys)):
+    whole = True  # what is true of the page as a whole (more on it than is read, a field without a name) counts
+    if own:
+        sent, whole = (lambda thing: False), False  # noqa: E731 - until the control's own form is known
+    if control is not None and (own or takers or any(thing is not None for thing, _why in whys)):
         things = list({id(t): t for t in [w[0] for w in whys if w[0] is not None] + takers}.values())
         try:
             got = list(hands.parts([control] + things))
@@ -1304,8 +1321,14 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None) -> Aro
             got = []
         if len(got) == len(things) + 1:
             where = {id(t): p for t, p in zip(things, got[1:])}
-            sent = lambda thing: _may_send(got[0], where.get(id(thing)))  # noqa: E731
-    counted = [why for thing, why in whys if thing is None or sent(thing)]
+            if own:
+                mine = {key for kind, key in (got[0] or ()) if kind in _HOLDERS}
+                whole = bool(mine)
+                sent = lambda thing: any(kind in _HOLDERS and key in mine  # noqa: E731
+                                         for kind, key in (where.get(id(thing)) or ()))
+            else:
+                sent = lambda thing: _may_send(got[0], where.get(id(thing)))  # noqa: E731
+    counted = [why for thing, why in whys if (whole if thing is None else sent(thing))]
     out.state = counted[0] if counted else ""
     out.elsewhere = len(whys) - len(counted)
     out.form = sum(1 for thing in takers if sent(thing))
@@ -1314,14 +1337,15 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None) -> Aro
     return out
 
 
-def _classify(hands: Any, live: Live, item: Any) -> tuple[web_safe.Verdict, Around]:
+def _classify(hands: Any, live: Live, item: Any, own: bool = False) -> tuple[web_safe.Verdict, Around]:
     """The class of a press of ``item``: from the control's own words and kind, what it sits in, the page it is on
-    and what the page's form holds. Whatever cannot be read is not known, which asks."""
+    and what the page's form holds (``own``: only the control's own form, see ``_around``). Whatever cannot be
+    read is not known, which asks."""
     role = str(item.role)
     try:
         # Only a button or a tab can run without a question, so only for those is it read what the press could
         # send; for everything else the whole page counts, which costs nothing to read.
-        around = _around(hands, live, control=item if role in ("button", "tab") else None)
+        around = _around(hands, live, control=item if role in ("button", "tab") else None, own=own)
         parents = hands.parents(item)
         address = _link_address(hands, live, item) if role == "link" else ""
     except Exception:  # noqa: BLE001 - what cannot be read is not known: the strict answer
@@ -2589,9 +2613,13 @@ def switch(on: bool) -> None:
     which a release starts with). Off, ``web.press`` and ``web.type`` are not skills at all: no name reaches them.
     Only tests and the real check call this; nothing a user or a model does can."""
     features.WEB_PRESS_AND_TYPE = bool(on)
-    pick = sys.modules.get(__package__ + ".web_go")
-    if pick is not None and hasattr(pick, "say_press"):
-        pick.say_press(bool(on))  # web.pick names its "press" action only while there is one
+    # web.pick names its "press" action only while there is one, and the two instructions name the two skills only
+    # then. Each is told where it is loaded already; one loaded later reads the switch itself.
+    root = __package__.rsplit(".", 1)[0]
+    for name in (__package__ + ".web_go", root + ".brain.live.topics", root + ".brain.prompt"):
+        said = sys.modules.get(name)
+        if said is not None and hasattr(said, "say_press"):
+            said.say_press(bool(on))
     for skill in (_press_skill, _type_skill):
         if not on:
             REGISTRY.pop(skill.name, None)

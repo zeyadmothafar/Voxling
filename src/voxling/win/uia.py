@@ -154,6 +154,8 @@ _FACE_TYPES = frozenset({CT_BUTTON, CT_SPLITBUTTON, CT_HYPERLINK, CT_MENUITEM, C
                          CT_TABITEM, CT_MENU, CT_WINDOW})
 
 # What ``document_outline`` reads of a web page: its links, the labels beside them, and what can be pressed.
+# What a click presses by itself: found inside another control at the point of a click, it is what gets pressed.
+PRESSED_INSIDE = frozenset({"button", "link", "checkbox", "radio", "tab", "menuitem"})
 _OUTLINE_ROLES: dict[int, str] = {CT_HYPERLINK: "link", CT_TEXT: "text", CT_BUTTON: "button", CT_SPLITBUTTON: "button",
                                   CT_MENUITEM: "menuitem", CT_TABITEM: "tab", CT_EDIT: "field", CT_COMBOBOX: "field"}
 _OUTLINE_TYPES = tuple(_OUTLINE_ROLES)
@@ -1402,9 +1404,30 @@ class UIAElements:
         except Exception:  # noqa: BLE001 - "cannot tell" is "not current"
             return False
 
-    def on_top(self, element: Element, x: int, y: int, then: Callable[[], Any] | None = None) -> bool:
+    def rect_now(self, element: Element) -> tuple[int, int, int, int] | None:
+        """Where this very element is on the screen now, asked of the element itself and not of a new reading of
+        its window: after a scroll, or when a page moved, it is the same control by construction, never "the one
+        of that name". None: it is gone (a list drew its rows anew), or it cannot be told."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+
+        def ask(ctx: _Ctx) -> tuple[int, int, int, int]:
+            r = ref.el.CurrentBoundingRectangle
+            return (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
+
+        try:
+            rect = self._submit(ask, 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return None
+        return rect if rect[2] > 0 and rect[3] > 0 else None
+
+    def on_top(self, element: Element, x: int, y: int, then: Callable[[], Any] | None = None,
+               strict: bool = False) -> bool:
         """Is ``element`` what UI Automation finds at screen point ``(x, y)``: the element itself, or something
-        inside it?
+        inside it? ``strict``: something inside it that a click presses by itself (a button in a card that is one
+        link) is not the element: a click there would press that other control. Unless it has the element's own
+        name: the link inside a menu's item is that item.
 
         For a click that is sent to a place: it must land on the control and on nothing else. Something else there
         (a menu, a card or a dialog over the control, another window) is ``False``, and so is whatever cannot be
@@ -1422,7 +1445,7 @@ class UIAElements:
             return False
 
         def ask(ctx: _Ctx) -> bool:
-            ok = self._on_top(ctx, ref, int(x), int(y))
+            ok = self._on_top(ctx, ref, int(x), int(y), strict)
             if ok and then is not None:
                 then()
             return ok
@@ -3569,7 +3592,7 @@ class UIAElements:
         return all(abs(a - b) <= RECT_TOLERANCE for a, b in zip(rect, ref.raw))
 
     @staticmethod
-    def _on_top(ctx: _Ctx, ref: _Ref, x: int, y: int) -> bool:
+    def _on_top(ctx: _Ctx, ref: _Ref, x: int, y: int, strict: bool = False) -> bool:
         try:
             cursor = ctx.auto.ElementFromPoint(ctx.U.tagPOINT(x, y))
             walker = ctx.auto.RawViewWalker
@@ -3578,6 +3601,13 @@ class UIAElements:
                     return False
                 if ctx.auto.CompareElements(cursor, ref.el):
                     return True
+                if strict and _ROLE_BY_TYPE.get(cursor.CurrentControlType, "") in PRESSED_INSIDE:
+                    # Another control lies at the point, inside this one: the click would press it. (One with the
+                    # very same words is the same thing to the user: the link inside a menu's item.)
+                    inner = _WS.sub(" ", "".join(c for c in str(cursor.CurrentName or "")
+                                                 if c not in _INVISIBLE_MARKS)).strip()
+                    if not ref.name or inner[:NAME_MAX] != ref.name:
+                        return False
                 cursor = walker.GetParentElement(cursor)
         except (ctx.COMError, OSError, ValueError):
             return False

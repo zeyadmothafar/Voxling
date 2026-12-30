@@ -164,6 +164,14 @@ _EXTRA: tuple[tuple[str, tuple[str, ...]], ...] = (
 CORE = (WEB_OPEN, HOW_MANY, NO_GUESSED_ADDRESSES, ON_A_PAGE)
 
 
+def say_press(on: bool) -> None:
+    """Which of the two wordings is in the instruction (``skills.web_act.switch`` calls this): what this module
+    said when it was first loaded is not what holds once the switch is moved (a test, the real check)."""
+    global ON_A_PAGE, CORE
+    ON_A_PAGE = ON_A_PAGE_ALL if on else ON_A_PAGE_OPEN_AND_SCROLL
+    CORE = (WEB_OPEN, HOW_MANY, NO_GUESSED_ADDRESSES, ON_A_PAGE)
+
+
 def workflow_bullets() -> list[str]:
     """``DOCUMENT_WORKFLOW`` as its bullets, each starting with "- "."""
     text = DOCUMENT_WORKFLOW.strip()

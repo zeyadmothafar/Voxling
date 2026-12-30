@@ -8258,7 +8258,7 @@
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:2347, src/voxling/skills/web_act.py:2515, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
+    "where": "src/voxling/skills/web_act.py:2371, src/voxling/skills/web_act.py:2539, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
   },
   {
     "text": "Voxling found nothing like that on the page.",

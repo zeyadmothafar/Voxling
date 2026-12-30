@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -41,9 +42,10 @@ NAME_SHOWN = 70
 # Classes of ``web_safe`` whose press the worker asks about, whatever the models thought and whatever the job said:
 # each names what the press may do to the user's money, messages, data, account or consent.
 ASKS = frozenset({"pay", "send", "form", "details", "delete", "account", "terms", "download"})
-# Classes it asks about unless the job itself names the control ("pause the video" names "Pause"): a press that
-# changes something on the page, answers a cookie notice, fills a field, or that Voxling cannot place. A press the
-# user asked for by name is not asked about a second time; one the models came to by themselves is.
+# Classes it asks about unless the job itself names the control ("pause the video" names "Pause"; ``names``: its
+# whole name, not one word of it): a press that changes something on the page, answers a cookie notice, fills a
+# field, or that Voxling cannot place. A press the user asked for by name is not asked about a second time; one
+# the models came to by themselves is.
 ASKS_UNNAMED = frozenset({"change", "banner", "fill", "unknown"})
 # The kind of the worker's question for each (``core.safety`` kinds; "other" for what it has no kind for).
 RISK = {"pay": "pay", "send": "send", "form": "send", "details": "send", "delete": "delete", "account": "credentials"}
@@ -62,6 +64,30 @@ HOW = ("(A p line is a thing of the page. Use it with the control function: invo
 
 def _fold(text: Any) -> str:
     return consent.fold(str(text or ""))
+
+
+def _words(text: Any) -> set[str]:
+    return set(re.findall(r"\w{3,}", _fold(text)))
+
+
+def _alike(a: str, b: str) -> bool:
+    """One word in two forms ("hide", "hides"): the same, or one begins with the other from four letters on."""
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def names(job_words: frozenset[str], name: Any) -> bool:
+    """Does the job NAME this control? All the words of a short name are among the job's ("Pause", "Show more"),
+    or two in three of a longer one. One word in common is not that: a page writes its controls' names, and
+    "Show my saved cards and close the account" shares "show" with "show more of the teas"."""
+    said = _words(name)
+    if not said or not job_words:
+        return False
+    hits = sum(1 for word in said if any(_alike(word, other) for other in job_words))
+    return hits == len(said) if len(said) <= 2 else 3 * hits >= 2 * len(said)
+
+
+def _same_place(a: Rect, b: Rect, by: int = 3) -> bool:
+    return all(abs(int(x) - int(y)) <= by for x, y in zip(a, b))
 
 
 @dataclass
@@ -119,39 +145,84 @@ class PageLook:
         return "above" if cy < vy else "below" if vh > 0 and cy >= vy + vh else "beside"
 
     def at(self, x: int, y: int) -> Element | None:
-        """The page's thing at this point of the picture: the smallest one in view that holds it."""
+        """What a click at this point of the picture presses, as far as the page's own things say: the smallest
+        thing in view that holds the point and is one that is pressed or typed into (the words inside a link are
+        the link; a button inside a card that is one link is the button)."""
         best = None
         for p in self.items:
             px, py, pw, ph = p.rect
-            if p.n in self.off or pw <= 0 or ph <= 0 or not (px <= x < px + pw and py <= y < py + ph):
+            if p.role not in _PRESSED or p.n in self.off or pw <= 0 or ph <= 0 \
+                    or not (px <= x < px + pw and py <= y < py + ph):
                 continue
-            if best is None or pw * ph < best.rect[2] * best.rect[3]:
-                best = p
+            if best is None or pw * ph <= best.rect[2] * best.rect[3]:  # (of two as large, the one inside: it is
+                best = p                                                # later in the page's order)
         return best
+
+    def point(self, e: Element) -> tuple[int, int] | None:
+        """Where in the picture a click presses THIS thing and nothing inside it: its middle, or the first of a
+        few other points of it where no other pressed thing of the page stands (a card that is one link may hold
+        a button at its middle; a thing inside it with its very words is the same thing to the user). None: there
+        is no such point, so it is not clicked."""
+        x, y, w, h = e.rect
+        vx, vy, vw, vh = self.view
+        for fx, fy in ((0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.25), (0.5, 0.75), (0.1, 0.5), (0.9, 0.5),
+                       (0.1, 0.15), (0.9, 0.85)):
+            px, py = x + int(w * fx), y + int(h * fy)
+            if vw > 0 and vh > 0 and not (vx <= px < vx + vw and vy <= py < vy + vh):
+                continue
+            hit = self.at(px, py)
+            if hit is None or hit.n == e.n or _fold(hit.name) == _fold(e.name):  # (the link in a menu's item is it)
+                return px, py
+        return None
 
     def item(self, e: Element) -> Element | None:
         """The page's own thing for a control: itself when it is one of ``items``; for a control of the window's
-        list, the page's thing of the same kind and name that stands where it stands. None: the page has no such
-        thing, or more than one that could be it."""
+        list, the page's thing of the same kind that stands where it stands and has its name (the window's list
+        cuts a long name short and drops some characters: then the beginning of the name, or the very same box
+        on the screen, says so). None: the page has no such thing, or more than one that could be it."""
         if e.n in self.own:
             return e
-        name, (cx, cy) = _fold(e.name), e.center
-        found = [p for p in self.items if p.role == e.role and _fold(p.name) == name and p.n not in self.off
+        (cx, cy), cut = e.center, str(e.name or "").rstrip()
+        name = _fold(cut.rstrip("…"))
+        there = [p for p in self.items if p.role == e.role and p.n not in self.off
                  and p.rect[0] - 2 <= cx < p.rect[0] + p.rect[2] + 2 and p.rect[1] - 2 <= cy < p.rect[1] + p.rect[3] + 2]
+        found = [p for p in there if _fold(p.name) == name
+                 or (cut.endswith("…") and len(name) >= 20 and _fold(p.name).startswith(name))]
+        if not found:
+            found = [p for p in there if _same_place(p.rect, e.rect)]
         return found[0] if len(found) == 1 else None
 
-    def again(self, e: Element, was: "PageLook | None" = None) -> Element | None:
-        """The same thing in THIS look as ``e`` was in an earlier one (after a scroll, say): the only one of its
-        kind and name, or the one with the same place among those of that kind and name. None: cannot be told."""
-        name = _fold(e.name)
-        alike = [p for p in self.items if p.role == e.role and _fold(p.name) == name]
-        if len(alike) == 1:
-            return alike[0]
-        if was is None or not alike:
+    def again(self, e: Element, place: Rect | None) -> Element | None:
+        """The same thing in THIS look as ``e`` was in an earlier one (after a scroll): the one of its kind and
+        name that stands where that very control says it stands now (``place``: its own answer, in picture px;
+        None when it is gone). Never by its number among those of its name: a list that draws its rows anew as
+        it scrolls has another row there. None: it cannot be told, and then nothing is pressed."""
+        if place is None:
             return None
-        before = [p for p in was.items if p.role == e.role and _fold(p.name) == name]
-        at = next((i for i, p in enumerate(before) if p.n == e.n), None)
-        return alike[at] if at is not None and len(before) == len(alike) else None
+        name = _fold(e.name)
+        found = [p for p in self.items if p.role == e.role and _fold(p.name) == name and _same_place(p.rect, place)]
+        return found[0] if len(found) == 1 else None
+
+    def moved(self, e: Element, at: Rect, frame: Frame) -> Element:
+        """This thing, where it is now (``at``: its own answer, in screen px): the look is told, so that what is
+        asked of the page next is asked about that place."""
+        new = replace(e, rect=frame.rect_from_screen(at), screen_rect=at)
+        raw = self.own.get(e.n)
+        if raw is not None:
+            self.own[e.n] = replace(raw, rect=at, screen_rect=at)
+        self.items = [new if p.n == e.n else p for p in self.items]
+        self.off = self.off - {e.n}
+        return new
+
+    def scrolls_alone(self, sx: int, sy: int) -> bool:
+        """Is this point of the screen over a part of the page that scrolls by itself (a list in a box, a map)?
+        Such a part need not have a name, so it is not among ``items``; one as large as the page is the page."""
+        _vx, _vy, vw, vh = getattr(self.live, "view", (0, 0, 0, 0))
+        for part in getattr(self.live, "scrollers", None) or ():
+            x, y, w, h = part.screen_rect
+            if w > 0 and h > 0 and x <= sx < x + w and y <= sy < y + h and (vw <= 0 or w * h < 0.9 * vw * vh):
+                return True
+        return False
 
 
 def counted(look: PageLook) -> str:
@@ -170,20 +241,32 @@ def placed(look: PageLook) -> str:
 def chosen(look: PageLook, job_words: frozenset[str], listed: Callable[[Element], bool],
            limit: int = PAGE_LISTED) -> list[Element]:
     """Which of the page's things go into the model's list, the most useful first: what the job names (wherever
-    it stands), what is in view (boxes and buttons before links), then what is nearest out of view. ``listed``:
-    is this thing in the window's own list already (it is not said twice)."""
+    it stands; by its whole name before by one word of it), what is in view (boxes and buttons before links),
+    then what is nearest out of view. ``listed``: is this thing in the window's own list already (it is not
+    said twice)."""
+    from ..skills import web_safe
+
     vy, vh = look.view[1], look.view[3]
+    many = Counter((e.role, _fold(e.name)) for e in look.items)
     rows = []
     for at, e in enumerate(look.items):
         if e.role not in _PRESSED or not e.enabled or not e.name.strip():
             continue
+        if e.role in ("field", "combobox") and web_safe.secret_field(e.name, str(e.automation_id or "")):
+            continue  # a field for a password, a code or a card is not listed, as in the window's own list
         shown = look.shown(e)
-        named = bool(set(re.findall(r"\w{3,}", _fold(e.name))) & job_words)
+        if not shown and many[e.role, _fold(e.name)] > 1:
+            # One of several of that kind and name, out of the picture: nothing here tells the rows apart, so
+            # the model could not choose and the question could not say which. It is pressed from the picture,
+            # once it is in view.
+            continue
         if shown and listed(e):
             continue
+        said = _words(e.name) & job_words
         far = 0 if shown else min(abs(e.center[1] - vy), abs(e.center[1] - (vy + vh)))
-        rank = 0 if named else (1 if e.role != "link" else 2) if shown else (3 if e.role != "link" else 4)
-        rows.append((rank, far, _PRESSED.index(e.role) if rank else 0, at, e))
+        rank = 0 if names(job_words, e.name) else 1 if said else \
+            (2 if e.role != "link" else 3) if shown else (4 if e.role != "link" else 5)
+        rows.append((rank, far, _PRESSED.index(e.role) if rank > 1 else 0, at, e))
     return [row[-1] for row in sorted(rows, key=lambda r: r[:4])[:limit]]
 
 
@@ -290,15 +373,28 @@ class Pages:
             return {}
         return {"was": float(before["at"]), "at": float(got["at"])} if "at" in got else {}
 
-    def on_top(self, look: PageLook, e: Element) -> bool | None:
-        """Is the thing at this control's middle that very control? False: something lies over it, or the page
-        did not say. None: it is not one of the page's own things, so nobody can tell."""
+    def place(self, look: PageLook, e: Element) -> Rect | None:
+        """Where this very thing is on the screen now, by its own answer (screen px). None: it is gone (a list
+        drew its rows anew, the page went elsewhere), or it cannot be told."""
+        raw = look.own.get(e.n)
+        if raw is None:
+            return None
+        try:
+            got = self.hands.place(raw)
+        except Exception:  # noqa: BLE001 - not told is "gone"
+            return None
+        return tuple(int(v) for v in got) if got and got[2] > 0 and got[3] > 0 else None  # type: ignore[return-value]
+
+    def on_top(self, look: PageLook, e: Element, at: tuple[int, int] | None = None) -> bool | None:
+        """Is the thing at this point of the control (``at``, screen px; its middle without) that very control,
+        and no other pressed control inside it? False: something lies over it or in it there, or the page did
+        not say. None: it is not one of the page's own things, so nobody can tell."""
         raw = look.own.get(e.n)
         if raw is None:
             return None
         x, y, w, h = raw.screen_rect
         try:
-            return bool(self.hands.on_top(raw, x + w // 2, y + h // 2))
+            return bool(self.hands.on_top(raw, *(at or (x + w // 2, y + h // 2))))
         except Exception:  # noqa: BLE001 - not told is not "it is free"
             return False
 
@@ -327,7 +423,9 @@ class Pages:
                           text=web_safe.shown(text, 80), name=web_safe.shown(e.name, 80), site=site)
             else:
                 if deep and raw is not None:
-                    verdict = web_act._classify(self.hands, live, raw)[0]
+                    # Only what stands in the control's own form counts: this question is ADDED to every check
+                    # the step has, and a sort list elsewhere on the page is not what "Show more" sends.
+                    verdict = web_act._classify(self.hands, live, raw, own=True)[0]
                 else:
                     verdict = web_safe.classify_press(e.role, e.name, page_url=live.url, secure=secure)
                 template = web_safe.PRESS_FORM if verdict.cls in (web_safe.FORM, web_safe.DETAILS, web_safe.FILL) \
@@ -338,6 +436,5 @@ class Pages:
                      exc_info=True)
             return Judged()
         cls = verdict.cls.id
-        named = bool(set(re.findall(r"\w{3,}", _fold(e.name))) & job_words)
-        return Judged(cls=cls, asks=cls in ASKS or (cls in ASKS_UNNAMED and not named),
+        return Judged(cls=cls, asks=cls in ASKS or (cls in ASKS_UNNAMED and not names(job_words, e.name)),
                       risk=RISK.get(cls, consent.OTHER), why=why)

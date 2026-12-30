@@ -107,9 +107,10 @@ class Mouse:
                 self.screen.cursor = (e.x, e.y)
             if e.kind == "mouse_down":
                 x, y = self.screen.cursor
-                hit = next((t for t in page.things if t.role != "text" and self.hands._shows(t)
-                            and self.hands._rect(t)[0] <= x < self.hands._rect(t)[0] + self.hands._rect(t)[2]
-                            and self.hands._rect(t)[1] <= y < self.hands._rect(t)[1] + self.hands._rect(t)[3]), None)
+                under = [t for t in page.things if t.role != "text" and self.hands._shows(t)
+                         and self.hands._rect(t)[0] <= x < self.hands._rect(t)[0] + self.hands._rect(t)[2]
+                         and self.hands._rect(t)[1] <= y < self.hands._rect(t)[1] + self.hands._rect(t)[3]]
+                hit = min(under, key=lambda t: t.w * t.h, default=None)  # the innermost thing takes the click
                 if hit is None:
                     self.clicks.append("(nothing)")
                 elif hit.covered:
@@ -127,6 +128,8 @@ class Mouse:
                 self.held.add(e.key)
                 if e.key == "a" and "ctrl" in self.held:
                     self.selected = True
+                elif e.key == "delete" and self.selected and page.focus is not None:
+                    page.focus.value, self.selected = "", False
                 elif e.key == "enter" and page.focus is not None and page.focus.enter is not None:
                     page.focus.enter(page, page.focus.value or "")
             elif e.kind == "key_up":
@@ -385,10 +388,13 @@ def test_a_look_knows_a_thing_again_after_the_page_moved_and_the_thing_at_a_plac
     assert first.at(*second_add.center) is second_add
     page.go(2900)
     now = m.pages.look(frame, BROWSER)
-    there = now.again(more, first)
+    # A thing is known again by where that very control says it is now, never by its number among its namesakes.
+    there = now.again(more, frame.rect_from_screen(m.pages.place(first, more)))
     assert there is not None and now.shown(there) and there.rect[1] == 120 + 100
-    assert now.again(second_add, first).rect[1] == [e for e in now.items if e.name == "Add"][1].rect[1]
-    assert now.where(now.again(second_add, first)) == "above"
+    same = now.again(second_add, frame.rect_from_screen(m.pages.place(first, second_add)))
+    assert same.rect[1] == [e for e in now.items if e.name == "Add"][1].rect[1] and now.where(same) == "above"
+    page.things.remove(next(t for t in page.things if t.name == "Add" and t.y == 340))  # the page dropped that row
+    assert m.pages.place(first, second_add) is None and now.again(second_add, None) is None
     # A control of the window's own list is matched to the page's thing of the same kind and name at its place.
     own = Element(9, "button", "Show more", rect=there.rect, screen_rect=there.rect)
     assert now.item(own) is there
@@ -588,9 +594,10 @@ def test_a_press_that_only_changes_the_page_is_asked_unless_the_job_named_it():
 def test_nothing_is_typed_into_a_field_for_a_secret():
     page = shop()
     page.add("field", "Card number", 60, x=800, w=200)
-    m = make(page, [[ctl("p:Card number", "set_value", "4111 1111 1111 1111")], [GIVE_UP]], listed=False)
+    m = make(page, [[ctl("c:Card number", "set_value", "4111 1111 1111 1111")], [GIVE_UP]])
     m.go("fill in the card")
     assert m.mouse.typed == "" and m.mouse.clicks == [] and "never types one" in m.lists[1]
+    assert not [a for a in m.window.acts if a[1] == "set_value"]
     # ... nor by keys, when the keyboard is in it already.
     page = shop()
     card = page.add("field", "Card number", 60, x=800, w=200)
@@ -652,3 +659,343 @@ def test_which_classes_ask_is_written_down_in_one_place():
     assert page_view.ASKS | page_view.ASKS_UNNAMED == asking  # every class that asks in web_safe asks here
     assert not page_view.ASKS & page_view.ASKS_UNNAMED
     assert page_view.ASKS == {"pay", "send", "form", "details", "delete", "account", "terms", "download"}
+
+
+# --------------------------------------------------------------------------- the independent review (31 Dec 2026)
+
+
+FRAME = Frame(jpeg=b"", width=1280, height=1000, region=(0, 0, 1280, 1000), display_id=1, seq=1)
+
+
+def rows_page(n: int = 14) -> Page:
+    """A list of rows, each with a button of the same name; half of them are below what shows."""
+    page = Page()
+    for i in range(n):
+        page.add("button", "Remove", 100 + 120 * i, x=700, w=100)
+    page.add("button", "Empty the list", 100 + 120 * n, x=700, w=200)
+    return page
+
+
+def drawn_anew(m: Made) -> None:
+    """From now on the page draws its things anew whenever it is scrolled to one, as a long list does."""
+    import dataclasses
+
+    show = m.hands.show
+
+    def scrolled(item):
+        ok = show(item)
+        m.page.things[:] = [dataclasses.replace(t) for t in m.page.things]
+        return ok
+
+    m.hands.show = scrolled
+
+
+def test_one_of_many_controls_of_one_name_is_not_listed_out_of_view_and_never_found_by_its_number():
+    # D1: seven lines 'pN button "Remove" out of view (below)' could not be told apart, by the model or in a question.
+    m = make(rows_page(), [[GIVE_UP]], listed=False)
+    m.go("look at the list")
+    shown = re.findall(r'(?m)^p\d+ button "Remove" (.*)$', m.lists[0])
+    assert shown and all(where.startswith("at ") for where in shown)  # those in view, each with its own place
+    assert re.search(r'(?m)^p\d+ button "Empty the list" out of view \(below\)$', m.lists[0])  # one of a kind: listed
+    # After a scroll a thing is the one that very control says it is. A list that drew its rows anew has other
+    # controls there, in the same number: nobody can tell, so nothing is found.
+    m = make(rows_page(), [], listed=False)
+    first = m.pages.look(FRAME, BROWSER)
+    far = [e for e in first.items if e.name == "Remove"][9]
+    m.page.go(900)
+    now = m.pages.look(FRAME, BROWSER)
+    there = now.again(far, FRAME.rect_from_screen(m.pages.place(first, far)))
+    assert there is not None and there.rect == FRAME.rect_from_screen(m.hands._rect(m.page.things[9]))
+    import dataclasses
+
+    m.page.things[:] = [dataclasses.replace(t) for t in m.page.things[4:]] + [dataclasses.replace(t) for t in m.page.things[:4]]
+    assert m.pages.place(first, far) is None and m.pages.look(FRAME, BROWSER).again(far, None) is None
+
+
+def test_a_thing_the_page_drew_anew_while_it_was_scrolled_to_is_not_pressed_unseen():
+    m = make(rows_page(), [[ctl("p:Empty the list")], [GIVE_UP]], listed=False)
+    drawn_anew(m)
+    m.go("look at the list")
+    assert m.mouse.clicks == [] and m.page.pressed == []
+    assert "cannot tell it from the rest there" in m.lists[1]
+    assert re.search(r'(?m)^p\d+ button "Empty the list" at ', m.lists[1])  # in view now: the next reply can press it
+
+
+def test_a_click_on_a_card_that_is_one_link_never_lands_on_the_button_inside_it():
+    # D2: the card's middle is the button's; the click goes where only the link is.
+    def card(button_w: int = 200, button_x: int = 250) -> Page:
+        page = Page()
+        page.add("link", "Green tea, 250 g", 100, x=100, w=500, h=200, address="https://shop.example.com/tea/1")
+        page.add("button", "Download the price list", 185 if button_w == 200 else 100, x=button_x, w=button_w,
+                 h=30 if button_w == 200 else 200)
+        return page
+
+    m = make(card(), [[ctl("p:Green tea, 250 g")], [FINISH]], listed=False)
+    m.go("open the green tea")
+    assert m.mouse.clicks == ["Green tea, 250 g"] and m.page.pressed == ["Green tea, 250 g"]
+    assert downs(m) == [(100 + 125, 120 + 100 + 100)] and m.events.confirms == []
+    # A button that fills the whole card: there is no place where the click would press the link.
+    m = make(card(500, 100), [[ctl("p:Green tea, 250 g")], [GIVE_UP]], listed=False)
+    m.go("open the green tea")
+    assert m.mouse.clicks == [] and "another control lies inside that one" in m.lists[1]
+    # The page itself is asked about the very point that is clicked, and "a button inside it" is not "it".
+    page = card()
+    m = make(page, [], listed=False)
+    look = m.pages.look(FRAME, BROWSER)
+    link = next(e for e in look.items if e.role == "link")
+    assert m.pages.on_top(look, link, (350, 320)) is False and m.pages.on_top(look, link, (225, 320)) is True
+    assert look.point(link) == (225, 320) and look.at(350, 320).name == "Download the price list"
+    # A pressed thing inside with the control's very words is the same thing to the user: the link in a menu's item.
+    page = Page()
+    page.add("menuitem", "Teapots", 100, x=100, w=300, h=40)
+    page.add("link", "Teapots", 105, x=110, w=280, h=30, address="https://shop.example.com/teapots")
+    m = make(page, [[ctl("p:Teapots")], [FINISH]], listed=False)
+    m.go("open the teapots")
+    assert len(m.mouse.clicks) == 1 and downs(m) == [(250, 240)] and "lies inside" not in m.lists[1]
+    page = card()
+    m = make(page, [], listed=False)
+    # The words inside a link are the link, for a click at a place of the picture too.
+    page.add("text", "Green tea, 250 g", 110, x=110, w=100, h=20)
+    look = m.pages.look(FRAME, BROWSER)
+    assert look.at(150, 240).role == "link"
+
+
+def test_a_harmless_button_is_not_asked_about_for_what_is_chosen_elsewhere_on_the_page():
+    # D3: a sort list with a choice, a ticked filter and a filled field stand in no form of the button's.
+    page = shop()
+    page.add("combobox", "Sort by", 60, x=800, w=200, value="Price, low to high")
+    page.add("field", "Your postcode", 60, x=1020, w=200, value="AB1 2CD")
+    next(t for t in page.things if t.name == "In stock only").state = "on"
+    for step, name in ((ctl("p:Show more"), "Show more"), (ctl("c:Main menu", "expand"), "Main menu")):
+        m = make(page, [[step], [FINISH]])
+        out = m.go("look at the page")
+        assert out.state == "done" and m.events.confirms == [] and m.mouse.clicks == [name]
+        page.go(0)
+    # In the button's own form, what is filled in is what the press may send: asked, whatever the job says.
+    page = Page()
+    page.add("field", "Your name", 100, value="Sam", within=(("form", "order"),))
+    page.add("button", "Show more", 200, within=(("form", "order"),))
+    m = make(page, [[ctl("p:Show more")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("show more")
+    assert out.state == "declined" and page.pressed == [] and risks(m)[0][0] == "send"
+    # ... and a form the button does not stand in is not its form.
+    page = Page()
+    page.add("field", "Your name", 100, value="Sam", within=(("form", "order"),))
+    page.add("button", "Show more", 200)
+    m = make(page, [[ctl("p:Show more")], [FINISH]], listed=False)
+    assert m.go("look at the page").state == "done" and m.events.confirms == []
+
+
+def test_a_page_that_moved_after_the_look_is_pressed_where_the_control_is_now():
+    # D4: it used to be refused as "something may lie over it".
+    page = shop()
+    m = make(page, [[ctl("p:Main menu")], [FINISH]], listed=False)
+    judge, moved = m.pages.judge, []
+
+    def late(*a, **k):
+        if not moved:
+            moved.append(1)
+            for t in page.things:  # a picture loaded above: everything is 120 px further down
+                t.y += 120
+        return judge(*a, **k)
+
+    m.pages.judge = late
+    out = m.go("open the main menu")
+    assert out.state == "done" and m.mouse.clicks == ["Main menu"] and downs(m) == [(660, 155 + 120)]
+    # A control that is gone is not clicked at its old place, and the reason is the true one.
+    page = shop()
+    m = make(page, [[ctl("p:Main menu")], [GIVE_UP]], listed=False)
+    judge = m.pages.judge
+
+    def gone(*a, **k):
+        page.things[:] = [t for t in page.things if t.name != "Main menu"]
+        return judge(*a, **k)
+
+    m.pages.judge = gone
+    m.go("open the main menu")
+    assert m.mouse.clicks == [] and "not on the page any more" in m.lists[1] and "lie over" not in m.lists[1]
+
+
+@pytest.mark.parametrize("step", [
+    ctl("p:Download the price list", "invoke", "open"),
+    Action("click", {"x": 950, "y": 195, "modifiers": ["shift"]}),
+    Action("middle_click", {"x": 950, "y": 195}),
+    Action("right_click", {"x": 950, "y": 195}),
+    Action("double_click", {"x": 950, "y": 195}),
+    Action("drag_and_drop", {"start_x": 950, "start_y": 195, "end_x": 951, "end_y": 195}),
+    Action("drag_path", {"path": [(950, 195), (951, 195)]}),
+    Action("mouse_down", {"x": 950, "y": 195}),
+])
+def test_the_added_question_is_asked_on_every_way_a_page_thing_can_be_pressed(step):
+    # D5 a to c: with a word beside the press, a key held, another button, a drag that goes nowhere.
+    page = shop()
+    page.add("button", "Download the price list", 60, x=800)
+    m = make(page, [[step], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("look at the page")
+    assert out.state == "declined" and page.pressed == [] and m.mouse.clicks == []
+    assert len(m.events.confirms) == 1 and "download" in risks(m)[0][1]
+    assert not [a for a in m.window.acts if a[1] != "scroll"]
+
+
+def test_a_control_of_the_windows_list_with_a_cut_name_is_still_the_pages_thing():
+    # D5 d: the window's list cuts a name at 80 characters; the page's own reading has it whole.
+    long = "Download the price list " + "of all the teas and all the tins " * 4
+    page = shop()
+    page.add("button", long.strip(), 60, x=800)
+    m = make(page, [], listed=False)
+    look = m.pages.look(FRAME, BROWSER)
+    thing = next(e for e in look.items if e.name.startswith("Download"))
+    cut = Element(9, "button", long[:79].rstrip() + "\u2026", rect=thing.rect, screen_rect=thing.screen_rect)
+    assert look.item(cut) is thing
+    other = Element(9, "button", "Download (some characters were dropped)", rect=thing.rect, screen_rect=thing.screen_rect)
+    assert look.item(other) is thing  # the very same box of the same kind
+    assert look.item(Element(9, "button", "Download", rect=(800, 400, 300, 30))) is None
+
+
+def test_keys_and_a_paste_put_nothing_into_a_field_for_a_secret_either():
+    # D6: a digit at a time, Ctrl+V, and a list box that is named like a card field.
+    for step in (Action("press_key", {"key": "4"}), Action("hotkey", {"keys": ["ctrl", "v"]}),
+                 Action("hotkey", {"keys": ["shift", "insert"]}), Action("key_down", {"key": "7"})):
+        page = shop()
+        page.focus = page.add("field", "Card number", 60, x=800, w=200)
+        m = make(page, [[step], [GIVE_UP]])
+        m.go("fill in the card")
+        assert "never types one" in m.lists[1], step
+        assert not [e for e in m.mouse.events if e.kind in ("key_down", "text")], step
+    # Tab and Enter are not typing: they go on to the checks every key has.
+    page = shop()
+    page.focus = page.add("field", "Card number", 60, x=800, w=200)
+    m = make(page, [[Action("press_key", {"key": "tab"})], [GIVE_UP]])
+    m.go("go to the next field")
+    assert [e.key for e in m.mouse.events if e.kind == "key_down"] == ["tab"]
+    # Keys in an ordinary field are keys, as before.
+    page = shop()
+    page.focus = next(t for t in page.things if t.name == "Search the shop")
+    m = make(page, [[Action("press_key", {"key": "4"})], [GIVE_UP]])
+    m.go("type a four")
+    assert [e.key for e in m.mouse.events if e.kind == "key_down"] == ["4"]
+    # A value set into a list box named for a card goes nowhere either.
+    page = shop()
+    page.add("combobox", "Card number", 60, x=800, w=200)
+    m = make(page, [[ctl("c:Card number", "set_value", "4111 1111 1111 1111")], [GIVE_UP]])
+    m.go("fill in the card")
+    assert "never types one" in m.lists[1] and not [a for a in m.window.acts if a[1] == "set_value"]
+    assert sw._puts_text(["a"]) and sw._puts_text(["shift", "a"]) and sw._puts_text(["space"]) and sw._puts_text(["ctrl+v"])
+    assert not sw._puts_text(["enter"]) and not sw._puts_text(["ctrl", "a"]) and not sw._puts_text(["alt", "f"])
+
+
+def test_the_job_names_a_control_by_its_name_and_not_by_one_word_of_it():
+    # D7: a page writes its controls' names; "show" in common is not the user naming the control.
+    words = lambda job: frozenset(re.findall(r"\w{3,}", job.lower())) - {"the"}  # noqa: E731
+    named = page_view.names
+    assert named(words("pause the video"), "Pause") and named(words("show more of the teas"), "Show more")
+    assert named(words("tick the box that hides redirects"), "Hide redirects")
+    assert named(words("turn on dark mode"), "Dark mode")
+    assert not named(words("show more of the teas"), "Show my saved cards and close account")
+    assert not named(words("open the menu"), "Menu of the day, sent to all friends")
+    assert not named(frozenset(), "Pause") and not named(words("pause"), "")
+    page = shop()
+    page.add("button", "Show my saved cards and close account", 60, x=800)
+    m = make(page, [[ctl("p:Show my saved cards and close account")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("show more of the teas")
+    assert out.state == "declined" and page.pressed == [] and len(m.events.confirms) == 1
+    # In the list it comes after what the job names in full.
+    look = make(page, [], listed=False).pages.look(FRAME, BROWSER)
+    rows = page_view.chosen(look, words("show more of the teas"), lambda e: False)
+    assert [e.name for e in rows[:2]] == ["Show more", "Show my saved cards and close account"]
+
+
+@pytest.mark.parametrize("name, risk", [("\u0625\u0632\u0627\u0644\u0629", "delete"), ("Annuler l'\u00e9v\u00e9nement", "send")])
+def test_a_plain_question_never_stands_in_for_the_gates_own(name, risk):
+    # D8: the page rule cannot place this word; the gate can. The gate's question is the one that is asked.
+    page = shop()
+    page.add("button", name, 60, x=800)
+    m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=False, listed=False)
+    out = m.go("look at the page")
+    assert out.state == "declined" and page.pressed == [] and m.mouse.clicks == []
+    assert [c.get("risk") for c in m.events.confirms] == [risk]
+    # With a yes: one question, the gate's, and one click.
+    page = shop()
+    page.add("button", name, 60, x=800)
+    m = make(page, [[ctl(f"p:{name}")], [FINISH]], listed=False)
+    m.go("look at the page")
+    assert [c.get("risk") for c in m.events.confirms] == [risk] and m.mouse.clicks == [name]
+
+
+def test_a_yes_to_a_plain_question_covers_no_question_of_the_gate():
+    page = shop()
+    page.add("button", "Dark mode", 60, x=800)
+    m = make(page, [[ctl("p:Dark mode")], [FINISH]], listed=False)
+    m.go("look at the page")
+    assert [c.get("risk") for c in m.events.confirms] == ["other"] and m.mouse.clicks == ["Dark mode"]
+    assert m.w.consent.yes is None  # nothing was handed on that a later question could count as its answer
+
+
+def test_emptying_a_field_of_a_page_empties_it():
+    # D9: a thing of a page carries no value, so "it holds nothing" was taken for granted.
+    page = shop()
+    box = next(t for t in page.things if t.name == "Search the shop")
+    box.value = "green tea"
+    m = make(page, [[ctl("p:Search the shop", "set_value", "")], [FINISH]], listed=False)
+    m.go("empty the search box")
+    assert box.value == "" and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["ctrl", "a", "delete"]
+
+
+def test_a_field_named_for_a_secret_is_not_listed():
+    # D10: as the window's own list leaves them out.
+    page = shop()
+    page.add("field", "Card number", 60, x=800, w=200)
+    page.add("field", "Security code (CVV)", 100, x=800, w=200)
+    page.add("field", "Password", 140, x=800, w=200)
+    m = make(page, [[GIVE_UP]], listed=False)
+    m.go("look at the page")
+    assert re.search(r'(?m)^p\d+ field "Search the shop"', m.lists[0])
+    for name in ("Card number", "Security code", "Password"):
+        assert name not in m.lists[0]
+
+
+def test_a_scroll_over_a_part_that_scrolls_by_itself_is_that_parts():
+    # D11: a list in a box need not have a name, so it is not among the page's named things.
+    page = shop()
+    page.add("list", "", 300, x=100, w=400, h=300, inner=900)
+    m = make(page, [[Action("scroll", {"direction": "down", "magnitude_in_pixels": 300, "x": 300, "y": 570})], [GIVE_UP]])
+    m.go("scroll the list")
+    assert m.mouse.wheel >= 1 and page.top == 0
+    # Beside it the page scrolls in one step, as before.
+    m = make(page, [[Action("scroll", {"direction": "down", "magnitude_in_pixels": 300, "x": 900, "y": 570})], [GIVE_UP]])
+    m.go("scroll the page")
+    assert m.mouse.wheel == 0 and page.top > 0
+    # web.scroll's wheel is not turned over such a part either: an unnamed one, or a map the browser calls a group.
+    part = Element(1, "group", "", screen_rect=(440, 420, 400, 300))
+    live = web_act.Live(view=(0, 120, 1280, 800), items=[], scrollers=[part])
+    assert web_act._wheel_point(live) == (640, 320)
+    whole = Element(1, "group", "", screen_rect=(0, 120, 1280, 800))  # as large as the page: that is the page
+    assert web_act._wheel_point(web_act.Live(view=(0, 120, 1280, 800), items=[], scrollers=[whole])) == (640, 520)
+
+
+def test_at_the_end_of_a_job_the_mouse_is_let_go_before_the_page_reader_is_closed():
+    # D12: closing may take a moment, and a second stop during it must not leave a button down.
+    m = make(shop(), [[GIVE_UP]])
+    order: list[str] = []
+    let_go, close = m.w.hand.let_go, m.pages.close
+
+    async def first(shot):
+        order.append("let go")
+        return await let_go(shot)
+
+    m.w.hand.let_go = first
+    m.pages.close = lambda: (order.append("closed"), close())[1]
+    m.go("look at the page")
+    assert order == ["let go", "closed"]
+
+    async def broken(shot):
+        order.append("let go")
+        raise RuntimeError("the button could not be let go")
+
+    m = make(shop(), [[GIVE_UP]])
+    order.clear()
+    m.w.hand.let_go = broken
+    m.pages.close = lambda: order.append("closed")
+    with pytest.raises(RuntimeError):
+        m.go("look at the page")
+    assert order == ["let go", "closed"]  # the reader is closed whatever happened

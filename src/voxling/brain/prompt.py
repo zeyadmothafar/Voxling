@@ -154,6 +154,13 @@ _SKILLS_OPEN_AND_SCROLL = _SKILLS.replace(_PRESS_AND_TYPE, _SCROLL_ONLY)
 _SKILLS = _SKILLS_ALL if features.WEB_PRESS_AND_TYPE else _SKILLS_OPEN_AND_SCROLL
 
 
+def say_press(on: bool) -> None:
+    """Which of the two wordings is in the instruction (``skills.web_act.switch`` calls this): what this module
+    said when it was first loaded is not what holds once the switch is moved (a test, the real check)."""
+    global _SKILLS
+    _SKILLS = _SKILLS_ALL if on else _SKILLS_OPEN_AND_SCROLL
+
+
 
 # For a Voxling subscriber (core.branding): the AI is simply Voxling. The models and companies behind it
 # are never named, so subscribers do not compare those models' prices with the plans.

@@ -124,6 +124,9 @@ class Page:
             self.url, self.title = thing.address, thing.name
 
 
+PRESSED_INSIDE = ("button", "link", "checkbox", "radio", "tab", "menuitem")  # as ``win.uia`` has it
+
+
 class Fake:
     """``web_act.Hands`` over a made-up page."""
 
@@ -385,8 +388,18 @@ class Fake:
     def reaches(self, hwnd: int, item: Any) -> bool:
         return hwnd == self.page.hwnd and self.page.focus is item.ref and not self.page.bar
 
+    def place(self, item: Any):
+        """Where this very thing is now, by its own answer; None once the page has drawn it anew or dropped it."""
+        t: Thing = item.ref
+        return self._rect(t) if any(t is other for other in self.page.things) and not t.hidden else None
+
     def on_top(self, item: Any, x: int, y: int) -> bool:
-        return not item.ref.covered
+        if item.ref.covered:
+            return False
+        inner = [t for t in self.page.things if t is not item.ref and t.role in PRESSED_INSIDE and self._shows(t)
+                 and self._rect(t)[0] <= x < self._rect(t)[0] + t.w and self._rect(t)[1] <= y < self._rect(t)[1] + t.h
+                 and t.w * t.h < item.ref.w * item.ref.h and t.name != item.ref.name]
+        return not inner  # another control inside this one at the point: a click there presses that one
 
     def focus_role(self, hwnd: int) -> str:
         if not self.page.front:
@@ -2303,7 +2316,7 @@ def test_finding_13_only_the_pages_own_answer_for_the_point_counts(monkeypatch, 
 
         last: tuple[int, int] | None = None
 
-        def on_top(self, item, x, y, then=None):
+        def on_top(self, item, x, y, then=None, strict=False):
             before, self.last = self.last, (x, y)
             asked.append((x, y))
             if page_says == "nothing yet" or before is None:

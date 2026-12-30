@@ -148,6 +148,30 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The independent review (31 Dec 2026), twelve defects, each reproduced with the worker's own stand-ins; all closed, each
+  with its trigger as a test in `tests/test_screen_web.py`.** The two that could press the wrong thing:
+  (1) among controls of one kind and name (a "Remove" in every row) a control scrolled to was found "again" by its number
+  among its namesakes, so on a list that draws its rows anew another row's button was pressed. Now such a control is not
+  listed while it is out of view, and after a scroll a thing is the one that very control says it is (it is asked for its own
+  place, `uia.rect_now`); when it is gone, nothing is pressed. (2) The hit test took anything inside the control for the
+  control, so a click on a card that is one link could land on a button inside it, unasked. Now the click goes to a point
+  of the control where no other pressed thing of the page stands, the page is asked about that very point, and a pressed
+  control inside it there is "not it" (`uia.on_top(strict=True)`); with no such point, nothing is clicked.
+  The two that made it worse than before for the user: (3) a harmless button was asked about as "may send the form" on any
+  page with a sort list, a ticked filter or a filled field. Only the button's own form or dialog counts now. (4) A page that
+  moved between the look and the press was refused as "covered". The control's own place is read before the hit test, and
+  it is pressed where it is.
+  The gaps in the added question: (5) it was skipped for a press with a word beside it, a click with a key held, a middle or
+  right click, a drag that goes nowhere, and for a control whose name the window's list had cut at 80 characters; (6) a
+  secret could still go into a card field key by key, by a paste, or as a value set into a list box; (7) one word in common
+  with the job silenced the question about a press Voxling cannot place: the job has to name the control; (8) a plain "click
+  this?" could stand in for the gate's own delete question: the gate's is asked now, and a plain yes covers nothing.
+  The rest: (9) emptying a page's field did nothing and said done; (10) fields named for a secret were listed; (11) a scroll
+  over a part that scrolls by itself moved the whole page (and `web.scroll`'s wheel could be turned over an unnamed one);
+  (12) at the end of a job the page reader was closed before the mouse button was let go.
+  Found while testing it: the two instruction texts that name `web.press` and `web.type` only while they are switched on
+  were chosen when their module was first loaded, so one test passed or failed by the order of the test files.
+  `web_act.switch` now tells them (`say_press`), as it told `web.pick` already.
 - **First real runs (30 Dec 2026, on 0.6.9 as released; run by the main session).** Opening the page's menu and switching a
   tab passed in 12 to 16 seconds each with one press through the browser's accessibility. About half of that was the screen
   model choosing, a third the look at the end, under two seconds the press; the quick press was not taken in either. The job
