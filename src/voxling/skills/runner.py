@@ -45,7 +45,7 @@ from typing import Any, Awaitable, Callable
 
 from ..core import addresses, save_place
 from ..core.text import N_, fmt, join
-from . import chart_wishes, one_each
+from . import chart_wishes, deck_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 from .counted import (EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, names_one_file, one_or_each, rest_of_sentence,
                       spread)
@@ -57,7 +57,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_797  # bytes of skill catalogue in a prompt (room for office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET = 7_808  # bytes of skill catalogue in a prompt (room for images.generate's for_deck, office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 SEVERAL_IN_ONE = N_("This would put several of them in one document, and you asked for one each.")  # tr: why a step did not work
@@ -1706,6 +1706,13 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
+        if name in ("office.ppt_new", "office.ppt_update", "images.generate") and isinstance(args, dict) \
+                and ("for_deck" if name == "images.generate" else "image_layout") in ((skill.params or {}).get("properties") or {}):
+            # "The text inside the picture", "the picture takes the whole slide": the user's own words choose how
+            # a deck's pictures and words go together (30 Dec 2026: they were said and never reached the skill).
+            args, put = deck_wishes.settle(name, args, self.lines or (getattr(drafts, "request", "") or "",))
+            if put:
+                log.info("%s: %s, as the user's words ask", name, put)
         same = False  # "the same event": its day and time are the ones of the event made last
         if name == "office.calendar_event" and isinstance(args, dict):
             from .calendar_check import same_event

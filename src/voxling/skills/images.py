@@ -6,6 +6,7 @@ import base64
 import binascii
 import io
 import json
+import logging
 import ntpath
 import os
 import tempfile
@@ -34,6 +35,8 @@ from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .files import Refused, _check_name, _deny_write, _fail, _resolve
 
 
+log = logging.getLogger("voxling.skills.images")
+
 _MODELS = {"gemini": "gemini-nano-banana-3", "openai": "gpt-image-2.6-flare"}
 _LABELS = {"gemini": "Google Gemini", "openai": "OpenAI"}
 _SIZES = {"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536",
@@ -54,8 +57,22 @@ _PRIVATE_SAVE = N_("This conversation is private, so Voxling saves a picture onl
 
 _FOLDER_LOCK = threading.Lock()
 MAX_IMAGES = 5  # one approval covers up to this many images
-# With a Voxling key the images of one approval take turns (``_in_turn``); with a key of one's own all are made at once.
-AT_ONCE = 2
+# All the images of one approval are asked for at the same moment, so five take about as long as one. With a Voxling
+# key they start together too (30 Dec 2026: two at a time took 42 s for five), and take turns only when the service
+# says it has no room for more just now (``_in_turn``): a refusal of that kind counts nothing, and the picture is
+# made by one of those still at work.
+AT_ONCE = MAX_IMAGES
+# What the image service is told about pictures made for slides, after the description (never shown as the user's
+# words). A model's own letters are often wrong, Arabic most of all, so no picture carries any: on a poster slide
+# Voxling draws the slide's words into the picture itself (``skills.poster``), where the picture is calm.
+_FOR_DECK = {
+    "poster": (" Compose it as a full-frame poster background with no text at all: no letters, words, numbers, "
+               "captions, signs, logos or watermarks anywhere. Keep one side of the frame and the bottom calm and "
+               "uncluttered (plain, soft, low detail), with the main subject off to the other side."),
+    "full": (" Compose it as a full-frame slide background with no text at all: no letters, words, numbers, "
+             "captions, logos or watermarks anywhere, and no busy detail across the whole frame."),
+    "beside": "",
+}
 WAITS_S = (2.0, 4.0, 8.0, 15.0)  # before the same image is asked for again, when Voxling's service was busy with other work
 START_WITHIN_S = 240.0  # no image is begun later than this: those that are saved have to be reported in time
 
@@ -439,16 +456,27 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(exc.message)
     except OSError:
         return _fail(_SAVE_ERROR)
-    ratio = args.get("aspect_ratio") or "1:1"
-    async def one(prompt: str, path: Path) -> tuple[int, int]:
-        encoded = await _request(prompt, ratio, plan.provider, key)
-        return await asyncio.to_thread(_save, encoded, plan, ctx, path)
+    deck = str(args.get("for_deck") or "")
+    ratio = args.get("aspect_ratio") or ("16:9" if deck else "1:1")  # a slide's shape, for pictures made for slides
+    took: list[float] = []
 
+    async def one(prompt: str, path: Path) -> tuple[int, int]:
+        began = time.perf_counter()
+        encoded = await _request(prompt + _FOR_DECK.get(deck, ""), ratio, plan.provider, key)
+        size = await asyncio.to_thread(_save, encoded, plan, ctx, path)
+        took.append(time.perf_counter() - began)
+        return size
+
+    started = time.perf_counter()
     if service.is_voxling_key(key):
         results = await _in_turn([partial(one, p, d) for p, d in zip(plan.prompts, plan.destinations)])
     else:  # all at once: five images take about as long as one
         results = await asyncio.gather(*(one(p, d) for p, d in zip(plan.prompts, plan.destinations)),
                                        return_exceptions=True)
+    elapsed = time.perf_counter() - started
+    log.info("images.generate: %d of %d picture(s) in %.1f s, all asked for at once (the slowest one took %.1f s, "
+             "one after another they would have taken %.1f s)", len(took), len(plan.prompts), elapsed,
+             max(took, default=0.0), sum(took))
     saved: list[str] = []
     sizes: list[tuple[int, int]] = []
     problems: list[str] = []
@@ -468,7 +496,9 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(problems[0] if problems else _NO_IMAGE)
     label = plan.label
     data = {"path": saved[0], "paths": saved, "provider": plan.provider, "model": _MODELS[plan.provider],
-            "width": sizes[0][0], "height": sizes[0][1]}
+            "width": sizes[0][0], "height": sizes[0][1], "seconds": round(elapsed, 1)}
+    if deck:
+        data["for_deck"] = deck
     if label == branding.PUBLIC_NAME:
         del data["provider"], data["model"]
     if args.get("open_in") == "paint":
@@ -480,13 +510,28 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             data["opened"] = False
     if len(plan.prompts) == 1:
         return await asyncio.to_thread(
-            _verified, SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".', data),
-            saved, sizes, 1)
+            _verified, SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".'
+                                   + _next_for_deck(deck), data), saved, sizes, 1)
     summary = f"Generated {len(saved)} of {len(plan.prompts)} images with {label}. Their paths are in data.paths, in order."
     if problems:
         data["failed"] = len(problems)
         summary += f" {len(problems)} failed: {problems[0]}"
+    summary += _next_for_deck(deck)
     return await asyncio.to_thread(_verified, SkillResult(True, summary, data), saved, sizes, len(plan.prompts))
+
+
+def _next_for_deck(deck: str) -> str:
+    """What to do with pictures made for slides: said with the result, so the deck is made the way it was asked."""
+    if deck == "poster":
+        return (' They carry no words. Now make the deck in ONE office.ppt_new call with "image_layout":"poster" '
+                "and each slide's title and bullets: Voxling draws those words into the pictures. They are saved "
+                "in Voxling's folder; do not ask where.")
+    if deck == "full":
+        return (' Now make the deck in ONE office.ppt_new call with "image_layout":"full". They are saved in '
+                "Voxling's folder; do not ask where.")
+    if deck:
+        return " Now make the deck in ONE office.ppt_new call. They are saved in Voxling's folder; do not ask where."
+    return ""
 
 
 _RATIOS = {"1:1": 1.0, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}
@@ -507,6 +552,19 @@ def _normalize(args: dict[str, Any]) -> dict[str, Any]:
     for alias in ("ratio", "size", "aspect"):
         if alias in args and "aspect_ratio" not in args:
             args["aspect_ratio"] = args.pop(alias)
+    for alias in ("deck", "for_slides", "slides", "deck_layout", "image_layout", "for_presentation"):
+        if alias in args and "for_deck" not in args:
+            args["for_deck"] = args.pop(alias)
+    if "for_deck" in args:
+        said = args["for_deck"]
+        words = " ".join("".join(c if c.isalpha() else " " for c in str(said).lower()).split())
+        layout = {"poster": "poster", "text in picture": "poster", "text in image": "poster", "full": "full",
+                  "fullscreen": "full", "full screen": "full", "background": "full", "cover": "full",
+                  "beside": "beside", "auto": "beside", "true": "beside", "yes": "beside", "side": "beside"}.get(words)
+        if said is False or said in ("", None) or words in ("false", "no", "none"):
+            args.pop("for_deck")
+        else:
+            args["for_deck"] = layout or "beside"
     ratio = str(args.get("aspect_ratio") or "")
     if ratio and ratio not in _RATIOS:
         try:
@@ -523,7 +581,8 @@ _SKILL = FunctionSkill(
     "images.generate",
     "Generate images from text descriptions with a saved Gemini or OpenAI API key and save them as PNG files. "
     "For several images (a deck with a picture per slide) pass prompts, one description each, in ONE call: "
-    "they are made at the same time with one approval. data.paths lists the saved files in order.",
+    "they are made at the same time with one approval. data.paths lists the saved files in order. Pictures for "
+    "the slides of a presentation: also pass for_deck.",
     {"type": "object", "properties": {
         "prompt": {"type": "string", "minLength": 1, "maxLength": 6000,
                    "description": "Describe one image. Use prompts for several different images."},
@@ -537,6 +596,13 @@ _SKILL = FunctionSkill(
         "path": {"type": "string", "minLength": 1, "maxLength": 1024,
                  "description": "Existing folder or new .png path, only where the user said. Default: the user's save folder."},
         "aspect_ratio": {"type": "string", "enum": list(_SIZES), "description": "Default: 1:1 (square). 16:9 suits slides."},
+        "for_deck": {"type": "string", "enum": list(_FOR_DECK),
+                     "description": "Set it when the pictures are made only to go onto the slides of a presentation: "
+                                    "the image_layout the deck will have. poster: the slide's words will be drawn "
+                                    "into the picture by office.ppt_new (\"text inside the picture\"), so describe "
+                                    "the scene only, never words to write. full: the picture fills the slide behind "
+                                    "the text. beside: next to the text. The pictures are then slide-shaped and "
+                                    "saved in Voxling's folder without asking where; leave path out."},
         "open_in": {"type": "string", "enum": ["none", "paint"],
                     "description": "paint: open the (first) picture in Paint, for 'draw it in Paint' requests."},
     }, "additionalProperties": False},

@@ -11,6 +11,18 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Presentation pictures with the text inside them.** Ask for slides where "the picture
+  takes the whole slide and the text is part of the picture", in English, Arabic,
+  Spanish, French or Dutch, and that is what you get: each picture covers its slide and
+  carries that slide's title and points, drawn into the picture by Voxling itself so every
+  word is spelled as written, Arabic joined and right to left. Before, the text was put in
+  text boxes over the picture. You can also ask for a full picture behind the slide's
+  text, or a picture beside it; without a word about it, nothing changes. Pictures made
+  only for the slides are saved in Voxling's folder without the question where to save
+  them, and five pictures are now made at the same time instead of two by two.
+
 ## [0.6.7] - 2026-12-28
 
 ### Changed
