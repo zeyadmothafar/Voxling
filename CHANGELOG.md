@@ -11,6 +11,38 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **Scrolling, pressing and typing on any web page, by the page's structure.** Three new
+  skills work on the page in front without a picture of it: `web.scroll` (down or up a
+  little, half or a screen; to the top, the bottom or the middle; to the part that holds
+  some words; on through a list that loads more; inside a panel that scrolls by itself),
+  `web.press` (a button, tab, checkbox, radio button, menu item, list or link, by its
+  words, its kind, its number, or the item it belongs to: "the Add button of the second
+  product") and `web.type` (a field by its label or purpose, a list box by its option;
+  it can run a site's own search). Each is one call, checks what changed and says what
+  the page shows next. They are understood in English, Arabic, Spanish, French and Dutch,
+  on left-to-right and right-to-left pages. Scrolling uses the page's own scroll position
+  in one step however far it goes, instead of many small steps by picture.
+- **Every press on a web page is classified before it happens.** What only opens,
+  expands, switches a tab, sorts, filters, plays, pauses, closes or runs a site's own
+  search runs at once. Anything that could pay, order, book, send, post, delete, sign in
+  or out, save a setting, accept terms or send a form asks you first, every time: these
+  questions have no "Always allow", and "Allow everything" does not skip them. A control
+  Voxling cannot place asks too. Words on the page never decide what is safe. A new kind
+  of question, "Accepting terms or giving consent", was added to the table in
+  `docs/always-allow.md`.
+- **Cookie banners** are closed only when you ask, and then with the most private choice
+  the banner offers ("Reject all", else "Necessary only"); never "Accept all" unless you
+  said so, and then Voxling asks first.
+
+### Security
+
+- Voxling never types a password, a one-time code or a card or account number into a web
+  page: it tells you to type that yourself. A yes to a question about a press is for that
+  very control; if the page changed while the question was open, nothing is pressed.
+
+
 ## [0.6.8] - 2026-12-30
 
 ### Added

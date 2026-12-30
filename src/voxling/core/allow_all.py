@@ -587,6 +587,7 @@ def command_category(command: str) -> str:
 
 # Skills that leave the PC with data or cost money, by name (their risk kind alone does not say).
 _MONEY_SKILLS = ("images.",)  # image generation uses paid API credit
+_WEB_STEPS = frozenset({"web.press", "web.type"})  # a press or a typed form on a web page
 # Network questions that are only about this PC: radios off, a page on this PC or the local network.
 _LOCAL_NETWORK_SKILLS = frozenset({"system.wifi", "system.bluetooth", "web.open"})
 _SEND_FIELDS = ("body", "text", "message", "content", "subject", "comment", "description", "note", "notes")
@@ -689,6 +690,12 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
     ``ToolFacts`` (``voxling.connections.policy``) when the skill is one."""
     name = str(name or "")
     kind = str(kind or "")
+    if name in _WEB_STEPS:
+        # A press or a sent form on a web page that asks (skills.web_safe): its class says the area, and every such
+        # class has one, so Allow everything never skips its question. A plan that names none is unclear.
+        plan = args.get("_plan") if isinstance(args, dict) else None
+        area = str(plan.get("area") or "") if isinstance(plan, dict) else ""
+        return area if area in PROTECTED else UNCLEAR
     if facts is not None:
         from ..connections.policy import classify
 

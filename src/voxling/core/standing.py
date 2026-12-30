@@ -136,12 +136,15 @@ LOCAL_NETWORK = _sensitive("local_network", N_("Opening an address on this PC or
                            "themselves.")
 ASK_FIRST = _sensitive("ask_first", N_("Apps you set to \"Ask first\""),  # tr: a kind of step Voxling always asks about; "Ask first" is a choice in Settings > Apps
                        "Settings > Apps \"Ask first\": the user's own rule.")
+AGREE = _sensitive("agree", N_("Accepting terms or giving consent"),  # tr: a kind of step Voxling always asks about
+                   "A button on a web page that accepts terms or conditions or gives consent, cookies included "
+                   "(web.press).")
 UNCLEAR = _sensitive("unclear", N_("Steps Voxling cannot place"),  # tr: a kind of step Voxling always asks about
                      "A question no code gave a kind, or a risk check that failed.")
 
 KINDS: dict[str, Kind] = {k.id: k for k in (
     IMAGES, VIDEO, SEND, DELETE, OVERWRITE, PAY, SETTINGS, SECRETS, INSTALL, RUN, QUIT, SCREEN, CONNECTED,
-    LOCAL_NETWORK, ASK_FIRST, UNCLEAR)}
+    LOCAL_NETWORK, ASK_FIRST, AGREE, UNCLEAR)}
 ALLOWABLE: tuple[Kind, ...] = tuple(k for k in KINDS.values() if k.always)
 
 # A risk kind (``skills.base.Risk.kind``) that says by itself which permission kind a question is. "files", "system"

@@ -30,7 +30,9 @@ async def _skill_call(h, call_id, skill):
 # bytes before the topics moved out; keep it from creeping back.
 # + 410 on 30 Dec 2026: web.pick's line in the catalogue (64) and the rule that a thing on a web page is picked by
 # the page's structure, never clicked by picture (346, tests/test_web_navigation.py).
-LIVE_INSTRUCTION_BUDGET = 25_200 + 410
+# + 254 on 30 Dec 2026: the lines of web.scroll, web.press and web.type in the catalogue (190) and their place in
+# the rule about web pages (64, tests/test_web_act.py).
+LIVE_INSTRUCTION_BUDGET = 25_200 + 410 + 254
 
 
 def _instruction() -> str:

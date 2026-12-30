@@ -622,9 +622,9 @@ def test_pick_presses_only_what_moves_about_the_page(monkeypatch):
     assert more.ok and browser.pressed == [("Show more results", "invoke")]
     tab = run("web.pick", {"action": "press", "text": "Reviews"}, ctx())
     assert tab.ok and browser.pressed[-1] == ("Reviews", "select")
-    for words in ("Buy now", "Sign in"):  # these change something: left to the on-screen worker and its questions
+    for words in ("Buy now", "Sign in"):  # these change something: left to web.press, which asks first
         no = run("web.pick", {"action": "press", "text": words}, ctx())
-        assert not no.ok and no.error == web_go.NOT_BY_STRUCTURE and "screen_job" in no.summary
+        assert not no.ok and no.error == web_go.NOT_BY_STRUCTURE and "web.press" in no.summary
     missing = run("web.pick", {"action": "press", "text": "Load the archive"}, ctx())
     assert not missing.ok and missing.error == web_go.NO_SUCH_CONTROL and "Nothing was clicked" in missing.summary
     assert len(browser.pressed) == 2 and browser.launched == []
@@ -1103,9 +1103,9 @@ def test_the_model_is_steered_to_these_skills_and_away_from_clicking_by_picture(
     listing = catalogue(registry)
     assert "web.pick(which?, action?, …): Open a thing on the web page…" in listing.splitlines()
     live = system_instruction("background", "en", listing)
-    assert topics.ON_A_PAGE in live and "never clicked with act or a screen job" in topics.ON_A_PAGE
+    assert topics.ON_A_PAGE in live and "never clicked, typed or scrolled with act or a screen job" in topics.ON_A_PAGE
     assert "web.pick" in topics.ON_A_PAGE and 'open \\"first\\" or \\"latest\\"'.replace("\\", "") in topics.ON_A_PAGE
-    assert len(topics.ON_A_PAGE.encode()) <= 350  # the live instruction is re-read on every reply: keep it short
+    assert len(topics.ON_A_PAGE.encode()) <= 414  # re-read on every reply: keep it short (346, + 64 for part 2)
     assert "A thing ON a web page is chosen by the page's structure, never by a click" in prompt._SKILLS
     summary = registry["web.pick"].summary
     assert "never by a click" in summary and "not act click" in summary

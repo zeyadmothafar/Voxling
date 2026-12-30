@@ -50,7 +50,10 @@ question that has no kind.
 | `connected` | Changing something in a connected app | Never | A connected app's tool that changes something in the user's account there. |
 | `local_network` | Opening an address on this PC or your network | Never | A page on this PC or the local network (a router); a formula that reaches a web address by itself. |
 | `ask_first` | Apps you set to "Ask first" | Never | Settings > Apps "Ask first": the user's own rule. |
+| `agree` | Accepting terms or giving consent | Never | A button on a web page that accepts terms or conditions or gives consent, cookies included (`web.press`). |
 | `unclear` | Steps Voxling cannot place | Never | A question no code gave a kind, a risk check that failed, a kind name nobody defined. |
+
+A press or a sent form on a web page (`web.press`, `web.type`) is classified before it happens (`skills/web_safe.py`). What only opens, expands, switches a tab, sorts, filters, plays, closes or runs a site's own search does not ask. Everything else asks with the kind of what it could do: `pay` (pay, order, book, add to a basket), `send` (send, post, share, a form), `delete`, `settings` (sign in or out, an account, a saved setting), `install` (a download), `agree`, and `unclear` for a control Voxling cannot place. None of these can be allowed for good, and "Allow everything" does not skip them.
 
 Steps Voxling refuses outright ("deny") are not questions and are never run, with or without a permission.
 

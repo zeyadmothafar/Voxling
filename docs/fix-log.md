@@ -13,6 +13,60 @@ updated.
 
 ---
 
+## 2026-12-30: Scrolling, clicking and typing on a web page went through pictures and was slow
+Status: Fixed, on the branch `claude/web-navigation-0df22f`, not merged yet. Tested with made-up pages standing in for the browser
+(no real browser, pointer or keyboard). Not tried on a real page: `scripts/real_checks/web_navigation.py` has four new parts for that
+(`--only scroll,section,press,type`) and was not run. No time on a real page was measured.
+
+**Seen.** After version 0.6.8 a thing a page links to is opened by the page's structure. Everything else on a page still went to the
+on-screen worker, which works from pictures: scrolling, a real button, a tab, a checkbox, a field. Earlier entries have the numbers:
+a scroll that took 53 s over six replies that only scrolled, a search down a page that took 14 replies and found nothing, and a browser
+that moved 40 to 80 px when 500 px were asked. The owner asked for any website to be browsed, scrolled and clicked fast and reliably.
+
+**Why.** There was no skill for it. The pieces existed: the browser gives the whole page as a tree of named controls, in view or not
+(`UIAElements.page_items`), controls can be invoked, toggled, selected and expanded without the pointer, and the page's own scroll
+position can be set in one call. Nothing put them together, and nothing said which presses are harmless.
+
+**Changed.**
+- `web.scroll` (new, `skills/web_act.py`): one call per scroll, however far. Down or up a little (a third of a screen), half, a screen
+  or several; to the top, bottom or middle; to the part that holds some words (a heading first, else the shortest line with all of
+  them, numbers included); `keep_going` on a list that loads more (three times by default, ten at most, 20 s at most; it says how often
+  the list loaded more and whether it stopped); `panel` for a part of the page that scrolls by itself. Means, in order: the page's own
+  Scroll pattern (`UIAElements.page_scroll`, new), else Page Down, Page Up, End or Home posted to that browser window only (never
+  while a field has the focus), else wheel messages posted to it. Afterwards the place is read again: "from 0% to 22%", "already at
+  the bottom", or, where the page gives no place, whether what is in view changed. The result names what is in view now.
+- `web.press` (new): finds a control of the page by its words (also across the five languages: "بحث" finds "Search"), its kind, its
+  number, or the item it belongs to (part 1's cards; where a page's items cannot be told, the controls and the lines near them
+  decide). Uses the control's own action (invoke, toggle, select, expand); a click at its centre, posted to the browser window only,
+  when it has none. Then the page is read until something changed (2.3 s at most): its address, its title, the control's state, a box
+  that opened or closed, what the page lists. When nothing did, the result is a failure that says so.
+- `web.type` (new): a field by its label or purpose, text put in through the field's own value and read back (typed as characters
+  posted to the browser window where a field takes only typing); a list box by its option; `submit` sends it with Enter in that very
+  field, or the search box's own button.
+- The classification (new, `skills/web_safe.py`): one table of twenty classes. Twelve are harmless and run at once: open, expand, tab,
+  sort, filter, media, close, banner (a refusal on a cookie banner), menu, page, search, fill. Eight ask first, each with a kind from
+  `core/standing.py` that can never be allowed for good, and with an area "Allow everything" never skips: pay, send, form, delete,
+  account, terms, download, unknown. A control with no words, or with words nothing knows, is unknown. A harmless word beside a
+  sensitive thing is not harmless ("Close account"), and on a checkout or sign-in page even "Next" and "Search" ask. A link is a
+  page being opened unless its address names an action (log out, delete, add to cart) or a program file.
+- The page is read and the control found before any question (the skill's prepare step), so the question names the control and the
+  site. After a yes the page is read again: the control must have the same words, the same class, the same number of its kind and
+  the same line before it, or nothing is pressed.
+- One new permission kind, `agree` ("Accepting terms or giving consent"), sensitive, in `docs/always-allow.md`.
+- Cookie banners: `web.press` with `cookies: "reject"` works only when the user's request speaks of the banner, and presses the most
+  private choice the banner shows; "accept" needs the user's own accept word and still asks.
+- Never typed: a password, a one-time code, a card or account number, whether the field's name, its id or the text itself says so.
+- The voice's rule about web pages grew by 64 bytes and the skill catalogue by 190 (three lines); the job worker's rule by 511
+  characters. `web.pick`'s old limited "press" now points to `web.press`.
+- `scripts/real_checks/web_navigation.py`: four new parts (scroll one screen, to the bottom and back to the top; scroll to a named
+  section; press one control that only opens or closes a part of the page; type into a site's own search box and run it), each timed.
+  The script classifies every press itself and refuses, and stops at, any that is not harmless; it refuses every link, every click,
+  and any text but its own search words into any field but a search box; what it posts goes to its own window only.
+
+**Not covered.** A page drawn as one picture (a map, a canvas app, a game), a frame the browser does not expose, a control with no
+name the browser gives, drag and drop, hovering, file upload, and sign-in pages stay with the on-screen worker or the user; the result
+says so. Firefox was not tried.
+
 ## 2026-12-30: Voxling asked four times for steps that changed nothing
 Status: Fixed and merged, in version 0.6.8. An independent review of the first version found eight faults (one serious: some lines that meant no were taken as a yes to a sensitive question); all eight are fixed and tested. Tested with stand-ins for the skills, the voice, the microphone and the windows; not tried in a real conversation with a real microphone.
 

@@ -667,8 +667,8 @@ def _do_press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         moves = role in ("tab", "menuitem") or bool(_MOVES.match(label))
         if _CHANGES.search(label) or not moves:
             return _fail(f'Not pressed: "{name[:60]}" is a {role} that may change something (buy, send, sign in, '
-                         "save), and this skill presses only what moves about the page (more, next, a tab, a menu). "
-                         "Use screen_job for it: it asks the user where a question is due.", NOT_BY_STRUCTURE,
+                         "save), and this action presses only what moves about the page (more, next, a tab, a menu). "
+                         "Call web.press for it: it asks the user first where a question is due.", NOT_BY_STRUCTURE,
                          {"control": name[:120], "role": role}, read_only=False)
         done = uia.act(item, "expand" if "expand" in getattr(item, "actions", ()) and "invoke" not in
                        getattr(item, "actions", ("invoke",)) else ("select" if role == "tab" else "invoke"))

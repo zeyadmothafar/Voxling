@@ -108,10 +108,10 @@ NO_GUESSED_ADDRESSES = (
 # 30 Dec 2026: "open the first video" was clicked by picture and hit the browser's own tab; before that a search
 # opened the advert above the results.
 ON_A_PAGE = (
-    "- Something ON a web page (a result, the first, third or latest video, a story, a link, the next page) is never "
-    "clicked with act or a screen job: a frame cannot tell it from an advert or a browser tab. Call web.pick (which: "
-    "the user's words); to find and open it, one web.search with open \"first\" or \"latest\"; then "
-    "web.video_summary with no url.")
+    "- Something ON a web page is never clicked, typed or scrolled with act or a screen job: a frame cannot tell it "
+    "from an advert or a browser tab. A result, video, story, link or the next page: web.pick (which: the user's "
+    "words); to find and open it, one web.search with open \"first\" or \"latest\"; then web.video_summary with "
+    "no url. To scroll: web.scroll. A button, tab or checkbox: web.press. A field: web.type.")
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "

@@ -1,0 +1,1648 @@
+"""Scrolling, pressing and typing on a web page by the page's structure: ``web.scroll``, ``web.press``, ``web.type``.
+
+``web.pick`` opens what a page links to. These three do the rest of what a person does on a page, without a picture
+of it and without a model stepping through it:
+
+* **web.scroll** moves the page in ONE step however far it goes: a little, half a screen, a screen, to the top, the
+  bottom or the middle, to the part that holds some words, on through a list that loads more, or inside a panel of
+  the page that scrolls by itself. It uses the quickest dependable way the browser gives: the page's own Scroll
+  pattern (``UIAElements.page_scroll``: one call, any distance), else Page Down, End and Home posted to that browser
+  window only, else wheel messages posted to it. It then checks that the place really changed (or says the page is
+  at its end) and says what is in view now, so the next step needs no picture.
+* **web.press** presses a control of the page: a button, tab, checkbox, radio, menu item, list box or link, found by
+  its words, its kind, its number among those that fit, or the item it belongs to ("the Add button of the second
+  product"). The control's own action is used (invoke, toggle, select, expand); a click at its centre, posted to the
+  browser window only, where it has none. Afterwards the page is read again: its address, its title, the control's
+  state, a box that opened or closed, what it lists. When none of that changed, the answer says so.
+* **web.type** puts text into a field found by its label or purpose, or chooses an option of a list box, and sends
+  it when asked.
+
+Only the web page is ever read (``page_only``): the browser's own tabs, toolbar and bookmarks are not among the
+things these skills can find, so they can never be pressed by them.
+
+Safety: every press and every sent form is given a class before it happens (``web_safe``). The page is read and
+the control found in the skill's ``prepare`` step, so the question, where one is due, names the control. After a
+yes the page is read once more, and a control that is no longer the same one, or no longer of the same class, is
+not pressed. Passwords, codes and card numbers are never typed.
+
+What cannot be done from structure is said in the result, with the hand-over to ``screen_job``: a page drawn as
+one picture, a frame the browser does not expose, a sign-in wall.
+"""
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import hashlib
+import logging
+import math
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from voxling.core import allow_all
+from voxling.core.text import N_, fmt
+
+from . import app_rules, web_links, web_page, web_read, web_safe
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .web_page import _label
+
+log = logging.getLogger("voxling.skills.web_act")
+
+PLAN = "_plan"  # in prepared arguments: what was found on the page before any question (plain values)
+SCREEN = 0.9  # of the page's height: one "page" of scrolling keeps a little of what was in view
+AMOUNTS = {"little": 0.33, "half": 0.5, "page": SCREEN}
+MOVED = 0.05  # percent of the way: less than this is "did not move"
+LOAD_WAIT_S = 1.6  # how long a list may take to load more once its end is reached
+ROUNDS_MAX = 10  # "keep going": the most ends of a list reached in one call
+FIND_ROUNDS = 8  # "to the part about X" on a page that loads as it goes: the most loads looked through
+BOUND_S = 20.0  # no scroll call works longer than this
+CHANGE_WAITS = (0.12, 0.25, 0.4, 0.6, 0.9)  # looks at the page after a press, until something changed (2.3 s)
+SUBMIT_WAITS = (0.25, 0.4, 0.6, 0.9, 1.2, 1.5)  # ... and after a form was sent (4.9 s)
+IN_VIEW = 8  # things named in "in view now"
+OF_REACH = 30  # "the Add button of the one about tea": how many things of the page may stand between the two
+
+NOTHING_CHANGED = N_("Voxling pressed it, but nothing on the page changed.")  # tr: why a step did not work
+NO_SCROLL = N_("Voxling could not scroll this page.")  # tr: why a step did not work
+NO_PANEL = N_("Voxling found no such scrolling part on the page.")  # tr: why a step did not work
+NO_FIELD = N_("Voxling found no such field on the page.")  # tr: why a step did not work
+NOT_TYPED = N_("Voxling could not put the text into that field.")  # tr: why a step did not work
+SECRET = N_("Voxling does not type passwords, codes or card numbers. Please type that yourself.")  # tr: why a step was not done
+BANNER_ONLY_ASKED = N_("Voxling closes a cookie banner only when you ask it to.")  # tr: why a step was not done
+NO_REFUSAL = N_("Voxling found no cookie banner with a choice to refuse.")  # tr: why a step did not work
+PAGE_CHANGED = N_("The page changed while Voxling waited, so nothing was pressed.")  # tr: why a step was not done
+DISABLED = N_("That control cannot be used on the page right now.")  # tr: why a step did not work
+NEEDS_YES = N_("Voxling does not do that.")
+
+PRESS_ROLES = ("button", "tab", "checkbox", "radio", "menuitem", "link", "combobox", "row")
+FIELD_ROLES = ("field", "combobox", "slider")
+KIND_ROLES: dict[str, tuple[str, ...]] = {
+    "button": ("button",), "tab": ("tab",), "checkbox": ("checkbox",), "radio": ("radio",), "menuitem": ("menuitem",),
+    "link": ("link",), "option": ("row", "radio", "menuitem"), "list": ("combobox",)}
+
+
+# =========================================================================== the machine
+
+
+class Hands:
+    """Everything these skills read from and do to the real browser window, in one place: tests put a made-up page
+    here. Nothing in it uses the real pointer or the real keyboard: a click and a key are window messages posted to
+    the browser's own window, which no other window gets."""
+
+    def __init__(self) -> None:
+        self._uia: Any = None
+
+    @property
+    def uia(self) -> Any:
+        if self._uia is None:
+            self._uia = web_read.UIA()
+        return self._uia
+
+    def close(self) -> None:
+        if self._uia is not None:
+            try:
+                self._uia.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._uia = None
+
+    def window(self) -> tuple[int, str, str] | None:
+        """(hwnd, app, title) of the browser window in front; None when there is none."""
+        windows = web_links._browser_windows()
+        if not windows:
+            return None
+        w, app = windows[0]
+        return int(getattr(w, "hwnd", 0) or 0), app, str(getattr(w, "title", "") or "")
+
+    def read(self, hwnd: int) -> Any:
+        return self.uia.page_items(hwnd, page_only=True)
+
+    def links(self, hwnd: int) -> list[tuple]:
+        return list((self.uia.document_links(hwnd, 2000) or {}).get("links") or [])
+
+    def cards(self) -> list[Any]:
+        from . import web_go
+
+        return web_go.page_cards(web_go.read_page({}))
+
+    def headings(self, hwnd: int) -> list[tuple[str, int]]:
+        return list(self.uia.document_headings(hwnd) or [])
+
+    def to_heading(self, hwnd: int, text: str) -> bool:
+        return bool(self.uia.scroll_to_heading(hwnd, text))
+
+    def scroll(self, hwnd: int, percent: float | None = None, pages: float = 0.0) -> dict[str, Any]:
+        return dict(self.uia.page_scroll(hwnd, percent, pages) or {})
+
+    def panel(self, item: Any, percent: float | None = None) -> tuple[float, float] | None:
+        return self.uia.scroll_percent(item, percent)
+
+    def show(self, item: Any) -> bool:
+        return bool(getattr(self.uia.act(item, "scroll"), "ok", False))
+
+    def act(self, item: Any, action: str, text: str = "") -> Any:
+        return self.uia.act(item, action, text)
+
+    def state(self, item: Any) -> str:
+        return str(self.uia.switched(item) or "")
+
+    def patterns(self, item: Any) -> list[str]:
+        return list(self.uia.patterns(item) or [])
+
+    def parents(self, item: Any) -> list[tuple[str, str]]:
+        return list(self.uia.parents(item, 6) or [])
+
+    def value(self, item: Any) -> str | None:
+        return self.uia.value_of(item)
+
+    def has_focus(self, item: Any) -> bool | None:
+        return self.uia.has_focus(item)
+
+    def focus_role(self, hwnd: int) -> str:
+        """The role of what has the keyboard focus in that window ("" when it cannot be told)."""
+        try:
+            found = self.uia.focused_element(None, hwnd)
+        except Exception:  # noqa: BLE001
+            return ""
+        return str(getattr(found, "role", "") or "")
+
+    def click(self, hwnd: int, x: int, y: int) -> bool:
+        from . import webmail
+
+        return bool(webmail._post_click_windows(hwnd, int(x), int(y)))
+
+    def keys(self, hwnd: int, key: str, times: int = 1) -> bool:
+        """Page Down, Page Up, End, Home or Enter, posted to the browser window: no real keyboard."""
+        from . import webmail
+
+        vk, extended = {"pagedown": (0x22, True), "pageup": (0x21, True), "end": (0x23, True), "home": (0x24, True),
+                        "enter": (0x0D, False)}[key]
+        messages = []
+        for _ in range(max(1, min(int(times), 30))):
+            messages += [(webmail.WM_KEYDOWN, vk, webmail._key_lparam(vk, False, extended=extended)),
+                         (webmail.WM_KEYUP, vk, webmail._key_lparam(vk, True, extended=extended))]
+        return bool(webmail._post_keys_windows(hwnd, messages, ()))
+
+    def wheel(self, hwnd: int, x: int, y: int, notches: int) -> bool:
+        """Wheel notches (negative: down) posted to the browser window at a place on its page: the real pointer
+        does not move and no other window gets them."""
+        if sys.platform != "win32" or not notches:
+            return False
+        from . import webmail
+
+        u = webmail._user32()
+        step = 120 if notches > 0 else -120
+        lparam = ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
+        sent = True
+        for _ in range(min(abs(int(notches)), 60)):
+            sent = bool(u.PostMessageW(hwnd, 0x020A, (step & 0xFFFF) << 16, lparam)) and sent
+            time.sleep(0.01)
+        return sent
+
+    def write(self, hwnd: int, text: str, over: bool) -> bool:
+        """Type ``text`` into the field that has the focus in that window, as characters posted to the window
+        (``over``: what it holds is selected first, so the text takes its place)."""
+        from . import webmail
+
+        if over:
+            if not webmail._post_ctrl_key_windows(hwnd, "a"):
+                return False
+            time.sleep(0.12)
+        data = text.encode("utf-16-le")
+        chars = [(0x0102, int.from_bytes(data[i:i + 2], "little"), 1) for i in range(0, len(data), 2)]
+        return bool(chars) and bool(webmail._post_keys_windows(hwnd, chars, ()))
+
+
+HANDS: Callable[[], Any] = Hands
+SLEEP: Callable[[float], None] = time.sleep
+CLOCK: Callable[[], float] = time.monotonic
+
+
+# =========================================================================== reading the page
+
+
+@dataclass
+class Live:
+    """The page in front, as it was just read."""
+
+    hwnd: int = 0
+    app: str = ""
+    title: str = ""
+    url: str = ""
+    items: list[Any] = field(default_factory=list)
+    off: set[int] = field(default_factory=set)
+    scrollers: list[Any] = field(default_factory=list)
+    view: tuple[int, int, int, int] = (0, 0, 0, 0)
+    error: str = ""
+
+    def shown(self, item: Any, box: tuple[int, int, int, int] | None = None) -> bool:
+        """Is this item in view now (inside ``box``, or the page's own box)?"""
+        if getattr(item, "n", 0) in self.off:
+            return False
+        x, y, w, h = getattr(item, "screen_rect", (0, 0, 0, 0))
+        if w <= 0 or h <= 0:
+            return False
+        vx, vy, vw, vh = box or self.view
+        if vw <= 0 or vh <= 0:
+            return True
+        return x < vx + vw and x + w > vx and y < vy + vh and y + h > vy
+
+    @property
+    def site(self) -> str:
+        host = (urlsplit(self.url).hostname or "").removeprefix("www.")
+        return host or "this page"
+
+
+def _read(hands: Any, win: tuple[int, str, str] | None = None) -> Live:
+    win = win or hands.window()
+    if win is None:
+        return Live(error=web_links.NO_PAGE)
+    hwnd, app, title = win
+    got = hands.read(hwnd)
+    return Live(hwnd, app, title, str(getattr(got, "url", "") or ""), list(getattr(got, "items", None) or []),
+                set(getattr(got, "offscreen", None) or ()), list(getattr(got, "scrollers", None) or []),
+                tuple(getattr(got, "view", None) or (0, 0, 0, 0)), str(getattr(got, "error", "") or ""))
+
+
+def _fail(summary: str, error: str, data: dict[str, Any] | None = None) -> SkillResult:
+    return SkillResult(False, summary, data or {}, error=error)
+
+
+def _trouble(live: Live) -> SkillResult | None:
+    """Why this page cannot be worked from its structure, as a result; None when it can."""
+    if live.error == web_links.NO_PAGE:
+        return _fail(f"Not done: {web_links.NO_PAGE}", web_links.NO_PAGE)
+    from . import web_go
+
+    if not live.items:
+        return _fail("Not done: the browser gives nothing of this page to work with (it may be drawn as one picture, "
+                     "sit in a frame the browser does not expose, or still be loading). Nothing was touched. Use "
+                     "screen_job for this page.", web_go.NOT_BY_STRUCTURE, {"page": web_read.short_address(live.url)})
+    wall = web_links.wall_of(live.url, live.title, "", len([i for i in live.items if i.role == "link"]))
+    if wall in ("human", "signin"):  # (a cookie question is no wall here: web.press cookies answers it when asked)
+        question = web_links.WALLS[wall]
+        return SkillResult(False, f"Not done: {web_read.short_address(live.url) or 'the page'} shows a "
+                           f"{'check that the visitor is no robot' if wall == 'human' else 'sign-in'} instead of "
+                           f"itself, which only the user does. Nothing was touched. Tell the user exactly this, in "
+                           f"their language: {question}", {"page": web_read.short_address(live.url), "wall": wall,
+                                                            "ask_user": True, "question": question}, error=question)
+    return None
+
+
+def in_view(live: Live, limit: int = IN_VIEW, box: tuple[int, int, int, int] | None = None) -> list[str]:
+    """What the page shows now, in a few of its own words: the tallest lines first (a page's headings), then the
+    rest in the page's order."""
+    seen: set[str] = set()
+    rows: list[tuple[int, int, str]] = []
+    for at, item in enumerate(live.items):
+        if item.role not in ("text", "link", "button", "tab") or not live.shown(item, box):
+            continue
+        label = _label(item.name)
+        if len(label) < 3 or label in seen:
+            continue
+        seen.add(label)
+        rows.append((int(item.screen_rect[3]), at, " ".join(str(item.name).split())[:70]))
+    texts = [r for r in rows if live.items[r[1]].role == "text" and r[0] >= 22]
+    tall = sorted(sorted(texts, key=lambda r: -r[0])[:3], key=lambda r: r[1])
+    rest = [r for r in rows if r not in tall]
+    return [r[2] for r in (tall + rest)[:limit]]
+
+
+def _view_words(names: list[str]) -> str:
+    return (" In view now: " + "; ".join(f'"{n}"' for n in names) + ".") if names else ""
+
+
+def _signature(live: Live) -> str:
+    """What is in view, as a digest: it changes when the page moved, even where the page does not say how far."""
+    h = hashlib.sha1()
+    for item in live.items:
+        if live.shown(item):
+            h.update(f"{item.role}|{item.name}|{item.screen_rect[1] // 8}\n".encode("utf-8", "replace"))
+    return h.hexdigest()
+
+
+# =========================================================================== scrolling
+
+_PLACES = {
+    "top": ("top", "start", "beginning", "up top", "أعلى", "الأعلى", "البداية", "بداية", "فوق", "arriba", "inicio",
+            "principio", "haut", "début", "boven", "bovenaan", "begin"),
+    "bottom": ("bottom", "end", "very end", "أسفل", "الأسفل", "النهاية", "نهاية", "الآخر", "تحت", "abajo", "final",
+               "fin", "bas", "onder", "onderaan", "einde", "beneden"),
+    "middle": ("middle", "halfway", "half way", "centre", "center", "المنتصف", "منتصف", "الوسط", "وسط", "mitad",
+               "medio", "centro", "milieu", "moitié", "midden", "halverwege"),
+}
+_PLACE_OF = {_label(word): place for place, words in _PLACES.items() for word in words}
+_FILLER = frozenset(_label(w) for w in (
+    "the", "to", "of", "page", "this", "very", "part", "section", "about", "on", "where", "it", "says", "until", "you",
+    "see", "heading", "titled", "called", "paragraph", "that", "a", "an", "in", "at", "go", "scroll", "down", "up",
+    "الصفحة", "صفحة", "إلى", "الى", "الجزء", "القسم", "عن", "حتى", "ترى", "في", "من", "الخاص", "بعنوان",
+    "la", "el", "los", "las", "de", "del", "página", "parte", "sección", "sobre", "hasta", "que", "veas", "donde", "dice",
+    "le", "les", "du", "des", "partie", "sur", "jusqu", "à", "où", "voir", "tu", "vois",
+    "het", "een", "pagina", "deel", "gedeelte", "over", "tot", "je", "ziet", "waar", "staat"))
+_DOWN = frozenset(_label(w) for w in ("down", "downward", "downwards", "أسفل", "للأسفل", "لتحت", "تحت", "abajo",
+                                      "bas", "omlaag", "beneden", "naar beneden"))
+_UP = frozenset(_label(w) for w in ("up", "upward", "upwards", "أعلى", "للأعلى", "لفوق", "فوق", "arriba", "haut",
+                                    "omhoog", "boven", "naar boven"))
+
+
+def _place(words: Any) -> tuple[str, str]:
+    """(a place: "top" | "bottom" | "middle" | "", the words to look for on the page instead)."""
+    tokens = [t for t in _label(str(words or "")).split()]
+    if not tokens:
+        return "", ""
+    whole = " ".join(tokens)
+    if whole in _PLACE_OF:
+        return _PLACE_OF[whole], ""
+    # Arabic joins "with", "to", "and" to the word and its article: "بالأسعار" is "the prices".
+    tokens = [("ال" + t[2:] if t.startswith("لل") and len(t) > 4 else t[1:] if t[:3] in ("بال", "وال", "كال", "فال")
+               and len(t) > 5 else t) for t in tokens]
+    kept = [t for t in tokens if t not in _FILLER]
+    if kept and " ".join(kept) in _PLACE_OF:
+        return _PLACE_OF[" ".join(kept)], ""
+    if len(kept) == 1 and kept[0] in _PLACE_OF and len(tokens) <= 4:
+        return _PLACE_OF[kept[0]], ""
+    return "", " ".join(kept) or whole
+
+
+def _percent(value: float) -> int:
+    return int(round(max(0.0, min(100.0, value))))
+
+
+def _where(at: float, view: float) -> str:
+    if view >= 99.5:
+        return "the whole page shows"
+    if at <= 0.5:
+        return "at the top"
+    if at >= 99.5:
+        return "at the bottom"
+    return f"{_percent(at)}% of the way down"
+
+
+def _scroll(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    hands = HANDS()
+    started = time.perf_counter()
+    try:
+        win = hands.window()
+        if win is None:
+            return _fail(f"Not done: {web_links.NO_PAGE}", web_links.NO_PAGE)
+        if args.get("panel"):
+            out = _scroll_panel(hands, win, args)
+        else:
+            place, words = _place(args.get("to"))
+            if words:
+                out = _scroll_to_words(hands, win, words)
+            elif args.get("keep_going") and not place:
+                out = _keep_going(hands, win, int(args.get("times") or 3))
+            else:
+                up = str(args.get("direction") or "down") == "up"
+                amount = str(args.get("amount") or "page")
+                pages = AMOUNTS.get(amount) or (SCREEN * max(1, min(int(amount), 20)) if amount.isdigit() else SCREEN)
+                target = {"top": 0.0, "bottom": 100.0, "middle": 50.0}.get(place)
+                out = _move(hands, win, target, -pages if up else pages, place, amount)
+    finally:
+        hands.close()
+    took = round(time.perf_counter() - started, 2)
+    out.data["took_s"] = took
+    log.info("web.scroll: %s in %.2f s (%s)", "done" if out.ok else "not done", took, out.data.get("via") or "-")
+    return out
+
+
+def _keys_for(target: float | None, pages: float) -> tuple[str, int] | None:
+    if target is not None:
+        return ("home", 1) if target <= 0 else (("end", 1) if target >= 100 else None)
+    if abs(pages) < 0.75:
+        return None  # less than a screen: the wheel
+    return ("pagedown" if pages > 0 else "pageup"), max(1, int(round(abs(pages) / SCREEN)))
+
+
+def _move(hands: Any, win: tuple[int, str, str], target: float | None, pages: float, place: str,
+          amount: str) -> SkillResult:
+    """One move of the page, by the quickest way that works, and what is in view after it."""
+    hwnd = win[0]
+    down = target >= 50.0 if target is not None else pages > 0
+    got = hands.scroll(hwnd, target, 0.0 if target is not None else pages)
+    asked = (f"to the {place}" if place else
+             f"{'down' if pages > 0 else 'up'} " + ({"little": "a little", "half": "half a screen",
+                                                      "page": "one screen"}.get(amount) or f"{amount} screens"))
+    if got.get("fits"):
+        live = _read(hands, win)
+        return SkillResult(True, "Nothing to scroll: the whole page already shows." + _view_words(in_view(live)),
+                           {"moved": False, "fits": True, "via": "pattern", "in_view": in_view(live)}, verified=True,
+                           seen="the page says all of it is in view")
+    if "at" in got:
+        was, at, view = float(got["was"]), float(got["at"]), float(got.get("view") or 0.0)
+        data = {"from": _percent(was), "to": _percent(at), "shown_percent": _percent(view), "via": "pattern",
+                "inner": bool(got.get("inner"))}
+        if abs(at - was) >= MOVED:
+            live = _read(hands, win)
+            names = in_view(live)
+            end = at >= 99.5 or at <= 0.5
+            return SkillResult(
+                True, f"Scrolled {asked}: the page went from {_percent(was)}% to {_percent(at)}% of the way down"
+                + (f" and is now {_where(at, view)}" if end else "") + "." + _view_words(names),
+                {**data, "moved": True, "at_end": at >= 99.5, "at_top": at <= 0.5, "in_view": names}, verified=True,
+                seen=f"the page's place changed from {_percent(was)}% to {_percent(at)}%")
+        if (down and at >= 99.5) or (not down and at <= 0.5) or (target is not None and abs(target - at) < 1.0):
+            live = _read(hands, win)
+            names = in_view(live)
+            return SkillResult(True, f"Not moved: the page is already {_where(at, view)}." + _view_words(names),
+                               {**data, "moved": False, "at_end": at >= 99.5, "at_top": at <= 0.5, "in_view": names},
+                               verified=True, seen=f"the page says it is {_where(at, view)}")
+    # The page does not say where it is, or did not move when told: keys, then the wheel, each checked by what shows.
+    before = _read(hands, win)
+    problem = _trouble(before)
+    if problem is not None:
+        return problem
+    mark = _signature(before)
+    tried: list[str] = []
+    keys = _keys_for(target, pages)
+    if keys is not None and hands.focus_role(hwnd) not in ("field", "combobox"):
+        tried.append("keys")
+        if hands.keys(hwnd, keys[0], keys[1]):
+            after = _settled(hands, win, mark)
+            if _signature(after) != mark:
+                return _moved_unmeasured(after, asked, "keys")
+    if target is None or target in (0.0, 100.0):
+        vx, vy, vw, vh = before.view
+        if vw > 0 and vh > 0:
+            tried.append("wheel")
+            notches = 60 if target is not None else max(1, int(round(abs(pages) * vh / 100.0)))
+            if hands.wheel(hwnd, vx + vw // 2, vy + vh // 2, notches if not down else -notches):
+                after = _settled(hands, win, mark)
+                if _signature(after) != mark:
+                    return _moved_unmeasured(after, asked, "wheel")
+    names = in_view(before)
+    return _fail(f"Not scrolled {asked}: what the page shows did not change (tried: "
+                 f"{', '.join(['its own scrolling'] + tried)}). It may already be at that end, or it scrolls in a way "
+                 "its structure does not give. Use screen_job if it must move." + _view_words(names), NO_SCROLL,
+                 {"moved": False, "via": "", "in_view": names})
+
+
+def _settled(hands: Any, win: tuple[int, str, str], mark: str) -> Live:
+    live = _read(hands, win)
+    for pause in (0.15, 0.25, 0.4):
+        if _signature(live) != mark:
+            break
+        SLEEP(pause)
+        live = _read(hands, win)
+    return live
+
+
+def _moved_unmeasured(after: Live, asked: str, via: str) -> SkillResult:
+    names = in_view(after)
+    return SkillResult(True, f"Scrolled {asked} (with {via} sent to the browser's window only): what the page shows "
+                       "changed. This page does not say how far down it is." + _view_words(names),
+                       {"moved": True, "via": via, "in_view": names}, verified=True,
+                       seen="what the page shows changed")
+
+
+def _find_words(live: Live, words: str, headings: list[str]) -> Any:
+    """The item of the page that holds ``words``: a heading first, then the shortest line that has them all."""
+    heads = {_label(h) for h in headings}
+    best: tuple | None = None
+    for at, item in enumerate(live.items):
+        if not str(item.name).strip():
+            continue
+        score = _holds(words, item.name)
+        if not score:
+            continue
+        key = (0 if _label(item.name) in heads else 1, -score, 0 if item.role == "text" else 1, len(str(item.name)),
+               at)
+        if best is None or key < best[0]:
+            best = (key, item)
+    return best[1] if best else None
+
+
+def _same(live: Live, item: Any) -> Any:
+    """The same item in a fresh reading: the one of its role and words nearest its old place in the page's order."""
+    label, role = _label(item.name), item.role
+    found = [(abs(i.n - item.n), i) for i in live.items if i.role == role and _label(i.name) == label]
+    return min(found, key=lambda t: t[0])[1] if found else None
+
+
+def _bring(hands: Any, win: tuple[int, str, str], live: Live, item: Any, heading: bool) -> tuple[Live, Any, str]:
+    """Bring ``item`` into view: (the page read again, the item there or None, how)."""
+    hwnd = win[0]
+    how = ""
+    if heading and hands.to_heading(hwnd, " ".join(str(item.name).split())):
+        how = "its heading"
+    elif hands.show(item):
+        how = "the item itself"
+    now = _read(hands, win) if how else live
+    there = _same(now, item) if how else item
+    if there is not None and now.shown(there):
+        return now, there, how
+    vx, vy, vw, vh = live.view
+    base = there if there is not None else item
+    if vh > 0 and base.screen_rect[3] > 0:  # where it stands says how far the page has to go
+        pages = (base.screen_rect[1] - (vy + 0.15 * vh)) / float(vh)
+        if "at" in hands.scroll(hwnd, None, pages):
+            now = _read(hands, win)
+            there = _same(now, item)
+            if there is not None and now.shown(there):
+                return now, there, "its place on the page"
+    return now, None, how
+
+
+def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> SkillResult:
+    hwnd = win[0]
+    started = CLOCK()
+    live = _read(hands, win)
+    problem = _trouble(live)
+    if problem is not None:
+        return problem
+    headings = [h for h, _level in hands.headings(hwnd)]
+    loads = 0
+    item = _find_words(live, words, headings)
+    start = hands.scroll(hwnd) if item is None else {}
+    while item is None and loads < FIND_ROUNDS and CLOCK() - started < BOUND_S:
+        # Not on the page as it is loaded: go to its end, where a page that loads as it goes brings more.
+        count = len(live.items)
+        place = hands.scroll(hwnd, 100.0)
+        if "at" not in place and not hands.keys(hwnd, "end"):
+            break
+        if not _grew(hands, win, count, place):
+            break
+        loads += 1
+        live = _read(hands, win)
+        headings = [h for h, _level in hands.headings(hwnd)]
+        item = _find_words(live, words, headings)
+    from . import web_go
+
+    if item is None:
+        if not loads and "at" in start:  # the page was taken to its end to look: put back where the user had it
+            hands.scroll(hwnd, float(start["at"]))
+            live = _read(hands, win)
+        where = hands.scroll(hwnd)
+        names = in_view(live)
+        return _fail(f'Not found: nothing on this page holds "{words[:80]}"'
+                     + (f", also after it loaded more {loads} time{'s' if loads != 1 else ''}" if loads else "")
+                     + (". The page is now " + _where(float(where["at"]), float(where.get("view") or 0)) if "at" in where
+                        else "") + "." + _view_words(names) + " Ask the user for the words the page uses, or read it "
+                     "with web.read.", web_go.NOTHING_FITS, {"found": False, "loaded_more": loads, "in_view": names})
+    is_heading = _label(item.name) in {_label(h) for h in headings}
+    if live.shown(item) and not loads:
+        names = in_view(live)
+        return SkillResult(True, f'"{str(item.name)[:80]}" is already in view; the page was not moved.'
+                           + _view_words(names), {"found": True, "moved": False, "in_view": names}, verified=True,
+                           seen="it is in view")
+    now, there, how = _bring(hands, win, live, item, is_heading)
+    names = in_view(now)
+    if there is None:
+        return _fail(f'Found "{str(item.name)[:80]}" on the page, but could not bring it into view from the page\'s '
+                     "structure. Use screen_job to scroll to it." + _view_words(names), NO_SCROLL,
+                     {"found": True, "moved": False, "in_view": names})
+    where = hands.scroll(hwnd)
+    return SkillResult(
+        True, f'Scrolled to "{str(there.name)[:80]}"' + (" (a heading)" if is_heading else "")
+        + (f", after the page loaded more {loads} time{'s' if loads != 1 else ''}" if loads else "")
+        + (f": the page is {_where(float(where['at']), float(where.get('view') or 0))}" if "at" in where else "")
+        + "." + _view_words(names),
+        {"found": True, "moved": True, "via": how, "loaded_more": loads, "in_view": names,
+         **({"to": _percent(float(where["at"]))} if "at" in where else {})}, verified=True, seen="it is in view now")
+
+
+def _grew(hands: Any, win: tuple[int, str, str], count: int, place: dict[str, Any]) -> bool:
+    """Did the page load more after its end was reached? Asked of the page's own scrolling where it has one (the
+    end is no longer the end, or less of the page shows), else told by how much the page lists."""
+    hwnd = win[0]
+    waited = 0.0
+    measured = "at" in place
+    for pause in ((0.2, 0.2, 0.3, 0.4, 0.5) if measured else (0.5, 0.5, 0.6)):
+        SLEEP(pause)
+        waited += pause
+        if measured:
+            now = hands.scroll(hwnd)
+            if "at" in now and (float(now["at"]) < 99.0 or float(now.get("view") or 0) < float(place.get("view") or 0) - 0.01):
+                return True
+        elif len(_read(hands, win).items) > count:
+            return True
+        if waited >= LOAD_WAIT_S:
+            break
+    return measured and len(_read(hands, win).items) > count
+
+
+def _keep_going(hands: Any, win: tuple[int, str, str], times: int) -> SkillResult:
+    hwnd = win[0]
+    started = CLOCK()
+    live = _read(hands, win)
+    problem = _trouble(live)
+    if problem is not None:
+        return problem
+    rounds = max(1, min(int(times or 3), ROUNDS_MAX))
+    first = len(live.items)
+    loads = ends = 0
+    stopped = "the limit of this call"
+    via = ""
+    for _ in range(rounds):
+        if CLOCK() - started >= BOUND_S:
+            stopped = "time"
+            break
+        count = len(live.items)
+        place = hands.scroll(hwnd, 100.0)
+        via = "pattern" if "at" in place else "keys"
+        if place.get("fits") or ("at" not in place and not hands.keys(hwnd, "end")):
+            stopped = "the page has nothing more to scroll"
+            break
+        ends += 1
+        if not _grew(hands, win, count, place):
+            stopped = "the list stopped loading more"
+            break
+        loads += 1
+        live = _read(hands, win)
+    if not loads and ends:
+        live = _read(hands, win)
+    names = in_view(live)
+    now = len(live.items)
+    more = stopped in ("the limit of this call", "time")
+    return SkillResult(
+        True, f"Went to the end of the list {ends} time{'s' if ends != 1 else ''}; it loaded more {loads} "
+        f"time{'s' if loads != 1 else ''} (the page listed {first} things, now {now}). Stopped because: {stopped}."
+        + (" There may be more: call again with keep_going to go on." if more else " This is the end of it.")
+        + _view_words(names),
+        {"loaded_more": loads, "ends_reached": ends, "things_before": first, "things_now": now, "stopped": stopped,
+         "may_have_more": more, "via": via, "moved": ends > 0, "in_view": names}, verified=True if ends else None,
+        seen=f"the page lists {now} things where it listed {first}" if loads else "the page's end was reached")
+
+
+def _box(item: Any) -> tuple[int, int, int, int]:
+    return tuple(getattr(item, "screen_rect", (0, 0, 0, 0)))  # type: ignore[return-value]
+
+
+def _inside_box(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> bool:
+    ox, oy, ow, oh = outer
+    ix, iy, iw, ih = inner
+    return ow > 0 and oh > 0 and ix >= ox - 2 and iy >= oy - 2 and ix + iw <= ox + ow + 2 and iy + ih <= oy + oh + 2
+
+
+def _scroll_panel(hands: Any, win: tuple[int, str, str], args: dict[str, Any]) -> SkillResult:
+    """Scroll a part of the page that scrolls by itself: the one named, or the one that holds the words given."""
+    from . import web_go
+
+    live = _read(hands, win)
+    problem = _trouble(live)
+    if problem is not None:
+        return problem
+    wanted = " ".join(str(args.get("panel") or "").split())
+    panels = [p for p in live.scrollers if _box(p)[2] > 0 and _box(p)[3] > 0]
+    if not panels:
+        return _fail("Not scrolled: this page has no part that scrolls by itself (only the page does). Call "
+                     "web.scroll without panel.", NO_PANEL, {"panels": 0})
+    named = [p for p in panels if str(p.name).strip() and _holds(wanted, p.name)]
+    chosen = named[0] if named else None
+    if chosen is None:  # the smallest scrolling part that holds an item with those words
+        holders = []
+        for item in live.items:
+            if _holds(wanted, item.name):
+                holders += [p for p in panels if _inside_box(_box(p), _box(item))]
+        if holders:
+            chosen = min(holders, key=lambda p: _box(p)[2] * _box(p)[3])
+    if chosen is None and len(panels) == 1:
+        chosen = panels[0]
+    if chosen is None:
+        names = ", ".join(f'"{str(p.name)[:40]}"' for p in panels if str(p.name).strip())
+        return _fail(f'Not scrolled: {len(panels)} parts of this page scroll by themselves and none is named or holds '
+                     f'"{wanted[:60]}"' + (f" (named ones: {names})" if names else "") + ". Say a word that part "
+                     "shows.", NO_PANEL, {"panels": len(panels)})
+    read = hands.panel(chosen)
+    if read is None:
+        return _fail("Not scrolled: that part of the page does not scroll from the page's structure. Use screen_job "
+                     "for it.", web_go.NOT_BY_STRUCTURE, {"panels": len(panels)})
+    was, view = float(read[0]), float(read[1])
+    place, _words = _place(args.get("to"))
+    up = str(args.get("direction") or "down") == "up"
+    amount = str(args.get("amount") or "page")
+    pages = AMOUNTS.get(amount) or (SCREEN * max(1, min(int(amount), 20)) if amount.isdigit() else SCREEN)
+    target = {"top": 0.0, "bottom": 100.0, "middle": 50.0}.get(place)
+    if target is None:
+        target = max(0.0, min(100.0, was + (-pages if up else pages) * view * 100.0 / max(1.0, 100.0 - view)))
+    after = hands.panel(chosen, target)
+    at = float(after[0]) if after is not None else was
+    now = _read(hands, win)
+    names = in_view(now, box=_box(chosen))
+    label = f'the part "{str(chosen.name)[:40]}"' if str(chosen.name).strip() else "that part of the page"
+    data = {"from": _percent(was), "to": _percent(at), "via": "pattern", "panel": True, "in_view": names}
+    if abs(at - was) < MOVED:
+        return SkillResult(True, f"Not moved: {label} is already {_where(at, view)}." + _view_words(names),
+                           {**data, "moved": False}, verified=True, seen=f"that part says it is {_where(at, view)}")
+    return SkillResult(True, f"Scrolled {label} from {_percent(was)}% to {_percent(at)}% of the way down (the page "
+                       "itself did not move)." + _view_words(names), {**data, "moved": True}, verified=True,
+                       seen=f"that part's place changed from {_percent(was)}% to {_percent(at)}%")
+
+
+# =========================================================================== finding a control
+
+
+def _bare(token: str) -> str:
+    return token[2:] if token.startswith("ال") and len(token) > 4 else token
+
+
+def _holds(wanted: str, name: str) -> float:
+    """Do the words of ``name`` hold the words asked for? 1.0: as one phrase; 0.9: every one of them, in any order;
+    0: not all. Numbers count as words ("Post 18" is not "Post 8"); a long word also matches the word it starts
+    ("price" in "prices"); an Arabic word with or without its article."""
+    said, label = _label(wanted), _label(name)
+    if not said or not label:
+        return 0.0
+    if re.search(r"(?<!\w)" + re.escape(said) + r"(?!\w)", label):
+        return 1.0
+    have = {_bare(t) for t in label.split()}
+    for token in (_bare(t) for t in said.split()):
+        if token in have:
+            continue
+        if len(token) >= 4 and not token.isdigit() and any(
+                h.startswith(token) or (len(h) >= 4 and token.startswith(h)) for h in have if not h.isdigit()):
+            continue
+        return 0.0
+    return 0.9
+
+
+def _fits(wanted: str, name: str) -> float:
+    """How well a control's words fit the words asked for: 1 the same words (in any of the five languages), 0.9
+    every word of them, 0 otherwise."""
+    said, label = _label(wanted), _label(name)
+    if not said or not label:
+        return 0.0
+    if said == label:
+        return 1.0
+    if web_safe.same_control(said, label):
+        return 0.95
+    return 0.9 if _holds(wanted, name) else 0.0
+
+
+def _card_of(hands: Any, live: Live, want: web_page.Want) -> tuple[int, list[int]]:
+    """The item of the page the words name ("the second product", "the one about tea"), as (the place of its link
+    in the page's order, the places of the links of every item of its kind); (-1, []) when the page's items cannot
+    be told from its structure."""
+    try:
+        cards = [c for c in hands.cards() if not c.ad and not c.out]
+    except Exception:  # noqa: BLE001 - the page's items could not be read: the controls themselves decide
+        log.info("web.press: the page's items could not be read", exc_info=True)
+        return -1, []
+    choice = web_page.choose(cards, want, live.url)
+    if choice.card is None and want.kind != web_page.ANY:  # "product" where the page does not say what its items are
+        choice = web_page.choose(cards, dataclasses.replace(want, kind=web_page.ANY), live.url)
+    if choice.card is None:
+        return -1, []
+    anchors: list[int] = []
+    chosen_at = -1
+    for card in [c for c in cards if c.kind == choice.card.kind]:
+        label = _label(card.text)
+        at = next((n for n, i in enumerate(live.items) if i.role == "link" and _label(i.name) == label
+                   and n not in anchors), -1)
+        if at < 0:
+            continue
+        anchors.append(at)
+        if card is choice.card:
+            chosen_at = at
+    return (chosen_at, sorted(anchors)) if chosen_at >= 0 else (-1, [])
+
+
+def _belongs(at: int, anchors: list[int]) -> int:
+    """The item a control at place ``at`` belongs to: the one whose link stands before it in the page's own order
+    (the first item for what stands before them all)."""
+    before = [a for a in anchors if a <= at]
+    return before[-1] if before else anchors[0]
+
+
+def _of_item(hands: Any, live: Live, words: str, fit: list[tuple]) -> tuple[list[tuple], str]:
+    """Among the controls that fit, those of the item ``words`` name: (them, why none).
+
+    The page's own items decide where they can be told (part 1's cards: each control belongs to the item whose
+    link stands before it). Where they cannot, the controls themselves do: "the second" is the second such control,
+    and "the one about tea" is the control that follows the line with those words most closely."""
+    want = web_page.parse_which(words)
+    chosen, anchors = _card_of(hands, live, want)
+    if chosen >= 0:
+        mine = [t for t in fit if _belongs(t[1], anchors) == chosen]
+        return mine, "" if mine else "that item has no such control"
+    ordered = sorted(fit, key=lambda t: t[1])
+    if want.nth and not want.text:
+        index = want.nth - 1 if want.nth > 0 else len(ordered) + want.nth
+        if 0 <= index < len(ordered):
+            return [ordered[index]], ""
+        return [], f"only {len(ordered)} such controls are on the page, so there is no number {abs(want.nth)}"
+    if want.text:
+        marks = [at for at, i in enumerate(live.items)
+                 if i.role in ("text", "link") and _holds(want.text, i.name)]
+        best: tuple | None = None
+        for mark in marks:
+            for entry in ordered:
+                gap = entry[1] - mark if entry[1] >= mark else (mark - entry[1]) + OF_REACH
+                if gap <= 2 * OF_REACH and (best is None or gap < best[0]):
+                    best = (gap, entry)
+        if best is not None and best[0] <= OF_REACH + 3:
+            return [best[1]], ""
+        return [], f'nothing on the page near such a control holds "{want.text[:60]}"'
+    return [], "which item was not understood"
+
+
+@dataclass
+class Found:
+    item: Any = None
+    at: int = -1  # its place in the page's order
+    count: int = 0  # how many controls fit
+    why: str = ""  # why none was taken
+    near: list[str] = field(default_factory=list)
+    note: str = ""
+
+
+def _find_control(hands: Any, live: Live, args: dict[str, Any]) -> Found:
+    wanted = " ".join(str(args.get("text") or "").split())
+    roles = KIND_ROLES.get(str(args.get("kind") or ""), PRESS_ROLES)
+    pool = [(at, i) for at, i in enumerate(live.items) if i.role in roles and str(i.name).strip()]
+    scored = [(1.0 if not wanted else _fits(wanted, i.name), at, i) for at, i in pool]
+    fit = [(s, at, i) for s, at, i in scored if s >= 0.9]
+    close = [i for s, _at, i in sorted(scored, key=lambda t: -t[0]) if 0.0 < s < 0.9]
+    out = Found(near=[" ".join(str(i.name).split())[:40] for i in (close or [i for _s, _at, i in scored])[:5]])
+    if not fit:
+        out.why = "none"
+        return out
+    of = " ".join(str(args.get("of") or "").split())
+    if of:
+        fit, why = _of_item(hands, live, of, fit)
+        if not fit:
+            out.why = why
+            return out
+    best = max(s for s, _at, _i in fit)
+    fit = sorted([t for t in fit if t[0] == best] or fit, key=lambda t: t[1])
+    out.count = len(fit)
+    nth = int(args.get("nth") or 0)
+    if nth:
+        index = nth - 1 if nth > 0 else len(fit) + nth
+        if not 0 <= index < len(fit):
+            out.why = f"only {len(fit)} fit, so there is no number {abs(nth)}"
+            return out
+        _s, out.at, out.item = fit[index]
+        return out
+    shown = [t for t in fit if live.shown(t[2])]
+    _s, out.at, out.item = (shown or fit)[0]
+    if len(fit) > 1:
+        out.note = (f" {len(fit)} controls on the page fit; this is the first "
+                    f"{'in view' if shown else 'in the page'} (nth or of picks another).")
+    return out
+
+
+def _near(live: Live, at: int) -> str:
+    """The words that stand just before a control in the page's order (the name of the product a button belongs
+    to): with its own words and how many such controls there are, what makes it THAT control."""
+    for item in reversed(live.items[max(0, at - 12):max(0, at)]):
+        if item.role in ("text", "link") and len(_label(item.name)) >= 3:
+            return _label(item.name)[:80]
+    return ""
+
+
+def _link_address(hands: Any, live: Live, item: Any) -> str:
+    label = _label(item.name)
+    x, y, w, h = item.screen_rect
+    best = ""
+    for text, address, rect, _off in hands.links(live.hwnd):
+        if _label(text) != label:
+            continue
+        if abs(rect[0] - x) <= 3 and abs(rect[1] - y) <= 3:
+            return str(address or "")
+        best = best or str(address or "")
+    return best
+
+
+def _classify(hands: Any, live: Live, item: Any) -> web_safe.Verdict:
+    """The class of a press of ``item``, from the control itself and what it sits in."""
+    role = str(item.role)
+    fields = sum(1 for i in live.items if i.role == "field" and "search" not in web_safe.purposes(i.name))
+    try:
+        parents = hands.parents(item)
+        expands = "ExpandCollapse" in hands.patterns(item) if role in ("button", "combobox", "menuitem", "row") else False
+        address = _link_address(hands, live, item) if role == "link" else ""
+    except Exception:  # noqa: BLE001 - what cannot be read is not known: the strict answer
+        log.info("web.press: the control's surroundings could not be read", exc_info=True)
+        return web_safe.Verdict(web_safe.UNKNOWN, "its surroundings could not be read")
+    return web_safe.classify_press(role, item.name, address=address, parents=parents, page_url=live.url,
+                                   expands=expands, fields=fields)
+
+
+def _banner_choice(hands: Any, live: Live, accept: bool) -> tuple[Any, str]:
+    """The control of a cookie banner to press: (it, why none). The most private choice the banner offers, or with
+    ``accept`` its "accept" (which asks first)."""
+    about = [i for i in live.items if web_safe.COOKIE_WORDS.search(_label(i.name))]
+    if not about:
+        return None, "the page shows nothing about cookies or consent"
+
+    def in_banner(item: Any) -> bool:
+        if web_safe.COOKIE_WORDS.search(_label(item.name)):
+            return True
+        if any(web_safe.COOKIE_WORDS.search(_label(n)) for _r, n in hands.parents(item)):
+            return True
+        _x, y, _w, h = item.screen_rect
+        return any(abs((a.screen_rect[1] + a.screen_rect[3] / 2.0) - (y + h / 2.0)) <= 420 for a in about)
+
+    pool = [i for i in live.items if i.role in ("button", "link", "checkbox") and str(i.name).strip() and live.shown(i)]
+    if accept:
+        fit = [i for i in pool if web_safe.ACCEPTS.search(_label(i.name)) and in_banner(i)]
+        return (fit[0], "") if fit else (None, "the banner shows no accept button")
+    ranked = sorted(((web_safe.refusal_rank(i.name), n, i) for n, i in enumerate(pool)
+                     if web_safe.refusal_rank(i.name) >= 0 and in_banner(i)), key=lambda t: (t[0], t[1]))
+    if ranked:
+        return ranked[0][2], ""
+    return None, "the banner offers no refusal on its face (only to accept, or to open its settings)"
+
+
+# =========================================================================== pressing
+
+
+def _plan_press(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    from . import web_go
+
+    hands = HANDS()
+    try:
+        live = _read(hands)
+        problem = _trouble(live)
+        if problem is not None:
+            return problem
+        cookies = str(args.get("cookies") or "")
+        if cookies:
+            request = str(getattr(ctx, "request", "") or "")
+            if request and not web_safe.asked(web_safe.ASKED_ABOUT_BANNER, request):
+                return _fail("Not done: a cookie banner is closed only when the user asks for it, and their request "
+                             "does not mention it. Nothing was pressed.", BANNER_ONLY_ASKED)
+            accept = cookies == "accept"
+            if accept and request and not web_safe.asked(web_safe.ASKED_TO_ACCEPT, request):
+                return _fail('Not done: the user did not say to accept. Call again with cookies "reject", which '
+                             "takes the banner's most private choice.", BANNER_ONLY_ASKED)
+            item, why = _banner_choice(hands, live, accept)
+            if item is None:
+                return _fail(f"Not done: {why}. Nothing was pressed. Tell the user what the banner offers, or use "
+                             "screen_job.", NO_REFUSAL)
+            cls = web_safe.TERMS if accept else web_safe.BANNER
+            verdict = web_safe.Verdict(cls, "the banner's own choice")
+            found = Found(item, live.items.index(item), 1)
+        else:
+            if not (args.get("text") or args.get("kind")):
+                return _fail("Not done: say which control, by its words (text) or its kind and number (kind, nth).",
+                             web_go.NO_SUCH_CONTROL)
+            found = _find_control(hands, live, args)
+            if found.item is None:
+                wanted = str(args.get("text") or args.get("kind") or "")[:60]
+                if found.why == "none":
+                    near = ", ".join(f'"{n}"' for n in found.near)
+                    return _fail(f'Not pressed: the page has no control like "{wanted}"'
+                                 + (f" (nearest: {near})" if near else "") + ". Only the page was searched, never "
+                                 "the browser's own tabs or toolbar. Nothing was pressed. If it is drawn as a picture, "
+                                 "use screen_job.", web_go.NO_SUCH_CONTROL, {"near": found.near})
+                return _fail(f'Not pressed: {found.why}. Nothing was pressed.', web_go.NO_SUCH_CONTROL)
+            verdict = _classify(hands, live, found.item)
+        item = found.item
+        if not getattr(item, "enabled", True):
+            return _fail(f'Not pressed: "{str(item.name)[:60]}" is disabled on the page right now (greyed out). '
+                         "Something else may have to be chosen or filled in first.", DISABLED)
+        name = " ".join(str(item.name).split())[:120]
+        return {**args, PLAN: {"class": verdict.cls.id, "area": verdict.cls.area, "name": name, "role": str(item.role),
+                               "site": live.site, "why": verdict.why, "label": _label(item.name),
+                               "note": found.note, "count": found.count, "near": _near(live, found.at)}}
+    finally:
+        hands.close()
+
+
+def _class_of(plan: Any) -> web_safe.PressClass:
+    return web_safe.CLASSES.get(str(plan.get("class") or ""), web_safe.UNKNOWN) if isinstance(plan, dict) \
+        else web_safe.UNKNOWN
+
+
+def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    """Harmless classes run at once; every other class asks, with its own kind, which can never be allowed for good.
+    ("network": a press on a web page reaches an online service, and no setting skips a question of that kind.)"""
+    plan = args.get(PLAN)
+    cls = _class_of(plan)
+    if cls.harmless:
+        return SAFE
+    plan = plan if isinstance(plan, dict) else {}
+    return Risk("confirm", fmt(cls.reason, name=str(plan.get("name") or "")[:80], site=str(plan.get("site") or "")),
+                "network", permission=cls.permission)
+
+
+def _mark(hands: Any, live: Live, item: Any) -> dict[str, Any]:
+    """What is compared before and after a press."""
+    names = hashlib.sha1("\n".join(f"{i.role}|{i.name}" for i in live.items).encode("utf-8", "replace")).hexdigest()
+    place = hands.scroll(live.hwnd) if live.hwnd else {}
+    return {"url": live.url, "title": live.title, "count": len(live.items), "names": names,
+            "boxes": sum(1 for i in live.items if i.role in ("window", "dialog")),
+            "state": hands.state(item) if item is not None else "", "there": item is not None,
+            "place": _percent(float(place["at"])) if "at" in place else -1, "view": _signature(live)}
+
+
+def _changes(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    out = []
+    if after["url"] != before["url"]:
+        out.append("the page's address is now " + web_read.short_address(after["url"]))
+    if after["title"] != before["title"] and after["title"]:
+        out.append(f'the window\'s title is now "{after["title"][:60]}"')
+    if before["there"] and after["there"] and after["state"] != before["state"] and after["state"]:
+        out.append(f"the control is now {after['state']}")
+    if after["boxes"] != before["boxes"]:
+        out.append("a box opened on the page" if after["boxes"] > before["boxes"] else "a box closed on the page")
+    if after["count"] != before["count"]:
+        more = after["count"] - before["count"]
+        out.append(f"the page shows {abs(more)} {'more' if more > 0 else 'fewer'} things")
+    elif after["names"] != before["names"]:
+        out.append("what the page lists changed")
+    if before["there"] and not after["there"] and not out:
+        out.append("the control is gone from the page")
+    if not out and after["place"] != before["place"] and after["place"] >= 0:
+        out.append(f"the page moved to {after['place']}% of the way down")
+    if not out and after["view"] != before["view"]:
+        out.append("what is in view changed")
+    return out
+
+
+def _watch(hands: Any, win: tuple[int, str, str], before: dict[str, Any], item: Any,
+           waits: tuple[float, ...]) -> tuple[Live, list[str]]:
+    """Look at the page until something changed, or the waits ran out."""
+    live = Live()
+    for pause in waits:
+        SLEEP(pause)
+        now = hands.window() or win
+        live = _read(hands, now)
+        there = _same(live, item) if item is not None else None
+        changed = _changes(before, _mark(hands, live, there))
+        if changed:
+            return live, changed
+    return live, []
+
+
+def _do_press_item(hands: Any, win: tuple[int, str, str], live: Live, item: Any,
+                   state: str = "") -> tuple[bool, str, str]:
+    """Press ``item`` the way it offers: (sent, how, why not). ``state``: "on" or "off" for a box that is to end
+    that way (its own action is asked for that state, so a press that comes twice cannot flip it back)."""
+    role = str(item.role)
+    why = "it offers no action of its own"
+    for action in {"tab": ("select", "invoke"), "radio": ("select", "invoke"), "row": ("select", "invoke"),
+                   "checkbox": ("toggle", "invoke"), "combobox": ("expand", "invoke")}.get(role, ("invoke", "expand")):
+        done = hands.act(item, action, state if action == "toggle" else "")
+        if getattr(done, "ok", False) or getattr(done, "sent", False):
+            return True, f"its own {action} action", ""
+        why = str(getattr(done, "detail", "") or getattr(done, "error", "") or why)
+        if str(getattr(done, "error", "")) != "needs_drive":
+            # It has the action and the action failed (disabled, gone, refused): never pressed a second way, which
+            # could press it twice.
+            return False, "", why
+    # No action of its own: a click at its centre, posted to the browser's window only (the pointer stays put).
+    there = item
+    if not live.shown(item):
+        hands.show(item)
+        SLEEP(0.15)
+        live = _read(hands, win)
+        there = _same(live, item)
+    if there is None or not live.shown(there):
+        return False, "", why + "; and it could not be brought into view for a click"
+    x, y, w, h = there.screen_rect
+    if hands.click(win[0], x + w // 2, y + h // 2):
+        return True, "a click at its centre, sent to the browser's window only", ""
+    return False, "", why + "; and a click could not be sent to the browser's window"
+
+
+def _press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from . import web_go
+
+    plan = args.get(PLAN)
+    if not isinstance(plan, dict):
+        planned = _plan_press(dict(args), ctx)
+        if isinstance(planned, SkillResult):
+            return planned
+        plan = planned[PLAN]
+        if not _class_of(plan).harmless:  # called around the runner: there was nobody to ask
+            return _fail(f'Not pressed: "{plan["name"][:60]}" {_class_of(plan).does}, which needs the user\'s yes.',
+                         NEEDS_YES, {"class": plan["class"]})
+    cls = _class_of(plan)
+    started = time.perf_counter()
+    hands = HANDS()
+    try:
+        win = hands.window()
+        live = _read(hands, win)
+        problem = _trouble(live)
+        if problem is not None:
+            return problem
+        # The page is read again: what is pressed is what was asked about, or nothing is pressed.
+        if args.get("cookies"):
+            item, _why = _banner_choice(hands, live, str(args.get("cookies")) == "accept")
+            verdict = web_safe.Verdict(cls) if item is not None else web_safe.Verdict(web_safe.UNKNOWN)
+            found = Found(item, live.items.index(item) if item is not None else -1, 1)
+        else:
+            found = _find_control(hands, live, args)
+            item = found.item
+            verdict = _classify(hands, live, item) if item is not None else web_safe.Verdict(web_safe.UNKNOWN)
+        same = item is not None and _label(item.name) == plan.get("label") and verdict.cls.id == cls.id
+        if same and not cls.harmless:
+            # A question was open meanwhile. The yes was for THAT control: one with the same words in another place
+            # (the next product's button, after the list changed) is not it.
+            same = found.count == plan.get("count") and _near(live, found.at) == plan.get("near")
+        if not same:
+            return _fail("Not pressed: the page changed while Voxling waited, and the control is no longer the same. "
+                         "Nothing was pressed. Call again to look at the page as it is now.", PAGE_CHANGED,
+                         {"class": cls.id})
+        name, role = str(plan["name"]), str(plan["role"])
+        data: dict[str, Any] = {"control": name, "role": role, "class": cls.id, "why_class": plan.get("why", "")}
+        wanted = str(args.get("state") or "")
+        if wanted in ("on", "off") and role in ("checkbox", "radio", "tab", "button"):
+            is_now = hands.state(item)
+            if is_now == wanted:
+                return SkillResult(True, f'Not pressed: the {role} "{name[:60]}" is already {wanted}.',
+                                   {**data, "state": is_now, "pressed": False}, verified=True,
+                                   seen=f"it says it is {wanted}")
+        before = _mark(hands, live, item)
+        sent, how, why = _do_press_item(hands, win, live, item, wanted if role == "checkbox" else "")
+        if not sent:
+            return _fail(f'Not pressed: the {role} "{name[:60]}" did not take a press from the page\'s structure '
+                         f"({why}). Use screen_job for it.", web_go.NOT_BY_STRUCTURE, data)
+        now, changed = _watch(hands, win, before, item, CHANGE_WAITS)
+        took = round(time.perf_counter() - started, 2)
+        data.update(via=how, took_s=took, changed=changed, pressed=True, page=web_read.short_address(now.url))
+        log.info("web.press: a %s of class %s, %s, %d change(s) seen, %.2f s", role, cls.id, how, len(changed), took)
+        if not changed:
+            return SkillResult(False, f'Pressed the {role} "{name[:60]}" ({how}), but nothing on the page changed in '
+                               "2 seconds: not its address, its title, the control's state, a box, or what the page "
+                               "lists. Say so; do not say it worked. It may need the pointer (screen_job), or it did "
+                               "something the page does not show.", data, error=NOTHING_CHANGED, verified=False,
+                               seen="nothing on the page changed")
+        names = in_view(now)
+        data["in_view"] = names
+        if wanted in ("on", "off"):
+            there = _same(now, item)
+            is_now = hands.state(there) if there is not None else ""
+            data["state"] = is_now
+            if is_now and is_now != wanted:
+                return SkillResult(False, f'Pressed the {role} "{name[:60]}", but it says it is {is_now}, not '
+                                   f"{wanted}.", data, error=NOTHING_CHANGED, verified=False, seen=f"it is {is_now}")
+        return SkillResult(True, f'Pressed the {role} "{name[:60]}" on {plan.get("site") or "the page"} ({how}; it '
+                           f"{cls.does}). Then: {'; '.join(changed)}." + str(plan.get("note") or "")
+                           + _view_words(names), data, verified=True, seen="; ".join(changed))
+    finally:
+        hands.close()
+
+
+# =========================================================================== typing
+
+
+_FIELD_WORDS = frozenset(_label(w) for w in (
+    "the", "a", "field", "box", "input", "text", "textbox", "bar", "area", "حقل", "مربع", "خانة", "campo", "el", "la",
+    "de", "del", "casilla", "le", "champ", "zone", "du", "het", "veld", "vak", "invoerveld"))
+
+
+def _find_field(hands: Any, live: Live, wanted: str) -> tuple[Any, list[str]]:
+    """The field ``wanted`` names, by its label or what it is for: (it, the fields the page has)."""
+    fields = [i for i in live.items if i.role in FIELD_ROLES and str(i.name).strip()]
+    names = [" ".join(str(i.name).split())[:40] for i in fields][:8]
+    asked = web_safe.purposes(wanted)
+    words = " ".join(t for t in _label(wanted).split() if t not in _FIELD_WORDS) or wanted
+    scored: list[tuple[float, int, int, Any]] = []
+    for at, item in enumerate(fields):
+        score = _fits(words, item.name)
+        about = web_safe.purposes(item.name) | web_safe.purposes(re.sub(r"[_\-]+", " ", str(item.automation_id or "")))
+        if score < 0.9 and asked and asked & about:
+            score = 0.95
+        if score < 0.9 and "search" in asked and any("search" in web_safe.purposes(n) or r == "search"
+                                                     for r, n in hands.parents(item)):
+            score = 0.92
+        if score >= 0.9:
+            scored.append((-score, 0 if live.shown(item) else 1, at, item))
+    return (min(scored, key=lambda t: t[:3])[3] if scored else None), names
+
+
+def _searching(hands: Any, item: Any, wanted: str) -> bool:
+    """Is this field the site's own search box? By its label, its id, or the part of the page it sits in; the
+    user's word for it alone is not enough."""
+    about = web_safe.purposes(item.name) | web_safe.purposes(re.sub(r"[_\-]+", " ", str(item.automation_id or "")))
+    if "search" in about:
+        return True
+    return any(r == "search" or "search" in web_safe.purposes(n) for r, n in hands.parents(item))
+
+
+def _type_verdict(hands: Any, live: Live, item: Any, args: dict[str, Any], searching: bool) -> web_safe.Verdict:
+    """The class of what this call does to the field: filling it, choosing in a list, or sending it."""
+    if item.role == "combobox" and not args.get("submit"):
+        # Choosing in a list is filling it, unless the list itself is of a sensitive kind or the page takes payment
+        # (there a choice can change what is paid).
+        verdict = web_safe.classify_press("combobox", item.name, parents=hands.parents(item), page_url=live.url)
+        cls = verdict.cls if not verdict.cls.harmless and verdict.cls is not web_safe.UNKNOWN else web_safe.FILL
+        if allow_all.url_category(live.url) == allow_all.MONEY:
+            cls = web_safe.PAY
+        return web_safe.Verdict(cls, verdict.why)
+    if args.get("submit"):
+        return web_safe.classify_submit(item.name, str(args.get("text") or ""), searching=searching, page_url=live.url)
+    return web_safe.Verdict(web_safe.FILL, "typing alone sends nothing")
+
+
+def _plan_type(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    wanted = " ".join(str(args.get("field") or "").split())
+    text = str(args.get("text") or "")
+    if not wanted:
+        return _fail('Not typed: say which field, by its label or what it is for (field: "search box").', NO_FIELD)
+    if web_safe.secret_field(wanted) or web_safe.secret_text(text):
+        return _fail("Not typed: Voxling never types a password, a code, or a card or account number. Tell the user "
+                     "to type that themselves; nothing was touched.", SECRET, {"secret": True})
+    hands = HANDS()
+    try:
+        live = _read(hands)
+        problem = _trouble(live)
+        if problem is not None:
+            return problem
+        item, names = _find_field(hands, live, wanted)
+        if item is None:
+            listed = ", ".join(f'"{n}"' for n in names)
+            return _fail(f'Not typed: the page has no field like "{wanted[:60]}"'
+                         + (f" (its fields: {listed})" if listed else " (it lists no fields; a password box is never "
+                            "listed)") + ". Nothing was typed.", NO_FIELD, {"fields": names})
+        if web_safe.secret_field(item.name, getattr(item, "automation_id", "")) or getattr(item, "secure", False):
+            return _fail("Not typed: that field holds a password, a code, or a card or account number, which Voxling "
+                         "never types. Tell the user to type it themselves.", SECRET, {"secret": True})
+        if not getattr(item, "enabled", True):
+            return _fail(f'Not typed: the field "{str(item.name)[:60]}" is disabled on the page right now.', DISABLED)
+        searching = _searching(hands, item, wanted)
+        verdict = _type_verdict(hands, live, item, args, searching)
+        name = " ".join(str(item.name).split())[:120]
+        return {**args, PLAN: {"class": verdict.cls.id, "area": verdict.cls.area, "name": name, "role": str(item.role),
+                               "site": live.site, "why": verdict.why, "label": _label(item.name),
+                               "search": searching}}
+    finally:
+        hands.close()
+
+
+def _choose_option(hands: Any, win: tuple[int, str, str], item: Any, option: str) -> tuple[bool, str, str]:
+    """Choose ``option`` in a list box: (done, what it shows now, how)."""
+    done = hands.act(item, "set_value", option)
+    if getattr(done, "ok", False):
+        now = hands.value(item)
+        if now is None or _fits(option, now) >= 0.9:
+            return True, now or option, "its own value"
+    opened = hands.act(item, "expand")
+    if not (getattr(opened, "ok", False) or getattr(opened, "sent", False)):
+        return False, "", ""
+    SLEEP(0.3)
+    live = _read(hands, win)
+    options = [i for i in live.items if i.role in ("row", "menuitem", "radio") and _fits(option, i.name) >= 0.9]
+    options.sort(key=lambda i: (0 if live.shown(i) else 1, -_fits(option, i.name), len(str(i.name))))
+    if not options:
+        hands.act(item, "expand")  # close it again
+        return False, "", "no such option"
+    picked = hands.act(options[0], "select")
+    if not (getattr(picked, "ok", False) or getattr(picked, "sent", False)):
+        picked = hands.act(options[0], "invoke")
+    ok = bool(getattr(picked, "ok", False) or getattr(picked, "sent", False))
+    return ok, " ".join(str(options[0].name).split())[:80] if ok else "", "its list"
+
+
+def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    plan = args.get(PLAN)
+    if not isinstance(plan, dict):
+        planned = _plan_type(dict(args), ctx)
+        if isinstance(planned, SkillResult):
+            return planned
+        plan = planned[PLAN]
+        if not _class_of(plan).harmless:
+            return _fail("Not typed: sending this form needs the user's yes.", NEEDS_YES, {"class": plan["class"]})
+    cls = _class_of(plan)
+    text = str(args.get("text") or "").replace("\r", " ").replace("\n", " ")
+    started = time.perf_counter()
+    hands = HANDS()
+    try:
+        win = hands.window()
+        live = _read(hands, win)
+        problem = _trouble(live)
+        if problem is not None:
+            return problem
+        item, _names = _find_field(hands, live, str(args.get("field") or ""))
+        if item is None or _label(item.name) != plan.get("label") or web_safe.secret_field(
+                item.name, getattr(item, "automation_id", "")):
+            return _fail("Not typed: the page changed while Voxling waited, and the field is no longer the same. "
+                         "Nothing was typed.", PAGE_CHANGED)
+        searching = _searching(hands, item, str(args.get("field") or ""))
+        if _type_verdict(hands, live, item, args, searching).cls.id != cls.id or web_safe.secret_text(text):
+            return _fail("Not typed: the page changed while Voxling waited, and sending this is no longer the same "
+                         "kind of step. Nothing was typed.", PAGE_CHANGED)
+        plan = {**plan, "search": searching}
+        name = str(plan["name"])
+        data: dict[str, Any] = {"field": name, "class": cls.id}
+        hwnd = win[0] if win else 0
+        if item.role == "combobox" and not args.get("submit"):
+            before = _mark(hands, live, item)
+            done, shows, how = _choose_option(hands, win, item, text)
+            if not done:
+                return _fail(f'Not chosen: the list "{name[:60]}" ' + ("has no option like " f'"{text[:40]}"'
+                             if how == "no such option" else "did not open from the page's structure")
+                             + ". Use web.press on the list to see its options, or screen_job.", NOT_TYPED, data)
+            _now, changed = _watch(hands, win, before, item, CHANGE_WAITS[:3])
+            data.update(chosen=shows, via=how, took_s=round(time.perf_counter() - started, 2), changed=changed)
+            return SkillResult(True, f'Chose "{shows[:60]}" in the list "{name[:60]}" ({how}).'
+                               + (f" Then: {'; '.join(changed)}." if changed else ""), data, verified=True,
+                               seen=f"the list shows {shows[:60]}")
+        how = ""
+        done = hands.act(item, "set_value", text)
+        if getattr(done, "ok", False):
+            how = "the field's own value"
+        else:  # a field that follows only what is typed in it: characters posted to the browser's window
+            hands.act(item, "focus")
+            SLEEP(0.1)
+            if hands.has_focus(item) and hands.write(hwnd, text, bool(hands.value(item))):
+                how = "characters sent to the browser's window only"
+                SLEEP(0.15)
+        holds = hands.value(item)
+        if not how or (holds is not None and _label(holds) != _label(text)):
+            return _fail(f'Not typed: the field "{name[:60]}" did not take the text from the page\'s structure'
+                         + (" (it holds something else now)" if how else "") + ". Use screen_job to type it.",
+                         NOT_TYPED, data)
+        data.update(via=how, typed=True, read_back=holds is not None)
+        proof = "the field now holds the text" if holds is not None else ""
+        if not args.get("submit"):
+            data["took_s"] = round(time.perf_counter() - started, 2)
+            return SkillResult(True, f'Typed into the field "{name[:60]}" ({how}); nothing was sent. '
+                               + ("The field was read back and holds the text." if holds is not None else
+                                  "The field does not let its text be read back.")
+                               + " To send it call web.type again with submit true, or press the form's button with "
+                               "web.press.", data, verified=True if holds is not None else None, seen=proof)
+        # Sending: Enter in that very field, which has to have the focus; else the search's own button beside it.
+        before = _mark(hands, live, None)
+        hands.act(item, "focus")
+        SLEEP(0.1)
+        sent = ""
+        if hands.has_focus(item) and hands.keys(hwnd, "enter"):
+            sent = "Enter in the field"
+        elif plan.get("search"):
+            x, y, w, h = item.screen_rect
+            near = [i for i in live.items if i.role == "button" and live.shown(i)
+                    and web_safe.classify_press("button", i.name, page_url=live.url).cls is web_safe.SEARCH]
+            near.sort(key=lambda i: math.hypot(i.screen_rect[0] - (x + w), i.screen_rect[1] - y))
+            if near:
+                pressed = hands.act(near[0], "invoke")
+                if getattr(pressed, "ok", False) or getattr(pressed, "sent", False):
+                    sent = "the search button beside it"
+        if not sent:
+            return SkillResult(False, f'Typed into "{name[:60]}", but could not send it: the field did not take the '
+                               "focus, and no search button stands beside it. Use web.press on the form's button.",
+                               data, error=NOT_TYPED, verified=False, seen="the text is in the field, not sent")
+        now, changed = _watch(hands, win, before, None, SUBMIT_WAITS)
+        took = round(time.perf_counter() - started, 2)
+        names = in_view(now)
+        data.update(sent=sent, changed=changed, took_s=took, page=web_read.short_address(now.url), in_view=names)
+        log.info("web.type: class %s, %s, sent by %s, %d change(s) seen, %.2f s", cls.id, how, sent, len(changed), took)
+        if not changed:
+            return SkillResult(False, f'Typed into "{name[:60]}" and sent it ({sent}), but nothing on the page '
+                               "changed in 5 seconds. Say so; do not say it worked.", data, error=NOTHING_CHANGED,
+                               verified=False, seen="nothing on the page changed")
+        return SkillResult(True, f'Typed into "{name[:60]}" on {plan.get("site") or "the page"} and sent it ({sent}; '
+                           f"it {cls.does}). Then: {'; '.join(changed)}." + _view_words(names)
+                           + (" To choose a result use web.pick." if plan.get("search") else ""), data,
+                           verified=True, seen="; ".join(changed))
+    finally:
+        hands.close()
+
+
+def _risk_type(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    return _risk(args, ctx)
+
+
+# =========================================================================== the skills
+
+
+def _threaded(work: Callable[[dict[str, Any], SkillContext], Any], name: str, failed: str):
+    async def run(args: dict[str, Any], ctx: SkillContext) -> Any:
+        try:
+            return await asyncio.to_thread(work, args, ctx)
+        except Exception:
+            log.exception("%s failed", name)
+            return SkillResult(False, f"Not done: something went wrong while working on the page. {failed}",
+                               error=N_("Something went wrong while reading the page."))
+    return run
+
+
+def _words_to_int(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return int(value)
+    return web_page.parse_which(str(value or "")).nth or default
+
+
+def _strip(args: dict[str, Any], keys: tuple[str, ...], aliases: tuple[tuple[str, str], ...]) -> dict[str, Any]:
+    for alias, key in aliases:
+        if alias in args and key not in args:
+            args[key] = args.pop(alias)
+    for key in [k for k in args if k not in keys]:
+        args.pop(key)
+    return args
+
+
+def _normalize_scroll(args: dict[str, Any]) -> dict[str, Any]:
+    """Whatever a model sends becomes a valid call (never an "unknown argument")."""
+    args = _strip(args, ("direction", "amount", "to", "keep_going", "times", "panel"), (
+        ("dir", "direction"), ("by", "amount"), ("how_much", "amount"), ("pages", "amount"), ("target", "to"),
+        ("text", "to"), ("until", "to"), ("find", "to"), ("section", "to"), ("position", "to"), ("more", "keep_going"),
+        ("load_more", "keep_going"), ("continue", "keep_going"), ("rounds", "times"), ("count", "times"),
+        ("in", "panel"), ("inside", "panel"), ("container", "panel")))
+    direction = _label(str(args.get("direction") or ""))
+    if direction in _PLACE_OF and not args.get("to"):
+        args["to"] = _PLACE_OF[direction]
+        args.pop("direction", None)
+    elif direction:
+        args["direction"] = "up" if direction in _UP else "down"
+    else:
+        args.pop("direction", None)
+    amount = args.get("amount")
+    if amount is not None:
+        word = _label(str(amount))
+        number = re.search(r"\d+", word)
+        if isinstance(amount, (int, float)) and not isinstance(amount, bool):
+            args["amount"] = str(max(1, min(int(round(amount)) or 1, 20))) if amount >= 1 else (
+                "half" if amount >= 0.45 else "little")
+        elif any(w in word for w in ("little", "bit", "slightly", "small", "قليل", "شوي", "poco", "peu", "beetje",
+                                     "klein")):
+            args["amount"] = "little"
+        elif any(w in word for w in ("half", "نصف", "mitad", "medio", "moitie", "demi", "halve", "half")):
+            args["amount"] = "half"
+        elif number:
+            args["amount"] = str(max(1, min(int(number.group(0)), 20)))
+        elif _PLACE_OF.get(word) and not args.get("to"):
+            args["to"] = _PLACE_OF[word]
+            args.pop("amount")
+        else:
+            args["amount"] = "page"
+    for key in ("to", "panel"):
+        if key in args:
+            args[key] = " ".join(str(args[key] or "").split())[:200]
+            if not args[key]:
+                args.pop(key)
+    if "keep_going" in args:
+        args["keep_going"] = args["keep_going"] is True or str(args["keep_going"]).strip().lower() in ("true", "yes", "1")
+        if not args["keep_going"]:
+            args.pop("keep_going")
+    if "times" in args:
+        args["times"] = max(1, min(_words_to_int(args["times"], 3), ROUNDS_MAX))
+    return args
+
+
+def _normalize_press(args: dict[str, Any]) -> dict[str, Any]:
+    args = _strip(args, ("text", "kind", "nth", "of", "state", "cookies"), (
+        ("name", "text"), ("label", "text"), ("control", "text"), ("button", "text"), ("which", "text"),
+        ("title", "text"), ("type", "kind"), ("role", "kind"), ("index", "nth"), ("number", "nth"), ("n", "nth"),
+        ("ordinal", "nth"), ("position", "nth"), ("item", "of"), ("card", "of"), ("for", "of"), ("in", "of"),
+        ("belongs_to", "of"), ("on", "state"), ("checked", "state"), ("value", "state"), ("cookie", "cookies"),
+        ("banner", "cookies"), ("consent", "cookies")))
+    kind = _label(str(args.get("kind") or ""))
+    kind = {"buttons": "button", "tabs": "tab", "check box": "checkbox", "check": "checkbox", "switch": "checkbox",
+            "toggle": "checkbox", "radio button": "radio", "menu item": "menuitem", "menu": "menuitem",
+            "links": "link", "dropdown": "list", "drop down": "list", "select": "list", "combobox": "list",
+            "listbox": "list", "choice": "option"}.get(kind, kind)
+    if kind in KIND_ROLES:
+        args["kind"] = kind
+    else:
+        args.pop("kind", None)
+    if "nth" in args:
+        nth = _words_to_int(args["nth"])
+        if nth:
+            args["nth"] = max(-1, min(nth, 200))
+        else:
+            args.pop("nth")
+    state = args.get("state")
+    if state is not None:
+        word = "on" if state is True else ("off" if state is False else _label(str(state)))
+        word = {"true": "on", "checked": "on", "yes": "on", "selected": "on", "false": "off", "unchecked": "off",
+                "no": "off"}.get(word, word)
+        if word in ("on", "off"):
+            args["state"] = word
+        else:
+            args.pop("state")
+    cookies = args.get("cookies")
+    if cookies is not None:
+        word = _label(str(cookies))
+        if cookies is False or not word:
+            args.pop("cookies")
+        else:
+            args["cookies"] = "accept" if web_safe.ASKED_TO_ACCEPT.search(word) and "not" not in word.split() \
+                and web_safe.refusal_rank(word) < 0 else "reject"
+    for key in ("text", "of"):
+        if key in args:
+            args[key] = " ".join(str(args[key] or "").split())[:200]
+            if not args[key]:
+                args.pop(key)
+    return args
+
+
+def _normalize_type(args: dict[str, Any]) -> dict[str, Any]:
+    args = _strip(args, ("field", "text", "submit"), (
+        ("label", "field"), ("name", "field"), ("into", "field"), ("box", "field"), ("input", "field"),
+        ("where", "field"), ("value", "text"), ("content", "text"), ("query", "text"), ("option", "text"),
+        ("choose", "text"), ("enter", "submit"), ("send", "submit"), ("press_enter", "submit"), ("search", "submit")))
+    for key, limit in (("field", 200), ("text", 2000)):
+        if key in args:
+            args[key] = str(args[key] if args[key] is not None else "")[:limit]
+    if "submit" in args:
+        args["submit"] = args["submit"] is True or str(args["submit"]).strip().lower() in ("true", "yes", "1")
+        if not args["submit"]:
+            args.pop("submit")
+    return args
+
+
+def _describe_scroll(a: dict[str, Any]) -> str:
+    where = f'the part "{str(a.get("panel"))[:40]}" of the page in front' if a.get("panel") else "the page in front"
+    if a.get("to"):
+        return f'Scroll {where} to "{str(a["to"])[:60]}".'
+    if a.get("keep_going"):
+        return f"Scroll {where} on through its list, loading more."
+    return f"Scroll {where} {a.get('direction') or 'down'} ({a.get('amount') or 'page'})."
+
+
+def _describe_press(a: dict[str, Any]) -> str:
+    plan = a.get(PLAN)
+    if isinstance(plan, dict) and plan.get("name"):
+        return f'Press the {plan.get("role") or "control"} "{str(plan["name"])[:60]}" on {plan.get("site") or "the page"}.'
+    if a.get("cookies"):
+        return "Close the cookie banner on the page in front."
+    which = str(a.get("text") or a.get("kind") or "a control")[:60]
+    return f'Press "{which}"' + (f' of "{str(a["of"])[:40]}"' if a.get("of") else "") + " on the page in front."
+
+
+def _describe_type(a: dict[str, Any]) -> str:
+    plan = a.get(PLAN)
+    name = str((plan.get("name") if isinstance(plan, dict) else "") or a.get("field") or "a field")[:60]
+    return f'Type into "{name}" on the page in front' + (" and send it." if a.get("submit") else ".")
+
+
+def _prepared(plan: Callable[[dict[str, Any], SkillContext], Any]):
+    async def prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+        args = {k: v for k, v in args.items() if k != PLAN}  # a plan is only ever made here
+        try:
+            return await asyncio.to_thread(plan, args, ctx)
+        except Exception:
+            log.exception("reading the page before a step failed")
+            return SkillResult(False, "Not done: something went wrong while reading the page.",
+                               error=N_("Something went wrong while reading the page."))
+    return prepare
+
+
+_scroll_skill = FunctionSkill(
+    "web.scroll",
+    "Scroll the web page in front in ONE checked step: down or up a little, half or a screen, to the top, bottom "
+    "or middle, to the part that holds some words, or on through a list that loads more; also inside a panel. Says "
+    "what is in view after it. Use this on web pages, never act scroll or screen_job.",
+    {"type": "object", "properties": {
+        "direction": {"type": "string", "enum": ["down", "up"], "description": "Default down."},
+        "amount": {"type": "string", "maxLength": 20,
+                   "description": '"little", "half", "page" (default: one screen), or a number of screens ("3").'},
+        "to": {"type": "string", "maxLength": 200,
+               "description": '"top", "bottom", "middle", or words the page shows ("Pricing", "التعليقات"): it finds '
+                              "them, loading more of the page when it has to."},
+        "keep_going": {"type": "boolean",
+                       "description": "true: go to the end of a list again and again while it loads more."},
+        "times": {"type": "integer", "minimum": 1, "maximum": ROUNDS_MAX,
+                  "description": "With keep_going: how many times at most (default 3)."},
+        "panel": {"type": "string", "maxLength": 200,
+                  "description": "Scroll a part of the page that scrolls by itself: its name, or words it shows."},
+    }, "additionalProperties": False},
+    _threaded(_scroll, "web.scroll", "Nothing may have moved."), _describe_scroll)
+_scroll_skill.timeout_s = 40.0  # type: ignore[attr-defined]
+_scroll_skill.normalize = _normalize_scroll  # type: ignore[attr-defined]
+register(_scroll_skill)
+
+_press_skill = FunctionSkill(
+    "web.press",
+    "Press a control ON the web page in front by its words, kind and place, never by a click on a picture: a "
+    "button, tab, checkbox, radio, menu item, list or link, also \"the Add button of the second product\". Checks "
+    "what changed. Asks the user first before anything that could buy, send, sign in, delete, save or accept.",
+    {"type": "object", "properties": {
+        "text": {"type": "string", "maxLength": 200,
+                 "description": 'The control\'s words, any language: "Show more", "Sort by", "إضافة".'},
+        "kind": {"type": "string", "enum": list(KIND_ROLES), "description": "Only controls of this kind."},
+        "nth": {"type": "integer", "minimum": -1, "maximum": 200,
+                "description": "Among those that fit, in the page's order: 1 = first, -1 = last."},
+        "of": {"type": "string", "maxLength": 200,
+               "description": 'The item it belongs to, in the user\'s words: "second product", "the one about tea".'},
+        "state": {"type": "string", "enum": ["on", "off"], "description": "A checkbox or switch: end in this state."},
+        "cookies": {"type": "string", "enum": ["reject", "accept"],
+                    "description": 'ONLY when the user asked to get rid of a cookie banner: "reject" takes its most '
+                                   'private choice. "accept" only if the user said accept.'},
+    }, "additionalProperties": False},
+    _threaded(_press, "web.press", "Read the page before saying what it shows."), _describe_press, _risk,
+    prepare_fn=_prepared(_plan_press))
+_press_skill.timeout_s = 40.0  # type: ignore[attr-defined]
+_press_skill.normalize = _normalize_press  # type: ignore[attr-defined]
+register(_press_skill)
+
+_type_skill = FunctionSkill(
+    "web.type",
+    "Type into a field of the web page in front, found by its label or purpose (\"search box\", \"email\"), or "
+    "choose an option of a list box; submit true sends it (it asks the user first unless it is the site's search). "
+    "Never passwords, codes or card numbers: the user types those.",
+    {"type": "object", "properties": {
+        "field": {"type": "string", "maxLength": 200,
+                  "description": 'The field\'s label or what it is for, any language: "search box", "البريد".'},
+        "text": {"type": "string", "maxLength": 2000,
+                 "description": "What the user said to put there; for a list box the option; a date as YYYY-MM-DD."},
+        "submit": {"type": "boolean", "description": "true: send it (Enter in the field)."},
+    }, "required": ["field", "text"], "additionalProperties": False},
+    _threaded(_type, "web.type", "Read the page before saying what it shows."), _describe_type, _risk_type,
+    prepare_fn=_prepared(_plan_type))
+_type_skill.timeout_s = 40.0  # type: ignore[attr-defined]
+_type_skill.normalize = _normalize_type  # type: ignore[attr-defined]
+register(_type_skill)
+
+for _name in ("web.scroll", "web.press", "web.type"):
+    app_rules.judge_by(_name, lambda args, ctx: app_rules.reads_in(front=True))

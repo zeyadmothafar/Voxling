@@ -469,7 +469,8 @@ def test_the_catalogue_grew_by_exactly_the_new_line():
     assert check == "office.calendar_check(title?, when?, …): Is an event on the calendar?…"
     # + 11: images.generate's for_deck (tests/test_deck_pictures.py)
     # + 64: web.pick's line (tests/test_web_navigation.py)
-    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + 64 + len(line.encode()) + 1 + len(check.encode()) + 1 + len(", for_deck?")
+    # + 190: the lines of web.scroll, web.press and web.type (tests/test_web_act.py)
+    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + 64 + 190 + len(line.encode()) + 1 + len(check.encode()) + 1 + len(", for_deck?")
 
 
 def test_the_rules_send_every_new_event_to_the_skill():

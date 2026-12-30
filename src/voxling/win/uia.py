@@ -1257,6 +1257,7 @@ class PageItems:
     cut: bool = False  # there was more than the limit: some of it was not read
     error: str = ""  # why nothing could be read ("" when it could)
     url: str = ""  # the page's own address, in a browser window (never logged)
+    view: Rect = (0, 0, 0, 0)  # the box the page shows in, on the screen (left, top, width, height); zeros: not known
 
     def __repr__(self) -> str:  # counts only: never anything the window says
         return f"PageItems({len(self.items)} items, {len(self.offscreen)} out of view, {len(self.scrollers)} scroll)"
@@ -2213,6 +2214,11 @@ class UIAElements:
                 out.url = str(doc.GetCurrentPropertyValue(ctx.pid["ValueValue"]) or "")[:2048]
             except (ctx.COMError, OSError, ValueError):
                 pass
+            try:
+                box = doc.CurrentBoundingRectangle
+                out.view = (int(box.left), int(box.top), int(box.right - box.left), int(box.bottom - box.top))
+            except (ctx.COMError, OSError, ValueError):
+                pass
         for i in range(min(total, limit)):
             try:
                 el = found.GetElement(i)
@@ -2260,6 +2266,109 @@ class UIAElements:
         if percent is not None:
             pattern.SetScrollPercent(-1.0, max(0.0, min(100.0, float(percent))))
         return float(pattern.CurrentVerticalScrollPercent), float(pattern.CurrentVerticalViewSize)
+
+    def page_scroll(self, hwnd: int, percent: float | None = None, pages: float = 0.0) -> dict[str, Any]:
+        """Scroll the page window ``hwnd`` shows, up and down, through the page's own Scroll pattern: no wheel, no key,
+        no pointer, and in one step however far it goes. ``percent``: to that place (0 the top, 100 the bottom);
+        else ``pages``: that many screens down (negative: up); neither: only read where it is.
+
+        ``{"was": percent before, "at": percent now, "view": how much of the page shows in percent, "inner": True
+        when what scrolls is a box inside the page (an app that keeps its page in one), "rect": that box on the
+        screen}``; ``{"fits": True}`` when the page says it has nothing to scroll; ``{}`` when it has no such
+        pattern (the caller then uses keys or the wheel)."""
+        try:
+            return dict(self._submit(lambda ctx: self._page_scroll(ctx, int(hwnd), percent, float(pages)),
+                                     HARD_BUDGET_S * 2 + 3.0) or {})
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("page scroll: %s", exc)
+            return {}
+        except Exception as exc:  # noqa: BLE001 - a window that went away
+            log.info("page scroll failed (%s)", type(exc).__name__)
+            return {}
+
+    @staticmethod
+    def _page_scroll(ctx: _Ctx, hwnd: int, percent: float | None, pages: float) -> dict[str, Any]:
+        U = ctx.U
+        doc = UIAElements._find_document(ctx, hwnd)
+        if not doc:
+            return {}
+
+        def scrolls(el: Any) -> Any:
+            try:
+                pattern = ctx.pattern(el, "Scroll")
+                return pattern if pattern is not None and pattern.CurrentVerticallyScrollable else None
+            except (ctx.COMError, OSError, ValueError):
+                return None
+
+        def box(el: Any) -> tuple[int, int, int, int]:
+            r = el.CurrentBoundingRectangle
+            return int(r.left), int(r.top), int(r.right), int(r.bottom)
+
+        target, pattern = doc, scrolls(doc)
+        known = pattern is not None
+        if pattern is None:
+            try:  # the page keeps what scrolls in a box of its own: the largest one, when it is most of the page
+                known = ctx.pattern(doc, "Scroll") is not None
+                whole = box(doc)
+                found = doc.FindAll(U.TreeScope_Descendants,
+                                    ctx.auto.CreatePropertyCondition(ctx.pid["ScrollVerticallyScrollable"], True))
+                best = 0.0
+                for i in range(min(int(found.Length if found else 0), 40)):
+                    el = found.GetElement(i)
+                    r = box(el)
+                    area = float(max(0, r[2] - r[0]) * max(0, r[3] - r[1]))
+                    if area > best and scrolls(el) is not None:
+                        best, target = area, el
+                full = float(max(1, whole[2] - whole[0]) * max(1, whole[3] - whole[1]))
+                pattern = scrolls(target) if best >= 0.4 * full else None
+            except (ctx.COMError, OSError, ValueError):
+                pattern = None
+        if pattern is None:
+            return {"fits": True} if known else {}
+        try:
+            was = float(pattern.CurrentVerticalScrollPercent)
+            view = float(pattern.CurrentVerticalViewSize)
+            at = was
+            if percent is not None or pages:
+                if percent is not None:
+                    to = float(percent)
+                else:  # a screen is ``view`` percent of the page, and 100 percent of the way is all but one screen
+                    to = was + pages * view * 100.0 / max(1.0, 100.0 - view)
+                to = max(0.0, min(100.0, to))
+                pattern.SetScrollPercent(-1.0, to)
+                last = None
+                for pause in (0.02, 0.04, 0.06, 0.1, 0.15):  # a page that glides there says so while it does
+                    time.sleep(pause)
+                    at = float(pattern.CurrentVerticalScrollPercent)
+                    if at == last and (at != was or abs(to - was) < 0.01):
+                        break
+                    last = at
+            return {"was": was, "at": at, "view": float(pattern.CurrentVerticalViewSize) or view,
+                    "inner": target is not doc, "rect": box(target)}
+        except (ctx.COMError, OSError, ValueError):
+            return {}
+
+    def value_of(self, element: Element) -> str | None:
+        """What a field (``page_items``) holds now, through its Value pattern: for reading back what was just put
+        there. None when it does not say, and always for a password box, whose value is never read."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref) or ref.secure:
+            return None
+
+        def read(ctx: _Ctx) -> str | None:
+            try:
+                if bool(ref.el.CurrentIsPassword):
+                    return None
+                p = ctx.pattern(ref.el, "Value")
+                return None if p is None else str(p.CurrentValue or "")[:VALUE_MAX]
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                return None
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return None
 
     def document_headings(self, hwnd: int, limit: int = 300) -> list[tuple[str, int]]:
         """The headings of the page window ``hwnd`` shows, in page order: ``[(text, level 1-9), ...]`` (the
