@@ -148,6 +148,14 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **First real runs (30 Dec 2026, on 0.6.9 as released; run by the main session).** Opening the page's menu and switching a
+  tab passed in 12 to 16 seconds each with one press through the browser's accessibility. About half of that was the screen
+  model choosing, a third the look at the end, under two seconds the press; the quick press was not taken in either. The job
+  that types ended with "the user is back" although nobody was at the PC. That was the check's own mistake: before real input
+  Voxling tests its kill switch with an input of its own and releases keys afterwards, and Windows' clock of the last input,
+  which the check went by, cannot tell that from a person's. While the check runs, a touch is now what Voxling's own watch on
+  the mouse and keyboard sees (it knows Voxling's input by its mark); a job a touch ended is written down as stopped, never
+  as the worker failing; and failed calls to a window's accessibility are counted per job, by who made them.
 
 **Piece 6: what stays off, and the docs.** `web.press` and `web.type` stay switched off (`core/features.py`); nothing registers
 them and nothing the model reads names them (`tests/test_web_press_switch.py`). `docs/always-allow.md` has a new part,
