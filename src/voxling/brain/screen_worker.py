@@ -71,7 +71,7 @@ from .computer_use import (CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, Compu
                            request_text)
 from ..win.handback import give_back, keeper_of
 from .executor import UNCHECKED, TurnContext
-from . import keypad
+from . import keypad, page_view
 from .stall import look, within
 from .providers.base import error_kind
 from .fast_press import Pick, Presser, describe as describe_option, measured, press_for
@@ -128,6 +128,7 @@ class Shot:
     table: ElementTable | None = None
     image: Any = None  # PIL image (RGB) of the picture
     focus: Element | None = None  # what the keyboard would type into, also when the table does not list it
+    page: Any = None  # the web page the window shows, read from the page itself (``page_view.PageLook``); None: no page
     zoom: float = 1.0  # picture px for one px at 100% display scaling (a box 32 px high is 64 at 200%)
 
     def __post_init__(self) -> None:
@@ -374,8 +375,9 @@ class ScreenWorker:
                  client: Any, checker: Checker | None = None, progress: Progress | None = None,
                  should_stop: Callable[[], bool] | None = None, max_turns: int = MAX_TURNS,
                  max_seconds: float = MAX_SECONDS, clock: Callable[[], float] = time.monotonic,
-                 decider: Callable[[], Any] | None = None) -> None:
+                 decider: Callable[[], Any] | None = None, pages: Any = None) -> None:
         self.executor = executor
+        self.pages = pages  # reads the web page of a browser window (``page_view.Pages``); None: the picture alone
         self.capture = capture
         self.elements = elements
         self.shell = shell
@@ -468,6 +470,8 @@ class ScreenWorker:
         if table and self.elements is not None:
             shot.table = await self._snapshot(shot.frame, win)
             shot.focus = await self._focus(shot.frame, win, shot.table)
+        if table:
+            shot.page = await self._page(shot.frame, win)
         return shot
 
     def _where(self, window: WindowInfo | None) -> tuple[WindowInfo | None, Any]:
@@ -540,9 +544,11 @@ class ScreenWorker:
         scale = min(1.0, MAX_EDGE / max(cw, ch))
         size = (max(1, round(cw * scale)), max(1, round(ch * scale))) if scale < 1.0 else (cw, ch)
         frame = Frame(jpeg=b"", width=size[0], height=size[1], region=(x0, y0, cw, ch), display_id=display.id)
-        reading = None
+        reading = paging = None
         if table and self.elements is not None:  # the controls are read while the screen is captured
             reading = asyncio.ensure_future(self._snapshot(frame, win))
+        if table and self.pages is not None:  # ... and so is the web page a browser window shows
+            paging = asyncio.ensure_future(self._page(frame, win))
 
         def take() -> Shot | None:  # on a thread: the crop and the resize take a moment on a big screen
             full = grab_image(display)
@@ -558,8 +564,10 @@ class ScreenWorker:
         try:
             shot = await self._picture(take)
         finally:
-            if shot is None and reading is not None:
-                reading.cancel()
+            if shot is None:
+                for task in (reading, paging):
+                    if task is not None:
+                        task.cancel()
         if shot is None:
             return None
         frame = shot.frame
@@ -567,7 +575,19 @@ class ScreenWorker:
             got = await reading
             shot.table = replace(got, frame_seq=frame.seq) if got is not None else None
             shot.focus = await self._focus(frame, win, shot.table)
+        if paging is not None:
+            shot.page = await paging
         return shot
+
+    async def _page(self, frame: Frame, win: WindowInfo | None) -> Any:
+        """The web page this window shows, read from the page itself; None when it is no browser's window, shows no
+        page that can be read, or did not answer in time (the job then goes by the picture, as it always did)."""
+        if self.pages is None or win is None:
+            return None
+        try:
+            return await look(self.pages.look, frame, win, limit_s=page_view.PAGE_S, name="page")
+        except Exception:  # noqa: BLE001 - not read: the picture and the window's own list have to do
+            return None
 
     async def _snapshot(self, frame: Frame, win: WindowInfo | None) -> ElementTable | None:
         try:
@@ -1037,6 +1057,21 @@ class ScreenWorker:
     # ------------------------------------------------------------ a control that is elsewhere, or an app that is slow
 
     async def _named(self, shot: Shot, ids: dict[str, Element]) -> tuple[str, dict[str, Element]]:
+        """What the list leaves out, as more lines for the screen model (``_named_window``), and in a browser the
+        web page's own part of the list (``page_view``): its things by name, kind and place, in view or not, what
+        the job names first, with how far down the page is. So "which control" is a choice from a list, and not a
+        hunt in the picture."""
+        text, more = await self._named_window(shot, ids)
+        page = shot.page
+        if page is None:
+            return text, more
+        listed = {_press_key(e) for e in (*ids.values(), *more.values())}
+        rows = page_view.chosen(page, self._job_words, lambda e: _press_key(e) in listed)
+        block, found, hidden = page_view.lines(page, rows, lambda x, y: self._coords(shot, x, y))
+        self._hidden = self._hidden | frozenset(hidden)
+        return "\n".join(x for x in (text, block) if x), {**more, **found}
+
+    async def _named_window(self, shot: Shot, ids: dict[str, Element]) -> tuple[str, dict[str, Element]]:
         """What the list leaves out, as more lines for the screen model: the next controls of a window with many, and
         those the job names that are scrolled out of view or far down a long list. Without them the model goes by the
         picture alone, or scrolls and looks, a reply each time."""
@@ -1538,6 +1573,9 @@ class ScreenWorker:
                                                    f"({type(exc).__name__}).")
         finally:
             spending.reset_kind(kind)
+            close = getattr(self.pages, "close", None)
+            if callable(close):
+                await asyncio.to_thread(close)
             await self.hand.let_go(shot)
             await give_back(getattr(self.executor, "input", None))
             out.seconds = self.clock() - started
@@ -2006,6 +2044,8 @@ _STRAY_BLOCK = ("That text box opened by accident, and typing there would rename
 
 def _control_id(a: Action) -> str:
     cid = str(a.args.get("id") or "").strip().lower()
+    if re.fullmatch(r"#?p\d+", cid):  # a thing of a web page, from the page's own part of the list
+        return cid.lstrip("#")
     return "c" + cid.lstrip("#e") if cid and not cid.startswith("c") else cid
 
 

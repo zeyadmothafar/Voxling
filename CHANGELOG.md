@@ -13,6 +13,10 @@ draft releases only.
 
 ### Changed
 
+- On a web page the on-screen worker is now given the page's own structure with every
+  look: how far down the page is, how many links, buttons and fields it has, and its
+  things by name and kind, also those that are scrolled out of view, what the job names
+  first. Before, it had the picture and a short list of what was in view.
 - Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
   stay switched off, and that route is parked: pressing and typing on web pages is the
   on-screen worker's. What was changed before it was parked: a control of a page is

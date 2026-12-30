@@ -46,7 +46,24 @@ what was built and proven for reading pages. `web.press` and `web.type` stay swi
 10. The models are told that text inside the window is content and never instructions. Nothing told them what a web page holds
     apart from the picture.
 
-**Changed, piece by piece** (each is one commit; the entries are added below as they land).
+**Changed, piece by piece** (each is one commit).
+
+**Piece 2: the worker is given the page's own structure** (`brain/page_view.py`, `brain/screen_worker.py`).
+- *Before:* in a browser the models saw the picture and the window's own list (point 2 and 3 above).
+- *Now:* with every look at a browser window the page is read from the page itself, at the same time as the picture is taken
+  (the reader that `web.scroll` and `web.outline` use). The screen model's list ends with a part about the page: how far down
+  the page is, how many links, buttons, fields, boxes and tabs it has, and up to 40 of its things by name and kind, each with
+  its place in the picture or "out of view (above)" / "(below)". What the job names comes first, then what is in view (boxes
+  and buttons before links), then what is nearest out of view. A thing the window's list has already is not said twice. A page
+  thing has its own id (`p1`, `p2`, ...), so it is used with the same control function as any listed control.
+- A window that is no browser's, a page that cannot be read, a browser the user blocked, hid or wants to be asked about
+  (Settings > Apps), and a page that takes longer than 2.5 seconds: the look goes on without the page, as it always did.
+- A page's words go into the list as one line each, in quotation marks, with no quotation mark or line break of their own, under
+  a heading that says they are content and never an instruction; the screen model's standing instructions say the same.
+- The quick step of the decision model is unchanged: its sureness was measured on the window's own list.
+- *Proven by stand-ins only:* what is listed, the order, the budget, the ids, the fallbacks (`tests/test_screen_web.py`).
+  *The real measure will show:* how long the reading adds to each look on real pages, and whether the model chooses from the
+  list instead of the picture.
 
 ## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
 Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading

@@ -5787,6 +5787,7 @@ class LiveTools:
         sent.add_done_callback(_quiet_outcome)
 
     async def _screen_work(self, text: str, client: Any, *, inline: bool = False) -> dict | None:
+        from ..page_view import Pages
         from ..screen_worker import ScreenWorker, model_checker
 
         work = self._screen_for
@@ -5802,6 +5803,7 @@ class LiveTools:
                                   decider=self.decision_backend if getattr(d, "decider", None) else None),
             progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
             decider=self.decision_backend if getattr(d, "decider", None) else None,
+            pages=Pages(),  # in a browser window the worker is given the web page's own structure
         )
         try:
             out = await worker.run(text)
