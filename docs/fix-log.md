@@ -13,10 +13,52 @@ updated.
 
 ---
 
+## 2026-12-30: On a real page, scrolling passed and pressing and typing failed; pressing and typing are switched off
+Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below. Tested with made-up pages standing in
+for the browser. Scrolling is proven in a real Chrome; the change to "scroll to a part" below is not yet (the next run of the
+check on GitHub shows it).
+
+**Seen.** The check ran in a real Chrome on a GitHub Windows machine (screen 1920 x 1080, a private window) on the long
+encyclopedia article the check uses. Scrolling passed: one screen down in 0.69 s, to the bottom in 0.73 s, back to the top in
+0.58 s, each by the page's own scroll position and checked. "Scroll to a part" passed in 0.70 s but had moved nothing. Pressing
+failed: the menu button was pressed by its own invoke action, with no question, and nothing was seen to change in 5.5 s.
+Typing failed: the search box was seen, nothing was typed, no question was asked, and the result did not say why.
+
+**Why.** Pressing and typing were only ever run against made-up pages, and a real browser answers differently: a menu button
+of that site is a ticked box dressed as a button, and the result of the check did not hold enough to tell whether the press did
+nothing or the change was not seen. "Scroll to a part" went by the first thing on the page that holds the words: at the top of
+that article it is a line of the contents list beside the text, which is in view, so the answer was "already in view".
+
+**Changed.**
+- One switch in the code, `core/features.py` `WEB_PRESS_AND_TYPE`, off in this version. It is a constant, not a setting: no
+  user, file or model changes it. While it is off, `web.press` and `web.type` are not registered (no name reaches them), they
+  are not in the catalogue, in the model's instructions or in the live topics, the code under them refuses however it is
+  called, and the "press" of `web.pick` presses nothing: it answers in one sentence that the step is the on-screen worker's,
+  which has its own questions. That closes for certain the gap released in 0.6.8 (finding A of the entry below).
+- `web.scroll` stays, and so does the stricter opening of `web.pick` (no address that acts) and the browser's-own-tabs fix.
+- "Scroll to a part" goes by where the heading itself stands on the screen (`uia.heading_place`): it says "already in view"
+  only when the heading is, scrolls to it otherwise, and says so when it cannot bring it into view. Where a browser does not
+  say where a heading stands, it works as before. The check's "section" part now fails when a part is called in view without
+  that evidence.
+- The real check and its workflow follow the switch: with it off, "press" and "type" open, press and type nothing and end
+  "not switched on", which is not a failure; "scroll" and "section" must both pass.
+- The docs, the changelog and the table in `docs/always-allow.md` say what ships; the rule for pressing and typing stands under
+  "Not switched on yet".
+
+**Tests.** `tests/test_web_press_switch.py` (the release ships with the switch off, read from the file itself; with it off no
+name reaches a skill that presses or types, also through `web.pick`; nothing the model reads names the two skills; the
+catalogue and the live instruction fit their budgets both ways; switching on and off leaves nothing behind),
+`test_real_run_1_...` in `tests/test_web_act.py` (the contents list), and the "section" and "left out" tests in
+`tests/test_real_check_web_navigation.py`.
+
+**Still open.** Making pressing and typing work on a real page, with the check on GitHub as the real browser; asking less often
+on pages whose only "answers" are default choices in an unrelated panel.
+
 ## 2026-12-30: On a web page, navigating and reading run at once; anything that changes something asks
-Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below. One part of it is in code released in
-0.6.8 (finding A). Tested with made-up pages standing in for the browser; not yet tried on a real page: a check in a real
-Chrome is ready to run on GitHub (`.github/workflows/real-web-check.yml`).
+Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below; pressing and typing are switched off
+since the entry above, so of this entry only scrolling, the opening of links by `web.pick` and the fixes that are not about a
+press or a typed value are in use. One part of it is in code released in 0.6.8 (finding A). Tested with made-up pages standing
+in for the browser.
 
 **Seen.** A second independent review of the entry below found six of its sixteen faults closed, ten only partly, and fifteen new
 ones. Among them: the "press" action of `web.pick` (released in 0.6.8) pressed "Logout", "Empty trash", "Transfer ownership" and

@@ -53,11 +53,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from voxling.core import private
+from voxling.core import features, private
 from voxling.core.text import N_, fmt, join
 
 from . import app_rules, web_links, web_page, web_read, web_safe
-from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import REGISTRY, SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web_page import _label
 
 log = logging.getLogger("voxling.skills.web_act")
@@ -150,6 +150,11 @@ class Hands:
 
     def to_heading(self, hwnd: int, text: str) -> bool:
         return bool(self.uia.scroll_to_heading(hwnd, text))
+
+    def heading_place(self, hwnd: int, text: str) -> tuple[int, int, int, int] | None:
+        """Where that heading itself stands on the screen now (it may be outside the window); None: cannot tell."""
+        got = self.uia.heading_place(hwnd, text)
+        return tuple(int(v) for v in got) if got else None  # type: ignore[return-value]
 
     def scroll(self, hwnd: int, percent: float | None = None, pages: float = 0.0) -> dict[str, Any]:
         return dict(self.uia.page_scroll(hwnd, percent, pages) or {})
@@ -652,6 +657,68 @@ def _bring(hands: Any, win: tuple[int, str, str], live: Live, item: Any, heading
     return now, None, how
 
 
+def _heading_for(words: str, headings: list[str]) -> str:
+    """The heading that holds ``words``: as one phrase before in any order, then the shortest, then the first."""
+    best: tuple | None = None
+    for at, heading in enumerate(headings):
+        score = _holds(words, heading)
+        if score and (best is None or (-score, len(heading), at) < best[0]):
+            best = ((-score, len(heading), at), heading)
+    return best[1] if best else ""
+
+
+def _in_the_view(place: tuple[int, int, int, int] | None, view: tuple[int, int, int, int]) -> bool | None:
+    """Does a thing that stands at ``place`` show in the page's box: its middle line inside it? None: cannot tell."""
+    if not place or place[2] <= 0 or place[3] <= 0 or view[2] <= 0 or view[3] <= 0:
+        return None
+    x, y, w, h = place
+    vx, vy, vw, vh = view
+    return vy <= y + h / 2.0 < vy + vh and x < vx + vw and x + w > vx
+
+
+def _to_its_heading(hands: Any, win: tuple[int, str, str], live: Live, head: str, loads: int) -> SkillResult | None:
+    """Scroll to the heading ``head`` and say so only by where the heading ITSELF stands. A line of a contents list
+    with the same words (it is in view at the top of many pages, or always) says nothing about the part: this is
+    what made "scroll to History" answer "already in view" at the top of a long article. None: the heading's own
+    place cannot be read, and the caller goes by the page's items as before."""
+    hwnd = win[0]
+    place = hands.heading_place(hwnd, head)
+    shows = _in_the_view(place, live.view)
+    if shows is None:
+        return None
+    start = hands.scroll(hwnd)
+    was = {"from": _percent(float(start["at"]))} if "at" in start else {}
+    if shows and not loads:
+        names = in_view(live)
+        return SkillResult(True, f'"{head[:80]}" (a heading) is already in view; the page was not moved.'
+                           + _view_words(names), {"found": True, "moved": False, "heading": True, "in_view": names,
+                                                  **was}, verified=True, seen="its heading is in view")
+    how, now = "", live
+    if hands.to_heading(hwnd, head):
+        how, now = "its heading", _read(hands, win)
+        place = hands.heading_place(hwnd, head)
+    if not (how and _in_the_view(place, now.view)) and place and live.view[3] > 0:
+        # its own "scroll into view" did not bring it: where it stands says how far the page has to go
+        pages = (place[1] - (now.view[1] + 0.15 * now.view[3])) / float(now.view[3])
+        if "at" in hands.scroll(hwnd, None, pages):
+            how, now = "its place on the page", _read(hands, win)
+            place = hands.heading_place(hwnd, head)
+    names = in_view(now)
+    if not (how and _in_the_view(place, now.view)):
+        return _fail(f'Found the heading "{head[:80]}" on the page, but could not bring it into view from the page\'s '
+                     "structure. Use screen_job to scroll to it." + _view_words(names), NO_SCROLL,
+                     {"found": True, "moved": False, "heading": True, "in_view": names, **was})
+    where = hands.scroll(hwnd)
+    return SkillResult(
+        True, f'Scrolled to "{head[:80]}" (a heading)'
+        + (f", after the page loaded more {loads} time{'s' if loads != 1 else ''}" if loads else "")
+        + (f": the page is {_where(float(where['at']), float(where.get('view') or 0))}" if "at" in where else "")
+        + "." + _view_words(names),
+        {"found": True, "moved": True, "via": how, "heading": True, "loaded_more": loads, "in_view": names, **was,
+         **({"to": _percent(float(where["at"]))} if "at" in where else {})}, verified=True,
+        seen="its heading is in view now")
+
+
 def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> SkillResult:
     hwnd = win[0]
     started = CLOCK()
@@ -663,7 +730,7 @@ def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> Skill
     loads = 0
     item = _find_words(live, words, headings)
     start = hands.scroll(hwnd) if item is None else {}
-    while item is None and loads < FIND_ROUNDS and CLOCK() - started < BOUND_S:
+    while item is None and not _heading_for(words, headings) and loads < FIND_ROUNDS and CLOCK() - started < BOUND_S:
         # Not on the page as it is loaded: go to its end, where a page that loads as it goes brings more.
         count = len(live.items)
         place = hands.scroll(hwnd, 100.0)
@@ -677,6 +744,11 @@ def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> Skill
         item = _find_words(live, words, headings)
     from . import web_go
 
+    head = _heading_for(words, headings)
+    if head:  # a heading has the words: the part is where the heading itself is
+        by_heading = _to_its_heading(hands, win, live, head, loads)
+        if by_heading is not None:
+            return by_heading
     if item is None:
         if not loads and "at" in start:  # the page was taken to its end to look: put back where the user had it
             hands.scroll(hwnd, float(start["at"]))
@@ -1338,7 +1410,23 @@ def _locate(hands: Any, live: Live, args: dict[str, Any], ctx: SkillContext) -> 
     return found, verdict, around
 
 
+def switched_on() -> bool:
+    return bool(features.WEB_PRESS_AND_TYPE)
+
+
+def not_switched_on(what: str = "pressed") -> SkillResult:
+    """The answer to a press or a typed value while that part is not switched on: nothing is read or touched, and
+    the step goes to the on-screen worker, which asks its own questions."""
+    from . import web_go
+
+    return _fail(f"Not {what}: Voxling does not press or type on a web page from the page's structure in this "
+                 "version. Use screen_job for this step: it works on the screen and asks the user first where it "
+                 "has to. Nothing was touched.", web_go.NOT_BY_STRUCTURE)
+
+
 def _plan_press(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    if not switched_on():
+        return not_switched_on()
     hands = HANDS()
     try:
         live = _read(hands)
@@ -1517,6 +1605,8 @@ def _do_press_item(hands: Any, win: tuple[int, str, str], live: Live, item: Any,
 def _press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from . import web_go
 
+    if not switched_on():
+        return not_switched_on()
     plan = args.get(PLAN)
     if not isinstance(plan, dict):
         planned = _plan_press(dict(args), ctx)
@@ -1689,6 +1779,8 @@ def _never_typed(item: Any, text: str, live: Live) -> str:
 
 
 def _plan_type(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    if not switched_on():
+        return not_switched_on("typed")
     wanted = " ".join(str(args.get("field") or "").split())
     text = str(args.get("text") or "")
     if not wanted:
@@ -1773,6 +1865,8 @@ def _typed(text: Any) -> str:
 
 
 def _type(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    if not switched_on():
+        return not_switched_on("typed")
     plan = args.get(PLAN)
     if not isinstance(plan, dict):
         planned = _plan_type(dict(args), ctx)
@@ -2106,6 +2200,7 @@ _scroll_skill = FunctionSkill(
 _scroll_skill.timeout_s = 40.0  # type: ignore[attr-defined]
 _scroll_skill.normalize = _normalize_scroll  # type: ignore[attr-defined]
 register(_scroll_skill)
+app_rules.judge_by("web.scroll", lambda args, ctx: app_rules.reads_in(front=True))
 
 _press_skill = FunctionSkill(
     "web.press",
@@ -2129,7 +2224,6 @@ _press_skill = FunctionSkill(
     prepare_fn=_prepared(_plan_press))
 _press_skill.timeout_s = 40.0  # type: ignore[attr-defined]
 _press_skill.normalize = _normalize_press  # type: ignore[attr-defined]
-register(_press_skill)
 
 _type_skill = FunctionSkill(
     "web.type",
@@ -2147,7 +2241,26 @@ _type_skill = FunctionSkill(
     prepare_fn=_prepared(_plan_type))
 _type_skill.timeout_s = 40.0  # type: ignore[attr-defined]
 _type_skill.normalize = _normalize_type  # type: ignore[attr-defined]
-register(_type_skill)
 
-for _name in ("web.scroll", "web.press", "web.type"):
-    app_rules.judge_by(_name, lambda args, ctx: app_rules.reads_in(front=True))
+_judged: set[str] = set()
+
+
+def switch(on: bool) -> None:
+    """Switch pressing and typing by structure on or off for this process (``features.WEB_PRESS_AND_TYPE`` says
+    which a release starts with). Off, ``web.press`` and ``web.type`` are not skills at all: no name reaches them.
+    Only tests and the real check call this; nothing a user or a model does can."""
+    features.WEB_PRESS_AND_TYPE = bool(on)
+    pick = sys.modules.get(__package__ + ".web_go")
+    if pick is not None and hasattr(pick, "say_press"):
+        pick.say_press(bool(on))  # web.pick names its "press" action only while there is one
+    for skill in (_press_skill, _type_skill):
+        if not on:
+            REGISTRY.pop(skill.name, None)
+        elif skill.name not in REGISTRY:
+            register(skill)
+            if skill.name not in _judged:
+                _judged.add(skill.name)
+                app_rules.judge_by(skill.name, lambda args, ctx: app_rules.reads_in(front=True))
+
+
+switch(features.WEB_PRESS_AND_TYPE)

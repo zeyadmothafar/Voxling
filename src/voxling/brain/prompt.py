@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..core import features
 from ..core.types import ChatMessage, ElementTable, Frame, WindowInfo, one_line
 
 _CORE = """\
@@ -136,6 +137,22 @@ Background skills
 Skills: name(arguments; ? marks optional ones): what it does
 {catalogue}
 """
+
+# Pressing and typing on a web page by its structure are named only while they are switched on
+# (``core.features.WEB_PRESS_AND_TYPE``); off, a button or a field on a page is worked on the screen.
+_PRESS_AND_TYPE = (
+    ' A button, tab, checkbox or list on it: web.press (text; of: "the Add button of the second product"; cookies '
+    '"reject" only if the user asks to close a cookie banner). A field: web.type (field, text, submit). Each checks '
+    "itself and says what the page shows next: no picture between them. They ask the user themselves before "
+    "anything that buys, sends, signs in, deletes, saves or accepts, and never type a password. Only a page drawn "
+    "as one picture (a map, a canvas) or a sign-in is worked on the screen.")
+_SCROLL_ONLY = (
+    " It checks itself and says what is in view next. A button, a tab, a checkbox or a field on a page, a page drawn "
+    "as one picture (a map, a canvas) and a sign-in are worked on the screen.")
+_SKILLS_ALL = _SKILLS
+_SKILLS_OPEN_AND_SCROLL = _SKILLS.replace(_PRESS_AND_TYPE, _SCROLL_ONLY)
+_SKILLS = _SKILLS_ALL if features.WEB_PRESS_AND_TYPE else _SKILLS_OPEN_AND_SCROLL
+
 
 
 # For a Voxling subscriber (core.branding): the AI is simply Voxling. The models and companies behind it

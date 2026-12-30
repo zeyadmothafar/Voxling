@@ -2452,6 +2452,17 @@ class UIAElements:
             log.info("scroll to heading: %s", exc)
             return False
 
+    def heading_place(self, hwnd: int, text: str) -> tuple[int, int, int, int] | None:
+        """Where the heading ``text`` of the page window ``hwnd`` shows stands on the screen now: (left, top, width,
+        height), which may lie outside the window when the heading is not in view. Reads only. None when there is
+        no such heading or its place cannot be read."""
+        try:
+            return self._submit(lambda ctx: self._heading_place(ctx, int(hwnd), str(text)), HARD_BUDGET_S * 3 + 3.0)
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("heading place: %s", exc)
+            return None
+
     @staticmethod
     def _document_headings(ctx: _Ctx, hwnd: int, limit: int) -> tuple[list[tuple[str, int]], list[Any]]:
         U = ctx.U
@@ -2484,18 +2495,36 @@ class UIAElements:
         return out, elements
 
     @staticmethod
-    def _scroll_to_heading(ctx: _Ctx, hwnd: int, text: str) -> bool:
+    def _heading_element(ctx: _Ctx, hwnd: int, text: str) -> Any:
+        """The page's heading with this text, or None."""
         want = _WS.sub(" ", text).strip().casefold()
         if not want:
-            return False
+            return None
         names, elements = UIAElements._document_headings(ctx, hwnd, 600)
         at = next((i for i, (name, _level) in enumerate(names) if name.casefold() == want), -1)
         if at < 0:  # a heading whose text the page shows with a little more ("History[edit]")
             at = next((i for i, (name, _level) in enumerate(names) if name.casefold().startswith(want)), -1)
-        if at < 0:
+        return elements[at] if at >= 0 else None
+
+    @staticmethod
+    def _heading_place(ctx: _Ctx, hwnd: int, text: str) -> tuple[int, int, int, int] | None:
+        el = UIAElements._heading_element(ctx, hwnd, text)
+        if el is None:
+            return None
+        try:
+            r = el.CurrentBoundingRectangle
+            rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
+        except (ctx.COMError, OSError, ValueError, TypeError, AttributeError):
+            return None
+        return rect if rect[2] > 0 and rect[3] > 0 else None
+
+    @staticmethod
+    def _scroll_to_heading(ctx: _Ctx, hwnd: int, text: str) -> bool:
+        el = UIAElements._heading_element(ctx, hwnd, text)
+        if el is None:
             return False
         try:
-            item = ctx.pattern(elements[at], "ScrollItem")
+            item = ctx.pattern(el, "ScrollItem")
             if item is None:
                 return False
             item.ScrollIntoView()

@@ -611,6 +611,7 @@ def test_pick_searches_the_site_in_front_with_its_own_search(monkeypatch):
     assert web_go._known_search("www.youtube.com") == "https://www.youtube.com/results?search_query={q}"
 
 
+@pytest.mark.usefixtures("press_and_type_on")
 def test_the_press_of_pick_is_the_press_of_web_press_and_has_no_rule_of_its_own(monkeypatch):
     """What may be pressed without a question is decided in one place (tests/test_web_act.py holds those cases):
     this action only hands its call over, before the question and after it."""
@@ -648,7 +649,9 @@ def test_the_press_of_pick_is_the_press_of_web_press_and_has_no_rule_of_its_own(
         assert not hasattr(web_go, gone)
 
 
-def test_pick_opens_no_address_that_acts(monkeypatch):
+@pytest.mark.parametrize("switch, handed_to", [("press_and_type_off", "screen_job"), ("press_and_type_on", "web.press")])
+def test_pick_opens_no_address_that_acts(monkeypatch, request, switch, handed_to):
+    request.getfixturevalue(switch)  # the refusal is the same either way; only whom it names differs
     nodes = [("link", "Blue kettle for two cups", "https://shop.example.com/product/blue-kettle-1001", (100, 120, 400, 320), False),
              ("link", "Red kettle for the whole family", "https://shop.example.com/cart/add?item=1002", (450, 120, 750, 320), False),
              ("link", "Steel kettle with a wooden handle", "https://shop.example.com/buy-again/1003", (800, 120, 1100, 320), False),
@@ -659,7 +662,8 @@ def test_pick_opens_no_address_that_acts(monkeypatch):
     for call in ({"text": "red kettle"}, {"text": "steel kettle"}, {"action": "next_page"}):
         browser.front = 0
         got = run("web.pick", call, ctx())
-        assert not got.ok and "web.press" in got.summary, call
+        assert not got.ok and handed_to in got.summary and "only opens pages" in got.summary, call
+        assert ("web.press" in got.summary) == (handed_to == "web.press")  # no skill is named that does not exist
     assert len(browser.launched) == 1
 
 
@@ -1136,10 +1140,15 @@ def test_the_model_is_steered_to_these_skills_and_away_from_clicking_by_picture(
     listing = catalogue(registry)
     assert "web.pick(which?, action?, …): Open a thing on the web page…" in listing.splitlines()
     live = system_instruction("background", "en", listing)
-    assert topics.ON_A_PAGE in live and "never clicked, typed or scrolled with act or a screen job" in topics.ON_A_PAGE
-    assert "web.pick" in topics.ON_A_PAGE and 'open \\"first\\" or \\"latest\\"'.replace("\\", "") in topics.ON_A_PAGE
-    assert len(topics.ON_A_PAGE.encode()) <= 414  # re-read on every reply: keep it short (346, + 64 for part 2)
-    assert "A thing ON a web page is chosen by the page's structure, never by a click" in prompt._SKILLS
+    assert topics.ON_A_PAGE in live
+    for on_a_page in (topics.ON_A_PAGE_OPEN_AND_SCROLL, topics.ON_A_PAGE_ALL):  # pressing and typing off, and on
+        assert "with act or a screen job" in on_a_page and "an advert or a browser tab" in on_a_page
+        assert "web.pick" in on_a_page and 'open \\"first\\" or \\"latest\\"'.replace("\\", "") in on_a_page
+        assert "To scroll: web.scroll." in on_a_page
+        assert len(on_a_page.encode()) <= 414  # re-read on every reply: keep it short (346, + 64 for part 2)
+    for skills in (prompt._SKILLS_OPEN_AND_SCROLL, prompt._SKILLS_ALL):
+        assert "A thing ON a web page is chosen by the page's structure, never by a click" in skills
+        assert "web.scroll (amount" in skills
     summary = registry["web.pick"].summary
     assert "never by a click" in summary and "not act click" in summary
     assert "latest" in registry["web.search"].summary and "never an advert" in registry["web.search"].summary

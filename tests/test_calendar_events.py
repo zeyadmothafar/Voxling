@@ -470,7 +470,10 @@ def test_the_catalogue_grew_by_exactly_the_new_line():
     # + 11: images.generate's for_deck (tests/test_deck_pictures.py)
     # + 64: web.pick's line (tests/test_web_navigation.py)
     # + 190: the lines of web.scroll, web.press and web.type (tests/test_web_act.py)
-    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + 64 + 190 + len(line.encode()) + 1 + len(check.encode()) + 1 + len(", for_deck?")
+    # (web.press and web.type have their room only while they are switched on: voxling/core/features.py)
+    from voxling.skills.runner import CATALOGUE_BUDGET_ALL
+
+    assert CATALOGUE_BUDGET_ALL == 7_589 + 4 + 60 + 64 + 190 + len(line.encode()) + 1 + len(check.encode()) + 1 + len(", for_deck?")
 
 
 def test_the_rules_send_every_new_event_to_the_skill():

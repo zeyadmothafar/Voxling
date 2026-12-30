@@ -99,6 +99,9 @@ NARROW = (1000, 800, 640)  # widths tried for ``press``, widest first: the first
 RESIZE_S = 1.2  # so long a page may take to lay itself out again
 KEYS = ("pagedown", "pageup", "end", "home")
 NO_PRESS = "the check presses only what its own classification calls harmless"
+NOT_ON = "not switched on"  # the state of ``press`` and ``type`` while Voxling itself does not press or type on a page
+NOT_ON_WHY = ("pressing and typing on a web page by its structure are not switched on in this version of Voxling "
+              "(voxling/core/features.py), so there is nothing to check")
 ASKED = ("declined", "denied", "timeout")  # how a call ends when the skill asked first: the check never says yes
 NAMES = ("youtube", "third", "news", "next", "scroll", "section", "press", "type")
 SIGN_IN = ("accounts.", "login.", "signin.", "auth.", "id.")
@@ -128,6 +131,9 @@ locked, nothing full screen), within three minutes, with no real mouse, no real 
   type     makes its own window as wide as the screen (so the page shows its search box), types "{SITE_QUERY}" into
            that site's own search box and runs the search with Enter, as messages posted to its own window only;
            checks the tab shows another page of the same site, and times it.
+
+While pressing and typing by the page's structure are not switched on in Voxling (voxling/core/features.py), the parts
+press and type do nothing: their state is "{NOT_ON}", which is not a failure.
 
 The four older parts press nothing at all. It signs in nowhere, opens no advert, answers no cookie question and touches
 no other window. The window is a private
@@ -552,6 +558,7 @@ class Check:
         self.guard: Guard | None = None
         self.started = time.monotonic()
         self.result: dict[str, Any] = {"check": "web_navigation", "browser": browser.key, "private_window": self.private,
+                                       "press_and_type_switched_on": None,
                                        "stopped": "", "parts": {},
                                        "left_open": [], "opened": [], "refused_presses": 0, "own_inputs": 0,
                                        "pressed": [], "typed": 0, "posted": []}
@@ -753,6 +760,7 @@ class Check:
         data = got.get("data") or {}
         return {"ok": bool(got.get("ok")), "verified": got.get("verified"), "seconds": got.get("seconds"),
                 "moved": data.get("moved"), "via": str(data.get("via") or ""), "from": data.get("from"),
+                "by_its_heading": bool(data.get("heading")),
                 "to": data.get("to"), "things_in_view": len(data.get("in_view") or []),
                 "inside_the_skill_s": data.get("took_s")}
 
@@ -785,6 +793,10 @@ class Check:
             part["state"], part["why"] = "nothing to pick", "the page has no part with those words (see --section)"
         else:
             part["state"] = "passed" if got.get("ok") and got.get("verified") is True else "failed"
+            if part["state"] == "passed" and not part["moved"] and not part["by_its_heading"]:
+                # "in view already" counts only by where the heading itself stands: a contents list beside the
+                # article holds the same words, and it was taken for the part on the first real run
+                part["state"], part["why"] = "failed", "the skill called the part in view without going by its heading"
         return part
 
     async def press(self) -> dict[str, Any]:
@@ -875,6 +887,7 @@ class Check:
             self.write()
             return 3
         load_all()
+        self.result["press_and_type_switched_on"] = web_act.switched_on()
         front = self.win.front()
         allowed = {"youtube.com", web_links.site_of(urlsplit(self.news).hostname or ""),
                    web_links.site_of(urlsplit(web.search_url("x")[0]).hostname or ""),
@@ -902,14 +915,14 @@ class Check:
                 began = time.monotonic()
                 guard.acting, guard.typing = False, ""  # each part says itself what it may do
                 try:
-                    part = await parts[name]()
+                    part = left_out(name, web_act.switched_on()) or await parts[name]()
                 except Stop:
                     raise
                 except Exception as e:  # noqa: BLE001 - one part's failure is that part's result
                     part = {"state": "failed", "why": type(e).__name__}
                 part["took_s"] = round(time.monotonic() - began, 2)
                 self.result["parts"][name] = part
-                code = code or (0 if part.get("state") == "passed" else 1)
+                code = code or (0 if went_well(part) else 1)
                 self.write()
         except Stop as stop:
             self.result["stopped"] = str(stop)
@@ -930,6 +943,18 @@ class Check:
                     pass
             self.write()
         return code
+
+
+def left_out(name: str, switched_on: bool) -> dict[str, Any] | None:
+    """The result of a part there is nothing to check for, or None: while Voxling does not press or type on a web
+    page by its structure, ``press`` and ``type`` open, press and type nothing. That is no failure."""
+    if name in ("press", "type") and not switched_on:
+        return {"state": NOT_ON, "why": NOT_ON_WHY}
+    return None
+
+
+def went_well(part: dict[str, Any]) -> bool:
+    return part.get("state") in ("passed", NOT_ON)
 
 
 def main(argv: list[str] | None = None) -> int:

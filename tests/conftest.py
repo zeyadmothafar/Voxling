@@ -314,3 +314,30 @@ def no_window_is_followed(monkeypatch):
     from voxling.skills import new_window
 
     monkeypatch.setattr(new_window, "ENABLED", False)
+
+
+@pytest.fixture
+def press_and_type_on():
+    """Pressing and typing on a web page by its structure, switched on for one test (a release starts with what
+    ``voxling.core.features.WEB_PRESS_AND_TYPE`` says); afterwards it is as it was."""
+    from voxling.skills import web_act
+    from voxling.skills.base import load_all
+
+    load_all()
+    was = web_act.switched_on()
+    web_act.switch(True)
+    yield
+    web_act.switch(was)
+
+
+@pytest.fixture
+def press_and_type_off():
+    """The same switch, off for one test."""
+    from voxling.skills import web_act
+    from voxling.skills.base import load_all
+
+    load_all()
+    was = web_act.switched_on()
+    web_act.switch(False)
+    yield
+    web_act.switch(was)

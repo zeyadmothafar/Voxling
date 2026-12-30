@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from voxling.core import features
+
 from .base import ToolSpec
 from ..prompt import DOCUMENT_WORKFLOW, INSTALLS_RULE
 
@@ -107,11 +109,19 @@ NO_GUESSED_ADDRESSES = (
     "addresses. Never make up or guess a page's or an article's address.")
 # 30 Dec 2026: "open the first video" was clicked by picture and hit the browser's own tab; before that a search
 # opened the advert above the results.
-ON_A_PAGE = (
+# Two wordings: pressing and typing by the page's structure (web.press, web.type) are named only while they are
+# switched on (``core.features.WEB_PRESS_AND_TYPE``); off, a button or a field on a page is the on-screen worker's.
+ON_A_PAGE_ALL = (
     "- Something ON a web page is never clicked, typed or scrolled with act or a screen job: a frame cannot tell it "
     "from an advert or a browser tab. A result, video, story, link or the next page: web.pick (which: the user's "
     "words); to find and open it, one web.search with open \"first\" or \"latest\"; then web.video_summary with "
     "no url. To scroll: web.scroll. A button, tab or checkbox: web.press. A field: web.type.")
+ON_A_PAGE_OPEN_AND_SCROLL = (
+    "- A result, video, story, link or the next page ON a web page is never clicked, and a page never scrolled, "
+    "with act or a screen job: a frame cannot tell a result from an advert or a browser tab. Call web.pick (which: "
+    "the user's words); to find and open it, one web.search with open \"first\" or \"latest\"; then "
+    "web.video_summary with no url. To scroll: web.scroll. A button or a field on a page: a screen job.")
+ON_A_PAGE = ON_A_PAGE_ALL if features.WEB_PRESS_AND_TYPE else ON_A_PAGE_OPEN_AND_SCROLL
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "

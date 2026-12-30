@@ -11,6 +11,8 @@
 #     off with Chrome's own policies and its "First Run" marker file (this machine only);
 #   - the screen is made 1920 x 1080, so the page shows its search box in a wide window;
 #   - the job waits until the machine has gone two minutes without any input.
+# While Voxling itself does not press or type on a web page (voxling/core/features.py), the parts "press"
+# and "type" say "not switched on" and are left out; "scroll" and "section" must both pass.
 # The page is a public encyclopedia article that shows no cookie question. The result holds seconds,
 # counts and kinds, and no text of any page; it is printed in the log and kept as a file.
 name: Real web check
@@ -155,6 +157,8 @@ jobs:
             if ($null -eq $part) {
               Write-Host "::error title=Real web check::The part '$name' did not run."
               $bad++
+            } elseif ($part.state -eq "not switched on") {
+              Write-Host "::notice title=Real web check::The part '$name' was left out: $($part.why)"
             } elseif ($part.state -ne "passed") {
               $why = if ($part.why) { $part.why } else { "no reason was given; see result.json above" }
               Write-Host "::error title=Real web check::The part '$name' ended as '$($part.state)': $why"
@@ -165,7 +169,7 @@ jobs:
           }
           foreach ($left in $result.left_open) { Write-Host "::warning title=Real web check::Left open: $left" }
           if ($bad -gt 0 -or $code -ne 0) { exit 1 }
-          Write-Host "Every part passed."
+          Write-Host "Every part that is switched on passed."
 
       - name: Keep the result
         if: always()

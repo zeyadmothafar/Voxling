@@ -13,61 +13,50 @@ draft releases only.
 
 ### Added
 
-- **Scrolling, pressing and typing on any web page, by the page's structure.** Three new
-  skills work on the page in front without a picture of it: `web.scroll` (down or up a
+- **Fast scrolling on any web page, by the page's structure.** A new skill, `web.scroll`,
+  scrolls the page in front in one checked step, without a picture of it: down or up a
   little, half or a screen; to the top, the bottom or the middle; to the part that holds
-  some words; on through a list that loads more; inside a panel that scrolls by itself),
-  `web.press` (a button, tab, checkbox, radio button, menu item, list or link, by its
-  words, its kind, its number, or the item it belongs to: "the Add button of the second
-  product") and `web.type` (a field by its label or purpose, a list box by its option;
-  it can run a site's own search). Each is one call, checks what changed and says what
-  the page shows next. They are understood in English, Arabic, Spanish, French and Dutch,
-  on left-to-right and right-to-left pages. Scrolling uses the page's own scroll position
-  in one step however far it goes, instead of many small steps by picture.
-- **On a web page, navigating and reading run at once; anything that changes something
-  asks you first.** Without a question Voxling only scrolls, opens a link that just opens
-  a page, presses a button whose whole name means show more, read more, see all, expand,
-  collapse, open a menu, next or previous page, sort, or a tab of the page (on an
-  ordinary page where nothing is typed, ticked or chosen), and types into a site's own
-  search box. Everything else asks, every time: ticking a box, choosing an option, moving
-  a slider, typing into any other field, Close, Cancel, Skip, Play, Pause, a filter,
-  every press on a cookie notice, anything that could pay, order, book, send, post,
-  delete, sign in or out, save a setting, accept terms or download, and any control
-  Voxling cannot place. So it asks more often than a person would; that is on purpose.
-  These questions are asked in the app's own voice, have no "Always allow", and "Allow
-  everything" does not skip them. The question names the site, the control, which one of
-  several it is, and what a form holds (and how many more fields are filled in). After
-  your yes nothing happens if the window, the page's address, the control's place, the
-  lines around it or anything in the form changed meanwhile. A new kind of question,
-  "Accepting terms or giving consent", was added to the table in `docs/always-allow.md`,
-  which also holds the whole rule.
-- **Cookie notices** are answered only when you ask, with the most private choice the
-  notice offers ("Reject all", else "Necessary only"), after one question that quotes the
-  button; never "Accept all" unless you said so.
-- A check of scrolling, pressing and typing in a real Chrome can be run on GitHub
+  some words; on through a list that loads more; inside a panel that scrolls by itself.
+  It uses the page's own scroll position however far it goes, instead of many small
+  steps by picture, checks what changed and says what is in view next. It is understood
+  in English, Arabic, Spanish, French and Dutch, on left-to-right and right-to-left
+  pages. Measured in a real Chrome on a long encyclopedia article: one screen down in
+  0.69 s, to the bottom in 0.73 s, back to the top in 0.58 s, each checked by the page's
+  own position.
+- A check of scrolling in a real Chrome runs on GitHub
   (`.github/workflows/real-web-check.yml`, by hand or by pushing to a `checks/...`
   branch).
 
+### Changed
+
+- Pressing a button and typing into a field of a web page by the page's structure
+  (`web.press`, `web.type`) are written but **not switched on** in this version: on a
+  real page a press was not seen to change anything and a site search was not typed.
+  Until they are proven there, a button or a field on a page is worked on the screen as
+  before, with the questions that has. The rule they will follow ("navigating and reading
+  run at once; anything that changes something asks") is in `docs/always-allow.md` under
+  "Not switched on yet".
+
+### Fixed
+
+- "Scroll to the History part" at the top of a long article answered "already in view"
+  and moved nothing when the contents list beside the article holds the same word (seen
+  on the first real run). The part is now where its heading itself stands.
+
 ### Security
 
-- Voxling never types a password, a one-time code (whole or one digit at a time), a card,
-  account or identity number, or a recovery phrase into a web page: it tells you to type
-  that yourself.
 - The "press" action of `web.pick`, released in 0.6.8, pressed a button, tab or menu item
   by a short word list of its own, with no question and on any page (a checkout page
-  included). It now goes through the same judgement and the same question as `web.press`.
-- A link whose address itself does something (signs out, deletes, buys again, starts a
-  download) is no longer opened as "a page", by `web.press` or by `web.pick`.
-- With private mode set to "on this PC only", nothing is pressed or typed on a page of
-  the web.
-- No click, Enter, scroll key or wheel step is sent while a Ctrl, Shift, Alt or Windows
-  key is held down (it would be read as another action).
-### Security
-
-- Voxling never types a password, a one-time code or a card or account number into a web
-  page: it tells you to type that yourself. A yes to a question about a press is for that
-  very control; if the page changed while the question was open, nothing is pressed.
-
+  included). `web.pick` now presses nothing: such a step goes to the on-screen worker,
+  which asks first where it has to.
+- `web.pick` no longer opens a link whose address itself does something (signs out,
+  deletes, buys again, starts a download).
+- A tab of the page itself (a "Reviews" tab) is no longer taken for a tab of the browser
+  when Voxling reads tabs, lists links, picks a page or looks for the YouTube tab.
+- No scroll key or wheel step is sent while a Ctrl, Shift, Alt or Windows key is held
+  down (it would be read as another action).
+- A question that could not be worded is still asked, in the app's own voice, and cannot
+  be allowed for good.
 
 ## [0.6.8] - 2026-12-30
 

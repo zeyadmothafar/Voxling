@@ -21,6 +21,10 @@ from voxling.skills import web_act, web_go, web_links, web_page, web_safe
 from voxling.skills.base import REGISTRY, SkillContext, SkillResult, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
 
+# Everything here is about the skills with pressing and typing switched on; what a release with them switched off
+# does is in tests/test_web_press_switch.py.
+pytestmark = pytest.mark.usefixtures("press_and_type_on")
+
 load_all()
 
 VIEW = (0, 120, 1280, 800)  # the page's box on the screen: left, top, width, height
@@ -122,6 +126,8 @@ class Fake:
         self.acts: list[tuple[str, str]] = []  # (the thing, the action of its own that was used)
         self.reads = 0
         self.before_read: Callable[[], None] | None = None
+        self.heading_places = True  # the browser says where a heading stands
+        self.heading_scrolls = True  # and a heading can be scrolled to by itself
 
     def close(self) -> None:
         pass
@@ -199,12 +205,23 @@ class Fake:
                 "asked_view": view}
 
     def to_heading(self, hwnd: int, text: str) -> bool:
+        if not self.heading_scrolls:
+            return False
         for t in self.page.things:
             if t.heading and web_page._label(t.name) == web_page._label(text):
                 self.acts.append((t.name, "heading"))
                 self.page.go(t.y)
                 return True
         return False
+
+    def heading_place(self, hwnd: int, text: str):
+        """Where the heading itself stands, as the browser says it (None: this browser does not say)."""
+        if not self.heading_places:
+            return None
+        for t in self.page.things:
+            if t.heading and web_page._label(t.name) == web_page._label(text):
+                return self._rect(t)
+        return None
 
     def show(self, item: Any) -> bool:
         t: Thing = item.ref
@@ -467,6 +484,59 @@ def test_to_the_part_about_something_goes_to_its_heading_in_one_call(monkeypatch
     assert out.ok and out.verified is True and out.data["found"] is True
     assert (heading, "heading") in fake.acts and heading in out.data["in_view"]
     assert "(a heading)" in out.summary and fake.sent == []
+
+
+def with_contents(page: Page) -> Page:
+    """The same article with a contents list at its top, as an encyclopedia has: every heading's words once more, as
+    a link and as the link's own text, in view before anything is scrolled."""
+    article = list(page.things)
+    for n, name in enumerate([t.name for t in article if t.heading]):
+        page.add("link", name, 60 + n * 30, h=20, address=f"{page.url}#part-{n + 1}")
+        page.add("text", name, 60 + n * 30, h=20)
+    page.things[:] = page.things[len(article):] + article  # the contents come first in the page's order
+    return page
+
+
+def test_real_run_1_a_contents_line_with_the_headings_words_is_not_the_part(monkeypatch):
+    # The real check, 30 Dec 2026: "scroll to History" at the top of a long article answered "already in view" and
+    # moved nothing, because the contents list beside the article holds the same word. The part is where the
+    # heading ITSELF is.
+    page = with_contents(long_page())
+    fake = show(monkeypatch, page)
+    out = run("web.scroll", {"to": "Reader comments"})
+    assert out.ok and out.verified is True and out.data["moved"] is True and out.data["heading"] is True
+    assert out.data["via"] == "its heading" and out.data["from"] == 0 and out.data["to"] > 50
+    assert ("Reader comments", "heading") in fake.acts and page.top > 2000 and "already in view" not in out.summary
+    again = run("web.scroll", {"to": "Reader comments"})  # now the heading itself shows
+    assert again.ok and again.data["moved"] is False and again.data["heading"] is True
+    assert "(a heading) is already in view" in again.summary and again.seen == "its heading is in view"
+
+
+def test_real_run_1_a_heading_that_will_not_scroll_by_itself_is_reached_by_its_place(monkeypatch):
+    page = with_contents(long_page())
+    fake = show(monkeypatch, page)
+    fake.heading_scrolls = False
+    out = run("web.scroll", {"to": "What growers say"})
+    assert out.ok and out.verified is True and out.data["moved"] is True and out.data["via"] == "its place on the page"
+    assert fake._shows(next(t for t in page.things if t.heading and t.name == "What growers say"))
+
+
+def test_real_run_1_a_heading_that_cannot_be_brought_into_view_is_said_so_not_called_in_view(monkeypatch):
+    page = with_contents(long_page())
+    fake = show(monkeypatch, page, pattern=False)
+    fake.heading_scrolls = False
+    out = run("web.scroll", {"to": "Reader comments"})
+    assert not out.ok and out.error == web_act.NO_SCROLL and out.data == {**out.data, "found": True, "moved": False}
+    assert "could not bring it into view" in out.summary and "screen_job" in out.summary and page.top == 0
+
+
+def test_real_run_1_where_the_browser_does_not_say_where_a_heading_stands_the_items_decide_as_before(monkeypatch):
+    page = long_page()
+    fake = show(monkeypatch, page)
+    fake.heading_places = False
+    out = run("web.scroll", {"to": "Reader comments"})
+    assert out.ok and out.verified is True and out.data["moved"] is True and "heading" not in out.data
+    assert ("Reader comments", "heading") in fake.acts and "(a heading)" in out.summary
 
 
 def test_words_in_the_text_are_found_when_no_heading_has_them(monkeypatch):
@@ -1505,17 +1575,19 @@ def test_what_a_model_sends_is_made_valid_and_nothing_unknown_gets_through():
 def test_the_voice_and_the_job_worker_are_told_to_use_these_on_web_pages():
     from voxling.brain import prompt
     from voxling.brain.live import topics
-    from voxling.skills.runner import CATALOGUE_BUDGET, catalogue
+    from voxling.skills.runner import CATALOGUE_BUDGET_ALL, catalogue
 
+    # (the wording for a release with pressing and typing switched on: the texts are picked when the app starts)
+    on_a_page, skills = topics.ON_A_PAGE_ALL, prompt._SKILLS_ALL
     for name in ("web.scroll", "web.press", "web.type"):
-        assert name in topics.ON_A_PAGE and name in prompt._SKILLS
-    assert "never clicked, typed or scrolled with act or a screen job" in topics.ON_A_PAGE
-    assert "ask the user themselves before anything that buys" in prompt._SKILLS
-    assert "never type a password" in prompt._SKILLS and 'cookies "reject" only if the user asks' in prompt._SKILLS
+        assert name in on_a_page and name in skills
+    assert "never clicked, typed or scrolled with act or a screen job" in on_a_page
+    assert "ask the user themselves before anything that buys" in skills
+    assert "never type a password" in skills and 'cookies "reject" only if the user asks' in skills
     listing = catalogue(REGISTRY)
     lines = [line for line in listing.splitlines() if line.startswith(("web.scroll(", "web.press(", "web.type("))]
     assert len(lines) == 3 and sum(len(line.encode()) + 1 for line in lines) == 190  # what the catalogue grew by
-    assert len(listing.encode()) <= CATALOGUE_BUDGET
+    assert len(listing.encode()) <= CATALOGUE_BUDGET_ALL
     assert "never act scroll or screen_job" in REGISTRY["web.scroll"].summary
     assert "Asks the user first" in REGISTRY["web.press"].summary
 

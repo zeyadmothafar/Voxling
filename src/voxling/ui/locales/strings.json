@@ -310,7 +310,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1902, src/voxling/skills/runner.py:1920, src/voxling/skills/web_act.py:92",
+    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1913, src/voxling/skills/runner.py:1931, src/voxling/skills/web_act.py:92",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -445,7 +445,7 @@
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:1267, src/voxling/brain/executor.py:433, src/voxling/brain/executor.py:635, src/voxling/skills/runner.py:116",
+    "where": "src/voxling/brain/executor.py:1267, src/voxling/brain/executor.py:433, src/voxling/brain/executor.py:635, src/voxling/skills/runner.py:119",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
@@ -4106,7 +4106,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1443, src/voxling/skills/runner.py:1824",
+    "where": "src/voxling/core/safety.py:1443, src/voxling/skills/runner.py:1835",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5240,7 +5240,7 @@
   },
   {
     "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:101, src/voxling/skills/runner.py:120",
+    "where": "src/voxling/skills/chains.py:101, src/voxling/skills/runner.py:123",
     "note": "why a step did not work"
   },
   {
@@ -5541,7 +5541,7 @@
   },
   {
     "text": "Voxling could not do that as it was asked.",
-    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:122",
+    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:125",
     "note": "why a step did not work"
   },
   {
@@ -7609,61 +7609,61 @@
   },
   {
     "text": "This would put several of them in one document, and you asked for one each.",
-    "where": "src/voxling/skills/runner.py:74",
+    "where": "src/voxling/skills/runner.py:77",
     "note": "why a step did not work"
   },
   {
     "text": "Background skills are turned off in Settings > Safety.",
-    "where": "src/voxling/skills/runner.py:114",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
-    "where": "src/voxling/skills/runner.py:115",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Nobody answered in time, so Voxling did not do it.",
     "where": "src/voxling/skills/runner.py:117",
     "note": "why a step did not work"
   },
   {
-    "text": "This step needs your yes, and Voxling had no way to ask.",
+    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
     "where": "src/voxling/skills/runner.py:118",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling could not show the guest list to ask you, so nothing was saved.",
-    "where": "src/voxling/skills/runner.py:119",
-    "note": "why a calendar step with guests did not work: the card that lists the guests could not be made"
+    "text": "Nobody answered in time, so Voxling did not do it.",
+    "where": "src/voxling/skills/runner.py:120",
+    "note": "why a step did not work"
   },
   {
-    "text": "That took too long, so Voxling stopped waiting for it.",
+    "text": "This step needs your yes, and Voxling had no way to ask.",
     "where": "src/voxling/skills/runner.py:121",
     "note": "why a step did not work"
   },
   {
+    "text": "Voxling could not show the guest list to ask you, so nothing was saved.",
+    "where": "src/voxling/skills/runner.py:122",
+    "note": "why a calendar step with guests did not work: the card that lists the guests could not be made"
+  },
+  {
+    "text": "That took too long, so Voxling stopped waiting for it.",
+    "where": "src/voxling/skills/runner.py:124",
+    "note": "why a step did not work"
+  },
+  {
     "text": "This request needs: {what}. Your yes covers exactly that, and nothing more.",
-    "where": "src/voxling/skills/runner.py:125",
+    "where": "src/voxling/skills/runner.py:128",
     "note": "under a question; {what} is a list such as \"Making images (5), Watching and summarizing videos (1)\" Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling checked afterwards, and the change was not there.",
-    "where": "src/voxling/skills/runner.py:127",
+    "where": "src/voxling/skills/runner.py:130",
     "note": "why a step did not work: the skill said it worked, but reading the result back showed nothing changed"
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:2497, src/voxling/skills/runner.py:2494"
+    "where": "src/voxling/skills/runner.py:2508, src/voxling/skills/runner.py:2505"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2721",
+    "where": "src/voxling/skills/runner.py:2732",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:3181",
+    "where": "src/voxling/skills/runner.py:3192",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -8141,11 +8141,11 @@
   },
   {
     "text": "the page",
-    "where": "src/voxling/skills/web.py:660, src/voxling/skills/web.py:434, src/voxling/skills/web.py:809, src/voxling/skills/web.py:439, src/voxling/skills/web_go.py:242, src/voxling/skills/web_go.py:248"
+    "where": "src/voxling/skills/web.py:660, src/voxling/skills/web.py:434, src/voxling/skills/web.py:809, src/voxling/skills/web.py:439, src/voxling/skills/web_go.py:243, src/voxling/skills/web_go.py:249"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:586"
+    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:588"
   },
   {
     "text": "That search is too long.",
@@ -8168,11 +8168,11 @@
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:618"
+    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:620"
   },
   {
     "text": "Voxling opened it, but the browser shows another page.",
-    "where": "src/voxling/skills/web.py:938, src/voxling/skills/web.py:867, src/voxling/skills/web_go.py:49",
+    "where": "src/voxling/skills/web.py:938, src/voxling/skills/web.py:867, src/voxling/skills/web_go.py:50",
     "note": "why a step did not work"
   },
   {
@@ -8258,31 +8258,31 @@
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:1914, src/voxling/skills/web_act.py:2082, src/voxling/skills/web_go.py:668, src/voxling/skills/web_go.py:717"
+    "where": "src/voxling/skills/web_act.py:2008, src/voxling/skills/web_act.py:2176, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
   },
   {
     "text": "Voxling found nothing like that on the page.",
-    "where": "src/voxling/skills/web_go.py:47",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling found no next page on this page.",
     "where": "src/voxling/skills/web_go.py:48",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling found no search on this site.",
-    "where": "src/voxling/skills/web_go.py:50",
+    "text": "Voxling found no next page on this page.",
+    "where": "src/voxling/skills/web_go.py:49",
     "note": "why a step did not work"
   },
   {
-    "text": "That cannot be done from the page's structure; Voxling has to work on the screen for it.",
+    "text": "Voxling found no search on this site.",
     "where": "src/voxling/skills/web_go.py:51",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling found no such button or tab on the page.",
+    "text": "That cannot be done from the page's structure; Voxling has to work on the screen for it.",
     "where": "src/voxling/skills/web_go.py:52",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no such button or tab on the page.",
+    "where": "src/voxling/skills/web_go.py:53",
     "note": "why a step did not work"
   },
   {

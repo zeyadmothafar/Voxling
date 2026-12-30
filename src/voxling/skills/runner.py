@@ -51,7 +51,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ..core import addresses, save_place, standing
+from ..core import addresses, features, save_place, standing
 from ..core.text import N_, fmt, join, marked
 from . import chart_wishes, deck_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
@@ -68,7 +68,10 @@ ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network",
 # The kind of the question asked when a skill's own risk check failed: one the app asks in its own voice
 # (``app_voice.GUARDED``), so that a spoken yes counts only after the app itself said what it asks about.
 UNSURE_KIND = "privacy"
-CATALOGUE_BUDGET = 8_062  # bytes of skill catalogue in a prompt (room for web.scroll, web.press and web.type, web.pick, images.generate's for_deck, office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET_ALL = 8_062  # bytes of skill catalogue in a prompt (room for web.scroll, web.press and web.type, web.pick, images.generate's for_deck, office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+# Of them, the lines of web.press and web.type, which are skills only while they are switched on (``core.features``).
+PRESS_AND_TYPE_LINES = 120
+CATALOGUE_BUDGET = CATALOGUE_BUDGET_ALL - (0 if features.WEB_PRESS_AND_TYPE else PRESS_AND_TYPE_LINES)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 SEVERAL_IN_ONE = N_("This would put several of them in one document, and you asked for one each.")  # tr: why a step did not work
@@ -560,7 +563,13 @@ def _first_sentence(text: str, limit: int | None) -> str:
     return cut.rstrip(" ,;:(-") + "…"
 
 
-def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> str:
+def catalogue_budget(registry: dict[str, Skill]) -> int:
+    """The bytes the catalogue of ``registry`` may take: without web.press and web.type, without their room."""
+    switched_on = "web.press" in registry or "web.type" in registry
+    return CATALOGUE_BUDGET_ALL - (0 if switched_on else PRESS_AND_TYPE_LINES)
+
+
+def catalogue(registry: dict[str, Skill], *, budget: int | None = None) -> str:
     """The skills for a prompt, grouped by ``GROUPS``: ``name(args): summary``, one per line.
 
     When it is longer than ``budget`` bytes it is tightened step by step, keeping what the model
@@ -569,6 +578,8 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
     shown only up to a few per skill (a skill whose arguments are all optional keeps its first ones)."""
     if not registry:
         return ""
+    if budget is None:
+        budget = catalogue_budget(registry)
     by_group: dict[str, list[Skill]] = {}
     for skill in registry.values():
         by_group.setdefault(skill.group, []).append(skill)
@@ -1045,7 +1056,7 @@ class SkillRunner:
             return []
         return sorted(n for n, s in self.registry.items() if getattr(s, "offered", True))
 
-    def catalogue(self, budget: int = CATALOGUE_BUDGET) -> str:
+    def catalogue(self, budget: int | None = None) -> str:
         """Built-in skills by group, then the apps connected through their own MCP servers
         (one short line each; ``mcp.tools`` gives the details)."""
         if not self.enabled:

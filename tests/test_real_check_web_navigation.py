@@ -12,6 +12,10 @@ from types import SimpleNamespace
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "real_checks" / "web_navigation.py"
+
+# The parts "press" and "type" are checked with pressing and typing switched on; the last tests here are about a
+# release that has them switched off.
+pytestmark = pytest.mark.usefixtures("press_and_type_on")
 THEIRS, OURS = 99, 50
 ALLOWED = {"youtube.com", "google.com", "example.com"}
 
@@ -561,6 +565,38 @@ def test_a_press_or_a_search_the_skill_asks_about_first_is_said_so_in_the_result
     typed = asyncio.run(check.type_and_search())
     assert typed["state"] == "failed" and typed["asked_first"] is True and guard.typed == 0 and guard.posted == []
     assert typed["why"] == "the skill asked before running the site's own search"
+
+
+@pytest.mark.parametrize("data, state", [
+    ({"found": True, "moved": True, "via": "its heading", "heading": True, "from": 0, "to": 12}, "passed"),
+    ({"found": True, "moved": False, "heading": True, "from": 12}, "passed"),  # the heading itself is in view
+    ({"found": True, "moved": False}, "failed"),  # "in view" by a line of the contents list: the first real run
+    ({"found": True, "moved": True, "via": "the item itself"}, "passed"),
+    ({"found": False}, "nothing to pick")])
+def test_a_part_called_in_view_counts_only_by_where_its_heading_stands(nav, data, state):
+    import asyncio
+
+    check = a_check(nav, acting(nav))
+    check.registry = {"web.scroll": SimpleNamespace(params={"properties": {}})}
+
+    class Runner:
+        async def call(self, name, args, mode, confirm):
+            assert (name, args) == ("web.scroll", {"to": check.section})
+            return {"ok": data.get("found", False), "verified": True if data.get("found") else None, "data": data}
+    check.runner = Runner()
+    part = asyncio.run(check.to_section())
+    assert part["state"] == state and part["by_its_heading"] == bool(data.get("heading"))
+    assert ("why" in part) == (state != "passed") and part["from"] == data.get("from")
+
+
+@pytest.mark.usefixtures("press_and_type_off")
+def test_with_pressing_and_typing_switched_off_those_parts_are_left_out_not_failed(nav):
+    for name in ("press", "type"):
+        part = nav.left_out(name, False)
+        assert part["state"] == nav.NOT_ON == "not switched on" and nav.went_well(part) and "features.py" in part["why"]
+        assert nav.left_out(name, True) is None
+    assert all(nav.left_out(name, False) is None for name in nav.NAMES if name not in ("press", "type"))
+    assert not nav.went_well({"state": "failed"}) and not nav.went_well({"state": "nothing to pick"})
 
 
 def test_the_check_sizes_only_its_own_window_narrower_to_press_and_wide_to_search(nav):

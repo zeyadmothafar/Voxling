@@ -29,6 +29,7 @@ from html import unescape
 from typing import Any, Callable
 from urllib.parse import quote_plus, urljoin, urlsplit
 
+from voxling.core import features
 from voxling.core.text import N_, marked
 
 from . import app_rules, web_links, web_page, web_read, web_tabs
@@ -373,8 +374,9 @@ def _acts(url: str) -> str:
     found = web_safe.address_class(url)
     if found is None:
         return ""
-    return (f"its address does more than open a page (it {found.does}), and this skill only opens pages. Call "
-            "web.press with the link's words: it asks the user first")
+    how = ("Call web.press with the link's words: it asks the user first" if features.WEB_PRESS_AND_TYPE else
+           "If the user wants that done, use screen_job for it: it asks the user first")
+    return f"its address does more than open a page (it {found.does}), and this skill only opens pages. {how}"
 
 
 def _do_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -655,8 +657,8 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
     from . import web_act
 
     args = {k: v for k, v in args.items() if k != web_act.PLAN}  # a plan is only ever made here
-    if not _pressing(args):
-        return args
+    if not _pressing(args) or not web_act.switched_on():
+        return args  # (a press that is not switched on reads nothing: ``_do_press`` hands it over)
     call = _press_call(args)
     if not call.get("text"):
         return _fail("Not done: say which control, by its words (text).", NO_SUCH_CONTROL, read_only=False)
@@ -676,12 +678,16 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return SAFE
     from . import web_act
 
+    if not web_act.switched_on():
+        return SAFE  # nothing is pressed, so there is nothing to ask about
     return web_act._risk(_press_call(args), ctx)
 
 
 def _do_press(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from . import web_act
 
+    if not web_act.switched_on():
+        return web_act.not_switched_on()  # this skill presses nothing: the on-screen worker does, with its questions
     call = _press_call(args)
     if not call.get("text"):
         return _fail("Not done: say which control, by its words (text).", NO_SUCH_CONTROL, read_only=False)
@@ -799,15 +805,15 @@ _skill = FunctionSkill(
     "web.pick",
     "Open a thing on the web page in front (or tab) by the page's structure, never by a click: the first, third, "
     "last or latest video, story, product, result or link, or the one about some words; or list them, go to the "
-    "next page, search the site, press More or a tab. Skips adverts, shorts, channels and menus, and checks the "
-    "tab it opened. Use this, not act click, for anything on a web page.",
+    "next page, search the site. Skips adverts, shorts, channels and menus, and checks the tab it opened. Use "
+    "this, not act click, to open anything on a web page.",
     {"type": "object", "properties": {
         "which": {"type": "string", "maxLength": 200,
                   "description": 'The user\'s own words for it, any language: "first video", "الثالث", "latest", '
                                  '"the one about the budget".'},
         "action": {"type": "string", "enum": list(_ACTIONS),
                    "description": "open (default): in a new tab. list: what the page holds. search: the site's own "
-                                  "search for query. press: the same as web.press (text: the control's words)."},
+                                  "search for query."},
         "nth": {"type": "integer", "minimum": -1, "maximum": 200, "description": "1 = first, 3 = third, -1 = last."},
         "latest": {"type": "boolean", "description": "true: the newest by the date the page gives."},
         "text": {"type": "string", "maxLength": 200, "description": "Words its title holds."},
@@ -828,6 +834,22 @@ _skill.normalize = _normalize  # type: ignore[attr-defined]
 register(_skill)
 
 app_rules.judge_by("web.pick", lambda args, ctx: [] if args.get("url") else app_rules.reads_in(front=not args.get("tab")))
+
+_SAYS = (_skill.summary, str(_skill.params["properties"]["action"]["description"]))
+
+
+def say_press(on: bool) -> None:
+    """What this skill says of itself: with pressing switched on (``core.features``) it names its "press" action,
+    which is ``web.press``; off, it does not offer one (a call that asks for it anyway is handed to the screen)."""
+    summary, action = _SAYS
+    if on:
+        summary = summary.replace("search the site. Skips", "search the site, press More or a tab. Skips")
+        action += " press: the same as web.press (text: the control's words)."
+    _skill.summary = summary
+    _skill.params["properties"]["action"]["description"] = action
+
+
+say_press(bool(features.WEB_PRESS_AND_TYPE))
 
 # Tests replace these; they are looked up at call time.
 SLEEP: Callable[[float], None] = time.sleep

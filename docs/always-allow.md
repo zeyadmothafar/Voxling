@@ -50,14 +50,34 @@ question that has no kind.
 | `connected` | Changing something in a connected app | Never | A connected app's tool that changes something in the user's account there. |
 | `local_network` | Opening an address on this PC or your network | Never | A page on this PC or the local network (a router); a formula that reaches a web address by itself. |
 | `ask_first` | Apps you set to "Ask first" | Never | Settings > Apps "Ask first": the user's own rule. |
-| `agree` | Accepting terms or giving consent | Never | A button on a web page that accepts terms or conditions or gives consent, cookies included (`web.press`). |
+| `agree` | Accepting terms or giving consent | Never | A button on a web page that accepts terms or conditions or gives consent, cookies included (`web.press`, which is not switched on yet: nothing asks this question in this version). |
 | `unclear` | Steps Voxling cannot place | Never | A question no code gave a kind, a risk check that failed, a kind name nobody defined. |
 
-### On a web page: navigating and reading run at once; anything that changes something asks
+### On a web page, in this version: scrolling and opening
 
-That one sentence is the whole rule for `web.scroll`, `web.press`, `web.type` and the press of `web.pick` (which is
-`web.press`: one judgement, in `skills/web_safe.py`, made before anything happens). What runs without a question is this
-and nothing else:
+What Voxling does on a web page from the page's structure in this version, all without a question, because none of it
+changes anything:
+
+| What | How |
+| --- | --- |
+| Scrolling (`web.scroll`) | always: it reads and moves the page, and sends nothing. No scroll key or wheel step is sent while a Ctrl, Shift, Alt or Windows key is held. |
+| Opening a thing of the page in a new tab (`web.pick`), the next page of a list, the site's own search by its address | the address is the one the page gives for that link; it passes `web_go._may_open`; and it does not act (no sign-out, delete, buy, merge, restart, upgrade, unsubscribe, download and the like in its path, its query keys and values, or its `#` part). An address that acts is not opened. |
+
+`web.pick` presses nothing. Its "press" action, released in 0.6.8, pressed buttons, tabs and menu items by a word list of its
+own with no question; a call that asks for it now gets the answer that this step is the on-screen worker's, which has its own
+questions. A button, a tab, a checkbox or a field of a page is worked on the screen, as before 0.6.8.
+
+### Not switched on yet: pressing and typing by the page's structure
+
+`web.press` and `web.type` are written and tested with made-up pages, but they are **not switched on**
+(`core/features.py`, `WEB_PRESS_AND_TYPE = False`): on the first real page, in a real Chrome, a press was not seen to change
+anything and the site's search was not typed. While the switch is off the two skills are not registered: no name reaches them,
+and nothing the model reads names them. The switch is a constant in the code, not a setting. What follows is the rule they
+follow once they are switched on.
+
+**Navigating and reading run at once; anything that changes something asks.** That one sentence is the whole rule for
+`web.press`, `web.type` and the press of `web.pick` (which then is `web.press`: one judgement, in `skills/web_safe.py`, made
+before anything happens). What runs without a question is this and nothing else:
 
 | What | Runs at once only when | Otherwise |
 | --- | --- | --- |

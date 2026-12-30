@@ -691,7 +691,10 @@ def test_the_catalogue_lists_both_and_nothing_else_was_shortened():
     # + 64: web.pick's line, tests/test_web_navigation.py;
     # + 190: the lines of web.scroll, web.press and web.type, tests/test_web_act.py)
     later = 2 * len(", summary?, language?") + 3 + 4 + 69 + 60 + 75 + len(", for_deck?") + 64 + 190
-    assert CATALOGUE_BUDGET == 7_408 + later + sum(len(l.encode()) + 1 for l in new)
+    # (web.press and web.type have their room only while they are switched on: voxling/core/features.py)
+    from voxling.skills.runner import CATALOGUE_BUDGET_ALL
+
+    assert CATALOGUE_BUDGET_ALL == 7_408 + later + sum(len(l.encode()) + 1 for l in new)
     without = catalogue({k: v for k, v in registry.items() if k not in ("web.links", "web.articles_to_docs")},
                         budget=7_408 + later)
     assert [l for l in text.splitlines() if l not in new] == without.splitlines()
