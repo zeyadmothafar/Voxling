@@ -120,6 +120,50 @@ what was built and proven for reading pages. `web.press` and `web.type` stay swi
 - *Proven by stand-ins only.* *The real measure will show:* how often a job is asked about on real pages (one of its jobs has
   to be asked, and counts the questions of the others), and what the judging adds in time.
 
+**Piece 5: the real measure** (`scripts/real_checks/web_screen_jobs.py`; it is the first commit of the branch, before any
+change to the worker, so that the worker as released in 0.6.9 can be measured first and every change after it by the same
+check).
+- Eight ordinary jobs for the worker on public pages of an encyclopedia, in a private browser window of the check's own: open
+  the page's menu, show less of a page, switch a tab of a page, type into the site's search and run it, go to the next page of
+  results, play and pause a video, tick a filter box, scroll to the foot of a page and press a link there. Two more only when
+  named: fill the search field without sending it, and a press that has to be asked about first (a download; the answer is
+  no). `--list` shows them; a job's page and words can be changed by an argument.
+- Each job goes the way a user's request goes: the screen model and the decision model of the user's own settings, with the
+  key Voxling is set to use (the result says which kind, never the key), in the mode the user has. A question before a
+  harmless press is answered yes and counted: that is a finding, not a failure.
+- It makes **paid model calls** and uses **the real mouse and keyboard**. Without `--real` it only prints its plan and what
+  the run may cost (worked out from the price list in `brain/prices.py` and an assumed size of each call). With `--real` it
+  stops when the calls made have cost `--max-usd` (a small default), looked at after every call from the run's own cost book.
+- Its own rules stand between the worker and the PC, whatever the worker and its questions decide: only while the user is
+  away, and it stops at the first real touch; a press goes through only inside the page of the check's own window while that
+  window is in front, and only on a thing the check itself reads and classifies as harmless at that moment (anything that may
+  pay, send, delete, sign in, accept or download, and a link that leaves the check's sites, is refused and the run ends); a
+  press through the browser's accessibility is held to the same rule; the only text the keyboard may type is the check's own
+  search words; in every picture that goes to the model everything but the check's own window is painted over first; a job
+  has a limit on steps and seconds.
+- The result holds, per job: done as the worker and its own look at the end saw it, done as the page shows it (the address
+  changed, a box flipped, the field holds the words), a failure code, seconds, steps, calls of the screen model and of the
+  decision model, quick presses, questions by kind, cost, and where the time went (choosing, acting, checking). No title, no
+  text of a page, no step in words, no words of a job.
+- Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
+  runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
+  width is only known then): that is an argument, not a code change.
+
+**Piece 6: what stays off, and the docs.** `web.press` and `web.type` stay switched off (`core/features.py`); nothing registers
+them and nothing the model reads names them (`tests/test_web_press_switch.py`). `docs/always-allow.md` has a new part,
+"Pressing and typing on a web page: the on-screen worker", with the table of what is asked about.
+
+**Open, for whoever picks this up:**
+- Run the real measure, then decide by its numbers. Nothing here is proven on a real page except the reading.
+- The quick decision model still chooses from the window's own list only. Giving it the page's things would need its sureness
+  measured again on such lists (`bench/press_check.py`), so it was left as it is.
+- A click the model makes at a place of the picture is still tried through the browser's accessibility first (the executor's
+  rule for every app). On a page that is the way a real run showed doing nothing; the worker then clicks with the real mouse
+  when the same press is asked for again. Making the first click real for a page thing is a small change once the measure has
+  shown that the real click is the one that works.
+- The reading of the page is done again with every look. If the measure shows that it costs seconds on large pages, it can be
+  kept between looks while the page's scroll place and address are the same.
+
 ## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
 Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading
 the code, not seen on a real page.

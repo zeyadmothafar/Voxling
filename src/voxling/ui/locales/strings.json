@@ -66,7 +66,7 @@
   },
   {
     "text": "Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.",
-    "where": "src/voxling/brain/computer_use.py:231"
+    "where": "src/voxling/brain/computer_use.py:234"
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
@@ -2217,7 +2217,7 @@
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:843",
+    "where": "src/voxling/brain/screen_worker.py:866",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -8258,7 +8258,7 @@
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:2320, src/voxling/skills/web_act.py:2488, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
+    "where": "src/voxling/skills/web_act.py:2347, src/voxling/skills/web_act.py:2515, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
   },
   {
     "text": "Voxling found nothing like that on the page.",

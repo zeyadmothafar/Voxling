@@ -26,6 +26,10 @@ draft releases only.
   word list wanted a question, and before a press that changes the page unless you named
   it. It never types into a field for a password, a code or a card number. No check it
   had was taken away.
+- A real measure for the on-screen worker on web pages
+  (`scripts/real_checks/web_screen_jobs.py`: eight ordinary jobs, each with seconds,
+  steps, model calls, questions and cost, done as the worker saw it and as the page
+  shows it). `web.press` and `web.type` stay switched off.
 - Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
   stay switched off, and that route is parked: pressing and typing on web pages is the
   on-screen worker's. What was changed before it was parked: a control of a page is
