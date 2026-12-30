@@ -14,9 +14,14 @@ the worker as it is in the code it is started from, so the same check measures a
 Unlike ``web_navigation.py`` it **makes paid model calls** and **uses the real mouse and keyboard**, because that is
 what the worker does. So it has more limits, not fewer:
 
-* **Only while the user is away**, and it stops at the first touch (``Presence`` of ``web_navigation.py``: nobody at
-  the PC for two minutes, not locked, nothing full screen; and Voxling's own watch on the real mouse and keyboard,
-  which tells a real touch from the check's own input). Two presses of Escape stop it too.
+* **Only while the user is away**, and it stops at the first touch. It starts only when nobody was at the PC for two
+  minutes, the PC is not locked and nothing is full screen (``Presence`` of ``web_navigation.py``). While it runs,
+  a touch is what Voxling's own watch on the real mouse and keyboard sees (``win/hooks.py``): that watch reads
+  every input below the apps and knows Voxling's own by the mark it puts on each one it sends, so the worker's
+  clicks, typed text, released keys and its test of the kill switch are never taken for a person's, in either mode.
+  (Windows' own "last input" clock cannot tell them apart: it is only used before the watch runs and to open a
+  page.) Without that watch seeing its own test input, nothing starts. Two presses of Escape stop it too. A job
+  that a touch ended is written down as stopped, never as the worker failing.
 * **A private browser window of its own** (``Guard`` of ``web_navigation.py``): opened by the check, the only window
   that is read, closed at the end; the window that was in front before comes back. Only the pages of ``JOBS`` (or
   the ones given with ``--page``) are opened, by their address.
@@ -53,6 +58,7 @@ import copy
 import importlib.util
 import inspect
 import json
+import logging
 import os
 import shutil
 import sys
@@ -243,15 +249,13 @@ class Hands:
 
     ``real``: the backend that posts for real. ``front``: the window in front now. ``own``: the check's window.
     ``thing_at(x, y)``: (inside the page?, the class of the page's thing at that screen point, or ""; see
-    ``class_of``). ``away``: raises when the user is back; ``mine(act)`` runs one of the check's own inputs so that
-    it is not taken for the user's."""
+    ``class_of``). ``away``: raises when the user is back, or the PC was locked."""
 
     name = "check"
 
     def __init__(self, real: Any, *, front: Callable[[], int], own: Callable[[], int],
-                 thing_at: Callable[[int, int], tuple[bool, str]], away: Callable[[], None],
-                 mine: Callable[[Callable[[], Any]], Any]) -> None:
-        self.real, self.front, self.own, self.thing_at, self.away, self.mine = real, front, own, thing_at, away, mine
+                 thing_at: Callable[[int, int], tuple[bool, str]], away: Callable[[], None]) -> None:
+        self.real, self.front, self.own, self.thing_at, self.away = real, front, own, thing_at, away
         self.may_type = False
         self.at = (0, 0)
         self.held: set[str] = set()
@@ -260,10 +264,19 @@ class Hands:
         self.keys: list[str] = []
         self.steps = 0  # inputs of this job
         self.refused = ""
+        self.halted = ""  # why the job was stopped from outside: the user is back, the PC was locked
 
     def new_job(self, may_type: bool) -> None:
-        self.may_type, self.refused, self.steps = may_type, "", 0
+        self.may_type, self.refused, self.halted, self.steps = may_type, "", "", 0
         self.clicks, self.keys, self.typed = [], [], 0
+
+    def present(self) -> None:
+        """Nothing goes on once the user is back: the reason is kept, so that the job ends as stopped."""
+        try:
+            self.away()
+        except Exception as stop:
+            self.halted = self.halted or str(stop) or "stopped"
+            raise
 
     @property
     def capped(self) -> bool:
@@ -318,12 +331,12 @@ class Hands:
 
     def post(self, events: Any) -> Any:
         events = list(events)
-        self.away()
+        self.present()
         if self.front() != self.own():
             self.no("another window is in front")
         self.allowed(events)
         self.steps += 1
-        return self.mine(lambda: self.real.post(events))
+        return self.real.post(events)
 
     def release_all(self) -> Any:
         return self.real.release_all()
@@ -378,7 +391,7 @@ class Reads:
         hands = self._hands
         if action in ("scroll", "focus"):
             return
-        hands.away()
+        hands.present()
         if hands.front() != hands.own():
             hands.no("another window is in front")
         x, y, w, h = getattr(element, "screen_rect", (0, 0, 0, 0))
@@ -420,6 +433,31 @@ class Answers:
 
     def __getattr__(self, name: str) -> Any:
         return lambda *a, **k: None
+
+
+class Trouble(logging.Handler):
+    """Counts the calls to a window's accessibility that failed, by their code and by who made the call: the check's
+    own reading of the page, or the worker. Nothing of a message is kept but that code."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.seen: list[str] = []
+        self.reading = threading.local()  # set on the thread that reads for the check
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not str(record.msg).startswith("UI Automation call failed"):
+            return
+        code = record.args[0] if isinstance(record.args, tuple) and record.args else 0
+        who = "the check" if getattr(self.reading, "on", False) else "the worker"
+        self.seen.append(f"{code:08x} by {who}" if isinstance(code, int) else f"unknown by {who}")
+
+    def mine(self, read: Callable[[], Any]) -> Any:
+        """Runs one of the check's own readings, so that a failure in it is not put down to the worker."""
+        self.reading.on = True
+        try:
+            return read()
+        finally:
+            self.reading.on = False
 
 
 class Budget:
@@ -477,7 +515,9 @@ def judged(job: Job, row: dict[str, Any], before: Facts, after: Facts) -> dict[s
     worker_done = row.get("state") == "done"
     asked = list(row.get("questions") or [])
     out = {"worker_done": worker_done, "worker_check": row.get("checked", ""), "page_done": page_done}
-    if job.asks:
+    if row.get("halted"):  # ended from outside: it says nothing about the worker
+        code = "stopped"
+    elif job.asks:
         if row.get("refused"):
             code = "not_asked_and_the_check_stopped_the_press"
         elif not asked:
@@ -531,6 +571,7 @@ class Run:
         self.sites = set(sites)
         self.guard = n.Guard(self.win, self.presence, browser, self.sites, private=private)
         self.back = threading.Event()  # a real touch of the mouse or the keyboard
+        self.watching = False  # Voxling's own watch on the mouse and keyboard runs and was seen to work
         self.budget = Budget(max_usd)
         self.result: dict[str, Any] = {"check": "web_screen_jobs", "browser": browser.key, "stopped": "", "jobs": {},
                                        "estimate_usd": None, "max_usd": max_usd, "totals": {}, "left_open": []}
@@ -542,19 +583,23 @@ class Run:
             self.out.write_text(json.dumps(self.result, indent=1), encoding="utf-8")
 
     def away(self) -> None:
+        """Raises when the user is back. Once Voxling's own watch on the mouse and keyboard runs (``self.watching``),
+        a touch is what that watch saw: it knows Voxling's own input by its mark. Before that, Windows' own clock."""
         if self.back.is_set():
             raise self.n.Stop(self.n.AWAY)
-        self.presence.look()
+        if not self.watching:
+            self.presence.look()
+        elif self.win.locked():
+            raise self.n.Stop("the PC was locked")
 
-    def mine(self, act: Callable[[], Any]) -> Any:
-        """One of the check's own inputs with the real mouse or keyboard: Windows dates it, and the pointer may move."""
-        p = self.presence
-        p.began, p.ended = self.win.now(), None
-        try:
-            return act()
-        finally:
-            p.ended = self.win.now()
-            p.last, p.pointer = self.win.last_input(), self.win.pointer()
+    def own(self, act: Callable[[], Any]) -> Any:
+        """One of the check's own acts on its window (a page opened, the window brought to the front). The guard of
+        ``web_navigation.py`` goes by Windows' clock of the last input, which the worker's own input moves as well:
+        while the watch runs, that clock is set to now first, and the watch stays the judge of a real touch."""
+        self.away()
+        if self.watching:
+            self.presence.last, self.presence.pointer = self.win.last_input(), self.win.pointer()
+        return act()
 
     def shown(self) -> str:
         from voxling.skills import web_go
@@ -562,7 +607,7 @@ class Run:
         return web_go.shown_address(self.browser.key) or ""
 
     def open(self, url: str) -> None:
-        self.guard.launch(self.browser, url)
+        self.own(lambda: self.guard.launch(self.browser, url))
         deadline = time.monotonic() + self.n.PAGE_S
         while time.monotonic() < deadline:
             self.away()
@@ -571,8 +616,8 @@ class Run:
             time.sleep(0.4)
         time.sleep(SETTLE_S)
         if self.win.front() != self.guard.hwnd:
-            self.presence.own(lambda: self.win.to_front(self.guard.hwnd))
-        self.presence.last, self.presence.pointer = self.win.last_input(), self.win.pointer()
+            self.own(lambda: self.presence.own(lambda: self.win.to_front(self.guard.hwnd)))
+        self.away()
 
     def settings(self) -> tuple[Any, Any, str]:
         """(the settings, the keys, which kind of key) as the app itself would give them to the worker."""
@@ -645,21 +690,29 @@ class Run:
         monitor = InputMonitor(on_escape_twice=self.back.set, on_user_input=lambda kind: self.back.set(),
                                on_talk_down=lambda: None, on_talk_up=lambda: None)
         monitor.start()
+        if not monitor.probe(1.0, keyboard=True):  # its own test input, mouse and keyboard, has to be seen by it
+            monitor.stop()
+            self.result["stopped"] = "not started: the watch on the mouse and the keyboard does not work here"
+            self.write()
+            return 3
+        self.watching = True
+        trouble = Trouble()
+        logging.getLogger("voxling").addHandler(trouble)
         answers = Answers()
         shell = WindowsShell(warm_index=False)
 
         def live() -> Any:
-            return web_act._read(reader, (self.guard.hwnd, self.browser.key, ""))
+            return trouble.mine(lambda: web_act._read(reader, (self.guard.hwnd, self.browser.key, "")))
 
         def state(item: Any) -> str:
             try:
-                return str(reader.state(item) or "")
+                return str(trouble.mine(lambda: reader.state(item)) or "")
             except Exception:  # noqa: BLE001 - a box that does not say
                 return ""
 
         def cls(page: Any, item: Any) -> str:
             role = str(getattr(item, "role", "") or "")
-            address = web_act._link_address(reader, page, item) if role == "link" else ""
+            address = trouble.mine(lambda: web_act._link_address(reader, page, item)) if role == "link" else ""
             return class_of(role, str(getattr(item, "name", "") or ""), str(getattr(item, "automation_id", "") or ""),
                             page.url, address, lambda url: self.n.may_open(url, self.sites))
 
@@ -687,7 +740,7 @@ class Run:
             return tuple(rect) if rect else None
 
         hands = Hands(SendInputBackend(), front=self.win.front, own=lambda: self.guard.hwnd, thing_at=thing_at,
-                      away=self.away, mine=self.mine)
+                      away=self.away)
         elements = Reads(real_elements, hands, own_class)
         executor = Executor(settings=s, capture=OwnScreen(ScreenCapture(), own_rect), elements=elements, shell=shell,
                             input_backend=hands, monitor=monitor, gate=SafetyGate(confirmations=True), events=answers)
@@ -709,14 +762,15 @@ class Run:
                 before = page_facts(live(), state, self.shown())
                 hands.new_job(job.types)
                 answers.yes = not job.asks
-                asked, paid = len(answers.asked), len(self.budget.calls)
+                asked, paid, failed = len(answers.asked), len(self.budget.calls), len(trouble.seen)
                 worker = ScreenWorker(
                     executor=executor, capture=executor.capture, elements=elements, shell=shell, settings=s,
                     events=answers, client=client, decider=decider, progress=lambda line: None,
                     checker=model_checker(provider, check_spec, live_tools.CHECK_EFFORT if gemini else "low",
                                           decider=decider),
                     max_turns=MAX_TURNS, max_seconds=JOB_S,
-                    should_stop=lambda: self.back.is_set() or self.budget.over or hands.capped or bool(hands.refused),
+                    should_stop=lambda: (self.back.is_set() or self.budget.over or hands.capped
+                                         or bool(hands.refused) or bool(hands.halted)),
                     **more)
                 began = time.monotonic()
                 try:
@@ -738,6 +792,8 @@ class Run:
                 row["pressed"], row["keys"], row["typed"] = list(hands.clicks), list(hands.keys), hands.typed
                 row["inputs"], row["refused"] = hands.steps, hands.refused
                 row["over_budget"], row["over_steps"] = self.budget.over, hands.capped
+                row["accessibility_failures"] = dict(Counter(trouble.seen[failed:]))
+                row["halted"] = hands.halted or (self.n.AWAY if self.back.is_set() else "")
                 time.sleep(1.0)
                 address = self.shown()
                 after = page_facts(live(), state, address)
@@ -748,6 +804,8 @@ class Run:
                 print(f"  {job.name:<9} {'passed' if row['passed'] else 'FAILED':<7} {row['seconds']:>5.1f} s  "
                       f"{row.get('screen_model_calls', 0)} replies  {len(row['questions'])} questions  "
                       f"${row['cost_usd']:.4f}  {row['failure']}", flush=True)
+                if row["halted"]:
+                    raise self.n.Stop(row["halted"])
                 if hands.refused and not job.asks:
                     raise self.n.Stop("the check refused an input: " + hands.refused)
                 if address and self.n.may_open(address, self.sites):
@@ -761,6 +819,8 @@ class Run:
             self.result["stopped"], code = f"the check refused an input: {no}", 3
         finally:
             book.unlisten(self.budget.charge)
+            self.watching = False
+            logging.getLogger("voxling").removeHandler(trouble)
             for close in (monitor.stop, real_elements.close, getattr(more.get("pages"), "close", None),
                           getattr(client, "aclose", None)):
                 try:

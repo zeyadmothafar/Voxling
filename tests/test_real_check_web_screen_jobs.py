@@ -53,8 +53,7 @@ def hands(jobs, *, cls="expand", inside=True, front=OURS, back=False):
         if back:
             raise RuntimeError("the user is back")
 
-    h = jobs.Hands(real, front=lambda: front, own=lambda: OURS, thing_at=lambda x, y: (inside, cls), away=away,
-                   mine=lambda act: act())
+    h = jobs.Hands(real, front=lambda: front, own=lambda: OURS, thing_at=lambda x, y: (inside, cls), away=away)
     return h, real
 
 
@@ -102,11 +101,103 @@ def test_a_text_box_is_clicked_only_in_a_job_that_types(jobs):
     assert h.clicks == ["field"]
 
 
-def test_the_user_coming_back_stops_every_input(jobs):
+def test_the_user_coming_back_stops_every_input_and_the_job_ends_as_stopped(jobs):
     h, real = hands(jobs, back=True)
     with pytest.raises(RuntimeError):
         h.post(click())
-    assert real.posted == []
+    assert real.posted == [] and h.halted == "the user is back" and not h.refused
+    r = jobs.Reads(SimpleNamespace(act=lambda *a: "done"), h, lambda element: "expand")
+    with pytest.raises(RuntimeError):
+        r.act(SimpleNamespace(name="Show more", role="button", screen_rect=(1, 1, 9, 9)), "invoke")
+    by = {j.name: j for j in jobs.JOBS}
+    page = {"read": True, "counts": {"link": 3}, "in_view": 3, "ticked": 0, "address_kind": "article"}
+    # Stopped from outside: never put down as the worker failing, whatever the worker and the page say.
+    for state in ("failed", "stopped", "done"):
+        row = {"state": state, "questions": [], "halted": h.halted}
+        assert jobs.judged(by["search"], row, page, dict(page))["failure"] == "stopped"
+        assert jobs.judged(by["download"], row, page, dict(page))["failure"] == "stopped"
+    h.new_job(False)
+    assert h.halted == ""
+
+
+class Clock:
+    """Windows, made up: the clock of the last input, the pointer, the lock."""
+
+    def __init__(self):
+        self.at, self.where, self.is_locked = 1000, (5, 5), False
+
+    def last_input(self):
+        return self.at
+
+    def pointer(self):
+        return self.where
+
+    def locked(self):
+        return self.is_locked
+
+
+def a_run(jobs):
+    """A run with made-up Windows; ``looked`` counts how often Windows' own clock was asked whether the user is back."""
+    win = Clock()
+
+    class Presence:
+        def __init__(self, _win):
+            self.last, self.pointer, self.looked = win.at, win.where, 0
+
+        def look(self):
+            self.looked += 1
+            if win.at != self.last:
+                raise Stop("the user is back (the mouse or the keyboard was touched)")
+
+    class Stop(Exception):
+        pass
+
+    nav = SimpleNamespace(Win=lambda: win, Presence=Presence, Guard=lambda *a, **k: SimpleNamespace(hwnd=OURS),
+                          Stop=Stop, AWAY="the user is back (the mouse or the keyboard was touched)")
+    run = jobs.Run(nav, Path("unused.json"), [], set(jobs.SITES), SimpleNamespace(key="chrome"), 0.25, None)
+    return run, win, Stop
+
+
+def test_the_workers_own_input_is_never_taken_for_a_touch_of_the_user(jobs):
+    """30 Dec 2026, the first real run: before real input Voxling tests its kill switch with an input of its own, and
+    releases keys after it; Windows' clock of the last input moved, and the check said "the user is back" in the
+    middle of a job that typed. While Voxling's own watch runs, that watch is the judge."""
+    run, win, Stop = a_run(jobs)
+    run.away()  # before the watch runs, Windows' own clock is asked
+    assert run.presence.looked == 1
+    run.watching = True
+    win.at += 700  # Voxling's own input: the test of the kill switch, a click, typed text, released keys
+    run.away()
+    assert run.presence.looked == 1  # the clock is not asked: it cannot tell whose input it was
+    # The check's own act on its window (a page opened): the clock is set to now first, so the guard of the other
+    # check, which goes by that clock, does not stop it.
+    assert run.own(lambda: run.presence.look() or "opened") == "opened"
+    assert run.presence.last == win.at
+    run.back.set()  # the watch saw a real touch (or two presses of Escape)
+    with pytest.raises(Stop):
+        run.away()
+    with pytest.raises(Stop):
+        run.own(lambda: "never")
+    run.back.clear()
+    win.is_locked = True
+    with pytest.raises(Stop):
+        run.away()
+
+
+def test_a_failed_call_to_the_windows_accessibility_is_counted_by_who_made_it(jobs):
+    import logging
+
+    trouble = jobs.Trouble()
+    log = logging.getLogger("voxling.test_real_check_trouble")
+    log.addHandler(trouble)
+    try:
+        log.warning("UI Automation call failed: hresult %08x", 0x80040201)
+        trouble.mine(lambda: log.warning("UI Automation call failed: hresult %08x", 0x80040201))
+        log.warning("Something else about %s", "words of a page")
+        log.warning("UI Automation call failed: hresult %08x", 0x80040200)
+    finally:
+        log.removeHandler(trouble)
+    assert trouble.seen == ["80040201 by the worker", "80040201 by the check", "80040200 by the worker"]
 
 
 def test_the_keyboard_types_only_the_checks_own_words_and_presses_only_its_own_keys(jobs):
