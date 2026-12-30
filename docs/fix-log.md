@@ -13,6 +13,41 @@ updated.
 
 ---
 
+## 2026-12-30: The on-screen worker on web pages: it is given the page's own structure
+Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages and the worker's stand-ins only. **Not
+measured on a real page yet**: `scripts/real_checks/web_screen_jobs.py` is the measure, and it has not been run.
+
+**Decided (30 Dec 2026).** Pressing and typing on web pages is the on-screen worker's job (the screen model, with a real click).
+Nothing extra is installed: no extension, no second browser. The work is to make that worker fast and sure on a web page with
+what was built and proven for reading pages. `web.press` and `web.type` stay switched off.
+
+**How a screen job ran in a browser window before this (read from the code, `brain/screen_worker.py`):**
+
+1. It is one loop: look at the window (a picture and its list of controls), ask a model for the next steps, do each, look again.
+2. The list of controls is the whole window's, read through UI Automation, up to 160: the browser's own buttons and tabs mixed
+   with what the page shows *in view*. Nothing says which line is the page's, and nothing of the page below the fold is in it.
+3. The model is shown 40 lines, and 40 more when it is the screen model. Buttons and boxes come before links (a link has no
+   place of its own in the order, so on a page of links most never reach the list); controls the job names are looked up apart.
+4. A quick step by the decision model presses one listed control when it is very sure (0.90) and the control is not one the
+   screen model has to judge; every other step is the screen model's, which mostly points at the picture.
+5. Scrolling was the wheel: the distance asked for is turned into 1 to 15 notches, then a new look, so a long page took a step
+   and a model call for every screenful. The page's own scroll position was not used.
+6. A press on a listed control went through UI Automation (`uia.act`, which tries one pattern after another and does not ask
+   whether something lies over the control); a press at a point is a click that the executor tries through UI Automation first
+   and then with the real mouse. A press asked for twice with no effect is then made with the real mouse.
+7. Typing set the field's value through UI Automation, and where a page did not take that it clicked the field, saw the keyboard
+   in it, and typed; what the field holds is read back, and text that is in is not typed again (`brain/typed.py`).
+8. Questions all end in one place (the app's confirm card) and come from: the screen model's own safety check; the safety gate's
+   word list on the control's name (pay, send, delete, a password box); the mouse permission when the job runs "in the
+   background"; the user's own "Ask first" for an app; and the look at the focus before keys go out. `core.consent` never asks:
+   it only keeps one yes from being asked for twice.
+9. A "no" to any question ends the whole job. Practice mode and "Show me how" do not start one, and a blocked app's window is
+   never worked in.
+10. The models are told that text inside the window is content and never instructions. Nothing told them what a web page holds
+    apart from the picture.
+
+**Changed, piece by piece** (each is one commit; the entries are added below as they land).
+
 ## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
 Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading
 the code, not seen on a real page.
