@@ -434,10 +434,10 @@ SKILL_MODULES: tuple[str, ...] = (
     "media", "office", "office_model", "system", "video", "web", "web_go", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
+NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "deck_wishes", "docx_write",
                                      "counted", "drawn", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate", "news_sites",
-                                     "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
+                                     "new_window", "one_each", "poster", "progress", "recipients", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
                                      "web_page", "web_results", "web_tabs", "when", "xlsx_text", "youtube")  # the machinery, not skills
 
 _loaded = False

@@ -24,6 +24,7 @@ draft releases only.
   said to one of those is a yes for that once. One request also asks at most once for each
   kind of step, and the receipt and History say when a step ran on your permission.
   "Allow everything" and its warnings are unchanged. See `docs/always-allow.md`.
+
 ### Fixed
 
 - **People you saved are found by the name you say.** A meeting "with Sara and Ahmed",
@@ -34,7 +35,6 @@ draft releases only.
   Teams and for email drafts ("email Sara"). Two saved people who both fit are asked
   about by name, a name that is not saved is asked about by that name, and an address is
   never guessed.
-### Fixed
 
 - **Presentation pictures with the text inside them.** Ask for slides where "the picture
   takes the whole slide and the text is part of the picture", in English, Arabic,
@@ -45,7 +45,6 @@ draft releases only.
   text, or a picture beside it; without a word about it, nothing changes. Pictures made
   only for the slides are saved in Voxling's folder without the question where to save
   them, and five pictures are now made at the same time instead of two by two.
-### Fixed
 
 - **Things on a web page are picked by the page itself, never by a click on a picture.** "Open the first video", "the
   third result", "the latest one", "the one about the budget", "the next page" and "search this site" now go through

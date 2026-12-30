@@ -334,7 +334,7 @@ def test_a_fixed_call_keeps_its_undo_steps_for_the_receipt():
                            "additionalProperties": False}, do)
     r = SkillRunner(Settings(), registry={skill.name: skill})
     noted: list = []
-    r._note = lambda name, args, out, undo, unasked=False: noted.append((args, undo))
+    r._note = lambda name, args, out, undo, unasked=False, **more: noted.append((args, undo))
     out = run(r.call("files.change", {"file_path": "x"}, mode="background"))
     assert out["ok"] is True and "args_note" in out
     assert noted == [({"path": "x"}, [{"skill": "undo.files.restore", "args": {"path": "x"}}])]
