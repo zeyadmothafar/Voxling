@@ -265,6 +265,16 @@ def test_how_a_job_ended_is_kept_as_a_kind(jobs):
     assert kind("failed", "", "", 0, "") == "ended as failed before any step"
 
 
+def test_the_waits_of_a_job_are_kept_as_the_worker_booked_them(jobs):
+    class Worker:
+        timeline = [("look", 0.3141, ""), ("quick", 1.1, "press, from the page's own list"), ("act", 0.52, ""),
+                    ("check", 0.0, "the page shows it"), "not a wait", ("model", "?", "")]
+
+    assert jobs.waits(Worker()) == [["look", 0.31, ""], ["quick", 1.1, "press, from the page's own list"],
+                                    ["act", 0.52, ""], ["check", 0.0, "the page shows it"]]
+    assert jobs.waits(object()) == []  # the released worker keeps no such list
+
+
 def test_a_job_has_a_limit_on_its_inputs(jobs):
     h, real = hands(jobs)
     for _ in range(jobs.JOB_STEPS - 1):

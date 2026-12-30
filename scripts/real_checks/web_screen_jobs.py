@@ -45,8 +45,9 @@ what the worker does. So it has more limits, not fewer:
   ``HARD_S`` whatever it is doing. Before ``--real`` does anything it prints an estimate (``estimate``).
 * **Nothing of the user's is kept, and nothing of a page.** The result holds the names of the jobs, counts, kinds,
   seconds, numbers of calls and what they cost: no title, no text of a page, no step in words, no words of a job.
-  How a job ended is kept as a kind (``ending_kind``); the worker's own closing sentence only with
-  ``--ending-words`` (it is about a public page in the check's own window, and may quote that page).
+  How a job ended is kept as a kind (``ending_kind``), and every wait of a job as what it was, its seconds and
+  the worker's own word for how it went (``waits``); the worker's own closing sentence and its steps in words
+  only with ``--ending-words`` (they are about a public page in the check's own window, and may quote that page).
   Voxling's own data is not used: the settings are read once (which models, which mode) and ``VOXLING_HOME`` is a
   temporary folder for the run.
 
@@ -272,6 +273,21 @@ def text_kind(text: str) -> tuple[bool, str]:
             where = "before and after" if before and after else "before" if before else "after"
             return False, f"the check's words and {before + after} more characters {where} them"
     return False, f"other words ({len(plain)} characters; the check's own have {len(WORDS[0])})"
+
+
+def waits(worker: Any) -> list[list[Any]]:
+    """Every wait of a job in order, as the worker booked it: [what, seconds, how it went]. What: look (the window
+    and the page are read), quick (the decision model chooses), list (more controls are looked for), model (the
+    screen model replies), act, settle, check. "How" is the worker's own word for it (a quick step that pressed, or
+    why it did not), never anything of a page. The released worker keeps no such list: []."""
+    out: list[list[Any]] = []
+    for item in list(getattr(worker, "timeline", None) or [])[:400]:
+        try:
+            part, seconds, how = item
+            out.append([str(part)[:20], round(float(seconds), 2), " ".join(str(how).split())[:60]])
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def ending_kind(state: str, ended: str, checked: str, steps: int, words: str) -> str:
@@ -843,7 +859,11 @@ class Run:
                                 "quick_presses": counts["quick"], "steps": out.actions,
                                 "seconds_choosing": round(spent["model"] + spent["quick"], 1),
                                 "seconds_acting": round(spent["act"] + spent["settle"] + spent["look"], 1),
-                                "seconds_checking": round(spent["check"], 1)})
+                                "seconds_looking": round(spent["look"], 1),  # (counted in seconds_acting too)
+                                "seconds_checking": round(spent["check"], 1),
+                                "ended_by_the_page": counts["page_checks"], "waits": waits(worker)})
+                    if self.ending_words:
+                        row["steps_in_words"] = [" ".join(str(x).split())[:200] for x in list(out.steps or [])[:40]]
                 except asyncio.TimeoutError:
                     row["state"] = "timed out"
                 row["seconds"] = round(time.monotonic() - began, 1)
@@ -934,7 +954,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-profile", action="store_true", help="a normal window of the user's profile instead of "
                         "a private one")
     parser.add_argument("--ending-words", action="store_true", help="also keep the worker's own closing sentence of "
-                        "each job (it may quote the public page)")
+                        "each job and its steps in words (they may quote the public page)")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     try:
