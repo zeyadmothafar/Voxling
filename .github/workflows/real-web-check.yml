@@ -135,7 +135,9 @@ jobs:
         id: check
         shell: pwsh
         run: |
-          python scripts/real_checks/web_navigation.py --real --browser Chrome --only scroll,section,press,type --out result.json
+          # The section asked for is far down the page ("See also"), so reaching it needs a real scroll; the
+          # contents list beside the article names it too, which must not count as having reached it.
+          python scripts/real_checks/web_navigation.py --real --browser Chrome --only scroll,section,press,type --section "See also" --out result.json
           $code = $LASTEXITCODE
           Write-Host ""
           Write-Host "The check ended with code $code (0: every part passed; 1: a part did not pass; 2: no browser; 3: it stopped or did not start; 4: it ran out of time)."
