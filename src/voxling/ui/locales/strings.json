@@ -1245,22 +1245,22 @@
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:4600",
+    "where": "src/voxling/brain/live/tools.py:4604",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:4732",
+    "where": "src/voxling/brain/live/tools.py:4736",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4797, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4801, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:5334",
+    "where": "src/voxling/brain/live/tools.py:5338",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -5565,7 +5565,7 @@
   },
   {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:690, src/voxling/skills/web.py:175, src/voxling/skills/web.py:651"
+    "where": "src/voxling/skills/events.py:690, src/voxling/skills/web.py:181, src/voxling/skills/web.py:657"
   },
   {
     "text": "the calendar",
@@ -5573,7 +5573,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:702, src/voxling/skills/web.py:163, src/voxling/skills/web.py:424, src/voxling/skills/webmail.py:3448",
+    "where": "src/voxling/skills/events.py:702, src/voxling/skills/web.py:169, src/voxling/skills/web.py:430, src/voxling/skills/webmail.py:3448",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -7957,244 +7957,287 @@
     "note": "Placeholders {length} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "The browser shows a list of YouTube videos, not one video. Say which one to open first.",
+    "where": "src/voxling/skills/video.py:407"
+  },
+  {
+    "text": "This video cannot be summarized: {why}. Only public YouTube videos can be.",
+    "where": "src/voxling/skills/video.py:408",
+    "note": "Placeholders {why} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Voxling cannot read where the video is now, so it cannot jump back or forward by an amount. Use the player keys: j and l move 10 seconds, the left and right arrows 5 seconds.",
-    "where": "src/voxling/skills/video.py:506"
+    "where": "src/voxling/skills/video.py:556"
   },
   {
     "text": "Something went wrong while finding the video.",
-    "where": "src/voxling/skills/video.py:560"
+    "where": "src/voxling/skills/video.py:610"
   },
   {
     "text": "Save a Gemini API key in Settings > Your key so Voxling can summarize videos.",
-    "where": "src/voxling/skills/video.py:618"
+    "where": "src/voxling/skills/video.py:670"
   },
   {
     "text": "Gemini rejected the saved key. Check it in Settings > Your key.",
-    "where": "src/voxling/skills/video.py:619"
+    "where": "src/voxling/skills/video.py:671"
   },
   {
     "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
-    "where": "src/voxling/skills/video.py:620"
+    "where": "src/voxling/skills/video.py:672"
   },
   {
     "text": "This video is too long for Gemini to watch in one go.",
-    "where": "src/voxling/skills/video.py:622"
+    "where": "src/voxling/skills/video.py:674"
   },
   {
     "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
-    "where": "src/voxling/skills/video.py:623"
+    "where": "src/voxling/skills/video.py:675"
   },
   {
     "text": "The Gemini model Voxling uses for videos is not available to this key.",
-    "where": "src/voxling/skills/video.py:625"
+    "where": "src/voxling/skills/video.py:677"
   },
   {
     "text": "Gemini took too long to watch the video. Try again in a moment.",
-    "where": "src/voxling/skills/video.py:626"
+    "where": "src/voxling/skills/video.py:678"
   },
   {
     "text": "Voxling could not reach Gemini. Check your internet connection and try again.",
-    "where": "src/voxling/skills/video.py:627"
+    "where": "src/voxling/skills/video.py:679"
   },
   {
     "text": "Gemini is having trouble right now. Try again in a moment.",
-    "where": "src/voxling/skills/video.py:628"
+    "where": "src/voxling/skills/video.py:680"
   },
   {
     "text": "Gemini declined to summarize this video.",
-    "where": "src/voxling/skills/video.py:629"
+    "where": "src/voxling/skills/video.py:681"
   },
   {
     "text": "Gemini returned no summary for this video.",
-    "where": "src/voxling/skills/video.py:630"
+    "where": "src/voxling/skills/video.py:682"
   },
   {
     "text": "Gemini could not summarize this video.",
-    "where": "src/voxling/skills/video.py:631"
+    "where": "src/voxling/skills/video.py:683"
   },
   {
     "text": "Voxling could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
-    "where": "src/voxling/skills/video.py:634"
+    "where": "src/voxling/skills/video.py:686"
   },
   {
     "text": "This video is too long for Voxling to watch in one go.",
-    "where": "src/voxling/skills/video.py:636"
+    "where": "src/voxling/skills/video.py:688"
   },
   {
     "text": "Have Voxling watch this YouTube video and summarize it? The longer the video, the more of this month's allowance it uses.",
-    "where": "src/voxling/skills/video.py:638"
+    "where": "src/voxling/skills/video.py:690"
   },
   {
     "text": "Have Google Gemini watch this YouTube video and summarize it? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:641"
+    "where": "src/voxling/skills/video.py:693"
   },
   {
     "text": "Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:643",
+    "where": "src/voxling/skills/video.py:695",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:646"
+    "where": "src/voxling/skills/video.py:698"
   },
   {
     "text": "Something went wrong while opening that.",
-    "where": "src/voxling/skills/web.py:140"
+    "where": "src/voxling/skills/web.py:146"
   },
   {
     "text": "A web address is needed.",
-    "where": "src/voxling/skills/web.py:173"
+    "where": "src/voxling/skills/web.py:179"
   },
   {
     "text": "A web address cannot contain spaces; search for it instead.",
-    "where": "src/voxling/skills/web.py:177"
+    "where": "src/voxling/skills/web.py:183"
   },
   {
     "text": "That web address contains characters a web address cannot have.",
-    "where": "src/voxling/skills/web.py:180"
+    "where": "src/voxling/skills/web.py:186"
   },
   {
     "text": "Voxling only opens web pages (http or https), not \"{scheme}:\" addresses.",
-    "where": "src/voxling/skills/web.py:185",
+    "where": "src/voxling/skills/web.py:191",
     "note": "Placeholders {scheme} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{text}\" does not look like a web address.",
-    "where": "src/voxling/skills/web.py:192",
+    "where": "src/voxling/skills/web.py:198",
     "note": "Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "That is not a complete web address.",
-    "where": "src/voxling/skills/web.py:200, src/voxling/skills/web.py:187, src/voxling/skills/web.py:198"
+    "where": "src/voxling/skills/web.py:206, src/voxling/skills/web.py:193, src/voxling/skills/web.py:204"
   },
   {
     "text": "Voxling will not open a web address with a user name or password in it.",
-    "where": "src/voxling/skills/web.py:202"
+    "where": "src/voxling/skills/web.py:208"
   },
   {
     "text": "Say which web address to open, or how many new tabs.",
-    "where": "src/voxling/skills/web.py:329"
+    "where": "src/voxling/skills/web.py:335"
   },
   {
     "text": "Voxling opens at most {n} tabs at a time.",
-    "where": "src/voxling/skills/web.py:331",
+    "where": "src/voxling/skills/web.py:337",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This address downloads a program or script file.",
-    "where": "src/voxling/skills/web.py:342"
+    "where": "src/voxling/skills/web.py:348"
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Voxling asks first.",
-    "where": "src/voxling/skills/web.py:344, src/voxling/skills/web_links.py:706, src/voxling/skills/web_read.py:1168"
+    "where": "src/voxling/skills/web.py:350, src/voxling/skills/web_links.py:824, src/voxling/skills/web_read.py:1218"
   },
   {
     "text": "the pages",
-    "where": "src/voxling/skills/web.py:424"
+    "where": "src/voxling/skills/web.py:430"
   },
   {
     "text": "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.",
-    "where": "src/voxling/skills/web.py:457"
+    "where": "src/voxling/skills/web.py:463"
   },
   {
     "text": "Voxling opens Google Calendar only when you name it or have it in front.",
-    "where": "src/voxling/skills/web.py:624"
+    "where": "src/voxling/skills/web.py:630"
   },
   {
     "text": "the page",
-    "where": "src/voxling/skills/web.py:654, src/voxling/skills/web.py:428, src/voxling/skills/web.py:828, src/voxling/skills/web.py:791, src/voxling/skills/web.py:433"
+    "where": "src/voxling/skills/web.py:660, src/voxling/skills/web.py:434, src/voxling/skills/web.py:809, src/voxling/skills/web.py:439, src/voxling/skills/web_go.py:242, src/voxling/skills/web_go.py:248"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:687"
+    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:574"
   },
   {
     "text": "That search is too long.",
-    "where": "src/voxling/skills/web.py:689"
+    "where": "src/voxling/skills/web.py:695"
   },
   {
     "text": "Voxling cannot search \"{site}\".",
-    "where": "src/voxling/skills/web.py:691",
+    "where": "src/voxling/skills/web.py:697",
     "note": "Placeholders {site} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{domain}\" is not a website name.",
-    "where": "src/voxling/skills/web.py:695",
+    "where": "src/voxling/skills/web.py:701",
     "note": "Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling searched, but could not read the results to open the best one.",
-    "where": "src/voxling/skills/web.py:710",
+    "where": "src/voxling/skills/web.py:718",
     "note": "why a step did not work"
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:804"
+    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:606"
+  },
+  {
+    "text": "Voxling opened it, but the browser shows another page.",
+    "where": "src/voxling/skills/web.py:938, src/voxling/skills/web.py:867, src/voxling/skills/web_go.py:49",
+    "note": "why a step did not work"
   },
   {
     "text": "\"{address}\" in {field} is not an email address.",
-    "where": "src/voxling/skills/web.py:876",
+    "where": "src/voxling/skills/web.py:1000",
     "note": "Placeholders {address}, {field} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:891, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
+    "where": "src/voxling/skills/web.py:1015, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
-    "where": "src/voxling/skills/web.py:898"
+    "where": "src/voxling/skills/web.py:1022"
   },
   {
     "text": "Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or Outlook on the web in your browser, or Outlook on this PC.",
-    "where": "src/voxling/skills/web.py:903"
+    "where": "src/voxling/skills/web.py:1027"
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:923, src/voxling/skills/webmail.py:3448"
+    "where": "src/voxling/skills/web.py:1047, src/voxling/skills/webmail.py:3448"
   },
   {
-    "text": "No web page is open in a browser. Open the page first, or say its address.",
-    "where": "src/voxling/skills/web_links.py:60",
+    "text": "Voxling found nothing like that on the page.",
+    "where": "src/voxling/skills/web_go.py:47",
     "note": "why a step did not work"
   },
   {
-    "text": "No open browser tab matches that. Say the tab's title or the page's address.",
+    "text": "Voxling found no next page on this page.",
+    "where": "src/voxling/skills/web_go.py:48",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no search on this site.",
+    "where": "src/voxling/skills/web_go.py:50",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "That cannot be done from the page's structure; Voxling has to work on the screen for it.",
+    "where": "src/voxling/skills/web_go.py:51",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no such button or tab on the page.",
+    "where": "src/voxling/skills/web_go.py:52",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Something went wrong while reading the page.",
+    "where": "src/voxling/skills/web_go.py:713"
+  },
+  {
+    "text": "No web page is open in a browser. Open the page first, or say its address.",
     "where": "src/voxling/skills/web_links.py:61",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling found no links on that page.",
+    "text": "No open browser tab matches that. Say the tab's title or the page's address.",
     "where": "src/voxling/skills/web_links.py:62",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling found no news stories among the links on that page.",
+    "text": "Voxling found no links on that page.",
     "where": "src/voxling/skills/web_links.py:63",
     "note": "why a step did not work"
   },
   {
+    "text": "Voxling found no news stories among the links on that page.",
+    "where": "src/voxling/skills/web_links.py:64",
+    "note": "why a step did not work"
+  },
+  {
     "text": "This site wants to check that you are human. Please do the check in the open tab, then say \"continue\".",
-    "where": "src/voxling/skills/web_links.py:67",
+    "where": "src/voxling/skills/web_links.py:68",
     "note": "said aloud when a website shows a captcha instead of its page"
   },
   {
     "text": "This site asks about cookies first. Please choose in the open tab, then say \"continue\".",
-    "where": "src/voxling/skills/web_links.py:68",
+    "where": "src/voxling/skills/web_links.py:69",
     "note": "said aloud when a website shows a cookie question instead of its page"
   },
   {
     "text": "This site wants you to sign in first. Please do that in the open tab, then say \"continue\".",
-    "where": "src/voxling/skills/web_links.py:69",
+    "where": "src/voxling/skills/web_links.py:70",
     "note": "said aloud when a website shows a sign-in page"
   },
   {
     "text": "This site doesn't show its page yet. If the open tab shows a check or a question, please answer it, then say \"continue\".",
-    "where": "src/voxling/skills/web_links.py:70",
+    "where": "src/voxling/skills/web_links.py:71",
     "note": "said aloud when a website shows nothing Voxling can read"
   },
   {
     "text": "Something went wrong while reading the page's links.",
-    "where": "src/voxling/skills/web_links.py:818"
+    "where": "src/voxling/skills/web_links.py:941"
   },
   {
     "text": "Say which pages to read: their addresses, or the tabs that are open.",
@@ -8223,7 +8266,7 @@
   },
   {
     "text": "Something went wrong while reading the pages.",
-    "where": "src/voxling/skills/web_read.py:1407"
+    "where": "src/voxling/skills/web_read.py:1473"
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",
@@ -8522,6 +8565,31 @@
     "text": "{name} is listed twice.",
     "where": "src/voxling/skills/word_rewrite.py:305",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "it is private",
+    "where": "src/voxling/skills/youtube.py:326"
+  },
+  {
+    "text": "YouTube asks for a sign-in to play it (age-restricted or members only)",
+    "where": "src/voxling/skills/youtube.py:327"
+  },
+  {
+    "text": "it is live or has not been shown yet",
+    "where": "src/voxling/skills/youtube.py:328"
+  },
+  {
+    "text": "it is unlisted (not a public video; adverts usually are)",
+    "where": "src/voxling/skills/youtube.py:329"
+  },
+  {
+    "text": "YouTube cannot play it",
+    "where": "src/voxling/skills/youtube.py:330"
+  },
+  {
+    "text": "YouTube cannot play it ({reason})",
+    "where": "src/voxling/skills/youtube.py:331",
+    "note": "Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use your mouse and keyboard, click and type anywhere",

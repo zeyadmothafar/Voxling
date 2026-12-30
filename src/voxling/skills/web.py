@@ -38,7 +38,9 @@ QUERY_MAX = 500
 SEARCH_SITES: dict[str, tuple[str, str]] = {
     "web": ("the web", ""),  # the default engine, below
     "images": ("images", "https://www.google.com/search?tbm=isch&q={q}"),
-    "news": ("news", "https://news.google.com/search?q={q}"),
+    # A search engine's news results, whose links lead straight to the publishers. (Google News' own links only
+    # forward through news.google.com, and a page behind one could not be read: 30 Dec 2026.)
+    "news": ("news", "https://www.google.com/search?q={q}&tbm=nws"),
     "youtube": ("YouTube", "https://www.youtube.com/results?search_query={q}"),
     "maps": ("Google Maps", "https://www.google.com/maps/search/?api=1&query={q}"),
     "wikipedia": ("Wikipedia", "https://en.wikipedia.org/w/index.php?search={q}"),
@@ -53,6 +55,10 @@ ENGINES: dict[str, str] = {
     "duckduckgo": "https://duckduckgo.com/?q={q}",
 }
 DEFAULT_ENGINE = "google"
+NEWS_ENGINES: dict[str, str] = {  # the same engine's news results
+    "bing": "https://www.bing.com/news/search?q={q}",
+    "duckduckgo": "https://duckduckgo.com/?q={q}&iar=news&ia=news",
+}
 
 _RUNNABLE_URL = re.compile(r"\.(?:exe|msi|bat|cmd|ps1|vbs|js|scr|reg|hta|jar|msix|appx|appinstaller)$", re.I)
 _DOMAIN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.I)
@@ -696,6 +702,8 @@ def search_url(query: str, site: str = "web", domain: str = "", engine: str = DE
         query = f"site:{domain} {query}"
         site = "web"
     where, template = SEARCH_SITES[site]
+    if site == "news":
+        template = NEWS_ENGINES.get((engine or "").lower(), template)
     if site == "web":
         template = ENGINES.get((engine or "").lower(), ENGINES[DEFAULT_ENGINE])
         if domain:
@@ -782,8 +790,18 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     site, domain = str(args.get("site") or "web"), str(args.get("domain") or "")
     url, where = search_url(query, site, domain, _engine(ctx))
     choice = pick_browser(args, ctx, url, "web.search")
-    want_open = args.get("open") == "first"
+    want_open = args.get("open") in ("first", "latest") or bool(args.get("nth"))
+    # "the latest ..." in the search's own words is the same wish: the newest by date, not the engine's first.
+    from . import web_page
+
+    asked_latest = [w for w in query.split() if web_page.fold(w).strip(".,:;!?") in web_page._LATEST]
+    latest = args.get("open") == "latest" or (want_open and not args.get("nth") and bool(asked_latest))
+    nth = int(args.get("nth") or 1)
     data: dict[str, Any] = {"url": url, "site": site}
+    if want_open and site == "youtube" and not domain:
+        done = _youtube_open(args, ctx, query, choice, data, latest=latest, nth=nth)
+        if done is not None:
+            return done
     if want_open and site == "wikipedia" and not domain:
         lang = web_results.wikipedia_lang(query)
         article = web_results.ARTICLE(query, lang)
@@ -805,7 +823,13 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     app = choice.browser.key if choice is not None and choice.browser is not None else ""
     only = domain.strip().lower().removeprefix("https://").removeprefix("http://").strip("/").removeprefix("www.")
     found = web_results.READ(url, site, only, app)
-    data.update(results=found.results, source=found.source or "none")
+    shown = [r for r in found.results if r.get("kind") in (None, "video")] if site == "youtube" else found.results
+    shown = [{**r, "n": i + 1} for i, r in enumerate(shown[:web_results.MAX_RESULTS])]
+    data.update(results=shown, source=found.source or "none")
+    if shown:
+        from . import web_go
+
+        web_go.note_candidates(ctx, shown, "web.search")
     searched = f'Searched {where} for "{query}"{opened_in(choice)}.'
     if found.went_to_page:
         return _opened_page(choice, found.results[0], data=data, seen=True, args=args, ctx=ctx,
@@ -819,30 +843,128 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(True, searched + tell, data)
     if want_open:
         # Never a program or script download: web.open asks first for those, so this never opens one by itself.
+        from . import web_go
+
         pages = [r for r in found.results if not _RUNNABLE_URL.search(urlsplit(r["url"]).path)]
-        pick = web_results.best(pages, query)
+        pick, why = web_results.choose_result(pages, query, site=site, nth=nth, latest=latest)
         if pick is None:
+            if pages or not found.results:
+                return SkillResult(False, f"{searched} Nothing was opened: {why}. Tell the user what it shows "
+                                   f"({_results_line(shown)}) and ask.", data, NO_RESULTS_TO_OPEN)
             return SkillResult(False, f"{searched} Its top results are program downloads, so none was opened: tell "
                                f"the user what they are ({_results_line(found.results)}) and ask.", data,
                                NO_RESULTS_TO_OPEN)
-        _launch_noted(pick["url"], marked(N_("the page")), choice, ctx)
-        return _opened_page(choice, pick, data=data, args=args, ctx=ctx,
-                            how=f'Searched {where} for "{query}" and opened result {pick["n"]} in a new tab:')
+        number = next((r["n"] for r in shown if r["url"] == pick["url"]), pick["n"])
+        opened = web_go.open_checked(pick["url"], choice, ctx)
+        data.update(why=why, checked=opened["ok"])
+        if pick.get("kind") == "video":
+            web_go.note_video(ctx, pick["url"], pick["title"])
+        dated = f' It is dated "{pick["when"]}".' if pick.get("when") else ""
+        if opened["ok"] is False:
+            data.update(opened={"title": pick["title"], "url": pick["url"]})
+            return SkillResult(False, f'{searched} Opened result {number}, "{pick["title"]}" ({pick["url"]}), but the '
+                               "browser's tab in front shows another page, also after opening it a second time. Say "
+                               "so; do not say it is open.", data, N_("Voxling opened it, but the browser shows another page."),
+                               verified=False, seen="the tab in front shows another address")
+        return _opened_page(choice, pick, data=data, args=args, ctx=ctx, seen=opened["ok"] is True, extra=dated + (
+            " To summarise it call web.video_summary with no url: it takes this video." if pick.get("kind") == "video" else ""),
+                            how=f'Searched {where} for "{query}" and opened result {number} in a new tab ({why}):')
     return SkillResult(True, f"{searched} Top results, in order (data.results has their addresses): "
-                       f"{_results_line(found.results)}. To open one, call web.open with its url from data.results; "
+                       f"{_results_line(shown)}. To open one, call web.open with its url from data.results; "
                        "to read it, web.read. Never another address.", data, verified=True,
                        seen="the results were read from the results page")
 
 
+def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: browsers.Choice | None,
+                  data: dict[str, Any], *, latest: bool, nth: int) -> SkillResult | None:
+    """Search YouTube and open the video asked for, in one go and one tab: the results are read from YouTube's own
+    data (no advert, short, channel or playlist can be taken for a video, and each video's age is known) before
+    anything is opened. None when YouTube does not hand its data out: the results page is then opened and read in
+    the browser."""
+    from . import web_go, web_page, youtube
+
+    started = time.perf_counter()
+    if latest:  # the word "latest" is not something to search for
+        query = " ".join(w for w in query.split() if web_page.fold(w).strip(".,:;!?") not in web_page._LATEST) or query
+    found = youtube.latest(query) if latest else youtube.results(query)
+    videos = youtube._usable(found.cards)
+    if not videos:
+        log.info("web.search: YouTube's data gave no videos (%s); reading the results in the browser", found.why or "none")
+        return None
+    passed: dict[str, int] = {}
+    for card in found.cards:
+        label = "advert" if card.ad else {web_page.SHORT: "short", web_page.CHANNEL: "channel",
+                                          web_page.PLAYLIST: "playlist"}.get(card.kind, "")
+        if label:
+            passed[label] = passed.get(label, 0) + 1
+    skipped = ", ".join(f"{n} {what}{'s' if n != 1 else ''}" for what, n in passed.items())
+    listed = [{**c.facts(i + 1), "host": "youtube.com"} for i, c in enumerate(videos[:web_results_max()])]
+    data.update(results=listed, source="youtube", url=found.url, passed_over=skipped)
+    if found.window:
+        data["uploaded"] = found.window
+    web_go.note_candidates(ctx, listed, "web.search")
+    if latest:
+        pick, why = youtube.newest(found.cards, query)
+        if found.window:
+            why += f", among the videos uploaded {found.window}"
+    else:
+        index = nth - 1 if nth > 0 else len(videos) + nth
+        if not 0 <= index < len(videos):
+            return SkillResult(False, f'Searched YouTube for "{query}": it lists only {len(videos)} videos, so there '
+                               f"is no number {abs(nth)}. Nothing was opened. They are: {_results_line(listed)}.", data,
+                               NO_RESULTS_TO_OPEN)
+        pick = videos[index]
+        why = "the first video in YouTube's results" if index == 0 else f"video number {index + 1} in YouTube's results"
+    if pick is None:
+        return None
+    read_s = time.perf_counter() - started
+    facts = youtube.facts(web_page.video_id(pick.url))
+    facts_s = time.perf_counter() - started - read_s
+    title = facts.title or pick.text
+    opened = web_go.open_checked(pick.url, choice, ctx)
+    web_go.note_video(ctx, pick.url, title, {**facts.as_data(), "trouble": facts.trouble()})
+    data.update(opened={"title": title, "url": pick.url}, url=pick.url, why=why, checked=opened["ok"],
+                video={**pick.facts(), **facts.as_data()})
+    log.info("web.search: YouTube: results %.2f s (%s), video facts %.2f s, opened and checked (%s) %.2f s",
+             read_s, ", ".join(found.tried) or "all time", facts_s, opened["ok"], opened["took_s"])
+    when = (f" It was published on {facts.published}" + (f' ("{pick.when}")' if pick.when else "") + "."
+            if facts.published else (f' YouTube dates it "{pick.when}".' if pick.when else ""))
+    by = f" by {facts.channel or pick.extra.get('channel')}" if (facts.channel or pick.extra.get("channel")) else ""
+    head = (f'Searched YouTube for "{query}" and opened "{title[:100]}"{by} ({pick.url}) in a new tab'
+            f"{opened_in(choice)}: {why}.{when}" + (f" Passed over: {skipped}." if skipped else ""))
+    if opened["ok"] is False:
+        return SkillResult(False, head + " But the browser's tab in front shows another page, also after opening it a "
+                           "second time. Say so; do not say it is open.", data,
+                           N_("Voxling opened it, but the browser shows another page."), verified=False,
+                           seen="the tab in front shows another address")
+    trouble = facts.trouble()
+    tail = (f" It can be played in the browser, but it cannot be summarised: {trouble}. Say so if a summary was asked."
+            if trouble else " To summarise it call web.video_summary with no url: it takes this video.")
+    if opened["ok"] is None:
+        return SkillResult(True, head + " Voxling could not read the browser's address to check it." + tail, data)
+    return SkillResult(True, head + " The browser's tab shows the video." + tail, data, verified=True,
+                       seen="the tab in front shows the video chosen")
+
+
+def web_results_max() -> int:
+    from . import web_results
+
+    return web_results.MAX_RESULTS
+
+
 _skill(
     "web.search",
-    "Search and list the top results (title, address) in the user's browser; open \"first\" also opens the best "
-    "match (\"open the Wikipedia page for X\", \"the official site of Y\"). The web, images, news, YouTube, Google "
-    "Maps, Wikipedia, Amazon, GitHub, Stack Overflow or Reddit, or the web limited to one website (domain).",
+    "Search and list the top results (title, address) in the user's browser; open \"first\" or \"latest\" also "
+    "opens that result in the same call (\"the latest video of X on YouTube\", \"open the Wikipedia page for X\"): "
+    "never an advert, on YouTube never a short or a channel, and the tab is checked. The web, images, news, YouTube, "
+    "Google Maps, Wikipedia, Amazon, GitHub, Stack Overflow or Reddit, or the web limited to one website (domain).",
     {"type": "object", "properties": {
-        "query": {"type": "string", "minLength": 1, "maxLength": QUERY_MAX},
-        "open": {"type": "string", "enum": ["first"],
-                 "description": "first: also open the best result and return its address."},
+        "query": {"type": "string", "minLength": 1, "maxLength": QUERY_MAX,
+                  "description": 'Only what to find: no "latest", "first" or "video" (open says those).'},
+        "open": {"type": "string", "enum": ["first", "latest"],
+                 "description": "first: also open the best result. latest: the newest by date. Returns its address "
+                                "and date."},
+        "nth": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Open this result instead (3 = third)."},
         "section": {"type": "string", "maxLength": 120,
                     "description": 'With open: also read this part of the page, by its heading\'s words ("fall").'},
         "scroll": {"type": "boolean", "description": "With section: true only when the user asked to scroll there or "
@@ -854,7 +976,9 @@ _skill(
     }, "required": ["query"], "additionalProperties": False},
     _search,
     describe=lambda a: f'Search {a.get("domain") or SEARCH_SITES.get(a.get("site") or "web", ("the web",))[0]} '
-                       f'for "{a.get("query")}"' + (" and open the best result" if a.get("open") else "")
+                       f'for "{a.get("query")}"' + (" and open the newest result" if a.get("open") == "latest" else
+                                                    f" and open result {a.get('nth')}" if a.get("nth") else
+                                                    " and open the best result" if a.get("open") else "")
                        + (f' (its section "{str(a.get("section"))[:60]}")' if a.get("section") else "") + ".",
 )
 REGISTRY["web.search"].timeout_s = 45.0  # type: ignore[attr-defined] - the results show, the page opens and is read
@@ -956,12 +1080,41 @@ def _normalize_search(args: dict[str, Any]) -> dict[str, Any]:
     given as true, 1 or "best" is "first"; "X Wikipedia" with open is a Wikipedia search for X."""
     if args.get("section") and args.get("open") is None:
         args["open"] = "first"  # a part of the page to read: the page must be opened
+    for alias in ("which", "pick", "result", "position", "index", "number"):  # other names for the result to open
+        if alias in args and "open" not in args and "nth" not in args:
+            args["open"] = args.pop(alias)
+        args.pop(alias, None)
+    if isinstance(args.get("nth"), str):
+        args["open"] = args.pop("nth") if "open" not in args else args.get("open")
+        args.pop("nth", None) if isinstance(args.get("nth"), str) else None
+    newest = [args.pop(k, None) for k in ("latest", "newest", "most_recent")]
+    if any(v is True or str(v).strip().lower() in ("true", "yes", "1") for v in newest if v is not None):
+        args["open"] = "latest"
     want = args.get("open")
     if want is not None:
-        if want is True or str(want).strip().lower() in _OPEN_WORDS:
+        word = str(want).strip().lower()
+        if want is True or word in _OPEN_WORDS:
             args["open"] = "first"
-        elif want is False or str(want).strip().lower() in ("", "false", "no", "none", "0"):
+        elif want is False or word in ("", "false", "no", "none", "0"):
             args.pop("open")
+        elif word != "latest":
+            from . import web_page
+
+            meant = web_page.parse_which(want)  # "latest", "newest", "آخر", "third", 3
+            if meant.latest:
+                args["open"] = "latest"
+            elif meant.nth > 0:
+                args["open"] = "first"
+                if meant.nth > 1:
+                    args.setdefault("nth", min(20, meant.nth))
+            else:
+                args["open"] = "first"
+    if isinstance(args.get("nth"), float):
+        args["nth"] = int(args["nth"])
+    if args.get("nth") and "open" not in args:
+        args["open"] = "first"
+    if isinstance(args.get("nth"), int) and args["nth"] <= 1:
+        args.pop("nth")
     site = args.get("site")
     if isinstance(site, str):
         key = site.strip().lower().removeprefix("https://").removeprefix("http://").removeprefix("www.")

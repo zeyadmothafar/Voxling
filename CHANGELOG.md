@@ -45,6 +45,16 @@ draft releases only.
   text, or a picture beside it; without a word about it, nothing changes. Pictures made
   only for the slides are saved in Voxling's folder without the question where to save
   them, and five pictures are now made at the same time instead of two by two.
+### Fixed
+
+- **Things on a web page are picked by the page itself, never by a click on a picture.** "Open the first video", "the
+  third result", "the latest one", "the one about the budget", "the next page" and "search this site" now go through
+  one new skill, `web.pick`, which reads the page's own links, labels and menus. Adverts and sponsored results, shorts,
+  channels and playlists are passed over when a video was asked for, and the browser's own tabs can no longer be hit.
+  A YouTube search opens the video itself in one step, "latest" goes by the date the site gives (and says it), and
+  the tab is read back after opening. A video summary takes the video that was just opened, checks first that the
+  video is public, and says what to do when the service is busy. A news story that cannot be read is replaced by the
+  next one, and Voxling says which.
 
 ## [0.6.7] - 2026-12-28
 
