@@ -171,10 +171,31 @@ jobs:
           if ($bad -gt 0 -or $code -ne 0) { exit 1 }
           Write-Host "Every part that is switched on passed."
 
+      # The four older parts (a YouTube search, the third result, a news site's top story, the next page of a
+      # results list) open things and press nothing. They are run here for information only: a video or news
+      # site may show a machine in a data centre a consent or "are you a robot" page, which is not a fault of
+      # Voxling, so this step never fails the job. It shows whether finding the browser's tabs and opening
+      # things still work in a real Chrome after a change.
+      - name: The older parts, for information (never fails the job)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          python scripts/real_checks/web_navigation.py --real --browser Chrome --only youtube,third,news,next --out older.json
+          Write-Host "The older parts ended with code $LASTEXITCODE."
+          if (Test-Path older.json) {
+            Write-Host "----- older.json (seconds, counts and kinds; no text of any page) -----"
+            Get-Content older.json -Raw | Write-Host
+            Write-Host "-----"
+          }
+          exit 0
+
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: real-web-check-result
-          path: result.json
+          path: |
+            result.json
+            older.json
           if-no-files-found: ignore
